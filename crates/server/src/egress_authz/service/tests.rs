@@ -245,6 +245,32 @@ async fn a_shared_zone_refuses_another_host_or_port() {
 }
 
 #[tokio::test]
+async fn a_shared_zone_tunnels_to_the_workspace_bucket_and_no_other() {
+    let authz =
+        authz_with(None).with_storage_host(Some("workspaces.s3.eu-north-1.amazonaws.com".into()));
+    assert!(allowed(
+        authz
+            .check(&connect(
+                USER_IP,
+                "workspaces.s3.eu-north-1.amazonaws.com:443"
+            ))
+            .await
+    ));
+    let (status, _) = denied(
+        authz
+            .check(&connect(USER_IP, "other.s3.eu-north-1.amazonaws.com:443"))
+            .await,
+    );
+    assert_eq!(status, 403);
+    // Path-style addressing would name any bucket.
+    denied(
+        authz
+            .check(&connect(USER_IP, "s3.eu-north-1.amazonaws.com:443"))
+            .await,
+    );
+}
+
+#[tokio::test]
 async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
     let grant = |profile: &str| {
         authz_with(Some(WorkspaceIdentityGrant {

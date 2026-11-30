@@ -138,6 +138,9 @@ pub(crate) struct EgressAuthz {
     services: Option<Arc<ServiceProxyGateway>>,
     /// `None` refuses every request that carries a network secret placeholder.
     network_secrets: Option<Arc<NetworkSecrets>>,
+    /// The workspace bucket's host, which every shared zone tunnels to: the
+    /// sandbox's workspace sync calls it with credentials scoped to its task.
+    storage_host: Option<String>,
 }
 
 /// The path prefix a zone gateway serves service proxies under.
@@ -169,7 +172,14 @@ impl EgressAuthz {
             grants,
             services,
             network_secrets,
+            storage_host: None,
         }
+    }
+
+    /// Lets every shared zone tunnel to `host` (see [`Self::storage_host`]).
+    pub(crate) fn with_storage_host(mut self, host: Option<String>) -> Self {
+        self.storage_host = host;
+        self
     }
 
     /// Decides `request`, logging and counting a refusal once.
@@ -297,7 +307,11 @@ impl EgressAuthz {
                 .as_ref()
                 .filter(|g| g.network_profile.as_deref() == Some(name.as_str()))
                 .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
-            if !(zone.allows_host(host) || granted) {
+            let storage = self
+                .storage_host
+                .as_deref()
+                .is_some_and(|storage| storage.eq_ignore_ascii_case(host));
+            if !(zone.allows_host(host) || granted || storage) {
                 return Err(Refusal::HostNotAllowed {
                     zone: name,
                     host: host.to_string(),

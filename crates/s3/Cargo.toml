@@ -22,6 +22,8 @@ test-support = []
 
 [dependencies]
 aws-sdk-s3 = { workspace = true }
+# `HTTPS_PROXY` for a zone pod's workspace repository client.
+aws-smithy-http-client = { workspace = true }
 thiserror = { workspace = true }
 # `head_object_modified_at` returns the object's mtime as a `DateTime<Utc>`.
 chrono = { workspace = true }

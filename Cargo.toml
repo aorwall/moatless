@@ -46,6 +46,8 @@ async-trait = { version = "0.1" }
 # `default-features = false` drops only the legacy `rustls` feature, which
 # pulls hyper 0.14, rustls 0.21 and h2 0.3 and their advisories into the tree.
 aws-sdk-s3 = { version = "1", default-features = false, features = ["sigv4a", "http-1x", "default-https-client", "rt-tokio"] }
+# The TLS provider `aws-sdk-s3`'s `default-https-client` selects.
+aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-aws-lc"] }
 aws-sdk-sts = { version = "1", default-features = false, features = ["sigv4a", "default-https-client", "rt-tokio"] }
 axum = { version = "0.8" }
 base64 = { version = "0.23" }

@@ -829,7 +829,10 @@ profile, and that zone must set `sharedGateway`. Then:
   its sandboxes get no user secrets and no `K8S_SANDBOX_EXTRA_ENV`.
 - A `CONNECT` tunnel opens only to a port in `allowedPorts` (default `[443]`)
   and a host in `allowedHosts` or the grant's `egressHosts`. An entry is an
-  exact host, or `.domain` for the domain and its subdomains. A refusal is
+  exact host, or `.domain` for the domain and its subdomains. Every shared
+  zone also reaches the workspace bucket's virtual-hosted name, so workspace
+  sync needs no entry; another bucket stays refused. A bucket name with a dot
+  has no such name, so its zones cannot sync. A refusal is
   logged and counted in `moatless_egress_authz_total` with the outcome
   `host_not_allowed` or `port_not_allowed`.
 

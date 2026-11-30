@@ -41,6 +41,7 @@ pub(crate) fn egress_authz(
         ),
         Some(services),
         Some(network_secrets),
-    );
+    )
+    .with_storage_host(config.s3.bucket_host());
     Some((authz.port, authz.token.clone(), Arc::new(service)))
 }
