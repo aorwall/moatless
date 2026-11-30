@@ -1,10 +1,12 @@
 //! The credentials a sandbox is issued.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use tonic::{Request, Response, Status};
 use tracing::{debug, info, warn};
 
+use sandbox_proto::auth::network_secret_placeholder;
 use sandbox_proto::{GetCredentialsRequest, GetCredentialsResponse};
 
 use crate::sandbox::secrets::{
@@ -81,6 +83,41 @@ async fn task_actor(
         person,
     )
     .await
+}
+
+/// The network secrets `actor` reaches, as `(key, allowed_hosts)`.
+///
+/// Empty with no `TASK_TOKEN_SECRET`, which every placeholder is made from, or
+/// when the read fails: the pod then lacks those keys, and never holds a value.
+async fn network_secrets(
+    service: &BackendSandboxServiceImpl,
+    actor: &Actor,
+) -> Vec<(String, Vec<String>)> {
+    let (Some(_), Some(handlers)) = (&service.task_token_secret, &service.handlers) else {
+        return Vec::new();
+    };
+    match handlers.secrets.network_keys(actor.user_id()).await {
+        Ok(keys) => keys,
+        Err(error) => {
+            warn!(%error, user_id = actor.user_id(), "Failed to list the network secrets");
+            Vec::new()
+        }
+    }
+}
+
+/// The placeholder `sandbox_id` holds for each network secret, by key.
+fn placeholders(
+    secret: &str,
+    sandbox_id: &str,
+    network_secrets: Vec<(String, Vec<String>)>,
+) -> HashMap<String, String> {
+    network_secrets
+        .into_iter()
+        .map(|(key, _)| {
+            let placeholder = network_secret_placeholder(secret, sandbox_id, &key);
+            (key, placeholder)
+        })
+        .collect()
 }
 
 /// The Workspace's primary repository, its first placement, when it is on
@@ -228,6 +265,16 @@ pub(super) async fn get_credentials(
         }
         _ => false,
     };
+    // In a zone and outside one: outside, the placeholder reaches no gateway
+    // and does nothing.
+    let network_placeholders = match &service.task_token_secret {
+        Some(secret) => placeholders(
+            secret,
+            &grant.sandbox_id,
+            network_secrets(service, &actor).await,
+        ),
+        None => HashMap::new(),
+    };
     let mut credentials = resolve_task_credentials(TaskCredentialInputs {
         task_id: &req.task_id,
         actor: &actor,
@@ -239,6 +286,7 @@ pub(super) async fn get_credentials(
         workspace_credentials,
         workspace_env_vars,
         gitlab_token_to_pods: handlers.is_none_or(|h| h.gitlab_token_to_pods),
+        network_placeholders,
     })
     .await;
 
@@ -353,5 +401,58 @@ mod tests {
             .returning(|_| Err(moatless_types::store::StoreError::new("down")));
         let failing: Arc<dyn WorkspaceResolver> = Arc::new(failing);
         assert!(runs_in_zone(&zones(), &failing, "w").await.is_err());
+    }
+
+    /// The pod map holds the placeholder and never the value, in a zone (no
+    /// scoped secrets) and outside one (the plain ones). `plaintext` leaves
+    /// the network secret out, which `moatless-identity` tests.
+    #[tokio::test]
+    async fn a_pod_gets_a_placeholder_for_a_network_secret() {
+        use moatless_ports::identity::{MockSecretResolver, SecretResolver};
+        use moatless_types::attribution::Attribution;
+
+        let mut plain = MockSecretResolver::new();
+        plain
+            .expect_plaintext()
+            .returning(|_| Ok(HashMap::from([("PLAIN".to_string(), "p".to_string())])));
+        let plain: Arc<dyn SecretResolver> = Arc::new(plain);
+        let actor = Actor::of("u1");
+        let attribution = Attribution {
+            driver: None,
+            reporter: None,
+            owner: None,
+        };
+        let network = vec![(
+            "LINEAR_API_KEY".to_string(),
+            vec!["api.linear.app".to_string()],
+        )];
+
+        for (in_zone, secrets) in [(true, None), (false, Some(&plain))] {
+            let credentials = resolve_task_credentials(TaskCredentialInputs {
+                task_id: "t1",
+                actor: &actor,
+                attribution: &attribution,
+                github_repository: None,
+                secrets,
+                git_host_tokens: None,
+                users: None,
+                workspace_credentials: HashMap::new(),
+                workspace_env_vars: HashMap::new(),
+                gitlab_token_to_pods: false,
+                network_placeholders: placeholders("secret", "sandbox-1", network.clone()),
+            })
+            .await;
+
+            assert_eq!(
+                credentials["LINEAR_API_KEY"],
+                network_secret_placeholder("secret", "sandbox-1", "LINEAR_API_KEY"),
+                "in_zone={in_zone}"
+            );
+            assert_eq!(credentials.contains_key("PLAIN"), !in_zone);
+        }
+        assert_ne!(
+            placeholders("secret", "sandbox-1", network.clone()),
+            placeholders("secret", "sandbox-2", network)
+        );
     }
 }

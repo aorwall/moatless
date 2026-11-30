@@ -66,6 +66,9 @@ pub struct TaskCredentialInputs<'a> {
     /// When false, `GITLAB_TOKEN` and `GIT_TOKEN` are withheld whatever their
     /// source.
     pub gitlab_token_to_pods: bool,
+    /// The placeholder for each network secret of the actor, by key. Each
+    /// fills only a slot that a Workspace pin or `env_vars` leaves empty.
+    pub network_placeholders: HashMap<String, String>,
 }
 
 /// Resolve the credentials a task's sandbox needs.
@@ -100,6 +103,10 @@ pub async fn resolve_task_credentials(
     let scoped = resolve_scoped_secrets(input.secrets, user_id, input.task_id).await;
 
     fill_missing_from_scoped(&mut credentials, scoped);
+    fill_missing_from_scoped(
+        &mut credentials,
+        std::mem::take(&mut input.network_placeholders),
+    );
     // Screened last rather than per source: a Workspace pin, a per-host PAT
     // secret, an OAuth stash and a model key all reach this map by different
     // routes, and none of them may leave the backend.
@@ -707,6 +714,7 @@ mod tests {
             workspace_credentials,
             workspace_env_vars: HashMap::new(),
             gitlab_token_to_pods: true,
+            network_placeholders: HashMap::new(),
         }
     }
 
@@ -1029,6 +1037,35 @@ mod tests {
             credentials[GITLAB_TOKEN], "gho_from_user",
             "GitLab is still delivered"
         );
+    }
+
+    /// A network secret reaches the pod as its placeholder alone, and a
+    /// Workspace pin or `env_vars` entry of the same key keeps its precedence.
+    #[tokio::test]
+    async fn a_network_secret_reaches_the_pod_as_its_placeholder() {
+        let actor = Actor::of("u1");
+        let issuer = issuer(None);
+        let mut inputs = workspace_github_inputs(
+            &actor,
+            &issuer,
+            None,
+            HashMap::from([("PINNED_KEY".to_string(), "pinned".to_string())]),
+        );
+        inputs.workspace_env_vars = HashMap::from([("ENV_KEY".to_string(), "env".to_string())]);
+        inputs.network_placeholders = HashMap::from([
+            (
+                "LINEAR_API_KEY".to_string(),
+                "msk_LINEAR_API_KEY_0123".to_string(),
+            ),
+            ("PINNED_KEY".to_string(), "msk_PINNED_KEY_0123".to_string()),
+            ("ENV_KEY".to_string(), "msk_ENV_KEY_0123".to_string()),
+        ]);
+
+        let credentials = resolve_task_credentials(inputs).await;
+
+        assert_eq!(credentials["LINEAR_API_KEY"], "msk_LINEAR_API_KEY_0123");
+        assert_eq!(credentials["PINNED_KEY"], "pinned");
+        assert_eq!(credentials["ENV_KEY"], "env");
     }
 
     #[tokio::test]

@@ -1,9 +1,9 @@
-//! The MAC that authenticates the backend to a sandbox's gRPC server.
+//! The per-Sandbox MACs the backend derives from `TASK_TOKEN_SECRET`; the
+//! secret itself never reaches a pod, where it would mint any user's token.
 //!
-//! The backend derives one key per Sandbox from `TASK_TOKEN_SECRET` and hands
-//! it to the pod as `SANDBOX_GRPC_KEY`; the secret itself never reaches a pod,
-//! where it would mint any user's token. Each call carries
-//! `x-sandbox-auth: <unix secs>.<hex HMAC(key, unix secs)>`.
+//! The gRPC key goes to the pod as `SANDBOX_GRPC_KEY`, and each backend call
+//! carries `x-sandbox-auth: <unix secs>.<hex HMAC(key, unix secs)>`. A network
+//! secret's placeholder is a MAC over its key, which the zone check verifies.
 
 use hmac::{Hmac, KeyInit, Mac};
 use sha2::Sha256;
@@ -31,6 +31,55 @@ pub fn derive_key(secret: &str, sandbox_id: &str) -> String {
             .finalize()
             .into_bytes(),
     )
+}
+
+/// The prefix of every network-secret placeholder.
+pub const NETWORK_SECRET_PREFIX: &str = "msk_";
+
+/// Hex digits of the MAC a placeholder carries: 64 bits.
+const PLACEHOLDER_MAC_HEX: usize = 16;
+
+fn placeholder_mac(secret: &str, sandbox_id: &str, key: &str) -> HmacSha256 {
+    hmac(secret.as_bytes()).chain_update(format!("msk/v1/{sandbox_id}/{key}"))
+}
+
+/// The value a pod holds in place of network secret `key`:
+/// `msk_<KEY>_<16 hex>`. Only the Sandbox it was made for can use it.
+pub fn network_secret_placeholder(secret: &str, sandbox_id: &str, key: &str) -> String {
+    let mac = placeholder_mac(secret, sandbox_id, key)
+        .finalize()
+        .into_bytes();
+    format!(
+        "{NETWORK_SECRET_PREFIX}{key}_{}",
+        hex::encode(&mac[..PLACEHOLDER_MAC_HEX / 2])
+    )
+}
+
+/// The key `placeholder` stands for, when it was made for `sandbox_id`.
+pub fn verify_network_secret_placeholder<'a>(
+    secret: &str,
+    sandbox_id: &str,
+    placeholder: &'a str,
+) -> Option<&'a str> {
+    let (key, mac_hex) = placeholder
+        .strip_prefix(NETWORK_SECRET_PREFIX)?
+        .rsplit_once('_')?;
+    let key_ok = !key.is_empty()
+        && key
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'_');
+    let mac_ok = mac_hex.len() == PLACEHOLDER_MAC_HEX
+        && mac_hex
+            .bytes()
+            .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
+    if !key_ok || !mac_ok {
+        return None;
+    }
+    let given = hex::decode(mac_hex).ok()?;
+    placeholder_mac(secret, sandbox_id, key)
+        .verify_truncated_left(&given)
+        .ok()?;
+    Some(key)
 }
 
 /// Why a call failed authentication.
@@ -209,5 +258,51 @@ mod tests {
 
         let signed = SignCalls::new(Some(key.clone())).call(unsigned()).unwrap();
         assert!(VerifyCalls::new(Some(key)).call(signed).is_ok());
+    }
+
+    #[test]
+    fn a_placeholder_verifies_only_for_its_sandbox() {
+        let placeholder = network_secret_placeholder("secret", "sandbox-1", "LINEAR_API_KEY");
+
+        assert!(placeholder.starts_with("msk_LINEAR_API_KEY_"));
+        assert_eq!(placeholder.len(), "msk_LINEAR_API_KEY_".len() + 16);
+        assert_eq!(
+            verify_network_secret_placeholder("secret", "sandbox-1", &placeholder),
+            Some("LINEAR_API_KEY")
+        );
+        assert_eq!(
+            verify_network_secret_placeholder("secret", "sandbox-2", &placeholder),
+            None
+        );
+        assert_eq!(
+            verify_network_secret_placeholder("other", "sandbox-1", &placeholder),
+            None
+        );
+        assert_ne!(
+            placeholder,
+            network_secret_placeholder("secret", "sandbox-2", "LINEAR_API_KEY")
+        );
+    }
+
+    #[test]
+    fn a_placeholder_for_another_key_or_a_malformed_one_is_refused() {
+        let placeholder = network_secret_placeholder("secret", "sandbox-1", "LINEAR_API_KEY");
+        let mac = placeholder.rsplit_once('_').unwrap().1;
+
+        for forged in [
+            format!("msk_OTHER_KEY_{mac}"),
+            format!("msk_LINEAR_API_KEY_{}", mac.to_uppercase()),
+            format!("msk_LINEAR_API_KEY_{}", &mac[..15]),
+            format!("msk__{mac}"),
+            format!("msk_linear_{mac}"),
+            "msk_LINEAR_API_KEY".to_string(),
+            placeholder.replace("msk_", "msx_"),
+        ] {
+            assert_eq!(
+                verify_network_secret_placeholder("secret", "sandbox-1", &forged),
+                None,
+                "{forged}"
+            );
+        }
     }
 }

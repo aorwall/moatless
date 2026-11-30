@@ -196,6 +196,7 @@ mod tests {
             workspace_credentials: HashMap::new(),
             workspace_env_vars: HashMap::new(),
             gitlab_token_to_pods: false,
+            network_placeholders: HashMap::new(),
         })
         .await;
         [GIT_USER_NAME, GIT_USER_EMAIL, GIT_CO_AUTHOR].map(|key| credentials.remove(key))
