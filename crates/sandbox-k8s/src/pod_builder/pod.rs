@@ -11,6 +11,7 @@ use super::placement::{
     resolve_sandbox_size,
 };
 use super::security::{pod_security_context, validate_service_account};
+use super::zone::{validate_zone, zone_for, zone_host_aliases, zone_trust};
 use super::*;
 
 /// Build a complete Pod spec from config + plan (no template).
@@ -26,6 +27,7 @@ pub fn build_pod(
 ) -> Result<Pod, String> {
     validate_compute_mode(config, plan, pvc_name)?;
     validate_service_account(config, plan)?;
+    validate_zone(config, plan)?;
     let pod_name = generate_pod_name(&plan.repo_config.name, task_id);
     let namespace = config.sandbox.namespace.clone();
 
@@ -137,7 +139,18 @@ pub fn build_pod(
         });
     }
 
-    let sandbox_container = build_sandbox_container(config, task_id, plan, tokens, pvc_name)?;
+    let mut sandbox_container = build_sandbox_container(config, task_id, plan, tokens, pvc_name)?;
+    let mut init_containers: Vec<Container> =
+        build_tmp_init_container(config, plan).into_iter().collect();
+    let zone = zone_for(config, plan);
+    if let Some(trust) = zone.and_then(|zone| zone_trust(config, plan, zone)) {
+        volumes.extend(trust.volumes);
+        sandbox_container
+            .volume_mounts
+            .get_or_insert_with(Vec::new)
+            .extend(trust.mounts);
+        init_containers.push(trust.init);
+    }
 
     // ── Docker-in-Docker sidecar (opt-in via `dockerAccess`) ───────────
     //
@@ -207,7 +220,8 @@ pub fn build_pod(
                     .extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
             }
             PodSpec {
-                init_containers: build_tmp_init_container(config, plan).map(|c| vec![c]),
+                init_containers: (!init_containers.is_empty()).then_some(init_containers),
+                host_aliases: zone.map(|zone| zone_host_aliases(config, zone)),
                 containers: all_containers,
                 volumes: Some(volumes),
                 restart_policy: Some("Always".to_string()),

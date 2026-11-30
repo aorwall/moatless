@@ -1,15 +1,16 @@
-//! The reaper's two k8s-native cycle operations.
+//! The reaper's two k8s-native cycle operations, and the sandbox pod behind a
+//! source IP that the egress zones' `ext_authz` service asks for.
 //!
-//! Both are pure k8s work — LIST managed Deployments to find the
-//! running-Sandbox set, and LIST labeled
-//! Deployments/Services/PVCs/IngressRoutes then delete one task's resources —
-//! so they live beside the k8s client. Whether a listed task is an orphan is a
-//! tasks-domain question the caller answers.
+//! All are pure k8s work — LIST managed Deployments to find the
+//! running-Sandbox set, LIST labeled
+//! Deployments/Services/PVCs/IngressRoutes then delete one task's resources,
+//! LIST pods by IP — so they live beside the k8s client. Whether a listed task
+//! is an orphan is a tasks-domain question the caller answers.
 
 use std::collections::HashSet;
 
 use k8s_openapi::api::apps::v1::Deployment;
-use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Service};
+use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, Service};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{Api, ListParams};
 use tracing::warn;
@@ -31,6 +32,54 @@ pub async fn list_running_sandbox_ids(k8s: &K8sClient) -> Result<Vec<String>, K8
         .filter(|d| d.desired_replicas > 0)
         .map(|d| d.sandbox_id)
         .collect())
+}
+
+/// A Running sandbox pod, reduced to what an egress check needs.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxPod {
+    /// The `moatless.io/sandbox-id` label.
+    pub sandbox_id: String,
+    /// The `moatless.io/network-profile` label, if any.
+    pub network_profile: Option<String>,
+}
+
+/// The Running sandbox pod whose IP is `ip`, if any.
+///
+/// Only phase `Running` counts: a pod that finished or has not started may
+/// have released its IP to another pod that the kubelet then reports.
+pub async fn running_sandbox_pod_at(
+    k8s: &K8sClient,
+    ip: std::net::IpAddr,
+) -> Result<Option<SandboxPod>, K8sError> {
+    let pods: Api<Pod> = Api::namespaced(k8s.client.clone(), k8s.namespace());
+    let lp = ListParams::default()
+        .labels("app.kubernetes.io/name=moatless-sandbox")
+        .fields(&format!("status.podIP={ip},status.phase=Running"));
+    let list = pods
+        .list(&lp)
+        .await
+        .map_err(|e| K8sError::new("listing sandbox pods by IP", e))?;
+    Ok(sandbox_pod(&list.items, ip))
+}
+
+/// The one pod in `pods` that is Running at `ip`. Two answers is no answer:
+/// the IP names no single sandbox.
+fn sandbox_pod(pods: &[Pod], ip: std::net::IpAddr) -> Option<SandboxPod> {
+    let ip = ip.to_string();
+    let mut matching = pods.iter().filter(|pod| {
+        pod.status.as_ref().is_some_and(|status| {
+            status.phase.as_deref() == Some("Running") && status.pod_ip.as_deref() == Some(&ip)
+        })
+    });
+    let pod = matching.next()?;
+    if matching.next().is_some() {
+        return None;
+    }
+    let labels = pod.metadata.labels.as_ref()?;
+    Some(SandboxPod {
+        sandbox_id: labels.get("moatless.io/sandbox-id")?.clone(),
+        network_profile: labels.get("moatless.io/network-profile").cloned(),
+    })
 }
 
 /// A managed sandbox Deployment, reduced to what the reaper cycle needs.
@@ -145,7 +194,56 @@ pub async fn delete_orphaned_task_resources(k8s: &K8sClient, task_id: &str) {
 
 #[cfg(test)]
 mod tests {
+    use k8s_openapi::api::core::v1::PodStatus;
+
     use super::*;
+
+    fn pod(ip: &str, phase: &str, sandbox: Option<&str>) -> Pod {
+        let mut labels = std::collections::BTreeMap::new();
+        if let Some(sandbox) = sandbox {
+            labels.insert("moatless.io/sandbox-id".to_string(), sandbox.to_string());
+        }
+        labels.insert(
+            "moatless.io/network-profile".to_string(),
+            "smoke".to_string(),
+        );
+        Pod {
+            metadata: ObjectMeta {
+                labels: Some(labels),
+                ..Default::default()
+            },
+            status: Some(PodStatus {
+                phase: Some(phase.to_string()),
+                pod_ip: Some(ip.to_string()),
+                ..Default::default()
+            }),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn only_one_running_labelled_pod_at_the_ip_is_an_answer() {
+        let ip: std::net::IpAddr = "10.0.1.5".parse().unwrap();
+        let running = pod("10.0.1.5", "Running", Some("task-1"));
+        assert_eq!(
+            sandbox_pod(std::slice::from_ref(&running), ip),
+            Some(SandboxPod {
+                sandbox_id: "task-1".to_string(),
+                network_profile: Some("smoke".to_string()),
+            })
+        );
+        assert_eq!(
+            sandbox_pod(&[pod("10.0.1.5", "Pending", Some("t"))], ip),
+            None
+        );
+        assert_eq!(
+            sandbox_pod(&[pod("10.0.1.6", "Running", Some("t"))], ip),
+            None
+        );
+        assert_eq!(sandbox_pod(&[pod("10.0.1.5", "Running", None)], ip), None);
+        let other = pod("10.0.1.5", "Running", Some("task-2"));
+        assert_eq!(sandbox_pod(&[running, other], ip), None);
+    }
 
     #[test]
     fn collect_ids_from_meta_dedupes_and_skips_unlabeled() {

@@ -103,6 +103,24 @@ impl SandboxCallers {
             GenerationError::Lookup(_) => CallerError::Upstream(e.to_string()),
         })?;
 
+        self.scope(sandbox_id, Some(claims.user_id), claims.task_id)
+            .await
+    }
+
+    /// Read the Sandbox `sandbox_id` names, for a caller identified by its pod
+    /// rather than a task token: an egress zone's gateway.
+    pub async fn sandbox(&self, sandbox_id: &str) -> Result<SandboxScope, CallerError> {
+        self.scope(sandbox_id.to_string(), None, None).await
+    }
+
+    /// `token_user` is the presented token's user; without a token the
+    /// Sandbox's acting user stands in, and a Sandbox with none is refused.
+    async fn scope(
+        &self,
+        sandbox_id: String,
+        token_user: Option<String>,
+        task_id: Option<String>,
+    ) -> Result<SandboxScope, CallerError> {
         let workspace_id = self
             .sandboxes
             .workspace_id(&sandbox_id)
@@ -123,13 +141,16 @@ impl SandboxCallers {
                 CallerError::Upstream("Failed to read the sandbox".to_string())
             })?
             .unwrap_or_default();
+        let token_user = token_user
+            .or_else(|| identity.acting_user_id.clone())
+            .ok_or_else(|| CallerError::Unauthorized("The sandbox acts for no user".to_string()))?;
         Ok(SandboxScope {
             attribution: identity.attribution(),
             user: identity
                 .acting_user_id
-                .unwrap_or_else(|| claims.user_id.clone()),
-            token_user: claims.user_id,
-            task: recorded_task(claims.task_id, &sandbox_id),
+                .unwrap_or_else(|| token_user.clone()),
+            token_user,
+            task: recorded_task(task_id, &sandbox_id),
             sandbox: sandbox_id,
             workspace: workspace_id,
             run_as: identity.pinned_run_as,

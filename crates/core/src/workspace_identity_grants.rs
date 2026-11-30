@@ -5,6 +5,7 @@ use std::collections::BTreeMap;
 
 use serde::Deserialize;
 
+use crate::egress_zones::EgressZones;
 use crate::sandbox_identities::SandboxIdentities;
 
 /// One Workspace's grant: the values its `.moatless/workspaces.json` entry may
@@ -36,6 +37,11 @@ pub struct WorkspaceIdentityGrant {
     /// placed repositories' pull requests and feature branches.
     #[serde(default)]
     pub github_policy: Option<GitHubPolicyGrant>,
+    /// The egress zone the Workspace's sandboxes reach the outside through.
+    /// A zone gateway refuses a sandbox whose grant names another zone, so a
+    /// Workspace that only sets the zone's `networkProfile` gets nothing.
+    #[serde(default)]
+    pub zone: Option<String>,
 }
 
 /// A write the GitHub and git proxies refuse unless a grant names it.
@@ -145,13 +151,35 @@ impl WorkspaceIdentityGrants {
         Ok(())
     }
 
-    /// True iff some grant names a service, a `githubPolicy` or sets
+    /// Refuses a grant naming a zone `zones` does not define, or a zone other
+    /// than its `networkProfile`: the profile is what routes the pod there.
+    pub fn check_zones(&self, zones: &EgressZones) -> Result<(), String> {
+        for grant in &self.0 {
+            let Some(zone) = &grant.zone else {
+                continue;
+            };
+            let at = format!("{}/{}", grant.repository, grant.workspace);
+            if zones.get(zone).is_none() {
+                return Err(format!(
+                    "{at}: zone `{zone}` is not defined by SANDBOX_EGRESS_ZONES"
+                ));
+            }
+            if grant.network_profile.as_deref() != Some(zone.as_str()) {
+                return Err(format!(
+                    "{at}: zone `{zone}` needs networkProfile `{zone}` in the same grant"
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// True iff some grant names a service, a `githubPolicy`, a zone, or sets
     /// [`WorkspaceIdentityGrant::agent_admin`], so a Workspace's grant is
     /// worth reading.
     pub fn grants_proxy_access(&self) -> bool {
-        self.0
-            .iter()
-            .any(|g| g.agent_admin || !g.services.is_empty() || g.github_policy.is_some())
+        self.0.iter().any(|g| {
+            g.agent_admin || !g.services.is_empty() || g.github_policy.is_some() || g.zone.is_some()
+        })
     }
 
     /// True iff some grant sets [`WorkspaceIdentityGrant::agent_admin`].
@@ -308,6 +336,39 @@ mod tests {
             err.starts_with("a/b/default: networkProfile 'cluster-raeder'"),
             "{err}"
         );
+    }
+
+    #[test]
+    fn a_zone_must_be_defined_and_match_the_profile() {
+        let zones = EgressZones::from_env(|key| {
+            match key {
+                "SANDBOX_EGRESS_ZONES" => {
+                    Some(r#"{"smoke":{"gatewayHost":"g","clusterIp":"172.20.200.10"}}"#)
+                }
+                "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20"),
+                "EGRESS_AUTHZ_TOKEN" => Some("t"),
+                _ => None,
+            }
+            .map(str::to_string)
+        })
+        .unwrap();
+        let grants = |json: &str| WorkspaceIdentityGrants::parse(json).unwrap();
+
+        let ok = grants(
+            r#"[{"repository":"a/b","workspace":"smoke","networkProfile":"smoke","zone":"smoke"}]"#,
+        );
+        assert!(ok.check_zones(&zones).is_ok());
+        assert!(ok.grants_proxy_access());
+
+        let undefined = grants(
+            r#"[{"repository":"a/b","workspace":"s","networkProfile":"prod","zone":"prod"}]"#,
+        );
+        let err = undefined.check_zones(&zones).unwrap_err();
+        assert!(err.contains("`prod` is not defined"), "{err}");
+
+        let mismatched = grants(r#"[{"repository":"a/b","workspace":"s","zone":"smoke"}]"#);
+        let err = mismatched.check_zones(&zones).unwrap_err();
+        assert!(err.contains("needs networkProfile `smoke`"), "{err}");
     }
 
     #[test]

@@ -401,3 +401,283 @@ the `ingress:` list indent.
 {{ toYaml . }}
 {{- end }}
 {{- end }}
+
+{{/*
+Network profiles the base sandbox policies leave out, as a YAML list under
+`profiles`: sealed egressProxy.profiles, every egress zone, and
+networkPolicy.sandbox.excludedProfiles.
+*/}}
+{{- define "moatless.sandboxExcludedProfiles" -}}
+{{- $names := list -}}
+{{- if and .Values.egressProxy.enabled .Values.egressProxy.sealEgress }}
+{{- range .Values.egressProxy.profiles }}{{ $names = append $names . }}{{ end -}}
+{{- end }}
+{{- range $name, $_ := .Values.egressZones.zones }}{{ $names = append $names $name }}{{ end -}}
+{{- range .Values.networkPolicy.sandbox.excludedProfiles }}{{ $names = append $names . }}{{ end -}}
+{{- dict "profiles" ($names | uniq) | toYaml -}}
+{{- end -}}
+
+{{/*
+SANDBOX_EGRESS_ZONES: egressZones.zones without the chart-only `networkPolicy`,
+`gateway` and `extraEgress`.
+Fails on a zone without backend.serviceClusterIP, since its pods could not
+reach the backend.
+*/}}
+{{- define "moatless.egressZonesJson" -}}
+{{- $out := dict -}}
+{{- range $name, $zone := .Values.egressZones.zones }}
+{{- $_ := set $out $name (omit $zone "networkPolicy" "gateway" "extraEgress") }}
+{{- end -}}
+{{- if and $out (not .Values.backend.serviceClusterIP) -}}
+{{- fail "egressZones.zones needs backend.serviceClusterIP: a zone pod has no DNS" -}}
+{{- end -}}
+{{- if $out }}{{ $out | toJson }}{{ end -}}
+{{- end -}}
+
+{{/*
+A zone gateway's Deployment and Service name. Takes (list profile zone).
+*/}}
+{{- define "moatless.zoneGatewayName" -}}
+{{- $profile := index . 0 -}}
+{{- $gw := (index . 1).gateway | default dict -}}
+{{- $gw.name | default (printf "%s-gateway" $profile) | trunc 63 | trimSuffix "-" -}}
+{{- end -}}
+
+{{/*
+A zone gateway's Envoy config. One filter chain per route host, chosen by SNI,
+and a plain-HTTP relay listener for `services`. In each, ext_authz runs first,
+so the backend never sees an injected credential or signature. A route with
+`awsSigning` picks its signing role from the placeholder key ID in the
+sandbox's own signature. `@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
+Takes a dict: profile, gateway, routes, authzHost, authzPort.
+*/}}
+{{- define "moatless.zoneGatewayEnvoy" -}}
+{{- $gw := .gateway -}}
+{{- $authzFilter := dict "maxRequestBytes" ($gw.maxRequestBytes | default 1048576 | int) -}}
+# File-based SDS needs a node identity.
+node: {id: {{ printf "zone-%s" .profile | quote }}, cluster: {{ printf "zone-%s" .profile | quote }}}
+admin:
+  address:
+    socket_address: {address: 0.0.0.0, port_value: 9901}
+static_resources:
+  listeners:
+    - name: zone
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 8443}
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        {{- range $i, $route := .routes }}
+        - filter_chain_match:
+            server_names: [{{ $route.host | quote }}]
+          transport_socket:
+            name: envoy.transport_sockets.tls
+            typed_config:
+              "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
+              common_tls_context:
+                tls_certificates:
+                  - certificate_chain: {filename: /etc/envoy-tls/tls.crt}
+                    private_key: {filename: /etc/envoy-tls/tls.key}
+          filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: route_{{ $i }}
+                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
+                route_config:
+                  virtual_hosts:
+                    - name: route_{{ $i }}
+                      domains: ["*"]
+                      {{- with $route.removeResponseHeaders }}
+                      response_headers_to_remove: {{ toJson . }}
+                      {{- end }}
+                      routes:
+                        {{- if $route.awsSigning }}
+                        {{- range $route.awsSigning.accounts }}
+                        - match:
+                            prefix: "/"
+                            headers:
+                              - name: authorization
+                                string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
+                          request_headers_to_remove: [x-amz-security-token]
+                          route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
+                          typed_per_filter_config:
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                            envoy.filters.http.aws_request_signing:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigningPerRoute
+                              stat_prefix: {{ printf "account_%s" .keyId | quote }}
+                              aws_request_signing:
+                                {{- include "moatless.zoneGatewayAwsSigning" (dict "signing" $route.awsSigning "account" .) | nindent 32 }}
+                        {{- end }}
+                        {{- else }}
+                        - match: {prefix: "/"}
+                          route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
+                          typed_per_filter_config:
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                        {{- end }}
+                http_filters:
+                  {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
+                  {{- with $route.credential }}
+                  - name: envoy.filters.http.credential_injector
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.credential_injector.v3.CredentialInjector
+                      overwrite: true
+                      credential:
+                        name: envoy.http.injected_credentials.generic
+                        typed_config:
+                          "@type": type.googleapis.com/envoy.extensions.http.injected_credentials.generic.v3.Generic
+                          header: {{ .header | quote }}
+                          credential:
+                            name: {{ .file | quote }}
+                            sds_config:
+                              path_config_source:
+                                path: /var/run/zone-credentials/{{ .file }}.yaml
+                                watched_directory: {path: /var/run/zone-credentials}
+                  {{- end }}
+                  {{- if $route.awsSigning }}
+                  # Every request matches an account route, whose config replaces this one.
+                  - name: envoy.filters.http.aws_request_signing
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigning
+                      {{- include "moatless.zoneGatewayAwsSigning" (dict "signing" $route.awsSigning "account" dict) | nindent 22 }}
+                  {{- end }}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+        {{- end }}
+    {{- with $gw.services }}
+    - name: relay
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 8080}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: relay
+                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
+                route_config:
+                  virtual_hosts:
+                    - name: relay
+                      domains: ["*"]
+                      routes:
+                        {{- range . }}
+                        - match: {path_separated_prefix: {{ printf "/proxy/%s" .name | quote }}}
+                          route:
+                            cluster: {{ printf "service_%s" .name | quote }}
+                            host_rewrite_literal: {{ .upstream.host | quote }}
+                            regex_rewrite:
+                              pattern: {regex: {{ printf "^/proxy/%s/?" .name | quote }}}
+                              substitution: /
+                            timeout: {{ .timeout | default "60s" }}
+                          typed_per_filter_config:
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                        {{- end }}
+                http_filters:
+                  {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    {{- end }}
+  clusters:
+    - name: moatless_authz
+      type: STRICT_DNS
+      connect_timeout: 2s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: {http2_protocol_options: {}}
+      load_assignment:
+        cluster_name: moatless_authz
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
+    {{- range $i, $route := .routes }}
+    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host)) | nindent 4 }}
+    {{- end }}
+    {{- range $gw.services }}
+    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host) | nindent 4 }}
+    {{- end }}
+{{- end -}}
+
+{{- define "moatless.zoneGatewayAccessLog" -}}
+access_log:
+  - name: envoy.access_loggers.stdout
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+{{- end -}}
+
+{{- define "moatless.zoneGatewayAuthzPerRoute" -}}
+envoy.filters.http.ext_authz:
+  "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+  check_settings:
+    context_extensions: {zone: {{ . | quote }}}
+{{- end -}}
+
+{{- define "moatless.zoneGatewayAuthz" -}}
+- name: envoy.filters.http.ext_authz
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthz
+    transport_api_version: V3
+    failure_mode_allow: false
+    status_on_error: {code: ServiceUnavailable}
+    with_request_body:
+      max_request_bytes: {{ .maxRequestBytes }}
+      allow_partial_message: false
+      pack_as_bytes: true
+    grpc_service:
+      envoy_grpc: {cluster_name: moatless_authz}
+      timeout: 2s
+      initial_metadata:
+        - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
+{{- end -}}
+
+{{/*
+SigV4 settings for one account: the gateway's own Pod Identity role, or that
+role assuming `assumeRole`. Takes a dict: signing, account.
+*/}}
+{{- define "moatless.zoneGatewayAwsSigning" -}}
+service_name: {{ required "awsSigning.service is required" .signing.service | quote }}
+region: {{ required "awsSigning.region is required" .signing.region | quote }}
+use_unsigned_payload: false
+credential_provider:
+  custom_credential_provider_chain: true
+  {{- if .account.assumeRole }}
+  assume_role_credential_provider:
+    role_arn: {{ .account.assumeRole | quote }}
+    role_session_name: {{ printf "zone-%s" .account.keyId | quote }}
+    credential_provider:
+      custom_credential_provider_chain: true
+      container_credential_provider: {}
+  {{- else }}
+  container_credential_provider: {}
+  {{- end }}
+{{- end -}}
+
+{{- define "moatless.zoneGatewayCluster" -}}
+- name: {{ .name }}
+  type: STRICT_DNS
+  connect_timeout: 5s
+  load_assignment:
+    cluster_name: {{ .name }}
+    endpoints:
+      - lb_endpoints:
+          - endpoint:
+              address:
+                socket_address: {address: {{ .address | quote }}, port_value: {{ .port }}}
+  transport_socket:
+    name: envoy.transport_sockets.tls
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.UpstreamTlsContext
+      sni: {{ .sni | quote }}
+      common_tls_context:
+        validation_context:
+          trusted_ca: {filename: /etc/ssl/certs/ca-certificates.crt}
+          match_typed_subject_alt_names:
+            - san_type: DNS
+              matcher: {exact: {{ .sni | quote }}}
+{{- end -}}

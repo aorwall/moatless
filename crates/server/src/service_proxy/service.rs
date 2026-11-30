@@ -3,7 +3,8 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use moatless_core::service_proxies::ServiceProxy;
+use moatless_core::proxy_rules::{Caller, NormalPath, Verdict};
+use moatless_core::service_proxies::{Injection, ServiceProxy};
 use moatless_ports::identity::SecretResolver;
 use moatless_sandbox_control::secrets::{
     resolve_brokered_secret, resolve_task_actor, resolve_workspace_credentials,
@@ -35,6 +36,47 @@ pub enum ServiceProxyError {
     NoCredential(String),
     #[error("{0}")]
     Upstream(String),
+}
+
+/// A request [`ServiceProxyGateway::authorize`] allows: the rule that allowed
+/// it and the credential to inject.
+pub(crate) struct Decision {
+    pub rule: String,
+    pub secret: String,
+}
+
+/// The headers that carry `secret` to `service`'s upstream; none for a
+/// `query` credential, which goes in the URL instead. Refuses a value that is
+/// not visible ASCII, such as a secret with a trailing newline, rather than
+/// sending the request without its credential.
+pub(crate) fn injected_headers(
+    service: &ServiceProxy,
+    secret: &str,
+) -> Result<Vec<(String, String)>, ServiceProxyError> {
+    let headers = match &service.credential.inject {
+        Injection::Bearer => vec![("authorization".to_string(), format!("Bearer {secret}"))],
+        Injection::Header { name, prefix } => vec![(name.clone(), format!("{prefix}{secret}"))],
+        Injection::Basic { username } => {
+            use base64::Engine as _;
+            let encoded =
+                base64::engine::general_purpose::STANDARD.encode(format!("{username}:{secret}"));
+            vec![("authorization".to_string(), format!("Basic {encoded}"))]
+        }
+        Injection::Query { .. } => Vec::new(),
+    };
+    let visible = |value: &str| {
+        value
+            .bytes()
+            .all(|b| b == b'\t' || (b' '..=b'~').contains(&b))
+    };
+    if !headers.iter().all(|(_, value)| visible(value)) {
+        warn!(service = %service.name, "The service credential is not a valid header value");
+        return Err(ServiceProxyError::Upstream(format!(
+            "The {} credential is not a valid header value",
+            service.name
+        )));
+    }
+    Ok(headers)
 }
 
 /// Holds the per-service HTTP clients and the ports a request resolves
@@ -93,8 +135,85 @@ impl ServiceProxyGateway {
         self.clients.get(service)
     }
 
+    /// The first half of a request's decision: the service `name` names, on
+    /// for `scope`, and the decoded path the rules see. The caller reads the
+    /// body within the service's limit before [`Self::authorize`].
+    pub(crate) async fn admit(
+        &self,
+        scope: &SandboxScope,
+        name: &str,
+        path_and_query: &str,
+    ) -> Result<(&ServiceProxy, NormalPath), ServiceProxyError> {
+        let service = self
+            .access
+            .services()
+            .get(name)
+            .ok_or_else(|| ServiceProxyError::UnknownService(name.to_string()))?;
+        self.check_enabled(scope, service).await?;
+        // The rules see the decoded path while the upstream gets the raw one,
+        // deliberately: an encoded `/` or `.` decodes into something a rule can
+        // refuse, and re-encoding could change what the upstream reads.
+        let path = NormalPath::parse(path_and_query)
+            .map_err(|e| ServiceProxyError::BadPath(format!("Refused {path_and_query}: {e}")))?;
+        Ok((service, path))
+    }
+
+    /// The second half: the rule that allows `method` on `path` with `body`,
+    /// and the credential to inject.
+    pub(crate) async fn authorize(
+        &self,
+        scope: &SandboxScope,
+        service: &ServiceProxy,
+        path: &NormalPath,
+        method: &str,
+        body: &[u8],
+    ) -> Result<Decision, ServiceProxyError> {
+        if body.len() > service.limits.request_body_bytes {
+            return Err(ServiceProxyError::TooLarge(
+                service.limits.request_body_bytes,
+            ));
+        }
+        let rule = match service.rules.check(
+            method,
+            path,
+            Caller {
+                service_account: scope.service_account.as_deref(),
+                user: Some(&scope.user),
+            },
+            Some(body),
+        ) {
+            Verdict::Allow(rule) => rule,
+            verdict => {
+                let reason = match verdict {
+                    Verdict::BodyRefused(rule) => format!("body_rule:{rule}"),
+                    Verdict::QueryRefused(rule) => format!("query_rule:{rule}"),
+                    _ => "no_rule".to_string(),
+                };
+                warn!(
+                    proxy = "service",
+                    service = %service.name,
+                    sandbox_id = %scope.sandbox,
+                    workspace_id = %scope.workspace,
+                    method,
+                    path = path.as_str(),
+                    reason,
+                    enforced = true,
+                    "Proxy request outside its policy"
+                );
+                return Err(ServiceProxyError::Refused(format!(
+                    "The {} service proxy allows no {method} {}: its rules in \
+                     SERVICE_PROXIES_JSON list what it forwards",
+                    service.name,
+                    path.as_str()
+                )));
+            }
+        };
+        let secret = self.credential(scope, service).await?;
+        Ok(Decision { rule, secret })
+    }
+
     /// Refuses `service` unless `scope`'s Workspace has it on.
-    pub(super) async fn check_enabled(
+    async fn check_enabled(
         &self,
         scope: &SandboxScope,
         service: &ServiceProxy,
@@ -116,7 +235,7 @@ impl ServiceProxyGateway {
     }
 
     /// The secret `service` presents for `scope`'s run-as identity.
-    pub(super) async fn credential(
+    async fn credential(
         &self,
         scope: &SandboxScope,
         service: &ServiceProxy,

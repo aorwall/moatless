@@ -256,6 +256,21 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         s3_client,
     );
 
+    if let Some((port, token, authz)) = crate::compose::egress_zones::egress_authz(
+        &config,
+        &ports,
+        reaper_k8s.as_ref(),
+        app_state.service_proxy.clone(),
+    ) {
+        supervisor.supervise(
+            "egress-authz-server",
+            // Readiness: every zone gateway refuses all traffic without it,
+            // which fails closed but stops each zone's Tasks.
+            Criticality::Readiness,
+            crate::egress_authz::spawn_egress_authz_server(port, &token, authz, cancel.clone()),
+        );
+    }
+
     let (domain_router, domain_api) = crate::compose::http::domain_routes(&app_state);
     router = router.merge(domain_router);
     api.merge(domain_api);

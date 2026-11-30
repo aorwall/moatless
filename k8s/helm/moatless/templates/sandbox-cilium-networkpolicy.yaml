@@ -6,6 +6,7 @@ disable the category CIDR rules (set categories.* to false). Cilium's FQDN
 matching supersedes the brittle CIDR approach for hardened environments.
 */ -}}
 {{- if and .Values.kubernetes.enabled .Values.networkPolicy.sandbox.enabled .Values.networkPolicy.sandbox.cilium.enabled -}}
+{{- $excluded := index (fromYaml (include "moatless.sandboxExcludedProfiles" .)) "profiles" -}}
 {{- $sandboxNamespace := include "moatless.sandboxNamespace" . -}}
 {{- $releaseNamespace := .Release.Namespace -}}
 apiVersion: cilium.io/v2
@@ -20,14 +21,14 @@ spec:
     matchLabels:
       app.kubernetes.io/name: moatless-sandbox
       app.kubernetes.io/component: sandbox
-    {{- if and .Values.egressProxy.enabled .Values.egressProxy.sealEgress .Values.egressProxy.profiles }}
-    # Sealed profiles are excluded as in sandbox-networkpolicy.yaml: this
-    # policy's FQDN allows would otherwise reopen their internet egress.
+    {{- with $excluded }}
+    # Excluded profiles are governed by their own policy alone: this policy's
+    # additive allows would otherwise reopen their internet egress.
     matchExpressions:
       - key: moatless.io/network-profile
         operator: NotIn
         values:
-          {{- range .Values.egressProxy.profiles }}
+          {{- range . }}
           - {{ . | quote }}
           {{- end }}
     {{- end }}

@@ -1,0 +1,68 @@
+{{- /*
+One NetworkPolicy per egress zone (egressZones.zones). A zone pod reaches the
+backend and its zone gateway and nothing else, DNS included: the backend gives
+it `hostAliases` instead. The base sandbox policy leaves these pods out
+(moatless.sandboxExcludedProfiles), so this policy also carries the ingress
+rules, or any pod could dial the sandbox gRPC server.
+*/}}
+{{- if .Values.kubernetes.enabled }}
+{{- $ns := include "moatless.sandboxNamespace" . }}
+{{- $fullname := include "moatless.fullname" . }}
+{{- range $profile, $zone := .Values.egressZones.zones }}
+{{- $policy := $zone.networkPolicy }}
+{{- if and $zone.gateway $zone.gateway.enabled }}
+{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list 8443 8080) (list 8443) (not (empty $zone.gateway.services))) }}
+{{- end }}
+{{- $policy = required (printf "egressZones.zones.%s needs gateway.enabled or networkPolicy" $profile) $policy }}
+{{- if or (has $profile $.Values.egressProxy.profiles) (hasKey $.Values.sandboxAccess.profiles $profile) (hasKey $.Values.networkPolicy.sandbox.profileEgress $profile) }}
+{{- fail (printf "egressZones.zones.%s is also an egressProxy, sandboxAccess or profileEgress profile: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
+{{- end }}
+---
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: {{ printf "%s-zone-%s" $fullname $profile | trunc 63 | trimSuffix "-" }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "moatless.labels" $ | nindent 4 }}
+    moatless.io/network-profile: {{ $profile }}
+spec:
+  podSelector:
+    matchLabels:
+      moatless.io/network-profile: {{ $profile }}
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    {{- include "moatless.sandboxIngressRules" $ | nindent 4 }}
+  egress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $.Release.Namespace }}
+          podSelector:
+            matchLabels:
+              app.kubernetes.io/name: {{ include "moatless.name" $ }}
+              app.kubernetes.io/component: backend
+      ports:
+        - protocol: TCP
+          port: {{ $.Values.backend.grpcPort }}
+        - protocol: TCP
+          port: 8080
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ required (printf "egressZones.zones.%s.networkPolicy.gatewayNamespace is required" $profile) $policy.gatewayNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml (required (printf "egressZones.zones.%s.networkPolicy.gatewayPodLabels is required" $profile) $policy.gatewayPodLabels) | nindent 14 }}
+      ports:
+        {{- range (required (printf "egressZones.zones.%s.networkPolicy.ports is required" $profile) $policy.ports) }}
+        - protocol: TCP
+          port: {{ . }}
+        {{- end }}
+    {{- with $zone.extraEgress }}
+    {{- toYaml . | nindent 4 }}
+    {{- end }}
+{{- end }}
+{{- end }}

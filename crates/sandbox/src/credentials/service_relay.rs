@@ -1,10 +1,10 @@
 //! The loopback listener a pod's tools reach a service proxy through.
 //!
-//! `{SERVICE_RELAY_ORIGIN}/{service}/…` is forwarded to the backend's
-//! `/proxy/{service}/…` with the task token current at that moment, so a tool
-//! keeps working across token rotation. The relay knows no service list: the
-//! backend decides what each Workspace may reach, and injects the credential
-//! the pod never holds.
+//! `{SERVICE_RELAY_ORIGIN}/{service}/…` is forwarded to `/proxy/{service}/…`
+//! on the backend, or on the zone gateway in front of it, with the task token
+//! current at that moment, so a tool keeps working across token rotation. The
+//! relay knows no service list: the backend decides what each Workspace may
+//! reach, and injects the credential the pod never holds.
 
 use std::sync::Arc;
 
@@ -25,7 +25,8 @@ use crate::backend_client::BackendClient;
 #[derive(Clone)]
 pub struct ServiceRelayState {
     pub backend_client: Arc<dyn BackendClient>,
-    /// `BACKEND_API_URL` without a trailing `/`. `None` refuses every request.
+    /// [`crate::config::Config::service_relay_upstream`] without a trailing
+    /// `/`. `None` refuses every request.
     pub backend_url: Option<String>,
     pub http: reqwest::Client,
 }
@@ -74,7 +75,7 @@ async fn relay(State(state): State<ServiceRelayState>, request: Request) -> Resp
     let Some(backend_url) = state.backend_url.as_deref() else {
         return error(
             StatusCode::SERVICE_UNAVAILABLE,
-            "This sandbox has no BACKEND_API_URL, so it reaches no service proxy",
+            "This sandbox has no BACKEND_API_URL or SERVICE_RELAY_UPSTREAM, so it reaches no service proxy",
         );
     };
     let path_and_query = parts.uri.path_and_query().map_or("/", |p| p.as_str());

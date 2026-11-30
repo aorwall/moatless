@@ -177,3 +177,143 @@ fn service_account_outside_the_allowlist_refuses_the_pod() {
         "an empty allowlist restricts nothing"
     );
 }
+
+fn zone_config(privileged: bool, proxy_url: Option<&str>) -> Config {
+    let proxy = proxy_url.map_or_default(|url| format!(r#","proxyUrl":"{url}""#));
+    let mut config = test_config();
+    config.sandbox.egress_proxy_url = Some("http://squid:3128".to_string());
+    config.sandbox.egress_proxy_profiles = vec!["smoke".to_string()];
+    let zones = format!(
+        r#"{{"smoke":{{"gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
+            "clusterIp":"172.20.200.10","relayUpstream":"http://smoke-gateway.moatless-gateways.svc.cluster.local:8080",
+            "hostAliases":["api.example.com"],"caConfigMap":"zone-ca","env":{{"AWS_REGION":"eu-north-1"}},
+            "privileged":{privileged}{proxy}}}}}"#
+    );
+    config.sandbox.egress_zones =
+        moatless_core::egress_zones::EgressZones::from_env(|key| match key {
+            "SANDBOX_EGRESS_ZONES" => Some(zones.clone()),
+            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
+            _ => None,
+        })
+        .unwrap();
+    config
+}
+
+fn smoke_plan() -> ProvisionPlan {
+    let mut plan = test_plan();
+    plan.repo_config.network_profile = Some("smoke".to_string());
+    plan
+}
+
+/// A zone pod reaches the gateway and the backend through `/etc/hosts`, and
+/// trusts the zone CA through a bundle the init container builds.
+#[test]
+fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
+    let pod = build_pod(
+        &zone_config(false, None),
+        "task-1",
+        &smoke_plan(),
+        None,
+        None,
+    )
+    .unwrap();
+    let spec = pod.spec.as_ref().unwrap();
+
+    let aliases = spec.host_aliases.as_ref().unwrap();
+    assert_eq!(aliases[0].ip, "172.20.200.10");
+    assert_eq!(
+        aliases[0].hostnames.as_deref().unwrap(),
+        [
+            "smoke-gateway.moatless-gateways.svc.cluster.local",
+            "api.example.com"
+        ]
+    );
+    assert_eq!(aliases[1].ip, "172.20.0.20");
+    assert_eq!(
+        aliases[1].hostnames.as_deref().unwrap(),
+        ["moatless-backend.test.svc.cluster.local"]
+    );
+
+    let env = sandbox_env(&pod);
+    let value = |key: &str| {
+        env.iter()
+            .find(|e| e.name == key)
+            .and_then(|e| e.value.clone())
+    };
+    assert_eq!(
+        value("SSL_CERT_FILE").as_deref(),
+        Some("/etc/moatless/zone-trust/ca-bundle.crt")
+    );
+    assert_eq!(
+        value("AWS_CA_BUNDLE").as_deref(),
+        Some("/etc/moatless/zone-trust/ca-bundle.crt")
+    );
+    assert_eq!(value("AWS_REGION").as_deref(), Some("eu-north-1"));
+    assert_eq!(
+        value("NODE_EXTRA_CA_CERTS").as_deref(),
+        Some("/etc/moatless/zone-ca/ca.crt")
+    );
+    assert_eq!(
+        value("SERVICE_RELAY_UPSTREAM").as_deref(),
+        Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:8080")
+    );
+    assert!(
+        value("HTTPS_PROXY").is_none(),
+        "a zone without proxyUrl takes no Squid proxy either"
+    );
+
+    let init = spec.init_containers.as_ref().unwrap();
+    assert!(init.iter().any(|c| c.name == "prepare-zone-trust"));
+    let volumes = spec.volumes.as_ref().unwrap();
+    let ca = volumes.iter().find(|v| v.name == "zone-ca").unwrap();
+    assert_eq!(ca.config_map.as_ref().unwrap().name, "zone-ca");
+}
+
+/// A zone's forward proxy keeps the hosts the gateway terminates off `CONNECT`.
+#[test]
+fn a_zone_proxy_skips_the_aliased_hosts() {
+    let config = zone_config(
+        false,
+        Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:3128"),
+    );
+    let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
+    let env = sandbox_env(&pod);
+    let value = |key: &str| {
+        env.iter()
+            .find(|e| e.name == key)
+            .and_then(|e| e.value.clone())
+    };
+    assert_eq!(
+        value("HTTPS_PROXY").as_deref(),
+        Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:3128")
+    );
+    assert_eq!(
+        value("NO_PROXY").as_deref(),
+        Some("localhost,.svc.cluster.local,api.example.com")
+    );
+}
+
+/// A privileged zone refuses the `dind` sidecar; an ordinary zone keeps it.
+#[test]
+fn a_privileged_zone_refuses_docker_access() {
+    let mut plan = smoke_plan();
+    plan.repo_config.docker_access = Some(true);
+    let err = build_pod(&zone_config(true, None), "task-1", &plan, None, None).unwrap_err();
+    assert!(err.contains("refuses dockerAccess"), "{err}");
+    assert!(build_pod(&zone_config(false, None), "task-1", &plan, None, None).is_ok());
+}
+
+/// A profile that names no zone gets no aliases and no trust bundle.
+#[test]
+fn a_pod_outside_every_zone_is_unchanged() {
+    let pod = build_pod(&zone_config(true, None), "task-1", &test_plan(), None, None).unwrap();
+    let spec = pod.spec.as_ref().unwrap();
+    assert!(spec.host_aliases.is_none());
+    assert!(
+        spec.init_containers
+            .iter()
+            .flatten()
+            .all(|c| c.name != "prepare-zone-trust")
+    );
+}

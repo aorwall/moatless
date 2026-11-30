@@ -19,7 +19,6 @@ use moatless_types::secret::SecretsConfig;
 use moatless_types::ui_rpc::T3UiRpcConfig;
 
 use crate::feature_flags::FeatureFlags;
-use crate::sandbox_identities::SandboxIdentities;
 
 pub use crate::agent_fallback_order::AgentFallbackOrder;
 pub use crate::http_config::HttpConfig;
@@ -522,19 +521,11 @@ pub struct SandboxConfig {
     /// Env `SANDBOX_EGRESS_PROXY_NO_PROXY` (default covers localhost, the
     /// cluster domain, RFC-1918, and the link-local metadata IP).
     pub egress_proxy_no_proxy: String,
+    /// See [`crate::egress_zones::EgressZones::from_env`].
+    pub egress_zones: crate::egress_zones::EgressZones,
     /// The backend's own values for [`LOCAL_PASSTHROUGH_ENV`], which a local
     /// sandbox process (`SANDBOX_PROVIDER=local`) inherits.
     pub local_passthrough_env: Vec<(String, String)>,
-}
-
-impl SandboxConfig {
-    /// The network profiles and service accounts a Workspace may name: every
-    /// profile the chart selects, and the allowlisted accounts.
-    pub fn identities(&self) -> SandboxIdentities {
-        let mut profiles = self.network_profiles.clone();
-        profiles.extend(self.egress_proxy_profiles.iter().cloned());
-        SandboxIdentities::new(profiles, self.allowed_service_accounts.clone())
-    }
 }
 
 /// The backend environment a local sandbox process takes: no model credential,
@@ -962,6 +953,8 @@ impl Config {
                     "localhost,127.0.0.1,::1,.svc,.svc.cluster.local,.cluster.local,\
                      10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.169.254,kubernetes.default",
                 ),
+                egress_zones: crate::egress_zones::EgressZones::from_env(env_opt)
+                    .map_err(ConfigError::Invalid)?,
                 local_passthrough_env: LOCAL_PASSTHROUGH_ENV
                     .iter()
                     .filter_map(|key| Some(((*key).to_string(), env::var(key).ok()?)))
@@ -1161,6 +1154,10 @@ impl Config {
         self.workspace_sync
             .identity_grants
             .check_github_policy()
+            .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
+        self.workspace_sync
+            .identity_grants
+            .check_zones(&self.sandbox.egress_zones)
             .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
 
         if self
@@ -1469,6 +1466,7 @@ impl Config {
                 allowed_service_accounts: vec![],
                 role_identities: crate::sandbox_identities::RoleIdentities::default(),
                 egress_proxy_no_proxy: "localhost,.svc.cluster.local".into(),
+                egress_zones: crate::egress_zones::EgressZones::default(),
                 local_passthrough_env: vec![],
             },
             proxy: ProxyConfig {

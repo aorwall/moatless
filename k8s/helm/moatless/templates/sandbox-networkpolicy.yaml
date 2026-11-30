@@ -1,4 +1,5 @@
 {{- if and .Values.kubernetes.enabled .Values.networkPolicy.sandbox.enabled -}}
+{{- $excluded := index (fromYaml (include "moatless.sandboxExcludedProfiles" .)) "profiles" -}}
 {{- $sandboxNamespace := include "moatless.sandboxNamespace" . -}}
 {{- $releaseNamespace := .Release.Namespace -}}
 {{- $sandboxCats := .Values.networkPolicy.sandbox.categories -}}
@@ -15,16 +16,14 @@ spec:
     matchLabels:
       app.kubernetes.io/name: moatless-sandbox
       app.kubernetes.io/component: sandbox
-    {{- if and .Values.egressProxy.enabled .Values.egressProxy.sealEgress .Values.egressProxy.profiles }}
-    # Pods in an egress-proxy profile are governed solely by their own
-    # sealed-egress NetworkPolicy (sandbox-egress-profile-networkpolicy.yaml).
-    # Exclude them here so this broad policy's additive allow rules don't leak
-    # internet back to them.
+    {{- with $excluded }}
+    # Excluded profiles are governed by their own policy alone: this policy's
+    # additive allows would otherwise reopen their internet egress.
     matchExpressions:
       - key: moatless.io/network-profile
         operator: NotIn
         values:
-          {{- range .Values.egressProxy.profiles }}
+          {{- range . }}
           - {{ . | quote }}
           {{- end }}
     {{- end }}

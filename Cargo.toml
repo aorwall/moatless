@@ -52,6 +52,7 @@ base64 = { version = "0.23" }
 chrono = { version = "0.4" }
 clap = { version = "4" }
 claude-agent-sdk = { path = "crates/claude-agent-sdk" }
+envoy-types = { version = "0.7" }
 futures = { version = "0.3" }
 hex = { version = "0.4" }
 hkdf = { version = "0.13" }

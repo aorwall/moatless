@@ -32,6 +32,7 @@ mod placement;
 mod pod;
 mod security;
 mod tokens;
+mod zone;
 
 #[cfg(test)]
 mod tests;
@@ -43,3 +44,4 @@ pub use pod::{
 };
 pub(crate) use security::validate_service_account;
 pub use tokens::{SandboxAuthTokens, mint_sandbox_tokens};
+pub(crate) use zone::validate_zone;

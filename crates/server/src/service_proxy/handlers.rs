@@ -6,12 +6,12 @@ use axum::body::Body;
 use axum::extract::State;
 use axum::http::{HeaderMap, HeaderName, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use moatless_core::proxy_rules::{Caller, NormalPath, Verdict};
+use moatless_core::proxy_rules::NormalPath;
 use moatless_core::service_proxies::{Injection, ServiceProxy};
 use moatless_types::http::RelayedUpstreamFailure;
 use tracing::{info, warn};
 
-use super::service::{ServiceProxyError, ServiceProxyGateway};
+use super::service::{Decision, ServiceProxyError, ServiceProxyGateway, injected_headers};
 use crate::proxy::caller::{CallerError, SandboxScope};
 use crate::proxy::forward::{bearer_token, forwards, stream_back};
 
@@ -70,58 +70,13 @@ pub(super) async fn forward(
     headers: &HeaderMap,
     body: Body,
 ) -> Result<Response, ServiceProxyError> {
-    let service = gateway
-        .access
-        .services()
-        .get(name)
-        .ok_or_else(|| ServiceProxyError::UnknownService(name.to_string()))?;
-    gateway.check_enabled(scope, service).await?;
-
-    // The rules see the decoded path while the upstream gets the raw one,
-    // deliberately: an encoded `/` or `.` decodes into something a rule can
-    // refuse, and re-encoding could change what the upstream reads.
-    let path = NormalPath::parse(path_and_query)
-        .map_err(|e| ServiceProxyError::BadPath(format!("Refused {path_and_query}: {e}")))?;
+    let (service, path) = gateway.admit(scope, name, path_and_query).await?;
     let body = axum::body::to_bytes(body, service.limits.request_body_bytes)
         .await
         .map_err(|_| ServiceProxyError::TooLarge(service.limits.request_body_bytes))?;
-    let rule = match service.rules.check(
-        method.as_str(),
-        &path,
-        Caller {
-            service_account: scope.service_account.as_deref(),
-            user: Some(&scope.user),
-        },
-        Some(&body),
-    ) {
-        Verdict::Allow(rule) => rule,
-        verdict => {
-            let reason = match verdict {
-                Verdict::BodyRefused(rule) => format!("body_rule:{rule}"),
-                Verdict::QueryRefused(rule) => format!("query_rule:{rule}"),
-                _ => "no_rule".to_string(),
-            };
-            warn!(
-                proxy = "service",
-                service = %service.name,
-                sandbox_id = %scope.sandbox,
-                workspace_id = %scope.workspace,
-                %method,
-                path = path.as_str(),
-                reason,
-                enforced = true,
-                "Proxy request outside its policy"
-            );
-            return Err(ServiceProxyError::Refused(format!(
-                "The {} service proxy allows no {method} {}: its rules in SERVICE_PROXIES_JSON \
-                 list what it forwards",
-                service.name,
-                path.as_str()
-            )));
-        }
-    };
-
-    let secret = gateway.credential(scope, service).await?;
+    let Decision { rule, secret } = gateway
+        .authorize(scope, service, &path, method.as_str(), &body)
+        .await?;
     let client = gateway
         .client(&service.name)
         .ok_or_else(|| ServiceProxyError::Upstream("No client for this service".to_string()))?;
@@ -132,7 +87,7 @@ pub(super) async fn forward(
             request = request.header(header_name, value);
         }
     }
-    request = inject(request, service, &secret);
+    request = inject(request, service, &secret)?;
     let response = request.send().await.map_err(|error| {
         warn!(%error, service = %service.name, "A service proxy request did not reach its upstream");
         ServiceProxyError::Upstream(format!("{} is unreachable", service.name))
@@ -218,18 +173,19 @@ fn carries_credential(name: &HeaderName, service: &ServiceProxy) -> bool {
 }
 
 fn inject(
-    request: reqwest::RequestBuilder,
+    mut request: reqwest::RequestBuilder,
     service: &ServiceProxy,
     secret: &str,
-) -> reqwest::RequestBuilder {
-    match &service.credential.inject {
-        Injection::Bearer => request.bearer_auth(secret),
-        Injection::Header { name, prefix } => {
-            request.header(name.as_str(), format!("{prefix}{secret}"))
-        }
-        Injection::Basic { username } => request.basic_auth(username, Some(secret)),
-        Injection::Query { .. } => request,
+) -> Result<reqwest::RequestBuilder, ServiceProxyError> {
+    for (name, value) in injected_headers(service, secret)? {
+        let mut value = reqwest::header::HeaderValue::from_str(&value)
+            .map_err(|e| ServiceProxyError::Upstream(e.to_string()))?;
+        // Sensitive, as `bearer_auth` and `basic_auth` mark it, so no debug
+        // print of the request shows the credential.
+        value.set_sensitive(true);
+        request = request.header(name, value);
     }
+    Ok(request)
 }
 
 impl IntoResponse for ServiceProxyError {

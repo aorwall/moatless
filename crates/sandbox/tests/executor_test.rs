@@ -149,6 +149,7 @@ fn test_config() -> Config {
         log_level: "info".to_string(),
         backend_grpc_url: "http://localhost:50051".to_string(),
         backend_api_url: None,
+        service_relay_upstream: None,
         user_auth_token: None,
         bootstrap_token: None,
         grpc_key: None,

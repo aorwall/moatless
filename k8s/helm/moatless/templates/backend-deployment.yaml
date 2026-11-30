@@ -84,6 +84,11 @@ spec:
             - containerPort: {{ .Values.backend.grpcPort | default 50051 }}
               name: grpc
               protocol: TCP
+            {{- if .Values.egressZones.zones }}
+            - containerPort: {{ .Values.egressZones.authz.port }}
+              name: egress-authz
+              protocol: TCP
+            {{- end }}
           env:
             {{- if .Values.proxy.previews.enabled }}
             - name: PROXY_DOMAIN
@@ -306,6 +311,19 @@ spec:
               value: {{ .Values.kubernetes.sandboxCacheHostRoot | quote }}
             - name: K8S_BACKEND_SERVICE_HOST
               value: {{ printf "%s-backend" (include "moatless.fullname" .) | quote }}
+            {{- with include "moatless.egressZonesJson" . }}
+            - name: SANDBOX_EGRESS_ZONES
+              value: {{ . | quote }}
+            - name: K8S_BACKEND_SERVICE_IP
+              value: {{ $.Values.backend.serviceClusterIP | quote }}
+            - name: EGRESS_AUTHZ_PORT
+              value: {{ $.Values.egressZones.authz.port | quote }}
+            - name: EGRESS_AUTHZ_TOKEN
+              valueFrom:
+                secretKeyRef:
+                  name: {{ required "egressZones.authz.tokenSecret.name is required with any zone" $.Values.egressZones.authz.tokenSecret.name }}
+                  key: {{ $.Values.egressZones.authz.tokenSecret.key }}
+            {{- end }}
             {{- if .Values.egressProxy.enabled }}
             # Route sandbox pods in egressProxy.profiles through the in-cluster
             # egress proxy (templates/egress-proxy.yaml) via HTTPS_PROXY.

@@ -8,6 +8,9 @@ metadata:
     app.kubernetes.io/component: backend
 spec:
   type: ClusterIP
+  {{- with .Values.backend.serviceClusterIP }}
+  clusterIP: {{ . }}
+  {{- end }}
   ports:
     - port: 8080
       targetPort: http
@@ -21,6 +24,12 @@ spec:
       targetPort: grpc
       protocol: TCP
       name: grpc
+    {{- if .Values.egressZones.zones }}
+    - port: {{ .Values.egressZones.authz.port }}
+      targetPort: egress-authz
+      protocol: TCP
+      name: egress-authz
+    {{- end }}
   selector:
     {{- include "moatless.selectorLabels" . | nindent 4 }}
     app.kubernetes.io/component: backend

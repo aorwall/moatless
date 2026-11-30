@@ -738,8 +738,9 @@ privilege gate.
 
 Admins are checked too, against the names this chart defines. The backend
 answers 400 to a write whose `networkProfile` is not a `sandboxAccess.profiles`
-key, an `egressProxy.profiles` entry, a `networkPolicy.sandbox.profileEgress`
-key or one of `kubernetes.extraNetworkProfiles`, so a typo fails at write time
+key, an `egressProxy.profiles` entry, an `egressZones.zones` key, a
+`networkPolicy.sandbox.profileEgress` key or one of
+`kubernetes.extraNetworkProfiles`, so a typo fails at write time
 instead of yielding a pod no policy selects. `sandboxServiceAccount` is
 restricted only once `kubernetes.allowedSandboxServiceAccounts` is non-empty.
 From then on the backend permits the listed accounts and the ones this chart
@@ -781,6 +782,111 @@ this feature exists to remove.
 > `networkPolicy.sandbox.extraIngress`, whatever
 > `networkPolicy.sandbox.restrictIngress` says: the base policy excludes those
 > pods, so it cannot restrict them. Add any other source to `extraIngress`.
+
+### Egress zones
+
+An `egressZones.zones` entry is a network profile whose sandboxes reach the
+outside only through one zone gateway, an Envoy Deployment. The gateway asks
+the backend's ext_authz service about every request. Set `gateway.enabled` to
+deploy it from this chart, or set `networkPolicy` to select a gateway you run
+elsewhere. For each zone the chart renders a NetworkPolicy, and that policy
+allows egress only to the backend and the zone's gateway pods. The base
+sandbox policies leave these pods out. A zone pod has no DNS. The backend gives
+it `hostAliases` for these hosts:
+
+- the gateway;
+- the zone's `hostAliases`;
+- the backend Service, at `backend.serviceClusterIP`. A zone fails the render
+  without this value.
+
+The backend serves the `ext_authz` service on `egressZones.authz.port`
+(default 50053) and does not use the sandbox gRPC port for it. No sandbox
+policy admits this port. Each gateway sets these in its `ext_authz` filter:
+
+- `initial_metadata` `authorization: Bearer <token>`, where the token is the
+  Secret key that `egressZones.authz.tokenSecret` names;
+- the context extension `zone: <profile>`;
+- `with_request_body` with `allow_partial_message: false` and a
+  `max_request_bytes` at least the largest service body limit. The backend
+  refuses a `/proxy/{service}` request whose body arrives incomplete.
+
+The backend identifies the caller as the Running sandbox pod at the source IP.
+It then requires the Workspace's grant to name that zone, so only the
+Workspaces whose grant names it can use it.
+
+#### The chart's zone gateway
+
+With `gateway.enabled`, the chart renders these in `egressZones.gateways.namespace`
+(default `moatless-gateways`): a ServiceAccount, the Envoy ConfigMap, a
+Deployment, a Service at the zone's `clusterIp`, a PodDisruptionBudget and a
+NetworkPolicy. `gatewayHost` must be that Service's name,
+`<profile>-gateway.<namespace>.svc.cluster.local`.
+
+Each `gateway.routes` entry is one host. Envoy does these steps for a request
+to it:
+
+1. Terminates TLS with `gateway.tlsSecret`, chosen by SNI. A host with no route
+   fails the handshake.
+2. Asks the backend's ext_authz service, sending the body. It answers 503 when
+   the backend is unreachable.
+3. Sets the route's `credential.header` from
+   `/var/run/zone-credentials/<file>.yaml`, replacing the sandbox's own value.
+4. Forwards to `upstream` over TLS, checking the certificate for the host.
+5. Drops `removeResponseHeaders` from the response, so a session cookie never
+   reaches the sandbox.
+
+A route with `awsSigning` replaces step 3: Envoy signs the request with SigV4
+as the account its key ID names. The sandbox signs with placeholder profiles,
+for example a credentials file in the `caConfigMap` that `env` names:
+
+```ini
+[default]
+aws_access_key_id = nonprod
+aws_secret_access_key = zone
+
+[prod]
+aws_access_key_id = prod
+aws_secret_access_key = zone
+```
+
+An account with `assumeRole` signs as that role, assumed from the gateway's
+own; the others sign as the gateway's role. A key ID with no account gets 404.
+Give the gateway egress to STS and to the Pod Identity agent.
+
+`gateway.services` adds a plain-HTTP listener on 8080 for the sandbox's service
+relay. Set the zone's `relayUpstream` to `http://<gatewayHost>:8080`. Envoy
+strips `/proxy/<name>`, and the backend's ext_authz answer adds the
+credential, as the backend's own service proxy would. A service whose
+credential goes in the query string is refused.
+
+Create these before you enable a gateway:
+
+- `gateway.tlsSecret`, a `kubernetes.io/tls` Secret in the gateway namespace.
+  Its certificate covers every route host, and the CA in `caConfigMap`
+  signs it.
+- The `egressZones.authz.tokenSecret` Secret in the gateway namespace too. The
+  token must be URL-safe: `openssl rand -hex 32`.
+- The namespace, or set `egressZones.gateways.createNamespace`.
+
+A credential file is an Envoy SDS file that a sidecar in `gateway.extraContainers`
+writes to the `credentials` volume. Envoy reloads it when the file is moved
+into place, so write a temporary file and rename it:
+
+```yaml
+resources:
+  - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+    name: api-token
+    generic_secret: {secret: {inline_string: "Bearer <token>"}}
+```
+
+Envoy serves no route until every credential file exists.
+`gateway.egress` adds the NetworkPolicy rules the sidecars need, and
+`egressZones.gateways.dnsEgress` holds the DNS rule.
+
+`networkPolicy.sandbox.excludedProfiles` leaves other profiles out of the base
+policies too. Use it for a profile that a policy outside the chart seals, such
+as an umbrella-owned `sealed-egress`. Give that policy its own ingress rules:
+the base policy no longer restricts those pods.
 
 ### Ingress Parameters
 

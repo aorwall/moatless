@@ -240,7 +240,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 async fn spawn_service_relay(state: &SandboxState, registrar: &crate::supervisor::Registrar) {
     let relay = service_relay::ServiceRelayState::new(
         Arc::clone(&state.backend_client),
-        state.config.backend_api_url.as_deref(),
+        state.config.service_relay_upstream.as_deref(),
         state.config.http.github,
     );
     match service_relay::serve(relay, SERVICE_RELAY_ADDR, state.lifecycle_cancel.clone()).await {

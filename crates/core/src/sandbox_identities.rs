@@ -44,6 +44,17 @@ impl SandboxIdentities {
     }
 }
 
+impl crate::config::SandboxConfig {
+    /// The network profiles and service accounts a Workspace may name: every
+    /// profile the chart selects, every zone, and the allowlisted accounts.
+    pub fn identities(&self) -> SandboxIdentities {
+        let mut profiles = self.network_profiles.clone();
+        profiles.extend(self.egress_proxy_profiles.iter().cloned());
+        profiles.extend(self.egress_zones.profiles().map(str::to_string));
+        SandboxIdentities::new(profiles, self.allowed_service_accounts.clone())
+    }
+}
+
 /// A service account and the network profile that lets it reach the API server.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]

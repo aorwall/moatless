@@ -180,6 +180,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         log_level: "info".to_string(),
         backend_grpc_url: "http://localhost:50051".to_string(),
         backend_api_url: gateway().map(|(backend, _)| backend),
+        service_relay_upstream: None,
         user_auth_token: None,
         bootstrap_token: None,
         grpc_key: None,

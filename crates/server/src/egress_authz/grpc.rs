@@ -1,0 +1,279 @@
+//! Envoy's `envoy.service.auth.v3.Authorization` over [`EgressAuthz`].
+
+use std::net::{IpAddr, SocketAddr};
+use std::sync::Arc;
+
+use envoy_types::ext_authz::v3::pb::{
+    Authorization, AuthorizationServer, CheckRequest, CheckResponse, HeaderAppendAction,
+    HttpStatusCode,
+};
+use envoy_types::ext_authz::v3::{
+    CheckRequestExt, CheckResponseExt, DeniedHttpResponseBuilder, OkHttpResponseBuilder,
+};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use tonic::{Request, Response, Status};
+use tracing::info;
+
+use super::service::{EgressAuthz, Verdict, ZoneRequest};
+
+/// The context extension each gateway's `ext_authz` filter sets to its zone.
+const ZONE_EXTENSION: &str = "zone";
+
+struct AuthzService {
+    authz: Arc<EgressAuthz>,
+    /// `Bearer <EGRESS_AUTHZ_TOKEN>`, compared with the call's metadata.
+    expected: String,
+}
+
+#[tonic::async_trait]
+impl Authorization for AuthzService {
+    async fn check(
+        &self,
+        request: Request<CheckRequest>,
+    ) -> Result<Response<CheckResponse>, Status> {
+        let presented = request
+            .metadata()
+            .get("authorization")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default();
+        if !constant_time_eq(presented.as_bytes(), self.expected.as_bytes()) {
+            return Err(Status::unauthenticated(
+                "This listener answers zone gateways only",
+            ));
+        }
+        let response = match zone_request(request.get_ref()) {
+            Ok(zone_request) => respond(self.authz.check(&zone_request).await),
+            Err(message) => respond(Verdict::Deny {
+                status: 400,
+                message,
+            }),
+        };
+        Ok(Response::new(response))
+    }
+}
+
+/// The [`ZoneRequest`] a `CheckRequest` describes, or why it describes none.
+fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
+    let attributes = check
+        .attributes
+        .as_ref()
+        .ok_or("The check carries no attributes")?;
+    let zone = attributes
+        .context_extensions
+        .get(ZONE_EXTENSION)
+        .ok_or("The gateway sets no `zone` context extension")?
+        .clone();
+    let source: IpAddr = check
+        .get_client_address()
+        .ok_or("The check carries no source address")?
+        .parse()
+        .map_err(|e| format!("The source address is not an IP: {e}"))?;
+    let http = attributes
+        .request
+        .as_ref()
+        .and_then(|request| request.http.as_ref())
+        .ok_or("The check carries no HTTP request")?;
+    let body = if http.raw_body.is_empty() {
+        http.body.clone().into_bytes()
+    } else {
+        http.raw_body.clone()
+    };
+    let header = |name: &str| http.headers.get(name).map(String::as_str);
+    let declared = header("content-length").and_then(|len| len.trim().parse::<usize>().ok());
+    let body_complete = header("x-envoy-auth-partial-body") != Some("true")
+        && declared.map_or(
+            !(body.is_empty() && header("transfer-encoding").is_some()),
+            |len| len == body.len(),
+        );
+    Ok(ZoneRequest {
+        zone,
+        source,
+        host: http.host.clone(),
+        method: http.method.clone(),
+        path: http.path.clone(),
+        body,
+        body_complete,
+    })
+}
+
+fn respond(verdict: Verdict) -> CheckResponse {
+    let mut response = CheckResponse::new();
+    match verdict {
+        Verdict::Allow { headers, remove } => {
+            let mut ok = OkHttpResponseBuilder::new();
+            for (name, value) in headers {
+                ok.add_header(
+                    name,
+                    value,
+                    Some(HeaderAppendAction::OverwriteIfExistsOrAdd),
+                    false,
+                );
+            }
+            for name in remove {
+                ok.remove_header(name);
+            }
+            response.set_status(Status::ok("")).set_http_response(ok);
+        }
+        Verdict::Deny { status, message } => {
+            let mut denied = DeniedHttpResponseBuilder::new();
+            denied
+                .set_http_status(http_status(status))
+                .set_body(serde_json::json!({ "message": message }).to_string())
+                .add_header("content-type", "application/json", None, false);
+            response
+                .set_status(Status::permission_denied(message))
+                .set_http_response(denied);
+        }
+    }
+    response
+}
+
+fn http_status(status: u16) -> HttpStatusCode {
+    match status {
+        400 => HttpStatusCode::BadRequest,
+        404 => HttpStatusCode::NotFound,
+        413 => HttpStatusCode::PayloadTooLarge,
+        424 => HttpStatusCode::FailedDependency,
+        503 => HttpStatusCode::ServiceUnavailable,
+        _ => HttpStatusCode::Forbidden,
+    }
+}
+
+fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
+    left.len() == right.len()
+        && left
+            .iter()
+            .zip(right)
+            .fold(0u8, |acc, (l, r)| acc | (l ^ r))
+            == 0
+}
+
+/// Spawn the `ext_authz` listener on `port`, for the root supervisor to own.
+pub(crate) fn spawn_egress_authz_server(
+    port: u16,
+    token: &str,
+    authz: Arc<EgressAuthz>,
+    cancel: CancellationToken,
+) -> JoinHandle<()> {
+    let service = AuthzService {
+        authz,
+        expected: format!("Bearer {token}"),
+    };
+    tokio::spawn(async move {
+        let addr = SocketAddr::from(([0, 0, 0, 0], port));
+        info!(port, "Starting egress zone ext_authz server");
+        if let Err(e) = tonic::transport::Server::builder()
+            .add_service(AuthorizationServer::new(service))
+            .serve_with_shutdown(addr, async move { cancel.cancelled().await })
+            .await
+        {
+            tracing::error!(error = %e, "Egress zone ext_authz server failed");
+        }
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use envoy_types::pb::envoy::config::core::v3::{Address, SocketAddress, address};
+    use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
+    use envoy_types::pb::envoy::service::auth::v3::attribute_context::{
+        HttpRequest, Peer, Request as AttrRequest,
+    };
+
+    use super::*;
+
+    fn check(ip: &str, zone: Option<&str>) -> CheckRequest {
+        CheckRequest {
+            attributes: Some(AttributeContext {
+                source: Some(Peer {
+                    address: Some(Address {
+                        address: Some(address::Address::SocketAddress(SocketAddress {
+                            address: ip.to_string(),
+                            ..Default::default()
+                        })),
+                    }),
+                    ..Default::default()
+                }),
+                request: Some(AttrRequest {
+                    http: Some(HttpRequest {
+                        method: "POST".to_string(),
+                        host: "api.example.com:443".to_string(),
+                        path: "/v1/cases?x=1".to_string(),
+                        body: "{}".to_string(),
+                        ..Default::default()
+                    }),
+                    ..Default::default()
+                }),
+                context_extensions: zone
+                    .map_or_default(|z| [(ZONE_EXTENSION.to_string(), z.to_string())].into()),
+                ..Default::default()
+            }),
+        }
+    }
+
+    #[test]
+    fn a_check_names_the_zone_source_and_request() {
+        let request = zone_request(&check("10.0.1.5", Some("smoke"))).unwrap();
+        assert_eq!(request.zone, "smoke");
+        assert_eq!(request.source.to_string(), "10.0.1.5");
+        assert_eq!(request.host, "api.example.com:443");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.path, "/v1/cases?x=1");
+        assert_eq!(&request.body[..], b"{}");
+
+        assert!(request.body_complete, "no length and no transfer-encoding");
+        assert!(zone_request(&check("10.0.1.5", None)).is_err());
+        assert!(zone_request(&check("not-an-ip", Some("smoke"))).is_err());
+    }
+
+    #[test]
+    fn a_body_shorter_than_its_length_or_marked_partial_is_incomplete() {
+        let with = |headers: &[(&str, &str)]| {
+            let mut check = check("10.0.1.5", Some("smoke"));
+            let http = check
+                .attributes
+                .as_mut()
+                .and_then(|a| a.request.as_mut())
+                .and_then(|r| r.http.as_mut())
+                .unwrap();
+            http.headers = headers
+                .iter()
+                .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
+                .collect();
+            zone_request(&check).unwrap().body_complete
+        };
+        assert!(with(&[("content-length", "2")]));
+        assert!(!with(&[("content-length", "4096")]));
+        assert!(!with(&[
+            ("content-length", "2"),
+            ("x-envoy-auth-partial-body", "true")
+        ]));
+        assert!(with(&[("transfer-encoding", "chunked")]));
+        assert!(with(&[]), "an HTTP/2 request may carry no length");
+    }
+
+    #[test]
+    fn a_verdict_becomes_an_ok_or_a_denied_response() {
+        let allowed = respond(Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer s".into())],
+            remove: vec!["cookie".into()],
+        });
+        assert_eq!(allowed.status.unwrap().code, 0);
+        let denied = respond(Verdict::Deny {
+            status: 403,
+            message: "no".into(),
+        });
+        assert_eq!(
+            denied.status.unwrap().code,
+            i32::from(tonic::Code::PermissionDenied)
+        );
+    }
+
+    #[test]
+    fn tokens_compare_whole() {
+        assert!(constant_time_eq(b"Bearer abc", b"Bearer abc"));
+        assert!(!constant_time_eq(b"Bearer abc", b"Bearer abd"));
+        assert!(!constant_time_eq(b"Bearer ab", b"Bearer abc"));
+    }
+}

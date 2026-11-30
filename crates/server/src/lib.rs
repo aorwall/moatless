@@ -18,6 +18,7 @@ pub mod agent_harness_access;
 pub mod app;
 pub mod app_administration;
 pub mod compose;
+mod egress_authz;
 pub mod event_handler;
 pub mod feature_flags;
 pub mod file_storage;

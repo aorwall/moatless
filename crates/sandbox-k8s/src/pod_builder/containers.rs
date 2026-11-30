@@ -4,6 +4,7 @@
 use super::env::{env_var, redact_url_userinfo};
 use super::placement::{resolve_sandbox_image, resolve_sandbox_size};
 use super::security::{app_security_context, privileged_security_context};
+use super::zone::{zone_env, zone_for};
 use super::*;
 
 /// Whether this repo opted into Docker access (privileged dind sidecar).
@@ -353,7 +354,10 @@ pub(super) fn build_sandbox_container(
     // the in-cluster allowlist proxy. The paired per-profile NetworkPolicy
     // blocks direct internet egress, so the proxy's hostname allowlist is the
     // only way out. NO_PROXY keeps in-cluster traffic (backend gRPC, DNS) direct.
-    if let (Some(proxy_url), Some(profile)) = (
+    // A zone profile takes its proxy from the zone instead.
+    if let Some(zone) = zone_for(config, plan) {
+        env.extend(zone_env(config, zone));
+    } else if let (Some(proxy_url), Some(profile)) = (
         config.sandbox.egress_proxy_url.as_deref(),
         plan.repo_config
             .network_profile

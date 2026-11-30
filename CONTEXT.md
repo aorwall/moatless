@@ -74,7 +74,8 @@ user. An ungranted value is dropped with a sync warning. Its `services` list
 opens an `availability: granted` **Service proxy** to that Workspace. Its
 `githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
 merging, pushing tags or the default branch, and repositories it does not
-place.
+place. Its `zone` admits the Workspace to the **Egress zone** its
+`networkProfile` names.
 
 **Service proxy**:
 An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
@@ -85,6 +86,20 @@ Workspace that lists it in `services` and whose **Identity grant** lists it too.
 A rule naming `serviceAccounts` or `users` applies only to a pod running as one
 of those accounts or acting for one of those Moatless users.
 _Avoid_: integration (that is an **Adapter**)
+
+**Egress zone**:
+A network profile, defined in `SANDBOX_EGRESS_ZONES`, whose Sandboxes reach
+the outside only through that zone's **Zone gateway**. The pod has no DNS:
+`/etc/hosts` maps the gateway, the hosts the gateway terminates TLS for, and
+the backend. The pod trusts the zone's private CA. A `privileged` zone refuses
+`dockerAccess`.
+_Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
+
+**Zone gateway**:
+The Envoy Deployment in front of one **Egress zone**, which the chart deploys
+when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
+about each request, and adds the zone's credentials itself, so the Sandbox
+holds none.
 
 **Org sync**:
 The backend job that registers every repository of a configured GitHub

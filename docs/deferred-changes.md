@@ -437,6 +437,14 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | A WebSocket upgrade is not proxied | `crates/server/src/service_proxy/handlers.rs::forward` buffers one request body and streams one response; Grafana Live and other upgrades fail | When a tool behind a service proxy needs a WebSocket |
 | A pod learns a newly enabled service only on its next credential fetch | `crates/server/src/sandbox/grpc_server/credentials.rs::get_credentials` adds `expose.urlEnv`; the pod's refresher fetches again on its own schedule | When an opt-in is reported as not taking effect in a running Task |
 
+## Egress zones
+
+`crates/server/src/egress_authz` answers each zone gateway's `ext_authz` check.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A zone's allowed hosts are its TLS hosts alone | `crates/server/src/egress_authz/service.rs::reaches` reads `EgressZone::host_aliases` | When the `default` zone forwards `CONNECT`. Then add the workspace egress allowlist |
+
 ## GitHub proxy policy
 
 `crates/server/src/github_policy` decides which writes the GitHub API proxy and the git proxy's `receive-pack` forward. It defaults to `GITHUB_PROXY_POLICY_MODE=enforce`; the Soap nonprod deployment pins `log`.

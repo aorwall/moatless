@@ -9,4 +9,5 @@ mod service;
 
 pub use access::{GrantReader, ServiceAccess};
 pub use routes::service_proxy_router;
-pub use service::ServiceProxyGateway;
+pub(crate) use service::injected_headers;
+pub use service::{ServiceProxyError, ServiceProxyGateway};

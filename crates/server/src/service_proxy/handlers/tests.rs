@@ -500,3 +500,45 @@ fn a_proxy_uri_splits_into_the_service_and_its_path() {
     let bare: Uri = "/proxy/grafana".parse().unwrap();
     assert_eq!(split(&bare), ("grafana".to_string(), "/".to_string()));
 }
+
+#[test]
+fn injected_headers_follow_the_injection_style() {
+    let one = |inject: serde_json::Value| {
+        let json = serde_json::json!({ "svc": {
+            "upstream": "https://svc.example.com",
+            "credential": { "secret": "SVC_TOKEN", "inject": inject },
+            "availability": "all",
+            "rules": [{ "methods": ["GET"], "path": "/**" }]
+        }});
+        ServiceProxies::parse(Some(&json.to_string()))
+            .unwrap()
+            .iter()
+            .next()
+            .cloned()
+            .unwrap()
+    };
+    let pair = |name: &str, value: &str| vec![(name.to_string(), value.to_string())];
+
+    let bearer = one(serde_json::json!({ "style": "bearer" }));
+    assert_eq!(
+        injected_headers(&bearer, "s3cret").unwrap(),
+        pair("authorization", "Bearer s3cret")
+    );
+    let basic = one(serde_json::json!({ "style": "basic", "username": "bot" }));
+    assert_eq!(
+        injected_headers(&basic, "s3cret").unwrap(),
+        pair("authorization", "Basic Ym90OnMzY3JldA==")
+    );
+    let custom =
+        one(serde_json::json!({ "style": "header", "name": "X-Api-Key", "prefix": "Key " }));
+    assert_eq!(
+        injected_headers(&custom, "s3cret").unwrap(),
+        pair("X-Api-Key", "Key s3cret")
+    );
+    let query = one(serde_json::json!({ "style": "query", "param": "key" }));
+    assert!(injected_headers(&query, "s3cret").unwrap().is_empty());
+    assert!(
+        injected_headers(&bearer, "s3cret\n").is_err(),
+        "a newline would leave the request without its credential"
+    );
+}

@@ -117,6 +117,8 @@ claude-agent-sdk = { workspace = true, features = ["openapi"] }
 # gRPC (sandbox ↔ backend communication)
 sandbox-proto = { workspace = true }
 tonic = { workspace = true }
+# Envoy's ext_authz types, for the egress zone gateways.
+envoy-types = { workspace = true }
 
 [features]
 # Gate integration tests that need a running PostgreSQL (DATABASE_URL). Forwards

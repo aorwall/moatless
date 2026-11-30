@@ -6,6 +6,7 @@ mod ports;
 pub use ports::{Ports, compose};
 
 pub(crate) mod application;
+pub(crate) mod egress_zones;
 pub(crate) mod http;
 pub(crate) mod infrastructure;
 pub(crate) mod secrets;
