@@ -456,6 +456,13 @@ mod openapi_dump_tests {
     }
 
     #[test]
+    fn dump_includes_the_network_secret_placeholder_endpoint() {
+        let spec = serde_json::to_value(build_merged_openapi()).unwrap();
+
+        assert!(spec["paths"]["/api/v1/secrets/{key}/placeholder"]["get"].is_object());
+    }
+
+    #[test]
     fn dump_includes_the_decision_endpoint() {
         let spec = serde_json::to_value(build_merged_openapi()).unwrap();
 

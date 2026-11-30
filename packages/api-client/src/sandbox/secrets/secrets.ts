@@ -27,6 +27,7 @@ import type {
 import type {
   ErrorBody,
   ListSecretsParams,
+  NetworkSecretPlaceholderResponse,
   PatchSecretRequest,
   PutSecretRequest,
   SecretMetadataResponse,
@@ -667,3 +668,107 @@ export const prefetchPatchSecretQuery = async <TData = Awaited<ReturnType<typeof
 
 
 
+export type getNetworkSecretPlaceholderResponse200 = {
+  data: NetworkSecretPlaceholderResponse
+  status: 200
+}
+
+export type getNetworkSecretPlaceholderResponse401 = {
+  data: ErrorBody
+  status: 401
+}
+
+export type getNetworkSecretPlaceholderResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type getNetworkSecretPlaceholderResponse503 = {
+  data: ErrorBody
+  status: 503
+}
+
+export type getNetworkSecretPlaceholderResponseSuccess = (getNetworkSecretPlaceholderResponse200) & {
+  headers: Headers;
+};
+export type getNetworkSecretPlaceholderResponseError = (getNetworkSecretPlaceholderResponse401 | getNetworkSecretPlaceholderResponse404 | getNetworkSecretPlaceholderResponse503) & {
+  headers: Headers;
+};
+
+export type getNetworkSecretPlaceholderResponse = (getNetworkSecretPlaceholderResponseSuccess | getNetworkSecretPlaceholderResponseError)
+
+export const getGetNetworkSecretPlaceholderUrl = (key: string,) => {
+
+
+
+
+  return `/api/v1/secrets/${key}/placeholder`
+}
+
+/**
+ * @summary The placeholder this sandbox holds for network secret `key`. Only a
+sandbox token can call it.
+ */
+export const getNetworkSecretPlaceholder = async (key: string, options?: Parameters<typeof customInstance>[1]): Promise<getNetworkSecretPlaceholderResponse> => {
+
+  return customInstance<getNetworkSecretPlaceholderResponse>(getGetNetworkSecretPlaceholderUrl(key),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getGetNetworkSecretPlaceholderMutationKey = () => ['getNetworkSecretPlaceholder'] as const;
+
+export const getGetNetworkSecretPlaceholderMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>, TError,GetNetworkSecretPlaceholderMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>, TError,GetNetworkSecretPlaceholderMutationVariables, TContext> => {
+
+const mutationKey = getGetNetworkSecretPlaceholderMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>, GetNetworkSecretPlaceholderMutationVariables> = (props) => {
+          const {key} = props ?? {};
+
+          return  getNetworkSecretPlaceholder(key,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type GetNetworkSecretPlaceholderMutationResult = NonNullable<Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>>
+
+    export type GetNetworkSecretPlaceholderMutationError = ErrorType<ErrorBody>
+    export type GetNetworkSecretPlaceholderMutationVariables = {key: string}
+
+    /**
+ * @summary The placeholder this sandbox holds for network secret `key`. Only a
+sandbox token can call it.
+ */
+export const useGetNetworkSecretPlaceholder = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>, TError,GetNetworkSecretPlaceholderMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof getNetworkSecretPlaceholder>>,
+        TError,
+        GetNetworkSecretPlaceholderMutationVariables,
+        TContext
+      > => {
+      return useMutation(getGetNetworkSecretPlaceholderMutationOptions(options), queryClient);
+    }

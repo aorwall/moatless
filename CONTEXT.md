@@ -104,6 +104,14 @@ when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
 about each request, and adds the zone's credentials itself, so the Sandbox
 holds none.
 
+**Network secret**:
+A user or global secret bound to hosts (`allowedHosts`). A pod holds a
+placeholder, `msk_<KEY>_<mac>`, valid only for its own Sandbox. The **Zone
+gateway**'s check puts the value in place of the placeholder in a request
+header to a bound host that the zone routes, and refuses it anywhere else. Only
+a person binds hosts; a sandbox token cannot bind them or change such a secret.
+_Avoid_: proxied secret (that is a **Service proxy**'s credential)
+
 **Shared zone gateway**:
 One credential-free Envoy `CONNECT` proxy that serves every non-privileged
 **Egress zone** with `sharedGateway: true`. It names no zone in its check, so
@@ -814,7 +822,7 @@ external provider account, by the provider's id, its handle, or the address it
 reports, plus the link back. **AppCredentials** — the deployment-wide OAuth
 credential an Adapter authenticates its own app with, read and rotated.
 **SecretResolver** — the secret values an identity can reach, delivered as
-environment variables. **SecretCatalog** — which secrets exist for a caller, by name
+environment variables; a **Network secret** is left out of that map. **SecretCatalog** — which secrets exist for a caller, by name
 alone, with nothing decrypted. **CodexScopeReader** — the Codex scopes a
 background refresh should sweep. **GitHostTokenIssuer** — the one way to a
 git-host token: an `Actor` — the identity the call is made as — plus a

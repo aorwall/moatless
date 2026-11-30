@@ -14,6 +14,10 @@ pub struct CreateSecretRequestRequest {
     pub label: Option<String>,
     #[serde(default)]
     pub reason: String,
+    /// Hosts to suggest binding the secret to, making it a network secret.
+    /// The person answering sees and can change them.
+    #[serde(default)]
+    pub hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -24,4 +28,5 @@ pub struct SecretRequestResponse {
     pub scope: Scope,
     pub kind: SecretKind,
     pub label: String,
+    pub hosts: Vec<String>,
 }

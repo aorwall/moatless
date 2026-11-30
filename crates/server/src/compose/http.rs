@@ -40,6 +40,9 @@ pub(crate) fn domain_routes(app_state: &AppState) -> (Router, utoipa::openapi::O
         task_event::routes::task_event_router(app_state.clone()),
         plugin::routes::plugin_router(app_state.clone()),
         workspace::routes::workspace_router(app_state.clone()),
+        crate::network_secret_placeholder::network_secret_placeholder_router(
+            app_state.network_secret_placeholders.clone(),
+        ),
     ];
     let mut router = Router::new();
     let mut api = utoipa::openapi::OpenApi::default();

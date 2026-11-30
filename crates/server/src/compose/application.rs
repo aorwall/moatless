@@ -263,6 +263,13 @@ impl AppState {
             secrets.clone(),
             config.http.github_proxy,
         ));
+        let network_secret_placeholders =
+            Arc::new(crate::network_secret_placeholder::PlaceholderLookup::new(
+                sandbox_callers.clone(),
+                secrets.clone(),
+                workspace_resolver.clone(),
+                config.sandbox.task_token_secret.clone(),
+            ));
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(
             sandbox_callers,
             workspace_resolver.clone(),
@@ -466,6 +473,7 @@ impl AppState {
             forgejo_proxy,
             service_proxy,
             model_gateway,
+            network_secret_placeholders,
             agent_harness_access,
             app_administration,
             own_events,

@@ -137,6 +137,8 @@ pub struct AppState {
     pub service_proxy: Arc<crate::service_proxy::ServiceProxyGateway>,
     /// Resolves a pod's model request to an upstream and a credential.
     pub model_gateway: Arc<ModelGateway>,
+    /// Answers `moat secrets placeholder`.
+    pub network_secret_placeholders: Arc<crate::network_secret_placeholder::PlaceholderLookup>,
     /// Codex credential and device-login workflows.
     pub agent_harness_access: Arc<AgentHarnessAccess>,
     /// Installation-wide Adapter and GitHub App workflows.

@@ -227,6 +227,7 @@ export * from './messageType';
 export * from './moatlessToolName';
 export * from './modelUsage';
 export * from './mutateLabelParams';
+export * from './networkSecretPlaceholderResponse';
 export * from './openTaskRoomRequest';
 export * from './openTaskRoomResponse';
 export * from './optionProbability';

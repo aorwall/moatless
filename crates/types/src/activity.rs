@@ -168,6 +168,10 @@ pub struct SecretRequested {
     /// The user whose token asked: the only one who may answer a `user`
     /// request, since the Sandbox resolves user secrets for them.
     pub requested_by: String,
+    /// The hosts the agent suggests binding the secret to. Only the hosts a
+    /// person's answer sends are bound.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub hosts: Vec<String>,
 }
 
 crate::string_enum!(

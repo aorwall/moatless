@@ -41,6 +41,7 @@ pub async fn create_secret_request(
                 kind: req.kind,
                 label: req.label,
                 reason: req.reason,
+                hosts: req.hosts,
             },
         )
         .await?;
@@ -50,5 +51,6 @@ pub async fn create_secret_request(
         scope: asked.scope,
         kind: asked.kind,
         label: asked.label,
+        hosts: asked.hosts,
     }))
 }

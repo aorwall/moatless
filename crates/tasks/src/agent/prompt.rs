@@ -474,7 +474,9 @@ fn build_network_secrets_section(secrets: &[(String, Vec<String>)]) -> String {
          `Authorization: Bearer $KEY`. A placeholder in a URL, a query string or a \
          request body is refused, and so is a request that sends it to another host. \
          Outside an egress zone the placeholder does not work. You cannot read these \
-         values, and you cannot bind a secret to a host: ask a person to do that."
+         values, and you cannot bind a secret to a host: ask a person to do that, with \
+         `moat secret request <KEY> --host <host>`. For a key saved during this turn, \
+         `moat secret placeholder <KEY>` prints its placeholder."
     )
 }
 

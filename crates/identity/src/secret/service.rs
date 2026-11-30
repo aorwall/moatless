@@ -793,7 +793,7 @@ const MAX_ALLOWED_HOSTS: usize = 16;
 
 /// Lowercases, sorts and de-duplicates `hosts`, refusing any that is not a
 /// DNS name with an optional `:port`.
-fn normalize_allowed_hosts(hosts: &[String]) -> Result<Vec<String>, SecretError> {
+pub fn normalize_allowed_hosts(hosts: &[String]) -> Result<Vec<String>, SecretError> {
     if hosts.len() > MAX_ALLOWED_HOSTS {
         return Err(SecretError::BadRequest(format!(
             "a secret may name at most {MAX_ALLOWED_HOSTS} hosts"

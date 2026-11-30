@@ -35,10 +35,22 @@ pub(super) struct SecretRequestAnswerInput {
 
 fn answer_of(answer: &Value) -> Option<Answer> {
     match answer.get("type").and_then(Value::as_str)? {
-        "save" => answer
-            .get("secret")
-            .and_then(Value::as_str)
-            .map(|secret| Answer::Save(secret.to_string())),
+        "save" => {
+            let value = answer.get("secret").and_then(Value::as_str)?.to_string();
+            // Absent from a client that shows no hosts; any other shape is
+            // unreadable rather than read as absent.
+            let hosts = match answer.get("hosts") {
+                None => None,
+                Some(hosts) => Some(
+                    hosts
+                        .as_array()?
+                        .iter()
+                        .map(|host| host.as_str().map(str::to_string))
+                        .collect::<Option<Vec<_>>>()?,
+                ),
+            };
+            Some(Answer::Save { value, hosts })
+        }
         "decline" => Some(Answer::Decline),
         _ => None,
     }

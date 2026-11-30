@@ -97,6 +97,20 @@ pub enum SecretAction {
         /// Task to ask on; defaults to `$TASK_ID`
         #[arg(long)]
         task: Option<String>,
+
+        /// Suggest binding the secret to this host (repeatable), making it a
+        /// network secret: the sandbox then holds a placeholder, never the
+        /// value. The person answering sees and can change the hosts
+        #[arg(long = "host", value_name = "HOST")]
+        hosts: Vec<String>,
+    },
+
+    /// Print this sandbox's placeholder for a network secret, such as one
+    /// saved during this turn. Send it only in a request header to one of
+    /// the secret's hosts
+    Placeholder {
+        /// Secret key
+        key: String,
     },
 
     /// Get metadata for a secret by key
@@ -190,6 +204,7 @@ pub async fn run(
             kind,
             label,
             task,
+            hosts,
         } => {
             request_secret(
                 client,
@@ -200,11 +215,13 @@ pub async fn run(
                     kind: &kind,
                     label: label.as_deref(),
                     task: task.or_else(|| task_id.map(str::to_string)),
+                    hosts: &hosts,
                 },
                 json,
             )
             .await
         }
+        SecretAction::Placeholder { key } => placeholder(client, &key, json).await,
         SecretAction::Set {
             key,
             value,
@@ -461,6 +478,7 @@ struct SecretRequestArgs<'a> {
     kind: &'a str,
     label: Option<&'a str>,
     task: Option<String>,
+    hosts: &'a [String],
 }
 
 async fn request_secret(
@@ -486,6 +504,9 @@ async fn request_secret(
     if let Some(label) = args.label {
         body["label"] = serde_json::Value::String(label.to_string());
     }
+    if !args.hosts.is_empty() {
+        body["hosts"] = serde_json::json!(args.hosts);
+    }
     let resp = client
         .raw_post(&format!("/api/v1/tasks/{task_id}/secret-requests"), &body)
         .await?;
@@ -495,6 +516,20 @@ async fn request_secret(
              end your turn rather than waiting.",
             args.key
         );
+    });
+    Ok(())
+}
+
+async fn placeholder(client: &MoatClient, key: &str, json: bool) -> Result<(), ClientError> {
+    let resp = client
+        .raw_get(&format!("/api/v1/secrets/{key}/placeholder"))
+        .await?;
+    output::emit(json, &resp, || {
+        let get = |field: &str| resp.get(field).and_then(|v| v.as_str()).unwrap_or("-");
+        println!("{}", get("placeholder"));
+        if let Some(hosts) = allowed_hosts(&resp) {
+            eprintln!("Works only in a request header to: {hosts}");
+        }
     });
     Ok(())
 }

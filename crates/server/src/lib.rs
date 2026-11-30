@@ -28,6 +28,7 @@ pub(crate) mod github_policy;
 pub mod github_proxy;
 mod http_trace;
 pub mod model_gateway;
+pub mod network_secret_placeholder;
 mod proxy;
 pub mod reaper;
 mod reaper_decisions;

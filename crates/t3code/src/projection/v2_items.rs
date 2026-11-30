@@ -314,6 +314,7 @@ pub(super) fn secret_request_item(
                 "key": asked.key,
                 "scope": asked.scope,
                 "kind": asked.kind,
+                "hosts": asked.hosts,
             },
         }),
     );

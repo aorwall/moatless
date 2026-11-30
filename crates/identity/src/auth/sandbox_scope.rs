@@ -114,6 +114,8 @@ fn v1<'a>(read: bool, method: &Method, rest: &[&'a str]) -> Reach<'a> {
         ["messages", message, _, ..] => Reach::Message(message),
 
         ["feedback"] | ["users", _, "dm"] | ["adapters", "send"] => Reach::Any,
+        // Answers for the caller's own Sandbox, whatever it names.
+        ["secrets", _, "placeholder"] if read => Reach::Any,
         [
             "decisions" | "github" | "linear" | "uploads" | "events" | "artifacts",
             ..,
@@ -312,6 +314,12 @@ mod tests {
             (Method::POST, "/api/v1/tasks", Reach::Any),
             (Method::GET, "/api/v1/tasks", Reach::Any),
             (Method::GET, "/api/v1/tasks/t1/events/history", Reach::Any),
+            (
+                Method::GET,
+                "/api/v1/secrets/LINEAR_API_KEY/placeholder",
+                Reach::Any,
+            ),
+            (Method::GET, "/api/v1/secrets/s1", Reach::Admin),
             (Method::POST, "/api/v1/tasks/t1/messages", Reach::Any),
             (
                 Method::GET,

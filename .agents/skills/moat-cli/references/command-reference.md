@@ -78,6 +78,20 @@ when a GitHub default branch moves; `moat repos sync-config` runs it at once.
 
 Secrets use the singular `moat secret` group. Automation uses `moat loops`.
 
+A network secret is bound to hosts: the sandbox holds a placeholder, and an
+egress zone's gateway puts the value in place of it in a request header to a
+bound host.
+
+```bash
+moat secret set LINEAR_API_KEY --value - --host api.linear.app   # a person only
+moat secret request LINEAR_API_KEY -r "<why>" --host api.linear.app
+moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
+```
+
+A sandbox token cannot set `--host`, nor change a secret that has hosts. Send a
+placeholder only in a header, never in the URL or the body. Run
+`moat secret placeholder` for a key saved during the current turn.
+
 ## Diagnostics
 
 ```bash

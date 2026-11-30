@@ -134,6 +134,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     use crate::adapters::routes::AdapterApiDoc;
     use crate::feature_flags::FeatureFlagsApiDoc;
     use crate::file_storage::routes::FileStorageApiDoc;
+    use crate::network_secret_placeholder::NetworkSecretPlaceholderApiDoc;
     use crate::repository_sync::routes::RepositorySyncApiDoc;
     use crate::sandbox::routes::SandboxApiDoc;
     use moatless_decisions::routes::DecisionApiDoc;
@@ -206,6 +207,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     merged.merge(RepositoryApiDoc::openapi());
     merged.merge(RepositorySyncApiDoc::openapi());
     merged.merge(SecretApiDoc::openapi());
+    merged.merge(NetworkSecretPlaceholderApiDoc::openapi());
     merged.merge(TagApiDoc::openapi());
     merged.merge(AccessSettingsApiDoc::openapi());
     merged.merge(AdapterApiDoc::openapi());

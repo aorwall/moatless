@@ -6313,6 +6313,68 @@
         }
       }
     },
+    "/api/v1/secrets/{key}/placeholder": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "The placeholder this sandbox holds for network secret `key`. Only a\nsandbox token can call it.",
+        "operationId": "get_network_secret_placeholder",
+        "parameters": [
+          {
+            "name": "key",
+            "in": "path",
+            "description": "Secret key",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The placeholder and the hosts it works for",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NetworkSecretPlaceholderResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a sandbox's own token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No network secret of that key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No task tokens are minted here, or a lookup failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/settings/codex/config": {
       "get": {
         "tags": [
@@ -15655,6 +15717,28 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "NetworkSecretPlaceholderResponse": {
+        "type": "object",
+        "required": [
+          "key",
+          "placeholder",
+          "allowedHosts"
+        ],
+        "properties": {
+          "allowedHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key": {
+            "type": "string"
+          },
+          "placeholder": {
+            "type": "string"
           }
         }
       },

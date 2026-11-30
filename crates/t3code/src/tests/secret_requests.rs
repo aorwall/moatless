@@ -23,6 +23,37 @@ async fn answer(answerer: MockSecretRequestAnswerer, turn_item_id: &str, answer:
 }
 
 #[tokio::test]
+async fn a_saved_answer_carries_the_hosts_the_person_kept() {
+    let mut answerer = MockSecretRequestAnswerer::new();
+    answerer
+        .expect_answer()
+        .withf(|_, _, _, _, answer| {
+            matches!(
+                answer,
+                Answer::Save { hosts: Some(hosts), .. } if hosts == &["api.linear.app".to_string()]
+            )
+        })
+        .times(1)
+        .returning(|_, _, _, _, _| Ok(()));
+
+    let exit = answer(
+        answerer,
+        &format!("item:activity:{ACTIVITY}"),
+        json!({ "type": "save", "secret": "s3cret", "hosts": ["api.linear.app"] }),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+
+    let refused = answer(
+        MockSecretRequestAnswerer::new(),
+        &format!("item:activity:{ACTIVITY}"),
+        json!({ "type": "save", "secret": "s3cret", "hosts": "api.linear.app" }),
+    )
+    .await;
+    assert_eq!(refused["_tag"], "Failure", "{refused}");
+}
+
+#[tokio::test]
 async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
     let mut answerer = MockSecretRequestAnswerer::new();
     answerer
@@ -30,7 +61,7 @@ async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
         .withf(|_, _, task_id, activity_id, answer| {
             task_id == "task-1"
                 && activity_id.to_string() == ACTIVITY
-                && matches!(answer, Answer::Save(value) if value == "s3cret")
+                && matches!(answer, Answer::Save { value, hosts: None } if value == "s3cret")
         })
         .times(1)
         .returning(|_, _, _, _, _| Ok(()));
