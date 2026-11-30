@@ -173,7 +173,7 @@ pub async fn discover_git_repos(workspace_dir: &str) -> Vec<GitRepo> {
         }
     };
 
-    let mut repos = Vec::new();
+    let mut candidates = Vec::new();
     while let Ok(Some(entry)) = entries.next_entry().await {
         let file_type = match entry.file_type().await {
             Ok(ft) => ft,
@@ -191,15 +191,22 @@ pub async fn discover_git_repos(workspace_dir: &str) -> Vec<GitRepo> {
             continue;
         }
 
-        let abs_path = entry.path().to_string_lossy().to_string();
-        if is_git_repository(&abs_path).await {
-            repos.push(GitRepo {
-                abs_path,
-                prefix: name,
-            });
-        }
+        candidates.push(GitRepo {
+            abs_path: entry.path().to_string_lossy().to_string(),
+            prefix: name,
+        });
     }
 
+    let probes: Vec<_> = candidates
+        .iter()
+        .map(|candidate| is_git_repository(&candidate.abs_path))
+        .collect();
+    let probes = futures::future::join_all(probes).await;
+    let mut repos: Vec<GitRepo> = candidates
+        .into_iter()
+        .zip(probes)
+        .filter_map(|(candidate, is_repo)| is_repo.then_some(candidate))
+        .collect();
     repos.sort_by(|a, b| a.prefix.cmp(&b.prefix));
     repos
 }
