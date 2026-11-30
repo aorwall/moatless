@@ -654,33 +654,31 @@ envoy.filters.http.ext_authz:
 
 {{/*
 SigV4 settings for one account: the gateway's own Pod Identity role, or that
-role assuming `assumeRole`. A list in `assumeRole` is a chain, assumed first
-to last. Takes a dict: signing, account.
+role assuming `assumeRole`. Takes a dict: signing, account.
 */}}
 {{- define "moatless.zoneGatewayAwsSigning" -}}
+{{- $role := .account.assumeRole }}
+{{- if and $role (not (kindIs "string" $role)) }}
+{{- /* Envoy 1.40 never fetches the inner credentials of a nested
+assume_role provider: the outer AssumeRole goes out unsigned and STS answers
+MissingAuthenticationToken. Trust the gateway role on the target instead. */}}
+{{- fail (printf "awsSigning account %s: assumeRole must be one role ARN; Envoy cannot sign through a role chain" .account.keyId) }}
+{{- end }}
 service_name: {{ required "awsSigning.service is required" .signing.service | quote }}
 region: {{ required "awsSigning.region is required" .signing.region | quote }}
 use_unsigned_payload: false
 credential_provider:
-  {{- include "moatless.zoneGatewayCredentials" (dict "chain" (reverse (.account.assumeRole | default list | kindIs "string" | ternary (list .account.assumeRole) (.account.assumeRole | default list))) "keyId" .account.keyId) | nindent 2 }}
-{{- end -}}
-
-{{/*
-An AwsCredentialProvider assuming the first role of `chain` (the last one in
-values order) from the provider of the rest; the gateway's own role when the
-chain is empty. Takes a dict: chain, keyId.
-*/}}
-{{- define "moatless.zoneGatewayCredentials" -}}
-custom_credential_provider_chain: true
-{{- if .chain }}
-assume_role_credential_provider:
-  role_arn: {{ first .chain | quote }}
-  role_session_name: {{ printf "zone-%s" .keyId | quote }}
-  credential_provider:
-    {{- include "moatless.zoneGatewayCredentials" (dict "chain" (rest .chain) "keyId" .keyId) | nindent 4 }}
-{{- else }}
-container_credential_provider: {}
-{{- end }}
+  custom_credential_provider_chain: true
+  {{- if $role }}
+  assume_role_credential_provider:
+    role_arn: {{ $role | quote }}
+    role_session_name: {{ printf "zone-%s" .account.keyId | quote }}
+    credential_provider:
+      custom_credential_provider_chain: true
+      container_credential_provider: {}
+  {{- else }}
+  container_credential_provider: {}
+  {{- end }}
 {{- end -}}
 
 {{- define "moatless.zoneGatewayCluster" -}}

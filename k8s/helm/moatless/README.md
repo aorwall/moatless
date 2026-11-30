@@ -850,8 +850,8 @@ aws_secret_access_key = zone
 ```
 
 An account with `assumeRole` signs as that role, assumed from the gateway's
-own; the others sign as the gateway's role. A list in `assumeRole` is a
-chain, assumed first to last, for a role that only another role may assume.
+own; the others sign as the gateway's role. `assumeRole` takes one ARN: Envoy
+cannot sign through a role chain, so the target role must trust the gateway's.
 A key ID with no account gets 404.
 Give the gateway egress to STS and to the Pod Identity agent.
 
