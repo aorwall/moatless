@@ -50,11 +50,11 @@ metadata:
 apiVersion: v1
 kind: ServiceAccount
 metadata:
-  name: {{ $gw.serviceAccount.name | default $name }}
+  name: {{ ($gw.serviceAccount).name | default $name }}
   namespace: {{ $ns }}
   labels:
     {{- include "moatless.labels" $ | nindent 4 }}
-  {{- with $gw.serviceAccount.annotations }}
+  {{- with ($gw.serviceAccount).annotations }}
   annotations:
     {{- toYaml . | nindent 4 }}
   {{- end }}
@@ -94,7 +94,7 @@ spec:
       annotations:
         checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" (dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" "" "authzPort" 0) | sha256sum }}
     spec:
-      serviceAccountName: {{ $gw.serviceAccount.name | default $name }}
+      serviceAccountName: {{ ($gw.serviceAccount).name | default $name }}
       # One node going away must not take every replica with it.
       topologySpreadConstraints:
         - maxSkew: 1

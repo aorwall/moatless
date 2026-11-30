@@ -898,6 +898,20 @@ cannot sign through a role chain, so the target role must trust the gateway's.
 A key ID with no account gets 404.
 Give the gateway egress to STS and to the Pod Identity agent.
 
+A route with neither `credential` nor `awsSigning` carries a user's network
+secret, a secret bound to hosts with `moat secret set --host`. The sandbox
+holds a placeholder, and the backend's ext_authz answer replaces it in a
+request header to a bound host. Such a route sets only `host` and `upstream`.
+For it:
+
+- add the host to the zone's `hostAliases`;
+- cover the host in `gateway.tlsSecret`;
+- give the gateway egress to the upstream in `gateway.egress`, for example 443
+  to `0.0.0.0/0` except RFC 1918.
+
+The gateway needs no Pod Identity for such a route; without
+`gateway.serviceAccount.name` its ServiceAccount takes the gateway's name.
+
 `gateway.services` adds a plain-HTTP listener on 8080 for the sandbox's service
 relay. Set the zone's `relayUpstream` to `http://<gatewayHost>:8080`. Envoy
 strips `/proxy/<name>`, and the backend's ext_authz answer adds the

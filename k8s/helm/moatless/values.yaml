@@ -1247,7 +1247,7 @@ egressZones:
   # soaplabs-smoke:
   #   gatewayHost: soaplabs-smoke-gateway.moatless-gateways.svc.cluster.local
   #   clusterIp: 172.20.200.10
-  #   hostAliases: [api.ts.prod.soaplabs.com, soaplabs.app.ts.prod.soaplabs.com]
+  #   hostAliases: [api.ts.prod.soaplabs.com, soaplabs.app.ts.prod.soaplabs.com, api.linear.app]
   #   caConfigMap: moatless-zone-ca
   #   privileged: true
   #   # Sandbox env; AWS_* keys only.
@@ -1260,7 +1260,8 @@ egressZones:
   #     enabled: true
   #     replicas: 2
   #     # Pod Identity or IRSA binds to this account; the backend holds no
-  #     # Role in the gateway namespace.
+  #     # Role in the gateway namespace. Optional: the name defaults to the
+  #     # gateway's.
   #     serviceAccount:
   #       name: soaplabs-smoke-gateway
   #       annotations: {}
@@ -1280,6 +1281,10 @@ egressZones:
   #         upstream: {address: 127.0.0.1, port: 9443}
   #         credential: {header: Cookie, file: ui-session}
   #         removeResponseHeaders: [set-cookie]
+  #       # No credential: the backend puts a network secret's value in place
+  #       # of its placeholder. Needs gateway.egress to the upstream.
+  #       - host: api.linear.app
+  #         upstream: {address: api.linear.app, port: 443}
   #       # An AWS API host: Envoy re-signs each request. The sandbox signs
   #       # with placeholder profiles whose key ID picks the account; an
   #       # account with `assumeRole` signs as that role, the rest as the
