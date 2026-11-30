@@ -175,6 +175,9 @@ pub async fn resolve_task_openai_credentials(
 
 /// The value of `key` a service proxy presents for `actor`: a Workspace pin,
 /// else the actor's user-scoped secret, else the global one.
+///
+/// A network secret answers too: the proxy presents it upstream, never to the
+/// pod.
 pub async fn resolve_brokered_secret(
     actor: &Actor,
     key: &str,
@@ -184,9 +187,14 @@ pub async fn resolve_brokered_secret(
     if let Some(pinned) = workspace_credentials.get(key) {
         return Some(pinned.clone());
     }
-    resolve_scoped_secrets(secrets, actor.user_id(), "")
-        .await
-        .remove(key)
+    let secrets = secrets?;
+    match secrets.plaintext_one(actor.user_id(), key).await {
+        Ok(secret) => secret.map(|secret| secret.value),
+        Err(e) => {
+            warn!(key, error = %e, "Failed to resolve a brokered secret");
+            None
+        }
+    }
 }
 
 /// Refuses a `SERVICE_PROXIES_JSON` whose secret or exposed env name is a key

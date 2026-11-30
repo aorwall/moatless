@@ -6147,6 +6147,16 @@
                 }
               }
             }
+          },
+          "403": {
+            "description": "A sandbox token tried to bind hosts or change a network secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
           }
         }
       }
@@ -6211,6 +6221,16 @@
           "204": {
             "description": "Secret deleted"
           },
+          "403": {
+            "description": "A sandbox token tried to bind hosts or change a network secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
           "404": {
             "description": "Secret not found",
             "content": {
@@ -6256,6 +6276,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/SecretMutationResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A sandbox token tried to bind hosts or change a network secret",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
                 }
               }
             }
@@ -15795,6 +15835,16 @@
       "PatchSecretRequest": {
         "type": "object",
         "properties": {
+          "allowedHosts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Same contract as [`PutSecretRequest::allowed_hosts`]."
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -16372,6 +16422,16 @@
           "kind"
         ],
         "properties": {
+          "allowedHosts": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Binds the secret to these hosts, making it a network secret. Absent\nkeeps the hosts of an existing secret; empty clears them."
+          },
           "externalRef": {
             "type": [
               "string",
@@ -17546,9 +17606,17 @@
           "source",
           "enabled",
           "version",
-          "updatedAt"
+          "updatedAt",
+          "allowedHosts"
         ],
         "properties": {
+          "allowedHosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Hosts the zone gateway may send the value to; empty for a plain secret."
+          },
           "enabled": {
             "type": "boolean"
           },

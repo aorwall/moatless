@@ -117,6 +117,31 @@ impl SecretAudit {
         record: &SecretRecord,
         result: &str,
     ) -> Result<(), sqlx::Error> {
+        self.record_secret_key(
+            secret_id,
+            actor_id,
+            action,
+            &record.scope,
+            record.owner_user_id.as_deref(),
+            &record.key,
+            result,
+        )
+        .await
+    }
+
+    /// [`Self::record_secret`] for a key that may have no record yet, such as
+    /// a refused create.
+    #[expect(clippy::too_many_arguments, reason = "one argument per audit column")]
+    pub(crate) async fn record_secret_key(
+        &self,
+        secret_id: Option<&str>,
+        actor_id: &str,
+        action: &str,
+        scope: &str,
+        owner_user_id: Option<&str>,
+        key: &str,
+        result: &str,
+    ) -> Result<(), sqlx::Error> {
         // `secrets.scope` goes in `scope_type` and `secrets.owner_user_id` in
         // `scope_id`, which is the shape the table was written with.
         self.events
@@ -124,9 +149,9 @@ impl SecretAudit {
                 secret_id,
                 actor_id,
                 action,
-                scope_type: &record.scope,
-                scope_id: record.owner_user_id.as_deref(),
-                key: &record.key,
+                scope_type: scope,
+                scope_id: owner_user_id,
+                key,
                 result,
             })
             .await

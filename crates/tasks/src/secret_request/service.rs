@@ -10,7 +10,7 @@ use moatless_core::secret_keys::{
 };
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
-use moatless_identity::secret::service::SecretService;
+use moatless_identity::secret::service::{SecretService, SecretWriter};
 use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::credential_key::{GH_TOKEN, GIT_TOKEN};
@@ -166,8 +166,14 @@ impl SecretRequests {
             provider: None,
             value: Some(value),
             external_ref: None,
+            allowed_hosts: None,
         };
-        match self.secrets.put_secret(viewer, &viewer.user_id, req).await {
+        // The answer comes from a person's card, never a sandbox token.
+        match self
+            .secrets
+            .put_secret(viewer, &viewer.user_id, SecretWriter::Person, req)
+            .await
+        {
             Ok(_) => Ok(()),
             Err(SecretError::Forbidden(message)) => Err(SecretRequestError::Forbidden(message)),
             Err(SecretError::BadRequest(message)) => Err(SecretRequestError::BadRequest(message)),

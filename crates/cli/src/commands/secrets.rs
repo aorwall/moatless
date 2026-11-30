@@ -57,6 +57,17 @@ pub enum SecretAction {
         /// External reference (mutually exclusive with value)
         #[arg(long)]
         external_ref: Option<String>,
+
+        /// Bind the secret to this host (repeatable), making it a network
+        /// secret: the pod gets a placeholder, and the zone gateway puts the
+        /// value into a request header to this host. Left out, an existing
+        /// secret keeps its hosts. A sandbox token cannot set it
+        #[arg(long = "host", value_name = "HOST")]
+        hosts: Vec<String>,
+
+        /// Remove every host, making a network secret a plain one again
+        #[arg(long, conflicts_with = "hosts")]
+        clear_hosts: bool,
     },
 
     /// Ask a person for a secret in this task's thread. They type it into a
@@ -204,6 +215,8 @@ pub async fn run(
             kind,
             provider,
             external_ref,
+            hosts,
+            clear_hosts,
         } => {
             set_secret(
                 client,
@@ -216,6 +229,7 @@ pub async fn run(
                 &kind,
                 provider.as_deref(),
                 external_ref.as_deref(),
+                HostsChange::from_flags(hosts, clear_hosts),
                 json,
             )
             .await
@@ -314,7 +328,9 @@ async fn list_secrets(
             return Ok(());
         }
 
-        let headers = &["KEY", "TARGET", "KIND", "SOURCE", "STATE", "UPDATED"];
+        let headers = &[
+            "KEY", "TARGET", "KIND", "SOURCE", "STATE", "HOSTS", "UPDATED",
+        ];
         let rows: Vec<Vec<String>> = secrets
             .iter()
             .map(|s| {
@@ -339,6 +355,7 @@ async fn list_secrets(
                         Some(false) => "disabled".to_string(),
                         _ => "enabled".to_string(),
                     },
+                    allowed_hosts(s).unwrap_or_else(|| "-".to_string()),
                     format_timestamp(s.get("updatedAt").and_then(|v| v.as_str())),
                 ]
             })
@@ -348,6 +365,26 @@ async fn list_secrets(
     }
 
     Ok(())
+}
+
+/// What `set` does to the secret's `allowedHosts`.
+enum HostsChange {
+    /// Send none, so an existing secret keeps its hosts.
+    Keep,
+    Set(Vec<String>),
+    Clear,
+}
+
+impl HostsChange {
+    fn from_flags(hosts: Vec<String>, clear: bool) -> Self {
+        if clear {
+            Self::Clear
+        } else if hosts.is_empty() {
+            Self::Keep
+        } else {
+            Self::Set(hosts)
+        }
+    }
 }
 
 #[expect(clippy::too_many_arguments, reason = "one argument per CLI flag")]
@@ -362,6 +399,7 @@ async fn set_secret(
     kind: &str,
     provider: Option<&str>,
     external_ref: Option<&str>,
+    hosts: HostsChange,
     json: bool,
 ) -> Result<(), ClientError> {
     validate_scope(scope)?;
@@ -400,6 +438,11 @@ async fn set_secret(
     }
     if let Some(p) = provider {
         body["provider"] = serde_json::Value::String(p.to_string());
+    }
+    match hosts {
+        HostsChange::Keep => {}
+        HostsChange::Set(hosts) => body["allowedHosts"] = serde_json::json!(hosts),
+        HostsChange::Clear => body["allowedHosts"] = serde_json::json!([]),
     }
 
     let resp = client.raw_put("/api/v1/secrets", &body).await?;
@@ -659,6 +702,9 @@ fn print_secret_detail(secret: &serde_json::Value) {
         println!("Provider:   {provider}");
     }
     println!("Source:     {}", get_str("source"));
+    if let Some(hosts) = allowed_hosts(secret) {
+        println!("Hosts:      {hosts}");
+    }
     println!(
         "State:      {}",
         match secret.get("enabled").and_then(serde_json::Value::as_bool) {
@@ -680,6 +726,17 @@ fn print_secret_detail(secret: &serde_json::Value) {
     if let Some(last_used) = secret.get("lastUsedAt").and_then(|v| v.as_str()) {
         println!("Last used:  {}", format_timestamp(Some(last_used)));
     }
+}
+
+/// The secret's `allowedHosts`, comma-separated, or `None` for a plain secret.
+fn allowed_hosts(secret: &serde_json::Value) -> Option<String> {
+    let hosts: Vec<&str> = secret
+        .get("allowedHosts")?
+        .as_array()?
+        .iter()
+        .filter_map(serde_json::Value::as_str)
+        .collect();
+    (!hosts.is_empty()).then(|| hosts.join(","))
 }
 
 fn format_timestamp(ts: Option<&str>) -> String {

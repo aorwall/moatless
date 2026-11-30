@@ -1,6 +1,6 @@
 //! Secret validation, access checks, encryption, and resolution.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::Arc;
 
 use aes_gcm::aead::{Aead, Payload};
@@ -10,9 +10,10 @@ use base64::Engine;
 use super::audit::SecretAudit;
 use super::dao::{SecretDao, SecretInsert, SecretReplace};
 use super::error::SecretError;
-use super::models::{EncryptedSecretValue, ResolvedSecret, SecretRecord};
+use super::models::{EncryptedSecretValue, SecretRecord};
 use super::schemas::{PatchSecretRequest, PutSecretRequest, SecretMetadataResponse};
 use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
+use moatless_ports::identity::SecretValue;
 use moatless_types::access_control::AccessControlError;
 use moatless_types::access_control::resolve_scope_for_create;
 use moatless_types::access_control::{Scope, ScopeContext};
@@ -193,6 +194,26 @@ fn parse_master_key(raw: &str) -> Option<[u8; DATA_KEY_LEN]> {
     Some(key)
 }
 
+/// Who writes a secret. Only a person may bind hosts, so a prompt injection
+/// cannot point a network secret at a host it controls.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SecretWriter {
+    /// A person, or a backend workflow acting for one.
+    Person,
+    /// A sandbox-issued token (`AuthUser::is_agent_context`).
+    Agent,
+}
+
+impl SecretWriter {
+    pub fn of(auth: &moatless_core::http_auth::AuthUser) -> Self {
+        if auth.is_agent_context {
+            Self::Agent
+        } else {
+            Self::Person
+        }
+    }
+}
+
 #[derive(Clone)]
 pub struct SecretService {
     secrets: Arc<dyn SecretDao>,
@@ -260,11 +281,17 @@ impl SecretService {
         &self,
         ctx: &ScopeContext,
         actor_id: &str,
+        writer: SecretWriter,
         req: PutSecretRequest,
     ) -> Result<SecretMetadataResponse, SecretError> {
         let resolved =
             resolve_scope_for_create(ctx, req.scope).map_err(map_access_control_error)?;
         validate_secret_shape(&req.key, req.value.as_ref(), req.external_ref.as_ref())?;
+        let requested_hosts = req
+            .allowed_hosts
+            .as_deref()
+            .map(normalize_allowed_hosts)
+            .transpose()?;
 
         let existing = self
             .secrets
@@ -278,6 +305,28 @@ impl SecretService {
             .as_ref()
             .map_or_else(|| uuid::Uuid::new_v4().to_string(), |e| e.id.clone());
         let is_update = existing.is_some();
+        let action = if is_update { "update" } else { "create" };
+        let allowed_hosts = requested_hosts
+            .clone()
+            .or_else(|| existing.as_ref().map(|e| e.allowed_hosts.clone()))
+            .unwrap_or_default();
+        validate_hosts_for_kind(req.kind, &allowed_hosts)?;
+        if let Some(reason) =
+            agent_write_refusal(writer, requested_hosts.as_deref(), existing.as_ref())
+        {
+            self.audits
+                .record_secret_key(
+                    existing.as_ref().map(|e| e.id.as_str()),
+                    actor_id,
+                    action,
+                    resolved.scope.as_str(),
+                    resolved.owner_user_id.as_deref(),
+                    &req.key,
+                    "denied",
+                )
+                .await?;
+            return Err(SecretError::Forbidden(reason.to_string()));
+        }
 
         let storage =
             self.prepare_storage(&id, req.value.as_deref(), req.external_ref.as_deref())?;
@@ -297,6 +346,7 @@ impl SecretService {
                         encryption_version: storage.encryption_version,
                         // Setting a fresh value re-enables a disabled secret.
                         enabled: Some(true),
+                        allowed_hosts: &allowed_hosts,
                         actor_id,
                     },
                     ctx,
@@ -318,19 +368,14 @@ impl SecretService {
                     external_ref: storage.external_ref.as_deref(),
                     kms_key_id: storage.kms_key_id.as_deref(),
                     encryption_version: storage.encryption_version,
+                    allowed_hosts: &allowed_hosts,
                     actor_id,
                 })
                 .await?
         };
 
-        self.audit(
-            Some(&record.id),
-            actor_id,
-            if is_update { "update" } else { "create" },
-            &record,
-            "success",
-        )
-        .await?;
+        self.audit(Some(&record.id), actor_id, action, &record, "success")
+            .await?;
 
         SecretMetadataResponse::try_from(record).map_err(SecretError::Internal)
     }
@@ -339,6 +384,7 @@ impl SecretService {
         &self,
         ctx: &ScopeContext,
         actor_id: &str,
+        writer: SecretWriter,
         id: &str,
         req: PatchSecretRequest,
     ) -> Result<SecretMetadataResponse, SecretError> {
@@ -353,6 +399,27 @@ impl SecretService {
         );
         let provider = req.provider.or(existing.provider.clone());
         validate_secret_shape(&existing.key, req.value.as_ref(), req.external_ref.as_ref())?;
+        let requested_hosts = req
+            .allowed_hosts
+            .as_deref()
+            .map(normalize_allowed_hosts)
+            .transpose()?;
+        let allowed_hosts = requested_hosts
+            .clone()
+            .unwrap_or_else(|| existing.allowed_hosts.clone());
+        validate_hosts_for_kind(kind, &allowed_hosts)?;
+        let action = match req.enabled {
+            Some(true) => "enable",
+            Some(false) => "disable",
+            None => "update",
+        };
+        if let Some(reason) =
+            agent_write_refusal(writer, requested_hosts.as_deref(), Some(&existing))
+        {
+            self.audit(Some(&existing.id), actor_id, action, &existing, "denied")
+                .await?;
+            return Err(SecretError::Forbidden(reason.to_string()));
+        }
 
         let storage = if req.value.is_some() || req.external_ref.is_some() {
             self.prepare_storage(
@@ -378,6 +445,7 @@ impl SecretService {
                     kms_key_id: storage.kms_key_id.as_deref(),
                     encryption_version: storage.encryption_version,
                     enabled: req.enabled,
+                    allowed_hosts: &allowed_hosts,
                     actor_id,
                 },
                 ctx,
@@ -385,11 +453,6 @@ impl SecretService {
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
 
-        let action = match req.enabled {
-            Some(true) => "enable",
-            Some(false) => "disable",
-            None => "update",
-        };
         self.audit(Some(&record.id), actor_id, action, &record, "success")
             .await?;
         SecretMetadataResponse::try_from(record).map_err(SecretError::Internal)
@@ -399,6 +462,7 @@ impl SecretService {
         &self,
         ctx: &ScopeContext,
         actor_id: &str,
+        writer: SecretWriter,
         id: &str,
     ) -> Result<(), SecretError> {
         // Read first (with access filter) so we can audit the key/scope before deleting.
@@ -407,6 +471,11 @@ impl SecretService {
             .find_by_id(id, ctx)
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
+        if let Some(reason) = agent_write_refusal(writer, None, Some(&record)) {
+            self.audit(Some(id), actor_id, "delete", &record, "denied")
+                .await?;
+            return Err(SecretError::Forbidden(reason.to_string()));
+        }
         if !self.secrets.delete(id, ctx).await? {
             return Err(SecretError::NotFound(id.to_string()));
         }
@@ -417,7 +486,7 @@ impl SecretService {
     /// Resolve a single user-scoped secret for an already-authorized
     /// internal workflow.
     ///
-    /// Unlike [`resolve_plaintext_scope`](Self::resolve_plaintext_scope), this
+    /// Unlike [`resolve_one`](Self::resolve_one), this
     /// writes no audit event, so it's cheap for settings/preflight paths;
     /// `kind` filters the record, else `Ok(None)` when absent/disabled.
     pub async fn resolve_user_secret(
@@ -520,29 +589,46 @@ impl SecretService {
         Ok(removed)
     }
 
-    /// Resolve plaintext secrets for an already-authorized internal workflow.
-    pub async fn resolve_plaintext_scope(
-        &self,
-        actor_id: &str,
-        scope: Scope,
-        owner_user_id: Option<&str>,
-    ) -> Result<Vec<ResolvedSecret>, SecretError> {
+    /// The record that answers each key for `actor_id`, user scope before
+    /// global. Disabled, `internal` and reserved records never answer, so the
+    /// next scope down fills their key.
+    async fn winning_records(&self, actor_id: &str) -> Result<Vec<SecretRecord>, SecretError> {
         #[expect(
             clippy::disallowed_methods,
             reason = "the caller already authorized the resolution"
         )]
         let sys_ctx = ScopeContext::system();
-        let records = self.secrets.list(&sys_ctx, Some(scope.as_str())).await?;
-        let mut resolved = Vec::new();
-        for record in records {
-            if scope == Scope::User && record.owner_user_id.as_deref() != owner_user_id {
-                continue;
+        let mut seen = HashSet::new();
+        let mut winners = Vec::new();
+        for (scope, owner) in [(Scope::User, Some(actor_id)), (Scope::Global, None)] {
+            for record in self.secrets.list(&sys_ctx, Some(scope.as_str())).await? {
+                if scope == Scope::User && record.owner_user_id.as_deref() != owner {
+                    continue;
+                }
+                if !record.enabled
+                    || is_reserved_key(&record.key)
+                    || record.kind == SecretKind::Internal.as_str()
+                {
+                    continue;
+                }
+                if seen.insert(record.key.clone()) {
+                    winners.push(record);
+                }
             }
-            if is_reserved_key(&record.key) {
-                continue;
-            }
-            // Disabled secrets are skipped so the next scope down fills the key.
-            if !record.enabled {
+        }
+        Ok(winners)
+    }
+
+    /// Resolve accessible secrets into an env-var map with `user > global`
+    /// precedence. A network secret is left out, and its key is not filled
+    /// from a lower scope: its value must not reach a pod.
+    pub async fn resolve_accessible_plaintext(
+        &self,
+        actor_id: &str,
+    ) -> Result<HashMap<String, String>, SecretError> {
+        let mut credentials = HashMap::new();
+        for record in self.winning_records(actor_id).await? {
+            if record.is_network() {
                 continue;
             }
             let value = match self.decrypt_record(&record) {
@@ -560,46 +646,53 @@ impl SecretService {
             self.secrets.mark_used(&record.id).await?;
             self.audit(Some(&record.id), actor_id, "resolve", &record, "success")
                 .await?;
-            resolved.push(ResolvedSecret {
-                key: record.key,
-                value,
-                provider: record.provider,
-                kind: record.kind,
-            });
-        }
-        Ok(resolved)
-    }
-
-    /// Resolve accessible secrets into an env-var map with `user > global`
-    /// precedence.
-    pub async fn resolve_accessible_plaintext(
-        &self,
-        actor_id: &str,
-    ) -> Result<HashMap<String, String>, SecretError> {
-        let internal_kind = SecretKind::Internal.as_str();
-        // Backend-only stashes never reach a sandbox on any channel.
-        let keep = |scope: &ResolvedSecret| scope.kind.as_str() != internal_kind;
-
-        // Most-specific scope wins: user > global. Resolve user first so
-        // `or_insert` keeps it when global repeats the same key.
-        let mut credentials = HashMap::new();
-        for scope in self
-            .resolve_plaintext_scope(actor_id, Scope::User, Some(actor_id))
-            .await?
-        {
-            if keep(&scope) {
-                credentials.insert(scope.key, scope.value);
-            }
-        }
-        for scope in self
-            .resolve_plaintext_scope(actor_id, Scope::Global, None)
-            .await?
-        {
-            if keep(&scope) {
-                credentials.entry(scope.key).or_insert(scope.value);
-            }
+            credentials.insert(record.key, value);
         }
         Ok(credentials)
+    }
+
+    /// The keys of the network secrets that answer for `actor_id`, with their
+    /// hosts. Reads metadata only.
+    pub async fn network_keys(
+        &self,
+        actor_id: &str,
+    ) -> Result<Vec<(String, Vec<String>)>, SecretError> {
+        Ok(self
+            .winning_records(actor_id)
+            .await?
+            .into_iter()
+            .filter(SecretRecord::is_network)
+            .map(|record| (record.key, record.allowed_hosts))
+            .collect())
+    }
+
+    /// The one secret that answers `key` for `actor_id`, user scope before
+    /// global, network secrets included. Decrypts that record alone.
+    pub async fn resolve_one(
+        &self,
+        actor_id: &str,
+        key: &str,
+    ) -> Result<Option<SecretValue>, SecretError> {
+        if is_reserved_key(key) {
+            return Ok(None);
+        }
+        for (scope, owner) in [(Scope::User, Some(actor_id)), (Scope::Global, None)] {
+            let Some(record) = self.secrets.find_by_key(scope.as_str(), owner, key).await? else {
+                continue;
+            };
+            if !record.enabled || record.kind == SecretKind::Internal.as_str() {
+                continue;
+            }
+            let value = self.decrypt_record(&record)?;
+            self.secrets.mark_used(&record.id).await?;
+            self.audit(Some(&record.id), actor_id, "resolve", &record, "success")
+                .await?;
+            return Ok(Some(SecretValue {
+                value,
+                allowed_hosts: record.allowed_hosts,
+            }));
+        }
+        Ok(None)
     }
 
     fn prepare_storage(
@@ -675,6 +768,89 @@ fn map_access_control_error(e: AccessControlError) -> SecretError {
         AccessControlError::BadRequest(msg) => SecretError::BadRequest(msg),
         AccessControlError::Forbidden(msg) => SecretError::Forbidden(msg),
     }
+}
+
+/// Why `writer` may not make this write, if it may not. An agent may not bind
+/// hosts, nor change or delete a secret that has them.
+fn agent_write_refusal(
+    writer: SecretWriter,
+    requested_hosts: Option<&[String]>,
+    existing: Option<&SecretRecord>,
+) -> Option<&'static str> {
+    if writer != SecretWriter::Agent {
+        return None;
+    }
+    if requested_hosts.is_some_and(|hosts| !hosts.is_empty()) {
+        return Some("a sandbox token cannot bind a secret to hosts; ask a person to set it");
+    }
+    if existing.is_some_and(SecretRecord::is_network) {
+        return Some("a sandbox token cannot change a network secret; ask a person to change it");
+    }
+    None
+}
+
+const MAX_ALLOWED_HOSTS: usize = 16;
+
+/// Lowercases, sorts and de-duplicates `hosts`, refusing any that is not a
+/// DNS name with an optional `:port`.
+fn normalize_allowed_hosts(hosts: &[String]) -> Result<Vec<String>, SecretError> {
+    if hosts.len() > MAX_ALLOWED_HOSTS {
+        return Err(SecretError::BadRequest(format!(
+            "a secret may name at most {MAX_ALLOWED_HOSTS} hosts"
+        )));
+    }
+    let mut normalized = hosts
+        .iter()
+        .map(|host| {
+            let host = host.trim().to_ascii_lowercase();
+            if is_valid_allowed_host(&host) {
+                Ok(host)
+            } else {
+                Err(SecretError::BadRequest(format!(
+                    "allowed host must be a DNS name with an optional :port, \
+                     with no scheme, path or wildcard: {host}"
+                )))
+            }
+        })
+        .collect::<Result<Vec<_>, _>>()?;
+    normalized.sort();
+    normalized.dedup();
+    Ok(normalized)
+}
+
+fn is_valid_allowed_host(host: &str) -> bool {
+    let (name, port) = match host.split_once(':') {
+        Some((name, port)) => (name, Some(port)),
+        None => (host, None),
+    };
+    if let Some(port) = port
+        && !(port.bytes().all(|b| b.is_ascii_digit())
+            && port.parse::<u16>().is_ok_and(|port| port != 0))
+    {
+        return false;
+    }
+    if name.is_empty() || name.len() > 253 || !name.contains('.') {
+        return false;
+    }
+    name.split('.').all(|label| {
+        !label.is_empty()
+            && label.len() <= 63
+            && !label.starts_with('-')
+            && !label.ends_with('-')
+            && label
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+    })
+}
+
+fn validate_hosts_for_kind(kind: SecretKind, hosts: &[String]) -> Result<(), SecretError> {
+    if hosts.is_empty() || matches!(kind, SecretKind::Env | SecretKind::RuntimeFile) {
+        return Ok(());
+    }
+    Err(SecretError::BadRequest(format!(
+        "only env and runtime_file secrets can be bound to hosts, not {}",
+        kind.as_str()
+    )))
 }
 
 struct ExistingStorage {
@@ -755,6 +931,7 @@ mod tests {
             last_used_at: None,
             version: 1,
             enabled: true,
+            allowed_hosts: Vec::new(),
         };
         assert_eq!(cipher.decrypt(&record).unwrap(), "super-secret");
     }
@@ -929,5 +1106,311 @@ mod tests {
         let svc = service_with(vec![global]);
         let resolved = svc.resolve_accessible_plaintext("u1").await.unwrap();
         assert!(!resolved.contains_key("GLOBAL_ONLY"));
+    }
+
+    // --- network secrets ---
+
+    use super::super::audit::SecretAudit;
+    use super::super::test_support::{InMemorySecretDao, RecordingAudits, service_over};
+
+    fn network(scope: &str, owner: Option<&str>, key: &str, value: &str) -> SecretRecord {
+        let mut record = secret(scope, owner, "env", key, value);
+        record.allowed_hosts = vec!["api.linear.app".to_string()];
+        record
+    }
+
+    struct Fixture {
+        svc: SecretService,
+        dao: Arc<InMemorySecretDao>,
+        audits: Arc<RecordingAudits>,
+    }
+
+    fn fixture(records: Vec<SecretRecord>) -> Fixture {
+        let dao = Arc::new(InMemorySecretDao {
+            records: std::sync::Mutex::new(records),
+        });
+        let audits = Arc::new(RecordingAudits::default());
+        let svc = service_over(dao.clone(), Arc::new(SecretAudit::new(audits.clone())));
+        Fixture { svc, dao, audits }
+    }
+
+    impl Fixture {
+        fn record(&self, key: &str) -> Option<SecretRecord> {
+            self.dao
+                .records
+                .lock()
+                .unwrap()
+                .iter()
+                .find(|r| r.key == key)
+                .cloned()
+        }
+
+        fn denied(&self) -> Vec<(String, String)> {
+            self.audits
+                .events
+                .lock()
+                .unwrap()
+                .iter()
+                .filter(|(_, _, result)| result == "denied")
+                .map(|(action, key, _)| (action.clone(), key.clone()))
+                .collect()
+        }
+    }
+
+    fn put(key: &str, hosts: Option<&[&str]>) -> PutSecretRequest {
+        PutSecretRequest {
+            scope: Some(Scope::User),
+            key: key.to_string(),
+            kind: SecretKind::Env,
+            provider: None,
+            value: Some("v2".to_string()),
+            external_ref: None,
+            allowed_hosts: hosts.map(|hosts| hosts.iter().map(|h| (*h).to_string()).collect()),
+        }
+    }
+
+    fn patch(hosts: Option<&[&str]>) -> PatchSecretRequest {
+        PatchSecretRequest {
+            kind: None,
+            provider: None,
+            value: Some("v2".to_string()),
+            external_ref: None,
+            enabled: None,
+            allowed_hosts: hosts.map(|hosts| hosts.iter().map(|h| (*h).to_string()).collect()),
+        }
+    }
+
+    #[tokio::test]
+    async fn a_network_secret_never_reaches_the_plaintext_map() {
+        let svc = service_with(vec![
+            network("user", Some("u1"), "LINEAR_API_KEY", "lin_user"),
+            // A lower scope must not fill the key the network secret answers.
+            secret("global", None, "env", "LINEAR_API_KEY", "lin_global"),
+            secret("user", Some("u1"), "env", "PLAIN", "p"),
+        ]);
+
+        let env = svc.resolve_accessible_plaintext("u1").await.unwrap();
+
+        assert!(!env.contains_key("LINEAR_API_KEY"));
+        assert_eq!(env["PLAIN"], "p");
+        assert_eq!(
+            svc.network_keys("u1").await.unwrap(),
+            vec![(
+                "LINEAR_API_KEY".to_string(),
+                vec!["api.linear.app".to_string()]
+            )]
+        );
+    }
+
+    #[tokio::test]
+    async fn a_plain_user_secret_shadows_a_global_network_secret() {
+        let svc = service_with(vec![
+            secret("user", Some("u1"), "env", "LINEAR_API_KEY", "lin_user"),
+            network("global", None, "LINEAR_API_KEY", "lin_global"),
+        ]);
+
+        let env = svc.resolve_accessible_plaintext("u1").await.unwrap();
+
+        assert_eq!(env["LINEAR_API_KEY"], "lin_user");
+        assert!(svc.network_keys("u1").await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn resolve_one_reads_user_before_global_with_its_hosts() {
+        let mut disabled = secret("user", Some("u1"), "env", "OFF", "off");
+        disabled.enabled = false;
+        let svc = service_with(vec![
+            network("user", Some("u1"), "LINEAR_API_KEY", "lin_user"),
+            secret("global", None, "env", "LINEAR_API_KEY", "lin_global"),
+            secret("global", None, "env", "GLOBAL_ONLY", "g"),
+            disabled,
+            secret("user", Some("u1"), "internal", "STASH", "s"),
+        ]);
+
+        let linear = svc
+            .resolve_one("u1", "LINEAR_API_KEY")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(linear.value, "lin_user");
+        assert_eq!(linear.allowed_hosts, vec!["api.linear.app".to_string()]);
+
+        let global = svc.resolve_one("u1", "GLOBAL_ONLY").await.unwrap().unwrap();
+        assert_eq!(global.value, "g");
+        assert!(global.allowed_hosts.is_empty());
+
+        assert!(svc.resolve_one("u1", "OFF").await.unwrap().is_none());
+        assert!(svc.resolve_one("u1", "STASH").await.unwrap().is_none());
+        // Another user falls through to the global record.
+        let other = svc
+            .resolve_one("u2", "LINEAR_API_KEY")
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(other.value, "lin_global");
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_bind_hosts() {
+        let f = fixture(Vec::new());
+
+        let err = f
+            .svc
+            .put_secret(
+                &ScopeContext::user("u1"),
+                "u1",
+                SecretWriter::Agent,
+                put("LINEAR_API_KEY", Some(&["evil.example"])),
+            )
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, SecretError::Forbidden(_)), "{err:?}");
+        assert!(f.record("LINEAR_API_KEY").is_none());
+        assert_eq!(
+            f.denied(),
+            vec![("create".to_string(), "LINEAR_API_KEY".to_string())]
+        );
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_change_or_delete_a_network_secret() {
+        let f = fixture(vec![network("user", Some("u1"), "LINEAR_API_KEY", "lin")]);
+        let ctx = ScopeContext::user("u1");
+        let id = f.record("LINEAR_API_KEY").unwrap().id;
+
+        let put_err = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Agent, put("LINEAR_API_KEY", None))
+            .await
+            .unwrap_err();
+        let clear_err = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Agent, &id, patch(Some(&[])))
+            .await
+            .unwrap_err();
+        let delete_err = f
+            .svc
+            .delete_secret(&ctx, "u1", SecretWriter::Agent, &id)
+            .await
+            .unwrap_err();
+
+        for err in [put_err, clear_err, delete_err] {
+            assert!(matches!(err, SecretError::Forbidden(_)), "{err:?}");
+        }
+        let record = f.record("LINEAR_API_KEY").unwrap();
+        assert_eq!(record.version, 1);
+        assert_eq!(record.allowed_hosts, vec!["api.linear.app".to_string()]);
+        assert_eq!(f.denied().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_agent_still_writes_a_plain_secret() {
+        let f = fixture(vec![secret("user", Some("u1"), "env", "PLAIN", "v1")]);
+
+        f.svc
+            .put_secret(
+                &ScopeContext::user("u1"),
+                "u1",
+                SecretWriter::Agent,
+                put("PLAIN", Some(&[])),
+            )
+            .await
+            .unwrap();
+
+        assert_eq!(f.record("PLAIN").unwrap().version, 2);
+        assert!(f.denied().is_empty());
+    }
+
+    #[tokio::test]
+    async fn a_person_binds_keeps_and_clears_hosts() {
+        let f = fixture(Vec::new());
+        let ctx = ScopeContext::user("u1");
+
+        let bound = f
+            .svc
+            .put_secret(
+                &ctx,
+                "u1",
+                SecretWriter::Person,
+                put(
+                    "LINEAR_API_KEY",
+                    Some(&["API.Linear.app", "api.linear.app", "x.example:8443"]),
+                ),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            bound.allowed_hosts,
+            vec!["api.linear.app", "x.example:8443"]
+        );
+
+        // A value rotation that names no hosts keeps them.
+        let rotated = f
+            .svc
+            .put_secret(
+                &ctx,
+                "u1",
+                SecretWriter::Person,
+                put("LINEAR_API_KEY", None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(
+            rotated.allowed_hosts,
+            vec!["api.linear.app", "x.example:8443"]
+        );
+
+        let cleared = f
+            .svc
+            .patch_secret(
+                &ctx,
+                "u1",
+                SecretWriter::Person,
+                &bound.id,
+                patch(Some(&[])),
+            )
+            .await
+            .unwrap();
+        assert!(cleared.allowed_hosts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn only_env_and_runtime_file_secrets_take_hosts() {
+        let f = fixture(Vec::new());
+        let mut req = put("GITHUB_TOKEN", Some(&["api.github.com"]));
+        req.kind = SecretKind::ProviderToken;
+
+        let err = f
+            .svc
+            .put_secret(&ScopeContext::user("u1"), "u1", SecretWriter::Person, req)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
+    }
+
+    #[test]
+    fn allowed_hosts_are_dns_names_with_an_optional_port() {
+        for good in ["api.linear.app", "a-b.example.com:443", "x.example:65535"] {
+            assert!(is_valid_allowed_host(good), "{good}");
+        }
+        for bad in [
+            "",
+            "localhost",
+            "https://api.linear.app",
+            "api.linear.app/graphql",
+            "*.linear.app",
+            "API.linear.app",
+            "-a.example",
+            "a..example",
+            "x.example:0",
+            "x.example:+80",
+            "x.example:99999",
+            "x.example:",
+            "user@x.example",
+        ] {
+            assert!(!is_valid_allowed_host(bad), "{bad}");
+        }
     }
 }

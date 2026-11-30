@@ -22,6 +22,8 @@ pub struct SecretMetadataResponse {
     pub version: i32,
     pub updated_at: String,
     pub last_used_at: Option<String>,
+    /// Hosts the zone gateway may send the value to; empty for a plain secret.
+    pub allowed_hosts: Vec<String>,
 }
 
 impl TryFrom<SecretRecord> for SecretMetadataResponse {
@@ -41,6 +43,7 @@ impl TryFrom<SecretRecord> for SecretMetadataResponse {
             version: record.version,
             updated_at: record.updated_at.to_rfc3339(),
             last_used_at: record.last_used_at.map(|dt| dt.to_rfc3339()),
+            allowed_hosts: record.allowed_hosts,
         })
     }
 }
@@ -61,6 +64,10 @@ pub struct PutSecretRequest {
     pub provider: Option<String>,
     pub value: Option<String>,
     pub external_ref: Option<String>,
+    /// Binds the secret to these hosts, making it a network secret. Absent
+    /// keeps the hosts of an existing secret; empty clears them.
+    #[serde(default)]
+    pub allowed_hosts: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for PutSecretRequest {
@@ -72,6 +79,7 @@ impl std::fmt::Debug for PutSecretRequest {
             .field("provider", &self.provider)
             .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
             .field("external_ref", &self.external_ref)
+            .field("allowed_hosts", &self.allowed_hosts)
             .finish()
     }
 }
@@ -85,6 +93,9 @@ pub struct PatchSecretRequest {
     pub external_ref: Option<String>,
     /// Toggle the secret active/inactive without touching its value.
     pub enabled: Option<bool>,
+    /// Same contract as [`PutSecretRequest::allowed_hosts`].
+    #[serde(default)]
+    pub allowed_hosts: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for PatchSecretRequest {
@@ -95,6 +106,7 @@ impl std::fmt::Debug for PatchSecretRequest {
             .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
             .field("external_ref", &self.external_ref)
             .field("enabled", &self.enabled)
+            .field("allowed_hosts", &self.allowed_hosts)
             .finish()
     }
 }
@@ -118,6 +130,7 @@ mod tests {
             provider: None,
             value: Some("sk_live_secret".to_string()),
             external_ref: None,
+            allowed_hosts: None,
         };
 
         let debug = format!("{req:?}");
@@ -140,6 +153,7 @@ mod tests {
             version: 1,
             updated_at: Utc::now().to_rfc3339(),
             last_used_at: None,
+            allowed_hosts: Vec::new(),
         };
 
         let json = serde_json::to_value(resp).unwrap();

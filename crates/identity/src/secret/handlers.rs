@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
 
-use crate::secret::service::SecretService;
+use crate::secret::service::{SecretService, SecretWriter};
 use moatless_core::http_auth::AuthUser;
 
 use super::error::SecretError;
@@ -62,7 +62,8 @@ pub async fn get_secret(
     request_body = PutSecretRequest,
     responses(
         (status = 200, description = "Secret created or replaced", body = SecretMutationResponse),
-        (status = 400, description = "Invalid secret", body = moatless_api_schemas::error::ErrorBody)
+        (status = 400, description = "Invalid secret", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "A sandbox token tried to bind hosts or change a network secret", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
 pub async fn put_secret(
@@ -71,7 +72,12 @@ pub async fn put_secret(
     Json(req): Json<PutSecretRequest>,
 ) -> Result<Json<SecretMutationResponse>, SecretError> {
     let row = secrets
-        .put_secret(&auth.scope_context(), &auth.user_id.to_string(), req)
+        .put_secret(
+            &auth.scope_context(),
+            &auth.user_id.to_string(),
+            SecretWriter::of(&auth),
+            req,
+        )
         .await?;
     Ok(Json(SecretMutationResponse { secret: row }))
 }
@@ -84,6 +90,8 @@ pub async fn put_secret(
     request_body = PatchSecretRequest,
     responses(
         (status = 200, description = "Secret updated", body = SecretMutationResponse),
+        (status = 400, description = "Invalid secret", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "A sandbox token tried to bind hosts or change a network secret", body = moatless_api_schemas::error::ErrorBody),
         (status = 404, description = "Secret not found", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
@@ -94,7 +102,13 @@ pub async fn patch_secret(
     Json(req): Json<PatchSecretRequest>,
 ) -> Result<Json<SecretMutationResponse>, SecretError> {
     let row = secrets
-        .patch_secret(&auth.scope_context(), &auth.user_id.to_string(), &id, req)
+        .patch_secret(
+            &auth.scope_context(),
+            &auth.user_id.to_string(),
+            SecretWriter::of(&auth),
+            &id,
+            req,
+        )
         .await?;
     Ok(Json(SecretMutationResponse { secret: row }))
 }
@@ -106,6 +120,7 @@ pub async fn patch_secret(
     params(("id" = String, Path, description = "Secret ID")),
     responses(
         (status = 204, description = "Secret deleted"),
+        (status = 403, description = "A sandbox token tried to bind hosts or change a network secret", body = moatless_api_schemas::error::ErrorBody),
         (status = 404, description = "Secret not found", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
@@ -115,7 +130,12 @@ pub async fn delete_secret(
     Path(id): Path<String>,
 ) -> Result<StatusCode, SecretError> {
     secrets
-        .delete_secret(&auth.scope_context(), &auth.user_id.to_string(), &id)
+        .delete_secret(
+            &auth.scope_context(),
+            &auth.user_id.to_string(),
+            SecretWriter::of(&auth),
+            &id,
+        )
         .await?;
     Ok(StatusCode::NO_CONTENT)
 }

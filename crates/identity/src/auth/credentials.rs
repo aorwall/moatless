@@ -10,7 +10,7 @@ use chrono::{DateTime, Utc};
 
 use crate::secret::error::SecretError;
 use crate::secret::schemas::PutSecretRequest;
-use crate::secret::service::SecretService;
+use crate::secret::service::{SecretService, SecretWriter};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::secret::SecretKind;
 
@@ -77,6 +77,7 @@ pub async fn stash_oauth_credential(
         .put_secret(
             &user_scope(user_id),
             user_id,
+            SecretWriter::Person,
             PutSecretRequest {
                 scope: Some(moatless_api_schemas::enums::Scope::User),
                 key: key.to_string(),
@@ -84,6 +85,7 @@ pub async fn stash_oauth_credential(
                 provider: Some(provider.to_string()),
                 value: Some(value),
                 external_ref: None,
+                allowed_hosts: None,
             },
         )
         .await

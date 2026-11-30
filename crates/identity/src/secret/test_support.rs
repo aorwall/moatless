@@ -89,6 +89,7 @@ impl SecretDao for InMemorySecretDao {
             last_used_at: None,
             version: 1,
             enabled: true,
+            allowed_hosts: input.allowed_hosts.to_vec(),
         };
         self.records.lock().expect("lock").push(record.clone());
         Ok(record)
@@ -117,6 +118,7 @@ impl SecretDao for InMemorySecretDao {
         if let Some(enabled) = input.enabled {
             record.enabled = enabled;
         }
+        record.allowed_hosts = input.allowed_hosts.to_vec();
         Ok(Some(record.clone()))
     }
 
@@ -210,6 +212,7 @@ pub(crate) fn secret(
         last_used_at: None,
         version: 1,
         enabled: true,
+        allowed_hosts: Vec::new(),
     }
 }
 
@@ -221,11 +224,35 @@ pub fn noop_audit() -> Arc<SecretAudit> {
 
 /// Build a `SecretService` backed by `records` and the plaintext cipher.
 pub(crate) fn service_with(records: Vec<SecretRecord>) -> SecretService {
-    SecretService::new(
+    service_over(
         Arc::new(InMemorySecretDao {
             records: std::sync::Mutex::new(records),
         }),
         noop_audit(),
-        Some(Arc::new(PlaintextCipher)),
     )
+}
+
+/// Build a `SecretService` over a store and an audit trail the test keeps.
+pub(crate) fn service_over(dao: Arc<InMemorySecretDao>, audits: Arc<SecretAudit>) -> SecretService {
+    SecretService::new(dao, audits, Some(Arc::new(PlaintextCipher)))
+}
+
+/// Audit sink that keeps each event as `(action, key, result)`.
+#[cfg(test)]
+#[derive(Default)]
+pub(crate) struct RecordingAudits {
+    pub(crate) events: std::sync::Mutex<Vec<(String, String, String)>>,
+}
+
+#[cfg(test)]
+#[async_trait::async_trait]
+impl SecretAuditDao for RecordingAudits {
+    async fn record(&self, input: SecretAuditInput<'_>) -> Result<(), sqlx::Error> {
+        self.events.lock().expect("lock").push((
+            input.action.to_string(),
+            input.key.to_string(),
+            input.result.to_string(),
+        ));
+        Ok(())
+    }
 }

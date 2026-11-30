@@ -163,10 +163,15 @@ export type putSecretResponse400 = {
   status: 400
 }
 
+export type putSecretResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type putSecretResponseSuccess = (putSecretResponse200) & {
   headers: Headers;
 };
-export type putSecretResponseError = (putSecretResponse400) & {
+export type putSecretResponseError = (putSecretResponse400 | putSecretResponse403) & {
   headers: Headers;
 };
 
@@ -382,6 +387,11 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
   status: 204
 }
 
+export type deleteSecretResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type deleteSecretResponse404 = {
   data: ErrorBody
   status: 404
@@ -390,7 +400,7 @@ export type deleteSecretResponse404 = {
 export type deleteSecretResponseSuccess = (deleteSecretResponse204) & {
   headers: Headers;
 };
-export type deleteSecretResponseError = (deleteSecretResponse404) & {
+export type deleteSecretResponseError = (deleteSecretResponse403 | deleteSecretResponse404) & {
   headers: Headers;
 };
 
@@ -506,6 +516,16 @@ export type patchSecretResponse200 = {
   status: 200
 }
 
+export type patchSecretResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type patchSecretResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type patchSecretResponse404 = {
   data: ErrorBody
   status: 404
@@ -514,7 +534,7 @@ export type patchSecretResponse404 = {
 export type patchSecretResponseSuccess = (patchSecretResponse200) & {
   headers: Headers;
 };
-export type patchSecretResponseError = (patchSecretResponse404) & {
+export type patchSecretResponseError = (patchSecretResponse400 | patchSecretResponse403 | patchSecretResponse404) & {
   headers: Headers;
 };
 

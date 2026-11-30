@@ -17,7 +17,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use moatless_api_schemas::enums::Scope;
 use moatless_core::config::Config;
 use moatless_identity::secret::schemas::PutSecretRequest;
-use moatless_identity::secret::service::SecretService;
+use moatless_identity::secret::service::{SecretService, SecretWriter};
 use moatless_types::access_control::ScopeContext;
 use moatless_workspaces::repository::secret_migration::{
     MigrateOptions, run_migrate_repo_env_vars,
@@ -234,9 +234,15 @@ async fn put(service: &SecretService, args: PutArgs) -> Result<(), Box<dyn std::
         provider: None,
         value: Some(value),
         external_ref: None,
+        allowed_hosts: None,
     };
     let row = service
-        .put_secret(&scope_context(owner.as_deref()), CLI_ACTOR, req)
+        .put_secret(
+            &scope_context(owner.as_deref()),
+            CLI_ACTOR,
+            SecretWriter::Person,
+            req,
+        )
         .await?;
     println!(
         "ok: secret {} @ {} {}",
@@ -261,7 +267,9 @@ async fn delete(
         .map(|row| row.id.clone());
     match match_id {
         Some(id) => {
-            service.delete_secret(ctx, CLI_ACTOR, &id).await?;
+            service
+                .delete_secret(ctx, CLI_ACTOR, SecretWriter::Person, &id)
+                .await?;
             println!("ok: deleted {id}");
         }
         None => {

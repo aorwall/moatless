@@ -25,9 +25,16 @@ pub struct SecretRecord {
     pub last_used_at: Option<DateTime<Utc>>,
     pub version: i32,
     pub enabled: bool,
+    /// Hosts the zone gateway may send the value to. Non-empty makes this a
+    /// network secret, whose value never reaches a pod.
+    pub allowed_hosts: Vec<String>,
 }
 
 impl SecretRecord {
+    pub fn is_network(&self) -> bool {
+        !self.allowed_hosts.is_empty()
+    }
+
     pub fn source(&self) -> SecretSource {
         if self.external_ref.is_some() {
             SecretSource::ExternalRef
@@ -35,16 +42,6 @@ impl SecretRecord {
             SecretSource::InlineEncrypted
         }
     }
-}
-
-/// Resolved plaintext secret for internal runtime consumers only.
-#[derive(Debug, Clone)]
-pub struct ResolvedSecret {
-    pub key: String,
-    pub value: String,
-    pub provider: Option<String>,
-    /// Raw `kind` string from the record (e.g. `"env"`, `"internal"`).
-    pub kind: String,
 }
 
 /// Storage payload for an encrypted inline secret.

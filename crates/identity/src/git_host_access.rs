@@ -19,7 +19,7 @@ use crate::auth::provider_tokens::{
 };
 use crate::secret::error::SecretError;
 use crate::secret::schemas::PutSecretRequest;
-use crate::secret::service::SecretService;
+use crate::secret::service::{SecretService, SecretWriter};
 use moatless_types::secret::SecretKind;
 
 #[derive(Clone, Debug)]
@@ -249,6 +249,7 @@ impl GitHostAccess {
             .put_secret(
                 &principal.scope_context,
                 &principal.user_id,
+                SecretWriter::Person,
                 PutSecretRequest {
                     scope: Some(moatless_api_schemas::enums::Scope::User),
                     key: GITHUB_TOKEN.to_string(),
@@ -256,6 +257,7 @@ impl GitHostAccess {
                     provider: Some("github".to_string()),
                     value: Some(token),
                     external_ref: None,
+                    allowed_hosts: None,
                 },
             )
             .await?;

@@ -8,7 +8,7 @@ use axum::routing::any;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
 use moatless_core::service_proxies::ServiceProxies;
 use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
-use moatless_ports::identity::MockSecretResolver;
+use moatless_ports::identity::{MockSecretResolver, SecretValue};
 use moatless_workspace_ports::{
     MockWorkspaceCredentialReader, MockWorkspaceResolver, ResolvedWorkspace,
 };
@@ -151,9 +151,12 @@ fn gateway(upstream: &str, opted_in: &[&str], secrets: &[(&str, &str)]) -> Servi
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
         .collect();
     let mut resolver = MockSecretResolver::new();
-    resolver
-        .expect_plaintext()
-        .returning(move |_| Ok(scoped.clone()));
+    resolver.expect_plaintext_one().returning(move |_, key| {
+        Ok(scoped.get(key).map(|value| SecretValue {
+            value: value.clone(),
+            allowed_hosts: Vec::new(),
+        }))
+    });
     ServiceProxyGateway::new(
         Arc::new(SandboxCallers::new(
             moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),

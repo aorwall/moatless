@@ -11,7 +11,7 @@ use super::secret_migration_dao::{self, RepoEnvRow};
 use moatless_core::db::DbPool;
 use moatless_core::secret_keys::looks_like_secret_key;
 use moatless_identity::secret::schemas::PutSecretRequest;
-use moatless_identity::secret::service::SecretService;
+use moatless_identity::secret::service::{SecretService, SecretWriter};
 use moatless_types::access_control::Scope;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::secret::SecretKind;
@@ -170,6 +170,7 @@ async fn put_global(
         .put_secret(
             ctx,
             actor_id,
+            SecretWriter::Person,
             PutSecretRequest {
                 scope: Some(Scope::Global),
                 key: key.to_string(),
@@ -177,6 +178,7 @@ async fn put_global(
                 provider: None,
                 value: Some(value.to_string()),
                 external_ref: None,
+                allowed_hosts: None,
             },
         )
         .await?;
@@ -198,6 +200,7 @@ async fn put_user(
         .put_secret(
             &owner_ctx,
             actor_id,
+            SecretWriter::Person,
             PutSecretRequest {
                 scope: Some(Scope::User),
                 key: key.to_string(),
@@ -205,6 +208,7 @@ async fn put_user(
                 provider: None,
                 value: Some(value.to_string()),
                 external_ref: None,
+                allowed_hosts: None,
             },
         )
         .await?;

@@ -9,6 +9,11 @@ import type { SecretKind } from './secretKind';
 
 export interface PatchSecretRequest {
   /**
+     * Same contract as [`PutSecretRequest::allowed_hosts`].
+     * @nullable
+     */
+  allowedHosts?: string[] | null;
+  /**
      * Toggle the secret active/inactive without touching its value.
      * @nullable
      */

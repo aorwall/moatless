@@ -10,6 +10,8 @@ import type { SecretKind } from './secretKind';
 import type { SecretSource } from './secretSource';
 
 export interface SecretMetadataResponse {
+  /** Hosts the zone gateway may send the value to; empty for a plain secret. */
+  allowedHosts: string[];
   enabled: boolean;
   id: string;
   key: string;

@@ -9,6 +9,12 @@ import type { Scope } from './scope';
 import type { SecretKind } from './secretKind';
 
 export interface PutSecretRequest {
+  /**
+     * Binds the secret to these hosts, making it a network secret. Absent
+     * keeps the hosts of an existing secret; empty clears them.
+     * @nullable
+     */
+  allowedHosts?: string[] | null;
   /** @nullable */
   externalRef?: string | null;
   key: string;
