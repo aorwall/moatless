@@ -318,8 +318,7 @@ pub async fn restart_deployment(
     Ok(())
 }
 
-/// Replace the minted-token env vars in every template container carrying a
-/// bootstrap token. `false` when none does, as in a deployment that mints no
+/// Replace the bootstrap token in every template container carrying one. `false` when none does, as in a deployment that mints no
 /// tokens.
 fn replace_auth_tokens(
     deployment: &mut Deployment,
@@ -337,18 +336,12 @@ fn replace_auth_tokens(
         if !env.iter().any(|v| v.name == "SANDBOX_BOOTSTRAP_TOKEN") {
             continue;
         }
-        env.retain(|v| v.name != "SANDBOX_BOOTSTRAP_TOKEN" && v.name != "USER_AUTH_TOKEN");
-        let fresh = [
-            ("SANDBOX_BOOTSTRAP_TOKEN", Some(tokens.bootstrap)),
-            ("USER_AUTH_TOKEN", tokens.legacy_user_token),
-        ];
-        env.extend(fresh.into_iter().filter_map(|(name, value)| {
-            Some(EnvVar {
-                name: name.to_string(),
-                value: Some(value?.to_string()),
-                ..Default::default()
-            })
-        }));
+        env.retain(|v| v.name != "SANDBOX_BOOTSTRAP_TOKEN");
+        env.push(EnvVar {
+            name: "SANDBOX_BOOTSTRAP_TOKEN".to_string(),
+            value: Some(tokens.bootstrap.to_string()),
+            ..Default::default()
+        });
         replaced = true;
     }
     replaced
@@ -790,12 +783,8 @@ mod tests {
         let mut dep = deployment_with_containers(vec![with_env(&[
             ("A", "1"),
             ("SANDBOX_BOOTSTRAP_TOKEN", "expired"),
-            ("USER_AUTH_TOKEN", "superseded"),
         ])]);
-        let tokens = pod_builder::SandboxAuthTokens {
-            bootstrap: "fresh",
-            legacy_user_token: None,
-        };
+        let tokens = pod_builder::SandboxAuthTokens { bootstrap: "fresh" };
 
         assert!(replace_auth_tokens(&mut dep, &tokens));
         assert_eq!(
@@ -810,10 +799,7 @@ mod tests {
     #[test]
     fn replace_auth_tokens_leaves_a_template_without_tokens_alone() {
         let mut dep = deployment_with_containers(vec![with_env(&[("A", "1")])]);
-        let tokens = pod_builder::SandboxAuthTokens {
-            bootstrap: "fresh",
-            legacy_user_token: Some("user"),
-        };
+        let tokens = pod_builder::SandboxAuthTokens { bootstrap: "fresh" };
 
         assert!(!replace_auth_tokens(&mut dep, &tokens));
         assert_eq!(env_of(&dep), [("A".to_string(), "1".to_string())]);

@@ -48,7 +48,6 @@ fn a_stamped_template_matches_a_later_build_of_the_same_config() {
         None,
         Some(SandboxAuthTokens {
             bootstrap: "bootstrap-token",
-            legacy_user_token: Some("user-token"),
         }),
     )
     .unwrap();

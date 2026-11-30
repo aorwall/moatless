@@ -153,7 +153,6 @@ fn test_config() -> Config {
         user_auth_token: None,
         bootstrap_token: None,
         grpc_key: None,
-        grpc_auth_enforce: false,
         agent_config: moatless_sandbox::config::AgentConfig::default(),
         claude_cli_path: "/usr/bin/claude".to_string(),
         codex_cli_path: "/usr/bin/codex".to_string(),

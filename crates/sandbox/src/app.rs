@@ -68,8 +68,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let code_intel = svc.code_intel().clone();
     let grpc_port = config.grpc_port;
     let grpc_shutdown = state.lifecycle_cancel.clone();
-    let verify_calls =
-        sandbox_proto::auth::VerifyCalls::new(config.grpc_key.clone(), config.grpc_auth_enforce);
+    let verify_calls = sandbox_proto::auth::VerifyCalls::new(config.grpc_key.clone());
     let grpc_server = tokio::spawn(async move {
         let addr = SocketAddr::from(([0, 0, 0, 0], grpc_port));
         info!(port = grpc_port, "Starting sandbox gRPC server");

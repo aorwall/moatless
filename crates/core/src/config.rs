@@ -364,21 +364,6 @@ pub struct SandboxConfig {
     /// value bounds the blast radius of the one token left in etcd. Env
     /// `SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS` (default 1800 = 30 min).
     pub bootstrap_token_ttl_secs: u64,
-    /// Whether a Kubernetes pod spec also carries the long-lived
-    /// `USER_AUTH_TOKEN` env var, for sandbox images that predate the
-    /// credential channel. Docker and local sandboxes always get it. Env
-    /// `SANDBOX_EMIT_LEGACY_USER_TOKEN` (default `false`).
-    pub emit_legacy_user_token_env: bool,
-    /// Whether a sandbox refuses a gRPC call without the backend's MAC, or
-    /// only logs it. Env `SANDBOX_GRPC_AUTH_ENFORCE` (default `true`).
-    pub grpc_auth_enforce: bool,
-    /// Whether the sandbox gRPC verification layer accepts legacy claim-less
-    /// tokens (minted before the per-task `taskId` binding existed).
-    ///
-    /// `true` falls back to the DB task-access check; `false` requires a
-    /// matching `taskId` claim. Env `SANDBOX_ACCEPT_CLAIMLESS_TOKENS` (default
-    /// `false`).
-    pub accept_claimless_tokens: bool,
     /// Directory inside sandbox pods that attached uploads are written to (env
     /// `SANDBOX_FILE_MOUNT_PATH`, default `/opt/moatless/workspace/uploads`).
     ///
@@ -897,9 +882,6 @@ impl Config {
                 task_token_secret: env_opt("TASK_TOKEN_SECRET"),
                 user_token_ttl_secs: env_or("SANDBOX_USER_TOKEN_TTL_SECS", 7 * 24 * 3600),
                 bootstrap_token_ttl_secs: env_or("SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS", 1800),
-                emit_legacy_user_token_env: env_bool("SANDBOX_EMIT_LEGACY_USER_TOKEN", false),
-                grpc_auth_enforce: env_bool("SANDBOX_GRPC_AUTH_ENFORCE", true),
-                accept_claimless_tokens: env_bool("SANDBOX_ACCEPT_CLAIMLESS_TOKENS", false),
                 file_mount_path: env_str(
                     "SANDBOX_FILE_MOUNT_PATH",
                     "/opt/moatless/workspace/uploads",
@@ -1426,9 +1408,6 @@ impl Config {
                 task_token_secret: None,
                 user_token_ttl_secs: 7 * 24 * 3600,
                 bootstrap_token_ttl_secs: 1800,
-                emit_legacy_user_token_env: true,
-                grpc_auth_enforce: false,
-                accept_claimless_tokens: true,
                 file_mount_path: "/tmp".into(),
                 idle_reaper_enabled: false,
                 cron_scheduler_enabled: false,

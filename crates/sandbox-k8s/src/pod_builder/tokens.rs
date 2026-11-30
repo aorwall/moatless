@@ -9,9 +9,6 @@ pub struct SandboxAuthTokens<'a> {
     /// the sandbox's initial `GetCredentials` call; the long-lived user token
     /// instead travels over that credential channel (see `secrets.rs`).
     pub bootstrap: &'a str,
-    /// When present, additionally emits `USER_AUTH_TOKEN` (gated by
-    /// `SANDBOX_EMIT_LEGACY_USER_TOKEN`).
-    pub legacy_user_token: Option<&'a str>,
 }
 
 impl<'a> SandboxAuthTokens<'a> {
@@ -19,16 +16,13 @@ impl<'a> SandboxAuthTokens<'a> {
     pub fn from_minted(minted: &'a MintedSandboxTokens) -> Self {
         Self {
             bootstrap: minted.bootstrap.as_str(),
-            legacy_user_token: minted.legacy_user_token.as_deref(),
         }
     }
 }
 
 /// Mint the auth tokens a sandbox pod needs from config.
 ///
-/// Produces a short-lived bootstrap token plus, while
-/// `SANDBOX_EMIT_LEGACY_USER_TOKEN` is set, the long-lived user token as
-/// `USER_AUTH_TOKEN`; callers borrow the result into [`SandboxAuthTokens`] via
+/// Callers borrow the result into [`SandboxAuthTokens`] via
 /// [`SandboxAuthTokens::from_minted`].
 pub fn mint_sandbox_tokens(
     config: &Config,
@@ -48,8 +42,6 @@ pub fn mint_sandbox_tokens(
         generation,
         secret,
         config.sandbox.bootstrap_token_ttl_secs,
-        config.sandbox.user_token_ttl_secs,
-        config.sandbox.emit_legacy_user_token_env,
     )
     .map_err(|source| SandboxError::JwtSigning {
         purpose: "the sandbox task token",

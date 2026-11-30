@@ -292,7 +292,6 @@ pub fn grpc_service(
 
     let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::from_config(
         token_secret.clone(),
-        config.sandbox.accept_claimless_tokens,
         tasks.clone(),
         users.clone(),
         Some(ports.sandbox_graph.token_generations()

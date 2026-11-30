@@ -7,7 +7,7 @@
 pub use sandbox_proto::client::*;
 
 use moatless_core::config::SandboxConfig;
-use sandbox_proto::auth::{SANDBOX_GRPC_AUTH_ENV, SANDBOX_GRPC_KEY_ENV, derive_key};
+use sandbox_proto::auth::{SANDBOX_GRPC_KEY_ENV, derive_key};
 use tracing::debug;
 
 use super::live_status::AgentStatus;
@@ -28,18 +28,10 @@ pub fn grpc_key(config: &SandboxConfig, sandbox_id: &str) -> Option<String> {
 
 /// The env a sandbox needs to check [`grpc_key`]'s MAC: empty without a key.
 pub fn grpc_auth_env(config: &SandboxConfig, sandbox_id: &str) -> Vec<(&'static str, String)> {
-    let Some(key) = grpc_key(config, sandbox_id) else {
-        return Vec::new();
-    };
-    let mode = if config.grpc_auth_enforce {
-        "enforce"
-    } else {
-        "log"
-    };
-    vec![
-        (SANDBOX_GRPC_KEY_ENV, key),
-        (SANDBOX_GRPC_AUTH_ENV, mode.to_string()),
-    ]
+    grpc_key(config, sandbox_id)
+        .into_iter()
+        .map(|key| (SANDBOX_GRPC_KEY_ENV, key))
+        .collect()
 }
 
 /// Snapshot of the agent's gRPC status response — state, scheduled jobs, and

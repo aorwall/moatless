@@ -148,25 +148,14 @@ pub fn generate_bootstrap_token(
     Ok(token)
 }
 
-/// The auth tokens minted for a sandbox pod: a short-lived bootstrap token plus
-/// an optional long-lived user token.
+/// The auth tokens minted for a Kubernetes sandbox pod. The long-lived user
+/// token travels over `GetCredentials`, never the pod spec.
 pub struct MintedSandboxTokens {
     /// Short-lived bootstrap token placed on the pod spec.
     pub bootstrap: String,
-    /// Long-lived user token, emitted as `USER_AUTH_TOKEN` only when
-    /// `emit_legacy` is set.
-    pub legacy_user_token: Option<String>,
 }
 
-/// Mint the auth tokens a sandbox pod needs.
-///
-/// Always mints a bootstrap token (`bootstrap_ttl_secs`). When `emit_legacy` is
-/// set, also mints a long-lived user token (`user_ttl_secs`) for the
-/// `USER_AUTH_TOKEN` env.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "the two tokens' shared claims plus each one's TTL"
-)]
+/// Mint the auth tokens a Kubernetes sandbox pod needs.
 pub fn mint_sandbox_tokens(
     user_id: &str,
     login: &str,
@@ -174,8 +163,6 @@ pub fn mint_sandbox_tokens(
     generation: i64,
     secret: &str,
     bootstrap_ttl_secs: u64,
-    user_ttl_secs: u64,
-    emit_legacy: bool,
 ) -> Result<MintedSandboxTokens, jsonwebtoken::errors::Error> {
     let bootstrap = generate_bootstrap_token(
         user_id,
@@ -185,22 +172,7 @@ pub fn mint_sandbox_tokens(
         secret,
         bootstrap_ttl_secs,
     )?;
-    let legacy_user_token = if emit_legacy {
-        Some(generate_user_auth_token(
-            user_id,
-            login,
-            task_id,
-            generation,
-            secret,
-            user_ttl_secs,
-        )?)
-    } else {
-        None
-    };
-    Ok(MintedSandboxTokens {
-        bootstrap,
-        legacy_user_token,
-    })
+    Ok(MintedSandboxTokens { bootstrap })
 }
 
 /// Decode + verify a token's signature and issuer without checking audience.

@@ -269,8 +269,6 @@ working default; `crates/core/src/config.rs` is where they are read.
 | `K8S_SANDBOX_DOCKER_DIND_CPU_LIMIT` | `2` | Kubernetes | CPU limit of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_MEMORY_REQUEST` | `1Gi` | Kubernetes | Memory request of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT` | `4Gi` | Kubernetes | Memory limit of the `dind` sidecar. |
-| `SANDBOX_ACCEPT_CLAIMLESS_TOKENS` | `true` | all | Accept sandbox tokens minted without a `taskId` claim, checking task access in the database instead. |
-| `SANDBOX_EMIT_LEGACY_USER_TOKEN` | `true` | Kubernetes | Also put the long-lived `USER_AUTH_TOKEN` in the sandbox pod's env, for images that still read it there. |
 | `SESSION_COOKIE_NAME` | `moatless_session` | all | Name of the browser session cookie. |
 | `SSE_BROADCAST_CAPACITY` | `4096` | all | Buffer size of the server-sent-events fan-out channel. |
 | `T3_UI_RPC_CLIPROXY_LABEL` | `CLIProxyAPI` | T3 Code | Label T3 Code shows for the CLIProxyAPI usage-limit source. |

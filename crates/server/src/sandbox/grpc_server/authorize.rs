@@ -47,9 +47,6 @@ pub(super) enum VerifiedToken {
         claims: jwt::UserTokenClaims,
         sandbox_id: String,
     },
-    /// A claim-less token accepted under the grace flag. Its request `task_id`
-    /// is authorized purely by the DB control check.
-    Claimless { claims: jwt::UserTokenClaims },
 }
 
 /// The single verification layer for the sandbox gRPC API.
@@ -59,9 +56,7 @@ pub(super) enum VerifiedToken {
 /// `GetCredentials` exception.
 pub struct SandboxAuthorizer {
     key: TokenKey,
-    /// Accept claim-less tokens via the DB fallback when the grace flag is set.
-    accept_claimless: bool,
-    /// Task DAO, for the claim-less fallback and the control gate.
+    /// Task DAO, for the control gate.
     tasks: Option<Arc<TaskCommands>>,
     /// The platform-admin lookup behind the control gate.
     users: Option<Arc<dyn CommitIdentity>>,
@@ -85,14 +80,12 @@ impl SandboxAuthorizer {
     /// Production constructor: verify every token against `secret`.
     pub(crate) fn enforcing(
         secret: String,
-        accept_claimless: bool,
         tasks: Option<Arc<TaskCommands>>,
         users: Option<Arc<dyn CommitIdentity>>,
         generations: Option<Arc<dyn jwt::TokenGenerations>>,
     ) -> Self {
         Self {
             key: TokenKey::Secret(secret),
-            accept_claimless,
             tasks,
             users,
             generations,
@@ -108,7 +101,6 @@ impl SandboxAuthorizer {
     ) -> Self {
         Self {
             key: TokenKey::DevBypass,
-            accept_claimless: true,
             tasks,
             users,
             generations: None,
@@ -119,16 +111,14 @@ impl SandboxAuthorizer {
     /// refuse every token.
     pub fn from_config(
         secret: Option<String>,
-        accept_claimless: bool,
         tasks: Option<Arc<TaskCommands>>,
         users: Option<Arc<dyn CommitIdentity>>,
         generations: Option<Arc<dyn jwt::TokenGenerations>>,
     ) -> Self {
         match secret {
-            Some(secret) => Self::enforcing(secret, accept_claimless, tasks, users, generations),
+            Some(secret) => Self::enforcing(secret, tasks, users, generations),
             None => Self {
                 key: TokenKey::Missing,
-                accept_claimless: false,
                 tasks,
                 users,
                 generations,
@@ -179,7 +169,6 @@ impl SandboxAuthorizer {
         }
         match claims.task_id.clone() {
             Some(task_id) => Ok(VerifiedToken::TaskBound { claims, task_id }),
-            None if self.accept_claimless => Ok(VerifiedToken::Claimless { claims }),
             None => Err(Status::unauthenticated(
                 "Token missing sandbox binding (sandboxId claim)",
             )),
@@ -198,8 +187,7 @@ impl SandboxAuthorizer {
             #[cfg(any(test, feature = "db-tests"))]
             VerifiedToken::DevBypass => None,
             VerifiedToken::TaskBound { claims, .. }
-            | VerifiedToken::SandboxBound { claims, .. }
-            | VerifiedToken::Claimless { claims } => Some(claims.generation),
+            | VerifiedToken::SandboxBound { claims, .. } => Some(claims.generation),
         };
         let grant = self.resolve_membership(verified, request_task_id).await?;
         if let Some(generation) = generation {
@@ -305,9 +293,6 @@ impl SandboxAuthorizer {
             VerifiedToken::SandboxBound { claims, sandbox_id } => {
                 self.resolve_sandbox_membership(&claims, request_task_id, &sandbox_id)
                     .await
-            }
-            VerifiedToken::Claimless { claims } => {
-                self.resolve_write(&claims, request_task_id).await
             }
         }
     }
@@ -599,7 +584,7 @@ mod tests {
 
     #[test]
     fn without_a_secret_every_caller_is_refused() {
-        let authorizer = SandboxAuthorizer::from_config(None, true, None, None, None);
+        let authorizer = SandboxAuthorizer::from_config(None, None, None, None);
         let mut request = Request::new(());
         request
             .metadata_mut()
@@ -626,7 +611,6 @@ mod tests {
         task.visibility = visibility;
         SandboxAuthorizer::enforcing(
             "secret".to_string(),
-            false,
             Some(tasks_returning(Some(task))),
             Some(users),
             Some(Arc::new(jwt::StaticTokenGenerations::one(

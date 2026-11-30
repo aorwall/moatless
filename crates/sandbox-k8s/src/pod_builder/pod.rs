@@ -282,14 +282,13 @@ pub fn build_pod(
 pub const POD_SPEC_HASH_ANNOTATION: &str = "moatless.io/pod-spec-hash";
 
 /// Env vars minted per build, which say nothing about the config a pod runs.
-const PER_BUILD_ENV: [&str; 2] = ["SANDBOX_BOOTSTRAP_TOKEN", "USER_AUTH_TOKEN"];
+const PER_BUILD_ENV: [&str; 1] = ["SANDBOX_BOOTSTRAP_TOKEN"];
 
 /// Hash the part of a pod spec that comes from the config and the plan.
 ///
 /// [`build_pod`] stamps this under [`POD_SPEC_HASH_ANNOTATION`]; the start
-/// path compares it against a stopped Deployment's value. Excludes minted
-/// auth tokens (matched by name — `emit_legacy_user_token_env` alone never
-/// rebuilds), `HashMap`-ordered env, and annotations (incl. build time).
+/// path compares it against a stopped Deployment's value. Excludes the minted
+/// bootstrap token, `HashMap`-ordered env, and annotations (incl. build time).
 pub fn pod_spec_fingerprint(pod: &Pod) -> String {
     let mut spec = pod.spec.clone().unwrap_or_default();
     for container in &mut spec.containers {

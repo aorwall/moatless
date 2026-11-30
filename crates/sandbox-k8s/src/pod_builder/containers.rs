@@ -382,18 +382,14 @@ pub(super) fn build_sandbox_container(
         env.push(env_var("DEFAULT_CLAUDE_CODE_MODEL", model));
     }
 
-    // The bootstrap token is the only auth secret in the pod spec; it
+    // The bootstrap token is the only auth token in the pod spec; it
     // authenticates the initial GetCredentials call, which hands back the
-    // long-lived token. USER_AUTH_TOKEN is legacy, emitted only when
-    // SANDBOX_EMIT_LEGACY_USER_TOKEN is set.
+    // long-lived token.
     for (key, value) in moatless_sandbox_runtime::client::grpc_auth_env(&config.sandbox, task_id) {
         env.push(env_var(key, &value));
     }
     if let Some(tokens) = tokens {
         env.push(env_var("SANDBOX_BOOTSTRAP_TOKEN", tokens.bootstrap));
-        if let Some(legacy) = tokens.legacy_user_token {
-            env.push(env_var("USER_AUTH_TOKEN", legacy));
-        }
     }
 
     if let Some(ref tools) = config.sandbox.claude_disallowed_tools {

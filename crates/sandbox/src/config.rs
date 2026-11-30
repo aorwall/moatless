@@ -152,9 +152,8 @@ pub struct Config {
     /// `SERVICE_RELAY_UPSTREAM` (an egress zone's gateway), else
     /// [`Self::backend_api_url`].
     pub service_relay_upstream: Option<String>,
-    /// Long-lived user auth token from `USER_AUTH_TOKEN`, when present. K8s
-    /// pods normally receive the long-lived token over `GetCredentials`; Docker
-    /// and compatibility paths may still provide this env.
+    /// Long-lived user auth token from `USER_AUTH_TOKEN`, which Docker and local
+    /// sandboxes get. A Kubernetes pod gets it over `GetCredentials` instead.
     pub user_auth_token: Option<String>,
     /// Short-lived bootstrap token (env `SANDBOX_BOOTSTRAP_TOKEN`) used to
     /// authenticate only the initial `GetCredentials` call, after which the
@@ -163,8 +162,6 @@ pub struct Config {
     /// The key the backend signs this pod's gRPC calls with (see
     /// `sandbox_proto::auth`); `None` serves every call unchecked.
     pub grpc_key: Option<String>,
-    /// Whether a call failing that check is refused rather than logged.
-    pub grpc_auth_enforce: bool,
     /// Agent-specific configuration
     pub agent_config: AgentConfig,
     /// Path to the Claude CLI binary
@@ -646,8 +643,6 @@ impl Config {
             grpc_key: env::var(sandbox_proto::auth::SANDBOX_GRPC_KEY_ENV)
                 .ok()
                 .filter(|key| !key.is_empty()),
-            grpc_auth_enforce: env::var(sandbox_proto::auth::SANDBOX_GRPC_AUTH_ENV)
-                .is_ok_and(|mode| mode == "enforce"),
 
             // `SANDBOX_FRONTLOAD_REPO_INSTRUCTIONS` outranks REPO_CONFIG. It is
             // the lever a repo can actually reach today: the provisioning path
@@ -809,7 +804,6 @@ pub(crate) mod test_support {
             user_auth_token: None,
             bootstrap_token: None,
             grpc_key: None,
-            grpc_auth_enforce: false,
             agent_config: AgentConfig::default(),
             claude_cli_path: "/usr/local/bin/claude".to_string(),
             codex_cli_path: "/usr/local/bin/codex".to_string(),

@@ -18,10 +18,6 @@ pub const SANDBOX_AUTH_HEADER: &str = "x-sandbox-auth";
 /// The env var a pod reads its key from.
 pub const SANDBOX_GRPC_KEY_ENV: &str = "SANDBOX_GRPC_KEY";
 
-/// The env var naming whether a pod refuses an unauthenticated call
-/// (`enforce`) or only logs it (anything else).
-pub const SANDBOX_GRPC_AUTH_ENV: &str = "SANDBOX_GRPC_AUTH";
-
 /// How far a call's timestamp may sit from the pod's clock, in seconds.
 const MAX_SKEW_SECS: u64 = 60;
 
@@ -113,16 +109,14 @@ impl Interceptor for SignCalls {
 ///
 /// A loopback peer passes unchecked: `moat cmd` runs inside the pod. With no
 /// key every call passes, since a pod from an older backend was given none.
-/// Without `enforce` a failing call is logged and served.
 #[derive(Clone)]
 pub struct VerifyCalls {
     key: Option<String>,
-    enforce: bool,
 }
 
 impl VerifyCalls {
-    pub fn new(key: Option<String>, enforce: bool) -> Self {
-        Self { key, enforce }
+    pub fn new(key: Option<String>) -> Self {
+        Self { key }
     }
 }
 
@@ -147,14 +141,9 @@ impl Interceptor for VerifyCalls {
                 tracing::warn!(
                     %error,
                     peer = ?request.remote_addr(),
-                    enforced = self.enforce,
-                    "Unauthenticated sandbox gRPC call"
+                    "Refused an unauthenticated sandbox gRPC call"
                 );
-                if self.enforce {
-                    Err(Status::unauthenticated(error.to_string()))
-                } else {
-                    Ok(request)
-                }
+                Err(Status::unauthenticated(error.to_string()))
             }
         }
     }
@@ -205,25 +194,20 @@ mod tests {
     }
 
     #[test]
-    fn the_server_interceptor_enforces_only_when_told_to() {
+    fn the_server_interceptor_refuses_an_unsigned_call_when_it_has_a_key() {
         let key = derive_key("secret", "sandbox-1");
         let unsigned = || Request::new(());
 
-        assert!(
-            VerifyCalls::new(Some(key.clone()), false)
-                .call(unsigned())
-                .is_ok()
-        );
         assert_eq!(
-            VerifyCalls::new(Some(key.clone()), true)
+            VerifyCalls::new(Some(key.clone()))
                 .call(unsigned())
                 .unwrap_err()
                 .code(),
             tonic::Code::Unauthenticated
         );
-        assert!(VerifyCalls::new(None, true).call(unsigned()).is_ok());
+        assert!(VerifyCalls::new(None).call(unsigned()).is_ok());
 
         let signed = SignCalls::new(Some(key.clone())).call(unsigned()).unwrap();
-        assert!(VerifyCalls::new(Some(key), true).call(signed).is_ok());
+        assert!(VerifyCalls::new(Some(key)).call(signed).is_ok());
     }
 }

@@ -210,11 +210,10 @@ fn pod_spec_omits_workspace_repos_when_the_plan_has_none() {
 }
 
 #[test]
-fn pod_spec_emits_bootstrap_and_optional_legacy_token() {
+fn pod_spec_carries_the_bootstrap_token_and_no_user_token() {
     let config = test_config();
     let plan = test_plan();
 
-    // Bootstrap only.
     let pod = build_pod(
         &config,
         "task-1",
@@ -222,7 +221,6 @@ fn pod_spec_emits_bootstrap_and_optional_legacy_token() {
         None,
         Some(SandboxAuthTokens {
             bootstrap: "boot-tok",
-            legacy_user_token: None,
         }),
     )
     .unwrap();
@@ -235,27 +233,7 @@ fn pod_spec_emits_bootstrap_and_optional_legacy_token() {
     );
     assert!(
         env.iter().all(|e| e.name != "USER_AUTH_TOKEN"),
-        "legacy USER_AUTH_TOKEN must be absent when not requested"
-    );
-
-    // Bootstrap plus USER_AUTH_TOKEN.
-    let pod = build_pod(
-        &config,
-        "task-1",
-        &plan,
-        None,
-        Some(SandboxAuthTokens {
-            bootstrap: "boot-tok",
-            legacy_user_token: Some("legacy-tok"),
-        }),
-    )
-    .unwrap();
-    let env = sandbox_env(&pod);
-    assert_eq!(
-        env.iter()
-            .find(|e| e.name == "USER_AUTH_TOKEN")
-            .and_then(|e| e.value.as_deref()),
-        Some("legacy-tok")
+        "the user token travels over GetCredentials, never the pod spec"
     );
 }
 
