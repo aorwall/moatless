@@ -1,21 +1,30 @@
 {{- /*
 One NetworkPolicy per egress zone (egressZones.zones). A zone pod reaches the
-backend and its zone gateway and nothing else, DNS included: the backend gives
-it `hostAliases` instead. The base sandbox policy leaves these pods out
-(moatless.sandboxExcludedProfiles), so this policy also carries the ingress
-rules, or any pod could dial the sandbox gRPC server.
+backend, its zone gateway, DNS when the zone sets `dns`, and `extraEgress`.
+The backend gives it `hostAliases` for the gateway and the backend. The base
+sandbox policy leaves these pods out (moatless.sandboxExcludedProfiles), so
+this policy also carries the ingress rules, or any pod could dial the sandbox
+gRPC server.
 */}}
 {{- if .Values.kubernetes.enabled }}
 {{- $ns := include "moatless.sandboxNamespace" . }}
 {{- $fullname := include "moatless.fullname" . }}
 {{- range $profile, $zone := .Values.egressZones.zones }}
 {{- $policy := $zone.networkPolicy }}
-{{- if and $zone.gateway $zone.gateway.enabled }}
+{{- if $zone.sharedGateway }}
+{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/shared-zone-gateway" "true") "ports" (list 3128) }}
+{{- else if and $zone.gateway $zone.gateway.enabled }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list 8443 8080) (list 8443) (not (empty $zone.gateway.services))) }}
 {{- end }}
-{{- $policy = required (printf "egressZones.zones.%s needs gateway.enabled or networkPolicy" $profile) $policy }}
-{{- if or (has $profile $.Values.egressProxy.profiles) (hasKey $.Values.sandboxAccess.profiles $profile) (hasKey $.Values.networkPolicy.sandbox.profileEgress $profile) }}
-{{- fail (printf "egressZones.zones.%s is also an egressProxy, sandboxAccess or profileEgress profile: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
+{{- $policy = required (printf "egressZones.zones.%s needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
+{{- /* NetworkPolicies add up. A sandboxAccess profile's API server and
+extraEgress may add to an ordinary zone, deliberately: that keeps a role
+default valid. They would open a route around a privileged zone's gateway. */}}
+{{- if or (has $profile $.Values.egressProxy.profiles) (and $zone.privileged (hasKey $.Values.sandboxAccess.profiles $profile)) (hasKey $.Values.networkPolicy.sandbox.profileEgress $profile) }}
+{{- fail (printf "egressZones.zones.%s is also an egressProxy, profileEgress or (for a privileged zone) sandboxAccess profile: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
+{{- end }}
+{{- if and $zone.privileged $zone.dns }}
+{{- fail (printf "egressZones.zones.%s is privileged, so it refuses dns" $profile) }}
 {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -61,6 +70,9 @@ spec:
         - protocol: TCP
           port: {{ . }}
         {{- end }}
+    {{- if $zone.dns }}
+    {{- toYaml $.Values.egressZones.sandboxDnsEgress | nindent 4 }}
+    {{- end }}
     {{- with $zone.extraEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

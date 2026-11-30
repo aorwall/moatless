@@ -74,8 +74,8 @@ user. An ungranted value is dropped with a sync warning. Its `services` list
 opens an `availability: granted` **Service proxy** to that Workspace. Its
 `githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
 merging, pushing tags or the default branch, and repositories it does not
-place. Its `zone` admits the Workspace to the **Egress zone** its
-`networkProfile` names.
+place. Its `zone` admits the Workspace to the privileged **Egress zone** its
+`networkProfile` names, and its `egressHosts` add to that zone's allowed hosts.
 
 **Service proxy**:
 An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
@@ -89,10 +89,13 @@ _Avoid_: integration (that is an **Adapter**)
 
 **Egress zone**:
 A network profile, defined in `SANDBOX_EGRESS_ZONES`, whose Sandboxes reach
-the outside only through that zone's **Zone gateway**. The pod has no DNS:
-`/etc/hosts` maps the gateway, the hosts the gateway terminates TLS for, and
-the backend. The pod trusts the zone's private CA. A `privileged` zone refuses
-`dockerAccess`.
+the outside only through that zone's **Zone gateway**. `/etc/hosts` maps the
+gateway, the hosts the gateway terminates TLS for, and the backend. A
+`CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`.
+A zone's own **Zone gateway** admits a Workspace only through its
+**Identity grant**; the **Shared zone gateway** admits every pod with the
+zone's profile. A `privileged` zone's pods have no DNS, no `dockerAccess` and
+no user secrets; any other zone may set `dns`.
 _Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
 
 **Zone gateway**:
@@ -100,6 +103,11 @@ The Envoy Deployment in front of one **Egress zone**, which the chart deploys
 when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
 about each request, and adds the zone's credentials itself, so the Sandbox
 holds none.
+
+**Shared zone gateway**:
+One credential-free Envoy `CONNECT` proxy that serves every non-privileged
+**Egress zone** with `sharedGateway: true`. It names no zone in its check, so
+the backend takes the zone from the caller pod's network profile.
 
 **Org sync**:
 The backend job that registers every repository of a configured GitHub

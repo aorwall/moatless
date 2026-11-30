@@ -183,7 +183,7 @@ pub fn build_pod(
 
     let mut all_containers = vec![sandbox_container];
     if docker_access {
-        all_containers.push(build_dind_container(config));
+        all_containers.push(build_dind_container(config, zone));
     }
 
     let mut pod = Pod {

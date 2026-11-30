@@ -786,12 +786,17 @@ this feature exists to remove.
 
 An `egressZones.zones` entry is a network profile whose sandboxes reach the
 outside only through one zone gateway, an Envoy Deployment. The gateway asks
-the backend's ext_authz service about every request. Set `gateway.enabled` to
-deploy it from this chart, or set `networkPolicy` to select a gateway you run
-elsewhere. For each zone the chart renders a NetworkPolicy, and that policy
-allows egress only to the backend and the zone's gateway pods. The base
-sandbox policies leave these pods out. A zone pod has no DNS. The backend gives
-it `hostAliases` for these hosts:
+the backend's ext_authz service about every request. Choose the gateway with
+one of these settings:
+
+- `sharedGateway: true` uses the shared zone gateway, a `CONNECT` proxy;
+- `gateway.enabled` deploys the zone's own gateway from this chart;
+- `networkPolicy` selects a gateway you run elsewhere.
+
+For each zone the chart renders a NetworkPolicy. That policy allows egress to
+the backend, the zone's gateway pods, DNS when the zone sets `dns: true`, and
+`extraEgress`. The base sandbox policies leave these pods out. The backend
+gives a zone pod `hostAliases` for these hosts:
 
 - the gateway;
 - the zone's `hostAliases`;
@@ -804,14 +809,53 @@ policy admits this port. Each gateway sets these in its `ext_authz` filter:
 
 - `initial_metadata` `authorization: Bearer <token>`, where the token is the
   Secret key that `egressZones.authz.tokenSecret` names;
-- the context extension `zone: <profile>`;
-- `with_request_body` with `allow_partial_message: false` and a
+- on a zone's own gateway, the context extension `zone: <profile>`, and
+  `with_request_body` with `allow_partial_message: false` and a
   `max_request_bytes` at least the largest service body limit. The backend
   refuses a `/proxy/{service}` request whose body arrives incomplete.
 
 The backend identifies the caller as the Running sandbox pod at the source IP.
-It then requires the Workspace's grant to name that zone, so only the
-Workspaces whose grant names it can use it.
+A request without the `zone` extension takes the zone from that pod's network
+profile, and that zone must set `sharedGateway`. Then:
+
+- A zone's own gateway admits a Workspace only when its grant names the zone,
+  because that gateway may hold credentials.
+- The shared zone gateway admits every pod with the zone's profile. The
+  backend sets that profile from a grant or a `sandboxAccess.roleDefaults`
+  entry. A `sandboxAccess` profile of the same name adds its API server and
+  `extraEgress` rules to the zone. A shared zone refuses `hostAliases`,
+  `caConfigMap` and `relayUpstream`: its gateway terminates no TLS.
+- A `privileged` zone refuses `dns`, `sharedGateway` and `dockerAccess`, and
+  its sandboxes get no user secrets and no `K8S_SANDBOX_EXTRA_ENV`.
+- A `CONNECT` tunnel opens only to a port in `allowedPorts` (default `[443]`)
+  and a host in `allowedHosts` or the grant's `egressHosts`. An entry is an
+  exact host, or `.domain` for the domain and its subdomains. A refusal is
+  logged and counted in `moatless_egress_authz_total` with the outcome
+  `host_not_allowed` or `port_not_allowed`.
+
+A zone with `proxyUrl` sets `HTTPS_PROXY`, `NO_PROXY` (`noProxy`, or the
+backend's default), the JVM's `JAVA_TOOL_OPTIONS` proxy flags, and the same
+proxy env on the `dind` sidecar.
+
+#### The shared zone gateway
+
+With `egressZones.sharedGateway.enabled`, the chart renders these in
+`egressZones.gateways.namespace`: a ServiceAccount with no token, the Envoy
+ConfigMap, a Deployment, a Service at `sharedGateway.clusterIp` on port 3128, a
+PodDisruptionBudget and a NetworkPolicy. The gateway holds no credential. It
+answers 403 to any request other than `CONNECT`, and 503 when the backend is
+unreachable. It resolves a host only after the backend allows the tunnel.
+
+Each zone with `sharedGateway: true` must set:
+
+- `gatewayHost` to `<sharedGateway.name>.<namespace>.svc.cluster.local`;
+- `clusterIp` to `sharedGateway.clusterIp`;
+- `proxyUrl` to `http://<gatewayHost>:3128`.
+
+`sharedGateway.egress` holds the destinations tunnels may reach, for example
+`0.0.0.0/0` on 443 except RFC 1918. `egressZones.sandboxDnsEgress` holds the
+DNS rule a `dns: true` zone adds. Scale the Deployment to 0 to stop all
+outbound HTTPS from the shared zones; in-cluster traffic keeps working.
 
 #### The chart's zone gateway
 

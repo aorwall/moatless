@@ -17,7 +17,8 @@ use tracing::info;
 
 use super::service::{EgressAuthz, Verdict, ZoneRequest};
 
-/// The context extension each gateway's `ext_authz` filter sets to its zone.
+/// The context extension a dedicated gateway's `ext_authz` filter sets to its
+/// zone. The shared zone gateway sets none.
 const ZONE_EXTENSION: &str = "zone";
 
 struct AuthzService {
@@ -59,11 +60,7 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
         .attributes
         .as_ref()
         .ok_or("The check carries no attributes")?;
-    let zone = attributes
-        .context_extensions
-        .get(ZONE_EXTENSION)
-        .ok_or("The gateway sets no `zone` context extension")?
-        .clone();
+    let zone = attributes.context_extensions.get(ZONE_EXTENSION).cloned();
     let source: IpAddr = check
         .get_client_address()
         .ok_or("The check carries no source address")?
@@ -86,10 +83,15 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
             !(body.is_empty() && header("transfer-encoding").is_some()),
             |len| len == body.len(),
         );
+    let port = http
+        .host
+        .rsplit_once(':')
+        .and_then(|(_, port)| port.parse().ok());
     Ok(ZoneRequest {
         zone,
         source,
         host: http.host.clone(),
+        port,
         method: http.method.clone(),
         path: http.path.clone(),
         body,
@@ -215,16 +217,38 @@ mod tests {
     #[test]
     fn a_check_names_the_zone_source_and_request() {
         let request = zone_request(&check("10.0.1.5", Some("smoke"))).unwrap();
-        assert_eq!(request.zone, "smoke");
+        assert_eq!(request.zone.as_deref(), Some("smoke"));
         assert_eq!(request.source.to_string(), "10.0.1.5");
         assert_eq!(request.host, "api.example.com:443");
         assert_eq!(request.method, "POST");
         assert_eq!(request.path, "/v1/cases?x=1");
         assert_eq!(&request.body[..], b"{}");
 
+        assert_eq!(request.port, Some(443));
+
         assert!(request.body_complete, "no length and no transfer-encoding");
-        assert!(zone_request(&check("10.0.1.5", None)).is_err());
         assert!(zone_request(&check("not-an-ip", Some("smoke"))).is_err());
+    }
+
+    #[test]
+    fn a_shared_gateway_connect_names_no_zone_and_keeps_the_port() {
+        let mut connect = check("10.0.1.5", None);
+        let http = connect
+            .attributes
+            .as_mut()
+            .and_then(|a| a.request.as_mut())
+            .and_then(|r| r.http.as_mut())
+            .unwrap();
+        http.method = "CONNECT".to_string();
+        http.host = "pypi.org:443".to_string();
+        http.path = String::new();
+        http.body = String::new();
+        let request = zone_request(&connect).unwrap();
+        assert_eq!(request.zone, None);
+        assert_eq!(request.method, "CONNECT");
+        assert_eq!(request.host, "pypi.org:443");
+        assert_eq!(request.port, Some(443));
+        assert!(request.body.is_empty());
     }
 
     #[test]

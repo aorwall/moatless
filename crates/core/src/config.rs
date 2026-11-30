@@ -932,8 +932,7 @@ impl Config {
                 .map_err(|e| ConfigError::Invalid(format!("SANDBOX_ROLE_IDENTITIES_JSON: {e}")))?,
                 egress_proxy_no_proxy: env_str(
                     "SANDBOX_EGRESS_PROXY_NO_PROXY",
-                    "localhost,127.0.0.1,::1,.svc,.svc.cluster.local,.cluster.local,\
-                     10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.169.254,kubernetes.default",
+                    crate::egress_zones::DEFAULT_NO_PROXY,
                 ),
                 egress_zones: crate::egress_zones::EgressZones::from_env(env_opt)
                     .map_err(ConfigError::Invalid)?,

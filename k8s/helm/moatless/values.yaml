@@ -332,8 +332,9 @@ backend:
       memory: 512Mi
   # -- gRPC port for backend-to-sandbox communication
   grpcPort: 50051
-  # -- Fixed `clusterIP` for the backend Service. An egress zone pod has no
-  # DNS and reaches the backend by this address (`egressZones`). Kubernetes
+  # -- Fixed `clusterIP` for the backend Service. An egress zone pod reaches
+  # the backend by this address, since a privileged zone has no DNS
+  # (`egressZones`). Kubernetes
   # cannot change a Service's `clusterIP` in place: set it to the current one,
   # or delete the Service once. Empty lets Kubernetes pick one.
   serviceClusterIP: ""
@@ -1217,16 +1218,32 @@ egressProxy:
       memory: "256Mi"
 
 # Egress zones: network profiles whose sandboxes reach the outside only through
-# one zone gateway (an Envoy Deployment outside this chart) that checks every
-# request with the backend's ext_authz service. A zone pod has no DNS: the
+# one zone gateway (an Envoy Deployment) that checks every request with the
+# backend's ext_authz service. Only a zone with `dns: true` resolves names: the
 # backend adds `hostAliases` for the gateway, `hostAliases` hosts and the
 # backend Service (`backend.serviceClusterIP`, required with any zone).
 egressZones:
-  # -- Zones by network profile. Every key except `networkPolicy` and
-  # `gateway` goes to the backend as SANDBOX_EGRESS_ZONES. Set
-  # `gateway.enabled` to deploy the zone's Envoy gateway from this chart, or
-  # `networkPolicy` to point the zone at a gateway deployed elsewhere.
+  # -- Zones by network profile. Every key except `networkPolicy`, `gateway`
+  # and `extraEgress` goes to the backend as SANDBOX_EGRESS_ZONES. Set
+  # `gateway.enabled` to deploy the zone's Envoy gateway from this chart,
+  # `sharedGateway: true` to use the shared zone gateway, or `networkPolicy`
+  # to point the zone at a gateway deployed elsewhere.
   zones: {}
+  # An everyday zone on the shared zone gateway. Its pods keep DNS and their
+  # secrets, and tunnel HTTPS only to `allowedHosts`.
+  # user:
+  #   sharedGateway: true
+  #   gatewayHost: zone-gateway.moatless-gateways.svc.cluster.local
+  #   clusterIp: 172.20.0.51
+  #   proxyUrl: http://zone-gateway.moatless-gateways.svc.cluster.local:3128
+  #   dns: true
+  #   # An exact host, or `.domain` for the domain and its subdomains.
+  #   allowedHosts: [api.anthropic.com, .github.com, pypi.org]
+  #   allowedPorts: [443]
+  #   # NO_PROXY; the backend's default covers localhost, the cluster domain
+  #   # and RFC 1918.
+  #   noProxy: ""
+  #   extraEgress: []
   # soaplabs-smoke:
   #   gatewayHost: soaplabs-smoke-gateway.moatless-gateways.svc.cluster.local
   #   clusterIp: 172.20.200.10
@@ -1289,6 +1306,39 @@ egressZones:
   #     # endpoints.
   #     egress: []
   #     resources: {}
+  # -- The shared zone gateway: a credential-free Envoy CONNECT proxy on
+  # 3128 for every zone with `sharedGateway: true`. Such a zone sets
+  # `gatewayHost` to `<name>.<gateways.namespace>.svc.cluster.local`,
+  # `clusterIp` to this `clusterIp` and `proxyUrl` to
+  # `http://<gatewayHost>:3128`. The backend reads the zone from the caller
+  # pod's profile, so a privileged zone cannot use it.
+  sharedGateway:
+    enabled: false
+    name: zone-gateway
+    # -- The Service's fixed `clusterIP`, aliased in each zone pod.
+    clusterIp: ""
+    replicas: 2
+    dnsLookupFamily: V4_ONLY
+    # -- How long a tunnel may carry no bytes before Envoy closes it.
+    idleTimeout: 900s
+    # -- NetworkPolicy egress rules beyond the backend and DNS: the
+    # destinations tunnels may reach, such as 0.0.0.0/0 on 443 without
+    # RFC 1918.
+    egress: []
+    resources: {}
+  # -- The DNS rule a zone with `dns: true` adds to its sandboxes' policy. On
+  # EKS Auto Mode, grant the cluster DNS IP by ipBlock instead.
+  sandboxDnsEgress:
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: kube-system
+          podSelector:
+            matchLabels:
+              k8s-app: kube-dns
+      ports:
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
   # -- What every chart-deployed zone gateway shares.
   gateways:
     # -- Where the gateways run. Keep it apart from the backend's namespace:

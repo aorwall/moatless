@@ -42,21 +42,9 @@ pub(crate) fn validate_zone(config: &Config, plan: &ProvisionPlan) -> Result<(),
     Ok(())
 }
 
-/// The sandbox container's zone env. `NO_PROXY` keeps the aliased hosts off
-/// the forward proxy: the gateway serves them on 443 itself.
-pub(super) fn zone_env(config: &Config, zone: &EgressZone) -> Vec<EnvVar> {
-    let mut env = Vec::new();
-    if let Some(proxy_url) = &zone.proxy_url {
-        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
-            env.push(env_var(key, proxy_url));
-        }
-        let no_proxy = std::iter::once(config.sandbox.egress_proxy_no_proxy.as_str())
-            .chain(zone.host_aliases.iter().map(String::as_str))
-            .collect::<Vec<_>>()
-            .join(",");
-        env.push(env_var("NO_PROXY", &no_proxy));
-        env.push(env_var("no_proxy", &no_proxy));
-    }
+/// The sandbox container's zone env.
+pub(super) fn zone_env(zone: &EgressZone) -> Vec<EnvVar> {
+    let mut env = zone_proxy_env(zone);
     if let Some(upstream) = &zone.relay_upstream {
         env.push(env_var("SERVICE_RELAY_UPSTREAM", upstream));
     }
@@ -73,6 +61,77 @@ pub(super) fn zone_env(config: &Config, zone: &EgressZone) -> Vec<EnvVar> {
     }
     env.extend(zone.env.iter().map(|(key, value)| env_var(key, value)));
     env
+}
+
+/// The forward-proxy env, for the sandbox and the `dind` sidecar alike; empty
+/// without [`EgressZone::proxy_url`].
+pub(super) fn zone_proxy_env(zone: &EgressZone) -> Vec<EnvVar> {
+    let Some(proxy_url) = &zone.proxy_url else {
+        return Vec::new();
+    };
+    let no_proxy = zone_no_proxy(zone);
+    let mut env: Vec<EnvVar> = ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"]
+        .into_iter()
+        .map(|key| env_var(key, proxy_url))
+        .collect();
+    env.push(env_var("NO_PROXY", &no_proxy));
+    env.push(env_var("no_proxy", &no_proxy));
+    env
+}
+
+/// [`EgressZone::no_proxy`] plus the aliased hosts, which the gateway serves
+/// on 443 itself rather than through `CONNECT`.
+fn zone_no_proxy(zone: &EgressZone) -> String {
+    std::iter::once(zone.no_proxy())
+        .chain(zone.host_aliases.iter().map(String::as_str))
+        .collect::<Vec<_>>()
+        .join(",")
+}
+
+/// The JVM's proxy flags: the JVM reads no `HTTPS_PROXY`. A CIDR in
+/// `NO_PROXY` has no `http.nonProxyHosts` form, so it is left out.
+fn java_proxy_options(zone: &EgressZone) -> Option<String> {
+    let url = zone.proxy_url.as_deref()?;
+    let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
+    let authority = rest.split(['/', '?', '#']).next().unwrap_or_default();
+    let (host, port) = match authority.rsplit_once(':') {
+        Some((host, port)) if port.bytes().all(|b| b.is_ascii_digit()) => (host, port),
+        _ if scheme.eq_ignore_ascii_case("https") => (authority, "443"),
+        _ => (authority, "80"),
+    };
+    let non_proxy = zone_no_proxy(zone)
+        .split(',')
+        .map(str::trim)
+        .filter(|entry| !entry.is_empty() && !entry.contains('/'))
+        .map(|entry| match entry.strip_prefix('.') {
+            Some(domain) => format!("*.{domain}"),
+            None => entry.to_string(),
+        })
+        .collect::<Vec<_>>()
+        .join("|");
+    Some(format!(
+        "-Dhttps.proxyHost={host} -Dhttps.proxyPort={port} -Dhttp.proxyHost={host} \
+         -Dhttp.proxyPort={port} -Dhttp.nonProxyHosts={non_proxy}"
+    ))
+}
+
+/// Appends the zone's [`java_proxy_options`] to the last `JAVA_TOOL_OPTIONS`
+/// in `env`, or adds it. Call it after every other env source: the JVM keeps
+/// the last value of a repeated `-D`, so the zone's flags win.
+pub(super) fn merge_java_proxy_options(env: &mut Vec<EnvVar>, zone: &EgressZone) {
+    const KEY: &str = "JAVA_TOOL_OPTIONS";
+    let Some(options) = java_proxy_options(zone) else {
+        return;
+    };
+    let existing = env
+        .iter()
+        .rev()
+        .find(|e| e.name == KEY)
+        .and_then(|e| e.value.clone())
+        .filter(|value| !value.trim().is_empty());
+    env.retain(|e| e.name != KEY);
+    let value = existing.map_or_else(|| options.clone(), |value| format!("{value} {options}"));
+    env.push(env_var(KEY, &value));
 }
 
 /// The pod's `hostAliases`: the gateway and its TLS hosts to the gateway's

@@ -211,16 +211,9 @@ fn smoke_plan() -> ProvisionPlan {
 /// trusts the zone CA through a bundle the init container builds.
 #[test]
 fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
-    let mut config = zone_config(false, None);
-    config.sandbox.extra_env = vec![("SCCACHE_S3_BUCKET".to_string(), "b".to_string())];
+    let config = zone_config(false, None);
     let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
     let spec = pod.spec.as_ref().unwrap();
-    assert!(
-        sandbox_env(&pod)
-            .iter()
-            .all(|e| e.name != "SCCACHE_S3_BUCKET"),
-        "a zone pod gets no deployment-wide sandbox env"
-    );
 
     let aliases = spec.host_aliases.as_ref().unwrap();
     assert_eq!(aliases[0].ip, "172.20.200.10");
@@ -299,9 +292,122 @@ fn a_zone_proxy_skips_the_aliased_hosts() {
         Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:3128")
     );
     assert_eq!(
-        value("NO_PROXY").as_deref(),
-        Some("localhost,.svc.cluster.local,api.example.com")
+        value("NO_PROXY"),
+        Some(format!(
+            "{},api.example.com",
+            moatless_core::egress_zones::DEFAULT_NO_PROXY
+        ))
     );
+}
+
+/// Only a privileged zone withholds the deployment-wide sandbox env.
+#[test]
+fn a_privileged_zone_withholds_the_deployment_env() {
+    let has_sccache = |privileged: bool| {
+        let mut config = zone_config(privileged, None);
+        config.sandbox.extra_env = vec![("SCCACHE_S3_BUCKET".to_string(), "b".to_string())];
+        let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
+        sandbox_env(&pod)
+            .iter()
+            .any(|e| e.name == "SCCACHE_S3_BUCKET")
+    };
+    assert!(!has_sccache(true));
+    assert!(has_sccache(false));
+}
+
+fn shared_zone_config() -> Config {
+    let mut config = test_config();
+    let zones = r#"{"user":{"gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
+        "clusterIp":"172.20.0.51","sharedGateway":true,"dns":true,
+        "proxyUrl":"http://zone-gateway.moatless-gateways.svc.cluster.local:3128",
+        "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}"#;
+    config.sandbox.egress_zones =
+        moatless_core::egress_zones::EgressZones::from_env(|key| match key {
+            "SANDBOX_EGRESS_ZONES" => Some(zones.to_string()),
+            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
+            _ => None,
+        })
+        .unwrap();
+    config
+}
+
+fn user_plan() -> ProvisionPlan {
+    let mut plan = test_plan();
+    plan.repo_config.network_profile = Some("user".to_string());
+    plan
+}
+
+const JAVA_PROXY: &str = "-Dhttps.proxyHost=zone-gateway.moatless-gateways.svc.cluster.local \
+    -Dhttps.proxyPort=3128 -Dhttp.proxyHost=zone-gateway.moatless-gateways.svc.cluster.local \
+    -Dhttp.proxyPort=3128 -Dhttp.nonProxyHosts=localhost|*.svc.cluster.local";
+
+/// The JVM gets the zone proxy as flags, after any `JAVA_TOOL_OPTIONS` the
+/// Workspace sets, and a zone without aliased hosts needs no trust bundle.
+#[test]
+fn a_shared_zone_pod_gets_java_proxy_flags_and_no_ca() {
+    let config = shared_zone_config();
+    let java = |plan: &ProvisionPlan| {
+        let pod = build_pod(&config, "task-1", plan, None, None).unwrap();
+        let env = sandbox_env(&pod);
+        let values: Vec<_> = env
+            .iter()
+            .filter(|e| e.name == "JAVA_TOOL_OPTIONS")
+            .filter_map(|e| e.value.clone())
+            .collect();
+        assert_eq!(values.len(), 1, "{values:?}");
+        values[0].clone()
+    };
+    assert_eq!(java(&user_plan()), JAVA_PROXY);
+
+    let mut plan = user_plan();
+    plan.env_vars = Some(std::collections::HashMap::from([(
+        "JAVA_TOOL_OPTIONS".to_string(),
+        "-Xmx2g".to_string(),
+    )]));
+    assert_eq!(java(&plan), format!("-Xmx2g {JAVA_PROXY}"));
+
+    let pod = build_pod(&config, "task-1", &user_plan(), None, None).unwrap();
+    let spec = pod.spec.as_ref().unwrap();
+    assert!(
+        spec.init_containers
+            .iter()
+            .flatten()
+            .all(|c| c.name != "prepare-zone-trust")
+    );
+    assert!(sandbox_env(&pod).iter().all(|e| e.name != "SSL_CERT_FILE"));
+}
+
+/// `dockerd` pulls through the zone's forward proxy.
+#[test]
+fn a_zone_dind_sidecar_uses_the_zone_proxy() {
+    let mut plan = user_plan();
+    plan.repo_config.docker_access = Some(true);
+    let pod = build_pod(&shared_zone_config(), "task-1", &plan, None, None).unwrap();
+    let dind = pod
+        .spec
+        .as_ref()
+        .unwrap()
+        .containers
+        .iter()
+        .find(|c| c.name == "dind")
+        .unwrap();
+    let value = |key: &str| {
+        dind.env
+            .iter()
+            .flatten()
+            .find(|e| e.name == key)
+            .and_then(|e| e.value.clone())
+    };
+    assert_eq!(
+        value("HTTPS_PROXY").as_deref(),
+        Some("http://zone-gateway.moatless-gateways.svc.cluster.local:3128")
+    );
+    assert_eq!(
+        value("NO_PROXY").as_deref(),
+        Some("localhost,.svc.cluster.local,10.0.0.0/8")
+    );
+    assert_eq!(value("DOCKER_TLS_CERTDIR").as_deref(), Some(""));
 }
 
 /// A privileged zone refuses the `dind` sidecar; an ordinary zone keeps it.

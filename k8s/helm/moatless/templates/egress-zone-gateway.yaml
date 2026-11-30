@@ -14,7 +14,7 @@ writes, and forwards to the route's upstream.
 {{- range $profile, $zone := .Values.egressZones.zones }}
 {{- if and $zone.gateway $zone.gateway.enabled }}{{ $enabled = append $enabled $profile }}{{ end }}
 {{- end }}
-{{- if and $enabled $gateways.createNamespace }}
+{{- if and (or $enabled .Values.egressZones.sharedGateway.enabled) $gateways.createNamespace }}
 ---
 apiVersion: v1
 kind: Namespace

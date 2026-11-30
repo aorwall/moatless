@@ -143,9 +143,10 @@ async fn primary_github_repository(
         .filter(|repo| repo.provider() == RepositoryProvider::Github)
 }
 
-/// True iff the Workspace runs in an egress zone, whose sandboxes get no user
-/// or global secret: a zone holds no credential its gateway does not inject.
-async fn runs_in_zone(
+/// True iff the Workspace runs in a privileged egress zone, whose sandboxes
+/// get no user or global secret: it holds no credential its gateway does not
+/// inject. Any other zone keeps them.
+async fn runs_in_privileged_zone(
     zones: &moatless_core::egress_zones::EgressZones,
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
@@ -159,7 +160,7 @@ async fn runs_in_zone(
     })?;
     Ok(workspace
         .and_then(|w| w.network_profile)
-        .is_some_and(|profile| zones.get(&profile).is_some()))
+        .is_some_and(|profile| zones.get(&profile).is_some_and(|zone| zone.privileged)))
 }
 
 /// Return credentials for sandbox initialization: the task token, the git
@@ -254,9 +255,9 @@ pub(super) async fn get_credentials(
         targets.workspace_id.as_deref(),
     )
     .await;
-    let in_zone = match (handlers, targets.workspace_id.as_deref()) {
+    let in_privileged_zone = match (handlers, targets.workspace_id.as_deref()) {
         (Some(handlers), Some(workspace_id)) => {
-            runs_in_zone(
+            runs_in_privileged_zone(
                 &service.backend_config.sandbox.egress_zones,
                 &handlers.workspace_resolver,
                 workspace_id,
@@ -280,7 +281,7 @@ pub(super) async fn get_credentials(
         actor: &actor,
         attribution: &attribution,
         github_repository: github_repository.as_ref(),
-        secrets: handlers.filter(|_| !in_zone).map(|h| &h.secrets),
+        secrets: handlers.filter(|_| !in_privileged_zone).map(|h| &h.secrets),
         git_host_tokens: handlers.map(|h| &h.git_host_tokens),
         users: handlers.map(|h| &h.commit_identity),
         workspace_credentials,
@@ -338,9 +339,11 @@ mod tests {
 
     fn zones() -> EgressZones {
         EgressZones::from_env(|key| match key {
-            "SANDBOX_EGRESS_ZONES" => {
-                Some(r#"{"obs":{"gatewayHost":"g","clusterIp":"172.20.0.50"}}"#.to_string())
-            }
+            "SANDBOX_EGRESS_ZONES" => Some(
+                r#"{"obs":{"gatewayHost":"g","clusterIp":"172.20.0.50","privileged":true},
+                        "user":{"gatewayHost":"g","clusterIp":"172.20.0.51"}}"#
+                    .to_string(),
+            ),
             "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
             "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
             _ => None,
@@ -374,23 +377,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_zone_profile_runs_in_a_zone() {
-        assert!(
-            runs_in_zone(&zones(), &resolver(Some("obs")), "w")
+    async fn only_a_privileged_zone_profile_withholds_secrets() {
+        let privileged = |zones: EgressZones, profile: Option<&'static str>| async move {
+            runs_in_privileged_zone(&zones, &resolver(profile), "w")
                 .await
                 .unwrap()
-        );
-        assert!(
-            !runs_in_zone(&zones(), &resolver(Some("cluster-reader")), "w")
-                .await
-                .unwrap()
-        );
-        assert!(!runs_in_zone(&zones(), &resolver(None), "w").await.unwrap());
-        assert!(
-            !runs_in_zone(&EgressZones::default(), &resolver(Some("obs")), "w")
-                .await
-                .unwrap()
-        );
+        };
+        assert!(privileged(zones(), Some("obs")).await);
+        assert!(!privileged(zones(), Some("user")).await);
+        assert!(!privileged(zones(), Some("cluster-reader")).await);
+        assert!(!privileged(zones(), None).await);
+        assert!(!privileged(EgressZones::default(), Some("obs")).await);
     }
 
     #[tokio::test]
@@ -400,7 +397,11 @@ mod tests {
             .expect_resolve()
             .returning(|_| Err(moatless_types::store::StoreError::new("down")));
         let failing: Arc<dyn WorkspaceResolver> = Arc::new(failing);
-        assert!(runs_in_zone(&zones(), &failing, "w").await.is_err());
+        assert!(
+            runs_in_privileged_zone(&zones(), &failing, "w")
+                .await
+                .is_err()
+        );
     }
 
     /// The pod map holds the placeholder and never the value, in a zone (no

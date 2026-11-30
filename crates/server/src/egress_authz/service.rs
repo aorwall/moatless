@@ -1,11 +1,12 @@
-//! The decision for one zone request: who sent it, whether their Workspace
-//! holds the zone, and whether the zone lets it reach its host.
+//! The decision for one zone request: who sent it, which zone it runs in,
+//! whether its Workspace may use that zone, and whether the zone lets it reach
+//! its host.
 
 use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_core::egress_zones::{EgressZone, EgressZones};
+use moatless_core::egress_zones::{EgressZone, EgressZones, host_matches};
 use moatless_core::service_proxies::Injection;
 use tracing::{info, warn};
 
@@ -17,11 +18,14 @@ use crate::service_proxy::{ServiceProxyError, ServiceProxyGateway, injected_head
 /// One request as the gateway's `CheckRequest` describes it.
 #[derive(Debug, Clone)]
 pub(crate) struct ZoneRequest {
-    /// The gateway's `zone` context extension.
-    pub zone: String,
+    /// The gateway's `zone` context extension; `None` from the shared zone
+    /// gateway.
+    pub zone: Option<String>,
     pub source: IpAddr,
     /// `:authority`, with or without a port.
     pub host: String,
+    /// The port in [`Self::host`], if it names one.
+    pub port: Option<u16>,
     pub method: String,
     pub path: String,
     pub body: Vec<u8>,
@@ -52,12 +56,16 @@ enum Refusal {
     UnknownCaller,
     #[error("This sandbox's network profile is not the `{0}` zone")]
     WrongProfile(String),
+    #[error("This sandbox's network profile names no zone the shared zone gateway serves")]
+    NotShared,
     #[error("{0}")]
     Caller(CallerError),
     #[error("No WORKSPACE_IDENTITY_GRANTS entry gives this Workspace the `{0}` zone")]
     NotGranted(String),
     #[error("The `{zone}` zone does not reach {host}")]
     HostNotAllowed { zone: String, host: String },
+    #[error("The `{zone}` zone opens no tunnel to port {port}")]
+    PortNotAllowed { zone: String, port: String },
     #[error(
         "The gateway sent an incomplete request body; its ext_authz filter needs \
          with_request_body with allow_partial_message false"
@@ -75,10 +83,12 @@ impl Refusal {
             Self::UnknownZone(_) => "unknown_zone",
             Self::UnknownCaller => "unknown_caller",
             Self::WrongProfile(_) => "wrong_profile",
+            Self::NotShared => "not_shared",
             Self::Caller(CallerError::Upstream(_)) | Self::Lookup(_) => "lookup_failed",
             Self::Caller(_) => "sandbox_gone",
             Self::NotGranted(_) => "not_granted",
             Self::HostNotAllowed { .. } => "host_not_allowed",
+            Self::PortNotAllowed { .. } => "port_not_allowed",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
         }
@@ -122,6 +132,16 @@ pub(crate) struct EgressAuthz {
 /// The path prefix a zone gateway serves service proxies under.
 const PROXY_PREFIX: &str = "/proxy/";
 
+/// The `zone` metric label of a shared-gateway request whose zone is unknown.
+const SHARED_LABEL: &str = "shared";
+
+/// What a request turned out to be, filled as [`EgressAuthz::decide`] learns
+/// it, for the log and the metric.
+struct Seen {
+    zone: Option<String>,
+    sandbox: Option<SandboxScope>,
+}
+
 impl EgressAuthz {
     pub(crate) fn new(
         zones: EgressZones,
@@ -141,9 +161,12 @@ impl EgressAuthz {
 
     /// Decides `request`, logging and counting a refusal once.
     pub(crate) async fn check(&self, request: &ZoneRequest) -> Verdict {
-        let mut sandbox = None;
-        let outcome = self.decide(request, &mut sandbox).await;
-        let zone = request.zone.clone();
+        let mut seen = Seen {
+            zone: request.zone.clone(),
+            sandbox: None,
+        };
+        let outcome = self.decide(request, &mut seen).await;
+        let zone = seen.zone.unwrap_or_else(|| SHARED_LABEL.to_string());
         let host = host_only(&request.host).to_string();
         match outcome {
             Ok((headers, remove)) => {
@@ -156,15 +179,15 @@ impl EgressAuthz {
                 Verdict::Allow { headers, remove }
             }
             Err(refusal) => {
-                let (sandbox_id, workspace_id) =
-                    sandbox.as_ref().map_or((None, None), |s: &SandboxScope| {
-                        (Some(s.sandbox.as_str()), Some(s.workspace.as_str()))
-                    });
+                let (sandbox_id, workspace_id) = seen.sandbox.as_ref().map_or((None, None), |s| {
+                    (Some(s.sandbox.as_str()), Some(s.workspace.as_str()))
+                });
                 warn!(
                     proxy = "egress_zone",
-                    zone = %request.zone,
+                    zone = %zone,
                     source = %request.source,
                     host,
+                    port = request.port,
                     method = %request.method,
                     path = %request.path,
                     task_id = sandbox_id,
@@ -187,27 +210,47 @@ impl EgressAuthz {
         }
     }
 
-    /// The headers to set and to drop on an allowed request. `sandbox` is
-    /// filled as soon as the caller is known, for the refusal log.
+    /// The headers to set and to drop on an allowed request; `seen` is filled
+    /// for the refusal log. A zone's own gateway may hold credentials, so it
+    /// needs a grant naming the zone; the shared gateway admits by profile.
     async fn decide(
         &self,
         request: &ZoneRequest,
-        sandbox: &mut Option<SandboxScope>,
+        seen: &mut Seen,
     ) -> Result<(Vec<(String, String)>, Vec<String>), Refusal> {
-        let zone = self
-            .zones
-            .get(&request.zone)
-            .ok_or_else(|| Refusal::UnknownZone(request.zone.clone()))?;
+        let named = match &request.zone {
+            Some(name) => Some((
+                name,
+                self.zones
+                    .get(name)
+                    .ok_or_else(|| Refusal::UnknownZone(name.clone()))?,
+            )),
+            None => None,
+        };
         let pod = self
             .pods
             .running_at(request.source)
             .await
             .map_err(Refusal::Lookup)?
             .ok_or(Refusal::UnknownCaller)?;
-        if pod.network_profile.as_deref() != Some(request.zone.as_str()) {
-            return Err(Refusal::WrongProfile(request.zone.clone()));
-        }
-        let scope = sandbox.insert(
+        let (name, zone) = if let Some((name, zone)) = named {
+            if pod.network_profile.as_deref() != Some(name.as_str()) {
+                return Err(Refusal::WrongProfile(name.clone()));
+            }
+            (name.clone(), zone)
+        } else {
+            // Deliberately the pod's own profile rather than a gateway setting:
+            // one gateway serves every shared zone.
+            let profile = pod.network_profile.clone().ok_or(Refusal::NotShared)?;
+            let zone = self
+                .zones
+                .get(&profile)
+                .filter(|zone| zone.shared_gateway)
+                .ok_or(Refusal::NotShared)?;
+            (profile, zone)
+        };
+        seen.zone = Some(name.clone());
+        let scope = seen.sandbox.insert(
             self.callers
                 .sandbox(&pod.sandbox_id)
                 .await
@@ -218,31 +261,57 @@ impl EgressAuthz {
             .grant_for(&scope.workspace)
             .await
             .map_err(Refusal::Lookup)?;
-        if grant.and_then(|g| g.zone).as_deref() != Some(request.zone.as_str()) {
-            return Err(Refusal::NotGranted(request.zone.clone()));
+        if (zone.privileged || request.zone.is_some())
+            && grant.as_ref().and_then(|g| g.zone.as_deref()) != Some(name.as_str())
+        {
+            return Err(Refusal::NotGranted(name));
         }
 
         let host = host_only(&request.host);
-        if host.eq_ignore_ascii_case(&zone.gateway_host) && request.path.starts_with(PROXY_PREFIX) {
+        if request.method.eq_ignore_ascii_case("CONNECT") {
+            if !request
+                .port
+                .is_some_and(|port| zone.allowed_ports.contains(&port))
+            {
+                return Err(Refusal::PortNotAllowed {
+                    zone: name,
+                    port: request
+                        .port
+                        .map_or_else(|| "(none)".to_string(), |p| p.to_string()),
+                });
+            }
+            let granted = grant
+                .as_ref()
+                .filter(|g| g.network_profile.as_deref() == Some(name.as_str()))
+                .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
+            if !(zone.allows_host(host) || granted) {
+                return Err(Refusal::HostNotAllowed {
+                    zone: name,
+                    host: host.to_string(),
+                });
+            }
+        } else if host.eq_ignore_ascii_case(&zone.gateway_host)
+            && request.path.starts_with(PROXY_PREFIX)
+        {
             return self.service_route(scope, request).await;
+        } else if !reaches(zone, host) {
+            return Err(Refusal::HostNotAllowed {
+                zone: name,
+                host: host.to_string(),
+            });
         }
-        if reaches(zone, host) {
-            info!(
-                proxy = "egress_zone",
-                zone = %request.zone,
-                sandbox_id = %scope.sandbox,
-                workspace_id = %scope.workspace,
-                host,
-                method = %request.method,
-                path = %request.path,
-                "Allowed an egress zone request"
-            );
-            return Ok((Vec::new(), Vec::new()));
-        }
-        Err(Refusal::HostNotAllowed {
-            zone: request.zone.clone(),
-            host: host.to_string(),
-        })
+        info!(
+            proxy = "egress_zone",
+            zone = %name,
+            sandbox_id = %scope.sandbox,
+            workspace_id = %scope.workspace,
+            host,
+            port = request.port,
+            method = %request.method,
+            path = %request.path,
+            "Allowed an egress zone request"
+        );
+        Ok((Vec::new(), Vec::new()))
     }
 
     /// A `/proxy/{service}/…` request, checked by the service proxy's own

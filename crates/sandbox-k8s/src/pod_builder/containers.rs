@@ -1,10 +1,12 @@
 //! The containers on the pod — sandbox and Docker-in-Docker — and the
 //! resource envelope each compute mode admits.
 
+use moatless_core::egress_zones::EgressZone;
+
 use super::env::{env_var, redact_url_userinfo};
 use super::placement::{resolve_sandbox_image, resolve_sandbox_size};
 use super::security::{app_security_context, privileged_security_context};
-use super::zone::{zone_env, zone_for};
+use super::zone::{merge_java_proxy_options, zone_env, zone_for, zone_proxy_env};
 use super::*;
 
 /// Whether this repo opted into Docker access (privileged dind sidecar).
@@ -33,7 +35,9 @@ exec dockerd-entrypoint.sh "$@""#;
 /// Runs `dockerd` without TLS on `tcp://0.0.0.0:2375`, reachable only inside
 /// the pod's network namespace, plus the default socket; layers persist on the
 /// `docker-storage` volume. The agent container keeps `app_security_context`.
-pub(super) fn build_dind_container(config: &Config) -> Container {
+///
+/// In a zone with a forward proxy, `dockerd` pulls through it too.
+pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -> Container {
     let resources = ResourceRequirements {
         limits: Some(BTreeMap::from([
             (
@@ -84,7 +88,11 @@ pub(super) fn build_dind_container(config: &Config) -> Container {
         ]),
         // Disable the entrypoint's automatic TLS cert generation so it listens
         // in plaintext on 2375.
-        env: Some(vec![env_var("DOCKER_TLS_CERTDIR", "")]),
+        env: Some(
+            std::iter::once(env_var("DOCKER_TLS_CERTDIR", ""))
+                .chain(zone.map_or_default(zone_proxy_env))
+                .collect(),
+        ),
         security_context: Some(privileged_security_context()),
         volume_mounts: Some(vec![VolumeMount {
             name: "docker-storage".to_string(),
@@ -357,7 +365,7 @@ pub(super) fn build_sandbox_container(
     // A zone profile takes its proxy from the zone instead.
     let zone = zone_for(config, plan);
     if let Some(zone) = zone {
-        env.extend(zone_env(config, zone));
+        env.extend(zone_env(zone));
     } else if let (Some(proxy_url), Some(profile)) = (
         config.sandbox.egress_proxy_url.as_deref(),
         plan.repo_config
@@ -396,9 +404,10 @@ pub(super) fn build_sandbox_container(
         env.push(env_var("SANDBOX_CLAUDE_DISALLOWED_TOOLS", tools));
     }
 
-    // Deployment-wide build settings such as sccache and CodeArtifact: a zone
-    // pod reaches neither, and each would stall every new shell on a timeout.
-    if zone.is_none() {
+    // Deployment-wide build settings such as sccache and CodeArtifact: a
+    // privileged zone pod reaches neither, and each would stall every new
+    // shell on a timeout.
+    if !zone.is_some_and(|zone| zone.privileged) {
         for (key, value) in &config.sandbox.extra_env {
             env.push(env_var(key, value));
         }
@@ -408,6 +417,9 @@ pub(super) fn build_sandbox_container(
         for (key, value) in env_vars {
             env.push(env_var(key, value));
         }
+    }
+    if let Some(zone) = zone {
+        merge_java_proxy_options(&mut env, zone);
     }
 
     // Docker-in-Docker access (opt-in). Point the Docker CLI + Testcontainers at

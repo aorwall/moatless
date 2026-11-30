@@ -442,7 +442,7 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
-| A zone's allowed hosts are its TLS hosts alone | `crates/server/src/egress_authz/service.rs::reaches` reads `EgressZone::host_aliases` | When the `default` zone forwards `CONNECT`. Then add the workspace egress allowlist |
+| A Workspace's own `JAVA_TOOL_OPTIONS` drops the zone's JVM proxy flags | `crates/sandbox-k8s/src/pod_builder/zone.rs::merge_java_proxy_options` merges the pod env only; `get_credentials` delivers Workspace `env_vars` again, and they replace the pod value | When a JVM tool in a proxied zone times out and its Workspace sets `JAVA_TOOL_OPTIONS`. Then merge the flags in the sandbox's env overlay too |
 
 ## GitHub proxy policy
 

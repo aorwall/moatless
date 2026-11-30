@@ -419,7 +419,8 @@ networkPolicy.sandbox.excludedProfiles.
 
 {{/*
 SANDBOX_EGRESS_ZONES: egressZones.zones without the chart-only `networkPolicy`,
-`gateway` and `extraEgress`.
+`gateway` and `extraEgress`. Every other key, `allowedHosts` and
+`sharedGateway` included, goes to the backend.
 Fails on a zone without backend.serviceClusterIP, since its pods could not
 reach the backend.
 */}}
@@ -429,7 +430,7 @@ reach the backend.
 {{- $_ := set $out $name (omit $zone "networkPolicy" "gateway" "extraEgress") }}
 {{- end -}}
 {{- if and $out (not .Values.backend.serviceClusterIP) -}}
-{{- fail "egressZones.zones needs backend.serviceClusterIP: a zone pod has no DNS" -}}
+{{- fail "egressZones.zones needs backend.serviceClusterIP: a privileged zone pod has no DNS" -}}
 {{- end -}}
 {{- if $out }}{{ $out | toJson }}{{ end -}}
 {{- end -}}
@@ -634,6 +635,11 @@ envoy.filters.http.ext_authz:
     context_extensions: {zone: {{ . | quote }}}
 {{- end -}}
 
+{{/*
+The ext_authz filter. Takes a dict: maxRequestBytes, which sends the body
+when set. A CONNECT tunnel has no body to wait for, so the shared gateway
+leaves it out.
+*/}}
 {{- define "moatless.zoneGatewayAuthz" -}}
 - name: envoy.filters.http.ext_authz
   typed_config:
@@ -641,15 +647,105 @@ envoy.filters.http.ext_authz:
     transport_api_version: V3
     failure_mode_allow: false
     status_on_error: {code: ServiceUnavailable}
+    {{- with .maxRequestBytes }}
     with_request_body:
-      max_request_bytes: {{ .maxRequestBytes }}
+      max_request_bytes: {{ . }}
       allow_partial_message: false
       pack_as_bytes: true
+    {{- end }}
     grpc_service:
       envoy_grpc: {cluster_name: moatless_authz}
       timeout: 2s
       initial_metadata:
         - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
+{{- end -}}
+
+{{/*
+The shared zone gateway's Service FQDN, which every `sharedGateway` zone's
+`gatewayHost` names.
+*/}}
+{{- define "moatless.sharedZoneGatewayFqdn" -}}
+{{- $shared := .Values.egressZones.sharedGateway -}}
+{{- printf "%s.%s.svc.cluster.local" $shared.name (.Values.egressZones.gateways.namespace | default .Release.Namespace) -}}
+{{- end -}}
+
+{{/*
+The shared zone gateway's Envoy config: a credential-free CONNECT proxy on
+3128. ext_authz runs before the forward proxy resolves the host, so a refused
+host is never looked up. Any other request gets 403 without a check.
+`@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
+Takes a dict: authzHost, authzPort, dnsLookupFamily, idleTimeout.
+*/}}
+{{- define "moatless.zoneSharedGatewayEnvoy" -}}
+{{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" .dnsLookupFamily -}}
+node: {id: zone-shared, cluster: zone-shared}
+admin:
+  address:
+    socket_address: {address: 0.0.0.0, port_value: 9901}
+static_resources:
+  listeners:
+    - name: forward
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 3128}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: forward
+                upgrade_configs: [{upgrade_type: CONNECT}]
+                stream_idle_timeout: {{ .idleTimeout }}
+                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
+                route_config:
+                  virtual_hosts:
+                    - name: forward
+                      domains: ["*"]
+                      routes:
+                        - match: {connect_matcher: {}}
+                          route:
+                            cluster: zone_forward
+                            # A tunnel lives as long as its client keeps it.
+                            timeout: 0s
+                            idle_timeout: {{ .idleTimeout }}
+                            upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                http_filters:
+                  {{- include "moatless.zoneGatewayAuthz" (dict) | nindent 18 }}
+                  - name: envoy.filters.http.dynamic_forward_proxy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+                      dns_cache_config: {{ toJson $dnsCache }}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+  clusters:
+    - name: moatless_authz
+      type: STRICT_DNS
+      connect_timeout: 2s
+      typed_extension_protocol_options:
+        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
+          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
+          explicit_http_config: {http2_protocol_options: {}}
+      load_assignment:
+        cluster_name: moatless_authz
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
+    - name: zone_forward
+      connect_timeout: 5s
+      lb_policy: CLUSTER_PROVIDED
+      cluster_type:
+        name: envoy.clusters.dynamic_forward_proxy
+        typed_config:
+          "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+          dns_cache_config: {{ toJson $dnsCache }}
 {{- end -}}
 
 {{/*

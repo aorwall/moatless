@@ -11,7 +11,7 @@ use serde::Deserialize;
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EgressZone {
     /// The zone gateway's Service name, aliased to [`Self::cluster_ip`] in the
-    /// pod's `/etc/hosts`: a zone pod has no DNS.
+    /// pod's `/etc/hosts`, so a pod without DNS reaches it.
     pub gateway_host: String,
     /// The zone gateway Service's fixed `clusterIP`.
     pub cluster_ip: IpAddr,
@@ -36,6 +36,61 @@ pub struct EgressZone {
     /// zone never overrides the pod's own env.
     #[serde(default)]
     pub env: BTreeMap<String, String>,
+    /// The zone's pods may resolve names. Refused in a privileged zone, where
+    /// DNS is a channel out that bypasses the gateway.
+    #[serde(default)]
+    pub dns: bool,
+    /// Host patterns a `CONNECT` tunnel may open (see [`host_matches`]).
+    #[serde(default)]
+    pub allowed_hosts: Vec<String>,
+    /// Ports a `CONNECT` tunnel may open.
+    #[serde(default = "default_allowed_ports")]
+    pub allowed_ports: Vec<u16>,
+    /// `NO_PROXY` for [`Self::proxy_url`]; [`DEFAULT_NO_PROXY`] when unset.
+    pub no_proxy: Option<String>,
+    /// The zone's pods use the shared zone gateway, which sends no `zone`
+    /// context extension: the backend takes the zone from the caller pod's
+    /// profile. Refused in a privileged zone, whose gateway holds credentials.
+    #[serde(default)]
+    pub shared_gateway: bool,
+}
+
+/// The `NO_PROXY` a zone's proxy env carries unless the zone sets its own:
+/// localhost, the cluster domain, RFC 1918 and the link-local metadata IP.
+pub const DEFAULT_NO_PROXY: &str = "localhost,127.0.0.1,::1,.svc,.svc.cluster.local,\
+    .cluster.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.169.254,kubernetes.default";
+
+fn default_allowed_ports() -> Vec<u16> {
+    vec![443]
+}
+
+/// True iff `pattern` is a lowercase host, or a `.suffix` of one.
+pub fn is_host_pattern(pattern: &str) -> bool {
+    let name = pattern.strip_prefix('.').unwrap_or(pattern);
+    !name.is_empty()
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        })
+}
+
+/// True iff `host` matches `pattern`, as Squid's `dstdomain` does: `.suffix`
+/// matches `suffix` and every subdomain, any other pattern only itself.
+/// Compares ASCII case-insensitively.
+pub fn host_matches(pattern: &str, host: &str) -> bool {
+    match pattern.strip_prefix('.') {
+        Some(domain) => {
+            host.eq_ignore_ascii_case(domain)
+                || host.len() > pattern.len()
+                    && host.is_char_boundary(host.len() - pattern.len())
+                    && host[host.len() - pattern.len()..].eq_ignore_ascii_case(pattern)
+        }
+        None => host.eq_ignore_ascii_case(pattern),
+    }
 }
 
 fn is_aws_env(key: &str) -> bool {
@@ -60,6 +115,71 @@ impl EgressZone {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         host.eq_ignore_ascii_case(&self.gateway_host)
             || host.parse::<IpAddr>().is_ok_and(|ip| ip == self.cluster_ip)
+    }
+
+    /// The sandbox's `NO_PROXY` base, before the aliased hosts.
+    pub fn no_proxy(&self) -> &str {
+        self.no_proxy.as_deref().unwrap_or(DEFAULT_NO_PROXY)
+    }
+
+    /// True iff a `CONNECT` tunnel to `host` matches [`Self::allowed_hosts`].
+    pub fn allows_host(&self, host: &str) -> bool {
+        self.allowed_hosts
+            .iter()
+            .any(|pattern| host_matches(pattern, host))
+    }
+
+    fn check(&self) -> Result<(), String> {
+        if self.gateway_host.trim().is_empty() {
+            return Err("has no gatewayHost".to_string());
+        }
+        if self.ca_config_map.is_none() && !self.host_aliases.is_empty() {
+            return Err(
+                "aliases hosts but names no caConfigMap, so no tool would trust \
+                        the gateway's certificates"
+                    .to_string(),
+            );
+        }
+        if let Some(key) = self.env.keys().find(|key| !is_aws_env(key)) {
+            return Err(format!("env key {key} is not an AWS_* name"));
+        }
+        for (key, url) in [
+            ("proxyUrl", &self.proxy_url),
+            ("relayUpstream", &self.relay_upstream),
+        ] {
+            if url.as_deref().is_some_and(|url| !self.names_itself(url)) {
+                return Err(format!(
+                    "{key} must name gatewayHost or clusterIp: the gateway has no other \
+                     name in a zone pod"
+                ));
+            }
+        }
+        if self.privileged && self.dns {
+            return Err("is privileged, so it refuses dns".to_string());
+        }
+        if self.privileged && self.shared_gateway {
+            return Err(
+                "is privileged, so it refuses sharedGateway: its gateway holds credentials"
+                    .to_string(),
+            );
+        }
+        if self.shared_gateway
+            && (!self.host_aliases.is_empty()
+                || self.relay_upstream.is_some()
+                || self.ca_config_map.is_some())
+        {
+            return Err(
+                "sets sharedGateway, whose gateway terminates no TLS and serves no \
+                        relay, so it refuses hostAliases, relayUpstream and caConfigMap"
+                    .to_string(),
+            );
+        }
+        if let Some(pattern) = self.allowed_hosts.iter().find(|p| !is_host_pattern(p)) {
+            return Err(format!(
+                "allowedHosts entry `{pattern}` is not a lowercase host or .suffix"
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -113,41 +233,16 @@ impl EgressZones {
             }
         };
         for (profile, zone) in &zones {
-            if zone.gateway_host.trim().is_empty() {
-                return Err(format!(
-                    "SANDBOX_EGRESS_ZONES: {profile} has no gatewayHost"
-                ));
-            }
-            if zone.ca_config_map.is_none() && !zone.host_aliases.is_empty() {
-                return Err(format!(
-                    "SANDBOX_EGRESS_ZONES: {profile} aliases hosts but names no caConfigMap, \
-                     so no tool would trust the gateway's certificates"
-                ));
-            }
-            if let Some(key) = zone.env.keys().find(|key| !is_aws_env(key)) {
-                return Err(format!(
-                    "SANDBOX_EGRESS_ZONES: {profile} env key {key} is not an AWS_* name"
-                ));
-            }
-            for (key, url) in [
-                ("proxyUrl", &zone.proxy_url),
-                ("relayUpstream", &zone.relay_upstream),
-            ] {
-                if url.as_deref().is_some_and(|url| !zone.names_itself(url)) {
-                    return Err(format!(
-                        "SANDBOX_EGRESS_ZONES: {profile} {key} must name gatewayHost or \
-                         clusterIp: a zone pod has no DNS"
-                    ));
-                }
-            }
+            zone.check()
+                .map_err(|e| format!("SANDBOX_EGRESS_ZONES: {profile} {e}"))?;
         }
         if zones.is_empty() {
             return Ok(Self::default());
         }
         let backend_cluster_ip = set("K8S_BACKEND_SERVICE_IP")
             .ok_or(
-                "SANDBOX_EGRESS_ZONES is set but K8S_BACKEND_SERVICE_IP is not: a zone pod has \
-                 no DNS, so it reaches the backend only by that address",
+                "SANDBOX_EGRESS_ZONES is set but K8S_BACKEND_SERVICE_IP is not: a privileged \
+                 zone pod has no DNS, so it reaches the backend only by that address",
             )?
             .trim()
             .parse()
@@ -292,6 +387,84 @@ mod tests {
         let err = zone("relayUpstream", "http://gw:8080").unwrap_err();
         assert!(err.contains("relayUpstream"), "{err}");
         assert!(zone("proxyUrl", "http://squid:3128").is_err());
+    }
+
+    #[test]
+    fn a_suffix_matches_the_domain_and_its_subdomains() {
+        assert!(host_matches(".github.com", "github.com"));
+        assert!(host_matches(".github.com", "API.github.com"));
+        assert!(!host_matches(".github.com", "evilgithub.com"));
+        assert!(host_matches("pypi.org", "PyPI.org"));
+        assert!(!host_matches("pypi.org", "files.pypi.org"));
+        assert!(!host_matches(".s3.eu-north-1.amazonaws.com", "ö.com"));
+        assert!(is_host_pattern(".s3.eu-north-1.amazonaws.com"));
+        assert!(is_host_pattern("pypi.org"));
+        for bad in [
+            "",
+            ".",
+            "PyPI.org",
+            "*.github.com",
+            "a..b",
+            "-a.com",
+            "a.com.",
+            "a.com:443",
+        ] {
+            assert!(!is_host_pattern(bad), "{bad}");
+        }
+    }
+
+    #[test]
+    fn a_shared_zone_reads_its_allowlist_and_defaults() {
+        let zones = with_zones(
+            r#"{"user":{"gatewayHost":"gw","clusterIp":"10.0.0.1","proxyUrl":"http://gw:3128",
+                "sharedGateway":true,"dns":true,"allowedHosts":[".github.com"]}}"#,
+        )
+        .unwrap();
+        let zone = zones.get("user").unwrap();
+        assert!(zone.shared_gateway && zone.dns);
+        assert_eq!(zone.allowed_ports, [443]);
+        assert_eq!(zone.no_proxy(), DEFAULT_NO_PROXY);
+        assert!(zone.allows_host("api.github.com"));
+        assert!(!zone.allows_host("example.com"));
+    }
+
+    #[test]
+    fn a_privileged_zone_refuses_dns_and_the_shared_gateway() {
+        let zone = |extra: &str| {
+            with_zones(&format!(
+                r#"{{"z":{{"gatewayHost":"g","clusterIp":"10.0.0.1","privileged":true,{extra}}}}}"#
+            ))
+        };
+        assert!(zone(r#""dns":true"#).unwrap_err().contains("dns"));
+        assert!(
+            zone(r#""sharedGateway":true"#)
+                .unwrap_err()
+                .contains("sharedGateway")
+        );
+        assert!(
+            zone(r#""allowedHosts":["Example.com"]"#)
+                .unwrap_err()
+                .contains("Example.com")
+        );
+    }
+
+    #[test]
+    fn a_shared_zone_refuses_what_only_its_own_gateway_serves() {
+        let zone = |extra: &str| {
+            with_zones(&format!(
+                r#"{{"z":{{"gatewayHost":"g","clusterIp":"10.0.0.1","sharedGateway":true,{extra}}}}}"#
+            ))
+        };
+        for extra in [
+            r#""hostAliases":["api.example.com"],"caConfigMap":"ca""#,
+            r#""relayUpstream":"http://g:8080""#,
+            r#""caConfigMap":"ca""#,
+        ] {
+            assert!(
+                zone(extra).unwrap_err().contains("sharedGateway"),
+                "{extra}"
+            );
+        }
     }
 
     #[test]

@@ -8,6 +8,8 @@ use super::super::pods::SandboxPods;
 use super::*;
 
 const SANDBOX_IP: &str = "10.0.1.5";
+/// A pod on the `user` profile, a shared-gateway zone.
+const USER_IP: &str = "10.0.1.7";
 
 struct Pods;
 
@@ -22,6 +24,10 @@ impl SandboxPods for Pods {
             "10.0.1.6" => Some(SandboxPod {
                 sandbox_id: "task-2".into(),
                 network_profile: Some("sealed-egress".into()),
+            }),
+            USER_IP => Some(SandboxPod {
+                sandbox_id: "task-3".into(),
+                network_profile: Some("user".into()),
             }),
             _ => None,
         })
@@ -46,22 +52,21 @@ impl ZoneCallers for Callers {
     }
 }
 
-struct Grants(Option<&'static str>);
+struct Grants(Option<WorkspaceIdentityGrant>);
 
 #[async_trait]
 impl GrantReader for Grants {
     async fn grant_for(&self, _: &str) -> Result<Option<WorkspaceIdentityGrant>, String> {
-        Ok(Some(WorkspaceIdentityGrant {
-            network_profile: Some("smoke".into()),
-            zone: self.0.map(str::to_string),
-            ..Default::default()
-        }))
+        Ok(self.0.clone())
     }
 }
 
 fn zones() -> EgressZones {
     let zones = r#"{"smoke":{"gatewayHost":"smoke-gateway","clusterIp":"172.20.200.10",
-            "hostAliases":["api.example.com"],"caConfigMap":"ca","privileged":true}}"#;
+            "hostAliases":["api.example.com"],"caConfigMap":"ca","privileged":true},
+        "user":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
+            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"dns":true,
+            "allowedHosts":[".github.com","pypi.org"]}}"#;
     EgressZones::from_env(|key| match key {
         "SANDBOX_EGRESS_ZONES" => Some(zones.to_string()),
         "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".into()),
@@ -71,7 +76,16 @@ fn zones() -> EgressZones {
     .unwrap()
 }
 
-fn authz(grant: Option<&'static str>) -> EgressAuthz {
+/// A grant on the `smoke` profile naming `zone`.
+fn authz(zone: Option<&'static str>) -> EgressAuthz {
+    authz_with(Some(WorkspaceIdentityGrant {
+        network_profile: Some("smoke".into()),
+        zone: zone.map(str::to_string),
+        ..Default::default()
+    }))
+}
+
+fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
     EgressAuthz::new(
         zones(),
         CachedPods::new(Arc::new(Pods)),
@@ -83,14 +97,37 @@ fn authz(grant: Option<&'static str>) -> EgressAuthz {
 
 fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     ZoneRequest {
-        zone: "smoke".into(),
+        zone: Some("smoke".into()),
         source: source.parse().unwrap(),
         host: host.into(),
+        port: None,
         method: "GET".into(),
         path: path.into(),
         body: Vec::new(),
         body_complete: true,
     }
+}
+
+/// A `CONNECT` from the shared zone gateway, which names no zone.
+fn connect(source: &str, authority: &str) -> ZoneRequest {
+    ZoneRequest {
+        zone: None,
+        source: source.parse().unwrap(),
+        host: authority.into(),
+        port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
+        method: "CONNECT".into(),
+        path: String::new(),
+        body: Vec::new(),
+        body_complete: true,
+    }
+}
+
+fn allowed(verdict: Verdict) -> bool {
+    verdict
+        == Verdict::Allow {
+            headers: vec![],
+            remove: vec![],
+        }
 }
 
 fn denied(verdict: Verdict) -> (u16, String) {
@@ -133,7 +170,7 @@ async fn an_unknown_ip_or_another_profile_is_refused() {
     );
     assert!(message.contains("not the `smoke` zone"), "{message}");
     let mut other_zone = request(SANDBOX_IP, "api.example.com", "/");
-    other_zone.zone = "prod".into();
+    other_zone.zone = Some("prod".into());
     let (_, message) = denied(authz.check(&other_zone).await);
     assert!(message.contains("does not define"), "{message}");
 }
@@ -172,6 +209,87 @@ async fn a_service_route_with_an_incomplete_body_is_refused() {
     let (status, message) = denied(authz(Some("smoke")).check(&partial).await);
     assert_eq!(status, 400);
     assert!(message.contains("with_request_body"), "{message}");
+}
+
+#[tokio::test]
+async fn a_shared_zone_tunnels_to_an_allowed_host_without_a_grant() {
+    let authz = authz_with(None);
+    assert!(allowed(
+        authz.check(&connect(USER_IP, "pypi.org:443")).await
+    ));
+    assert!(allowed(
+        authz.check(&connect(USER_IP, "API.GitHub.com:443")).await
+    ));
+    assert!(allowed(
+        authz.check(&connect(USER_IP, "github.com:443")).await
+    ));
+}
+
+#[tokio::test]
+async fn a_shared_zone_refuses_another_host_or_port() {
+    let authz = authz_with(None);
+    let (status, message) = denied(authz.check(&connect(USER_IP, "example.com:443")).await);
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("`user` zone does not reach example.com"),
+        "{message}"
+    );
+    let (_, message) = denied(authz.check(&connect(USER_IP, "pypi.org:22")).await);
+    assert!(message.contains("port 22"), "{message}");
+    let (_, message) = denied(authz.check(&connect(USER_IP, "evilgithub.com:443")).await);
+    assert!(message.contains("does not reach"), "{message}");
+}
+
+#[tokio::test]
+async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
+    let grant = |profile: &str| {
+        authz_with(Some(WorkspaceIdentityGrant {
+            network_profile: Some(profile.into()),
+            egress_hosts: vec![".example.com".into()],
+            ..Default::default()
+        }))
+    };
+    assert!(allowed(
+        grant("user")
+            .check(&connect(USER_IP, "api.example.com:443"))
+            .await
+    ));
+    denied(
+        grant("smoke")
+            .check(&connect(USER_IP, "api.example.com:443"))
+            .await,
+    );
+}
+
+#[tokio::test]
+async fn the_shared_gateway_refuses_a_privileged_or_unzoned_pod() {
+    let authz = authz(Some("smoke"));
+    let (_, message) = denied(authz.check(&connect(SANDBOX_IP, "pypi.org:443")).await);
+    assert!(message.contains("shared zone gateway"), "{message}");
+    let (_, message) = denied(authz.check(&connect("10.0.1.6", "pypi.org:443")).await);
+    assert!(message.contains("shared zone gateway"), "{message}");
+}
+
+#[tokio::test]
+async fn a_privileged_zone_still_needs_its_grant_for_a_tunnel() {
+    let mut tunnel = connect(SANDBOX_IP, "api.example.com:443");
+    tunnel.zone = Some("smoke".into());
+    let (_, message) = denied(authz_with(None).check(&tunnel).await);
+    assert!(
+        message.contains("gives this Workspace the `smoke` zone"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_zones_own_gateway_needs_the_grant_even_when_not_privileged() {
+    let mut on_own_gateway = connect(USER_IP, "pypi.org:443");
+    on_own_gateway.zone = Some("user".into());
+    let (_, message) = denied(authz_with(None).check(&on_own_gateway).await);
+    assert!(
+        message.contains("gives this Workspace the `user` zone"),
+        "{message}"
+    );
 }
 
 #[test]

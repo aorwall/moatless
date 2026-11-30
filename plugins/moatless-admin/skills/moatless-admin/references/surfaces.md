@@ -91,7 +91,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 |---|---|---|
 | Sign-in and admins | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `adminUserIds` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_*`, `ADMIN_USER_IDS` |
 | Sandboxes | `kubernetes.sandboxResources`, `sandboxStorage`, `inactivityTimeoutMinutes`, `sandboxNodeSelector`, `sandboxEnv`, `allowedSandboxServiceAccounts` | `K8S_*`, `SANDBOX_*` |
-| Network | `networkPolicy.sandbox`, `egressProxy`, `sandboxAccess.profiles`, `kubernetes.extraNetworkProfiles` | `SANDBOX_NETWORK_PROFILES` |
+| Network | `networkPolicy.sandbox`, `egressProxy`, `sandboxAccess.profiles`, `kubernetes.extraNetworkProfiles`, `egressZones` (zones with `allowedHosts`, `sharedGateway`) | `SANDBOX_NETWORK_PROFILES`, `SANDBOX_EGRESS_ZONES` |
 | Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |
 | Plugins | `plugins.repositories` | `PLUGIN_REPOSITORIES_JSON` |
 | Defaults and flags | `extraEnv` | `FF_*`, `DEFAULT_TASK_VISIBILITY`, `DEFAULT_REPOSITORY_VISIBILITY`, `TASK_CLOSE_AFTER_SETTLED_DAYS` |
