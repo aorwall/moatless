@@ -477,9 +477,12 @@ static_resources:
             typed_config:
               "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.DownstreamTlsContext
               common_tls_context:
-                tls_certificates:
-                  - certificate_chain: {filename: /etc/envoy-tls/tls.crt}
-                    private_key: {filename: /etc/envoy-tls/tls.key}
+                # Through SDS, so a renewed certificate loads without a restart.
+                tls_certificate_sds_secret_configs:
+                  - name: zone-tls
+                    sds_config:
+                      path_config_source:
+                        path: /etc/envoy/tls-sds.yaml
           filters:
             - name: envoy.filters.network.http_connection_manager
               typed_config:
@@ -602,6 +605,20 @@ static_resources:
     {{- range $gw.services }}
     {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host) | nindent 4 }}
     {{- end }}
+{{- end -}}
+
+{{/*
+The SDS file for the gateway's certificate. A Secret volume swaps its files
+by renaming `..data`, which `watched_directory` sees.
+*/}}
+{{- define "moatless.zoneGatewayTlsSds" -}}
+resources:
+  - "@type": type.googleapis.com/envoy.extensions.transport_sockets.tls.v3.Secret
+    name: zone-tls
+    tls_certificate:
+      certificate_chain: {filename: /etc/envoy-tls/tls.crt}
+      private_key: {filename: /etc/envoy-tls/tls.key}
+      watched_directory: {path: /etc/envoy-tls}
 {{- end -}}
 
 {{- define "moatless.zoneGatewayAccessLog" -}}

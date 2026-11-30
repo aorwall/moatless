@@ -70,6 +70,8 @@ metadata:
 data:
   envoy.yaml: |
     {{- include "moatless.zoneGatewayEnvoy" (dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port) | nindent 4 }}
+  tls-sds.yaml: |
+    {{- include "moatless.zoneGatewayTlsSds" . | nindent 4 }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -122,6 +124,7 @@ spec:
                   exit 1 ;;
               esac
               sed "s|@@EGRESS_AUTHZ_TOKEN@@|$EGRESS_AUTHZ_TOKEN|" /etc/envoy-template/envoy.yaml > /etc/envoy/envoy.yaml
+              cp /etc/envoy-template/tls-sds.yaml /etc/envoy/tls-sds.yaml
           env:
             - name: EGRESS_AUTHZ_TOKEN
               valueFrom:
