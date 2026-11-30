@@ -71,6 +71,8 @@ pub struct EgressZones {
     /// The backend Service's `clusterIP`, aliased to its in-cluster name in a
     /// zone pod. `None` leaves a zone pod unable to reach the backend.
     backend_cluster_ip: Option<IpAddr>,
+    /// `KUBERNETES_SERVICE_HOST`, which every pod gets. `None` outside a cluster.
+    api_server_ip: Option<IpAddr>,
     /// `None` while no zone is defined.
     authz: Option<EgressAuthzConfig>,
 }
@@ -161,9 +163,11 @@ impl EgressZones {
                 .parse()
                 .map_err(|e| format!("EGRESS_AUTHZ_PORT: {e}"))?,
         };
+        let api_server_ip = set("KUBERNETES_SERVICE_HOST").and_then(|ip| ip.trim().parse().ok());
         Ok(Self {
             zones,
             backend_cluster_ip: Some(backend_cluster_ip),
+            api_server_ip,
             authz: Some(EgressAuthzConfig { port, token }),
         })
     }
@@ -180,6 +184,11 @@ impl EgressZones {
 
     pub fn backend_cluster_ip(&self) -> Option<IpAddr> {
         self.backend_cluster_ip
+    }
+
+    /// The `kubernetes` Service IP, which a zone pod reaches by hostAliases.
+    pub fn api_server_ip(&self) -> Option<IpAddr> {
+        self.api_server_ip
     }
 
     /// `None` while no zone is defined, so no listener is served.
@@ -211,6 +220,7 @@ mod tests {
             ("SANDBOX_EGRESS_ZONES", zones),
             ("K8S_BACKEND_SERVICE_IP", "172.20.0.20"),
             ("EGRESS_AUTHZ_TOKEN", "t0ken"),
+            ("KUBERNETES_SERVICE_HOST", "172.20.0.1"),
         ])
     }
 
@@ -245,6 +255,12 @@ mod tests {
         );
         let no_ca = r#"{"z":{"gatewayHost":"g","clusterIp":"10.0.0.1","hostAliases":["a"]}}"#;
         assert!(with_zones(no_ca).unwrap_err().contains("caConfigMap"));
+    }
+
+    #[test]
+    fn the_api_server_ip_comes_from_kubernetes_service_host() {
+        let zones = with_zones(SMOKE).unwrap();
+        assert_eq!(zones.api_server_ip().unwrap().to_string(), "172.20.0.1");
     }
 
     #[test]

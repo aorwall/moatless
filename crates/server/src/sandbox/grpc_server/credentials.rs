@@ -106,6 +106,25 @@ async fn primary_github_repository(
         .filter(|repo| repo.provider() == RepositoryProvider::Github)
 }
 
+/// True iff the Workspace runs in an egress zone, whose sandboxes get no user
+/// or global secret: a zone holds no credential its gateway does not inject.
+async fn runs_in_zone(
+    zones: &moatless_core::egress_zones::EgressZones,
+    workspaces: &Arc<dyn WorkspaceResolver>,
+    workspace_id: &str,
+) -> Result<bool, Status> {
+    if zones.profiles().next().is_none() {
+        return Ok(false);
+    }
+    let workspace = workspaces.resolve(workspace_id).await.map_err(|error| {
+        warn!(%error, workspace_id, "Failed to read the workspace's network profile");
+        Status::internal("Failed to resolve the workspace's network profile")
+    })?;
+    Ok(workspace
+        .and_then(|w| w.network_profile)
+        .is_some_and(|profile| zones.get(&profile).is_some()))
+}
+
 /// Return credentials for sandbox initialization: the task token, the git
 /// identity and the actor's secrets, never a model credential (see
 /// [`resolve_task_credentials`]).
@@ -198,12 +217,23 @@ pub(super) async fn get_credentials(
         targets.workspace_id.as_deref(),
     )
     .await;
+    let in_zone = match (handlers, targets.workspace_id.as_deref()) {
+        (Some(handlers), Some(workspace_id)) => {
+            runs_in_zone(
+                &service.backend_config.sandbox.egress_zones,
+                &handlers.workspace_resolver,
+                workspace_id,
+            )
+            .await?
+        }
+        _ => false,
+    };
     let mut credentials = resolve_task_credentials(TaskCredentialInputs {
         task_id: &req.task_id,
         actor: &actor,
         attribution: &attribution,
         github_repository: github_repository.as_ref(),
-        secrets: handlers.map(|h| &h.secrets),
+        secrets: handlers.filter(|_| !in_zone).map(|h| &h.secrets),
         git_host_tokens: handlers.map(|h| &h.git_host_tokens),
         users: handlers.map(|h| &h.commit_identity),
         workspace_credentials,
@@ -249,4 +279,79 @@ pub(super) async fn get_credentials(
         credentials,
         model_gateway: true,
     }))
+}
+
+#[cfg(test)]
+mod tests {
+    use moatless_core::egress_zones::EgressZones;
+    use moatless_workspace_ports::{MockWorkspaceResolver, ResolvedWorkspace};
+
+    use super::*;
+
+    fn zones() -> EgressZones {
+        EgressZones::from_env(|key| match key {
+            "SANDBOX_EGRESS_ZONES" => {
+                Some(r#"{"obs":{"gatewayHost":"g","clusterIp":"172.20.0.50"}}"#.to_string())
+            }
+            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
+            _ => None,
+        })
+        .unwrap()
+    }
+
+    fn resolver(profile: Option<&str>) -> Arc<dyn WorkspaceResolver> {
+        let profile = profile.map(str::to_string);
+        let mut resolver = MockWorkspaceResolver::new();
+        resolver.expect_resolve().returning(move |id| {
+            Ok(Some(ResolvedWorkspace {
+                id: id.to_string(),
+                name: "ws".to_string(),
+                docker_image: None,
+                docker_access: None,
+                sandbox_service_account: None,
+                system_prompt: None,
+                setup_commands: None,
+                env_vars: None,
+                resources: None,
+                language_servers: None,
+                network_profile: profile.clone(),
+                node_selector: None,
+                services: Vec::new(),
+                run_as_user_id: None,
+                deleted: false,
+            }))
+        });
+        Arc::new(resolver)
+    }
+
+    #[tokio::test]
+    async fn only_a_zone_profile_runs_in_a_zone() {
+        assert!(
+            runs_in_zone(&zones(), &resolver(Some("obs")), "w")
+                .await
+                .unwrap()
+        );
+        assert!(
+            !runs_in_zone(&zones(), &resolver(Some("cluster-reader")), "w")
+                .await
+                .unwrap()
+        );
+        assert!(!runs_in_zone(&zones(), &resolver(None), "w").await.unwrap());
+        assert!(
+            !runs_in_zone(&EgressZones::default(), &resolver(Some("obs")), "w")
+                .await
+                .unwrap()
+        );
+    }
+
+    #[tokio::test]
+    async fn an_unreadable_workspace_fails_rather_than_sending_secrets() {
+        let mut failing = MockWorkspaceResolver::new();
+        failing
+            .expect_resolve()
+            .returning(|_| Err(moatless_types::store::StoreError::new("down")));
+        let failing: Arc<dyn WorkspaceResolver> = Arc::new(failing);
+        assert!(runs_in_zone(&zones(), &failing, "w").await.is_err());
+    }
 }

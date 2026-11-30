@@ -76,7 +76,8 @@ pub(super) fn zone_env(config: &Config, zone: &EgressZone) -> Vec<EnvVar> {
 }
 
 /// The pod's `hostAliases`: the gateway and its TLS hosts to the gateway's
-/// IP, and the backend's in-cluster name to its IP.
+/// IP, the backend's in-cluster name to its IP, and the API server's names to
+/// its IP, since the sandbox kubeconfig names `kubernetes.default.svc`.
 pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostAlias> {
     let mut gateway_hosts = vec![zone.gateway_host.clone()];
     gateway_hosts.extend(zone.host_aliases.iter().cloned());
@@ -90,6 +91,20 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
         aliases.push(HostAlias {
             ip: ip.to_string(),
             hostnames: Some(vec![format!("{host}.{namespace}.svc.cluster.local")]),
+        });
+    }
+    if let Some(ip) = config.sandbox.egress_zones.api_server_ip() {
+        aliases.push(HostAlias {
+            ip: ip.to_string(),
+            hostnames: Some(
+                [
+                    "kubernetes.default.svc.cluster.local",
+                    "kubernetes.default.svc",
+                    "kubernetes.default",
+                ]
+                .map(String::from)
+                .to_vec(),
+            ),
         });
     }
     aliases

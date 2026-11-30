@@ -355,7 +355,8 @@ pub(super) fn build_sandbox_container(
     // blocks direct internet egress, so the proxy's hostname allowlist is the
     // only way out. NO_PROXY keeps in-cluster traffic (backend gRPC, DNS) direct.
     // A zone profile takes its proxy from the zone instead.
-    if let Some(zone) = zone_for(config, plan) {
+    let zone = zone_for(config, plan);
+    if let Some(zone) = zone {
         env.extend(zone_env(config, zone));
     } else if let (Some(proxy_url), Some(profile)) = (
         config.sandbox.egress_proxy_url.as_deref(),
@@ -399,8 +400,12 @@ pub(super) fn build_sandbox_container(
         env.push(env_var("SANDBOX_CLAUDE_DISALLOWED_TOOLS", tools));
     }
 
-    for (key, value) in &config.sandbox.extra_env {
-        env.push(env_var(key, value));
+    // Deployment-wide build settings such as sccache and CodeArtifact: a zone
+    // pod reaches neither, and each would stall every new shell on a timeout.
+    if zone.is_none() {
+        for (key, value) in &config.sandbox.extra_env {
+            env.push(env_var(key, value));
+        }
     }
 
     if let Some(ref env_vars) = plan.env_vars {

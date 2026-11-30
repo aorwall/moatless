@@ -504,7 +504,6 @@ static_resources:
                             headers:
                               - name: authorization
                                 string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
-                          request_headers_to_remove: [x-amz-security-token]
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
                             {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}

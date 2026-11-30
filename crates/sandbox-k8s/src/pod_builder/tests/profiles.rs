@@ -193,6 +193,7 @@ fn zone_config(privileged: bool, proxy_url: Option<&str>) -> Config {
         moatless_core::egress_zones::EgressZones::from_env(|key| match key {
             "SANDBOX_EGRESS_ZONES" => Some(zones.clone()),
             "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+            "KUBERNETES_SERVICE_HOST" => Some("172.20.0.1".to_string()),
             "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
             _ => None,
         })
@@ -210,15 +211,16 @@ fn smoke_plan() -> ProvisionPlan {
 /// trusts the zone CA through a bundle the init container builds.
 #[test]
 fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
-    let pod = build_pod(
-        &zone_config(false, None),
-        "task-1",
-        &smoke_plan(),
-        None,
-        None,
-    )
-    .unwrap();
+    let mut config = zone_config(false, None);
+    config.sandbox.extra_env = vec![("SCCACHE_S3_BUCKET".to_string(), "b".to_string())];
+    let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
     let spec = pod.spec.as_ref().unwrap();
+    assert!(
+        sandbox_env(&pod)
+            .iter()
+            .all(|e| e.name != "SCCACHE_S3_BUCKET"),
+        "a zone pod gets no deployment-wide sandbox env"
+    );
 
     let aliases = spec.host_aliases.as_ref().unwrap();
     assert_eq!(aliases[0].ip, "172.20.200.10");
@@ -233,6 +235,14 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
     assert_eq!(
         aliases[1].hostnames.as_deref().unwrap(),
         ["moatless-backend.test.svc.cluster.local"]
+    );
+    assert_eq!(aliases[2].ip, "172.20.0.1");
+    assert!(
+        aliases[2]
+            .hostnames
+            .as_deref()
+            .unwrap()
+            .contains(&"kubernetes.default.svc".to_string())
     );
 
     let env = sandbox_env(&pod);
