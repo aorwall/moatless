@@ -850,7 +850,9 @@ aws_secret_access_key = zone
 ```
 
 An account with `assumeRole` signs as that role, assumed from the gateway's
-own; the others sign as the gateway's role. A key ID with no account gets 404.
+own; the others sign as the gateway's role. A list in `assumeRole` is a
+chain, assumed first to last, for a role that only another role may assume.
+A key ID with no account gets 404.
 Give the gateway egress to STS and to the Pod Identity agent.
 
 `gateway.services` adds a plain-HTTP listener on 8080 for the sandbox's service

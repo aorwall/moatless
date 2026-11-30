@@ -103,6 +103,8 @@ spec:
           labelSelector:
             matchLabels:
               {{- toYaml $selector | nindent 14 }}
+          # Count only this revision's pods, so a rollout spreads too.
+          matchLabelKeys: [pod-template-hash]
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
