@@ -55,12 +55,9 @@ pub fn network_secret_placeholder(secret: &str, sandbox_id: &str, key: &str) -> 
     )
 }
 
-/// The key `placeholder` stands for, when it was made for `sandbox_id`.
-pub fn verify_network_secret_placeholder<'a>(
-    secret: &str,
-    sandbox_id: &str,
-    placeholder: &'a str,
-) -> Option<&'a str> {
+/// `(key, mac hex)` when `placeholder` has a placeholder's shape, whichever
+/// Sandbox it claims to be for.
+pub fn parse_network_secret_placeholder(placeholder: &str) -> Option<(&str, &str)> {
     let (key, mac_hex) = placeholder
         .strip_prefix(NETWORK_SECRET_PREFIX)?
         .rsplit_once('_')?;
@@ -72,9 +69,16 @@ pub fn verify_network_secret_placeholder<'a>(
         && mac_hex
             .bytes()
             .all(|b| b.is_ascii_digit() || (b'a'..=b'f').contains(&b));
-    if !key_ok || !mac_ok {
-        return None;
-    }
+    (key_ok && mac_ok).then_some((key, mac_hex))
+}
+
+/// The key `placeholder` stands for, when it was made for `sandbox_id`.
+pub fn verify_network_secret_placeholder<'a>(
+    secret: &str,
+    sandbox_id: &str,
+    placeholder: &'a str,
+) -> Option<&'a str> {
+    let (key, mac_hex) = parse_network_secret_placeholder(placeholder)?;
     let given = hex::decode(mac_hex).ok()?;
     placeholder_mac(secret, sandbox_id, key)
         .verify_truncated_left(&given)

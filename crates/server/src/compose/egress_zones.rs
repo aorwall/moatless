@@ -6,7 +6,7 @@ use moatless_core::config::Config;
 use moatless_sandbox_k8s::client::K8sClient;
 
 use super::Ports;
-use crate::egress_authz::{CachedPods, EgressAuthz, K8sSandboxPods};
+use crate::egress_authz::{CachedPods, EgressAuthz, K8sSandboxPods, NetworkSecrets};
 use crate::service_proxy::ServiceProxyGateway;
 
 /// The service and the port and token it is served with, or `None` when the
@@ -16,6 +16,7 @@ pub(crate) fn egress_authz(
     ports: &Ports,
     k8s: Option<&K8sClient>,
     services: Arc<ServiceProxyGateway>,
+    network_secrets: Arc<NetworkSecrets>,
 ) -> Option<(u16, String, Arc<EgressAuthz>)> {
     let authz = config.sandbox.egress_zones.authz()?;
     let Some(k8s) = k8s else {
@@ -39,6 +40,7 @@ pub(crate) fn egress_authz(
             config.workspace_sync.identity_grants.clone(),
         ),
         Some(services),
+        Some(network_secrets),
     );
     Some((authz.port, authz.token.clone(), Arc::new(service)))
 }

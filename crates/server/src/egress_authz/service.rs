@@ -10,6 +10,7 @@ use moatless_core::egress_zones::{EgressZone, EgressZones, host_matches};
 use moatless_core::service_proxies::Injection;
 use tracing::{info, warn};
 
+use super::network_secrets::{NetworkSecrets, SwapError};
 use super::pods::CachedPods;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
 use crate::proxy::grants::GrantReader;
@@ -28,6 +29,8 @@ pub(crate) struct ZoneRequest {
     pub port: Option<u16>,
     pub method: String,
     pub path: String,
+    /// Lowercase names, a repeated header's values joined with `,`.
+    pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
     /// False when the gateway sent a prefix of the body, or none of it: the
     /// service route's body rules and size limit would judge the wrong bytes.
@@ -75,6 +78,8 @@ enum Refusal {
     Service(ServiceProxyError),
     #[error("{0}")]
     Lookup(String),
+    #[error("{0}")]
+    Secret(SwapError),
 }
 
 impl Refusal {
@@ -91,12 +96,16 @@ impl Refusal {
             Self::PortNotAllowed { .. } => "port_not_allowed",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
+            Self::Secret(error) => error.outcome(),
         }
     }
 
     fn status(&self) -> u16 {
         match self {
-            Self::Lookup(_) | Self::Caller(CallerError::Upstream(_)) => 503,
+            Self::Lookup(_)
+            | Self::Caller(CallerError::Upstream(_))
+            | Self::Secret(SwapError::Lookup(_)) => 503,
+            Self::Secret(SwapError::OutsideHeaders) => 400,
             Self::Service(ServiceProxyError::NoCredential(_)) => 424,
             Self::Service(ServiceProxyError::UnknownService(_)) => 404,
             Self::Service(ServiceProxyError::TooLarge(_)) => 413,
@@ -127,6 +136,8 @@ pub(crate) struct EgressAuthz {
     grants: Arc<dyn GrantReader>,
     /// `None` refuses every `/proxy/{service}` route.
     services: Option<Arc<ServiceProxyGateway>>,
+    /// `None` refuses every request that carries a network secret placeholder.
+    network_secrets: Option<Arc<NetworkSecrets>>,
 }
 
 /// The path prefix a zone gateway serves service proxies under.
@@ -149,6 +160,7 @@ impl EgressAuthz {
         callers: Arc<dyn ZoneCallers>,
         grants: Arc<dyn GrantReader>,
         services: Option<Arc<ServiceProxyGateway>>,
+        network_secrets: Option<Arc<NetworkSecrets>>,
     ) -> Self {
         Self {
             zones,
@@ -156,6 +168,7 @@ impl EgressAuthz {
             callers,
             grants,
             services,
+            network_secrets,
         }
     }
 
@@ -300,6 +313,13 @@ impl EgressAuthz {
                 host: host.to_string(),
             });
         }
+        // A tunnel's headers never reach its host, so only a request the
+        // gateway terminates can carry a network secret.
+        let swap = if request.method.eq_ignore_ascii_case("CONNECT") {
+            super::network_secrets::Swap::default()
+        } else {
+            self.swap_secrets(&name, scope, request).await?
+        };
         info!(
             proxy = "egress_zone",
             zone = %name,
@@ -309,9 +329,39 @@ impl EgressAuthz {
             port = request.port,
             method = %request.method,
             path = %request.path,
+            network_secrets = ?swap.keys,
             "Allowed an egress zone request"
         );
-        Ok((Vec::new(), Vec::new()))
+        Ok((swap.headers, Vec::new()))
+    }
+
+    /// The headers that carry a network secret, with its value in place of
+    /// its placeholder. Counted in `moatless_network_secret_total` whenever a
+    /// placeholder is seen.
+    async fn swap_secrets(
+        &self,
+        zone: &str,
+        scope: &SandboxScope,
+        request: &ZoneRequest,
+    ) -> Result<super::network_secrets::Swap, Refusal> {
+        let outcome = match &self.network_secrets {
+            Some(secrets) => secrets.swap(scope, request).await,
+            None => NetworkSecrets::refuse_any(request),
+        };
+        let label = match &outcome {
+            Ok(None) => return Ok(Default::default()),
+            Ok(Some(_)) => "swapped",
+            Err(error) => error.outcome(),
+        };
+        metrics::counter!(
+            "moatless_network_secret_total",
+            "zone" => zone.to_string(),
+            "outcome" => label
+        )
+        .increment(1);
+        outcome
+            .map(Option::unwrap_or_default)
+            .map_err(Refusal::Secret)
     }
 
     /// A `/proxy/{service}/…` request, checked by the service proxy's own
@@ -362,7 +412,7 @@ fn dropped(set: &[(String, String)]) -> Vec<String> {
 }
 
 /// `host` without a `:port`, an IPv6 literal's brackets kept.
-fn host_only(host: &str) -> &str {
+pub(super) fn host_only(host: &str) -> &str {
     match host.rsplit_once(':') {
         Some((name, port)) if !name.ends_with(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
             name

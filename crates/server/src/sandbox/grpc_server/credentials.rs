@@ -105,6 +105,20 @@ async fn network_secrets(
     }
 }
 
+/// The network secrets of the identity `task_id`'s credentials resolve for,
+/// which [`get_credentials`] gives the pod placeholders for.
+pub(super) async fn task_network_secrets(
+    service: &BackendSandboxServiceImpl,
+    task_id: &str,
+    grant: &TaskGrant,
+) -> Vec<(String, Vec<String>)> {
+    let targets =
+        resolve_task_credential_targets(service.handlers.as_ref().map(|h| &h.sandboxes), task_id)
+            .await;
+    let actor = task_actor(service, &targets, grant).await;
+    network_secrets(service, &actor).await
+}
+
 /// The placeholder `sandbox_id` holds for each network secret, by key.
 fn placeholders(
     secret: &str,

@@ -6,9 +6,11 @@
 //! refusal in a privileged zone keep true.
 
 mod grpc;
+mod network_secrets;
 mod pods;
 mod service;
 
 pub(crate) use grpc::spawn_egress_authz_server;
+pub(crate) use network_secrets::NetworkSecrets;
 pub(crate) use pods::{CachedPods, K8sSandboxPods};
 pub(crate) use service::EgressAuthz;

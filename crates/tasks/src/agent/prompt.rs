@@ -58,6 +58,9 @@ pub struct PromptInputs<'a> {
     /// The summaries [`crate::memory::preload::preload_index`] lists for the
     /// task's `memory_preload`.
     pub memory_index: Option<&'a str>,
+    /// The network secrets whose placeholders the pod holds, as
+    /// `(key, allowed_hosts)`.
+    pub network_secrets: &'a [(String, Vec<String>)],
 }
 
 /// Steers the agent toward `moat gh` and away from the (broken) hosted GitHub
@@ -296,6 +299,7 @@ async fn resolve_user_login(
 /// Loads the task's workspace and URL settings, then delegates to
 /// [`build_append_system_prompt`]; falls back to a minimal prompt if the
 /// workspace lookup fails or workspaces aren't wired.
+#[expect(clippy::too_many_arguments, reason = "one argument per prompt source")]
 pub async fn build_for_task(
     task_id: &str,
     task: Option<&Task>,
@@ -304,6 +308,7 @@ pub async fn build_for_task(
     users: Option<&dyn UserResolver>,
     config: Option<&Arc<Config>>,
     memories: Option<&Memories>,
+    network_secrets: &[(String, Vec<String>)],
 ) -> String {
     let workspace = match (task, workspaces) {
         (Some(t), Some(ws)) => match t.workspace_id.as_deref() {
@@ -380,6 +385,7 @@ pub async fn build_for_task(
         decisions_enabled: config.is_some_and(|c| c.decision.provider.is_some()),
         artifacts_enabled: config.is_some_and(|c| c.s3.bucket_name.is_some()),
         memory_index: memory_index.as_deref(),
+        network_secrets,
     })
 }
 
@@ -427,6 +433,9 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
 
     sections.push(GITHUB_CLI_HINT.to_string());
     sections.push(SANDBOX_TOOLS_PROMPT.to_string());
+    if !inputs.network_secrets.is_empty() {
+        sections.push(build_network_secrets_section(inputs.network_secrets));
+    }
     if inputs.decisions_enabled {
         sections.push(DECISIONS_PROMPT.to_string());
     }
@@ -440,6 +449,33 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
     sections.push(FEEDBACK_PROMPT.to_string());
 
     sections.join("\n\n")
+}
+
+/// Names each network secret and its hosts, and how its placeholder is used.
+fn build_network_secrets_section(secrets: &[(String, Vec<String>)]) -> String {
+    let list = secrets
+        .iter()
+        .map(|(key, hosts)| {
+            let hosts = hosts
+                .iter()
+                .map(|host| format!("`{host}`"))
+                .collect::<Vec<_>>()
+                .join(", ");
+            format!("- `{key}`: {hosts}")
+        })
+        .collect::<Vec<_>>()
+        .join("\n");
+    format!(
+        "# Network Secrets\n\n\
+         These environment variables hold a placeholder, not the secret's value. \
+         The egress gateway puts the value in place of the placeholder in a request \
+         header to the hosts listed:\n\n{list}\n\n\
+         Send a placeholder only in a header, for example \
+         `Authorization: Bearer $KEY`. A placeholder in a URL, a query string or a \
+         request body is refused, and so is a request that sends it to another host. \
+         Outside an egress zone the placeholder does not work. You cannot read these \
+         values, and you cannot bind a secret to a host: ask a person to do that."
+    )
 }
 
 /// The "# Task Name" rename hint for a task with a name of its own, else the
@@ -517,7 +553,29 @@ mod tests {
             decisions_enabled: false,
             artifacts_enabled: false,
             memory_index: None,
+            network_secrets: &[],
         }
+    }
+
+    #[test]
+    fn network_secrets_section_lists_each_key_with_its_hosts() {
+        let bare = build_append_system_prompt(&base_inputs("t"));
+        assert!(!bare.contains("# Network Secrets"), "{bare}");
+
+        let secrets = [(
+            "LINEAR_API_KEY".to_string(),
+            vec!["api.linear.app".to_string(), "x.example:8443".to_string()],
+        )];
+        let prompt = build_append_system_prompt(&PromptInputs {
+            network_secrets: &secrets,
+            ..base_inputs("t")
+        });
+        assert!(prompt.contains("# Network Secrets"), "{prompt}");
+        assert!(
+            prompt.contains("- `LINEAR_API_KEY`: `api.linear.app`, `x.example:8443`"),
+            "{prompt}"
+        );
+        assert!(prompt.contains("only in a header"), "{prompt}");
     }
 
     #[test]

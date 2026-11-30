@@ -63,7 +63,8 @@ impl GrantReader for Grants {
 
 fn zones() -> EgressZones {
     let zones = r#"{"smoke":{"gatewayHost":"smoke-gateway","clusterIp":"172.20.200.10",
-            "hostAliases":["api.example.com"],"caConfigMap":"ca","privileged":true},
+            "hostAliases":["api.example.com","other.example.com"],"caConfigMap":"ca",
+            "privileged":true},
         "user":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
             "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"dns":true,
             "allowedHosts":[".github.com","pypi.org"]}}"#;
@@ -92,6 +93,7 @@ fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
         Arc::new(Callers),
         Arc::new(Grants(grant)),
         None,
+        None,
     )
 }
 
@@ -103,6 +105,7 @@ fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
         port: None,
         method: "GET".into(),
         path: path.into(),
+        headers: Vec::new(),
         body: Vec::new(),
         body_complete: true,
     }
@@ -117,6 +120,7 @@ fn connect(source: &str, authority: &str) -> ZoneRequest {
         port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
         method: "CONNECT".into(),
         path: String::new(),
+        headers: Vec::new(),
         body: Vec::new(),
         body_complete: true,
     }
@@ -306,4 +310,142 @@ fn a_credential_header_keeps_its_slot_and_the_rest_are_dropped() {
     assert_eq!(dropped(&bearer), ["cookie"]);
     let custom = vec![("X-Api-Key".to_string(), "s".to_string())];
     assert_eq!(dropped(&custom), ["authorization", "cookie"]);
+}
+
+// --- network secrets ---
+
+use moatless_ports::identity::{MockSecretResolver, SecretValue};
+use moatless_workspace_ports::MockWorkspaceResolver;
+use sandbox_proto::auth::network_secret_placeholder;
+
+use super::super::network_secrets::NetworkSecrets;
+
+const TOKEN_SECRET: &str = "task-token-secret";
+
+/// `user-1` holds `LINEAR_API_KEY`, bound to `api.example.com`; the resolver
+/// may be read at most `reads` times.
+fn authz_with_secrets(reads: usize) -> EgressAuthz {
+    let mut secrets = MockSecretResolver::new();
+    secrets
+        .expect_plaintext_one()
+        .times(..=reads)
+        .returning(|user, key| {
+            Ok(
+                (user == "user-1" && key == "LINEAR_API_KEY").then(|| SecretValue {
+                    value: "lin_api_real".to_string(),
+                    allowed_hosts: vec!["api.example.com".to_string()],
+                }),
+            )
+        });
+    let mut workspaces = MockWorkspaceResolver::new();
+    workspaces.expect_resolve().returning(|_| Ok(None));
+    EgressAuthz::new(
+        zones(),
+        CachedPods::new(Arc::new(Pods)),
+        Arc::new(Callers),
+        Arc::new(Grants(Some(WorkspaceIdentityGrant {
+            network_profile: Some("smoke".into()),
+            zone: Some("smoke".into()),
+            ..Default::default()
+        }))),
+        None,
+        Some(Arc::new(NetworkSecrets::new(
+            Arc::new(secrets),
+            Arc::new(workspaces),
+            Some(TOKEN_SECRET.to_string()),
+        ))),
+    )
+}
+
+fn placeholder(sandbox: &str, key: &str) -> String {
+    network_secret_placeholder(TOKEN_SECRET, sandbox, key)
+}
+
+fn with_bearer(host: &str, path: &str, bearer: &str) -> ZoneRequest {
+    let mut request = request(SANDBOX_IP, host, path);
+    request.headers = vec![
+        (":authority".into(), host.into()),
+        ("authorization".into(), format!("Bearer {bearer}")),
+        ("accept".into(), "application/json".into()),
+    ];
+    request
+}
+
+#[tokio::test]
+async fn a_bound_host_gets_the_value_in_the_header() {
+    let authz = authz_with_secrets(1);
+    let request = with_bearer(
+        "api.example.com:443",
+        "/graphql",
+        &placeholder("task-1", "LINEAR_API_KEY"),
+    );
+
+    let expected = Verdict::Allow {
+        headers: vec![("authorization".into(), "Bearer lin_api_real".into())],
+        remove: vec![],
+    };
+    assert_eq!(authz.check(&request).await, expected);
+    // The second request is answered from the cache.
+    assert_eq!(authz.check(&request).await, expected);
+}
+
+#[tokio::test]
+async fn an_unbound_zone_host_is_refused() {
+    let request = with_bearer(
+        "other.example.com",
+        "/",
+        &placeholder("task-1", "LINEAR_API_KEY"),
+    );
+
+    let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("not bound to other.example.com"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_placeholder_in_the_query_or_the_body_is_refused() {
+    let p = placeholder("task-1", "LINEAR_API_KEY");
+    let in_query = request(SANDBOX_IP, "api.example.com", &format!("/v1?key={p}"));
+    let mut in_body = request(SANDBOX_IP, "api.example.com", "/v1");
+    in_body.body = format!("{{\"key\":\"{p}\"}}").into_bytes();
+
+    for request in [in_query, in_body] {
+        let (status, message) = denied(authz_with_secrets(0).check(&request).await);
+        assert_eq!(status, 400);
+        assert!(message.contains("only in a request header"), "{message}");
+    }
+}
+
+#[tokio::test]
+async fn another_sandboxs_placeholder_or_an_unknown_key_is_refused() {
+    for bearer in [
+        placeholder("task-2", "LINEAR_API_KEY"),
+        placeholder("task-1", "NOT_A_SECRET"),
+        "msk_LINEAR_API_KEY_0123456789abcdef".to_string(),
+    ] {
+        let request = with_bearer("api.example.com", "/", &bearer);
+        let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+        assert_eq!(status, 403, "{bearer}");
+        assert!(
+            message.contains("is not a network secret placeholder"),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn without_network_secrets_a_placeholder_is_refused() {
+    let request = with_bearer(
+        "api.example.com",
+        "/",
+        &placeholder("task-1", "LINEAR_API_KEY"),
+    );
+
+    let (status, _) = denied(authz(Some("smoke")).check(&request).await);
+
+    assert_eq!(status, 403);
 }

@@ -261,6 +261,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &ports,
         reaper_k8s.as_ref(),
         app_state.service_proxy.clone(),
+        Arc::new(crate::egress_authz::NetworkSecrets::new(
+            app_state.secrets.clone(),
+            app_state.workspace_resolver.clone(),
+            config.sandbox.task_token_secret.clone(),
+        )),
     ) {
         supervisor.supervise(
             "egress-authz-server",

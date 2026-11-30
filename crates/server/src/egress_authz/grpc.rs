@@ -94,6 +94,11 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
         port,
         method: http.method.clone(),
         path: http.path.clone(),
+        headers: http
+            .headers
+            .iter()
+            .map(|(name, value)| (name.to_ascii_lowercase(), value.clone()))
+            .collect(),
         body,
         body_complete,
     })
