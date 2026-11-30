@@ -600,10 +600,10 @@ static_resources:
                   address:
                     socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
     {{- range $i, $route := .routes }}
-    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host)) | nindent 4 }}
+    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host) "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
     {{- range $gw.services }}
-    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host) | nindent 4 }}
+    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
 {{- end -}}
 
@@ -780,6 +780,10 @@ credential_provider:
 {{- define "moatless.zoneGatewayCluster" -}}
 - name: {{ .name }}
   type: STRICT_DNS
+  # Defaults to IPv4: without a family Envoy prefers the AAAA records of
+  # dual-stack hosts such as api.linear.app, which fails with 503 UF where the
+  # nodes have no IPv6 egress. Set `dnsLookupFamily` on the zone gateway to change it.
+  dns_lookup_family: {{ .dnsLookupFamily | default "V4_ONLY" }}
   connect_timeout: 5s
   load_assignment:
     cluster_name: {{ .name }}

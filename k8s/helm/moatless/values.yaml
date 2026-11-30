@@ -1270,6 +1270,9 @@ egressZones:
   #     # caConfigMap.
   #     tlsSecret: soaplabs-smoke-gateway-tls
   #     maxRequestBytes: 1048576
+  #     # -- The upstream clusters' DNS lookup family. IPv4 by default,
+  #     # since Envoy otherwise prefers AAAA records.
+  #     dnsLookupFamily: V4_ONLY
   #     routes:
   #       - host: api.ts.prod.soaplabs.com
   #         upstream: {address: 127.0.0.1, port: 9443}
