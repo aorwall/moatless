@@ -17,7 +17,7 @@ use crate::ports::{
     SourceControlAuthSource,
 };
 use crate::pull_request_conversation::{actor_json, check_json, label_json};
-use crate::review::{PullRequestSummaryError, readable_binding};
+use crate::review::PullRequestSummaryError;
 use crate::workspace_listing::WorkspaceListing;
 
 /// Why a pull request could not be read or written.
@@ -153,16 +153,21 @@ async fn reach_through(
     {
         return Ok(Some(target.project_id.to_string()));
     }
-    readable_binding(
-        conversations,
-        bound,
-        viewer,
-        target.repository,
-        target.number,
-    )
-    .await?
-    .map(|(conversation, _): (Conversation, _)| conversation.workspace_id)
-    .ok_or(PullRequestReviewError::Unknown)
+    // Deliberately not `readable_binding`: its `bound_pull_requests` refreshes
+    // every cold binding on the Task from GitHub, one at a time, and this
+    // needs only the Workspace. `tasks_bound_to` already matched an active
+    // binding on this exact pull request.
+    let task_ids = bound.tasks_bound_to(target.repository, target.number).await;
+    if task_ids.is_empty() {
+        return Err(PullRequestReviewError::Unknown);
+    }
+    conversations
+        .readable_by_ids(viewer, &task_ids)
+        .await?
+        .into_iter()
+        .next()
+        .map(|conversation: Conversation| conversation.workspace_id)
+        .ok_or(PullRequestReviewError::Unknown)
 }
 
 /// `pullRequests.detail`: the pull request as its host reports it, and what

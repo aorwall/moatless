@@ -743,7 +743,7 @@ fn now_rfc3339() -> String {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use super::*;
     use sandbox_proto::{GitRef, GitRepoRange, GitWorkingTreeFile};
 
@@ -1396,7 +1396,7 @@ mod tests {
 
     /// The summary path reads nothing off the row but its id — it is an access
     /// answer, not a projection — so the rest is left at its empty value.
-    fn a_conversation(task_id: &str) -> Conversation {
+    pub(crate) fn a_conversation(task_id: &str) -> Conversation {
         Conversation {
             task_id: task_id.to_string(),
             workspace_id: Some("ws-1".to_string()),

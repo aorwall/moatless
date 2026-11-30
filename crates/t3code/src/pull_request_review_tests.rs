@@ -149,6 +149,51 @@ async fn a_pull_request_in_a_repository_a_task_works_in_is_reached_through_the_p
     assert_eq!(reached.as_deref(), Some("ws-1"));
 }
 
+/// [`reach_through`] for a pull request outside `ws-1`'s repositories, bound
+/// to `task-b` in `ws-2`, which the viewer reads when `readable`.
+async fn reach_through_bound_task(
+    readable: bool,
+) -> Result<Option<String>, PullRequestReviewError> {
+    let host = crate::pull_request_list::tests::ProjectRepositories::new(|_| {
+        Ok(vec!["acme/api".to_string()])
+    });
+    let mut bound = crate::ports::MockBoundPullRequestSource::new();
+    bound
+        .expect_tasks_bound_to()
+        .times(1)
+        .returning(|_, _| vec!["task-b".to_string()]);
+    // A cold binding refreshes from GitHub on every read; reaching needs none.
+    bound.expect_bound_pull_requests().never();
+    let mut conversations = crate::dao::MockConversationDao::new();
+    conversations
+        .expect_readable_by_ids()
+        .returning(move |_, ids| {
+            Ok(ids
+                .iter()
+                .filter(|_| readable)
+                .map(|id| crate::review::tests::a_conversation(id))
+                .map(|conversation| Conversation {
+                    workspace_id: Some("ws-2".to_string()),
+                    ..conversation
+                })
+                .collect())
+        });
+    let viewer = ScopeContext::user("user-1".to_string());
+    reach_through(&host, &conversations, &bound, &viewer, &target()).await
+}
+
+#[tokio::test]
+async fn a_bound_task_is_reached_without_refreshing_its_bindings() {
+    let reached = reach_through_bound_task(true).await.unwrap();
+    assert_eq!(reached.as_deref(), Some("ws-2"));
+}
+
+#[tokio::test]
+async fn a_bound_task_the_viewer_cannot_read_reaches_nothing() {
+    let reached = reach_through_bound_task(false).await;
+    assert!(matches!(reached, Err(PullRequestReviewError::Unknown)));
+}
+
 #[test]
 fn a_writer_is_offered_what_github_lets_them_do() {
     use moatless_types::pull_request_conversation::PullRequestViewerRights;
