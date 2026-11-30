@@ -870,8 +870,8 @@ to it:
 
 1. Terminates TLS with `gateway.tlsSecret`, chosen by SNI. A host with no route
    fails the handshake.
-2. Asks the backend's ext_authz service, sending the body. It answers 503 when
-   the backend is unreachable.
+2. Asks the backend's ext_authz service, sending the body unless the route
+   sets `sendBody: false`. It answers 503 when the backend is unreachable.
 3. Sets the route's `credential.header` from
    `/var/run/zone-credentials/<file>.yaml`, replacing the sandbox's own value.
 4. Forwards to `upstream` over TLS, checking the certificate for the host.
@@ -911,6 +911,23 @@ For it:
 
 The gateway needs no Pod Identity for such a route; without
 `gateway.serviceAccount.name` its ServiceAccount takes the gateway's name.
+
+The same kind of route carries the workspace snapshots of a zone with no DNS.
+The sandbox signs its S3 calls with the session credentials the backend
+grants, so the route sets only `host`, `upstream`, `sendBody: false` and a
+longer `timeout`, for the bucket's virtual-hosted name:
+
+```yaml
+- host: <bucket>.s3.<region>.amazonaws.com
+  upstream: {address: <bucket>.s3.<region>.amazonaws.com, port: 443}
+  sendBody: false
+  timeout: 300s
+```
+
+`sendBody: false` sends the backend's `ext_authz` check no body for that route,
+so a restic pack larger than `gateway.maxRequestBytes` is not refused. The
+backend still checks the caller and the `Host`. It cannot see a network
+secret placeholder in that route's body.
 
 `gateway.services` adds a plain-HTTP listener on 8080 for the sandbox's service
 relay. Set the zone's `relayUpstream` to `http://<gatewayHost>:8080`. Envoy

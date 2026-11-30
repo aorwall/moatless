@@ -1288,6 +1288,13 @@ egressZones:
   #       # of its placeholder. Needs gateway.egress to the upstream.
   #       - host: api.linear.app
   #         upstream: {address: api.linear.app, port: 443}
+  #       # Workspace snapshots for a zone with no DNS. `sendBody: false` keeps
+  #       # the body out of the ext_authz check, so a pack above
+  #       # maxRequestBytes is not refused.
+  #       - host: <bucket>.s3.eu-north-1.amazonaws.com
+  #         upstream: {address: <bucket>.s3.eu-north-1.amazonaws.com, port: 443}
+  #         sendBody: false
+  #         timeout: 300s
   #       # An AWS API host: Envoy re-signs each request. The sandbox signs
   #       # with placeholder profiles whose key ID picks the account; an
   #       # account with `assumeRole` signs as that role, the rest as the

@@ -507,7 +507,7 @@ static_resources:
                                 string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "sendBody" $route.sendBody) | nindent 28 }}
                             envoy.filters.http.aws_request_signing:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigningPerRoute
                               stat_prefix: {{ printf "account_%s" .keyId | quote }}
@@ -518,7 +518,7 @@ static_resources:
                         - match: {prefix: "/"}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "sendBody" $route.sendBody) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -576,7 +576,7 @@ static_resources:
                               substitution: /
                             timeout: {{ .timeout | default "60s" }}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" $.profile | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -632,7 +632,10 @@ access_log:
 envoy.filters.http.ext_authz:
   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
   check_settings:
-    context_extensions: {zone: {{ . | quote }}}
+    context_extensions: {zone: {{ .profile | quote }}}
+    {{- if and (kindIs "bool" .sendBody) (not .sendBody) }}
+    disable_request_body_buffering: true
+    {{- end }}
 {{- end -}}
 
 {{/*
