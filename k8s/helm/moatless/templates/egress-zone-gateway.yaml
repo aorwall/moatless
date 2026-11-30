@@ -95,6 +95,14 @@ spec:
         checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" (dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" "" "authzPort" 0) | sha256sum }}
     spec:
       serviceAccountName: {{ $gw.serviceAccount.name | default $name }}
+      # One node going away must not take every replica with it.
+      topologySpreadConstraints:
+        - maxSkew: 1
+          topologyKey: kubernetes.io/hostname
+          whenUnsatisfiable: ScheduleAnyway
+          labelSelector:
+            matchLabels:
+              {{- toYaml $selector | nindent 14 }}
       {{- with $.Values.imagePullSecrets }}
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
