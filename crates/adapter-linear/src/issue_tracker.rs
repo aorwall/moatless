@@ -950,8 +950,27 @@ fn tracker_error(error: AdapterError) -> IssueTrackerError {
         AdapterError::Shared(SharedAdapterError::BadRequest(message)) => {
             IssueTrackerError::Refused(message)
         }
-        other => IssueTrackerError::Failed(other.to_string()),
+        other => IssueTrackerError::Failed(with_causes(&other)),
     }
+}
+
+/// `error` and every `source()` link its `Display` does not already show.
+///
+/// `Failed` is logged only as this string, and reqwest's `Display` stops at
+/// "error sending request": without the chain a timeout, a refused connect and
+/// a dropped pooled connection read the same.
+fn with_causes(error: &dyn std::error::Error) -> String {
+    let mut out = error.to_string();
+    let mut source = error.source();
+    while let Some(inner) = source {
+        let text = inner.to_string();
+        if !out.contains(&text) {
+            out.push_str(": ");
+            out.push_str(&text);
+        }
+        source = inner.source();
+    }
+    out
 }
 
 fn list_filter(

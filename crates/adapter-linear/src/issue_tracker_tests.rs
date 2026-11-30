@@ -155,3 +155,23 @@ fn only_a_github_pull_request_attachment_is_a_linked_pull_request() {
     assert_eq!(linked[0].number, 7);
     assert_eq!(linked[0].state, "merged");
 }
+
+/// The log line for `Failed` is the only place a transport failure's cause
+/// shows: reqwest's own `Display` stops at "error sending request".
+#[tokio::test]
+async fn an_unreachable_linear_keeps_its_root_cause_in_the_failure() {
+    let err: AdapterError = SharedAdapterError::provider_unreachable(
+        "Linear request",
+        moatless_adapter_model::test_support::transport_error().await,
+    )
+    .into();
+    let chain = moatless_adapter_model::test_support::source_chain(&err);
+    let root = chain.last().expect("reqwest keeps a source").clone();
+
+    let IssueTrackerError::Failed(cause) = tracker_error(err) else {
+        panic!("an unreachable provider is this deployment's failure");
+    };
+
+    assert!(cause.contains(&root), "{cause:?} lacks {root:?}");
+    assert_eq!(cause.matches(&chain[0]).count(), 1, "{cause:?}");
+}
