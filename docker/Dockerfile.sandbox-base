@@ -563,7 +563,7 @@ RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@anthropic-ai/claude-co
     && ln -sf "$(npm prefix -g)/bin/claude" /usr/local/bin/claude \
     && (claude --version 2>/dev/null || echo "unknown") > /opt/moatless/.claude-cli-version
 
-ARG PI_CLI_VERSION=1.6.1
+ARG PI_CLI_VERSION=1.7.0
 RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@earendil-works/pi-coding-agent@${PI_CLI_VERSION}" \
     && ln -sf "$(npm prefix -g)/bin/pi" /usr/local/bin/pi \
     && pi --version > /opt/moatless/.pi-cli-version
