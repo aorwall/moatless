@@ -764,10 +764,28 @@ mod db_tests {
             .unwrap()
     }
 
-    /// Record `rows` of the squashed chain as an old image would have, with no
-    /// schema behind them: adoption reads only `_sqlx_migrations`.
+    /// Every migration in `migrations/`: the baseline and those after it.
+    fn current_versions() -> Vec<i64> {
+        sqlx::migrate!("./migrations")
+            .iter()
+            .map(|migration| migration.version)
+            .collect()
+    }
+
+    /// Record `rows` of the squashed chain as an old image would have.
+    /// Adoption reads only `_sqlx_migrations`, but the migrations after the
+    /// baseline need its schema, so the baseline's SQL runs first.
     async fn record_squashed(pool: &DbPool, rows: usize) {
         empty(pool).await;
+        let migrator = sqlx::migrate!("./migrations");
+        let baseline = migrator
+            .iter()
+            .find(|migration| migration.version == BASELINE)
+            .unwrap();
+        sqlx::raw_sql(sqlx::AssertSqlSafe(baseline.sql.as_str().to_owned()))
+            .execute(pool)
+            .await
+            .unwrap();
         sqlx::query(
             "CREATE TABLE _sqlx_migrations (version BIGINT PRIMARY KEY, description TEXT NOT NULL, \
              installed_on TIMESTAMPTZ NOT NULL DEFAULT now(), success BOOLEAN NOT NULL, \
@@ -796,11 +814,11 @@ mod db_tests {
     }
 
     #[sqlx::test(migrations = false)]
-    async fn a_fresh_database_records_only_the_baseline(pool: DbPool) {
+    async fn a_fresh_database_records_none_of_the_squashed_chain(pool: DbPool) {
         empty(&pool).await;
         run_migrations(&pool).await.unwrap();
 
-        assert_eq!(versions(&pool).await, [BASELINE]);
+        assert_eq!(versions(&pool).await, current_versions());
         let tasks: Option<String> = sqlx::query_scalar("SELECT to_regclass('tasks')::text")
             .fetch_one(&pool)
             .await
@@ -815,7 +833,7 @@ mod db_tests {
         run_migrations(&pool).await.unwrap();
         run_migrations(&pool).await.unwrap();
 
-        assert_eq!(versions(&pool).await, [BASELINE]);
+        assert_eq!(versions(&pool).await, current_versions());
     }
 
     #[sqlx::test(migrations = false)]
@@ -826,7 +844,7 @@ mod db_tests {
 
         first.unwrap();
         second.unwrap();
-        assert_eq!(versions(&pool).await, [BASELINE]);
+        assert_eq!(versions(&pool).await, current_versions());
     }
 
     #[sqlx::test(migrations = false)]
@@ -846,26 +864,34 @@ mod db_tests {
     #[sqlx::test(migrations = false)]
     async fn restoring_returns_the_chain_and_the_next_start_adopts_again(pool: DbPool) {
         record_squashed(&pool, usize::MAX).await;
-        run_migrations(&pool).await.unwrap();
-
-        restore_squashed_history(&pool).await.unwrap();
-        assert_eq!(versions(&pool).await, chain_versions());
-        restore_squashed_history(&pool).await.unwrap();
-        assert_eq!(versions(&pool).await, chain_versions());
-
-        run_migrations(&pool).await.unwrap();
+        // Adoption alone: a migration after the baseline would refuse the restore.
+        let checksum = baseline_checksum(&sqlx::migrate!("./migrations")).unwrap();
+        adopt_baseline(&mut pool.acquire().await.unwrap(), &checksum)
+            .await
+            .unwrap();
         assert_eq!(versions(&pool).await, [BASELINE]);
+
+        restore_squashed_history(&pool).await.unwrap();
+        assert_eq!(versions(&pool).await, chain_versions());
+        restore_squashed_history(&pool).await.unwrap();
+        assert_eq!(versions(&pool).await, chain_versions());
+
+        run_migrations(&pool).await.unwrap();
+        assert_eq!(versions(&pool).await, current_versions());
     }
 
     #[sqlx::test(migrations = false)]
     async fn restoring_refuses_once_a_later_migration_is_applied(pool: DbPool) {
         empty(&pool).await;
         run_migrations(&pool).await.unwrap();
+        let mut expected = current_versions();
+        let later = expected.last().unwrap() + 1;
+        expected.push(later);
         sqlx::query(
             "INSERT INTO _sqlx_migrations (version, description, success, checksum, execution_time) \
              VALUES ($1, 'later', true, '\\x00', 0)",
         )
-        .bind(BASELINE + 1)
+        .bind(later)
         .execute(&pool)
         .await
         .unwrap();
@@ -876,7 +902,7 @@ mod db_tests {
             .to_string();
 
         assert!(error.contains("cannot restore"), "{error}");
-        assert_eq!(versions(&pool).await, [BASELINE, BASELINE + 1]);
+        assert_eq!(versions(&pool).await, expected);
     }
 }
 
