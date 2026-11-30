@@ -71,7 +71,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Verify native history and process cleanup on Linux
         run: |
           . ./docker/cli-versions.env
@@ -129,7 +129,7 @@ jobs:
       # Narrows rust-test's package set; no deep fetch needed.
       changed-files: ${{ steps.filter.outputs.everything_files }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # A push diffs against the last green push to main rather than
       # `github.event.before`: concurrency cancels a pending run when a newer
@@ -281,7 +281,7 @@ jobs:
       contents: read
       pull-requests: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           # The comment-block step below diffs against the PR base, which needs
           # that commit present. Depth 1 fetches neither it nor a merge base.
@@ -398,7 +398,7 @@ jobs:
     name: Sandbox toolchain drift
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       - name: Compare rust-toolchain.toml with Dockerfile.sandbox-base
         run: |
           PINNED=$(sed -n 's/^channel = "\(.*\)"$/\1/p' rust-toolchain.toml)
@@ -429,7 +429,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # install-action apt-installs jq itself, which needs HTTPS sources here.
       - name: Install apt prerequisites
@@ -439,7 +439,7 @@ jobs:
           apt-get install -y --no-install-recommends jq
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-deny@0.22.2
 
@@ -454,7 +454,7 @@ jobs:
       GH_TOKEN: ${{ secrets.E2E_GITHUB_PAT }}
       PLAYWRIGHT_EXTRA_CONSUMERS: ${{ vars.PLAYWRIGHT_EXTRA_CONSUMERS }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: env.GH_TOKEN != ''
       - name: Compare the Playwright pins with the lockfiles that decide them
         if: env.GH_TOKEN != ''
@@ -515,7 +515,7 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Before the cache restore and the build: rustfmt reads source, so this
       # reports in seconds rather than after clippy's link. `rustfmt.toml` pins
@@ -530,7 +530,7 @@ jobs:
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -621,7 +621,7 @@ jobs:
 
       - name: Install sqlx-cli
         if: needs.detect-changes.outputs.rust == 'true' || github.event_name == 'workflow_dispatch'
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: sqlx-cli@0.9.0
 
@@ -677,14 +677,14 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # sccache is an optimisation; a broken OIDC trust must not turn a build
       # red. On failure no credentials are exported and the setup script skips.
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -723,7 +723,7 @@ jobs:
           apt-get install -y --no-install-recommends jq postgresql-client ripgrep
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@fe3acb53a98b62c772db35de75ce0e4595e7ca8c # v2.90.8
+        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
         with:
           tool: cargo-nextest
 
@@ -973,14 +973,14 @@ jobs:
       contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # sccache is an optimisation; a broken OIDC trust must not turn a build
       # red. On failure no credentials are exported and the setup script skips.
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -1024,7 +1024,7 @@ jobs:
 
       - name: Cache sccache objects
         if: env.SCCACHE_ON_ACTIONS_CACHE == '1'
-        uses: actions/cache@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.cache/sccache
           key: ${{ runner.os }}-sccache-rust-ci-${{ matrix.arch }}-${{ hashFiles('Cargo.lock') }}
@@ -1078,21 +1078,21 @@ jobs:
       # both versions, rather than guessing the restorer's image and missing.
       - name: Cache backend binary for downstream jobs (gzip)
         if: env.BUILD_BACKEND == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ci/moatless-backend
           key: backend-binary-${{ matrix.arch == 'arm64' && 'arm64-' || '' }}${{ github.sha }}
 
       - name: Cache OpenAPI spec for downstream jobs (gzip)
         if: matrix.arch == 'amd64' && env.BUILD_BACKEND == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: openapi-specs.json
           key: openapi-spec-${{ github.sha }}
 
       - name: Cache sandbox binaries for downstream jobs (gzip)
         if: env.BUILD_SANDBOX == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/ci/sandbox
@@ -1111,21 +1111,21 @@ jobs:
 
       - name: Cache backend binary for downstream jobs (zstd)
         if: env.BUILD_BACKEND == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ci/moatless-backend
           key: backend-binary-${{ matrix.arch == 'arm64' && 'arm64-' || '' }}${{ github.sha }}
 
       - name: Cache OpenAPI spec for downstream jobs (zstd)
         if: matrix.arch == 'amd64' && env.BUILD_BACKEND == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: openapi-specs.json
           key: openapi-spec-${{ github.sha }}
 
       - name: Cache sandbox binaries for downstream jobs (zstd)
         if: env.BUILD_SANDBOX == 'true'
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/ci/sandbox
@@ -1149,7 +1149,7 @@ jobs:
        needs.detect-changes.outputs.docker-backend == 'true')
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -1162,7 +1162,7 @@ jobs:
       # After checkout — it runs `git clean -ffdx`, which would wipe the
       # restored file if the order were reversed.
       - name: Restore OpenAPI spec
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: openapi-specs.json
           key: openapi-spec-${{ github.sha }}
@@ -1172,7 +1172,7 @@ jobs:
         run: cd packages/api-client && bun run generate:client
 
       - name: Cache generated client for type-check
-        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             openapi-specs.json
@@ -1192,7 +1192,7 @@ jobs:
       )
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -1206,7 +1206,7 @@ jobs:
       # test:scripts runs vitest under Bun and its tinypool worker dies on
       # `TypeError: port.addListener is not a function`.
       - name: Setup Node (vitest runtime for test:scripts)
-        uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
         with:
           node-version: 24
 
@@ -1236,7 +1236,7 @@ jobs:
       )
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Setup Bun
         uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
@@ -1248,7 +1248,7 @@ jobs:
 
       - name: Restore generated client
         if: needs.generate-ts-client.result == 'success'
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             openapi-specs.json
@@ -1286,7 +1286,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -1328,10 +1328,10 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Restore backend binary
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ci/moatless-backend
           key: backend-binary-${{ matrix.arch == 'arm64' && 'arm64-' || '' }}${{ github.sha }}
@@ -1386,7 +1386,7 @@ jobs:
       needs.detect-changes.outputs.sandbox-base == 'true'
     runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # A GitHub-hosted runner leaves about 14 GB free, which a sandbox image
       # build overruns. Self-hosted runners skip this: they have no `sudo`.
@@ -1456,7 +1456,7 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Runs on GitHub-hosted runners only; see `validate-sandbox-base`.
       - name: Free disk space
@@ -1528,10 +1528,10 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Restore sandbox binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/ci/sandbox
@@ -1600,7 +1600,7 @@ jobs:
     runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Runs on GitHub-hosted runners only; see `validate-sandbox-base`.
       - name: Free disk space
@@ -1610,7 +1610,7 @@ jobs:
           df -h /
 
       - name: Restore sandbox binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/ci/sandbox
@@ -1742,7 +1742,7 @@ jobs:
     env:
       PRERELEASE_REGISTRY: ${{ vars.PRERELEASE_REGISTRY }}
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       # Runs on GitHub-hosted runners only; see `validate-sandbox-base`.
       - name: Free disk space
@@ -1755,14 +1755,14 @@ jobs:
         run: grep -E '^[A-Z0-9_]+=' docker/cli-versions.env >> "$GITHUB_ENV"
 
       - name: Restore backend binary
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: target/ci/moatless-backend
           key: backend-binary-${{ github.sha }}
           fail-on-cache-miss: true
 
       - name: Restore sandbox binaries
-        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4.3.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
             target/ci/sandbox
@@ -1784,7 +1784,7 @@ jobs:
           echo "branch=branch-${GITHUB_REF_NAME//[^A-Za-z0-9_.-]/-}" >> "$GITHUB_OUTPUT"
 
       - name: Authenticate to AWS
-        uses: aws-actions/configure-aws-credentials@e1253824e5c10ff9df46874f81ed3ec929e19cfd # v6.3.0
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
         with:
           role-to-assume: ${{ vars.PRERELEASE_ROLE_ARN }}
           aws-region: ${{ vars.PRERELEASE_AWS_REGION || 'eu-north-1' }}
@@ -1897,7 +1897,7 @@ jobs:
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
-      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
       - name: Set up Helm
         uses: azure/setup-helm@2f5e7bc67f1f9972ab16657bb795f36d8f04de0e # v5

@@ -405,9 +405,10 @@ fn backup_options() -> BackupOptions {
     // pod's first snapshot would find no parent and re-read the whole restored
     // tree, long enough to run a shutdown flush out of its budget.
     backup.parent_opts.group_by = Some(SnapshotGroupCriterion::new().label(true).paths(true));
-    // Restore keeps size and mtime but cannot keep ctime, so a ctime check
-    // reads every restored file as changed.
+    // Restore keeps size and mtime but cannot keep ctime or inode, so either
+    // check reads every restored file as changed.
     backup.parent_opts.ignore_ctime = true;
+    backup.parent_opts.ignore_inode = true;
     backup
 }
 

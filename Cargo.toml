@@ -97,7 +97,7 @@ reqwest = { version = "0.13", default-features = false }
 # Pinned: the restic repository format is what the stored bytes are, and a
 # minor bump is a format decision, not a dependency refresh. Three crates read
 # and write one repository, so a skew is two incompatible `Repository` types.
-rustic_core = { version = "=0.13.0" }
+rustic_core = { version = "=0.14.0" }
 sandbox-proto = { path = "crates/sandbox-proto", version = "0.1.0" }
 serde = { version = "1" }
 serde_json = { version = "1" }
