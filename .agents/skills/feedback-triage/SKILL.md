@@ -11,9 +11,9 @@ repository that owns it, and publishes the clusters on a new approval page. A
 person reads the page, saves approve, reject or defer on a cluster, and
 presses Notify the agent to have the decisions acted on before the next run.
 A Moatless admin's approvals are grouped into proposed fix tasks, one
-repository and one area each; once an admin confirms the groups, each becomes
-one task in the owning repository's workspace, and the items close when that
-task's PR merges.
+repository each, with its small fixes together; once an admin confirms the
+groups, each becomes one task in the owning repository's workspace, and the
+items close when that task's PR merges.
 
 Older open feedback is left alone. Items stay open after their week passes,
 and no run reads them again: what matters is what agents hit now, and a cause

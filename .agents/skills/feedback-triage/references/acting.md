@@ -57,10 +57,13 @@ group, and step 8 does not rank it. A later decision on it replaces the held
 one as usual; drop the slug from the groups when it does.
 
 Then group every held cluster that has no `childTaskId`, from this run and
-earlier ones, into fix tasks. A group shares one `owner` and one area that a
-single PR can carry, such as the sandbox image, the `moat` CLI or one skill;
-two clusters in one repository that touch unrelated code stay apart. Weigh an
-approver's `note`: it can move the fix to another repository.
+earlier ones, into fix tasks. A group shares one `owner`. Put every small
+fix for that owner in one group, even across areas: a doc, skill, `LOOP.md`
+or workflow-config edit, or a contained change of a few lines. A task per
+small fix spends a sandbox, a review and a CI run on each. Give a fix its own
+group only when it needs an investigation, a design choice or a change large
+enough to review alone, such as the sandbox image. Weigh an approver's `note`:
+it can move the fix to another repository.
 
 Write the groups to loop memory and, as `meta/groups`, to the newest page in
 `triage:runs` (on a scheduled run, the one it publishes), so the page shows
