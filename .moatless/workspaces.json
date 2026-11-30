@@ -17,7 +17,7 @@
         "CARGO_PROFILE_TEST_DEBUG": "0"
       },
       "resources": {
-        "requests": { "cpu": "250m", "memory": "4Gi" },
+        "requests": { "cpu": "250m", "memory": "1Gi" },
         "limits": { "cpu": "4", "memory": "8Gi" },
         "storage": "60Gi"
       }
@@ -37,7 +37,7 @@
       },
       "languageServers": ["typescript"],
       "resources": {
-        "requests": { "cpu": "1", "memory": "6Gi" },
+        "requests": { "cpu": "1", "memory": "1Gi" },
         "limits": { "cpu": "4", "memory": "14Gi" },
         "storage": "60Gi"
       },

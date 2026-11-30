@@ -56,7 +56,7 @@ A trimmed entry from the moatless repo's own file, the workspace its admin tasks
   "dockerAccess": true,
   "languageServers": ["typescript"],
   "resources": {
-    "requests": { "cpu": "1", "memory": "6Gi" },
+    "requests": { "cpu": "1", "memory": "1Gi" },
     "limits": { "cpu": "4", "memory": "14Gi" },
     "storage": "60Gi"
   },
