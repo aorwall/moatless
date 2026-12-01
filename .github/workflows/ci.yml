@@ -763,11 +763,10 @@ jobs:
           PKGS=$(.github/scripts/rust-changed-packages.sh /tmp/changed-files.txt)
           echo "Testing: $PKGS"
 
-          # The db-tests tier rides in the same invocation: a second
-          # `--features` pass recompiled every crate above `moatless-core` and
-          # reran the db packages' unit tests, ~2 min a run. A selected package
-          # that declares the feature runs it; unselected ones stay out.
-          # Feature isolation per package is the clippy job's
+          # The db-tests features join the main nextest run rather than a
+          # second pass, which would recompile every crate above
+          # `moatless-core`. A selected package that declares the feature runs
+          # it; unselected ones stay out. Per-package feature isolation:
           # `clippy-db-tests.sh --isolated`.
           DB_TEST_PACKAGES=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.features["db-tests"] != null) | .name')
@@ -798,11 +797,11 @@ jobs:
               -c "ALTER SYSTEM SET synchronous_commit = off" \
               -c "ALTER SYSTEM SET full_page_writes = off" \
               -c "SELECT pg_reload_conf()"
-            # Inside the db-tests selection rather than `-p moatless-core`
-            # alone, which resolves its own features and compiles a second
-            # `sqlx` and `aws-sdk-s3`.
+            # The nextest run's selection and features, rather than a narrower
+            # one, which resolves other features and compiles a second `sqlx`
+            # and `aws-sdk-s3`.
             # shellcheck disable=SC2086
-            cargo build -q $DB_TEST_ARGS --features "$DB_TEST_FEATURES" \
+            cargo build -q $PKGS "${FEATURE_ARGS[@]}" \
               -p moatless-core --example migrate
             target/debug/examples/migrate \
               postgres://postgres:postgres@postgres:5432/template1

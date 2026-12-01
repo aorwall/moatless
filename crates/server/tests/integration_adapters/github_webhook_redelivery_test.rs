@@ -1130,10 +1130,6 @@ async fn build_result_routes_to_producer_then_shared_fallback(pool: PgPool) {
     let responder = "task-build-responder";
     seed_fixtures(&pool, producer).await;
     seed_bound_task(&pool, responder, "binding-build-responder", "ingress").await;
-    sqlx::query("UPDATE task_bindings SET external_mergeable_state = 'dirty'")
-        .execute(&pool)
-        .await
-        .expect("suppress unrelated conflict transition notices");
     let state = stubbed_replica(&pool, &base_url);
 
     let accepted = webhook_response(
