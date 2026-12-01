@@ -178,12 +178,12 @@ pub trait LifecycleDao: Send + Sync {
     /// [`Self::stopped_with_storage`] until a start provisions a fresh volume.
     async fn mark_storage_reclaimed(&self, task_id: &str) -> Result<(), StoreError>;
 
-    /// Record how many `moat cmd` commands the Sandbox is running, as the
-    /// pod last reported. Absolute, so a missed report is corrected by the
-    /// next one.
+    /// Record how many `moat cmd` commands `task_id`, a Member of its
+    /// Sandbox, is running, as the pod last reported. Absolute, so a missed
+    /// report is corrected by the next.
     ///
-    /// Notifies the listing only when the count crosses zero: the sidebar
-    /// renders "is anything running", and a 2→3 move wakes no client.
+    /// Notifies the Member's listing only when its count crosses zero: the
+    /// sidebar renders "is anything running", and a 2→3 move wakes no client.
     async fn record_running_commands(&self, task_id: &str, running: i32) -> Result<(), StoreError>;
 
     /// Record the service account the Sandbox's pod is about to be built with,
@@ -282,6 +282,29 @@ fn running_labels(commands: &[OutstandingCommand]) -> Vec<&str> {
         .filter(|command| matches!(command.state.as_str(), "queued" | "running"))
         .map(|command| command.label.as_str())
         .collect()
+}
+
+/// Tell each Task's conversation and listing row that it moved: every
+/// conversation record ahead of any listing allocation, per the lock order in
+/// `moatless_core::change_feed`.
+async fn record_changes(
+    conn: &mut sqlx::PgConnection,
+    task_ids: &[&str],
+    what: &str,
+) -> Result<(), StoreError> {
+    for task_id in task_ids {
+        moatless_core::change_feed::conversation::record_session_change(conn, task_id)
+            .await
+            .map_err(|e| {
+                StoreError::with_source(format!("record conversation change for {what}"), e)
+            })?;
+    }
+    for task_id in task_ids {
+        moatless_core::change_feed::listing::record_change(conn, task_id)
+            .await
+            .map_err(|e| StoreError::with_source(format!("record listing change for {what}"), e))?;
+    }
+    Ok(())
 }
 
 /// Reconstruct the persisted correlation marker from its three columns. Present
@@ -508,6 +531,28 @@ impl LifecycleDao for PgLifecycleDao {
             .begin()
             .await
             .map_err(|e| StoreError::with_source("begin intent transaction", e))?;
+
+        // A moved desired state means a pod going away or coming up new, and
+        // each Member's command registry lived in the old pod's memory. Ahead
+        // of the `sandboxes` lock, deliberately: `delete_task` cascades these
+        // rows before it takes that lock. The lifecycle lock serializes intent
+        // writes per Sandbox, so the unlocked read below cannot go stale.
+        let cleared: Vec<String> = sqlx::query_scalar(
+            r#"UPDATE task_running_commands r SET running = 0, updated_at = NOW()
+                 FROM tasks t, sandboxes s
+                WHERE t.task_id = r.task_id
+                  AND t.sandbox_id = $1
+                  AND s.sandbox_id = $1
+                  AND s.desired_state IS DISTINCT FROM $2
+                  AND r.running <> 0
+            RETURNING r.task_id"#,
+        )
+        .bind(sandbox_id)
+        .bind(write.desired_state.as_str())
+        .fetch_all(&mut *tx)
+        .await
+        .map_err(|e| StoreError::with_source("clear members' running commands", e))?;
+
         let changed: Option<bool> = sqlx::query_scalar(
             r#"WITH prev AS (
                    SELECT desired_state, stop_reason, archive_retention
@@ -529,14 +574,11 @@ impl LifecycleDao for PgLifecycleDao {
                        -- A start provisions a fresh volume, so the reclaim mark
                        -- is stale the moment intent moves toward Running.
                        storage_reclaimed_at =
-                           CASE WHEN $8 THEN NULL ELSE s.storage_reclaimed_at END,
-                       -- A moved desired state means a pod that is going away or
-                       -- coming up new, and the command registry lives in that
-                       -- pod's memory. Whatever it was running is gone with it.
-                       running_commands =
-                           CASE WHEN (SELECT desired_state FROM prev) IS DISTINCT FROM $2
-                                THEN 0 ELSE s.running_commands END
-                   WHERE s.sandbox_id = $1
+                           CASE WHEN $8 THEN NULL ELSE s.storage_reclaimed_at END
+                   -- Reading `prev` here makes it run before this update;
+                   -- without it, `prev` can read the row afterwards and every
+                   -- write counts as changed.
+                   WHERE s.sandbox_id = $1 AND EXISTS (SELECT 1 FROM prev)
                    RETURNING 1
                )
                SELECT
@@ -560,20 +602,14 @@ impl LifecycleDao for PgLifecycleDao {
         .map_err(|e| StoreError::with_source("persist lifecycle intent", e))?;
 
         // Only when intent actually moved: the marker is rewritten on every
-        // operation, and `changed` is the axis that reaches the session status.
-        // Last, after the `sandboxes` row this statement holds `FOR UPDATE`, per
-        // the lock order in `moatless_core::change_feed`.
-        if changed == Some(true) {
-            // The conversation shows the same axis as its session status, so it
-            // is told too — ahead of the listing's allocator, per the lock order
-            // in `moatless_core::change_feed`.
-            moatless_core::change_feed::conversation::record_session_change(&mut tx, task_id)
-                .await
-                .map_err(|e| StoreError::with_source("record conversation change for intent", e))?;
-            moatless_core::change_feed::listing::record_change(&mut tx, task_id)
-                .await
-                .map_err(|e| StoreError::with_source("record listing change for intent", e))?;
+        // operation, and `changed` is the axis that reaches the session status,
+        // which the conversation shows too. Last, per the lock order in
+        // `moatless_core::change_feed`.
+        let mut moved: Vec<&str> = cleared.iter().map(String::as_str).collect();
+        if changed == Some(true) && !moved.contains(&task_id) {
+            moved.push(task_id);
         }
+        record_changes(&mut tx, &moved, "intent").await?;
         tx.commit()
             .await
             .map_err(|e| StoreError::with_source("commit intent transaction", e))?;
@@ -694,11 +730,7 @@ impl LifecycleDao for PgLifecycleDao {
             .map_err(|e| StoreError::with_source("record sandbox service account", e))
     }
 
-    async fn record_running_commands(
-        &self,
-        sandbox_id: &str,
-        running: i32,
-    ) -> Result<(), StoreError> {
+    async fn record_running_commands(&self, task_id: &str, running: i32) -> Result<(), StoreError> {
         // In a transaction for the reason `persist_intent` is: the listing
         // record has to commit with the row it describes, or the sidebar holds
         // a count nothing will tell it to re-read.
@@ -708,42 +740,34 @@ impl LifecycleDao for PgLifecycleDao {
             .await
             .map_err(|e| StoreError::with_source("begin running-commands transaction", e))?;
 
-        // Two statements, deliberately: a `FOR UPDATE` CTE beside the `UPDATE`
-        // can run after it, skips the row that statement already modified, and
-        // reads NULL, so every report would count as crossing zero.
-        let previous: Option<i32> = sqlx::query_scalar(
-            "SELECT running_commands FROM sandboxes WHERE sandbox_id = $1 FOR UPDATE",
+        // No `sandboxes` lock, deliberately: `delete_task` deletes the `tasks`
+        // row before it locks `sandboxes`, and this upsert's foreign key needs
+        // that `tasks` row, so taking `sandboxes` first could deadlock it.
+        let previous: i32 = sqlx::query_scalar(
+            "SELECT running FROM task_running_commands WHERE task_id = $1 FOR UPDATE",
         )
-        .bind(sandbox_id)
+        .bind(task_id)
         .fetch_optional(&mut *tx)
         .await
-        .map_err(|e| StoreError::with_source("lock running commands", e))?;
-        let Some(previous) = previous else {
-            return Ok(());
-        };
+        .map_err(|e| StoreError::with_source("lock running commands", e))?
+        .unwrap_or(0);
 
-        sqlx::query(
-            "UPDATE sandboxes SET running_commands = $2, updated_at = NOW() \
-             WHERE sandbox_id = $1",
+        // From `tasks`, so a report for a deleted Task writes nothing.
+        let written = sqlx::query(
+            "INSERT INTO task_running_commands (task_id, running) \
+             SELECT task_id, $2 FROM tasks WHERE task_id = $1 \
+             ON CONFLICT (task_id) DO UPDATE SET running = EXCLUDED.running, updated_at = NOW()",
         )
-        .bind(sandbox_id)
+        .bind(task_id)
         .bind(running)
         .execute(&mut *tx)
         .await
-        .map_err(|e| StoreError::with_source("persist running commands", e))?;
+        .map_err(|e| StoreError::with_source("persist running commands", e))?
+        .rows_affected()
+            > 0;
 
-        // The busy axis, not the count: a 2→3 move wakes no client.
-        if (previous > 0) != (running > 0) {
-            // Ahead of the listing's allocator, per the lock order in
-            // `moatless_core::change_feed`.
-            moatless_core::change_feed::conversation::record_session_change(&mut tx, sandbox_id)
-                .await
-                .map_err(|e| {
-                    StoreError::with_source("record conversation change for commands", e)
-                })?;
-            moatless_core::change_feed::listing::record_change(&mut tx, sandbox_id)
-                .await
-                .map_err(|e| StoreError::with_source("record listing change for commands", e))?;
+        if written && (previous > 0) != (running > 0) {
+            record_changes(&mut tx, &[task_id], "commands").await?;
         }
 
         tx.commit()
@@ -802,14 +826,7 @@ impl LifecycleDao for PgLifecycleDao {
             .and_then(|stored| serde_json::from_value::<Vec<OutstandingCommand>>(stored).ok())
             .unwrap_or_default();
         if applied && running_labels(&before) != running_labels(commands) {
-            moatless_core::change_feed::conversation::record_session_change(&mut tx, task_id)
-                .await
-                .map_err(|e| {
-                    StoreError::with_source("record conversation change for commands", e)
-                })?;
-            moatless_core::change_feed::listing::record_change(&mut tx, task_id)
-                .await
-                .map_err(|e| StoreError::with_source("record listing change for commands", e))?;
+            record_changes(&mut tx, &[task_id], "commands").await?;
         }
         tx.commit()
             .await

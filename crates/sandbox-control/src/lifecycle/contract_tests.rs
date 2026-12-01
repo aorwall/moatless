@@ -22,7 +22,7 @@ use super::dao::PgLifecycleDao;
 use super::db::lock::PgLifecycleLock;
 use super::events::LifecycleEvent;
 use super::orchestrator::{AgentStopPort, LifecycleEventSink, OutstandingCommand, SystemWallClock};
-use super::test_support::seed_task_with as seed;
+use super::test_support::{seed_member, seed_task_with as seed};
 use moatless_sandbox_runtime::observation_events::EventFact;
 use moatless_sandbox_runtime::operation::{ObservedStatus, OperationKind};
 use moatless_sandbox_runtime::runtime::RuntimeError;
@@ -310,13 +310,13 @@ async fn stop_commits_completion_and_clears_marker(opts: PgPoolOptions, conn: Pg
     assert_eq!(count, 1);
 }
 
-// The running count the column holds, and the number of listing-change rows the
-// task has accumulated — the two things `record_running_commands` decides.
+// A Task's own running count, and the number of listing-change rows it has
+// accumulated — the two things `record_running_commands` decides.
 async fn commands_state(pool: &PgPool, task_id: &str) -> (i32, i64) {
-    let running: i32 =
-        sqlx::query_scalar("SELECT running_commands FROM sandboxes WHERE sandbox_id = $1")
+    let running: Option<i32> =
+        sqlx::query_scalar("SELECT running FROM task_running_commands WHERE task_id = $1")
             .bind(task_id)
-            .fetch_one(pool)
+            .fetch_optional(pool)
             .await
             .unwrap();
     let changes: i64 =
@@ -325,7 +325,19 @@ async fn commands_state(pool: &PgPool, task_id: &str) -> (i32, i64) {
             .fetch_one(pool)
             .await
             .unwrap();
-    (running, changes)
+    (running.unwrap_or(0), changes)
+}
+
+// The Sandbox's total over its Members, as `sandbox_to_stop_when_done` reads it.
+async fn sandbox_total(pool: &PgPool, sandbox_id: &str) -> i64 {
+    sqlx::query_scalar(
+        "SELECT COALESCE(SUM(r.running), 0)::bigint FROM task_running_commands r \
+         JOIN tasks t ON t.task_id = r.task_id WHERE t.sandbox_id = $1",
+    )
+    .bind(sandbox_id)
+    .fetch_one(pool)
+    .await
+    .unwrap()
 }
 
 #[sqlx::test]
@@ -352,6 +364,51 @@ async fn running_commands_persists_the_count_and_notifies_only_on_the_busy_axis(
     // 1 -> 0 crosses back to idle: the count clears and a second change queues.
     h.store.record_running_commands("t1", 0).await.unwrap();
     assert_eq!(commands_state(&h.pool, "t1").await, (0, 2));
+}
+
+#[sqlx::test]
+async fn a_member_records_its_own_count_and_the_sandbox_totals_them(
+    opts: PgPoolOptions,
+    conn: PgConnectOptions,
+) {
+    let (store_pool, lock_pool) = pools(&opts, &conn).await;
+    seed(&store_pool, "t1", "open", "running").await;
+    seed_member(&store_pool, "m1", "t1").await;
+    let h = build(store_pool, lock_pool, RecordingRuntime::new(), 1);
+
+    // `m1` has no Sandbox row of its own, and `t1`'s row is not told.
+    h.store.record_running_commands("m1", 2).await.unwrap();
+    assert_eq!(commands_state(&h.pool, "m1").await, (2, 1));
+    assert_eq!(commands_state(&h.pool, "t1").await, (0, 0));
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 2);
+
+    h.store.record_running_commands("t1", 1).await.unwrap();
+    assert_eq!(commands_state(&h.pool, "t1").await, (1, 1));
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 3);
+
+    h.store.record_running_commands("m1", 0).await.unwrap();
+    assert_eq!(commands_state(&h.pool, "m1").await, (0, 2));
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 1);
+}
+
+#[sqlx::test]
+async fn a_deleted_member_leaves_no_count_behind(opts: PgPoolOptions, conn: PgConnectOptions) {
+    let (store_pool, lock_pool) = pools(&opts, &conn).await;
+    seed(&store_pool, "t1", "open", "running").await;
+    seed_member(&store_pool, "m1", "t1").await;
+    let h = build(store_pool, lock_pool, RecordingRuntime::new(), 1);
+
+    h.store.record_running_commands("m1", 2).await.unwrap();
+    sqlx::query("DELETE FROM tasks WHERE task_id = 'm1'")
+        .execute(&h.pool)
+        .await
+        .unwrap();
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 0);
+
+    // The pod still reports under the deleted Task once its commands end.
+    h.store.record_running_commands("m1", 0).await.unwrap();
+    h.store.record_running_commands("m1", 1).await.unwrap();
+    assert_eq!(commands_state(&h.pool, "m1").await.0, 0);
 }
 
 fn cmd(id: &str, state: &str) -> OutstandingCommand {
@@ -526,17 +583,19 @@ async fn moving_the_desired_state_resets_a_stranded_running_count(
         1,
     );
 
+    seed_member(&h.pool, "m1", "t1").await;
+
     // A pod that died mid-command leaves the count high with no one to decrement it.
     h.store.record_running_commands("t1", 3).await.unwrap();
-    assert_eq!(commands_state(&h.pool, "t1").await.0, 3);
+    h.store.record_running_commands("m1", 2).await.unwrap();
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 5);
 
-    // Moving the desired state (a fresh pod's lifecycle) zeroes the stale count.
+    // Moving the desired state (a fresh pod's lifecycle) zeroes the stale
+    // counts, and each Member's row is told: once for its 0 -> n report, once
+    // for the reset.
     h.lifecycle.start("t1").await.expect("start ok");
-    assert_eq!(
-        commands_state(&h.pool, "t1").await.0,
-        0,
-        "persist_intent resets a stranded count when desired_state moves"
-    );
+    assert_eq!(sandbox_total(&h.pool, "t1").await, 0);
+    assert_eq!(commands_state(&h.pool, "m1").await, (0, 2));
 }
 
 #[sqlx::test]

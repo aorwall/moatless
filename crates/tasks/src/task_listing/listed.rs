@@ -63,8 +63,8 @@ pub struct ListedTask {
     pub sandbox_stop_reason_raw: Option<String>,
     pub sandbox_started_at: Option<DateTime<Utc>>,
     pub sandbox_updated_at: Option<DateTime<Utc>>,
-    /// `moat cmd` commands the Sandbox is running, as its pod last reported.
-    /// `0` for a Task with no Sandbox row, which can be running nothing.
+    /// `moat cmd` commands this Task is running, as its pod last reported.
+    /// `0` for a Task that never reported any.
     pub running_commands: i32,
     /// The labels of those commands, oldest first. Mirrored by a separate
     /// write, so it can briefly hold fewer than `running_commands`.

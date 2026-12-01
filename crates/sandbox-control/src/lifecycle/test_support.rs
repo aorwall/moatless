@@ -74,3 +74,20 @@ pub(crate) async fn seed_task_with(pool: &PgPool, task_id: &str, status: &str, d
     .await
     .expect("seed sandbox intent");
 }
+
+/// Seed a Task that joins `sandbox_id` as a further Member, writing no Sandbox
+/// row of its own.
+pub(crate) async fn seed_member(pool: &PgPool, task_id: &str, sandbox_id: &str) {
+    sqlx::query(
+        r#"INSERT INTO tasks (task_id, created_at, last_message_at, agent_profile, repository_id,
+               status, total_cost_usd, visibility, created_by, owner_user_id,
+               workspace_id, sandbox_id)
+           VALUES ($1, NOW()::text, NOW()::text, 'claude-code', 'repo-x', 'open', 0,
+               'private', 'user-1', 'user-1', 'ws_repo-x', $2)"#,
+    )
+    .bind(task_id)
+    .bind(sandbox_id)
+    .execute(pool)
+    .await
+    .expect("seed member");
+}

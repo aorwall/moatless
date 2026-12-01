@@ -446,7 +446,11 @@ pub const CONCERNS: &[Concern] = &[
             "crates/sandbox-control/src/lifecycle/dao",
             "crates/sandbox-control/src/lifecycle/db",
         ],
-        tables: &["sandbox_unreported_commands", "sandboxes"],
+        tables: &[
+            "sandbox_unreported_commands",
+            "sandboxes",
+            "task_running_commands",
+        ],
         slice: 16,
     },
     Concern {

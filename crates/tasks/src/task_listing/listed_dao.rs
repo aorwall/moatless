@@ -313,7 +313,7 @@ pub(super) fn statement(
                    s.stop_reason              AS sandbox_stop_reason_raw,
                    s.started_at               AS sandbox_started_at,
                    s.desired_state_updated_at AS sandbox_updated_at,
-                   COALESCE(s.running_commands, 0) AS running_commands,
+                   COALESCE(rc.running, 0) AS running_commands,
                    COALESCE(commands.labels, '[]'::jsonb) AS running_command_labels,
                    COALESCE(children.child_count, 0) AS child_count,
                    person.latest_user_message_at,
@@ -340,6 +340,9 @@ pub(super) fn statement(
                    COALESCE(parent.side_chat, false) AS side_chat
                FROM listed t
                LEFT JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
+               -- This Task's own commands, not its Sandbox's total: a Member
+               -- of a shared Sandbox would read its co-Members' work as its own.
+               LEFT JOIN task_running_commands rc ON rc.task_id = t.task_id
                -- Whose Task this is, for the rows that are somebody else's. The
                -- viewer test is in the `ON` clause rather than a `CASE`, so a
                -- viewer's own Task simply misses the join and reports no name.

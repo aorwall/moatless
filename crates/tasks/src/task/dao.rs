@@ -1244,10 +1244,10 @@ impl TaskDao for PgTaskDao {
         task_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         // Three busy axes, read in one statement so none opens between
-        // checks: `running_commands` (idle reaper defers), an `active` turn
-        // (redelivered completion racing a newer run), and a user message
-        // past the last turn's `ended_at` (owed, not yet opened — see
-        // `moatless_types::running::turn_is_owed`).
+        // checks: any Member's running commands (idle reaper defers), an
+        // `active` turn (redelivered completion racing a newer run), and a
+        // user message past the last turn's `ended_at` (owed, not yet opened —
+        // see `moatless_types::running::turn_is_owed`).
         sqlx::query_scalar(
             r#"
             SELECT s.sandbox_id
@@ -1255,7 +1255,13 @@ impl TaskDao for PgTaskDao {
             JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
             WHERE t.task_id = $1
               AND s.stop_when_done
-              AND s.running_commands = 0
+              AND NOT EXISTS (
+                    SELECT 1
+                    FROM task_running_commands r
+                    JOIN tasks m ON m.task_id = r.task_id
+                    WHERE m.sandbox_id = s.sandbox_id
+                      AND r.running > 0
+              )
               AND NOT EXISTS (
                     SELECT 1
                     FROM task_turns tt

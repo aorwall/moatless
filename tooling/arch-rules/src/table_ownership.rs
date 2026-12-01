@@ -76,6 +76,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("task_relations", "moatless-tasks"),
     ("task_repositories", "moatless-tasks"),
     ("task_rewound_turns", "moatless-tasks"),
+    ("task_running_commands", "moatless-sandbox-control"),
     ("task_tags", "moatless-tasks"),
     ("task_turns", "moatless-tasks"),
     ("tasks", "moatless-tasks"),
@@ -103,12 +104,15 @@ fn allowed(consumer: &str, table: &str, write: bool) -> bool {
             && matches!(table, "task_bindings" | "loops" | "users")
             && !write)
         // The Task listing is one statement: a row's Binding pull requests,
-        // owner name and running command labels are joins in it, not reads
+        // owner name and running commands are joins in it, not reads
         // through `loops`, `identity` or `sandbox-control`.
         || (consumer == "moatless-tasks"
             && matches!(
                 table,
-                "task_bindings" | "users" | "sandbox_unreported_commands"
+                "task_bindings"
+                    | "users"
+                    | "sandbox_unreported_commands"
+                    | "task_running_commands"
             )
             && !write)
         // `record_change` records a changed Task's parents too, for every
