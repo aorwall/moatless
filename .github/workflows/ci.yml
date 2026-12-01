@@ -3,12 +3,14 @@ name: CI
 on:
   push:
     branches: [main]
+    # A `v*` tag is a release: the only run that builds arm64 and publishes
+    # to Docker Hub. See `publish-dockerhub`.
+    tags: ['v*']
   # Deliberately unfiltered by base branch. Stacked ticket PRs target a feature
   # branch, not `main`, so a `branches: [main]` filter created no check run for
   # them at all — a reviewer opening one sees a blank checks list and no way to
-  # tell a green branch from an unbuilt one. The publish jobs below are gated on
-  # `(push && ref == main) || workflow_dispatch`, so a PR from any base runs the
-  # checks and publishes nothing.
+  # tell a green branch from an unbuilt one. The publish jobs below are gated on a
+  # `v*` tag, so a PR from any base runs the checks and publishes nothing.
   pull_request:
   workflow_dispatch:
     inputs:
@@ -23,8 +25,8 @@ on:
 
 # One run per ref. A PR that is pushed again cancels its own in-flight run —
 # the superseded commit's checks are worthless and the Rust jobs hold a large
-# runner for minutes. Push-to-main and workflow_dispatch runs never cancel:
-# they publish images and the Helm chart.
+# runner for minutes. Push and workflow_dispatch runs never cancel: a release
+# publishes images and the Helm chart, and `main` saves the caches.
 #
 # A job-level `if:` uses `!cancelled()` rather than `always()`: a cancel
 # re-evaluates it, so an `always()` job keeps running to the end. Only
@@ -105,6 +107,7 @@ jobs:
     # so a person re-running the workflow or pushing to the PR gets full CI.
     if: >-
       github.event_name != 'workflow_dispatch' &&
+      !startsWith(github.ref, 'refs/tags/') &&
       (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor))
     # paths-filter reads the PR's changed-file list over the API rather than
     # diffing locally, so it needs this even though checkout only needs contents.
@@ -892,12 +895,13 @@ jobs:
             needs.detect-changes.outputs.sandbox-image == 'true'
           )
         ) ||
-        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)
+        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run) ||
+        startsWith(github.ref, 'refs/tags/v')
       )
     strategy:
       fail-fast: false
       matrix:
-        arch: ${{ fromJSON(github.ref == 'refs/heads/main' && '["amd64","arm64"]' || '["amd64"]') }}
+        arch: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["amd64","arm64"]' || '["amd64"]') }}
     runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
     # Build inside Debian 12 (bookworm) container so the binaries link against
     # GLIBC 2.36 or older, compatible with the runtime images.
@@ -907,11 +911,12 @@ jobs:
       # Same conditions the consuming jobs below gate on, so the binaries a run
       # produces and the images it publishes never disagree.
       BUILD_BACKEND: >-
-        ${{ github.event_name != 'push' ||
+        ${{ github.event_name != 'push' || startsWith(github.ref, 'refs/tags/v') ||
         needs.detect-changes.outputs.rust == 'true' ||
         needs.detect-changes.outputs.docker-backend == 'true' }}
       BUILD_SANDBOX: >-
         ${{ (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run) ||
+        startsWith(github.ref, 'refs/tags/v') ||
         needs.detect-changes.outputs.sandbox-binaries == 'true' ||
         needs.detect-changes.outputs.sandbox-tools == 'true' ||
         needs.detect-changes.outputs.sandbox-base == 'true' ||
@@ -1248,6 +1253,29 @@ jobs:
           platforms: linux/amd64
           push: false
 
+  # ── A release publishes only a commit `main`'s CI passed ──
+  # A release runs no `rust-test` of its own. Without this a tag on a red or
+  # unmerged commit reaches `:latest`, which the backend Deployment repulls on
+  # every restart: `4f78eaf7b`'s two `0213_*` migrations crash-looped it.
+  release-gate:
+    name: Release commit passed CI on main
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    permissions:
+      actions: read
+    steps:
+      - name: Require a green CI push run on main for this commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          conclusion=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml \
+            --branch main --event push --commit "$GITHUB_SHA" \
+            --json conclusion --jq '.[0].conclusion // empty')
+          if [ "$conclusion" != success ]; then
+            echo "::error::CI on main for $GITHUB_SHA: ${conclusion:-no run}"
+            exit 1
+          fi
+
   # ── Backend image (push to main + manual dispatch, conditional on changed files) ──
   #
   # Not folded into build-rust: that job runs inside a rust:bookworm container,
@@ -1255,21 +1283,14 @@ jobs:
   # Hence the cached binary handoff.
   build-backend-image:
     name: Build backend image (${{ matrix.arch }})
-    # `rust-test` gates `:latest`, which the backend Deployment repulls on every
-    # restart: a red `main` published as-is crash-loops startup on a migration
-    # it cannot apply, as `4f78eaf7b`'s two `0213_*` files did. A dispatch runs
-    # no `rust-test`, so it skips this gate. The Docker Hub publish jobs run on
-    # `main` alone: the `dockerhub` environment admits no other branch, and a
-    # branch build goes to `publish-prerelease` instead.
-    needs: [detect-changes, build-rust, rust-test]
+    # The image jobs and the Docker Hub publish run for a `v*` tag alone and
+    # build every image: `main` publishes nothing, and a branch build goes to
+    # `publish-prerelease`.
+    needs: [build-rust, release-gate]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push') ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      (needs.detect-changes.outputs.docker-backend == 'true' ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      needs.build-rust.result == 'success' &&
-      (github.event_name == 'workflow_dispatch' || needs.rust-test.result == 'success')
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.prune_rust_caches_dry_run) &&
+      needs.build-rust.result == 'success' && needs.release-gate.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1322,7 +1343,7 @@ jobs:
           cache-to: type=registry,ref=${{ env.BACKEND_IMAGE_NAME }}:buildcache${{ matrix.arch == 'arm64' && '-arm64' || '' }},mode=min,image-manifest=true,oci-mediatypes=true
 
   # ── Prove a sandbox-base change builds, on the PR that makes it ──
-  # The publish job below only runs on `main`, so before this the first build of
+  # The publish job below only runs on a release tag, so before this the first build of
   # a Dockerfile change was the merge, and the only pre-merge option pushed
   # `sandbox-base:latest` from an unmerged branch. Agents cannot build it either
   # — the sandbox has a Docker CLI and no daemon, and the nodes disable
@@ -1389,15 +1410,11 @@ jobs:
 
   build-sandbox-base:
     name: Build sandbox-base (${{ matrix.arch }})
-    needs: detect-changes
+    needs: [release-gate]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push') ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      (
-        needs.detect-changes.outputs.sandbox-base == 'true' ||
-        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)
-      )
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.prune_rust_caches_dry_run) &&
+      needs.release-gate.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1459,17 +1476,11 @@ jobs:
   # ── Build and push the sandbox-tools image (binaries only) ──
   build-sandbox-tools:
     name: Build sandbox-tools (${{ matrix.arch }})
-    needs: [detect-changes, build-rust]
+    needs: [build-rust, release-gate]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push') ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      (
-        needs.detect-changes.outputs.sandbox-binaries == 'true' ||
-        needs.detect-changes.outputs.sandbox-tools == 'true' ||
-        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)
-      ) &&
-      needs.build-rust.result == 'success'
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.prune_rust_caches_dry_run) &&
+      needs.build-rust.result == 'success' && needs.release-gate.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1527,21 +1538,13 @@ jobs:
   # downstream consumers; new consumers should use SANDBOX_IMAGE directly.
   build-sandbox:
     name: Build sandbox images (${{ matrix.arch }})
-    needs: [detect-changes, build-rust, build-sandbox-tools, build-sandbox-base]
+    needs: [build-rust, build-sandbox-tools, build-sandbox-base]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push') ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      (
-        needs.detect-changes.outputs.sandbox-binaries == 'true' ||
-        needs.detect-changes.outputs.sandbox-tools == 'true' ||
-        needs.detect-changes.outputs.sandbox-base == 'true' ||
-        needs.detect-changes.outputs.sandbox-image == 'true' ||
-        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)
-      ) &&
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.prune_rust_caches_dry_run) &&
       needs.build-rust.result == 'success' &&
-      (needs.build-sandbox-tools.result == 'success' || needs.build-sandbox-tools.result == 'skipped') &&
-      (needs.build-sandbox-base.result == 'success' || needs.build-sandbox-base.result == 'skipped')
+      needs.build-sandbox-tools.result == 'success' &&
+      needs.build-sandbox-base.result == 'success'
     strategy:
       fail-fast: false
       matrix:
@@ -1627,12 +1630,11 @@ jobs:
   publish-dockerhub:
     name: Publish multi-platform Docker Hub tags
     needs: [build-backend-image, build-sandbox-base, build-sandbox-tools, build-sandbox]
-    # The ref gate as well: `dockerhub` refuses a PR ref, which turned every PR
-    # run that reached this job red ("not allowed to deploy to dockerhub").
+    # The ref gate as well: `dockerhub` refuses any ref but a `v*` tag, and a
+    # run that reached it on another ref went red ("not allowed to deploy").
     if: >-
       !cancelled() && contains(needs.*.result, 'success') &&
-      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
-       github.event_name == 'workflow_dispatch')
+      startsWith(github.ref, 'refs/tags/v')
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
@@ -1659,12 +1661,23 @@ jobs:
         run: |
           set -euo pipefail
           tag="sha-${GITHUB_SHA::7}"
+          # `:latest` is the newest release, which Docker Compose installs and
+          # the backend Deployment pull; a pre-release (`v1.2.0-rc.1`) moves
+          # only its own tag.
+          names=("$GITHUB_REF_NAME" "$tag")
+          case "$GITHUB_REF_NAME" in
+            *-*) ;;
+            *) names+=(latest) ;;
+          esac
           # Each index is independent, so they push concurrently; `wait` on
           # every pid rather than a bare `wait`, which drops their exit codes.
           pids=()
           publish() {
-            local image="$1"
-            docker buildx imagetools create -t "$image:$tag" -t "$image:latest" \
+            local image="$1" name args=()
+            for name in "${names[@]}"; do
+              args+=(-t "$image:$name")
+            done
+            docker buildx imagetools create "${args[@]}" \
               "$image:$tag-amd64" "$image:$tag-arm64" &
             pids+=("$!")
           }
@@ -1697,7 +1710,7 @@ jobs:
     if: >-
       !cancelled() &&
       github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run &&
-      github.ref != 'refs/heads/main' &&
+      github.ref != 'refs/heads/main' && !startsWith(github.ref, 'refs/tags/') &&
       vars.PRERELEASE_REGISTRY != '' &&
       needs.build-rust.result == 'success'
     runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
@@ -1845,20 +1858,16 @@ jobs:
             done
           } >> "$GITHUB_STEP_SUMMARY"
 
-  # ── Publish dev Helm chart (push to main + manual dispatch) ──
+  # ── Publish the Helm chart at a `v*` release's version ──
   publish-helm-dev:
-    name: Publish dev Helm chart
-    needs: [detect-changes, build-backend-image, publish-dockerhub]
+    name: Publish Helm chart
+    needs: [release-gate, build-backend-image, publish-dockerhub]
     if: >-
-      !cancelled() && github.ref == 'refs/heads/main' &&
-      ((github.event_name == 'push') ||
-       (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run)) &&
-      !contains(needs.*.result, 'failure') &&
-      (
-        (github.event_name == 'workflow_dispatch' && ! inputs.prune_rust_caches_dry_run) ||
-        needs.detect-changes.outputs.helm == 'true' ||
-        needs.build-backend-image.result == 'success'
-      )
+      !cancelled() && startsWith(github.ref, 'refs/tags/v') &&
+      !(github.event_name == 'workflow_dispatch' && inputs.prune_rust_caches_dry_run) &&
+      needs.release-gate.result == 'success' &&
+      needs.publish-dockerhub.result == 'success' &&
+      !contains(needs.*.result, 'failure')
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
@@ -1872,9 +1881,8 @@ jobs:
 
       - name: Update chart version
         run: |
-          SHA_TAG="sha-${GITHUB_SHA::7}"
-          sed -i "s/^version:.*/version: 0.0.0-${SHA_TAG}/" k8s/helm/moatless/Chart.yaml
-          sed -i "s/^appVersion:.*/appVersion: \"latest\"/" k8s/helm/moatless/Chart.yaml
+          sed -i "s/^version:.*/version: ${GITHUB_REF_NAME#v}/" k8s/helm/moatless/Chart.yaml
+          sed -i "s/^appVersion:.*/appVersion: \"${GITHUB_REF_NAME}\"/" k8s/helm/moatless/Chart.yaml
 
       - name: Update chart dependencies
         run: helm dependency update k8s/helm/moatless

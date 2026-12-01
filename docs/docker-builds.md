@@ -65,9 +65,12 @@ This uses `docker buildx` for cross-platform builds.
 
 ## Publishing from CI
 
-A push to `main` builds changed backend and sandbox images on native AMD64 and
-ARM64 runners. Once both builds for an image succeed, CI publishes a shared
-`:latest` tag and a `:sha-<short>` tag to Docker Hub under `REGISTRY_ORG`.
+Pushing a `v*` tag cuts a release. CI then builds every backend and sandbox
+image on native AMD64 and ARM64 runners. Once both builds for an image succeed,
+it publishes the tag, a `:sha-<short>` tag and, unless the tag is a pre-release
+(`v1.2.0-rc.1`), `:latest` to Docker Hub under `REGISTRY_ORG`, along with the
+Helm chart at the tag's version. A push to `main` runs the checks and builds
+the AMD64 binaries, but publishes nothing.
 
 | Setting | Kind | Value |
 |---|---|---|
@@ -76,10 +79,10 @@ ARM64 runners. Once both builds for an image succeed, CI publishes a shared
 | `CI_RUNNER`, `CI_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs; `ubuntu-latest` when unset |
 | `CI_RUNNER_ARM64` | variable, optional | native Linux ARM64 runner label; `ubuntu-24.04-arm` when unset |
 
-A `workflow_dispatch` from another branch publishes nothing to Docker Hub. When
+A `workflow_dispatch` from any branch publishes nothing to Docker Hub. When
 the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` pushes the
 backend and sandbox images there instead, tagged `branch-<ref>` and
 `sha-<short>`, through the OIDC role in `PRERELEASE_ROLE_ARN` (ECR only).
 
-Restrict the `dockerhub` environment to `main`. A job that names a runner label
+Restrict the `dockerhub` environment to the `v*` tag pattern. A job that names a runner label
 no runner serves stays queued for 24 hours and is then cancelled, with no error.
