@@ -538,6 +538,16 @@ jobs:
       - name: Configure sccache
         run: .github/scripts/setup-sccache.sh
 
+      # `actions/cache` packs with zstd when it is on PATH and gzip otherwise,
+      # and the image has none. gzip unpacked the multi-GB `target/` at about
+      # 200 MB/s on one core. The compression is part of the cache version, so
+      # it has to be on PATH for both the restore and the post-job save.
+      - name: Install apt prerequisites
+        run: |
+          .github/scripts/apt-https-mirrors.sh
+          apt-get update
+          apt-get install -y --no-install-recommends jq zstd
+
       - name: Cache Rust dependencies
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -600,10 +610,6 @@ jobs:
           # every time rather than only on a manifest change — the failure mode
           # is a source edit, not a manifest edit.
           cargo clippy -p moatless-adapter-model --lib -- -D warnings
-
-          .github/scripts/apt-https-mirrors.sh
-          apt-get update
-          apt-get install -y --no-install-recommends jq
 
           # The sweep itself lives in scripts/clippy-db-tests.sh so that
           # `task rust:clippy:db-tests` runs exactly what this job runs. The
@@ -697,6 +703,16 @@ jobs:
       - name: Configure sccache
         run: .github/scripts/setup-sccache.sh
 
+      # install-action apt-installs jq itself, which needs HTTPS sources here.
+      # psql tunes the db-tests tier's server; moatless-sandbox's
+      # `against_ripgrep` tests run the real `rg`. Before the cache: see the
+      # rust-clippy step of the same name for `zstd`.
+      - name: Install apt prerequisites
+        run: |
+          .github/scripts/apt-https-mirrors.sh
+          apt-get update
+          apt-get install -y --no-install-recommends jq postgresql-client ripgrep zstd
+
       - name: Cache Rust dependencies
         id: rust-cache
         uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
@@ -712,15 +728,6 @@ jobs:
 
       - name: Measure restored Rust cache footprint
         run: .github/scripts/measure-rust-cache.sh debug
-
-      # install-action apt-installs jq itself, which needs HTTPS sources here.
-      # psql tunes the db-tests tier's server; moatless-sandbox's
-      # `against_ripgrep` tests run the real `rg`.
-      - name: Install apt prerequisites
-        run: |
-          .github/scripts/apt-https-mirrors.sh
-          apt-get update
-          apt-get install -y --no-install-recommends jq postgresql-client ripgrep
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
