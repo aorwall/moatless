@@ -734,12 +734,12 @@ fn default_entry() -> MoatlessWorkspaceEntry {
 const UNGRANTED_IDENTITY: &str =
     "ignored: no WORKSPACE_IDENTITY_GRANTS entry grants this value to this workspace";
 
-/// Drop each privileged sandbox field whose declared value `grant` does not
-/// name, returning the fields dropped.
+/// Set each privileged sandbox field to the value `grant` names, or to none,
+/// returning the fields whose declared value differed and was dropped.
 ///
-/// Anyone with commit access edits the file, so an ungranted value would
-/// reach admin-gated Secrets. Dropped rather than rejected, so one stray
-/// field cannot fail the whole sync.
+/// Anyone with commit access edits the file, so only the grant decides: a
+/// declared value can never reach admin-gated Secrets. Dropped rather than
+/// rejected, so one stray field cannot fail the whole sync.
 fn apply_identity_grant(
     run: &mut RunConfig,
     grant: Option<&WorkspaceIdentityGrant>,
@@ -747,25 +747,24 @@ fn apply_identity_grant(
     source_key: &str,
 ) -> Vec<&'static str> {
     let mut stripped = Vec::new();
-    if run.sandbox_service_account.is_some()
-        && run.sandbox_service_account.as_ref()
-            != grant.and_then(|g| g.sandbox_service_account.as_ref())
-    {
-        run.sandbox_service_account = None;
-        stripped.push("sandboxServiceAccount");
-    }
-    if run.network_profile.is_some()
-        && run.network_profile.as_ref() != grant.and_then(|g| g.network_profile.as_ref())
-    {
-        run.network_profile = None;
-        stripped.push("networkProfile");
-    }
-    if run.node_selector.is_some()
-        && run.node_selector.as_ref() != grant.and_then(|g| g.node_selector.as_ref())
-    {
-        run.node_selector = None;
-        stripped.push("nodeSelector");
-    }
+    assign_granted(
+        &mut run.sandbox_service_account,
+        grant.and_then(|g| g.sandbox_service_account.as_ref()),
+        "sandboxServiceAccount",
+        &mut stripped,
+    );
+    assign_granted(
+        &mut run.network_profile,
+        grant.and_then(|g| g.network_profile.as_ref()),
+        "networkProfile",
+        &mut stripped,
+    );
+    assign_granted(
+        &mut run.node_selector,
+        grant.and_then(|g| g.node_selector.as_ref()),
+        "nodeSelector",
+        &mut stripped,
+    );
     for field in &stripped {
         warn!(
             %repository_id,
@@ -775,6 +774,18 @@ fn apply_identity_grant(
         );
     }
     stripped
+}
+
+fn assign_granted<T: Clone + PartialEq>(
+    declared: &mut Option<T>,
+    granted: Option<&T>,
+    field: &'static str,
+    stripped: &mut Vec<&'static str>,
+) {
+    if declared.is_some() && declared.as_ref() != granted {
+        stripped.push(field);
+    }
+    *declared = granted.cloned();
 }
 
 /// The run-config fields a git-declared workspace carries, with its icon and

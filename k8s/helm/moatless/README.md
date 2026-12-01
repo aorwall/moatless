@@ -151,7 +151,7 @@ entry with `"key": "default"` overrides.
 |-----------|-------------|---------|
 | `workspaceSync.githubOrgs` | GitHub organizations whose repositories are registered as global repositories every ten minutes; one the listing leaves out is soft-deleted only once GitHub confirms it archived, renamed, transferred or deleted | `[]` |
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |
-| `workspaceSync.identityGrants` | Grants that let a repository's Workspace keep a git-declared `sandboxServiceAccount`, `networkProfile` or `nodeSelector`, and optionally make it private to `ownerUserId` or mark it `agentAdmin` | `[]` |
+| `workspaceSync.identityGrants` | Grants that assign a repository's Workspace its `sandboxServiceAccount`, `networkProfile` and `nodeSelector`, and optionally make it private to `ownerUserId` or mark it `agentAdmin` | `[]` |
 | `workspaceSync.sandboxTokenScope` | `log` or `enforce`: whether a sandbox token's call outside its Sandbox's reach is only logged or refused | `log` |
 
 ### S3-only EKS Fargate
@@ -620,10 +620,10 @@ Only that workspace's sandboxes run elevated. See `scripts/shadow/README.md`
 for the full flow.
 
 > `sandboxServiceAccount` declared in `.moatless/workspaces.json` is
-> **ignored** — git-sync strips it, logs a warning naming the file, and
-> reports it in the sync summary. Repo files are writable by anyone with commit
-> access, which is a wider set than "admin", so honouring them would bypass the
-> gate. Set it through the API instead.
+> **ignored** — git sync takes it from the Workspace's identity grant, and
+> reports a declared value the grant does not name in the sync summary. Repo
+> files are writable by anyone with commit access, which is a wider set than
+> "admin", so honouring them would bypass the gate.
 
 > Dev clusters only. The field just *selects* the SA — RBAC (these bindings) is
 > what grants power, so leave `shadowDev.enabled=false` in production.
@@ -718,8 +718,8 @@ moat workspaces update <workspace-id> \
 `.moatless/workspaces.json` has `source=git` and is read-only, so `update`
 returns 409 — use `moat workspaces override` with the same flags. That sets
 `source=manual`, which takes the workspace out of git sync until you hand it
-back with `moat workspaces reset-git` (and that re-sync drops the identity
-fields again, since git-declared values are never honoured).
+back with `moat workspaces reset-git` (and that re-sync sets the identity
+fields to the Workspace's grant, or clears them).
 
 `sandboxServiceAccount` and `networkProfile` are what actually inherit a
 profile, so **every** write path restricts them — otherwise enabling a profile
@@ -729,7 +729,7 @@ one workspace at it" would be advice rather than a control:
 | Path | Behaviour |
 |------|-----------|
 | `POST /workspaces`, `PATCH /workspaces/{id}`, `POST /workspaces/{id}/override` | 403 for non-admins, via `mutations.rs::ensure_privileged_sandbox_fields`. Only fires when the request carries a field, so ordinary non-admin edits are unaffected. |
-| Git sync — `.moatless/workspaces.json` | Both fields stripped, and each one reported in the sync summary, via `git_sync.rs::strip_git_declared_identity`. Repo files are writable by anyone with commit access, a wider set than "admin". |
+| Git sync — `.moatless/workspaces.json` | Both fields come from the Workspace's identity grant, via `git_sync.rs::apply_identity_grant`; a declared value the grant does not name is reported in the sync summary. Repo files are writable by anyone with commit access, a wider set than "admin". |
 
 Taking ownership of a git-synced workspace through `override` is deliberately
 not a way around this: that endpoint skips the mutability check but keeps the

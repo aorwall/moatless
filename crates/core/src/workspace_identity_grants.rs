@@ -1,5 +1,5 @@
-//! The privileged sandbox settings a git-declared Workspace may carry, as an
-//! administrator grants them to one repository's one Workspace.
+//! The privileged sandbox settings an administrator assigns to one
+//! repository's one git-declared Workspace.
 
 use std::collections::BTreeMap;
 
@@ -8,8 +8,9 @@ use serde::Deserialize;
 use crate::egress_zones::{EgressZones, is_host_pattern};
 use crate::sandbox_identities::SandboxIdentities;
 
-/// One Workspace's grant: the values its `.moatless/workspaces.json` entry may
-/// declare for each admin-only field, and the user it is private to.
+/// One Workspace's grant: the value of each admin-only field, which git sync
+/// assigns whether or not its `.moatless/workspaces.json` entry declares it,
+/// and the user it is private to.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct WorkspaceIdentityGrant {

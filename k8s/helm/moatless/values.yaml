@@ -505,10 +505,10 @@ workspaceSync:
   # -- The user whose GitHub credential lists `githubOrgs`, recorded as each
   # registered repository's creator. Required with `githubOrgs`.
   orgSyncUserId: ""
-  # -- Admin-only fields a git-declared Workspace may carry. A git value for
-  # `sandboxServiceAccount`, `networkProfile` or `nodeSelector` is kept only
-  # when a grant for that repository and Workspace key names the same value;
-  # `ownerUserId` makes the Workspace private to that user. `agentAdmin: true`
+  # -- Admin-only fields of a git-declared Workspace. The grant for that
+  # repository and Workspace key assigns `sandboxServiceAccount`,
+  # `networkProfile` and `nodeSelector`; a git value it does not name is
+  # dropped. `ownerUserId` makes the Workspace private to that user. `agentAdmin: true`
   # lets an administrator driver's sandbox token keep the admin role and reach
   # admin routes (see `sandboxTokenScope`). `services: [grafana]` opens an
   # `availability: granted` service proxy (see `serviceProxies`).

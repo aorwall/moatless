@@ -289,14 +289,13 @@ the cluster.)
 > so git sync stops updating that workspace — later edits to
 > `.moatless/workspaces.json` no longer reach it, and you re-apply them by hand.
 > `moat workspaces reset-git <workspace-id>` hands it back to git, but that
-> re-syncs from the committed config, which means the SA is stripped again
-> (git-declared identity is never honoured) and you have to re-`override` to
-> restore it.
+> re-syncs from the committed config, which sets the SA to the workspace's
+> identity grant, or clears it, and you have to re-`override` to restore it.
 
-> **Not settable from git.** `sandboxServiceAccount` in
-> `.moatless/workspaces.json` is stripped on sync
-> (`git_sync.rs::strip_git_declared_identity`), logged, and reported in the
-> sync summary. Repo files are writable by anyone with commit access, a wider set
+> **Not settable from git.** Sync takes `sandboxServiceAccount` from the
+> workspace's identity grant (`git_sync.rs::apply_identity_grant`); a value in
+> `.moatless/workspaces.json` the grant does not name is dropped, logged, and
+> reported in the sync summary. Repo files are writable by anyone with commit access, a wider set
 > than "admin", so honouring them would bypass the gate. There is likewise no
 > `moat repos --sandbox-service-account` flag — the field lives on the
 > workspace, not the repository.

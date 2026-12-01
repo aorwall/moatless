@@ -62,7 +62,7 @@ fn git_declared_privileged_identity_without_a_grant_is_stripped() {
 }
 
 #[test]
-fn a_granted_identity_is_kept_and_a_different_value_is_not() {
+fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
     let entry = parse_entry(
         r#"{
             "name": "Ops",
@@ -88,7 +88,7 @@ fn a_granted_identity_is_kept_and_a_different_value_is_not() {
         run.sandbox_service_account.as_deref(),
         Some("moatless-cluster-reader")
     );
-    assert!(run.network_profile.is_none());
+    assert_eq!(run.network_profile.as_deref(), Some("cluster-reader"));
     assert_eq!(
         run.node_selector
             .unwrap()
@@ -98,19 +98,35 @@ fn a_granted_identity_is_kept_and_a_different_value_is_not() {
     );
 }
 
-/// A grant permits a value; it does not impose one on an entry declaring none.
+/// The grant alone assigns the identity: an entry declaring none still gets it.
 #[test]
-fn a_grant_sets_nothing_the_entry_does_not_declare() {
+fn a_grant_assigns_its_identity_to_an_entry_declaring_none() {
     let entry = parse_entry(r#"{ "name": "API" }"#);
     let grant = grant(
-        r#"{ "repository": "a/b", "workspace": "api", "sandboxServiceAccount": "moatless-admin" }"#,
+        r#"{
+            "repository": "a/b", "workspace": "api",
+            "sandboxServiceAccount": "moatless-admin",
+            "networkProfile": "moatless-admin",
+            "nodeSelector": { "workload": "moatless-od" }
+        }"#,
     );
 
     let mut run = run_config_from_entry(&entry);
     let stripped = apply_identity_grant(&mut run, Some(&grant), "repo-1", "api");
 
     assert!(stripped.is_empty());
-    assert!(run.sandbox_service_account.is_none());
+    assert_eq!(
+        run.sandbox_service_account.as_deref(),
+        Some("moatless-admin")
+    );
+    assert_eq!(run.network_profile.as_deref(), Some("moatless-admin"));
+    assert_eq!(
+        run.node_selector
+            .unwrap()
+            .get("workload")
+            .map(String::as_str),
+        Some("moatless-od")
+    );
 }
 
 #[test]
