@@ -95,6 +95,7 @@ mod tests {
 
     fn disconnected_pool() -> sqlx::PgPool {
         sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(100))
             .connect_lazy("postgres://unused@127.0.0.1:1/unused")
             .unwrap()
     }

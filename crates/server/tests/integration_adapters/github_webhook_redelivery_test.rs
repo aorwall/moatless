@@ -460,6 +460,21 @@ async fn count_records(pool: &PgPool, kind: &str, event_id: &str) -> i64 {
         .expect("count adapter_delivery")
 }
 
+/// Whether `event_id` admitted at least one delivery and every one of them has
+/// finished, whatever its kind: a `check_run` admits `github.check_run`, not
+/// `github.pr_message`, so waiting on one kind can wait out the whole budget.
+async fn deliveries_settled(pool: &PgPool, event_id: &str) -> bool {
+    let (admitted, open): (i64, i64) = sqlx::query_as(
+        "SELECT COUNT(*), COUNT(*) FILTER (WHERE status NOT IN ('succeeded', 'failed'))
+         FROM adapter_delivery WHERE event_id = $1",
+    )
+    .bind(event_id)
+    .fetch_one(pool)
+    .await
+    .expect("read adapter_delivery");
+    admitted > 0 && open == 0
+}
+
 async fn status_of(pool: &PgPool, kind: &str, event_id: &str) -> Option<(String, i32)> {
     sqlx::query("SELECT status, attempts FROM adapter_delivery WHERE kind = $1 AND event_id = $2")
         .bind(kind)
@@ -1134,13 +1149,7 @@ async fn build_result_routes_to_producer_then_shared_fallback(pool: PgPool) {
     );
     let pool_for_check = pool.clone();
     run_worker_until(&state, Duration::from_secs(30), async || {
-        matches!(
-            status_of(&pool_for_check, GITHUB_PR_MESSAGE, "delivery-build-producer").await,
-            Some((ref status, _)) if status == "succeeded" || status == "failed"
-        ) && matches!(
-            status_of(&pool_for_check, GITHUB_MERGE_CONFLICT, "delivery-build-producer").await,
-            Some((ref status, _)) if status == "succeeded" || status == "failed"
-        )
+        deliveries_settled(&pool_for_check, "delivery-build-producer").await
     })
     .await;
     assert_eq!(
@@ -1163,13 +1172,7 @@ async fn build_result_routes_to_producer_then_shared_fallback(pool: PgPool) {
     assert_eq!(accepted.status(), StatusCode::OK);
     let pool_for_check = pool.clone();
     run_worker_until(&state, Duration::from_secs(30), async || {
-        matches!(
-            status_of(&pool_for_check, GITHUB_PR_MESSAGE, "delivery-build-fallback").await,
-            Some((ref status, _)) if status == "succeeded" || status == "failed"
-        ) && matches!(
-            status_of(&pool_for_check, GITHUB_MERGE_CONFLICT, "delivery-build-fallback").await,
-            Some((ref status, _)) if status == "succeeded" || status == "failed"
-        )
+        deliveries_settled(&pool_for_check, "delivery-build-fallback").await
     })
     .await;
     assert_eq!(

@@ -190,6 +190,7 @@ mod tests {
         let mut workspaces = MockWorkspaceResolver::new();
         workspaces.expect_resolve().returning(|_| Ok(None));
         let pool = sqlx::postgres::PgPoolOptions::new()
+            .acquire_timeout(std::time::Duration::from_millis(100))
             .connect_lazy("postgres://postgres@127.0.0.1:1/none")
             .expect("a lazy pool");
         let graph = moatless_sandbox_control::compose::sandbox_graph(pool);

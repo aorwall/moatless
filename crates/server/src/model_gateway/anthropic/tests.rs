@@ -176,6 +176,7 @@ async fn the_callers_session_and_network_path_stay_at_the_backend() {
 /// reaching the sandbox row.
 fn gateway() -> ModelGateway {
     let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
         .unwrap();
     ModelGateway::new(

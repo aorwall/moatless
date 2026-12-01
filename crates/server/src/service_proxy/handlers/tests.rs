@@ -118,6 +118,7 @@ fn services(upstream: &str) -> Arc<ServiceProxies> {
 
 fn gateway(upstream: &str, opted_in: &[&str], secrets: &[(&str, &str)]) -> ServiceProxyGateway {
     let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
         .unwrap();
     let opted_in: Vec<String> = opted_in.iter().map(|s| (*s).to_string()).collect();

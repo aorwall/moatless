@@ -51,6 +51,7 @@ fn never_issues() -> Arc<dyn GitHostTokenIssuer> {
 /// resolved [`SandboxScope`].
 fn proxy(tokens: Arc<dyn GitHostTokenIssuer>, base: &str) -> ForgejoProxy {
     let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
         .unwrap();
     ForgejoProxy::new(

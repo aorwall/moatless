@@ -500,9 +500,9 @@ jobs:
           POSTGRES_DB: postgres
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 100
     timeout-minutes: 30
     env:
       # Deps build under `dev`, not `test` — trimming only the test profile
@@ -669,9 +669,9 @@ jobs:
           POSTGRES_DB: postgres
         options: >-
           --health-cmd pg_isready
-          --health-interval 10s
+          --health-interval 1s
           --health-timeout 5s
-          --health-retries 10
+          --health-retries 100
     timeout-minutes: 30
     env:
       # Smaller target dir, faster links.
@@ -741,7 +741,6 @@ jobs:
         shell: bash
         env:
           CHANGED_FILES: ${{ needs.detect-changes.outputs.changed-files }}
-          CARGO_MANIFEST_CHANGED: ${{ needs.detect-changes.outputs.cargo-manifest }}
         run: |
           set -euo pipefail
           # On the main-push seed run the narrowing is counterproductive: the
@@ -760,56 +759,16 @@ jobs:
           # saves time — filtering which tests run still builds everything.
           # No package list: the script defaults to every workspace member, so
           # a crate is gated the day it lands with nothing to keep in sync —
-          # matching the `cargo clippy --workspace` floor. The old hand-listed
-          # seven left six crates untested until they were added by name.
+          # matching the `cargo clippy --workspace` floor.
           PKGS=$(.github/scripts/rust-changed-packages.sh /tmp/changed-files.txt)
           echo "Testing: $PKGS"
 
-          # `moatless-arch-rules` is owned by the `architecture` job, which runs
-          # the whole package on every event; its rule tests otherwise set this
-          # job's nextest wall time. A filterset rather than a carve in the
-          # selector, which would send an arch-rules-only PR into the "closure
-          # selected nothing" fail-safe. Such a PR leaves the filterset with
-          # nothing to run, and nextest's default exits 4 on that — hence warn.
-          # shellcheck disable=SC2086
-          cargo nextest run --profile ci $PKGS \
-            -E 'not package(moatless-arch-rules)' --no-tests=warn
-
-          # nextest does not run doctests; the workspace has a handful.
-          # `cargo test --doc` errors ("no library targets found") when EVERY
-          # selected package has no doctest target, and silently skips the
-          # doctest-less ones otherwise — so restrict the doc run to packages
-          # that actually carry doctests and skip it when none qualify (e.g. a
-          # PR touching only a bin-only crate). The predicate is
-          # cargo metadata's per-target `doctest` flag — true for lib AND
-          # proc-macro, false for bin/build-script — not "kind == lib", so a
-          # future proc-macro crate's doctests still run. Queried from the
-          # graph, not hand-listed, and every dropped package is announced, so
-          # the doc set never narrows silently.
-          DOCTESTABLE=$(cargo metadata --no-deps --format-version 1 \
-            | jq -r '.packages[] | select(any(.targets[]; .doctest)) | .name')
-          DOC_PKGS=""
-          set -- $PKGS
-          while [ "$#" -gt 0 ]; do
-            if [ "$1" = -p ]; then
-              if printf '%s\n' "$DOCTESTABLE" | grep -qxF "$2"; then
-                DOC_PKGS="$DOC_PKGS -p $2"
-              else
-                echo "::notice::Skipping doctests for $2 — no doctestable target"
-              fi
-            fi
-            shift
-          done
-          if [ -n "$DOC_PKGS" ]; then
-            # shellcheck disable=SC2086
-            cargo test --doc $DOC_PKGS
-          else
-            echo "No selected package has a doctestable target — skipping doctests."
-          fi
-
-          # Clippy type-checks the db-tests tier; this runs it against the
-          # `postgres` service. Keep the package set data-driven: a selected
-          # package that declares the feature runs, unselected ones stay out.
+          # The db-tests tier rides in the same invocation: a second
+          # `--features` pass recompiled every crate above `moatless-core` and
+          # reran the db packages' unit tests, ~2 min a run. A selected package
+          # that declares the feature runs it; unselected ones stay out.
+          # Feature isolation per package is the clippy job's
+          # `clippy-db-tests.sh --isolated`.
           DB_TEST_PACKAGES=$(cargo metadata --no-deps --format-version 1 \
             | jq -r '.packages[] | select(.features["db-tests"] != null) | .name')
           DB_TEST_ARGS=""
@@ -818,20 +777,16 @@ jobs:
             case " $PKGS " in
               *" -p ${package} "*)
                 DB_TEST_ARGS="$DB_TEST_ARGS -p $package"
-                if [ -n "$DB_TEST_FEATURES" ]; then
-                  DB_TEST_FEATURES="$DB_TEST_FEATURES,$package/db-tests"
-                else
-                  DB_TEST_FEATURES="$package/db-tests"
-                fi
+                DB_TEST_FEATURES="${DB_TEST_FEATURES:+$DB_TEST_FEATURES,}$package/db-tests"
                 ;;
               *)
                 echo "::notice::Skipping ${package} db-tests — package not selected"
                 ;;
             esac
           done
+          FEATURE_ARGS=()
           if [ -n "$DB_TEST_ARGS" ]; then
-            # Exported here rather than on the job, so the tiers above run
-            # against no database and cannot come to depend on one.
+            FEATURE_ARGS=(--features "$DB_TEST_FEATURES")
             export DATABASE_URL=postgres://postgres:postgres@postgres:5432/postgres
             # sqlx migrates each test's fresh database, ~3s a test under this
             # load. A migrated `template1` leaves it nothing to apply (see
@@ -851,52 +806,42 @@ jobs:
               -p moatless-core --example migrate
             target/debug/examples/migrate \
               postgres://postgres:postgres@postgres:5432/template1
-            # One unified pass builds the overlapping graph once. The isolated
-            # loop runs only on a manifest change, which is what can break the
-            # feature wiring it guards — unified sibling features mask a crate
-            # that only links when another package enables test-support. Same
-            # gate as the clippy job's db-tests tier.
-            # `ci-db-tests` rather than `ci`: same fail-fast=false, and its own
-            # JUnit path, which the `ci` run in this job already holds.
-            # `--no-tests=warn` for the same reason the main tier carries it: a
-            # package can declare the feature and gate no test behind it.
-            DB_TESTS_STATUS=0
-            run_db_tests() {
-              "$@" || DB_TESTS_STATUS=1
-            }
-            # `target/` is restored from cache, so a report this run did not
-            # write would otherwise be uploaded as this run's.
-            rm -f target/nextest/ci-db-tests/junit*.xml
-            if [ "$CARGO_MANIFEST_CHANGED" = true ]; then
-              # A bare run would stop the loop at the first red package and
-              # leave the rest unreported, which is the fail-fast this tier
-              # exists to remove. The `rm -f` and `mv` name each report after
-              # the package that wrote it: the profile writes one fixed path,
-              # so without them every package reads the first one's.
-              for package in $DB_TEST_PACKAGES; do
-                case " $PKGS " in
-                  *" -p ${package} "*)
-                    rm -f target/nextest/ci-db-tests/junit.xml
-                    run_db_tests cargo nextest run --profile ci-db-tests \
-                      -p "$package" --features db-tests --no-tests=warn
-                    if [ -f target/nextest/ci-db-tests/junit.xml ]; then
-                      mv target/nextest/ci-db-tests/junit.xml \
-                        "target/nextest/ci-db-tests/junit-${package}.xml"
-                    fi
-                    ;;
-                esac
-              done
-            else
-              # shellcheck disable=SC2086
-              run_db_tests cargo nextest run --profile ci-db-tests $DB_TEST_ARGS \
-                --features "$DB_TEST_FEATURES" --no-tests=warn
-            fi
-            if [ "$DB_TESTS_STATUS" -ne 0 ]; then
-              echo "::error::The db-tests tier failed — read the log above."
-              exit 1
-            fi
           else
             echo "No selected package declares db-tests — skipping db-tests."
+          fi
+
+          # `moatless-arch-rules` is owned by the `architecture` job, which runs
+          # the whole package on every event; its rule tests otherwise set this
+          # job's nextest wall time. A filterset rather than a carve in the
+          # selector, which would send an arch-rules-only PR into the "closure
+          # selected nothing" fail-safe. Such a PR leaves the filterset with
+          # nothing to run, and nextest's default exits 4 on that — hence warn.
+          # shellcheck disable=SC2086
+          cargo nextest run --profile ci $PKGS "${FEATURE_ARGS[@]}" \
+            -E 'not package(moatless-arch-rules)' --no-tests=warn
+
+          # nextest does not run doctests; the workspace has a handful.
+          # `cargo test --doc` errors ("no library targets found") when EVERY
+          # selected package has no doctest target and skips the doctest-less
+          # ones otherwise, so it runs only when one selected package has a
+          # doctest target (cargo metadata's per-target `doctest` flag, true for
+          # lib and proc-macro). Same packages and features as the nextest run:
+          # another selection resolves other features and recompiles.
+          DOCTESTABLE=$(cargo metadata --no-deps --format-version 1 \
+            | jq -r '.packages[] | select(any(.targets[]; .doctest)) | .name')
+          HAS_DOCTESTS=false
+          set -- $PKGS
+          while [ "$#" -gt 0 ]; do
+            if [ "$1" = -p ] && printf '%s\n' "$DOCTESTABLE" | grep -qxF "$2"; then
+              HAS_DOCTESTS=true
+            fi
+            shift
+          done
+          if [ "$HAS_DOCTESTS" = true ]; then
+            # shellcheck disable=SC2086
+            cargo test --doc $PKGS "${FEATURE_ARGS[@]}"
+          else
+            echo "No selected package has a doctestable target — skipping doctests."
           fi
 
       - name: Upload test results
@@ -904,9 +849,7 @@ jobs:
         uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: nextest-results
-          # Both profiles: `ci` for the main tier, `ci-db-tests` for the
-          # database one, whose isolated loop also writes a per-package copy.
-          path: target/nextest/*/junit*.xml
+          path: target/nextest/ci/junit.xml
           if-no-files-found: ignore
           retention-days: 7
 
@@ -1685,13 +1628,21 @@ jobs:
   publish-dockerhub:
     name: Publish multi-platform Docker Hub tags
     needs: [build-backend-image, build-sandbox-base, build-sandbox-tools, build-sandbox]
+    # The ref gate as well: `dockerhub` refuses a PR ref, which turned every PR
+    # run that reached this job red ("not allowed to deploy to dockerhub").
     if: >-
-      !cancelled() && contains(needs.*.result, 'success')
+      !cancelled() && contains(needs.*.result, 'success') &&
+      ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
+       github.event_name == 'workflow_dispatch')
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
+      # `imagetools` builds nothing, so no BuildKit container to boot: creating
+      # one on the ARC runners has taken up to two minutes.
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
+        with:
+          driver: docker
 
       - name: Login to Docker Hub
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
@@ -1707,11 +1658,16 @@ jobs:
           SANDBOX_TOOLS_RESULT: ${{ needs.build-sandbox-tools.result }}
           SANDBOX_RESULT: ${{ needs.build-sandbox.result }}
         run: |
+          set -euo pipefail
           tag="sha-${GITHUB_SHA::7}"
+          # Each index is independent, so they push concurrently; `wait` on
+          # every pid rather than a bare `wait`, which drops their exit codes.
+          pids=()
           publish() {
             local image="$1"
             docker buildx imagetools create -t "$image:$tag" -t "$image:latest" \
-              "$image:$tag-amd64" "$image:$tag-arm64"
+              "$image:$tag-amd64" "$image:$tag-arm64" &
+            pids+=("$!")
           }
 
           if [ "$BACKEND_RESULT" = success ]; then
@@ -1727,6 +1683,9 @@ jobs:
             publish "$SANDBOX_IMAGE"
             publish "$SANDBOX_JS_IMAGE"
           fi
+          for pid in "${pids[@]}"; do
+            wait "$pid"
+          done
 
   # ── Push a branch build to the deployment's prerelease registry ──
   # Every image of a `workflow_dispatch` off `main` goes to

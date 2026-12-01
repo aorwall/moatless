@@ -1029,6 +1029,7 @@ pub(crate) mod tests {
         /// loopback connection is as good as a real table.
         fn unconnected_pool() -> sqlx::PgPool {
             PgPoolOptions::new()
+                .acquire_timeout(std::time::Duration::from_millis(100))
                 .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/postgres")
                 .expect("lazy connect never dials out")
         }
