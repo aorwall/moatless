@@ -29,17 +29,6 @@ impl WorkspaceGrants {
         }
     }
 
-    /// True iff `workspace_id`'s grant sets `agentAdmin`.
-    pub async fn holds(&self, workspace_id: &str) -> Result<bool, sqlx::Error> {
-        if !self.grants.grants_agent_admin() {
-            return Ok(false);
-        }
-        Ok(self
-            .grant_for(workspace_id)
-            .await?
-            .is_some_and(|grant| grant.agent_admin))
-    }
-
     /// The grant `workspace_id` holds, or `None` for a Workspace no grant
     /// names, one that is not git-declared, or one from a non-global
     /// repository.

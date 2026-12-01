@@ -359,16 +359,6 @@ pub struct CreateUserResponse {
     pub role: String,
 }
 
-/// POST /api/v1/auth/token/session response.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct TokenSessionResponse {
-    pub token: String,
-    pub user: UserInfo,
-    pub expires_at: String,
-}
-
 /// Generic message response (logout, revoke, etc.).
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

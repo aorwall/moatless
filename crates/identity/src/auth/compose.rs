@@ -51,8 +51,7 @@ impl Authentication {
             api_keys: api_keys.clone(),
             users: users.clone(),
             sessions: sessions.clone(),
-            token_verifier: ports.token_verifier.clone(),
-            sandbox_reach: ports.sandbox_reach,
+            token_verifier: ports.token_verifier,
             cache: cache.clone(),
             config: config.clone(),
         };
@@ -76,7 +75,6 @@ impl Authentication {
             forgejo_access: ports.forgejo_access,
             secrets: ports.secrets,
             task_access: ports.task_access,
-            token_verifier: ports.token_verifier,
         };
         Ok(Self { routes, layer })
     }

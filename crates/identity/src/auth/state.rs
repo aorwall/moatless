@@ -82,8 +82,4 @@ pub(super) struct AuthState {
     /// the `ForwardAuth` gate needs (E-(b)), behind a port so this crate holds
     /// no `task` import.
     pub(super) task_access: Arc<dyn moatless_core::http_auth::TaskAccess>,
-    /// Verifies the sandbox-issued `X-User-Token` on `exchange_token`, behind a
-    /// port so this crate holds neither the token secret nor a `sandbox`
-    /// import.
-    pub(super) token_verifier: Arc<dyn moatless_core::http_auth::UserTokenVerifier>,
 }

@@ -65,21 +65,6 @@ pub trait TaskAccess: Send + Sync {
     async fn may_access_task(&self, task_id: &str, ctx: &ScopeContext) -> bool;
 }
 
-/// What a sandbox-issued user token may reach beyond its own Sandbox. Every
-/// method is fail-closed: a lookup error answers `false`.
-#[async_trait]
-pub trait SandboxReach: Send + Sync {
-    /// True iff `task_id` runs in `sandbox_id`, or a task running there
-    /// created it.
-    async fn task_in_reach(&self, task_id: &str, sandbox_id: &str) -> bool;
-    /// True iff the Task that owns message `message_id` is in reach, as
-    /// [`SandboxReach::task_in_reach`] decides.
-    async fn message_in_reach(&self, message_id: &str, sandbox_id: &str) -> bool;
-    /// True iff an administrator granted `sandbox_id`'s Workspace `agentAdmin`
-    /// in `WORKSPACE_IDENTITY_GRANTS`.
-    async fn is_agent_admin(&self, sandbox_id: &str) -> bool;
-}
-
 /// Authenticated user extracted from request extensions, user token, or
 /// dev-mode headers.
 #[derive(Debug, Clone)]

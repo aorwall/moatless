@@ -23,6 +23,11 @@ to the shadow backend, not to debug the RPC handler.
 
 ## The ticket exchange
 
+> A sandbox token cannot get a ticket: the backend answers **403** on
+> `/api/auth/websocket-ticket` and `/ws` (`sandbox_scope::refused`). From a
+> sandbox, probe only the HTTP routes, or run `rpc.mjs` outside a sandbox
+> with a ticket from a signed-in session.
+
 Authenticate as the sandbox's user with the token `moat` itself sends: the
 refreshed copy in `/run/moatless/.user_auth_token`, else `$USER_AUTH_TOKEN`,
 as an `X-User-Token` header. A shadow backend syncs the cluster's secrets, so

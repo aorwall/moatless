@@ -25,11 +25,6 @@ pub struct WorkspaceIdentityGrant {
     /// repository's scope. Never read from git: a privileged identity would
     /// otherwise reach every user of a global repository.
     pub owner_user_id: Option<String>,
-    /// Lets a sandbox token from this Workspace keep its administrator
-    /// driver's role and reach every route (`moatless_identity`'s
-    /// `sandbox_scope`). Never read from git, like every field here.
-    #[serde(default)]
-    pub agent_admin: bool,
     /// The `availability: granted` service proxies the Workspace may use once
     /// its `workspaces.json` entry lists them too.
     #[serde(default)]
@@ -198,21 +193,14 @@ impl WorkspaceIdentityGrants {
     }
 
     /// True iff some grant names a service, a `githubPolicy`, a zone or an
-    /// egress host, or sets [`WorkspaceIdentityGrant::agent_admin`], so a
-    /// Workspace's grant is worth reading.
+    /// egress host, so a Workspace's grant is worth reading.
     pub fn grants_proxy_access(&self) -> bool {
         self.0.iter().any(|g| {
-            g.agent_admin
-                || !g.services.is_empty()
+            !g.services.is_empty()
                 || g.github_policy.is_some()
                 || g.zone.is_some()
                 || !g.egress_hosts.is_empty()
         })
-    }
-
-    /// True iff some grant sets [`WorkspaceIdentityGrant::agent_admin`].
-    pub fn grants_agent_admin(&self) -> bool {
-        self.0.iter().any(|g| g.agent_admin)
     }
 
     /// The grant for `workspace` in the repository `owner/name`, if any.
@@ -282,21 +270,8 @@ mod tests {
             Some("moatless-soap-nonprod-admin")
         );
         assert_eq!(grant.owner_user_id.as_deref(), Some("u1"));
-        assert!(!grant.agent_admin);
-        assert!(!grants.grants_agent_admin());
         assert!(grants.find("soaplabs/soap-agent-ops", "Admin").is_none());
         assert!(grants.find("soaplabs/soap-specs", "admin").is_none());
-    }
-
-    #[test]
-    fn agent_admin_is_read_from_the_grant() {
-        let grants = WorkspaceIdentityGrants::parse(
-            r#"[{"repository":"a/b","workspace":"admin","agentAdmin":true}]"#,
-        )
-        .unwrap();
-
-        assert!(grants.find("a/b", "admin").unwrap().agent_admin);
-        assert!(grants.grants_agent_admin());
     }
 
     #[test]

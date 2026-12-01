@@ -24,7 +24,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
         handlers::logout::logout_handler,
         handlers::logout::logout_all_handler,
         handlers::exchange::exchange_api_key_handler,
-        handlers::exchange::exchange_token_handler,
         handlers::api_keys::create_api_key_handler,
         handlers::api_keys::list_api_keys_handler,
         handlers::api_keys::revoke_api_key_handler,
@@ -117,7 +116,6 @@ fn documented_auth_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(handlers::logout::logout_handler))
         .routes(routes!(handlers::logout::logout_all_handler))
         .routes(routes!(handlers::exchange::exchange_api_key_handler))
-        .routes(routes!(handlers::exchange::exchange_token_handler))
         .routes(routes!(
             handlers::api_keys::create_api_key_handler,
             handlers::api_keys::list_api_keys_handler

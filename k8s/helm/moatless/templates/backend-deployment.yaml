@@ -125,10 +125,6 @@ spec:
             - name: WORKSPACE_IDENTITY_GRANTS
               value: {{ toJson .identityGrants | quote }}
             {{- end }}
-            {{- with .sandboxTokenScope }}
-            - name: SANDBOX_TOKEN_SCOPE
-              value: {{ . | quote }}
-            {{- end }}
             {{- with .githubProxyPolicyMode }}
             - name: GITHUB_PROXY_POLICY_MODE
               value: {{ . | quote }}

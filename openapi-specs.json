@@ -3130,38 +3130,6 @@
         }
       }
     },
-    "/api/v1/auth/token/session": {
-      "post": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Exchange a sandbox user auth token (JWT) for a session cookie.",
-        "description": "Refused under [`SandboxTokenScope::Enforce`]: the session would carry the\ndriver past `sandbox_scope`. The CLI sends the token itself instead.",
-        "operationId": "exchange_token_handler",
-        "responses": {
-          "200": {
-            "description": "Session created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/TokenSessionResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Invalid or missing token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/auth/verify": {
       "get": {
         "tags": [
@@ -19547,26 +19515,6 @@
           "stopped",
           "turn_interrupted"
         ]
-      },
-      "TokenSessionResponse": {
-        "type": "object",
-        "description": "POST /api/v1/auth/token/session response.",
-        "required": [
-          "token",
-          "user",
-          "expiresAt"
-        ],
-        "properties": {
-          "expiresAt": {
-            "type": "string"
-          },
-          "token": {
-            "type": "string"
-          },
-          "user": {
-            "$ref": "#/components/schemas/UserInfo"
-          }
-        }
       },
       "UiContentBlock": {
         "type": "object",

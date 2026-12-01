@@ -48,7 +48,7 @@
     {
       "key": "moatless-feedback",
       "name": "moatless-feedback",
-      "description": "Feedback Triage Loop only. Its sandbox token keeps the admin role through the deployment's agentAdmin grant, so start no other work here.",
+      "description": "Feedback Triage Loop only, so start no other work here.",
       "repos": [
         { "url": "https://github.com/soaplabs/moatless.git", "primary": true }
       ],

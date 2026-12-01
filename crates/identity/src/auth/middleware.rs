@@ -25,13 +25,14 @@ use super::sessions::SessionDao;
 use super::users_dao::UserDao;
 use moatless_api_schemas::error::ErrorBody;
 use moatless_core::config::Config;
-use moatless_core::http_auth::{SandboxReach, UserTokenVerifier};
-use moatless_types::auth::{AuthIdentity, AuthMethod, SandboxTokenScope};
+use moatless_core::http_auth::UserTokenVerifier;
+use moatless_types::auth::{AuthIdentity, AuthMethod};
 use moatless_types::user::UserStatus;
 
 /// The `authenticated_via` of a session exchanged for a sandbox token, which
-/// would otherwise carry the driver past [`super::sandbox_scope`].
-pub(super) const SANDBOX_TOKEN_SESSION_PROVIDER: &str = "sandbox-token";
+/// would carry the driver past [`super::sandbox_scope`]. Such a session is
+/// refused until it expires.
+const SANDBOX_TOKEN_SESSION_PROVIDER: &str = "sandbox-token";
 
 /// The one route that accepts a ticket in its query string.
 const WEBSOCKET_PATH: &str = "/ws";
@@ -47,7 +48,6 @@ pub struct AuthMiddlewareState {
     pub(crate) users: Arc<dyn UserDao>,
     pub(super) sessions: Arc<dyn SessionDao>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
-    pub(crate) sandbox_reach: Arc<dyn SandboxReach>,
     pub cache: AuthCache,
     pub config: Arc<Config>,
 }
@@ -68,7 +68,6 @@ fn is_exempt(path: &str) -> bool {
             | "/api/v1/auth/auth0/callback"
             | "/api/v1/auth/linear/install"
             | "/api/v1/auth/linear/callback"
-            | "/api/v1/auth/token/session"
     ) || (path.starts_with("/api/v1/auth/oidc/")
         && (path.ends_with("/start") || path.ends_with("/callback")))
     {
@@ -322,25 +321,21 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                 Ok(Some(user)) if user.status == UserStatus::Active => {
                     debug!(user_id = %user_id, path = %path, "Auth middleware: user token valid");
                     tracing::Span::current().record("user_id", user_id.to_string().as_str());
-                    let role = match super::sandbox_scope::admit(
-                        state.sandbox_reach.as_ref(),
-                        state.config.auth.sandbox_token_scope,
-                        req.method(),
-                        &path,
-                        &verified.sandbox_id,
-                        user.role,
-                    )
-                    .await
-                    {
-                        Ok(role) => role,
-                        Err(status) => return sandbox_refusal(status),
-                    };
+                    if super::sandbox_scope::refused(req.method(), &path) {
+                        warn!(
+                            sandbox_id = %verified.sandbox_id,
+                            method = %req.method(),
+                            path = %path,
+                            "Auth middleware: refused a sandbox token on a credential route"
+                        );
+                        return sandbox_refusal();
+                    }
                     insert_auth_extensions(
                         &mut req,
                         AuthIdentity {
                             user_id,
                             login: user.login,
-                            role,
+                            role: user.role,
                             provider: "user-token".to_string(),
                         },
                         AuthMethod::UserToken,
@@ -376,9 +371,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
         .await
         {
             Ok(Some(auth_session)) => {
-                if auth_session.authenticated_via == SANDBOX_TOKEN_SESSION_PROVIDER
-                    && state.config.auth.sandbox_token_scope == SandboxTokenScope::Enforce
-                {
+                if auth_session.authenticated_via == SANDBOX_TOKEN_SESSION_PROVIDER {
                     warn!(path = %path, "Auth middleware: refused a session minted from a sandbox token");
                     continue;
                 }
@@ -519,9 +512,9 @@ fn unauthorized_response(path: &str, credential: Credential) -> Response {
         .into_response()
 }
 
-fn sandbox_refusal(status: StatusCode) -> Response {
+fn sandbox_refusal() -> Response {
     (
-        status,
+        StatusCode::FORBIDDEN,
         Json(ErrorBody {
             error: "Not available to a sandbox token".to_string(),
         }),

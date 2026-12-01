@@ -386,7 +386,6 @@ export * from './taskTokenTotals';
 export * from './taskToolCallStats';
 export * from './taskTurnEventPayload';
 export * from './taskTurnSubType';
-export * from './tokenSessionResponse';
 export * from './uiContentBlock';
 export * from './uiContentBlockToolInput';
 export * from './uiMessage';

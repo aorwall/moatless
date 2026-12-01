@@ -311,9 +311,12 @@ impl SecretService {
             .or_else(|| existing.as_ref().map(|e| e.allowed_hosts.clone()))
             .unwrap_or_default();
         validate_hosts_for_kind(req.kind, &allowed_hosts)?;
-        if let Some(reason) =
-            agent_write_refusal(writer, requested_hosts.as_deref(), existing.as_ref())
-        {
+        if let Some(reason) = agent_write_refusal(
+            writer,
+            resolved.scope.as_str(),
+            requested_hosts.as_deref(),
+            existing.as_ref(),
+        ) {
             self.audits
                 .record_secret_key(
                     existing.as_ref().map(|e| e.id.as_str()),
@@ -413,9 +416,12 @@ impl SecretService {
             Some(false) => "disable",
             None => "update",
         };
-        if let Some(reason) =
-            agent_write_refusal(writer, requested_hosts.as_deref(), Some(&existing))
-        {
+        if let Some(reason) = agent_write_refusal(
+            writer,
+            &existing.scope,
+            requested_hosts.as_deref(),
+            Some(&existing),
+        ) {
             self.audit(Some(&existing.id), actor_id, action, &existing, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
@@ -471,7 +477,7 @@ impl SecretService {
             .find_by_id(id, ctx)
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
-        if let Some(reason) = agent_write_refusal(writer, None, Some(&record)) {
+        if let Some(reason) = agent_write_refusal(writer, &record.scope, None, Some(&record)) {
             self.audit(Some(id), actor_id, "delete", &record, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
@@ -770,15 +776,20 @@ fn map_access_control_error(e: AccessControlError) -> SecretError {
     }
 }
 
-/// Why `writer` may not make this write, if it may not. An agent may not bind
-/// hosts, nor change or delete a secret that has them.
+/// Why `writer` may not make this write to a secret in `scope`, if it may
+/// not. An agent may not write a global secret, which every user's sandboxes
+/// read, nor bind hosts, nor change or delete a secret that has them.
 fn agent_write_refusal(
     writer: SecretWriter,
+    scope: &str,
     requested_hosts: Option<&[String]>,
     existing: Option<&SecretRecord>,
 ) -> Option<&'static str> {
     if writer != SecretWriter::Agent {
         return None;
+    }
+    if scope == Scope::Global.as_str() {
+        return Some("a sandbox token cannot write a global secret; ask a person to set it");
     }
     if requested_hosts.is_some_and(|hosts| !hosts.is_empty()) {
         return Some("a sandbox token cannot bind a secret to hosts; ask a person to set it");
@@ -1301,6 +1312,38 @@ mod tests {
         let record = f.record("LINEAR_API_KEY").unwrap();
         assert_eq!(record.version, 1);
         assert_eq!(record.allowed_hosts, vec!["api.linear.app".to_string()]);
+        assert_eq!(f.denied().len(), 3);
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_write_a_global_secret() {
+        let f = fixture(vec![secret("global", None, "env", "SHARED", "v1")]);
+        let ctx = ScopeContext::admin("u1");
+        let id = f.record("SHARED").unwrap().id;
+        let mut create = put("NEW_SHARED", None);
+        create.scope = Some(Scope::Global);
+
+        let create_err = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Agent, create)
+            .await
+            .unwrap_err();
+        let change_err = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Agent, &id, patch(None))
+            .await
+            .unwrap_err();
+        let delete_err = f
+            .svc
+            .delete_secret(&ctx, "u1", SecretWriter::Agent, &id)
+            .await
+            .unwrap_err();
+
+        for err in [create_err, change_err, delete_err] {
+            assert!(matches!(err, SecretError::Forbidden(_)), "{err:?}");
+        }
+        assert!(f.record("NEW_SHARED").is_none());
+        assert_eq!(f.record("SHARED").unwrap().version, 1);
         assert_eq!(f.denied().len(), 3);
     }
 

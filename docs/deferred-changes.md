@@ -423,15 +423,14 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 
 ## Sandbox token scope
 
-`crates/identity/src/auth/sandbox_scope.rs` decides what a sandbox `X-User-Token` reaches. It ships under `SANDBOX_TOKEN_SCOPE=log`.
+`crates/identity/src/auth/sandbox_scope.rs::refused` lists the routes a sandbox `X-User-Token` never reaches. Every other route runs under the driver's access control.
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
-| The scope is logged, not enforced | `crates/types/src/auth.rs::SandboxTokenScope` defaults to `Log`; every refusal logs `Sandbox token outside its reach` | When a week of those logs shows no legitimate caller, every admin Workspace carries `agentAdmin` in `WORKSPACE_IDENTITY_GRANTS`, and no session older than the deploy remains: a session exchanged before it carries `authenticated_via = 'api-key'` and is not refused. Then set `enforce` |
-| A sandbox token reads every Task its driver can | `sandbox_scope::v1` gives `GET /api/v1/tasks/**` and `GET /api/v1/events/**` `Reach::Any`, so a loop run can read the children of earlier runs | When a read across Sandboxes is reported as a leak, or loop runs record which runs they may read |
-| Artifact records are written outside the Sandbox's reach | `sandbox_scope::v1` gives `/api/v1/artifacts/**` `Reach::Any`; an Artifact names no Task the guard can check | When `crates/tasks/src/artifact` can answer which Task owns an Artifact, so it becomes `Reach::Task` |
+| An administrator's agent can make work that outlives its Task | `sandbox_scope::refused` leaves Loops, plugins and repositories to access control, and no admin audit log records who changed them | When an agent is shown to act outside its Task, or before an administrator drives a Task on untrusted input. Then add an admin audit log, or refuse those writes too |
+| A sandbox cannot open UI-RPC | `sandbox_scope::refused` refuses `["api", "auth", ..]` and `["ws"]`, so `.agents/skills/rpc-verification` cannot get a WebSocket ticket with the sandbox token | When a network secret can carry a credential for `POST /api/auth/websocket-ticket`. Then move the skill to it |
+| Sandbox-token sessions are still checked | `crates/identity/src/auth/middleware.rs::SANDBOX_TOKEN_SESSION_PROVIDER` refuses a session exchanged for a sandbox token | When the last such session has passed `SESSION_ABSOLUTE_MAX_AGE`. Then delete the check |
 | The sandbox user token lives seven days | `crates/core/src/config.rs::SandboxConfig::user_token_ttl_secs` defaults to 604800, though `crates/sandbox/src/credentials/refresher.rs` refreshes every 15 minutes | When a hibernated Sandbox is shown to resume with a fresh token, so a 1–2 hour TTL cannot strand it |
-| The token exchange route remains | `crates/identity/src/auth/handlers/exchange.rs::exchange_token_handler` serves CLIs built before they sent `X-User-Token` alone; `enforce` refuses it | When no running sandbox image predates the CLI change. Then delete the route and `TokenSessionResponse` |
 
 ## Service proxies
 

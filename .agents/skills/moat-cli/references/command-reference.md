@@ -89,10 +89,11 @@ moat secret request LINEAR_API_KEY -r "<why>" --host api.linear.app
 moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
 ```
 
-A sandbox token cannot set `--host`, nor change a secret that has hosts. Send a
-placeholder only in a header, never in the URL or the body. As the password of
-HTTP Basic auth it works too, for example `curl -u "$CLIENT_ID:$PLACEHOLDER"`. Run
-`moat secret placeholder` for a key saved during the current turn.
+A sandbox token cannot set `--host`, change a secret that has hosts, or write a
+global secret. Send a placeholder only in a header, never in the URL or the
+body. As the password of HTTP Basic auth it works too, for example
+`curl -u "$CLIENT_ID:$PLACEHOLDER"`. Run `moat secret placeholder` for a key
+saved during the current turn.
 
 ## Diagnostics
 
