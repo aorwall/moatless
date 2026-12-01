@@ -79,6 +79,7 @@ Hub; see the prerelease registry below.
 | `CI_RUNNER`, `CI_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs; `ubuntu-latest` when unset |
 | `CI_DOCKER_RUNNER`, `CI_DOCKER_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs that need a Docker daemon: image builds, job containers and service containers; `ubuntu-latest` when unset |
 | `CI_RUNNER_ARM64` | variable, optional | native Linux ARM64 runner label; `ubuntu-24.04-arm` when unset |
+| `RELEASE_DISPATCH_REPOSITORY`, `RELEASE_DISPATCH_TARGET` | variables, optional | the repository, under this one's owner, that a versioned `main` backend is announced to, and the `target` field of that dispatch; nothing is announced when unset |
 
 When the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` and
 `publish-prerelease-backend` push AMD64 images there through the OIDC role in
@@ -89,6 +90,17 @@ When the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` and
   there too, so a deployment can follow `main` from this registry.
 - on a `workflow_dispatch`, `branch-<ref>` (`latest` from `main`), for every
   image. Dispatch once from `main` to seed `latest` in an empty registry.
+
+A backend built by a push to `main`, after the Rust tests pass, is also
+tagged with its version: `MAJOR.MINOR` from the `[workspace.package]` version
+in `Cargo.toml`, and the commit count as the patch. A dispatch skips the tests,
+so it gets no version. To move `MAJOR.MINOR`, change the `Cargo.toml` version.
+
+When `RELEASE_DISPATCH_REPOSITORY` is set, `release-prerelease-backend` then
+tags that commit `prerelease/<version>` and sends that repository an
+`image-release` dispatch carrying `RELEASE_DISPATCH_TARGET` and the version, so
+a deployment can roll the version out. It mints its token in the `gitops-app`
+environment.
 
 A `workflow_dispatch` publishes nothing to Docker Hub.
 

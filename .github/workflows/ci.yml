@@ -1905,10 +1905,17 @@ jobs:
     permissions:
       contents: read
       id-token: write
+    outputs:
+      version: ${{ steps.tags.outputs.version }}
     env:
       PRERELEASE_REGISTRY: ${{ vars.PRERELEASE_REGISTRY }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          # The version's patch is the commit count, so it needs the history.
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
 
       - name: Restore backend binary
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -1926,12 +1933,22 @@ jobs:
       - name: Compute image tags
         id: tags
         run: |
+          set -euo pipefail
           echo "sha=sha-${GITHUB_SHA::7}" >> "$GITHUB_OUTPUT"
           if [ "$GITHUB_REF" = refs/heads/main ]; then
             echo "moving=latest" >> "$GITHUB_OUTPUT"
             echo "export-cache=true" >> "$GITHUB_OUTPUT"
           else
             echo "moving=branch-${GITHUB_REF_NAME//[^A-Za-z0-9_.-]/-}" >> "$GITHUB_OUTPUT"
+          fi
+          # Only a tested push gets a version: a dispatch skips `rust-test`, and
+          # the version is what `release-prerelease-backend` deploys.
+          if [ "$GITHUB_REF" = refs/heads/main ] && [ "$GITHUB_EVENT_NAME" = push ]; then
+            # MAJOR.MINOR from the workspace version, PATCH = commit count.
+            base="$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\([0-9]*\.[0-9]*\)\..*"/\1/p' Cargo.toml)"
+            version="${base:?no [workspace.package] version}.$(git rev-list --count HEAD)"
+            echo "version=${version}" >> "$GITHUB_OUTPUT"
+            echo "release=${PRERELEASE_REGISTRY}/moatless-backend:${version}" >> "$GITHUB_OUTPUT"
           fi
 
       - name: Authenticate to AWS
@@ -1964,6 +1981,7 @@ jobs:
           tags: |
             ${{ env.PRERELEASE_REGISTRY }}/moatless-backend:${{ steps.tags.outputs.moving }}
             ${{ env.PRERELEASE_REGISTRY }}/moatless-backend:${{ steps.tags.outputs.sha }}
+            ${{ steps.tags.outputs.release }}
           build-contexts: |
             binary=/tmp/backend-binary
           cache-from: |
@@ -1974,6 +1992,60 @@ jobs:
       - name: Summarize
         run: |
           echo "### Prerelease image: \`${PRERELEASE_REGISTRY}/moatless-backend:${{ steps.tags.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
+
+  # ── Tag the main build's version and announce it to the deployment ──
+  # The deployment reads the version from the `prerelease/<version>` git tag.
+  # Never a `v*` tag: that is a Docker Hub release.
+  release-prerelease-backend:
+    name: Tag prerelease and notify deployment
+    needs: publish-prerelease-backend
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      vars.RELEASE_DISPATCH_REPOSITORY != '' &&
+      needs.publish-prerelease-backend.result == 'success' &&
+      needs.publish-prerelease-backend.outputs.version != ''
+    runs-on: ubuntu-latest
+    # The App key is readable only from this environment (main, hotfix/**).
+    environment:
+      name: gitops-app
+      deployment: false
+    permissions:
+      contents: write # the git tag
+      id-token: write # gitops-app-token reads the App key from AWS
+    env:
+      VERSION: ${{ needs.publish-prerelease-backend.outputs.version }}
+    steps:
+      - name: Tag the commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ref="refs/tags/prerelease/${VERSION}"
+          # A re-run of this job finds its tag already there.
+          existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/${ref}" --jq .object.sha 2>/dev/null || true)"
+          if [ -z "$existing" ]; then
+            gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="$ref" -f sha="$GITHUB_SHA" >/dev/null
+          elif [ "$existing" != "$GITHUB_SHA" ]; then
+            echo "::error::${ref} already points at ${existing}"
+            exit 1
+          fi
+          echo "### Prerelease version: \`${VERSION}\`" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Generate App token
+        id: app-token
+        uses: soaplabs/soap-platform-ci/actions/gitops-app-token@main
+        with:
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ vars.RELEASE_DISPATCH_REPOSITORY }}
+          permission-contents: write
+
+      - name: Notify deployment
+        uses: peter-evans/repository-dispatch@28959ce8df70de7be546dd1250a005dd32156697 # v4.0.1
+        with:
+          token: ${{ steps.app-token.outputs.token }}
+          repository: ${{ github.repository_owner }}/${{ vars.RELEASE_DISPATCH_REPOSITORY }}
+          event-type: image-release
+          client-payload: '{"target": ${{ toJSON(vars.RELEASE_DISPATCH_TARGET) }}, "source": "moatless", "version": ${{ toJSON(env.VERSION) }}}'
 
   # ── Publish the Helm chart at a `v*` release's version ──
   publish-helm-dev:
