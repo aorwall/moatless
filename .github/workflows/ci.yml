@@ -2021,9 +2021,9 @@ jobs:
         run: |
           set -euo pipefail
           ref="refs/tags/prerelease/${VERSION}"
-          # A re-run of this job finds its tag already there.
-          existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/${ref}" --jq .object.sha 2>/dev/null || true)"
-          if [ -z "$existing" ]; then
+          # A re-run of this job finds its tag already there. A failed lookup
+          # prints the 404 body on stdout, so test the exit status, not output.
+          if ! existing="$(gh api "repos/${GITHUB_REPOSITORY}/git/${ref}" --jq .object.sha 2>/dev/null)"; then
             gh api "repos/${GITHUB_REPOSITORY}/git/refs" -f ref="$ref" -f sha="$GITHUB_SHA" >/dev/null
           elif [ "$existing" != "$GITHUB_SHA" ]; then
             echo "::error::${ref} already points at ${existing}"
