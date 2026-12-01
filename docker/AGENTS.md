@@ -77,8 +77,7 @@ npm caches downloads there even for `-g`, and no later `rm -rf` shrinks a layer.
 Link into `/usr/local/bin` from `$(npm prefix -g)/bin/<tool>`. Never link from
 `$(which <tool>)`. `/usr/local/bin` precedes npm's bin dir on `PATH`, so once
 the symlink exists `which` resolves to it and the link points at itself. The
-next run of the tool then fails with ELOOP, "Too many levels of symbolic
-links".
+next run of the tool then fails with ELOOP, "Too many levels of symbolic links".
 
 ## Bumping a version pin
 
