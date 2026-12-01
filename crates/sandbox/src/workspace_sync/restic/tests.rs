@@ -134,9 +134,9 @@ async fn the_walk_skips_an_ignored_directory_but_not_a_tracked_file_in_it() {
 
 /// Every test that calls [`snapshot`] takes this for its whole body.
 ///
-/// [`glob_file`] is one fixed path, so overlapping snapshots in one test
-/// process let the second one's file set decide the first one's, and the
-/// failure reads as a file the restore lost.
+/// [`glob_file`] is one path per process, so overlapping snapshots in one
+/// test process let the second one's file set decide the first one's, and
+/// the failure reads as a file the restore lost.
 static SNAPSHOTTING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 /// `git_ignore` cannot produce this file set: that flag is

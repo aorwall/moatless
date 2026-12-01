@@ -47,9 +47,14 @@ fn cache_dir() -> PathBuf {
 /// Where the whitelist of paths to snapshot is written.
 ///
 /// Outside `WORKSPACE_DIR` on purpose: a file written into a checkout would
-/// appear in the next snapshot.
+/// appear in the next snapshot. Named per process, because nextest runs each
+/// test as its own process over one temp dir, and a shared name would let one
+/// test's file set decide another's backup.
 fn glob_file() -> PathBuf {
-    std::env::temp_dir().join("moatless-workspace-globs.txt")
+    std::env::temp_dir().join(format!(
+        "moatless-workspace-globs-{}.txt",
+        std::process::id()
+    ))
 }
 
 /// The snapshot label, which must never vary.
