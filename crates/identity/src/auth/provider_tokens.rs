@@ -49,5 +49,8 @@ pub const AUTH_METHOD_FORGEJO_OAUTH: &str = "forgejo_oauth";
 /// free text under `provider_tokens_scope_uq`, so a second instance needs no
 /// migration.
 pub fn forgejo_provider_key(host: &str) -> String {
-    format!("forgejo:{host}")
+    format!("{FORGEJO_PROVIDER_PREFIX}{host}")
 }
+
+/// What every [`forgejo_provider_key`] starts with, the host following it.
+pub(crate) const FORGEJO_PROVIDER_PREFIX: &str = "forgejo:";

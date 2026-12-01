@@ -6,7 +6,7 @@ use axum::Json;
 use axum::extract::{Path, Query, State};
 
 use crate::access_settings::bot_credentials::BotCredentials;
-use crate::access_settings::error::{AccessSettingsError, auth_error};
+use crate::access_settings::error::AccessSettingsError;
 use crate::access_settings::provider_apps::{self, ProviderApps};
 use crate::access_settings::schemas::*;
 use crate::agent_harness_access::{
@@ -19,7 +19,7 @@ use moatless_core::http_auth::AuthUser;
 use moatless_identity::adapter_apps::administration::{
     AppAdministration, GitHubAppRegistration, GitHubAppRegistrationInput, GitHubAppView,
 };
-use moatless_identity::forgejo::{ForgejoAccess, ForgejoInstances, ForgejoProviderTokenStatus};
+use moatless_identity::forgejo::{ForgejoAccess, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::{
     GitHostAccess, GitHostPrincipal, GitHubProviderTokenStatus,
 };
@@ -131,7 +131,7 @@ pub async fn get_forgejo_config(
     )))
 }
 
-/// Lists every registered instance with the caller's own connection to each.
+/// Lists registered instances and the caller's connected hosts, with its connection to each.
 ///
 /// Any signed-in caller may read this, unlike [`admin_list_provider_apps`],
 /// since a hostname isn't a secret.
@@ -140,25 +140,17 @@ pub async fn get_forgejo_config(
     path = "/api/v1/settings/forgejo/instances",
     tag = "git-host-access",
     responses(
-        (status = 200, description = "Registered instances and the caller's connection to each", body = ForgejoConnectionsResponse),
+        (status = 200, description = "Registered instances and the caller's connected hosts, with the caller's connection to each", body = ForgejoConnectionsResponse),
         (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
 pub async fn list_forgejo_connections(
-    State(instances): State<Arc<ForgejoInstances>>,
     State(access): State<Arc<ForgejoAccess>>,
     auth: AuthUser,
 ) -> Result<Json<ForgejoConnectionsResponse>, AccessSettingsError> {
-    let user_id = auth.user_id.to_string();
-    let registered = instances.list().await.map_err(auth_error)?;
-    let mut connections = Vec::with_capacity(registered.len());
-    for instance in registered {
-        connections.push(forgejo_status(
-            access.status(&user_id, &instance.host).await?,
-        ));
-    }
+    let connections = access.connections(&auth.user_id.to_string()).await?;
     Ok(Json(ForgejoConnectionsResponse {
-        instances: connections,
+        instances: connections.into_iter().map(forgejo_status).collect(),
     }))
 }
 

@@ -69,6 +69,14 @@ pub trait ProviderTokenDao: Send + Sync {
     /// Delete a provider token for a user.
     async fn delete_token(&self, user_id: &str, provider: &str) -> Result<(), sqlx::Error>;
 
+    /// The provider keys of `user_id`'s own rows that start with `prefix`,
+    /// sorted.
+    async fn find_user_providers_with_prefix(
+        &self,
+        user_id: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>, sqlx::Error>;
+
     /// The user who connected `provider_user_id` at `provider`.
     async fn find_user_by_provider_account(
         &self,
@@ -251,6 +259,24 @@ impl ProviderTokenDao for PgProviderTokenDao {
         .execute(&self.0)
         .await?;
         Ok(())
+    }
+
+    async fn find_user_providers_with_prefix(
+        &self,
+        user_id: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        // `starts_with` rather than `LIKE`: a prefix holding `_` or `%` needs
+        // no escaping.
+        sqlx::query_scalar::<_, String>(
+            "SELECT provider FROM provider_tokens \
+             WHERE user_id = $1 AND scope = 'user' AND starts_with(provider, $2) \
+             ORDER BY provider",
+        )
+        .bind(user_id)
+        .bind(prefix)
+        .fetch_all(&self.0)
+        .await
     }
 
     async fn delete_token(&self, user_id: &str, provider: &str) -> Result<(), sqlx::Error> {

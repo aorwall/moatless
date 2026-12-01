@@ -156,10 +156,11 @@ fn credential_error(error: &GitHostTokenError, host: &str) -> ForgejoProxyError 
     }
 }
 
-/// `host` lowercased, if it is a bare DNS name.
+/// `host` lowercased, if it is a DNS name with an optional port.
 ///
-/// Deliberately no port, userinfo or path: the credential lookup and the URL
-/// are both built from it, and must name the same host.
+/// Deliberately no userinfo or path, and a port only in its canonical
+/// spelling: the credential lookup and the URL are both built from it, and
+/// must name the same instance.
 pub fn host(raw: &str) -> Result<String, ForgejoProxyError> {
     let host = raw.to_ascii_lowercase();
     let label_ok = |label: &str| {
@@ -168,7 +169,15 @@ pub fn host(raw: &str) -> Result<String, ForgejoProxyError> {
             && !label.ends_with('-')
             && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
     };
-    if host.len() <= 253 && host.contains('.') && host.split('.').all(label_ok) {
+    let (name, port_ok) = match host.split_once(':') {
+        Some((name, port)) => (
+            name,
+            port.parse::<u16>()
+                .is_ok_and(|n| n != 0 && n.to_string() == port),
+        ),
+        None => (host.as_str(), true),
+    };
+    if port_ok && name.len() <= 253 && name.contains('.') && name.split('.').all(label_ok) {
         Ok(host)
     } else {
         Err(ForgejoProxyError::Refused(format!(
@@ -230,10 +239,18 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_host_is_a_bare_dns_name_and_nothing_else() {
+    fn a_host_is_a_dns_name_with_an_optional_port_and_nothing_else() {
         assert_eq!(host("Git.Example.com").unwrap(), "git.example.com");
+        assert_eq!(
+            host("git.example.com:3000").unwrap(),
+            "git.example.com:3000"
+        );
         for raw in [
-            "git.example.com:3000",
+            "git.example.com:",
+            "git.example.com:0",
+            "git.example.com:03000",
+            "git.example.com:70000",
+            "git.example.com:3000:1",
             "user@git.example.com",
             "localhost",
             "git..example.com",

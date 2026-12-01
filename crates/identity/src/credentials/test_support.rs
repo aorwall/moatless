@@ -202,6 +202,23 @@ impl ProviderTokenDao for InMemoryTokens {
         .await
     }
 
+    async fn find_user_providers_with_prefix(
+        &self,
+        user_id: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let mut providers: Vec<String> = self
+            .tokens
+            .lock()
+            .await
+            .keys()
+            .filter(|(user, provider)| user == user_id && provider.starts_with(prefix))
+            .map(|(_, provider)| provider.clone())
+            .collect();
+        providers.sort();
+        Ok(providers)
+    }
+
     async fn delete_token(&self, _user_id: &str, _provider: &str) -> Result<(), sqlx::Error> {
         Ok(())
     }

@@ -753,7 +753,7 @@ export const getListForgejoConnectionsUrl = () => {
 /**
  * Any signed-in caller may read this, unlike [`admin_list_provider_apps`],
  * since a hostname isn't a secret.
- * @summary Lists every registered instance with the caller's own connection to each.
+ * @summary Lists registered instances and the caller's connected hosts, with its connection to each.
  */
 export const listForgejoConnections = async ( options?: Parameters<typeof customInstance>[1]): Promise<listForgejoConnectionsResponse> => {
 
@@ -805,7 +805,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
 
 
     /**
- * @summary Lists every registered instance with the caller's own connection to each.
+ * @summary Lists registered instances and the caller's connected hosts, with its connection to each.
  */
 export const useListForgejoConnections = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listForgejoConnections>>, TError,void, TContext>, request?: SecondParameter<typeof customInstance>}

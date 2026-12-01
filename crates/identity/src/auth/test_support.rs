@@ -232,6 +232,17 @@ impl ProviderTokenDao for StubProviderTokens {
         Ok(())
     }
 
+    async fn find_user_providers_with_prefix(
+        &self,
+        user_id: &str,
+        prefix: &str,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        Ok(self
+            .user_row(user_id)
+            .filter(|r| r.provider.starts_with(prefix))
+            .map_or_default(|r| vec![r.provider.clone()]))
+    }
+
     async fn delete_token(&self, _user_id: &str, _provider: &str) -> Result<(), sqlx::Error> {
         self.writes.fetch_add(1, Ordering::Relaxed);
         Ok(())

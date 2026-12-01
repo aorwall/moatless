@@ -14,8 +14,8 @@ use crate::auth::credentials::{StashedOAuthCredential, read_oauth_stash, stash_o
 use crate::auth::error::AuthError;
 use crate::auth::provider_token_dao::ProviderTokenDao;
 use crate::auth::provider_tokens::{
-    AUTH_METHOD_FORGEJO_OAUTH, AUTH_METHOD_SECRET_REF, SECRET_REF_TOKEN_PLACEHOLDER,
-    forgejo_provider_key,
+    AUTH_METHOD_FORGEJO_OAUTH, AUTH_METHOD_SECRET_REF, FORGEJO_PROVIDER_PREFIX,
+    SECRET_REF_TOKEN_PLACEHOLDER, forgejo_provider_key,
 };
 use crate::forgejo::instances::{ForgejoInstances, normalize_host};
 use crate::forgejo::oauth::{ForgejoOAuth, ForgejoOAuthTokens};
@@ -96,6 +96,38 @@ impl ForgejoAccess {
             host,
             oauth_available,
         })
+    }
+
+    /// `user_id`'s connection to every registered instance and to every host
+    /// they hold a credential for, sorted by host.
+    ///
+    /// A host reached by a personal access token alone has no registration, so
+    /// listing only [`ForgejoInstances::list`] would hide a working credential
+    /// with no way to remove it.
+    pub async fn connections(
+        &self,
+        user_id: &str,
+    ) -> Result<Vec<ForgejoProviderTokenStatus>, GitHostAccessError> {
+        let registered = self.instances.list().await.map_err(auth_to_access_error)?;
+        let connected = self
+            .provider_tokens
+            .find_user_providers_with_prefix(user_id, FORGEJO_PROVIDER_PREFIX)
+            .await?;
+        let hosts: std::collections::BTreeSet<String> = registered
+            .into_iter()
+            .map(|instance| instance.host)
+            .chain(
+                connected
+                    .iter()
+                    .filter_map(|key| key.strip_prefix(FORGEJO_PROVIDER_PREFIX))
+                    .map(str::to_string),
+            )
+            .collect();
+        let mut connections = Vec::with_capacity(hosts.len());
+        for host in hosts {
+            connections.push(self.status(user_id, &host).await?);
+        }
+        Ok(connections)
     }
 
     /// Store a personal access token for `host`, stashing whatever OAuth
@@ -348,3 +380,7 @@ fn auth_to_access_error(error: AuthError) -> GitHostAccessError {
         other => GitHostAccessError::Internal(other),
     }
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "access_db_tests.rs"]
+mod db_tests;

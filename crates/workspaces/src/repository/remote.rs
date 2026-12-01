@@ -92,10 +92,14 @@ fn parse_hosted(provider: RepositoryProvider, remote_url: &str) -> Option<GitHos
         if !matches!(parsed.scheme(), "http" | "https") {
             return None;
         }
-        (
-            parsed.host_str()?.to_string(),
-            parsed.path().trim_start_matches('/').to_string(),
-        )
+        // The authority, not the host: an instance on `:3000` is addressed,
+        // and its credential keyed, with the port. A scheme's default port
+        // is `None` here, so `:443` never appears.
+        let host = match parsed.port() {
+            Some(port) => format!("{}:{port}", parsed.host_str()?),
+            None => parsed.host_str()?.to_string(),
+        };
+        (host, parsed.path().trim_start_matches('/').to_string())
     };
 
     let path = path.trim_end_matches(".git").trim_end_matches('/');
@@ -312,6 +316,27 @@ mod tests {
         .expect("parses");
         assert_eq!(ssh.host(), "forgejo.internal");
         assert_eq!(ssh.owner(), "team");
+    }
+
+    #[test]
+    fn a_self_hosted_instance_on_a_non_default_port_keeps_it() {
+        let repo = parse_host_repo(
+            RepositoryProvider::Forgejo,
+            "https://Git.Example.com:3000/acme/repo.git",
+        )
+        .expect("parses");
+        assert_eq!(repo.host(), "git.example.com:3000");
+        assert_eq!(
+            forgejo_repo_api(&repo),
+            "https://git.example.com:3000/api/v1/repos/acme/repo"
+        );
+
+        let default_port = parse_host_repo(
+            RepositoryProvider::Forgejo,
+            "https://git.example.com:443/acme/repo",
+        )
+        .expect("parses");
+        assert_eq!(default_port.host(), "git.example.com");
     }
 
     #[test]
