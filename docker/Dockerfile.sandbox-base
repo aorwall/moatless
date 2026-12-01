@@ -548,7 +548,7 @@ RUN python3 -m venv /opt/mini-swe \
 #
 # These are the last layers and one CLI per layer because they are bumped
 # independently and more often than anything else here — see docker/AGENTS.md.
-# Nothing below this point.
+# Nothing below this point but the closing `WORKDIR`.
 #
 # The symlink target is resolved from the npm prefix, not `which`: /usr/local/bin
 # precedes npm's bin dir on PATH, so once the symlink exists `which` returns it
@@ -584,3 +584,7 @@ RUN ARCH=$(dpkg --print-architecture) \
     && install -m 0755 /tmp/antigravity /usr/local/bin/agy \
     && rm -f /tmp/agy.tar.gz /tmp/antigravity \
     && echo "${AGY_CLI_VERSION%%-*}" > /opt/moatless/.agy-cli-version
+
+# Here rather than in Dockerfile.sandbox, whose layers must not touch the base
+# filesystem (see there). Last, so a CLI bump above rebuilds nothing below it.
+WORKDIR /opt/moatless

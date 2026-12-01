@@ -42,8 +42,9 @@ script's `ALWAYS`.
 ## Ordering layers in Dockerfile.sandbox-base
 
 **Order layers volatile-last. Keep the Claude and Codex CLI layers at the
-bottom, one CLI per layer, with nothing below them. Add a new tool above
-them.**
+bottom, one CLI per layer, with nothing below them but the closing
+`WORKDIR`, which `Dockerfile.sandbox` cannot set without unpacking the base.
+Add a new tool above them.**
 
 The two CLI pins in `cli-versions.env` are bumped daily and are the most
 frequent reason the 2 GB image rebuilds; a CLI layer in the middle invalidates

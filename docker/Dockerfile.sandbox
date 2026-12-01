@@ -22,12 +22,16 @@ FROM ${SANDBOX_TOOLS} AS sandbox_tools
 
 FROM ${SANDBOX_BASE}
 
+# Only `COPY --link` and metadata below: nothing here may read or write the
+# base's filesystem. A `RUN` or a `WORKDIR` makes BuildKit pull and unpack the
+# whole multi-GB base (~1.5 min in CI) rather than pushing only these layers.
+# `WORKDIR /opt/moatless` is therefore set at the end of Dockerfile.sandbox-base.
+
 # Entrypoint scripts come from the sandbox-tools image so script edits don't
 # invalidate the binary COPY layer below (and vice versa).
-COPY --from=sandbox_tools /tools/docker-entrypoint-sandbox.sh /usr/local/bin/docker-entrypoint-sandbox.sh
-COPY --from=sandbox_tools /tools/moatless-git-cred /usr/local/bin/moatless-git-cred
-COPY --from=sandbox_tools /tools/git-remote-git+https /usr/local/bin/git-remote-git+https
-RUN chmod +x /usr/local/bin/docker-entrypoint-sandbox.sh /usr/local/bin/moatless-git-cred /usr/local/bin/git-remote-git+https
+COPY --link --chmod=755 --from=sandbox_tools /tools/docker-entrypoint-sandbox.sh /usr/local/bin/docker-entrypoint-sandbox.sh
+COPY --link --chmod=755 --from=sandbox_tools /tools/moatless-git-cred /usr/local/bin/moatless-git-cred
+COPY --link --chmod=755 --from=sandbox_tools /tools/git-remote-git+https /usr/local/bin/git-remote-git+https
 # libgit2, which cargo fetches with by default, applies the global
 # `url.git+https://github.com/.insteadOf` but has no `git+https` transport, so a
 # github.com git dependency fails ("invalid argument: 'port'"). The git CLI runs
@@ -36,11 +40,8 @@ ENV CARGO_NET_GIT_FETCH_WITH_CLI=true
 
 # Volatile layers last — our Rust binaries change on every code edit.
 ARG TARGETARCH
-COPY --from=binaries ${TARGETARCH}/sandbox /usr/local/bin/sandbox
-COPY --from=binaries ${TARGETARCH}/moat /usr/local/bin/moat
-RUN chmod +x /usr/local/bin/sandbox /usr/local/bin/moat
-
-WORKDIR /opt/moatless
+COPY --link --chmod=755 --from=binaries ${TARGETARCH}/sandbox /usr/local/bin/sandbox
+COPY --link --chmod=755 --from=binaries ${TARGETARCH}/moat /usr/local/bin/moat
 
 # Sandbox runtime paths
 ENV HOME=/home/moatless
