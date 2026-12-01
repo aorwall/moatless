@@ -373,6 +373,7 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
     if state.config.workspace_sync_enabled && !restore_decision.skips_overlay() {
         workspace_sync::download_on_start(state).await;
     }
+    workspace_sync::refresh_git_indexes(&state.config.workspace_dir).await;
 
     // Report how the workspace was reconstituted so a resuming agent gets the
     // right restart note. A full S3 restore returns the tree as of the snapshot
