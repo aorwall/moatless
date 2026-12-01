@@ -1,24 +1,15 @@
 name: Build sandboxes
 
-# Chained off ci.yml's own completion, not an independent push trigger.
-# ci.yml is what actually rebuilds and republishes moatless-sandbox(-base)
-# to Docker Hub; a recipe's tag pins the base's :latest digest at generation
-# time (see generate-recipe.sh), so discovering recipes before that publish
-# lands would resolve against a stale digest and could skip a build the
-# content hash actually needs. workflow_run only fires after the referenced
-# workflow's run has fully finished, which removes the race without needing
-# to duplicate ci.yml's own path filters here — any CI run that republishes
-# the base flows through automatically, recipes/features or not.
+# Chained off ci.yml's completion rather than a push trigger: ci.yml
+# publishes moatless-sandbox(-base), to the prerelease registry from `main`
+# (`publish-prerelease`) and to Docker Hub from a `v*` tag (`build-sandbox-base`,
+# `build-sandbox`), and a recipe follows its base into the same registry. A
+# recipe's tag pins the base's `latest` digest (generate-recipe.sh), so
+# discovering before that publish lands would skip a build the hash needs.
 #
-# Deliberately does NOT gate on workflow_run.conclusion == 'success': ci.yml's
-# publish jobs (build-sandbox-base, build-sandbox) already self-gate on a
-# `v*` release tag and run independently of unrelated jobs elsewhere
-# in that same workflow (lints, the cross-crate census baseline, the
-# TypeScript type-check, ...). Requiring the *whole* CI run to be green here meant one
-# unrelated failing job silently blocked every recipe rebuild indefinitely,
-# even on a run where the base/sandbox images published fine. If a publish
-# job itself fails, generate-recipe.sh's imagetools-inspect just resolves the
-# previous (still valid) :latest digest, which is a safe fallback.
+# Deliberately does NOT gate on `workflow_run.conclusion == 'success'`: one
+# unrelated failing CI job (a lint, the type-check) would block every recipe
+# rebuild. A failed publish leaves the previous `latest` digest, which is safe.
 on:
   workflow_run:
     workflows: ["CI"]
@@ -29,14 +20,26 @@ on:
         description: 'Rebuild every recipe, ignoring the "tag already exists" skip'
         type: boolean
         default: false
+      registry:
+        description: 'Where the recipes and their base live'
+        type: choice
+        options: [prerelease, dockerhub]
+        default: prerelease
 
 concurrency:
   group: build-sandboxes-${{ github.ref }}
   cancel-in-progress: false
 
+# `generate-recipe.sh` resolves the base under `REGISTRY_ORG`, so it names
+# the whole registry path, not only a Docker Hub namespace.
 env:
-  REGISTRY_ORG: ${{ vars.REGISTRY_ORG || 'aorwall' }}
-  SANDBOX_RECIPE_IMAGE: ${{ vars.REGISTRY_ORG || 'aorwall' }}/moatless-sandbox-recipe
+  PRERELEASE: >-
+    ${{ (github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') ||
+    (github.event_name == 'workflow_dispatch' && inputs.registry == 'prerelease') }}
+  REGISTRY_ORG: >-
+    ${{ ((github.event_name == 'workflow_run' && github.event.workflow_run.head_branch == 'main') ||
+    (github.event_name == 'workflow_dispatch' && inputs.registry == 'prerelease')) &&
+    vars.PRERELEASE_REGISTRY || vars.REGISTRY_ORG || 'aorwall' }}
 
 jobs:
   # ── Enumerate docker/recipes/*.json, skip the ones already built ──
@@ -47,7 +50,11 @@ jobs:
     if: |
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.event == 'push' &&
-       startsWith(github.event.workflow_run.head_branch, 'v'))
+       (startsWith(github.event.workflow_run.head_branch, 'v') ||
+        (github.event.workflow_run.head_branch == 'main' && vars.PRERELEASE_REGISTRY != '')))
+    permissions:
+      contents: read
+      id-token: write
     outputs:
       matrix: ${{ steps.discover.outputs.matrix }}
     steps:
@@ -58,11 +65,34 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Select recipe image
+        run: echo "SANDBOX_RECIPE_IMAGE=${REGISTRY_ORG}/moatless-sandbox-recipe" >> "$GITHUB_ENV"
+
+      - name: Authenticate to AWS
+        if: env.PRERELEASE == 'true'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.PRERELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.PRERELEASE_AWS_REGION || 'eu-north-1' }}
+
+      - name: Log in to ECR
+        if: env.PRERELEASE == 'true'
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      # A prerelease build needs Docker Hub only for rate-limited public pulls.
       - name: Login to Docker Hub
+        continue-on-error: ${{ env.PRERELEASE == 'true' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}
           password: ${{ secrets.DOCKERHUB_TOKEN }}
+
+      # Off `main`, a prerelease build would move the aliases nonprod pulls.
+      - name: Require main for a prerelease dispatch
+        if: github.event_name == 'workflow_dispatch' && env.PRERELEASE == 'true' && github.ref != 'refs/heads/main'
+        run: |
+          echo "::error::A prerelease recipe build runs only from main."
+          exit 1
 
       - name: Discover
         id: discover
@@ -106,6 +136,9 @@ jobs:
     if: needs.discover.outputs.matrix != '{"include":[]}'
     runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
     environment: dockerhub
+    permissions:
+      contents: read
+      id-token: write
     strategy:
       fail-fast: false
       matrix: ${{ fromJson(needs.discover.outputs.matrix) }}
@@ -130,7 +163,23 @@ jobs:
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
+      - name: Select recipe image
+        run: echo "SANDBOX_RECIPE_IMAGE=${REGISTRY_ORG}/moatless-sandbox-recipe" >> "$GITHUB_ENV"
+
+      - name: Authenticate to AWS
+        if: env.PRERELEASE == 'true'
+        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        with:
+          role-to-assume: ${{ vars.PRERELEASE_ROLE_ARN }}
+          aws-region: ${{ vars.PRERELEASE_AWS_REGION || 'eu-north-1' }}
+
+      - name: Log in to ECR
+        if: env.PRERELEASE == 'true'
+        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+
+      # A prerelease build needs Docker Hub only for rate-limited public pulls.
       - name: Login to Docker Hub
+        continue-on-error: ${{ env.PRERELEASE == 'true' }}
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4
         with:
           username: ${{ secrets.DOCKERHUB_USERNAME }}

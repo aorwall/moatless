@@ -69,8 +69,8 @@ Pushing a `v*` tag cuts a release. CI then builds every backend and sandbox
 image on native AMD64 and ARM64 runners. Once both builds for an image succeed,
 it publishes the tag, a `:sha-<short>` tag and, unless the tag is a pre-release
 (`v1.2.0-rc.1`), `:latest` to Docker Hub under `REGISTRY_ORG`, along with the
-Helm chart at the tag's version. A push to `main` runs the checks and builds
-the AMD64 binaries, but publishes nothing.
+Helm chart at the tag's version. A push to `main` publishes nothing to Docker
+Hub; see the prerelease registry below.
 
 | Setting | Kind | Value |
 |---|---|---|
@@ -79,10 +79,17 @@ the AMD64 binaries, but publishes nothing.
 | `CI_RUNNER`, `CI_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs; `ubuntu-latest` when unset |
 | `CI_RUNNER_ARM64` | variable, optional | native Linux ARM64 runner label; `ubuntu-24.04-arm` when unset |
 
-A `workflow_dispatch` from any branch publishes nothing to Docker Hub. When
-the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` pushes the
-backend and sandbox images there instead, tagged `branch-<ref>` and
-`sha-<short>`, through the OIDC role in `PRERELEASE_ROLE_ARN` (ECR only).
+When the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` and
+`publish-prerelease-backend` push AMD64 images there through the OIDC role in
+`PRERELEASE_ROLE_ARN` (ECR only), tagged `sha-<short>` and:
+
+- on a push to `main`, `latest`, for each image the push changed. The backend
+  waits for the Rust tests. `build-sandboxes.yml` then builds the recipes
+  there too, so a deployment can follow `main` from this registry.
+- on a `workflow_dispatch`, `branch-<ref>` (`latest` from `main`), for every
+  image. Dispatch once from `main` to seed `latest` in an empty registry.
+
+A `workflow_dispatch` publishes nothing to Docker Hub.
 
 Restrict the `dockerhub` environment to the `v*` tag pattern. A job that names a runner label
 no runner serves stays queued for 24 hours and is then cancelled, with no error.
