@@ -68,7 +68,7 @@ jobs:
     name: mini-swe-agent bridge contracts
     needs: detect-changes
     if: needs.detect-changes.outputs.mini-swe-bridge == 'true'
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 15
     permissions:
       contents: read
@@ -271,7 +271,7 @@ jobs:
     name: Rust architecture
     # Bot PR gate: see `detect-changes`.
     if: (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor))
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     container:
       image: rust:1.97-bookworm
     timeout-minutes: 10
@@ -425,7 +425,7 @@ jobs:
   # unchanged lockfile is exactly what it exists to catch.
   cargo-deny:
     name: Cargo deny
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     container:
       image: rust:1.97-bookworm
     timeout-minutes: 10
@@ -490,7 +490,7 @@ jobs:
       (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor)) &&
       (github.event_name == 'pull_request' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     container:
       image: rust:1.97-bookworm
     # Only `scripts/sqlx-prepare.sh --check` connects; reachable by its label.
@@ -657,7 +657,7 @@ jobs:
       (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor)) &&
       (github.event_name == 'pull_request' ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     container:
       image: rust:1.97-bookworm
     # `#[sqlx::test]` creates and drops a database per test, so the role it
@@ -902,7 +902,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: ${{ fromJSON(startsWith(github.ref, 'refs/tags/v') && '["amd64","arm64"]' || '["amd64"]') }}
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     # Build inside Debian 12 (bookworm) container so the binaries link against
     # GLIBC 2.36 or older, compatible with the runtime images.
     container:
@@ -1235,7 +1235,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       needs.detect-changes.outputs.dockerfile-e2e == 'true'
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     timeout-minutes: 45
     permissions:
       contents: read
@@ -1295,7 +1295,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1354,7 +1354,7 @@ jobs:
     if: >-
       github.event_name == 'pull_request' &&
       needs.detect-changes.outputs.sandbox-base == 'true'
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
@@ -1419,7 +1419,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1485,7 +1485,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1549,7 +1549,7 @@ jobs:
       fail-fast: false
       matrix:
         arch: [amd64, arm64]
-    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ matrix.arch == 'arm64' && (vars.CI_RUNNER_ARM64 || 'ubuntu-24.04-arm') || vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -1635,7 +1635,7 @@ jobs:
     if: >-
       !cancelled() && contains(needs.*.result, 'success') &&
       startsWith(github.ref, 'refs/tags/v')
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       # `imagetools` builds nothing, so no BuildKit container to boot: creating
@@ -1719,7 +1719,7 @@ jobs:
        needs.detect-changes.outputs.sandbox-tools == 'true' ||
        needs.detect-changes.outputs.sandbox-base == 'true' ||
        needs.detect-changes.outputs.sandbox-image == 'true')
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     permissions:
       contents: read
       id-token: write
@@ -1901,7 +1901,7 @@ jobs:
        (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/'))) &&
       (github.event_name == 'workflow_dispatch' ||
        (needs.detect-changes.outputs.docker-backend == 'true' && needs.rust-test.result == 'success'))
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     permissions:
       contents: read
       id-token: write

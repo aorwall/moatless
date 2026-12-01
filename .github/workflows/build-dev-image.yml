@@ -49,7 +49,7 @@ concurrency:
 jobs:
   publish-sandbox-dev:
     name: Build & push moatless-dev
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     environment: dockerhub
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7

@@ -77,6 +77,7 @@ Hub; see the prerelease registry below.
 | `DOCKERHUB_USERNAME`, `DOCKERHUB_TOKEN` | secrets of the `dockerhub` environment | a Docker Hub token with write access to `REGISTRY_ORG` |
 | `REGISTRY_ORG` | variable, optional | the Docker Hub namespace; `aorwall` when unset |
 | `CI_RUNNER`, `CI_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs; `ubuntu-latest` when unset |
+| `CI_DOCKER_RUNNER`, `CI_DOCKER_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs that need a Docker daemon: image builds, job containers and service containers; `ubuntu-latest` when unset |
 | `CI_RUNNER_ARM64` | variable, optional | native Linux ARM64 runner label; `ubuntu-24.04-arm` when unset |
 
 When the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` and

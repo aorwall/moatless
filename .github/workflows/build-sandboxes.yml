@@ -45,7 +45,7 @@ jobs:
   # ── Enumerate docker/recipes/*.json, skip the ones already built ──
   discover:
     name: Discover recipes needing a build
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER || 'ubuntu-latest' }}
     environment: dockerhub
     if: |
       github.event_name == 'workflow_dispatch' ||
@@ -134,7 +134,7 @@ jobs:
     name: Build & push ${{ matrix.alias }}
     needs: discover
     if: needs.discover.outputs.matrix != '{"include":[]}'
-    runs-on: ${{ vars.CI_RUNNER_LARGE || 'ubuntu-latest' }}
+    runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     environment: dockerhub
     permissions:
       contents: read
