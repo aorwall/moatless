@@ -91,11 +91,15 @@ _Avoid_: integration (that is an **Adapter**)
 A network profile, defined in `SANDBOX_EGRESS_ZONES`, whose Sandboxes reach
 the outside only through that zone's **Zone gateway**. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
-`CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`.
+`CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
+unless a shared zone sets `observe`: it then opens and is logged as one the
+zone would refuse.
 A zone's own **Zone gateway** admits a Workspace only through its
 **Identity grant**; the **Shared zone gateway** admits every pod with the
 zone's profile. A `privileged` zone's pods have no DNS, no `dockerAccess` and
-no user secrets; any other zone may set `dns`.
+no user secrets; any other zone may set `dns`, or `steerDns`: its pods then
+resolve every outside name to the **Shared zone gateway**, which forwards
+TLS by its SNI and plain HTTP by its `Host`, so a tool needs no proxy setting.
 _Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
 
 **Zone gateway**:
@@ -115,7 +119,9 @@ _Avoid_: proxied secret (that is a **Service proxy**'s credential)
 **Shared zone gateway**:
 One credential-free Envoy `CONNECT` proxy that serves every non-privileged
 **Egress zone** with `sharedGateway: true`. It names no zone in its check, so
-the backend takes the zone from the caller pod's network profile.
+the backend takes the zone from the caller pod's network profile. For a
+`steerDns` zone it also resolves names and forwards TLS and plain HTTP
+without terminating them.
 
 **Org sync**:
 The backend job that registers every repository of a configured GitHub

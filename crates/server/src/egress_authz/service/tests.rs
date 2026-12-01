@@ -10,6 +10,8 @@ use super::*;
 const SANDBOX_IP: &str = "10.0.1.5";
 /// A pod on the `user` profile, a shared-gateway zone.
 const USER_IP: &str = "10.0.1.7";
+/// A pod on the `audit` profile, a shared-gateway zone that observes.
+const AUDIT_IP: &str = "10.0.1.8";
 
 struct Pods;
 
@@ -28,6 +30,10 @@ impl SandboxPods for Pods {
             USER_IP => Some(SandboxPod {
                 sandbox_id: "task-3".into(),
                 network_profile: Some("user".into()),
+            }),
+            AUDIT_IP => Some(SandboxPod {
+                sandbox_id: "task-4".into(),
+                network_profile: Some("audit".into()),
             }),
             _ => None,
         })
@@ -67,7 +73,10 @@ fn zones() -> EgressZones {
             "privileged":true},
         "user":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
             "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"dns":true,
-            "allowedHosts":[".github.com","pypi.org"]}}"#;
+            "allowedHosts":[".github.com","pypi.org"]},
+        "audit":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
+            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"observe":true,
+            "allowedHosts":["pypi.org"]}}"#;
     EgressZones::from_env(|key| match key {
         "SANDBOX_EGRESS_ZONES" => Some(zones.to_string()),
         "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".into()),
@@ -123,6 +132,16 @@ fn connect(source: &str, authority: &str) -> ZoneRequest {
         headers: Vec::new(),
         body: Vec::new(),
         body_complete: true,
+    }
+}
+
+/// A TLS `ClientHello` the shared zone gateway's 443 listener read.
+fn sni(source: &str, server_name: &str) -> ZoneRequest {
+    ZoneRequest {
+        method: String::new(),
+        host: server_name.into(),
+        port: Some(443),
+        ..connect(source, server_name)
     }
 }
 
@@ -242,6 +261,35 @@ async fn a_shared_zone_refuses_another_host_or_port() {
     assert!(message.contains("port 22"), "{message}");
     let (_, message) = denied(authz.check(&connect(USER_IP, "evilgithub.com:443")).await);
     assert!(message.contains("does not reach"), "{message}");
+}
+
+#[tokio::test]
+async fn an_observing_zone_tunnels_outside_its_allowlist_but_still_needs_its_pod() {
+    let authz = authz_with(None);
+    for (authority, would_refuse) in [
+        ("pypi.org:443", None),
+        ("example.com:443", Some("host_not_allowed")),
+        ("pypi.org:22", Some("port_not_allowed")),
+    ] {
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        assert!(
+            authz
+                .decide(&connect(AUDIT_IP, authority), &mut seen)
+                .await
+                .is_ok(),
+            "{authority}"
+        );
+        assert_eq!(seen.observed, would_refuse, "{authority}");
+    }
+    let (status, _) = denied(authz.check(&connect("10.0.1.9", "pypi.org:443")).await);
+    assert_eq!(status, 403);
+    // A pod outside every shared zone, on the shared gateway.
+    let (status, _) = denied(authz.check(&connect(SANDBOX_IP, "pypi.org:443")).await);
+    assert_eq!(status, 403);
 }
 
 #[tokio::test]
@@ -474,4 +522,42 @@ async fn without_network_secrets_a_placeholder_is_refused() {
     let (status, _) = denied(authz(Some("smoke")).check(&request).await);
 
     assert_eq!(status, 403);
+}
+
+#[tokio::test]
+async fn a_shared_zone_judges_a_server_name_as_it_judges_a_tunnel() {
+    let authz =
+        authz_with(None).with_storage_host(Some("workspaces.s3.eu-north-1.amazonaws.com".into()));
+    assert!(allowed(authz.check(&sni(USER_IP, "pypi.org")).await));
+    assert!(allowed(
+        authz
+            .check(&sni(USER_IP, "workspaces.s3.eu-north-1.amazonaws.com"))
+            .await
+    ));
+    let (status, message) = denied(authz.check(&sni(USER_IP, "example.com")).await);
+    assert_eq!(status, 403);
+    assert!(message.contains("does not reach example.com"), "{message}");
+}
+
+#[tokio::test]
+async fn a_nameless_request_is_refused_even_by_an_observing_zone() {
+    let authz = authz_with(None);
+    for source in [USER_IP, AUDIT_IP] {
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        let refusal = authz.decide(&sni(source, ""), &mut seen).await.unwrap_err();
+        assert_eq!(refusal.reason(), "no_host_name", "{source}");
+    }
+}
+
+#[tokio::test]
+async fn plain_http_through_the_shared_gateway_needs_its_port_allowed() {
+    let mut plain = connect(USER_IP, "pypi.org");
+    plain.method = "GET".into();
+    plain.port = Some(80);
+    let (_, message) = denied(authz_with(None).check(&plain).await);
+    assert!(message.contains("port 80"), "{message}");
 }

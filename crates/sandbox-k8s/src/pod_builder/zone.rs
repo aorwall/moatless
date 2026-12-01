@@ -1,7 +1,9 @@
 //! What an egress zone adds to a pod: the gateway env, `/etc/hosts` aliases in
 //! place of DNS, and a trust bundle holding the zone's private CA.
 
-use k8s_openapi::api::core::v1::{ConfigMapVolumeSource, HostAlias};
+use k8s_openapi::api::core::v1::{
+    ConfigMapVolumeSource, HostAlias, PodDNSConfig, PodDNSConfigOption,
+};
 use moatless_core::egress_zones::EgressZone;
 
 use super::env::env_var;
@@ -167,6 +169,24 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
         });
     }
     aliases
+}
+
+/// The DNS of a [`EgressZone::steer_dns`] pod: the shared zone gateway's
+/// resolver alone, with the cluster's search path so short Service names
+/// still resolve. Pair it with `dnsPolicy: None`.
+pub(super) fn zone_dns(config: &Config, zone: &EgressZone) -> Option<PodDNSConfig> {
+    zone.steer_dns.then(|| PodDNSConfig {
+        nameservers: Some(vec![zone.cluster_ip.to_string()]),
+        searches: Some(vec![
+            format!("{}.svc.cluster.local", config.sandbox.namespace),
+            "svc.cluster.local".to_string(),
+            "cluster.local".to_string(),
+        ]),
+        options: Some(vec![PodDNSConfigOption {
+            name: Some("ndots".to_string()),
+            value: Some("5".to_string()),
+        }]),
+    })
 }
 
 /// The volumes, sandbox mounts and init container that build the trust bundle.

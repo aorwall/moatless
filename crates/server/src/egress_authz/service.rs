@@ -8,6 +8,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use moatless_core::egress_zones::{EgressZone, EgressZones, host_matches};
 use moatless_core::service_proxies::Injection;
+use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use tracing::{info, warn};
 
 use super::network_secrets::{NetworkSecrets, SwapError};
@@ -23,10 +24,11 @@ pub(crate) struct ZoneRequest {
     /// gateway.
     pub zone: Option<String>,
     pub source: IpAddr,
-    /// `:authority`, with or without a port.
+    /// `:authority`, with or without a port, or a TLS `ClientHello`'s SNI.
     pub host: String,
-    /// The port in [`Self::host`], if it names one.
+    /// The port in [`Self::host`], else the gateway listener's.
     pub port: Option<u16>,
+    /// Empty for a TLS `ClientHello`.
     pub method: String,
     pub path: String,
     /// Lowercase names, a repeated header's values joined with `,`.
@@ -35,6 +37,14 @@ pub(crate) struct ZoneRequest {
     /// False when the gateway sent a prefix of the body, or none of it: the
     /// service route's body rules and size limit would judge the wrong bytes.
     pub body_complete: bool,
+}
+
+impl ZoneRequest {
+    /// True iff the gateway passes the request on as it came, rather than
+    /// terminating it: a `CONNECT`, or anything through the shared zone gateway.
+    pub fn forwarded(&self) -> bool {
+        self.zone.is_none() || self.method.eq_ignore_ascii_case("CONNECT")
+    }
 }
 
 /// What the gateway does with the request.
@@ -61,6 +71,8 @@ enum Refusal {
     WrongProfile(String),
     #[error("This sandbox's network profile names no zone the shared zone gateway serves")]
     NotShared,
+    #[error("The request names no host: a TLS ClientHello without SNI, or HTTP without Host")]
+    NoHostName,
     #[error("{0}")]
     Caller(CallerError),
     #[error("No WORKSPACE_IDENTITY_GRANTS entry gives this Workspace the `{0}` zone")]
@@ -89,6 +101,7 @@ impl Refusal {
             Self::UnknownCaller => "unknown_caller",
             Self::WrongProfile(_) => "wrong_profile",
             Self::NotShared => "not_shared",
+            Self::NoHostName => "no_host_name",
             Self::Caller(CallerError::Upstream(_)) | Self::Lookup(_) => "lookup_failed",
             Self::Caller(_) => "sandbox_gone",
             Self::NotGranted(_) => "not_granted",
@@ -154,6 +167,8 @@ const SHARED_LABEL: &str = "shared";
 struct Seen {
     zone: Option<String>,
     sandbox: Option<SandboxScope>,
+    /// The reason an observing zone let the request through anyway.
+    observed: Option<&'static str>,
 }
 
 impl EgressAuthz {
@@ -187,6 +202,7 @@ impl EgressAuthz {
         let mut seen = Seen {
             zone: request.zone.clone(),
             sandbox: None,
+            observed: None,
         };
         let outcome = self.decide(request, &mut seen).await;
         let zone = seen.zone.unwrap_or_else(|| SHARED_LABEL.to_string());
@@ -196,7 +212,7 @@ impl EgressAuthz {
                 metrics::counter!(
                     "moatless_egress_authz_total",
                     "zone" => zone,
-                    "outcome" => "allow"
+                    "outcome" => if seen.observed.is_some() { "observed" } else { "allow" }
                 )
                 .increment(1);
                 Verdict::Allow { headers, remove }
@@ -291,31 +307,16 @@ impl EgressAuthz {
         }
 
         let host = host_only(&request.host);
-        if request.method.eq_ignore_ascii_case("CONNECT") {
-            if !request
-                .port
-                .is_some_and(|port| zone.allowed_ports.contains(&port))
-            {
-                return Err(Refusal::PortNotAllowed {
-                    zone: name,
-                    port: request
-                        .port
-                        .map_or_else(|| "(none)".to_string(), |p| p.to_string()),
-                });
+        if request.forwarded() {
+            // Refused even when observing: no allowlist entry can match it.
+            if host.is_empty() {
+                return Err(Refusal::NoHostName);
             }
-            let granted = grant
-                .as_ref()
-                .filter(|g| g.network_profile.as_deref() == Some(name.as_str()))
-                .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
-            let storage = self
-                .storage_host
-                .as_deref()
-                .is_some_and(|storage| storage.eq_ignore_ascii_case(host));
-            if !(zone.allows_host(host) || granted || storage) {
-                return Err(Refusal::HostNotAllowed {
-                    zone: name,
-                    host: host.to_string(),
-                });
+            if let Some(refusal) = self.tunnel_refusal(zone, &name, request, host, grant.as_ref()) {
+                if !zone.observe {
+                    return Err(refusal);
+                }
+                seen.observed = Some(refusal.reason());
             }
         } else if host.eq_ignore_ascii_case(&zone.gateway_host)
             && request.path.starts_with(PROXY_PREFIX)
@@ -327,9 +328,9 @@ impl EgressAuthz {
                 host: host.to_string(),
             });
         }
-        // A tunnel's headers never reach its host, so only a request the
-        // gateway terminates can carry a network secret.
-        let swap = if request.method.eq_ignore_ascii_case("CONNECT") {
+        // No network secret on a forwarded request: a tunnel's headers never
+        // reach the gateway, and plain HTTP would carry the secret in clear.
+        let swap = if request.forwarded() {
             super::network_secrets::Swap::default()
         } else {
             self.swap_secrets(&name, scope, request).await?
@@ -344,9 +345,44 @@ impl EgressAuthz {
             method = %request.method,
             path = %request.path,
             network_secrets = ?swap.keys,
+            would_refuse = seen.observed,
             "Allowed an egress zone request"
         );
         Ok((swap.headers, Vec::new()))
+    }
+
+    /// Why `zone` would refuse to forward a request to `host`, or `None` when it
+    /// allows one: an allowed port, and an allowed, granted or storage host.
+    fn tunnel_refusal(
+        &self,
+        zone: &EgressZone,
+        name: &str,
+        request: &ZoneRequest,
+        host: &str,
+        grant: Option<&WorkspaceIdentityGrant>,
+    ) -> Option<Refusal> {
+        if !request
+            .port
+            .is_some_and(|port| zone.allowed_ports.contains(&port))
+        {
+            return Some(Refusal::PortNotAllowed {
+                zone: name.to_string(),
+                port: request
+                    .port
+                    .map_or_else(|| "(none)".to_string(), |p| p.to_string()),
+            });
+        }
+        let granted = grant
+            .filter(|g| g.network_profile.as_deref() == Some(name))
+            .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
+        let storage = self
+            .storage_host
+            .as_deref()
+            .is_some_and(|storage| storage.eq_ignore_ascii_case(host));
+        (!(zone.allows_host(host) || granted || storage)).then(|| Refusal::HostNotAllowed {
+            zone: name.to_string(),
+            host: host.to_string(),
+        })
     }
 
     /// The headers that carry a network secret, with its value in place of

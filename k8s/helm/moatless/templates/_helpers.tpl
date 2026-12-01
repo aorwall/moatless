@@ -675,13 +675,20 @@ The shared zone gateway's Service FQDN, which every `sharedGateway` zone's
 {{/*
 The shared zone gateway's Envoy config: a credential-free CONNECT proxy on
 3128. ext_authz runs before the forward proxy resolves the host, so a refused
-host is never looked up. Any other request gets 403 without a check.
+host is never looked up. Any other request gets 403 without a check. With
+`steer`, it also forwards TLS by SNI on 443 and plain HTTP by Host on 80.
 `@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
-Takes a dict: authzHost, authzPort, dnsLookupFamily, idleTimeout.
+Takes a dict: authzHost, authzPort, dnsLookupFamily, idleTimeout, steer.
 */}}
 {{- define "moatless.zoneSharedGatewayEnvoy" -}}
 {{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" .dnsLookupFamily -}}
 node: {id: zone-shared, cluster: zone-shared}
+{{- if .steer }}
+bootstrap_extensions:
+  - name: envoy.bootstrap.internal_listener
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
+{{- end }}
 admin:
   address:
     socket_address: {address: 0.0.0.0, port_value: 9901}
@@ -726,7 +733,103 @@ static_resources:
                   - name: envoy.filters.http.router
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    {{- if .steer }}
+    {{- /* Deliberately two listeners: `sni_dynamic_forward_proxy` resolves the
+    SNI when a connection opens, before any check, so in one chain every
+    refused name would still reach public DNS. `tls` checks and waits for the
+    ClientHello; only then does `tls_checked` see the connection. */}}
+    - name: tls
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 443}
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.ext_authz
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.ext_authz.v3.ExtAuthz
+                stat_prefix: tls_authz
+                transport_api_version: V3
+                failure_mode_allow: false
+                include_tls_session: true
+                send_tls_alert_on_denial: true
+                grpc_service:
+                  envoy_grpc: {cluster_name: moatless_authz}
+                  timeout: 2s
+                  initial_metadata:
+                    - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: tls_handoff
+                cluster: tls_checked
+                idle_timeout: {{ .idleTimeout }}
+                upstream_connect_mode: ON_DOWNSTREAM_DATA
+                max_early_data_bytes: 65536
+    - name: tls_checked
+      internal_listener: {}
+      listener_filters:
+        - name: envoy.filters.listener.tls_inspector
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.sni_dynamic_forward_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+                port_value: 443
+                dns_cache_config: {{ toJson $dnsCache }}
+            - name: envoy.filters.network.tcp_proxy
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+                stat_prefix: tls_forward
+                cluster: zone_forward
+                idle_timeout: {{ .idleTimeout }}
+    - name: plain
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 80}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: plain
+                stream_idle_timeout: {{ .idleTimeout }}
+                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
+                route_config:
+                  virtual_hosts:
+                    - name: plain
+                      domains: ["*"]
+                      routes:
+                        - match: {prefix: "/"}
+                          route:
+                            cluster: zone_forward
+                            # A download lasts as long as it keeps moving.
+                            timeout: 0s
+                            idle_timeout: {{ .idleTimeout }}
+                http_filters:
+                  {{- include "moatless.zoneGatewayAuthz" (dict) | nindent 18 }}
+                  - name: envoy.filters.http.dynamic_forward_proxy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+                      dns_cache_config: {{ toJson $dnsCache }}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    {{- end }}
   clusters:
+    {{- if .steer }}
+    - name: tls_checked
+      load_assignment:
+        cluster_name: tls_checked
+        endpoints:
+          - lb_endpoints:
+              - endpoint:
+                  address:
+                    envoy_internal_address: {server_listener_name: tls_checked}
+    {{- end }}
     - name: moatless_authz
       type: STRICT_DNS
       connect_timeout: 2s
@@ -806,4 +909,31 @@ credential_provider:
           match_typed_subject_alt_names:
             - san_type: DNS
               matcher: {exact: {{ .sni | quote }}}
+{{- end -}}
+
+{{/*
+The shared zone gateway's CoreDNS config for `steerDns` zones: the cluster
+domain, reverse lookups and `passthroughDomains` go to the cluster DNS, and
+every other name is answered with the gateway's IP and never leaves the
+cluster. No AAAA or HTTPS records, so a client neither bypasses the IPv4
+gateway nor hides its SNI behind ECH. Takes a dict: clusterIp, passthrough.
+*/}}
+{{- define "moatless.zoneResolverCorefile" -}}
+{{- range concat (list "cluster.local" "in-addr.arpa" "ip6.arpa") .passthrough }}
+{{ trimPrefix "." . }}:53 {
+    errors
+    cache 30
+    forward . /etc/resolv.conf
+}
+{{- end }}
+.:53 {
+    errors
+    ready :8181
+    template IN A {
+        answer "{{ "{{ .Name }}" }} 30 IN A {{ .clusterIp }}"
+    }
+    template ANY ANY {
+        rcode NOERROR
+    }
+}
 {{- end -}}

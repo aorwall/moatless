@@ -10,6 +10,7 @@ use envoy_types::ext_authz::v3::pb::{
 use envoy_types::ext_authz::v3::{
     CheckRequestExt, CheckResponseExt, DeniedHttpResponseBuilder, OkHttpResponseBuilder,
 };
+use envoy_types::pb::envoy::config::core::v3::{address, socket_address::PortSpecifier};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
@@ -55,6 +56,8 @@ impl Authorization for AuthzService {
 }
 
 /// The [`ZoneRequest`] a `CheckRequest` describes, or why it describes none.
+/// A network filter's check carries no HTTP request: the shared zone gateway
+/// sends one per TLS connection, named by its SNI.
 fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
     let attributes = check
         .attributes
@@ -66,11 +69,37 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
         .ok_or("The check carries no source address")?
         .parse()
         .map_err(|e| format!("The source address is not an IP: {e}"))?;
-    let http = attributes
+    let listener_port = attributes
+        .destination
+        .as_ref()
+        .and_then(|peer| peer.address.as_ref())
+        .and_then(|address| match &address.address {
+            Some(address::Address::SocketAddress(socket)) => match socket.port_specifier {
+                Some(PortSpecifier::PortValue(port)) => u16::try_from(port).ok(),
+                _ => None,
+            },
+            _ => None,
+        });
+    let Some(http) = attributes
         .request
         .as_ref()
         .and_then(|request| request.http.as_ref())
-        .ok_or("The check carries no HTTP request")?;
+    else {
+        return Ok(ZoneRequest {
+            zone,
+            source,
+            host: attributes
+                .tls_session
+                .as_ref()
+                .map_or_default(|tls| tls.sni.to_ascii_lowercase()),
+            port: listener_port,
+            method: String::new(),
+            path: String::new(),
+            headers: Vec::new(),
+            body: Vec::new(),
+            body_complete: true,
+        });
+    };
     let body = if http.raw_body.is_empty() {
         http.body.clone().into_bytes()
     } else {
@@ -86,7 +115,8 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
     let port = http
         .host
         .rsplit_once(':')
-        .and_then(|(_, port)| port.parse().ok());
+        .and_then(|(_, port)| port.parse().ok())
+        .or(listener_port);
     Ok(ZoneRequest {
         zone,
         source,
@@ -182,13 +212,26 @@ pub(crate) fn spawn_egress_authz_server(
 
 #[cfg(test)]
 mod tests {
-    use envoy_types::pb::envoy::config::core::v3::{Address, SocketAddress, address};
+    use envoy_types::pb::envoy::config::core::v3::{Address, SocketAddress};
     use envoy_types::pb::envoy::service::auth::v3::AttributeContext;
     use envoy_types::pb::envoy::service::auth::v3::attribute_context::{
-        HttpRequest, Peer, Request as AttrRequest,
+        HttpRequest, Peer, Request as AttrRequest, TlsSession,
     };
 
     use super::*;
+
+    fn peer(ip: &str, port: u32) -> Peer {
+        Peer {
+            address: Some(Address {
+                address: Some(address::Address::SocketAddress(SocketAddress {
+                    address: ip.to_string(),
+                    port_specifier: Some(PortSpecifier::PortValue(port)),
+                    ..Default::default()
+                })),
+            }),
+            ..Default::default()
+        }
+    }
 
     fn check(ip: &str, zone: Option<&str>) -> CheckRequest {
         CheckRequest {
@@ -254,6 +297,43 @@ mod tests {
         assert_eq!(request.host, "pypi.org:443");
         assert_eq!(request.port, Some(443));
         assert!(request.body.is_empty());
+    }
+
+    #[test]
+    fn a_network_check_is_named_by_its_sni_and_listener_port() {
+        let mut tls = check("10.0.1.5", None);
+        let attributes = tls.attributes.as_mut().unwrap();
+        attributes.request = None;
+        attributes.tls_session = Some(TlsSession {
+            sni: "PyPI.org".to_string(),
+        });
+        attributes.destination = Some(peer("172.20.0.51", 443));
+        let request = zone_request(&tls).unwrap();
+        assert_eq!(request.zone, None);
+        assert_eq!(request.host, "pypi.org");
+        assert_eq!(request.port, Some(443));
+        assert!(request.method.is_empty());
+        assert!(request.forwarded());
+
+        tls.attributes.as_mut().unwrap().tls_session = None;
+        assert_eq!(
+            zone_request(&tls).unwrap().host,
+            "",
+            "a ClientHello without SNI"
+        );
+    }
+
+    #[test]
+    fn plain_http_without_a_port_takes_the_listeners() {
+        let mut plain = check("10.0.1.5", None);
+        let attributes = plain.attributes.as_mut().unwrap();
+        attributes.destination = Some(peer("172.20.0.51", 80));
+        let http = attributes.request.as_mut().unwrap().http.as_mut().unwrap();
+        http.method = "GET".to_string();
+        http.host = "deb.debian.org".to_string();
+        let request = zone_request(&plain).unwrap();
+        assert_eq!(request.port, Some(80));
+        assert!(request.forwarded());
     }
 
     #[test]

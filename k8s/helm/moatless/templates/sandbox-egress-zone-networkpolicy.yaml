@@ -26,6 +26,9 @@ default valid. They would open a route around a privileged zone's gateway. */}}
 {{- if and $zone.privileged $zone.dns }}
 {{- fail (printf "egressZones.zones.%s is privileged, so it refuses dns" $profile) }}
 {{- end }}
+{{- if and $zone.steerDns (or (not $zone.sharedGateway) $zone.dns) }}
+{{- fail (printf "egressZones.zones.%s sets steerDns, which needs sharedGateway and refuses dns" $profile) }}
+{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -70,6 +73,20 @@ spec:
         - protocol: TCP
           port: {{ . }}
         {{- end }}
+    {{- if $zone.steerDns }}
+    - to:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $policy.gatewayNamespace }}
+          podSelector:
+            matchLabels:
+              {{- toYaml $policy.gatewayPodLabels | nindent 14 }}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 80}
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
+    {{- end }}
     {{- if $zone.dns }}
     {{- toYaml $.Values.egressZones.sandboxDnsEgress | nindent 4 }}
     {{- end }}

@@ -451,6 +451,8 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | A Workspace's own `JAVA_TOOL_OPTIONS` drops the zone's JVM proxy flags | `crates/sandbox-k8s/src/pod_builder/zone.rs::merge_java_proxy_options` merges the pod env only; `get_credentials` delivers Workspace `env_vars` again, and they replace the pod value | When a JVM tool in a proxied zone times out and its Workspace sets `JAVA_TOOL_OPTIONS`. Then merge the flags in the sandbox's env overlay too |
+| The shared zone gateway may forward to a private or link-local address | `k8s/helm/moatless/templates/_helpers.tpl::moatless.zoneSharedGatewayEnvoy` sets no `resolved_address_filter` on `zone_forward`; only the gateway's NetworkPolicy (`sharedGateway.egress`) stops it | When `sharedGateway.egress` opens port 80 or a private range. Then filter loopback, RFC 1918 and link-local addresses in the DNS cache |
+| SNI and `Host` forwarding cannot see domain fronting or HTTP/2 connection reuse inside an allowed CDN | `k8s/helm/moatless/templates/_helpers.tpl::moatless.zoneSharedGatewayEnvoy` checks the SNI once per connection and passes TLS through | When a `steerDns` zone allows a host on a shared CDN that another tenant could front. Then move that host to a TLS-terminating zone gateway |
 
 ## GitHub proxy policy
 

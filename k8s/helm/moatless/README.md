@@ -794,8 +794,8 @@ one of these settings:
 - `networkPolicy` selects a gateway you run elsewhere.
 
 For each zone the chart renders a NetworkPolicy. That policy allows egress to
-the backend, the zone's gateway pods, DNS when the zone sets `dns: true`, and
-`extraEgress`. The base sandbox policies leave these pods out. The backend
+the backend, the zone's gateway pods, DNS when the zone sets `dns: true`, the
+gateway's 443, 80 and 53 when it sets `steerDns: true`, and `extraEgress`. The base sandbox policies leave these pods out. The backend
 gives a zone pod `hostAliases` for these hosts:
 
 - the gateway;
@@ -835,6 +835,12 @@ profile, and that zone must set `sharedGateway`. Then:
   has no such name, so its zones cannot sync. A refusal is
   logged and counted in `moatless_egress_authz_total` with the outcome
   `host_not_allowed` or `port_not_allowed`.
+- A shared zone with `observe: true` opens such a tunnel anyway, to learn its
+  allowlist. The log line `Allowed an egress zone request` carries
+  `would_refuse`, and the outcome is `observed`. The caller and grant checks
+  still apply. A backend older than this key refuses to start on it.
+  `observed` does not mean the tunnel works: `sharedGateway.egress` still
+  bounds it, so a port outside it times out.
 
 A zone with `proxyUrl` sets `HTTPS_PROXY`, `NO_PROXY` (`noProxy`, or the
 backend's default), the JVM's `JAVA_TOOL_OPTIONS` proxy flags, and the same
@@ -846,8 +852,8 @@ With `egressZones.sharedGateway.enabled`, the chart renders these in
 `egressZones.gateways.namespace`: a ServiceAccount with no token, the Envoy
 ConfigMap, a Deployment, a Service at `sharedGateway.clusterIp` on port 3128, a
 PodDisruptionBudget and a NetworkPolicy. The gateway holds no credential. It
-answers 403 to any request other than `CONNECT`, and 503 when the backend is
-unreachable. It resolves a host only after the backend allows the tunnel.
+answers 403 on port 3128 to any request other than `CONNECT`, and 503 when
+the backend is unreachable. It resolves a host only after the backend allows the tunnel.
 
 Each zone with `sharedGateway: true` must set:
 
@@ -859,6 +865,26 @@ Each zone with `sharedGateway: true` must set:
 `0.0.0.0/0` on 443 except RFC 1918. `egressZones.sandboxDnsEgress` holds the
 DNS rule a `dns: true` zone adds. Scale the Deployment to 0 to stop all
 outbound HTTPS from the shared zones; in-cluster traffic keeps working.
+
+A shared zone may set `steerDns: true` in place of `dns`. Then:
+
+- The zone's pods use the gateway's IP as their only nameserver. A CoreDNS
+  sidecar resolves the cluster domain and `sharedGateway.resolver.passthroughDomains`
+  through the cluster DNS, and answers every other name with the gateway's IP.
+  It returns no AAAA or HTTPS records. No other query leaves the cluster.
+- Envoy also listens on 443 and 80. On 443 the backend checks the TLS SNI and
+  the connection passes through untouched. On 80 it checks the `Host`. Both
+  take the same allowlist, `allowedPorts` and `observe` as a `CONNECT`, so a
+  tool that ignores `HTTPS_PROXY` works without a proxy setting. Plain HTTP
+  also needs port 80 in the zone's `allowedPorts` and in `sharedGateway.egress`,
+  or it passes the check and then times out at the gateway's NetworkPolicy.
+- A ClientHello without SNI is refused as `no_host_name`, even when observing.
+- The gateway pod sets the safe sysctl `net.ipv4.ip_unprivileged_port_start=0`
+  to bind 443, 80 and 53 without root.
+- List in `passthroughDomains` every domain a zone reaches by name without
+  HTTP, such as an RDS host for `psql`. Its names resolve to their real
+  addresses, so the zone's NetworkPolicy must allow those.
+- Scaling the gateway to 0 also stops the zone's DNS, including cluster names.
 
 #### The chart's zone gateway
 

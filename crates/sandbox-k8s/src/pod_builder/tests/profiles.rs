@@ -316,20 +316,54 @@ fn a_privileged_zone_withholds_the_deployment_env() {
 }
 
 fn shared_zone_config() -> Config {
+    shared_zone_config_with(r#""dns":true"#)
+}
+
+/// A `user` zone on the shared gateway, its DNS setting given as `dns`.
+fn shared_zone_config_with(dns: &str) -> Config {
     let mut config = test_config();
-    let zones = r#"{"user":{"gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
-        "clusterIp":"172.20.0.51","sharedGateway":true,"dns":true,
+    let zones = format!(
+        r#"{{"user":{{"gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
+        "clusterIp":"172.20.0.51","sharedGateway":true,{dns},
         "proxyUrl":"http://zone-gateway.moatless-gateways.svc.cluster.local:3128",
-        "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}"#;
+        "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}}}"#
+    );
     config.sandbox.egress_zones =
         moatless_core::egress_zones::EgressZones::from_env(|key| match key {
-            "SANDBOX_EGRESS_ZONES" => Some(zones.to_string()),
+            "SANDBOX_EGRESS_ZONES" => Some(zones.clone()),
             "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
             "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
             _ => None,
         })
         .unwrap();
     config
+}
+
+/// A steered zone's pod resolves through the gateway's resolver alone; a
+/// `dns` zone keeps the cluster's.
+#[test]
+fn a_steered_zone_pod_resolves_through_the_gateway() {
+    let dns = |zone_dns: &str| {
+        let pod = build_pod(
+            &shared_zone_config_with(zone_dns),
+            "task-1",
+            &user_plan(),
+            None,
+            None,
+        )
+        .unwrap();
+        let spec = pod.spec.unwrap();
+        (spec.dns_policy, spec.dns_config)
+    };
+    let (policy, config) = dns(r#""steerDns":true"#);
+    assert_eq!(policy.as_deref(), Some("None"));
+    let config = config.unwrap();
+    assert_eq!(config.nameservers, Some(vec!["172.20.0.51".to_string()]));
+    assert_eq!(
+        config.searches.unwrap()[1..],
+        ["svc.cluster.local", "cluster.local"]
+    );
+    assert_eq!(dns(r#""dns":true"#), (None, None));
 }
 
 fn user_plan() -> ProvisionPlan {

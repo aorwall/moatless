@@ -2,7 +2,8 @@
 The shared zone gateway: one credential-free Envoy CONNECT proxy for every
 zone with `sharedGateway: true`. It asks the backend's ext_authz service about
 each tunnel and sends no `zone` extension, so the backend takes the zone from
-the caller pod's profile.
+the caller pod's profile. When a zone sets `steerDns`, a CoreDNS sidecar
+answers that zone's lookups and Envoy also listens on 443 and 80.
 */}}
 {{- if .Values.kubernetes.enabled }}
 {{- $shared := .Values.egressZones.sharedGateway }}
@@ -13,9 +14,13 @@ the caller pod's profile.
 {{- $authz := .Values.egressZones.authz }}
 {{- $fqdn := include "moatless.sharedZoneGatewayFqdn" . }}
 {{- $profiles := list }}
+{{- $steered := list }}
 {{- range $profile, $zone := .Values.egressZones.zones }}
 {{- if $zone.sharedGateway }}
 {{- $profiles = append $profiles $profile }}
+{{- if $zone.steerDns }}
+{{- $steered = append $steered $profile }}
+{{- end }}
 {{- if not $shared.enabled }}
 {{- fail (printf "egressZones.zones.%s sets sharedGateway, so egressZones.sharedGateway.enabled must be true" $profile) }}
 {{- end }}
@@ -42,7 +47,10 @@ the caller pod's profile.
 {{- if $shared.enabled }}
 {{- $name := $shared.name }}
 {{- $selector := dict "moatless.io/shared-zone-gateway" "true" }}
-{{- $envoyArgs := dict "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname .Release.Namespace) "authzPort" $authz.port "dnsLookupFamily" $shared.dnsLookupFamily "idleTimeout" $shared.idleTimeout }}
+{{- $steer := not (empty $steered) }}
+{{- $resolver := $shared.resolver }}
+{{- $envoyArgs := dict "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname .Release.Namespace) "authzPort" $authz.port "dnsLookupFamily" $shared.dnsLookupFamily "idleTimeout" $shared.idleTimeout "steer" $steer }}
+{{- $corefileArgs := dict "clusterIp" $shared.clusterIp "passthrough" ($resolver.passthroughDomains | default list) }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -63,6 +71,10 @@ metadata:
 data:
   envoy.yaml: |
     {{- include "moatless.zoneSharedGatewayEnvoy" $envoyArgs | nindent 4 }}
+  {{- if $steer }}
+  Corefile: |
+    {{- include "moatless.zoneResolverCorefile" $corefileArgs | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -84,6 +96,9 @@ spec:
         {{- toYaml $selector | nindent 8 }}
       annotations:
         checksum/envoy: {{ include "moatless.zoneSharedGatewayEnvoy" $envoyArgs | sha256sum }}
+        {{- if $steer }}
+        checksum/corefile: {{ include "moatless.zoneResolverCorefile" $corefileArgs | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: {{ $name }}
       # One node going away must not take every replica with it.
@@ -107,6 +122,13 @@ spec:
         fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
+        {{- if $steer }}
+        # Lets the non-root Envoy and CoreDNS bind 443, 80 and 53. A higher
+        # port behind the Service would change the destination port the
+        # backend checks. A safe sysctl, so no node allowlist is needed.
+        sysctls:
+          - {name: net.ipv4.ip_unprivileged_port_start, value: "0"}
+        {{- end }}
       initContainers:
         # Envoy reads no env, so the authz token is written into its config
         # here rather than kept in the ConfigMap. It lands in a YAML string,
@@ -149,6 +171,10 @@ spec:
           command: [envoy, -c, /etc/envoy/envoy.yaml, --log-level, info]
           ports:
             - {name: proxy, containerPort: 3128, protocol: TCP}
+            {{- if $steer }}
+            - {name: tls, containerPort: 443, protocol: TCP}
+            - {name: http, containerPort: 80, protocol: TCP}
+            {{- end }}
             - {name: admin, containerPort: 9901, protocol: TCP}
           readinessProbe:
             httpGet: {path: /ready, port: admin}
@@ -166,6 +192,32 @@ spec:
             {{- toYaml ($shared.resources | default $gateways.resources) | nindent 12 }}
           volumeMounts:
             - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
+        {{- if $steer }}
+        - name: resolver
+          image: "{{ $resolver.image.repository }}:{{ $resolver.image.tag }}"
+          imagePullPolicy: {{ $resolver.image.pullPolicy }}
+          args: [-conf, /etc/coredns/Corefile]
+          ports:
+            - {name: dns, containerPort: 53, protocol: UDP}
+            - {name: dns-tcp, containerPort: 53, protocol: TCP}
+            - {name: resolver-ready, containerPort: 8181, protocol: TCP}
+          readinessProbe:
+            httpGet: {path: /ready, port: resolver-ready}
+            periodSeconds: 5
+          livenessProbe:
+            httpGet: {path: /ready, port: resolver-ready}
+            initialDelaySeconds: 10
+            periodSeconds: 20
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: [ALL]
+          resources:
+            {{- toYaml $resolver.resources | nindent 12 }}
+          volumeMounts:
+            - {name: envoy-template, mountPath: /etc/coredns, readOnly: true}
+        {{- end }}
       volumes:
         - name: envoy-template
           configMap:
@@ -187,6 +239,12 @@ spec:
     {{- toYaml $selector | nindent 4 }}
   ports:
     - {name: proxy, port: 3128, targetPort: proxy, protocol: TCP}
+    {{- if $steer }}
+    - {name: tls, port: 443, targetPort: tls, protocol: TCP}
+    - {name: http, port: 80, targetPort: http, protocol: TCP}
+    - {name: dns, port: 53, targetPort: dns, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: dns-tcp, protocol: TCP}
+    {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -231,6 +289,25 @@ spec:
                   {{- end }}
       ports:
         - {protocol: TCP, port: 3128}
+    {{- end }}
+    {{- if $steered }}
+    - from:
+        - namespaceSelector:
+            matchLabels:
+              kubernetes.io/metadata.name: {{ $sandboxNs }}
+          podSelector:
+            matchExpressions:
+              - key: moatless.io/network-profile
+                operator: In
+                values:
+                  {{- range $steered }}
+                  - {{ . | quote }}
+                  {{- end }}
+      ports:
+        - {protocol: TCP, port: 443}
+        - {protocol: TCP, port: 80}
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
     {{- end }}
   egress:
     - to:

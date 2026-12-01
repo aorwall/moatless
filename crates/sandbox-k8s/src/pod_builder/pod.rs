@@ -11,7 +11,7 @@ use super::placement::{
     resolve_sandbox_size,
 };
 use super::security::{pod_security_context, validate_service_account};
-use super::zone::{validate_zone, zone_for, zone_host_aliases, zone_trust};
+use super::zone::{validate_zone, zone_dns, zone_for, zone_host_aliases, zone_trust};
 use super::*;
 
 /// Build a complete Pod spec from config + plan (no template).
@@ -219,9 +219,12 @@ pub fn build_pod(
                     .get_or_insert_with(BTreeMap::new)
                     .extend(extra.iter().map(|(k, v)| (k.clone(), v.clone())));
             }
+            let dns_config = zone.and_then(|zone| zone_dns(config, zone));
             PodSpec {
                 init_containers: (!init_containers.is_empty()).then_some(init_containers),
                 host_aliases: zone.map(|zone| zone_host_aliases(config, zone)),
+                dns_policy: dns_config.as_ref().map(|_| "None".to_string()),
+                dns_config,
                 containers: all_containers,
                 volumes: Some(volumes),
                 restart_policy: Some("Always".to_string()),

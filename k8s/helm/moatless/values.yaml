@@ -1237,6 +1237,9 @@ egressZones:
   #   clusterIp: 172.20.0.51
   #   proxyUrl: http://zone-gateway.moatless-gateways.svc.cluster.local:3128
   #   dns: true
+  #   # Or, in place of dns: resolve through the gateway's resolver, so a tool
+  #   # that ignores HTTPS_PROXY still goes through the gateway by SNI or Host.
+  #   # steerDns: true
   #   # An exact host, or `.domain` for the domain and its subdomains.
   #   allowedHosts: [api.anthropic.com, .github.com, pypi.org]
   #   allowedPorts: [443]
@@ -1341,6 +1344,19 @@ egressZones:
     # RFC 1918.
     egress: []
     resources: {}
+    # -- The CoreDNS sidecar that serves zones with `steerDns: true`. It
+    # answers every name with `clusterIp`, except the cluster domain and
+    # `passthroughDomains`, which it resolves through the cluster DNS. List
+    # the domains a zone reaches by name without HTTP, such as an RDS host.
+    resolver:
+      image:
+        repository: coredns/coredns
+        tag: "1.12.1"
+        pullPolicy: IfNotPresent
+      passthroughDomains: []
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 500m, memory: 128Mi}
   # -- The DNS rule a zone with `dns: true` adds to its sandboxes' policy. On
   # EKS Auto Mode, grant the cluster DNS IP by ipBlock instead.
   sandboxDnsEgress:
