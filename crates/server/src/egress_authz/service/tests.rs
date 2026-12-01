@@ -463,6 +463,97 @@ async fn a_bound_host_gets_the_value_in_the_header() {
     assert_eq!(authz.check(&request).await, expected);
 }
 
+fn with_basic(host: &str, credentials: &str) -> ZoneRequest {
+    use base64::Engine as _;
+    let mut request = request(SANDBOX_IP, host, "/oauth2/token");
+    request.headers = vec![(
+        "authorization".into(),
+        format!(
+            "Basic {}",
+            base64::engine::general_purpose::STANDARD.encode(credentials)
+        ),
+    )];
+    request
+}
+
+#[tokio::test]
+async fn a_placeholder_password_in_basic_credentials_is_swapped() {
+    let request = with_basic(
+        "api.example.com",
+        &format!("client-id:{}", placeholder("task-1", "LINEAR_API_KEY")),
+    );
+
+    let expected = Verdict::Allow {
+        headers: vec![(
+            "authorization".into(),
+            "Basic Y2xpZW50LWlkOmxpbl9hcGlfcmVhbA==".into(),
+        )],
+        remove: vec![],
+    };
+    assert_eq!(authz_with_secrets(1).check(&request).await, expected);
+}
+
+#[tokio::test]
+async fn unpadded_basic_credentials_are_swapped_too() {
+    let mut request = with_basic(
+        "api.example.com",
+        &format!("id:{}", placeholder("task-1", "LINEAR_API_KEY")),
+    );
+    let (_, value) = &mut request.headers[0];
+    let trimmed = value.trim_end_matches('=').to_string();
+    assert_ne!(*value, trimmed, "the encoding must carry padding to strip");
+    *value = trimmed;
+
+    let Verdict::Allow { headers, .. } = authz_with_secrets(1).check(&request).await else {
+        panic!("an unpadded Basic placeholder must be swapped");
+    };
+    assert_eq!(
+        headers,
+        [("authorization".into(), "Basic aWQ6bGluX2FwaV9yZWFs".into())]
+    );
+}
+
+#[tokio::test]
+async fn basic_credentials_without_a_placeholder_pass_unchanged() {
+    let request = with_basic("api.example.com", "client-id:plain");
+
+    assert_eq!(
+        authz_with_secrets(0).check(&request).await,
+        Verdict::Allow {
+            headers: vec![],
+            remove: vec![],
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_placeholder_in_basic_credentials_is_refused_on_an_unbound_host() {
+    let request = with_basic(
+        "other.example.com",
+        &format!("id:{}", placeholder("task-1", "LINEAR_API_KEY")),
+    );
+
+    let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("not bound to other.example.com"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn without_network_secrets_a_basic_placeholder_is_refused() {
+    let request = with_basic(
+        "api.example.com",
+        &format!("id:{}", placeholder("task-1", "LINEAR_API_KEY")),
+    );
+
+    let (status, _) = denied(authz(Some("smoke")).check(&request).await);
+
+    assert_eq!(status, 403);
+}
+
 #[tokio::test]
 async fn an_unbound_zone_host_is_refused() {
     let request = with_bearer(

@@ -1,9 +1,14 @@
-//! Network secrets in a zone request: each placeholder in a header becomes
-//! its secret's value, for a host the secret is bound to.
+//! Network secrets in a zone request: each placeholder in a header, or in the
+//! decoded credentials of `Authorization: Basic`, becomes its secret's value,
+//! for a host the secret is bound to.
 
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
+
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
 use moatless_ports::identity::{SecretResolver, SecretValue};
 use moatless_sandbox_control::secrets::resolve_task_actor;
@@ -87,13 +92,13 @@ impl NetworkSecrets {
     /// placeholder is refused, and a request with none passes unchanged.
     pub(crate) fn refuse_any(request: &ZoneRequest) -> Result<Option<Swap>, SwapError> {
         outside_headers(request)?;
-        match request
-            .headers
-            .iter()
-            .filter(|(name, _)| !name.starts_with(':'))
-            .find_map(|(_, value)| placeholders(value.as_bytes()).next())
-        {
-            Some(placeholder) => Err(SwapError::Unknown(placeholder.to_string())),
+        match request.headers.iter().find_map(|(name, value)| {
+            let carrier = Carrier::of(name, value)?;
+            placeholders(carrier.text().as_bytes())
+                .next()
+                .map(str::to_string)
+        }) {
+            Some(placeholder) => Err(SwapError::Unknown(placeholder)),
             None => Ok(None),
         }
     }
@@ -106,12 +111,10 @@ impl NetworkSecrets {
         request: &ZoneRequest,
     ) -> Result<Option<Swap>, SwapError> {
         outside_headers(request)?;
-        let carrying: Vec<&(String, String)> = request
+        let carrying: Vec<(&String, Carrier)> = request
             .headers
             .iter()
-            .filter(|(name, value)| {
-                !name.starts_with(':') && placeholders(value.as_bytes()).next().is_some()
-            })
+            .filter_map(|(name, value)| Some((name, Carrier::of(name, value)?)))
             .collect();
         if carrying.is_empty() {
             return Ok(None);
@@ -126,8 +129,8 @@ impl NetworkSecrets {
         .await;
         let mut values: HashMap<String, String> = HashMap::new();
         let mut keys = Vec::new();
-        for (_, value) in &carrying {
-            for placeholder in placeholders(value.as_bytes()) {
+        for (_, carrier) in &carrying {
+            for placeholder in placeholders(carrier.text().as_bytes()) {
                 if values.contains_key(placeholder) {
                     continue;
                 }
@@ -155,13 +158,13 @@ impl NetworkSecrets {
 
         let headers = carrying
             .into_iter()
-            .map(|(name, value)| {
+            .map(|(name, carrier)| {
                 let swapped = values
                     .iter()
-                    .fold(value.clone(), |acc, (placeholder, secret)| {
+                    .fold(carrier.text().to_string(), |acc, (placeholder, secret)| {
                         acc.replace(placeholder.as_str(), secret)
                     });
-                (name.clone(), swapped)
+                (name.clone(), carrier.render(&swapped))
             })
             .collect();
         Ok(Some(Swap { headers, keys }))
@@ -200,6 +203,63 @@ impl NetworkSecrets {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
+}
+
+/// A header value holding a placeholder, as the text the placeholder sits in.
+enum Carrier {
+    Plain(String),
+    /// The decoded `user:password` of an `Authorization: Basic` value: a
+    /// client given a placeholder as its password sends it base64-encoded.
+    Basic(String),
+}
+
+impl Carrier {
+    /// `None` for a pseudo-header or a value with no placeholder.
+    fn of(name: &str, value: &str) -> Option<Self> {
+        if name.starts_with(':') {
+            return None;
+        }
+        if placeholders(value.as_bytes()).next().is_some() {
+            return Some(Self::Plain(value.to_string()));
+        }
+        let decoded = basic_credentials(name, value)?;
+        let carries = placeholders(decoded.as_bytes()).next().is_some();
+        carries.then_some(Self::Basic(decoded))
+    }
+
+    fn text(&self) -> &str {
+        match self {
+            Self::Plain(text) | Self::Basic(text) => text,
+        }
+    }
+
+    /// The header value carrying `swapped` in place of [`Self::text`].
+    fn render(&self, swapped: &str) -> String {
+        match self {
+            Self::Plain(_) => swapped.to_string(),
+            Self::Basic(_) => format!("Basic {}", STANDARD.encode(swapped)),
+        }
+    }
+}
+
+/// Decodes Basic credentials with or without `=` padding, as clients send both.
+const BASIC_DECODER: GeneralPurpose = GeneralPurpose::new(
+    &base64::alphabet::STANDARD,
+    GeneralPurposeConfig::new().with_decode_padding_mode(DecodePaddingMode::Indifferent),
+);
+
+/// The decoded credentials of an `Authorization: Basic` header, or `None`.
+fn basic_credentials(name: &str, value: &str) -> Option<String> {
+    if !name.eq_ignore_ascii_case("authorization") {
+        return None;
+    }
+    let (scheme, encoded) = value.trim().split_once(' ')?;
+    if !scheme.eq_ignore_ascii_case("basic") {
+        return None;
+    }
+    // reason: an undecodable value is sent on as is; the upstream refuses it,
+    // and a placeholder it may hold is not a secret.
+    String::from_utf8(BASIC_DECODER.decode(encoded.trim()).ok()?).ok()
 }
 
 /// Refuses a placeholder in the path, query string included, or the body:

@@ -90,7 +90,8 @@ moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
 ```
 
 A sandbox token cannot set `--host`, nor change a secret that has hosts. Send a
-placeholder only in a header, never in the URL or the body. Run
+placeholder only in a header, never in the URL or the body. As the password of
+HTTP Basic auth it works too, for example `curl -u "$CLIENT_ID:$PLACEHOLDER"`. Run
 `moat secret placeholder` for a key saved during the current turn.
 
 ## Diagnostics
