@@ -18,7 +18,7 @@ fails CI when they disagree.
 ### Claude Code
 
 <!-- renovate: datasource=npm depName=@anthropic-ai/claude-code -->
-`@anthropic-ai/claude-code` 2.1.333
+`@anthropic-ai/claude-code` 2.1.334
 
 Proprietary. The package's `LICENSE.md` reads:
 
@@ -31,7 +31,7 @@ cloud-provider credentials.
 ### OpenAI Codex
 
 <!-- renovate: datasource=npm depName=@openai/codex -->
-`@openai/codex` 0.172.0
+`@openai/codex` 0.173.0
 
 Apache License 2.0, https://github.com/openai/codex. Its `NOTICE` reads:
 
