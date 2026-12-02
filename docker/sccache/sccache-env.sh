@@ -21,6 +21,9 @@ _sccache_env() {
   export SCCACHE_REGION="${SCCACHE_S3_REGION:-${AWS_REGION:-eu-north-1}}"
   export SCCACHE_S3_KEY_PREFIX="${SCCACHE_S3_KEY_PREFIX:-moatless/}"
   export SCCACHE_IDLE_TIMEOUT="${SCCACHE_IDLE_TIMEOUT:-0}"
+  # The bucket's own host rather than path-style s3.<region>.amazonaws.com,
+  # which an egress zone cannot allow without allowing every account's bucket.
+  export SCCACHE_S3_ENABLE_VIRTUAL_HOST_STYLE=true
   # Under /tmp so a restarted pod probes the bucket again rather than trusts
   # the last pod's answer.
   local state="${TMPDIR:-/tmp}/sccache-env-$UID" status=""

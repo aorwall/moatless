@@ -51,8 +51,8 @@ out="$(BUCKET= run 'printf %s "${RUSTC_WRAPPER-unset}"')"
 # The first bash starts the server with the bucket, wraps rustc and turns
 # incremental compilation off.
 reset
-out="$(run 'printf %s "$RUSTC_WRAPPER $CARGO_INCREMENTAL $SCCACHE_BUCKET $SCCACHE_REGION"')"
-[ "$out" = "sccache 0 ci-sccache eu-north-1" ] || fail "first bash exported '$out'"
+out="$(run 'printf %s "$RUSTC_WRAPPER $CARGO_INCREMENTAL $SCCACHE_BUCKET $SCCACHE_REGION $SCCACHE_S3_ENABLE_VIRTUAL_HOST_STYLE"')"
+[ "$out" = "sccache 0 ci-sccache eu-north-1 true" ] || fail "first bash exported '$out'"
 [ "$(cat "$work/seen")" = "ci-sccache moatless/ 0" ] || fail "server started with '$(cat "$work/seen")'"
 
 # A later bash wraps rustc without starting again, and prints nothing.
