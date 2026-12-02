@@ -284,6 +284,7 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
         .unwrap();
     let command = prepare.command.as_deref().unwrap();
     assert!(command[2].contains("keytool"), "{command:?}");
+    assert!(command[2].contains("chmod u+w"), "{command:?}");
     assert_eq!(command[7..], ["java-cacerts", "changeit"]);
     let volumes = spec.volumes.as_ref().unwrap();
     let ca = volumes.iter().find(|v| v.name == "zone-ca").unwrap();

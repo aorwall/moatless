@@ -222,7 +222,9 @@ pub(super) struct ZoneTrust {
 
 /// `SSL_CERT_FILE` replaces the system store rather than adding to it, so the
 /// bundle is the image's own plus the zone CA: a tool reaching a real
-/// certificate through the forward proxy must still verify it.
+/// certificate through the forward proxy must still verify it. The `chmod`:
+/// a JDK's `cacerts` is often read-only, `cp` keeps that mode, and `keytool`
+/// then fails to save after reporting the certificate added.
 const TRUST_PREPARE: &str = r#"set -eu
 cat "$1" "$2/ca.crt" > "$3/ca-bundle.crt"
 if keytool=$(command -v keytool); then
@@ -230,6 +232,7 @@ if keytool=$(command -v keytool); then
   cacerts=$home/lib/security/cacerts
   [ -e "$cacerts" ] || cacerts=$home/jre/lib/security/cacerts
   cp -L "$cacerts" "$3/$4.tmp" \
+    && chmod u+w "$3/$4.tmp" \
     && keytool -J-Xmx32m -importcert -noprompt -alias moatless-zone-ca \
       -file "$2/ca.crt" -keystore "$3/$4.tmp" -storepass "$5" >/dev/null \
     && mv "$3/$4.tmp" "$3/$4" \
