@@ -270,6 +270,44 @@ enum_with_all! {
     }
 }
 
+/// Claude CLI environment defaults for a sandbox run.
+///
+/// A floor, not a setting: the sandbox applies each only where the key is
+/// unset, so a task-resolved credential-channel value wins; kept out of
+/// `settings.json`, whose `env` block would outrank it.
+pub const CLAUDE_ENV_DEFAULTS: &[(&str, &str)] = &[
+    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000"),
+    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
+    (
+        "CLAUDE_CODE_SUBAGENT_MODEL",
+        crate::model::ClaudeModel::Sonnet.api_id(),
+    ),
+    // No telemetry leaves the pod. The first two also stop feature-flag
+    // fetching, which holds every flag at its code default.
+    ("DISABLE_TELEMETRY", "1"),
+    ("DO_NOT_TRACK", "1"),
+    ("DISABLE_ERROR_REPORTING", "1"),
+    ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
+    ("DISABLE_AUTOUPDATER", "1"),
+    ("CLAUDE_CODE_AUTO_CONNECT_IDE", "false"),
+    ("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1"),
+    ("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "1"),
+    // Tools and commands this runtime cannot reach, or that the `moat` CLI
+    // already covers, kept out of the agent's context.
+    ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1"),
+    ("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1"),
+    ("CLAUDE_CODE_DISABLE_ARTIFACT", "1"),
+    ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
+    ("DISABLE_COST_WARNINGS", "1"),
+    ("DISABLE_DOCTOR_COMMAND", "1"),
+    ("DISABLE_EXTRA_USAGE_COMMAND", "1"),
+    ("DISABLE_FEEDBACK_COMMAND", "1"),
+    ("DISABLE_INSTALL_GITHUB_APP_COMMAND", "1"),
+    ("DISABLE_LOGIN_COMMAND", "1"),
+    ("DISABLE_LOGOUT_COMMAND", "1"),
+    ("DISABLE_UPGRADE_COMMAND", "1"),
+];
+
 /// The vendors a Pi model id may name, as `vendor/model`.
 ///
 /// The backend's model gateway reaches each through the deployment's hub or the

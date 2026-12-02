@@ -6,7 +6,8 @@ use std::sync::Arc;
 
 use claude_agent_sdk::api::options::{PluginConfig, SystemPrompt};
 use claude_agent_sdk::{ClaudeOptions, PermissionMode};
-use moatless_types::model::{CLAUDE_EFFORT_LEVELS, ClaudeModel, claude_model_id};
+use moatless_types::agent::CLAUDE_ENV_DEFAULTS;
+use moatless_types::model::{CLAUDE_EFFORT_LEVELS, claude_model_id};
 use moatless_workspace_types::plugin::{
     PLUGIN_MARKETPLACE_PATHS, PluginMarketplaceSource, marketplace_local_path,
 };
@@ -22,41 +23,6 @@ use crate::init::language_servers;
 
 use super::agent_state::AgentState;
 use super::permission_handler::InteractivePermissionHandler;
-
-/// Claude CLI environment defaults for a sandbox run.
-///
-/// A floor, not a setting: [`build_options`] applies each only where the key is
-/// unset, so a task-resolved credential-channel value wins; kept out of
-/// `settings.json`, whose `env` block would outrank it.
-pub const CLAUDE_ENV_DEFAULTS: &[(&str, &str)] = &[
-    ("CLAUDE_CODE_AUTO_COMPACT_WINDOW", "300000"),
-    ("CLAUDE_CODE_DISABLE_AUTO_MEMORY", "1"),
-    ("CLAUDE_CODE_SUBAGENT_MODEL", ClaudeModel::Sonnet.api_id()),
-    // No telemetry leaves the pod. The first two also stop feature-flag
-    // fetching, which holds every flag at its code default.
-    ("DISABLE_TELEMETRY", "1"),
-    ("DO_NOT_TRACK", "1"),
-    ("DISABLE_ERROR_REPORTING", "1"),
-    ("CLAUDE_CODE_DISABLE_TERMINAL_TITLE", "1"),
-    ("DISABLE_AUTOUPDATER", "1"),
-    ("CLAUDE_CODE_AUTO_CONNECT_IDE", "false"),
-    ("CLAUDE_CODE_IDE_SKIP_AUTO_INSTALL", "1"),
-    ("CLAUDE_CODE_DISABLE_OFFICIAL_MARKETPLACE_AUTOINSTALL", "1"),
-    // Tools and commands this runtime cannot reach, or that the `moat` CLI
-    // already covers, kept out of the agent's context.
-    ("CLAUDE_CODE_DISABLE_ADVISOR_TOOL", "1"),
-    ("CLAUDE_CODE_DISABLE_AGENT_VIEW", "1"),
-    ("CLAUDE_CODE_DISABLE_ARTIFACT", "1"),
-    ("CLAUDE_CODE_DISABLE_FEEDBACK_SURVEY", "1"),
-    ("DISABLE_COST_WARNINGS", "1"),
-    ("DISABLE_DOCTOR_COMMAND", "1"),
-    ("DISABLE_EXTRA_USAGE_COMMAND", "1"),
-    ("DISABLE_FEEDBACK_COMMAND", "1"),
-    ("DISABLE_INSTALL_GITHUB_APP_COMMAND", "1"),
-    ("DISABLE_LOGIN_COMMAND", "1"),
-    ("DISABLE_LOGOUT_COMMAND", "1"),
-    ("DISABLE_UPGRADE_COMMAND", "1"),
-];
 
 /// The `--model` value one model choice resolves to, or `None` when it names no
 /// model and the next choice should be tried.

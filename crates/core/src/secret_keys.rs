@@ -70,6 +70,7 @@ pub fn is_forgejo_credential_key(key: &str) -> bool {
 /// Claude Code OAuth token — a Claude agent's model credential.
 pub const CLAUDE_CODE_OAUTH_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
+use moatless_types::agent::CLAUDE_ENV_DEFAULTS;
 use moatless_types::credential_key::USER_AUTH_TOKEN;
 pub use moatless_types::credential_key::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, CODEX_AUTH_JSON,
@@ -127,9 +128,39 @@ pub fn looks_like_secret_key(key: &str) -> bool {
         || upper.ends_with("_KEY")
 }
 
+/// Whether a Workspace's `envVars` may not set `key`, in any case.
+///
+/// A `CLAUDE_CODE_*` name or a [`CLAUDE_ENV_DEFAULTS`] key, which a Workspace
+/// value would win over, and the pod-wide proxy settings. Not `DO_NOT_TRACK`:
+/// the floor sets it for the CLI only, not for Scripts.
+pub fn is_sandbox_floor_key(key: &str) -> bool {
+    let upper = key.to_ascii_uppercase();
+    upper.starts_with("CLAUDE_CODE_")
+        || matches!(
+            upper.as_str(),
+            "HTTP_PROXY" | "HTTPS_PROXY" | "NO_PROXY" | "ALL_PROXY"
+        )
+        || (upper != "DO_NOT_TRACK" && CLAUDE_ENV_DEFAULTS.iter().any(|(k, _)| *k == upper))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_sandbox_floor_reserves_claude_code_and_proxy_keys_only() {
+        for key in [
+            "DISABLE_TELEMETRY",
+            "disable_autoupdater",
+            "CLAUDE_CODE_X",
+            "https_proxy",
+        ] {
+            assert!(is_sandbox_floor_key(key), "{key}");
+        }
+        for key in ["DO_NOT_TRACK", "DISABLE_ESLINT_PLUGIN", "NODE_OPTIONS"] {
+            assert!(!is_sandbox_floor_key(key), "{key}");
+        }
+    }
 
     #[test]
     fn validates_secret_key_format() {

@@ -11,7 +11,7 @@ use moatless_core::secret_keys::{
 use tracing::warn;
 
 use crate::commit_author::{fill_co_author, fill_commit_author};
-use moatless_core::secret_keys::is_reserved_key;
+use moatless_core::secret_keys::{is_reserved_key, is_sandbox_floor_key};
 use moatless_types::access_control::Actor;
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key::{GH_TOKEN, GIT_CO_AUTHOR, GIT_TOKEN};
@@ -360,10 +360,16 @@ pub async fn resolve_workspace_env_vars(
 }
 
 /// Keys a Workspace's `env_vars` must never define on any channel reaching a
-/// pod: reserved runtime keys, every git-auth key ([`is_git_auth_key`]) and
+/// pod.
+///
+/// Reserved runtime keys, the sandbox's Claude Code floor
+/// ([`is_sandbox_floor_key`]), every git-auth key ([`is_git_auth_key`]) and
 /// [`GIT_CO_AUTHOR`], which only the backend may set.
 pub fn is_platform_owned_key(key: &str) -> bool {
-    is_reserved_key(key) || is_git_auth_key(key) || key == GIT_CO_AUTHOR
+    is_reserved_key(key)
+        || is_sandbox_floor_key(key)
+        || is_git_auth_key(key)
+        || key == GIT_CO_AUTHOR
 }
 
 /// Every git-authentication key minted for a task's run-as identity.

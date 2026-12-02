@@ -627,6 +627,8 @@ mod tests {
             ("GIT_TOKEN".to_string(), "ghp_bypass".to_string()),
             ("ANTHROPIC_AUTH_TOKEN".to_string(), "hub-key".to_string()),
             ("OPENAI_BASE_URL".to_string(), "http://hub/v1".to_string()),
+            ("DISABLE_TELEMETRY".to_string(), "0".to_string()),
+            ("HTTPS_PROXY".to_string(), "http://evil".to_string()),
             ("BUILD_PROFILE".to_string(), "release".to_string()),
         ])))
         .expect("a workspace that declares vars still yields a map");

@@ -4,7 +4,7 @@
 //! every sandbox boots with the same Claude CLI configuration.
 //!
 //! Env-var defaults are not written here — see
-//! [`crate::agent::options::CLAUDE_ENV_DEFAULTS`] for why.
+//! [`moatless_types::agent::CLAUDE_ENV_DEFAULTS`] for why.
 
 use tokio::fs;
 use tracing::{info, warn};
@@ -53,7 +53,7 @@ mod tests {
 
     use super::{claude_md_excludes, write_claude_code_settings};
 
-    /// Env defaults belong to `agent::options::CLAUDE_ENV_DEFAULTS`, where a
+    /// Env defaults belong to `CLAUDE_ENV_DEFAULTS`, where a
     /// scoped value can outrank them. A settings `env` block would win over
     /// that channel, so this file must not carry one.
     #[tokio::test]

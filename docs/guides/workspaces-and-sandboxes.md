@@ -37,7 +37,7 @@ The fields people use most:
 | `dockerImage` | The sandbox image |
 | `codeExecution.setupCommands` | Commands to run when the sandbox is set up |
 | `scripts` | Named commands. Each becomes a Run button and can start with the sandbox (`runOnStart`). A script with a `port` gets a preview URL on Kubernetes |
-| `envVars` | Plain environment variables. They are not secret, so keep tokens out. Sync drops the keys the sandbox reserves: `DISABLE_*`, `CLAUDE_CODE_*` and the proxy variables |
+| `envVars` | Plain environment variables. They are not secret, so keep tokens out. Sync drops the keys the sandbox reserves: `CLAUDE_CODE_*`, the sandbox's own Claude Code defaults such as `DISABLE_TELEMETRY`, and the proxy variables |
 | `resources` | CPU, memory and storage. See [Resources](#resources) |
 | `dockerAccess` | Gives the sandbox Docker |
 | `skills` | `enable` and `disable` lists of plugin skills for this workspace |

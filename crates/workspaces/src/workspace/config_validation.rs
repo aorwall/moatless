@@ -1,22 +1,9 @@
 use crate::repository::error::RepositoryError;
-use moatless_core::secret_keys::looks_like_secret_key;
+use moatless_core::secret_keys::{is_sandbox_floor_key, looks_like_secret_key};
 
-/// Whether a git-declared Workspace may not set `key`: Claude Code's
-/// `DISABLE_*` and `CLAUDE_CODE_*`, which outrank the CLI's floor, and the
-/// pod-wide proxy settings. Not `DO_NOT_TRACK`: the floor sets it for the CLI
-/// only, so dropping it would leave a Workspace's Scripts tracked.
-pub(crate) fn is_reserved_env_key(key: &str) -> bool {
-    let upper = key.to_ascii_uppercase();
-    upper.starts_with("DISABLE_")
-        || upper.starts_with("CLAUDE_CODE_")
-        || matches!(
-            upper.as_str(),
-            "HTTP_PROXY" | "HTTPS_PROXY" | "NO_PROXY" | "ALL_PROXY"
-        )
-}
-
-/// Remove each [`is_reserved_env_key`] from `env_vars`, returning the keys
-/// removed, sorted.
+/// Remove each [`is_sandbox_floor_key`] from `env_vars`, returning the keys
+/// removed, sorted. Sync calls it for the warning; `is_platform_owned_key` in
+/// `sandbox-control` enforces the same rule for rows synced before it.
 pub(crate) fn drop_reserved_env_vars(
     env_vars: Option<&mut std::collections::HashMap<String, String>>,
 ) -> Vec<String> {
@@ -25,7 +12,7 @@ pub(crate) fn drop_reserved_env_vars(
     };
     let mut dropped: Vec<String> = env_vars
         .keys()
-        .filter(|key| is_reserved_env_key(key))
+        .filter(|key| is_sandbox_floor_key(key))
         .cloned()
         .collect();
     dropped.sort();
@@ -58,9 +45,10 @@ mod tests {
     use super::*;
 
     #[test]
-    fn the_claude_floor_and_proxy_keys_are_dropped_and_others_kept() {
+    fn the_sandbox_floor_keys_are_dropped_and_others_kept() {
         let mut env: HashMap<String, String> = [
             "DISABLE_TELEMETRY",
+            "DISABLE_ESLINT_PLUGIN",
             "CLAUDE_CODE_SUBAGENT_MODEL",
             "do_not_track",
             "https_proxy",
@@ -83,7 +71,15 @@ mod tests {
         );
         let mut kept: Vec<_> = env.keys().map(String::as_str).collect();
         kept.sort_unstable();
-        assert_eq!(kept, ["NODE_OPTIONS", "RUST_LOG", "do_not_track"]);
+        assert_eq!(
+            kept,
+            [
+                "DISABLE_ESLINT_PLUGIN",
+                "NODE_OPTIONS",
+                "RUST_LOG",
+                "do_not_track"
+            ]
+        );
         assert!(drop_reserved_env_vars(None).is_empty());
     }
 }
