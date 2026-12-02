@@ -522,6 +522,14 @@ workspaceSync:
   # merging, pushing tags and pushing the default branch need a grant
   # capability. Set `log` while auditing which callers still lack a grant.
   githubProxyPolicyMode: enforce
+  # -- `host/owner` pairs whose every repository any Workspace may push a
+  # branch or open a pull request to, as if placed. Default branch, tags,
+  # approving and merging still need a grant capability.
+  # e.g. [github.com/soaplabs, git.example.com/config-dev]
+  githubProxyPolicyOrgs: []
+  # -- Grant capabilities by run-as user id, for every Workspace that user
+  # drives. e.g. {"<user-id>": [approve]}
+  githubProxyPolicyRunAs: {}
 
 # Upstream APIs a pod reaches through the backend, which injects the credential.
 # An `availability: all` service is on in every Workspace. A `granted` one (the

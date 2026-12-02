@@ -129,6 +129,14 @@ spec:
             - name: GITHUB_PROXY_POLICY_MODE
               value: {{ . | quote }}
             {{- end }}
+            {{- with .githubProxyPolicyOrgs }}
+            - name: GITHUB_PROXY_POLICY_ORGS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- with .githubProxyPolicyRunAs }}
+            - name: GITHUB_PROXY_POLICY_RUN_AS
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- end }}
             {{- if .Values.serviceProxies }}
             - name: SERVICE_PROXIES_JSON
