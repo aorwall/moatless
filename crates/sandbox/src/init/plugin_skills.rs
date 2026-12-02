@@ -529,6 +529,7 @@ mod tests {
         PluginDelivery {
             name: name.to_string(),
             git_url: format!("https://example.test/{name}.git"),
+            provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
             skill_names: vec!["picked".to_string()],
             frontload_skill_names: Vec::new(),
         }

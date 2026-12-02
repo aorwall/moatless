@@ -595,8 +595,9 @@ pub(crate) fn enrich_codex_typed_result(
 
 /// Render a stable external event id as a short human-readable label.
 ///
-/// Mirrors the prefix scheme produced by inbound adapters (`github:*`,
-/// `slack:ts:*`); falls back to the raw value for legacy bare-int
+/// Mirrors the prefix scheme produced by inbound adapters (`github:*`, the
+/// other source control providers' `forgejo:*` and `gitlab:*`, `slack:ts:*`);
+/// falls back to the raw value for legacy bare-int
 /// rows or unknown shapes.
 pub(crate) fn format_external_label(raw: &str) -> String {
     let parts: Vec<&str> = raw.split(':').collect();
@@ -609,7 +610,7 @@ pub(crate) fn format_external_label(raw: &str) -> String {
     let rest = &parts[2..];
 
     match namespace {
-        "github" => format_github_label(kind, rest, raw),
+        "github" | "forgejo" | "gitlab" => format_pull_request_label(kind, rest, raw),
         "slack" if kind == "ts" && rest.len() == 1 => format!("ts {}", rest[0]),
         _ => raw.to_string(),
     }
@@ -624,7 +625,7 @@ fn pull_request(value: &str) -> String {
     }
 }
 
-fn format_github_label(kind: &str, rest: &[&str], raw: &str) -> String {
+fn format_pull_request_label(kind: &str, rest: &[&str], raw: &str) -> String {
     let single = if rest.len() == 1 { Some(rest[0]) } else { None };
     match kind {
         "ic" => single.map_or_else(|| raw.to_string(), |n| format!("Comment #{n}")),
@@ -892,6 +893,15 @@ mod tests {
             format_external_label("github:pr:synchronize:acme/widgets#42:abc1234"),
             "PR acme/widgets#42 synchronize abc1234",
         );
+    }
+
+    #[test]
+    fn format_external_label_reads_every_source_control_namespace() {
+        assert_eq!(
+            format_external_label("forgejo:pr:opened:acme/widgets#42"),
+            "PR acme/widgets#42 opened",
+        );
+        assert_eq!(format_external_label("gitlab:ic:7"), "Comment #7");
     }
 
     #[test]

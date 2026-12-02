@@ -35,6 +35,7 @@ fn plugin(id: &str) -> Plugin {
         id: id.to_string(),
         name: format!("plugin-{id}"),
         git_url: format!("https://github.com/acme/{id}"),
+        provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
         source: PluginSource::Manual,
         synced_version: None,
         synced_at: None,
@@ -589,6 +590,7 @@ fn declared(name: &str, url: &str) -> moatless_core::config::DeclaredPlugin {
     moatless_core::config::DeclaredPlugin {
         name: name.to_string(),
         git_url: url.to_string(),
+        provider: moatless_core::config::plugin_provider_default(),
     }
 }
 

@@ -480,15 +480,16 @@ pub(super) fn statement(
                          )
                ) pending ON TRUE
                -- The pull requests the thread row links to, read from the
-               -- Task's GitHub PR bindings rather than from its branch: the
+               -- Task's pull request bindings rather than from its branch: the
                -- agent commits on whatever branch it cut, and `tasks.branch`
                -- holds the base the Task was created on, so a branch-matched
                -- read reports nothing for most Tasks that have a PR. A Task can
                -- carry several — the unique index keys on `subject_key`, and
                -- nothing retires the binding a new one lands beside.
                --
-               -- `subject_key` is `github:{{host}}/owner/repo#N`, or `owner/repo#N`
-               -- on a `github_pr` row, matched by `PULL_REQUEST_KEY_PATTERN`;
+               -- `subject_key` is `{{provider}}:{{host}}/owner/repo#N`, or `owner/repo#N`
+               -- on a `github_pr` row, matched by `PULL_REQUEST_KEY_PATTERN`; a
+               -- non-GitHub row links only by the `url` its binding stored;
                -- the guard is what makes the `::bigint` casts total, so a
                -- malformed key drops its row instead of failing the listing.
                --
@@ -527,6 +528,7 @@ pub(super) fn statement(
                            split_part(b.subject_key, '#', 2)::bigint AS number,
                            COALESCE(
                                NULLIF(b.external_status_raw ->> 'url', ''),
+                               NULLIF(b.destination_config ->> 'url', ''),
                                'https://'
                                    || COALESCE(substring(b.subject_key FROM '^github:([^/]+)/'),
                                                '{GITHUB_HOST}')
@@ -554,10 +556,11 @@ pub(super) fn statement(
                        FROM task_bindings b
                        WHERE b.task_id = t.task_id
                          AND b.active
-                         AND b.adapter_kind = 'github'
+                         AND b.adapter_kind IN ('github', 'forgejo')
                          AND b.subject_kind IN ('pull_request', 'github_pr')
                          AND b.subject_key ~ '{PULL_REQUEST_KEY_PATTERN}'
-                         AND b.subject_key !~ '^(gitlab|forgejo):'
+                         AND (b.subject_key !~ '^(gitlab|forgejo):'
+                              OR b.destination_config ? 'url')
                    ) bound
                ) pr ON TRUE
                -- The Linear issues the thread row links to. A Binding written

@@ -13,7 +13,7 @@ use moatless_ports::task::TagResolver;
 use moatless_tasks::agent::catalog;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspace_ports::WorkspaceResolver;
-use moatless_workspace_types::repository::{Repository, SourceControlProviderKind};
+use moatless_workspace_types::repository::Repository;
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -33,10 +33,8 @@ pub struct LoopSyncService {
 
 impl LoopSyncService {
     /// Fetch, parse, and reconcile the loops declared in a repository. A
-    /// non-GitHub repository returns an empty summary; a failed fetch is the
-    /// caller's to surface or swallow.
-    ///
-    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
+    /// repository with no resolved source control host returns an empty
+    /// summary; a failed fetch is the caller's to surface or swallow.
     pub async fn sync_repo_loops_for(
         &self,
         repo: &Repository,
@@ -45,17 +43,16 @@ impl LoopSyncService {
         let Some(remote) = repo.remote.as_ref() else {
             return Ok(LoopSyncSummary::default());
         };
-        let provider = repo.provider;
-        if provider != Some(SourceControlProviderKind::Github) {
+        if remote.host_repo.is_none() {
             warn!(
                 repository_id = %repo.id,
-                provider = ?provider,
-                "Loop sync only supports GitHub repos today — skipping"
+                provider = ?repo.provider,
+                "Loop sync needs a remote its provider resolves — skipping"
             );
             return Ok(LoopSyncSummary::default());
         }
 
-        let token = self.resolve_github_token(ctx, remote).await;
+        let token = self.resolve_token(ctx, remote).await;
         let files = self
             .fetcher
             .fetch_loop_files(remote, token.as_deref(), repo.default_branch.as_deref())
@@ -84,8 +81,6 @@ impl LoopSyncService {
     /// Reset one overridden or deleted Loop to its current Git declaration,
     /// keeping the row's identity and execution approval: a deleted Loop
     /// awaits approval, an overridden one keeps its run-as user.
-    ///
-    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub async fn reset_repo_loop_for(
         &self,
         repo: &Repository,
@@ -96,14 +91,7 @@ impl LoopSyncService {
             git_url: repo.id.clone(),
             message: "repository has no remote URL".to_string(),
         })?;
-        let provider = repo.provider;
-        if provider != Some(SourceControlProviderKind::Github) {
-            return Err(LoopError::Fetch {
-                git_url: remote.url.clone(),
-                message: "Loop sync only supports GitHub repositories".to_string(),
-            });
-        }
-        let token = self.resolve_github_token(ctx, remote).await;
+        let token = self.resolve_token(ctx, remote).await;
         let files = self
             .fetcher
             .fetch_loop_files(remote, token.as_deref(), repo.default_branch.as_deref())

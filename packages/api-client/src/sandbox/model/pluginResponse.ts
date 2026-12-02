@@ -6,6 +6,7 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { PluginSource } from './pluginSource';
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 /**
  * Plugin response.
@@ -20,6 +21,7 @@ export interface PluginResponse {
   gitUrl: string;
   id: string;
   name: string;
+  provider: SourceControlProviderKind;
   source: PluginSource;
   /**
      * What the source called its current state at the last successful sync.

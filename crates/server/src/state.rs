@@ -510,6 +510,23 @@ impl axum::extract::FromRef<AppState> for Arc<CredentialSync> {
     }
 }
 
+impl axum::extract::FromRef<AppState> for crate::pull_requests::PullRequestService {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            repositories: state.repositories.clone(),
+            drivers: state.source_control.clone(),
+            tasks: state.task_reader.clone(),
+            bindings: state.task_bindings.clone(),
+            connections: state.connection_routing.clone(),
+            github: state
+                .adapter_installations
+                .as_ref()
+                .map(|installations| installations.github_connector()),
+            frontend_url: state.config.auth.frontend_url.clone(),
+        }
+    }
+}
+
 impl axum::extract::FromRef<AppState> for Arc<GitHostAccess> {
     fn from_ref(state: &AppState) -> Self {
         state.git_host_access.clone()

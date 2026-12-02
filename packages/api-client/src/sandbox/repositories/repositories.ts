@@ -25,11 +25,19 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  CreatePullRequestRequest,
+  CreatePullRequestResponse,
   CreateRepositoryRequest,
+  EditPullRequestRequest,
   ErrorBody,
+  ListPullRequestsParams,
+  PullRequestCommentRequest,
+  PullRequestCommentResponse,
+  PullRequestResponse,
   RepositoryResponse,
   SyncConfigResponse,
-  UpdateRepositoryRequest
+  UpdateRepositoryRequest,
+  ViewPullRequestParams
 } from '../model';
 
 import { customInstance } from '../../../custom-instance';
@@ -666,6 +674,684 @@ export const prefetchDeleteRepositoryQuery = async <TData = Awaited<ReturnType<t
   ): Promise<QueryClient> => {
 
   const queryOptions = getDeleteRepositoryQueryOptions(repositoryId,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type listPullRequestsResponse200 = {
+  data: PullRequestResponse[]
+  status: 200
+}
+
+export type listPullRequestsResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type listPullRequestsResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type listPullRequestsResponseSuccess = (listPullRequestsResponse200) & {
+  headers: Headers;
+};
+export type listPullRequestsResponseError = (listPullRequestsResponse404 | listPullRequestsResponse502) & {
+  headers: Headers;
+};
+
+export type listPullRequestsResponse = (listPullRequestsResponseSuccess | listPullRequestsResponseError)
+
+export const getListPullRequestsUrl = (repositoryId: string,
+    params: ListPullRequestsParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/repositories/${repositoryId}/pull-requests?${stringifiedParams}` : `/api/v1/repositories/${repositoryId}/pull-requests`
+}
+
+export const listPullRequests = async (repositoryId: string,
+    params: ListPullRequestsParams, options?: Parameters<typeof customInstance>[1]): Promise<listPullRequestsResponse> => {
+
+  return customInstance<listPullRequestsResponse>(getListPullRequestsUrl(repositoryId,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListPullRequestsMutationKey = () => ['listPullRequests'] as const;
+
+export const getListPullRequestsMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listPullRequests>>, TError,ListPullRequestsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof listPullRequests>>, TError,ListPullRequestsMutationVariables, TContext> => {
+
+const mutationKey = getListPullRequestsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof listPullRequests>>, ListPullRequestsMutationVariables> = (props) => {
+          const {repositoryId,params} = props ?? {};
+
+          return  listPullRequests(repositoryId,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ListPullRequestsMutationResult = NonNullable<Awaited<ReturnType<typeof listPullRequests>>>
+
+    export type ListPullRequestsMutationError = ErrorType<ErrorBody>
+    export type ListPullRequestsMutationVariables = {repositoryId: string;params: ListPullRequestsParams}
+
+    export const useListPullRequests = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listPullRequests>>, TError,ListPullRequestsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof listPullRequests>>,
+        TError,
+        ListPullRequestsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getListPullRequestsMutationOptions(options), queryClient);
+    }
+    export type createPullRequestResponse200 = {
+  data: CreatePullRequestResponse
+  status: 200
+}
+
+export type createPullRequestResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type createPullRequestResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type createPullRequestResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type createPullRequestResponseSuccess = (createPullRequestResponse200) & {
+  headers: Headers;
+};
+export type createPullRequestResponseError = (createPullRequestResponse400 | createPullRequestResponse404 | createPullRequestResponse502) & {
+  headers: Headers;
+};
+
+export type createPullRequestResponse = (createPullRequestResponseSuccess | createPullRequestResponseError)
+
+export const getCreatePullRequestUrl = (repositoryId: string,) => {
+
+
+
+
+  return `/api/v1/repositories/${repositoryId}/pull-requests`
+}
+
+export const createPullRequest = async (repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: Parameters<typeof customInstance>[1]): Promise<createPullRequestResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<createPullRequestResponse>(getCreatePullRequestUrl(repositoryId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(createPullRequestRequest)
+  }
+);}
+
+
+
+
+
+export const getCreatePullRequestQueryKey = (repositoryId: string,
+    createPullRequestRequest?: CreatePullRequestRequest,) => {
+    return [
+    'POST', `/api/v1/repositories/${repositoryId}/pull-requests`, createPullRequestRequest
+    ] as const;
+    }
+
+
+export const getCreatePullRequestQueryOptions = <TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCreatePullRequestQueryKey(repositoryId,createPullRequestRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof createPullRequest>>> = ({ signal }) => createPullRequest(repositoryId,createPullRequestRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: repositoryId !== null && repositoryId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CreatePullRequestQueryResult = NonNullable<Awaited<ReturnType<typeof createPullRequest>>>
+export type CreatePullRequestQueryError = ErrorType<ErrorBody>
+
+
+export function useCreatePullRequest<TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof createPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof createPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreatePullRequest<TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof createPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof createPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCreatePullRequest<TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCreatePullRequest<TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCreatePullRequestQueryOptions(repositoryId,createPullRequestRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const prefetchCreatePullRequestQuery = async <TData = Awaited<ReturnType<typeof createPullRequest>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, repositoryId: string,
+    createPullRequestRequest: CreatePullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof createPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getCreatePullRequestQueryOptions(repositoryId,createPullRequestRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type viewPullRequestResponse200 = {
+  data: PullRequestResponse
+  status: 200
+}
+
+export type viewPullRequestResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type viewPullRequestResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type viewPullRequestResponseSuccess = (viewPullRequestResponse200) & {
+  headers: Headers;
+};
+export type viewPullRequestResponseError = (viewPullRequestResponse404 | viewPullRequestResponse502) & {
+  headers: Headers;
+};
+
+export type viewPullRequestResponse = (viewPullRequestResponseSuccess | viewPullRequestResponseError)
+
+export const getViewPullRequestUrl = (repositoryId: string,
+    number: number,
+    params?: ViewPullRequestParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/repositories/${repositoryId}/pull-requests/${number}?${stringifiedParams}` : `/api/v1/repositories/${repositoryId}/pull-requests/${number}`
+}
+
+export const viewPullRequest = async (repositoryId: string,
+    number: number,
+    params?: ViewPullRequestParams, options?: Parameters<typeof customInstance>[1]): Promise<viewPullRequestResponse> => {
+
+  return customInstance<viewPullRequestResponse>(getViewPullRequestUrl(repositoryId,number,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getViewPullRequestMutationKey = () => ['viewPullRequest'] as const;
+
+export const getViewPullRequestMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof viewPullRequest>>, TError,ViewPullRequestMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof viewPullRequest>>, TError,ViewPullRequestMutationVariables, TContext> => {
+
+const mutationKey = getViewPullRequestMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof viewPullRequest>>, ViewPullRequestMutationVariables> = (props) => {
+          const {repositoryId,number,params} = props ?? {};
+
+          return  viewPullRequest(repositoryId,number,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ViewPullRequestMutationResult = NonNullable<Awaited<ReturnType<typeof viewPullRequest>>>
+
+    export type ViewPullRequestMutationError = ErrorType<ErrorBody>
+    export type ViewPullRequestMutationVariables = {repositoryId: string;number: number;params?: ViewPullRequestParams}
+
+    export const useViewPullRequest = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof viewPullRequest>>, TError,ViewPullRequestMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof viewPullRequest>>,
+        TError,
+        ViewPullRequestMutationVariables,
+        TContext
+      > => {
+      return useMutation(getViewPullRequestMutationOptions(options), queryClient);
+    }
+    export type editPullRequestResponse200 = {
+  data: PullRequestResponse
+  status: 200
+}
+
+export type editPullRequestResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type editPullRequestResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type editPullRequestResponseSuccess = (editPullRequestResponse200) & {
+  headers: Headers;
+};
+export type editPullRequestResponseError = (editPullRequestResponse404 | editPullRequestResponse502) & {
+  headers: Headers;
+};
+
+export type editPullRequestResponse = (editPullRequestResponseSuccess | editPullRequestResponseError)
+
+export const getEditPullRequestUrl = (repositoryId: string,
+    number: number,) => {
+
+
+
+
+  return `/api/v1/repositories/${repositoryId}/pull-requests/${number}`
+}
+
+export const editPullRequest = async (repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: Parameters<typeof customInstance>[1]): Promise<editPullRequestResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<editPullRequestResponse>(getEditPullRequestUrl(repositoryId,number),
+  {
+    ...options,
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(editPullRequestRequest)
+  }
+);}
+
+
+
+
+
+export const getEditPullRequestQueryKey = (repositoryId: string,
+    number: number,
+    editPullRequestRequest?: EditPullRequestRequest,) => {
+    return [
+    'PATCH', `/api/v1/repositories/${repositoryId}/pull-requests/${number}`, editPullRequestRequest
+    ] as const;
+    }
+
+
+export const getEditPullRequestQueryOptions = <TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getEditPullRequestQueryKey(repositoryId,number,editPullRequestRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof editPullRequest>>> = ({ signal }) => editPullRequest(repositoryId,number,editPullRequestRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: repositoryId !== null && repositoryId !== undefined && number !== null && number !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type EditPullRequestQueryResult = NonNullable<Awaited<ReturnType<typeof editPullRequest>>>
+export type EditPullRequestQueryError = ErrorType<ErrorBody>
+
+
+export function useEditPullRequest<TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof editPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditPullRequest<TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof editPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof editPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useEditPullRequest<TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useEditPullRequest<TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getEditPullRequestQueryOptions(repositoryId,number,editPullRequestRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const prefetchEditPullRequestQuery = async <TData = Awaited<ReturnType<typeof editPullRequest>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, repositoryId: string,
+    number: number,
+    editPullRequestRequest: EditPullRequestRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof editPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getEditPullRequestQueryOptions(repositoryId,number,editPullRequestRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type commentOnPullRequestResponse200 = {
+  data: PullRequestCommentResponse
+  status: 200
+}
+
+export type commentOnPullRequestResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type commentOnPullRequestResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type commentOnPullRequestResponseSuccess = (commentOnPullRequestResponse200) & {
+  headers: Headers;
+};
+export type commentOnPullRequestResponseError = (commentOnPullRequestResponse404 | commentOnPullRequestResponse502) & {
+  headers: Headers;
+};
+
+export type commentOnPullRequestResponse = (commentOnPullRequestResponseSuccess | commentOnPullRequestResponseError)
+
+export const getCommentOnPullRequestUrl = (repositoryId: string,
+    number: number,) => {
+
+
+
+
+  return `/api/v1/repositories/${repositoryId}/pull-requests/${number}/comments`
+}
+
+export const commentOnPullRequest = async (repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: Parameters<typeof customInstance>[1]): Promise<commentOnPullRequestResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<commentOnPullRequestResponse>(getCommentOnPullRequestUrl(repositoryId,number),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(pullRequestCommentRequest)
+  }
+);}
+
+
+
+
+
+export const getCommentOnPullRequestQueryKey = (repositoryId: string,
+    number: number,
+    pullRequestCommentRequest?: PullRequestCommentRequest,) => {
+    return [
+    'POST', `/api/v1/repositories/${repositoryId}/pull-requests/${number}/comments`, pullRequestCommentRequest
+    ] as const;
+    }
+
+
+export const getCommentOnPullRequestQueryOptions = <TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getCommentOnPullRequestQueryKey(repositoryId,number,pullRequestCommentRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof commentOnPullRequest>>> = ({ signal }) => commentOnPullRequest(repositoryId,number,pullRequestCommentRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: repositoryId !== null && repositoryId !== undefined && number !== null && number !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type CommentOnPullRequestQueryResult = NonNullable<Awaited<ReturnType<typeof commentOnPullRequest>>>
+export type CommentOnPullRequestQueryError = ErrorType<ErrorBody>
+
+
+export function useCommentOnPullRequest<TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof commentOnPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof commentOnPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCommentOnPullRequest<TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof commentOnPullRequest>>,
+          TError,
+          Awaited<ReturnType<typeof commentOnPullRequest>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useCommentOnPullRequest<TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useCommentOnPullRequest<TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(
+ repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getCommentOnPullRequestQueryOptions(repositoryId,number,pullRequestCommentRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const prefetchCommentOnPullRequestQuery = async <TData = Awaited<ReturnType<typeof commentOnPullRequest>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, repositoryId: string,
+    number: number,
+    pullRequestCommentRequest: PullRequestCommentRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof commentOnPullRequest>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getCommentOnPullRequestQueryOptions(repositoryId,number,pullRequestCommentRequest,options)
 
   await queryClient.query(queryOptions).catch(() => {});
 

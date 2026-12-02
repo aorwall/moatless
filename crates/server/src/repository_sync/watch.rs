@@ -16,7 +16,7 @@ use moatless_core::leader::LeaderGuard;
 use moatless_loops::loops::sync::LoopSyncService;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::AdapterKind;
-use moatless_workspace_types::repository::SourceControlProviderKind;
+use moatless_types::source_control::SourceControlProviderKind;
 use moatless_workspaces::repository::{Repositories, models::Repository};
 use moatless_workspaces::workspace::git_sync::GitSyncService;
 use tokio::task::JoinHandle;
@@ -115,10 +115,8 @@ impl DefaultBranchWatch {
         })
     }
 
-    /// Sync every GitHub repository whose head moved, stopping between
-    /// repositories once `cancel` fires.
-    ///
-    /// arch-allow(provider-kind-branch): the default-branch watch polls GitHub only until Phase 1.
+    /// Sync every repository whose head moved, stopping between repositories
+    /// once `cancel` fires.
     pub async fn tick(&self, cancel: &CancellationToken) {
         #[expect(
             clippy::disallowed_methods,
@@ -134,7 +132,9 @@ impl DefaultBranchWatch {
         };
         let coverage = self.push_coverage().await;
         for repo in repositories.iter().filter(|repo| {
-            repo.remote.is_some() && repo.provider == Some(SourceControlProviderKind::Github)
+            repo.remote
+                .as_ref()
+                .is_some_and(|remote| remote.host_repo.is_some())
         }) {
             if cancel.is_cancelled() {
                 return;
@@ -331,8 +331,15 @@ impl PushCoverage {
     }
 
     /// How `repo`'s head is known this tick.
+    ///
+    /// arch-allow(provider-kind-branch): only GitHub delivers these pushes, so a repository on another provider under a covered owner would sync to GitHub's SHA.
     fn for_repository(&self, repo: &Repository) -> Coverage {
-        let Some(host) = repo.remote.as_ref().and_then(|r| r.host_repo.as_ref()) else {
+        let Some(host) = repo
+            .remote
+            .as_ref()
+            .and_then(|r| r.host_repo.as_ref())
+            .filter(|host| host.provider() == SourceControlProviderKind::Github)
+        else {
             return Coverage::Polled;
         };
         let owner = host.owner().to_lowercase();
@@ -417,8 +424,13 @@ fn next_step(watched: &Watched, covered: &Coverage, now: Instant) -> Next {
 
 #[cfg(test)]
 mod tests {
-    use super::{COVERED_REREAD_INTERVAL, Coverage, Next, Pushed, Watched, next_step};
+    use super::{
+        COVERED_REREAD_INTERVAL, Coverage, Next, PushCoverage, Pushed, Watched, next_step,
+    };
     use chrono::{DateTime, Utc};
+    use moatless_adapter_model::connections::ConnectionEvent;
+    use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
+    use moatless_workspace_types::repository::RepositoryRemote;
     use std::time::Instant;
 
     fn at(seconds: i64) -> DateTime<Utc> {
@@ -497,5 +509,31 @@ mod tests {
             next_step(&watched(Some("a"), Some(stale)), &pushed(None), now),
             Next::Read
         );
+    }
+
+    #[test]
+    fn a_forgejo_repository_under_a_covered_owner_is_polled() {
+        let coverage = PushCoverage::from_events(&[ConnectionEvent {
+            connection_id: "c".into(),
+            scope_value: "test".into(),
+            subject_key: "test/r".into(),
+            external_id: "github-sha".into(),
+            received_at: at(10),
+        }]);
+        let mut repo = moatless_workspaces::test_support::make_repository_row("r", "u");
+        assert!(matches!(
+            coverage.for_repository(&repo),
+            Coverage::Webhook { .. }
+        ));
+        repo.remote = Some(RepositoryRemote {
+            url: "https://git.example.com/test/r.git".into(),
+            host_repo: Some(SourceControlRepo::new(
+                SourceControlProviderKind::Forgejo,
+                "git.example.com",
+                "test",
+                "r",
+            )),
+        });
+        assert!(matches!(coverage.for_repository(&repo), Coverage::Polled));
     }
 }

@@ -1,7 +1,10 @@
 //! Repository URL interpretation and matching.
 
+use std::sync::LazyLock;
+
+use moatless_types::source_control::Definition;
 use moatless_workspace_types::repository::{
-    GITHUB_HOST, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
+    RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
 
 /// Resolve the remote facts carried by a repository read.
@@ -15,19 +18,26 @@ pub(crate) fn resolve_remote(
     }
 }
 
-/// Parse a supported remote for its declared git host.
-///
-/// arch-allow(provider-kind-branch): each provider's remote URL shape; moves to the driver in Phase 1.
+/// Every provider kind's baseline definition, the remote URL shapes the
+/// drivers declare.
+static DEFINITIONS: LazyLock<[Definition; 3]> = LazyLock::new(|| {
+    [
+        moatless_source_control_github::definition(),
+        moatless_source_control_forgejo::definition(),
+        moatless_source_control_gitlab::definition(),
+    ]
+});
+
+/// Parse a supported remote for its declared provider, by the shape its
+/// driver's definition declares.
 fn parse_host_repo(
     provider: SourceControlProviderKind,
     remote_url: &str,
 ) -> Option<SourceControlRepo> {
-    match provider {
-        SourceControlProviderKind::Github => parse_github(remote_url),
-        SourceControlProviderKind::Gitlab | SourceControlProviderKind::Forgejo => {
-            parse_hosted(provider, remote_url)
-        }
-    }
+    DEFINITIONS
+        .iter()
+        .find(|definition| definition.kind == provider)?
+        .parse_remote(remote_url)
 }
 
 /// Normalize a remote URL for identity matching without changing persisted spelling.
@@ -44,67 +54,6 @@ pub(crate) fn normalize_remote_url(remote_url: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// Extra path segments, an empty owner and any host but `github.com` are
-/// rejected.
-fn parse_github(remote_url: &str) -> Option<SourceControlRepo> {
-    let trimmed = remote_url.trim().trim_end_matches('/');
-    let path = if let Some(path) = trimmed.strip_prefix("git@github.com:") {
-        path.to_string()
-    } else {
-        let parsed = url::Url::parse(trimmed).ok()?;
-        if !matches!(parsed.scheme(), "http" | "https")
-            || !parsed.host_str()?.eq_ignore_ascii_case(GITHUB_HOST)
-        {
-            return None;
-        }
-        parsed.path().trim_start_matches('/').to_string()
-    };
-
-    let path = path.trim_end_matches(".git").trim_end_matches('/');
-    let mut segments = path.split('/');
-    let owner = segments.next()?.trim();
-    let name = segments.next()?.trim();
-    if owner.is_empty() || name.is_empty() || segments.next().is_some() {
-        return None;
-    }
-    Some(SourceControlRepo::github(owner, name))
-}
-
-/// A self-hostable provider: any host, and a namespace that may nest, so
-/// the last path segment is the repository and everything before it is the
-/// owner.
-fn parse_hosted(
-    provider: SourceControlProviderKind,
-    remote_url: &str,
-) -> Option<SourceControlRepo> {
-    let trimmed = remote_url.trim().trim_end_matches('/');
-    let (host, path) = if let Some(rest) = trimmed.strip_prefix("git@") {
-        let (host, path) = rest.split_once(':')?;
-        (host.to_string(), path.to_string())
-    } else {
-        let parsed = url::Url::parse(trimmed).ok()?;
-        if !matches!(parsed.scheme(), "http" | "https") {
-            return None;
-        }
-        // The authority, not the host: an instance on `:3000` is addressed,
-        // and its credential keyed, with the port. A scheme's default port
-        // is `None` here, so `:443` never appears.
-        let host = match parsed.port() {
-            Some(port) => format!("{}:{port}", parsed.host_str()?),
-            None => parsed.host_str()?.to_string(),
-        };
-        (host, parsed.path().trim_start_matches('/').to_string())
-    };
-
-    let path = path.trim_end_matches(".git").trim_end_matches('/');
-    let (owner, name) = path.rsplit_once('/')?;
-    let owner = owner.trim();
-    let name = name.trim();
-    if host.is_empty() || owner.is_empty() || name.is_empty() {
-        return None;
-    }
-    Some(SourceControlRepo::new(provider, host, owner, name))
-}
 /// Reject a `remote_url` that is not `https://` or `http://`.
 ///
 /// SSH is refused because no sandbox holds an SSH key: a clone authenticates
@@ -169,6 +118,7 @@ pub(crate) fn require_host_repo(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moatless_workspace_types::repository::GITHUB_HOST;
 
     #[test]
     fn resolving_a_remote_keeps_its_spelling_and_requires_a_declared_host() {

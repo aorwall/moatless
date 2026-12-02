@@ -17,6 +17,7 @@ use crate::skill::error::SkillError;
 use crate::skill::fetcher::SkillFetcher;
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_types::access_control::Actor;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 
 /// Bytes of archive held across all plugins before the least used are evicted.
 const CACHE_CAPACITY_BYTES: u64 = 512 * 1024 * 1024;
@@ -68,9 +69,10 @@ impl PluginArchives {
         &self,
         actor: &Actor,
         git_url: &str,
+        provider: SourceControlProviderKind,
         known_version: Option<&str>,
     ) -> Result<Option<PluginArchive>, SkillError> {
-        let remote = plugin_remote(git_url);
+        let remote = plugin_remote(git_url, provider);
         let token = plugin_token(self.git_host_tokens.as_ref(), actor, &remote).await?;
         let commit = self
             .fetcher
@@ -128,6 +130,7 @@ mod tests {
     use moatless_workspace_types::repository::RepositoryRemote;
 
     const GIT_URL: &str = "https://github.com/acme/plugins";
+    const GITHUB: SourceControlProviderKind = SourceControlProviderKind::Github;
 
     /// Answers `version` to every probe, or refuses it, and counts downloads.
     struct StubFetcher {
@@ -224,10 +227,14 @@ mod tests {
 
         let (u1, u2) = (Actor::of("u1"), Actor::of("u2"));
         let (a, b) = tokio::join!(
-            archives.archive(&u1, GIT_URL, None),
-            archives.archive(&u2, GIT_URL, None)
+            archives.archive(&u1, GIT_URL, GITHUB, None),
+            archives.archive(&u2, GIT_URL, GITHUB, None)
         );
-        let c = archives.archive(&u1, GIT_URL, None).await.unwrap().unwrap();
+        let c = archives
+            .archive(&u1, GIT_URL, GITHUB, None)
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(a.unwrap().unwrap().version, "sha-1+files-v2");
         assert_eq!(skill_body(&b.unwrap().unwrap()), "sha-1");
@@ -240,13 +247,13 @@ mod tests {
         let fetcher = Arc::new(StubFetcher::at("sha-1"));
         let archives = archives(fetcher.clone());
         archives
-            .archive(&Actor::of("u1"), GIT_URL, None)
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, None)
             .await
             .unwrap();
 
         *fetcher.version.lock().unwrap() = Some("sha-2".to_string());
         let archive = archives
-            .archive(&Actor::of("u1"), GIT_URL, Some("sha-1+files-v2"))
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, Some("sha-1+files-v2"))
             .await
             .unwrap()
             .unwrap();
@@ -262,7 +269,7 @@ mod tests {
         let archives = archives(fetcher.clone());
 
         let archive = archives
-            .archive(&Actor::of("u1"), GIT_URL, Some("sha-1+files-v2"))
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, Some("sha-1+files-v2"))
             .await
             .unwrap();
 
@@ -276,7 +283,7 @@ mod tests {
         let archives = archives(fetcher.clone());
 
         let archive = archives
-            .archive(&Actor::of("u1"), GIT_URL, Some("sha-1"))
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, Some("sha-1"))
             .await
             .unwrap()
             .unwrap();
@@ -290,12 +297,14 @@ mod tests {
         let fetcher = Arc::new(StubFetcher::at("sha-1"));
         let archives = archives(fetcher.clone());
         archives
-            .archive(&Actor::of("u1"), GIT_URL, None)
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, None)
             .await
             .unwrap();
 
         *fetcher.version.lock().unwrap() = None;
-        let refused = archives.archive(&Actor::of("u2"), GIT_URL, None).await;
+        let refused = archives
+            .archive(&Actor::of("u2"), GIT_URL, GITHUB, None)
+            .await;
 
         assert!(matches!(refused, Err(SkillError::AuthRequired { .. })));
     }

@@ -148,11 +148,12 @@ async fn registry_exposes_expected_capability_slots_for_current_adapters() {
 async fn direct_message_registration_requires_direct_destination_send() {
     let providers = registry_with_all_current_adapters();
 
-    const ALL: [AdapterKind; 5] = [
+    const ALL: [AdapterKind; 6] = [
         AdapterKind::Slack,
         AdapterKind::Github,
         AdapterKind::PullRequest,
         AdapterKind::Linear,
+        AdapterKind::Forgejo,
         AdapterKind::Webhook,
     ];
 
@@ -164,6 +165,7 @@ async fn direct_message_registration_requires_direct_destination_send() {
             | AdapterKind::Github
             | AdapterKind::PullRequest
             | AdapterKind::Linear
+            | AdapterKind::Forgejo
             | AdapterKind::Webhook => true,
         }
     }

@@ -507,6 +507,7 @@ mod tests {
         config.plugins = vec![PluginDelivery {
             name: "agentops".to_string(),
             git_url: "https://github.com/acme/plugins".to_string(),
+            provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
             skill_names: skills.iter().map(ToString::to_string).collect(),
             frontload_skill_names: Vec::new(),
         }];

@@ -74,6 +74,14 @@ pub(super) enum SharedCommands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Pull requests on the repository's own provider: `create`, `comment`,
+    /// `view`, `edit` and `list`, bound to the task. On GitHub the same as
+    /// `moat gh pr`.
+    Pr {
+        /// Arguments as `gh pr` takes them (e.g. `create --title …`)
+        #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+        args: Vec<String>,
+    },
     /// Loop management (recurring agent work fired by subscriptions or
     /// schedules)
     Loops {

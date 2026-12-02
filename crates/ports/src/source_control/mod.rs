@@ -11,6 +11,7 @@ pub use driver::{DriverFactory, SourceControlDriver};
 #[cfg(feature = "test-support")]
 pub use facets::MockProviderCredentials;
 pub use facets::{
-    BranchList, DirectoryEntry, DirectoryEntryKind, OrganizationListing, OrganizationRepository,
-    ProviderCredentials, SourceControl, SourceControlError,
+    BranchList, DirectoryEntry, DirectoryEntryKind, NewPullRequest, OrganizationListing,
+    OrganizationRepository, PostedComment, ProviderCredentials, PullRequest, PullRequestEdit,
+    PullRequestState, PullRequests, SourceControl, SourceControlError,
 };

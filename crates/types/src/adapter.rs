@@ -19,6 +19,8 @@ crate::string_enum!(
         /// previous release decodes, until the switch in `docs/deferred-changes.md`.
         PullRequest => "github_pr" | "pull_request",
         Linear => "linear",
+        /// A Forgejo instance's pull requests, under one connection per host.
+        Forgejo => "forgejo",
         /// No Adapter implements it. It stays as the lenient decode target for
         /// stored rows and the placeholder origin of a schedule firing.
         Webhook => "webhook",
@@ -32,6 +34,7 @@ impl AdapterKind {
             "github" => Some(Self::Github),
             "pull_request" | "github_pr" => Some(Self::PullRequest),
             "linear" => Some(Self::Linear),
+            "forgejo" => Some(Self::Forgejo),
             "webhook" => Some(Self::Webhook),
             _ => None,
         }

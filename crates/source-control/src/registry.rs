@@ -138,7 +138,7 @@ mod tests {
         BranchList, DirectoryEntry, MockProviderCredentials, OrganizationListing,
         OrganizationRepository, SourceControl,
     };
-    use moatless_types::source_control::{Capabilities, Terminology};
+    use moatless_types::source_control::{Capabilities, RemoteShape, Terminology};
 
     use super::*;
 
@@ -204,6 +204,13 @@ mod tests {
         ) -> Result<Option<Vec<u8>>, SourceControlError> {
             Err(none())
         }
+        async fn default_branch(
+            &self,
+            _: &SourceControlRepo,
+            _: Option<&str>,
+        ) -> Result<Option<String>, SourceControlError> {
+            Err(none())
+        }
         async fn list_branches(
             &self,
             _: &SourceControlRepo,
@@ -265,6 +272,7 @@ mod tests {
                         review_summary_required_on_request_changes: true,
                         actions_api: false,
                     },
+                    remote: RemoteShape::AnyHost,
                 },
                 builds: AtomicUsize::new(0),
                 during_build: OnceLock::new(),
@@ -287,6 +295,7 @@ mod tests {
                 definition: self.definition.clone(),
                 host: host.to_string(),
                 source_control: Arc::new(NoReads),
+                pull_requests: None,
                 credentials: Arc::new(MockProviderCredentials::new()),
             })
         }

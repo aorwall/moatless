@@ -105,7 +105,7 @@ pub async fn check_github_repo_access(
         })
     } else if status == StatusCode::NOT_FOUND || status == StatusCode::FORBIDDEN {
         Err(GitProviderError::RepositoryForbidden {
-            // The only host `parse_github` accepts, whatever API base this
+            // The only host GitHub's `RemoteShape::FixedHost` accepts, whatever API base this
             // deployment calls.
             host: "github.com".to_string(),
             owner: owner.to_string(),

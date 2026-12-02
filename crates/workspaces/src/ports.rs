@@ -176,6 +176,7 @@ impl WorkspaceResolver for WorkspaceProjection {
                 .map(|(plugin, skills)| PluginDelivery {
                     name: plugin.name,
                     git_url: plugin.git_url,
+                    provider: plugin.provider,
                     skill_names: skills.names,
                     frontload_skill_names: skills.frontloaded,
                 })

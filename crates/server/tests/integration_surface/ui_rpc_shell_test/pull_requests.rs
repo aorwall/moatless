@@ -138,6 +138,56 @@ async fn a_thread_links_every_bound_pull_request_live_first_then_newest(pool: Pg
     }
 }
 
+/// A Forgejo binding links by the URL `moat pr create` stored on it: its key
+/// alone names no URL shape, so a key-built URL would point at GitHub.
+#[sqlx::test]
+async fn a_thread_links_a_forgejo_pull_request_by_its_stored_url(pool: PgPool) {
+    seed_live_project(&pool).await;
+    seed_task(&pool, "t-fj", "user-1", Some("ws-live")).await;
+    sqlx::query(
+        r#"INSERT INTO adapter_connections
+               (id, adapter_kind, connection_kind, external_account_id, created_by, scope)
+           VALUES ('conn-fj', 'forgejo', 'instance', 'git.example.com', 'user-1', 'global')"#,
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    for (id, key) in [
+        ("b-1", "forgejo:git.example.com/acme/api#7"),
+        ("b-2", "forgejo:git.example.com/acme/api#8"),
+    ] {
+        binding_fixtures::insert_binding(
+            &pool,
+            &binding_fixtures::BindingFixture {
+                id,
+                task_id: "t-fj",
+                adapter_kind: "forgejo",
+                subject_kind: "pull_request",
+                subject_key: key,
+                connection_id: "conn-fj",
+                origin: "connected_thread",
+                external_state_kind: None,
+            },
+        )
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "UPDATE task_bindings SET destination_config = \
+         '{\"url\": \"https://git.example.com/acme/api/pulls/7\"}' WHERE id = 'b-1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let row = thread(&pool, &viewer("user-1"), "t-fj").await;
+    let linked = row["pullRequests"].as_array().unwrap();
+
+    assert_eq!(linked.len(), 1, "#8 stored no URL: {linked:?}");
+    assert_eq!(linked[0]["repository"], "acme/api");
+    assert_eq!(linked[0]["url"], "https://git.example.com/acme/api/pulls/7");
+}
+
 /// Spares every pull-request surface a `pullRequests.summary` round trip.
 ///
 /// A refreshed binding's title, branches, and state reach the client on the

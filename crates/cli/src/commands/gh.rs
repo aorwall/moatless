@@ -1,4 +1,5 @@
-//! `moat gh` — GitHub proxy for sandbox agents, one child per responsibility.
+//! `moat gh` — GitHub proxy for sandbox agents, one child per responsibility —
+//! and `moat pr`, whose [`forge`] path serves every other provider.
 //!
 //! [`typed`] and [`stack`] route through `/api/v1/github/*` for task↔PR
 //! binding, the `Moatless task:` footer and dedup; [`task_footer`] keeps that
@@ -6,6 +7,7 @@
 
 mod api;
 mod dispatch;
+mod forge;
 mod notified;
 mod pr_edit;
 mod pr_followups;
@@ -19,6 +21,6 @@ mod task_footer;
 mod token;
 mod typed;
 
-pub use dispatch::run;
+pub use dispatch::{run, run_pr};
 pub(super) use process::gh_command_output;
 pub(super) use token::github_token_for_gh;

@@ -323,6 +323,7 @@ fn to_response(r: Plugin) -> PluginResponse {
         id: r.id,
         name: r.name,
         git_url: r.git_url,
+        provider: r.provider,
         source: r.source,
         synced_version: r.synced_version,
         disabled_at: r.disabled_at,

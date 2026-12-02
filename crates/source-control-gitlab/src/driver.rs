@@ -12,8 +12,8 @@ use moatless_source_control::rest::{Rest, http_client};
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{
-    Capabilities, Definition, GITLAB_HOST, SourceControlAccount, SourceControlProviderKind,
-    SourceControlRepo, Terminology,
+    Capabilities, Definition, GITLAB_HOST, RemoteShape, SourceControlAccount,
+    SourceControlProviderKind, SourceControlRepo, Terminology,
 };
 use serde::Deserialize;
 
@@ -43,6 +43,7 @@ pub fn definition() -> Definition {
             review_summary_required_on_request_changes: false,
             actions_api: false,
         },
+        remote: RemoteShape::AnyHost,
     }
 }
 
@@ -86,6 +87,7 @@ impl DriverFactory for GitlabDriverFactory {
             source_control: Arc::new(GitlabSourceControl {
                 rest: Rest::new(client, "GitLab", "Bearer"),
             }),
+            pull_requests: None,
             credentials: Arc::new(GitlabCredentials {
                 tokens: self.tokens.clone(),
             }),
@@ -181,6 +183,22 @@ impl SourceControl for GitlabSourceControl {
         _max_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SourceControlError> {
         Err(unsupported("reading an archive"))
+    }
+
+    async fn default_branch(
+        &self,
+        repo: &SourceControlRepo,
+        token: Option<&str>,
+    ) -> Result<Option<String>, SourceControlError> {
+        #[derive(Deserialize)]
+        struct Project {
+            default_branch: Option<String>,
+        }
+        let project: Option<Project> = self
+            .rest
+            .get_json(&Self::project(repo), "application/json", token)
+            .await?;
+        Ok(project.and_then(|project| project.default_branch))
     }
 
     async fn list_branches(

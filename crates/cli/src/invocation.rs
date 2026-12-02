@@ -110,6 +110,9 @@ async fn run_shared(
         SharedCommands::Gh { args } => {
             commands::gh::run(moat, cfg, args, json).await?;
         }
+        SharedCommands::Pr { args } => {
+            commands::gh::run_pr(moat, cfg, args, json).await?;
+        }
         SharedCommands::Loops { action } => {
             commands::loops::run_loops(moat, *action, json).await?;
         }

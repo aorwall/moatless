@@ -182,7 +182,7 @@ impl AppStateBoundPullRequests {
     /// The `owner/repo` a repository's GitHub remote names, if the viewer can
     /// be shown the repository and it is a GitHub remote.
     ///
-    /// arch-allow(provider-kind-branch): T3 pull-request writes reach GitHub only until Phase 1.
+    /// arch-allow(provider-kind-branch): T3 pull-request writes reach GitHub only until Phase 5.
     async fn github_owner_repo(
         &self,
         viewer: &ScopeContext,

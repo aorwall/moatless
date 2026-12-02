@@ -1,7 +1,7 @@
 use super::Ports;
 use crate::{
-    access_settings, adapters, feature_flags, file_storage, repository_sync, sandbox,
-    state::AppState, t3code,
+    access_settings, adapters, feature_flags, file_storage, pull_requests, repository_sync,
+    sandbox, state::AppState, t3code,
 };
 use axum::{Json, Router};
 use moatless_core::{config::Config, feature_flags::FeatureFlags};
@@ -27,6 +27,7 @@ pub(crate) fn domain_routes(app_state: &AppState) -> (Router, utoipa::openapi::O
         file_storage::routes::file_storage_router(app_state.clone()),
         repository::routes::repository_router(app_state.clone()),
         repository_sync::routes::repository_sync_router(app_state.clone()),
+        pull_requests::routes::pull_requests_router(app_state.clone()),
         secret::routes::secret_router(app_state.clone()),
         tag::routes::tag_router(app_state.clone()),
         access_settings::routes::access_settings_router(app_state.clone()),

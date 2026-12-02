@@ -498,6 +498,7 @@ fn declared_plugins_parse_from_the_helm_rendered_json() {
         vec![DeclaredPlugin {
             name: "general".to_string(),
             git_url: "https://github.com/acme/plugins".to_string(),
+            provider: crate::config::plugin_provider_default(),
         }]
     );
 }

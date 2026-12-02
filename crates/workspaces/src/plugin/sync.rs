@@ -177,7 +177,7 @@ impl PluginSyncService {
                 .await;
         }
 
-        let remote = plugin_remote(&current.git_url);
+        let remote = plugin_remote(&current.git_url, current.provider);
         let check = async {
             let token = plugin_token(self.git_host_tokens.as_ref(), actor, &remote).await?;
             let version = self
@@ -276,13 +276,12 @@ impl PluginSyncService {
     }
 }
 
-/// A plugin's repository, which is always read as a GitHub one: the `plugins`
-/// table records no provider (see `docs/deferred-changes.md`).
-pub(super) fn plugin_remote(git_url: &str) -> RepositoryRemote {
-    crate::repository::remote::resolve_remote(
-        Some(SourceControlProviderKind::Github),
-        git_url.to_string(),
-    )
+/// A plugin's repository, read through the provider its row names.
+pub(super) fn plugin_remote(
+    git_url: &str,
+    provider: SourceControlProviderKind,
+) -> RepositoryRemote {
+    crate::repository::remote::resolve_remote(Some(provider), git_url.to_string())
 }
 
 /// `actor`'s own credential for a plugin's repository.
@@ -527,6 +526,7 @@ mod tests {
             id: "p1".to_string(),
             name: "moatless-skills".to_string(),
             git_url: "https://github.com/acme/plugins".to_string(),
+            provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
             source: moatless_workspace_types::plugin::PluginSource::Manual,
             synced_version: synced_version.map(str::to_string),
             synced_at: None,

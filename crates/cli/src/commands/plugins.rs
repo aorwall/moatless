@@ -41,6 +41,9 @@ pub enum PluginAction {
         name: String,
         #[arg(long)]
         git_url: String,
+        /// Hosting provider (github, gitlab, forgejo); defaults to github
+        #[arg(long)]
+        provider: Option<String>,
     },
     /// Delete a plugin
     Delete { plugin_id: String },
@@ -127,8 +130,22 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             let plugins = client.api().list_plugins().await?;
             output::emit(json, &plugins, || format_plugin_list(&plugins));
         }
-        PluginAction::Create { name, git_url } => {
-            let req = CreatePluginRequest { name, git_url };
+        PluginAction::Create {
+            name,
+            git_url,
+            provider,
+        } => {
+            let provider = provider
+                .map(|p| {
+                    p.parse()
+                        .map_err(|_| ClientError::Other(format!("Invalid --provider '{p}'")))
+                })
+                .transpose()?;
+            let req = CreatePluginRequest {
+                name,
+                git_url,
+                provider,
+            };
             let created = client.api().create_plugin(&req).await?;
             output::emit(json, &created, || {
                 println!("Plugin created: {}", created.id);

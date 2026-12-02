@@ -63,33 +63,38 @@ pub struct PromptInputs<'a> {
     pub network_secrets: &'a [(String, Vec<String>)],
 }
 
-/// Steers the agent toward `moat gh` and away from the (broken) hosted GitHub
-/// MCP tools.
+/// Steers the agent toward `moat pr` and `moat gh`, and away from the
+/// (broken) hosted GitHub MCP tools.
 ///
-/// `moat gh` proxies mutations that need backend side effects, records what a
-/// raw `gh api` POST creates, and passes everything else through to the
-/// authenticated `gh` CLI.
+/// `moat pr` proxies pull request writes that need backend side effects on
+/// any provider; `moat gh` records what a raw `gh api` POST creates and passes
+/// everything else through to the authenticated `gh` CLI.
 const GITHUB_CLI_HINT: &str = "\
-# GitHub Access
+# Pull Requests and GitHub Access
 
-All GitHub access goes through `moat gh`, run via bash, not the hosted GitHub
-MCP tools. Use `moat gh` for these four operations: the backend proxies them and
-binds the PR/issue to this task, so review comments and replies route back here
-automatically:
+Open and comment on pull requests with `moat pr`, run via bash, on whichever
+provider hosts the repository (GitHub or Forgejo), not with the hosted GitHub
+MCP tools. The backend binds the pull request to this task; on GitHub, review
+comments and replies then route back here automatically (Forgejo does not
+deliver them yet):
 
-- `moat gh pr create --title \"<title>\" --body \"<body>\"`
-- `moat gh pr comment <number> --body \"<text>\"`
-- `moat gh pr reply <pr_number> <comment_id> --body \"<text>\"` (a comment id
-  naming a top-level conversation comment, which has no thread, is posted as a
-  new PR comment instead)
-- `moat gh issue comment <number> --body \"<text>\"`
+- `moat pr create --title \"<title>\" --body \"<body>\"`
+- `moat pr comment <number> --body \"<text>\"`
+- `moat pr view [<number>]`, `moat pr list`, `moat pr edit <number> --title …`
+- `moat pr reply <pr_number> <comment_id> --body \"<text>\"` (GitHub only; a
+  comment id naming a top-level conversation comment, which has no thread, is
+  posted as a new PR comment instead)
 
-`-R owner/repo` and `--head` are inferred from the current git repository when
-omitted, so run these from the checkout of the PR's own repository or pass
-`-R`. Every other gh subcommand (`pr view`, `api`, `run watch`, …) passes
-through to the local authenticated `gh` CLI unchanged, so `moat gh <anything>`
-is always safe to use — and a `moat gh api` POST that creates a review comment,
-a review or an issue comment is recorded for this task on your behalf.
+The repository and `--head` are inferred from the current git checkout, so run
+these from the checkout of the PR's own repository; on GitHub `-R owner/repo`
+names another. `moat gh pr …` is the same command.
+
+All other GitHub access goes through `moat gh`: `moat gh issue comment <number>
+--body \"<text>\"` is proxied like the above, and every other gh subcommand
+(`api`, `run watch`, …) passes through to the local authenticated `gh` CLI
+unchanged, so `moat gh <anything>` is always safe to use — and a `moat gh api`
+POST that creates a review comment, a review or an issue comment is recorded
+for this task on your behalf.
 
 Do not run `gh auth setup-git`: git already has a credential helper for
 github.com, and replacing it can leave git asking `gh`, which holds only a
@@ -155,12 +160,14 @@ Available `moat` commands:
   as a full-text transcript (newest 50 by default; `--limit <n>` up to 200,
   `--before-id <id>` for older pages). Use it to recover context when prior
   conversation is missing from your session.
-- `moat gh pr create --title \"<t>\" --body \"<b>\"` — Create a GitHub PR via the
-  backend (binds the PR to this task; `-R`/`--head` inferred from the cwd repo)
-- `moat gh pr comment <n> --body \"<text>\"` — Comment on a PR via the backend
-- `moat gh pr reply <n> <comment_id> --body \"<text>\"` — Threaded reply to a PR
-  review comment via the backend (moat-only; ids appear in delivered messages;
-  a conversation-comment id is posted as a new PR comment instead)
+- `moat pr create --title \"<t>\" --body \"<b>\"` — Open a pull request on the
+  repository's own provider via the backend (binds it to this task; the
+  repository and `--head` are inferred from the cwd checkout)
+- `moat pr comment <n> --body \"<text>\"` — Comment on a pull request via the backend
+- `moat pr view|list|edit` — Read or edit the cwd repository's pull requests
+- `moat pr reply <n> <comment_id> --body \"<text>\"` — Threaded reply to a GitHub
+  PR review comment via the backend (ids appear in delivered messages; a
+  conversation-comment id is posted as a new PR comment instead)
 - `moat gh issue comment <n> --body \"<text>\"` — Comment on an issue via the backend
 - `moat gh <any other gh args>` — Passthrough to the authenticated `gh` CLI
 - `moat tasks status $TASK_ID` — Show sandbox status
@@ -764,7 +771,7 @@ mod tests {
         });
         let prefix = &shared[..shared.find("# Required First Actions").unwrap()];
         for heading in [
-            "# GitHub Access",
+            "# Pull Requests and GitHub Access",
             "# Cheap Decisions",
             "# Artifacts",
             "# Memory",
@@ -781,7 +788,7 @@ mod tests {
     fn always_includes_github_and_sandbox_tools_reference() {
         let inputs = base_inputs("task-123");
         let prompt = build_append_system_prompt(&inputs);
-        assert!(prompt.contains("# GitHub Access"));
+        assert!(prompt.contains("# Pull Requests and GitHub Access"));
         assert!(prompt.contains("# Sandbox CLI Reference"));
         assert!(prompt.contains("moat messages reply --message"));
         assert!(prompt.contains("moat messages react --message"));
@@ -794,15 +801,15 @@ mod tests {
     }
 
     #[test]
-    fn github_access_mandates_moat_gh_proxy() {
+    fn pull_requests_go_through_moat_pr_and_github_through_moat_gh() {
         let inputs = base_inputs("task-123");
         let prompt = build_append_system_prompt(&inputs);
-        assert!(prompt.contains("`moat gh pr create"));
-        assert!(prompt.contains("moat gh pr comment <number> --body"));
-        assert!(prompt.contains("moat gh pr reply <pr_number> <comment_id> --body"));
-        assert!(prompt.contains("moat gh issue comment <number> --body"));
+        assert!(prompt.contains("`moat pr create"));
+        assert!(prompt.contains("moat pr comment <number> --body"));
+        assert!(prompt.contains("moat pr reply <pr_number> <comment_id> --body"));
+        assert!(prompt.contains("moat gh issue comment <number>\n--body"));
         // Passthrough escape hatch is documented so agents never get stuck.
-        assert!(prompt.contains("passes\nthrough"));
+        assert!(prompt.contains("passes through"));
         assert!(prompt.contains("Do not run `gh auth setup-git`"));
     }
 

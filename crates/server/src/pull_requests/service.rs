@@ -1,0 +1,477 @@
+//! A repository's pull requests on whichever provider hosts it, through the
+//! driver's `pull_requests` facet, written as the task's run-as user.
+
+use std::sync::Arc;
+
+use moatless_adapter_model::binding::{BindReason, BindScope};
+use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+use moatless_adapter_model::footer::FOOTER_MARKER;
+use moatless_api_schemas::pull_requests::{
+    CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
+    PullRequestCommentRequest, PullRequestCommentResponse, PullRequestResponse,
+};
+use moatless_loops::adapters::access::ensure_task_access_with;
+use moatless_loops::bindings::footer::task_comment_footer;
+use moatless_loops::bindings::operations::Bindings;
+use moatless_loops::loops::firing::listen::Connector;
+use moatless_ports::identity::GitHostTokenError;
+use moatless_ports::source_control::{
+    NewPullRequest, PullRequest, PullRequestEdit, PullRequests, SourceControlDriver,
+    SourceControlError,
+};
+use moatless_ports::task::{TaskDescriptor, TaskReader};
+use moatless_source_control::SourceControlDrivers;
+use moatless_types::access_control::{Actor, Scope, ScopeContext};
+use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
+use moatless_types::source_control::{PullRequestRef, SourceControlRepo};
+use moatless_workspaces::repository::Repositories;
+use serde_json::json;
+use tracing::{info, warn};
+
+/// The `connection_kind` of the connection a host's bindings hang off.
+const INSTANCE_CONNECTION: &str = "instance";
+
+/// What every pull request operation reads.
+pub struct PullRequestService {
+    pub(crate) repositories: Arc<Repositories>,
+    pub(crate) drivers: Arc<SourceControlDrivers>,
+    pub(crate) tasks: Arc<dyn TaskReader>,
+    pub(crate) bindings: Arc<Bindings>,
+    pub(crate) connections: Arc<moatless_adapter_model::connections::ConnectionRouting>,
+    pub(crate) github: Option<Arc<Connector>>,
+    pub(crate) frontend_url: String,
+}
+
+/// One repository's pull requests as one actor writes them.
+struct Target {
+    repo: SourceControlRepo,
+    driver: Arc<SourceControlDriver>,
+    pulls: Arc<dyn PullRequests>,
+    token: String,
+    task: Option<TaskDescriptor>,
+}
+
+impl PullRequestService {
+    /// Open a pull request, or answer the one `head` already has open, and
+    /// bind it to `task_id`.
+    pub async fn create(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        req: CreatePullRequestRequest,
+    ) -> Result<CreatePullRequestResponse, AdapterError> {
+        let target = self
+            .target(ctx, repository_id, req.task_id.as_deref())
+            .await?;
+        if req.draft && !target.driver.definition.capabilities.draft {
+            return Err(bad_request(format!(
+                "{} does not support draft pull requests",
+                target.driver.definition.label
+            )));
+        }
+        let base = match req.base {
+            Some(base) => base,
+            None => target
+                .driver
+                .source_control
+                .default_branch(&target.repo, Some(&target.token))
+                .await
+                .map_err(source_control_error)?
+                .ok_or_else(|| bad_request("the repository has no default branch; pass a base"))?,
+        };
+        let body = self
+            .with_footer(req.body.unwrap_or_default(), req.task_id.as_deref())
+            .await;
+        let new = NewPullRequest {
+            title: req.title,
+            body,
+            head: req.head,
+            base,
+            draft: req.draft,
+        };
+        let (created, opened_existing) =
+            match target.pulls.create(&target.repo, &new, &target.token).await {
+                Ok(created) => (created, false),
+                Err(error) => {
+                    let open = target
+                        .pulls
+                        .list_by_head(&target.repo, &new.head, &target.token)
+                        .await
+                        .ok()
+                        .and_then(|open| open.into_iter().next());
+                    (open.ok_or_else(|| source_control_error(error))?, true)
+                }
+            };
+        let binding_id = match &target.task {
+            Some(task) => self
+                .bind(
+                    &target,
+                    created.number,
+                    &task.task_id,
+                    &ctx.user_id,
+                    &BindScope {
+                        close_on_subject_close: req.close_task_on_close,
+                        ..BindScope::because(BindReason::Creator)
+                    },
+                )
+                .await
+                .map(|binding| binding.id),
+            None => None,
+        };
+        Ok(CreatePullRequestResponse {
+            pull_request: response(&target, created),
+            opened_existing,
+            binding_id,
+        })
+    }
+
+    /// The pull request `number`, `NotFound` when the host has none.
+    pub async fn view(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        number: u64,
+        task_id: Option<&str>,
+    ) -> Result<PullRequestResponse, AdapterError> {
+        let target = self.target(ctx, repository_id, task_id).await?;
+        let found = target
+            .pulls
+            .get(&target.repo, number, Some(&target.token))
+            .await
+            .map_err(source_control_error)?
+            .ok_or_else(|| {
+                AdapterError::from(SharedAdapterError::NotFound(format!(
+                    "pull request #{number}"
+                )))
+            })?;
+        Ok(response(&target, found))
+    }
+
+    /// The open pull requests whose head is `head`.
+    pub async fn list_by_head(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        head: &str,
+        task_id: Option<&str>,
+    ) -> Result<Vec<PullRequestResponse>, AdapterError> {
+        let target = self.target(ctx, repository_id, task_id).await?;
+        let open = target
+            .pulls
+            .list_by_head(&target.repo, head, &target.token)
+            .await
+            .map_err(source_control_error)?;
+        Ok(open.into_iter().map(|pr| response(&target, pr)).collect())
+    }
+
+    /// Edit `number`; a replaced body keeps `task_id`'s footer.
+    pub async fn edit(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        number: u64,
+        req: EditPullRequestRequest,
+    ) -> Result<PullRequestResponse, AdapterError> {
+        let target = self
+            .target(ctx, repository_id, req.task_id.as_deref())
+            .await?;
+        let body = match req.body {
+            Some(body) => Some(self.with_footer(body, req.task_id.as_deref()).await),
+            None => None,
+        };
+        let edit = PullRequestEdit {
+            title: req.title,
+            body,
+            base: req.base,
+        };
+        let edited = target
+            .pulls
+            .edit(&target.repo, number, &edit, &target.token)
+            .await
+            .map_err(source_control_error)?;
+        Ok(response(&target, edited))
+    }
+
+    /// Post a top-level comment, footered with `task_id`'s link.
+    pub async fn comment(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        number: u64,
+        req: PullRequestCommentRequest,
+    ) -> Result<PullRequestCommentResponse, AdapterError> {
+        let target = self
+            .target(ctx, repository_id, req.task_id.as_deref())
+            .await?;
+        let body = self.with_footer(req.body, req.task_id.as_deref()).await;
+        let posted = target
+            .pulls
+            .comment(&target.repo, number, &body, &target.token)
+            .await
+            .map_err(source_control_error)?;
+        Ok(PullRequestCommentResponse {
+            id: posted.id,
+            html_url: posted.html_url,
+        })
+    }
+
+    async fn target(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        task_id: Option<&str>,
+    ) -> Result<Target, AdapterError> {
+        let repository = self
+            .repositories
+            .find_by_id(repository_id, ctx)
+            .await
+            .map_err(|e| SharedAdapterError::Internal(e.to_string()))?
+            .ok_or_else(|| SharedAdapterError::NotFound(format!("repository {repository_id}")))?;
+        let repo = repository
+            .remote
+            .and_then(|remote| remote.host_repo)
+            .ok_or_else(|| bad_request("the repository has no source control remote"))?;
+        let driver = self
+            .drivers
+            .for_repo(&repo)
+            .await
+            .map_err(source_control_error)?;
+        let pulls = driver.pull_requests.clone().ok_or_else(|| {
+            bad_request(format!(
+                "pull requests on {} are not supported yet",
+                driver.definition.label
+            ))
+        })?;
+        let task = match task_id {
+            Some(task_id) => {
+                Some(ensure_task_access_with(self.tasks.as_ref(), ctx, task_id).await?)
+            }
+            None => None,
+        };
+        let actor = write_actor(
+            &ctx.user_id,
+            task.as_ref().and_then(|t| t.run_as_user_id.as_deref()),
+        );
+        let token = driver
+            .credentials
+            .token(&actor, &repo)
+            .await
+            .map_err(token_error)?;
+        Ok(Target {
+            repo,
+            driver,
+            pulls,
+            token,
+            task,
+        })
+    }
+
+    async fn with_footer(&self, body: String, task_id: Option<&str>) -> String {
+        let Some(task_id) = task_id.filter(|_| !body.contains(FOOTER_MARKER)) else {
+            return body;
+        };
+        match task_comment_footer(self.tasks.as_ref(), &self.frontend_url, task_id).await {
+            Some(footer) => body + &footer,
+            None => body,
+        }
+    }
+
+    /// Bind `number` to `task_id` the way the provider's inbound events will
+    /// find it; `None`, logged, when nothing was bound.
+    async fn bind(
+        &self,
+        target: &Target,
+        number: u64,
+        task_id: &str,
+        user_id: &str,
+        scope: &BindScope,
+    ) -> Option<TaskBinding> {
+        let bound = match AdapterKind::parse(target.repo.provider().as_str()) {
+            Some(AdapterKind::Github) => {
+                self.bind_github(target, number, task_id, user_id, scope)
+                    .await
+            }
+            Some(kind) => {
+                self.bind_instance(kind, target, number, task_id, user_id, scope)
+                    .await
+            }
+            None => Err(bad_request(format!(
+                "{} pull requests cannot be bound to a task yet",
+                target.driver.definition.label
+            ))),
+        };
+        match bound {
+            Ok(binding) => {
+                info!(task_id, number, binding_id = %binding.id, subject_key = %binding.subject_key, "Bound pull request to task");
+                Some(binding)
+            }
+            Err(error) => {
+                warn!(task_id, number, %error, "Failed to bind pull request to task");
+                None
+            }
+        }
+    }
+
+    /// GitHub's binding, through the App connection its webhooks route by.
+    async fn bind_github(
+        &self,
+        target: &Target,
+        number: u64,
+        task_id: &str,
+        user_id: &str,
+        scope: &BindScope,
+    ) -> Result<TaskBinding, AdapterError> {
+        let connector = self
+            .github
+            .as_ref()
+            .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("github_pr".into()))?;
+        let (owner, repo) = (target.repo.owner(), target.repo.name());
+        let (_, binding) = connector
+            .connect_github_binding(
+                &format!("{owner}/{repo}"),
+                task_id,
+                json!({ "owner": owner, "repo": repo, "pr_number": number }),
+                Some(user_id),
+                scope,
+            )
+            .await?;
+        Ok(binding)
+    }
+
+    /// A self-hosted provider's binding, hung off one global connection per
+    /// host, created on first use.
+    async fn bind_instance(
+        &self,
+        kind: AdapterKind,
+        target: &Target,
+        number: u64,
+        task_id: &str,
+        user_id: &str,
+        scope: &BindScope,
+    ) -> Result<TaskBinding, AdapterError> {
+        let connection = self
+            .instance_connection(kind, target.repo.host(), user_id)
+            .await?;
+        let pull_request = PullRequestRef {
+            provider: target.repo.provider(),
+            host: target.repo.host().to_string(),
+            owner: target.repo.owner().to_string(),
+            repo: target.repo.name().to_string(),
+            number,
+        };
+        let destination = json!({
+            "provider": pull_request.provider.as_str(),
+            "host": pull_request.host,
+            "owner": pull_request.owner,
+            "repo": pull_request.repo,
+            "pr_number": number,
+            "url": target.driver.definition.pull_request_url(&pull_request),
+        });
+        self.bindings
+            .bind(
+                &connection,
+                None,
+                task_id,
+                kind.as_str(),
+                PULL_REQUEST_SUBJECT_KIND,
+                &pull_request_key(&pull_request),
+                destination,
+                moatless_loops::bindings::runtime::ORIGIN_CONNECTED_THREAD,
+                None,
+                scope,
+            )
+            .await
+    }
+
+    async fn instance_connection(
+        &self,
+        kind: AdapterKind,
+        host: &str,
+        created_by: &str,
+    ) -> Result<AdapterConnection, AdapterError> {
+        if let Some(found) = self
+            .connections
+            .by_scope_value(kind.as_str(), host)
+            .await
+            .map_err(SharedAdapterError::from)?
+        {
+            return Ok(found);
+        }
+        let now = chrono::Utc::now();
+        let connection = AdapterConnection {
+            id: format!("conn_{}", uuid::Uuid::new_v4()),
+            adapter_kind: kind,
+            connection_kind: INSTANCE_CONNECTION.to_string(),
+            scope_value: host.to_string(),
+            credential_ref: None,
+            webhook_secret: None,
+            transport_config: json!({}),
+            created_by: created_by.to_string(),
+            scope: Scope::Global,
+            owner_user_id: None,
+            created_at: now,
+            updated_at: now,
+        };
+        Ok(self
+            .connections
+            .install(&connection)
+            .await
+            .map_err(SharedAdapterError::from)?)
+    }
+}
+
+/// The task's run-as on behalf of `caller`, else `caller`; never a workspace
+/// pin, deliberately: a pinned token would write as whoever pinned it rather
+/// than as the user or bot the task runs as.
+fn write_actor(caller: &str, run_as: Option<&str>) -> Actor {
+    match run_as.filter(|id| !id.is_empty()) {
+        Some(run_as) => Actor::of(run_as).on_behalf_of(Some(caller)),
+        None => Actor::of(caller),
+    }
+}
+
+fn response(target: &Target, pr: PullRequest) -> PullRequestResponse {
+    PullRequestResponse {
+        provider: target.repo.provider().as_str().to_string(),
+        number: pr.number,
+        title: pr.title,
+        body: pr.body,
+        state: pr.state.as_str().to_string(),
+        draft: pr.draft,
+        html_url: pr.html_url,
+        head: pr.head_ref,
+        base: pr.base_ref,
+        author: pr.author,
+    }
+}
+
+fn bad_request(message: impl Into<String>) -> AdapterError {
+    SharedAdapterError::BadRequest(message.into()).into()
+}
+
+fn source_control_error(error: SourceControlError) -> AdapterError {
+    match error {
+        SourceControlError::Unsupported { .. } | SourceControlError::UnsupportedVersion { .. } => {
+            bad_request(error.to_string())
+        }
+        other => SharedAdapterError::AdapterApi(other.to_string()).into(),
+    }
+}
+
+fn token_error(error: GitHostTokenError) -> AdapterError {
+    SharedAdapterError::AdapterApi(error.to_string()).into()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_run_as_task_writes_as_its_run_as_on_behalf_of_the_caller() {
+        let actor = write_actor("ada", Some("bot"));
+        assert_eq!(actor.user_id(), "bot");
+        assert_eq!(actor.workspace_id(), None);
+        assert_eq!(write_actor("ada", Some("")).user_id(), "ada");
+    }
+}

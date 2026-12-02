@@ -153,9 +153,18 @@ fn csrf_trusted_origins(lookup: impl Fn(&str) -> Option<String>) -> Vec<AllowedO
 pub struct DeclaredPlugin {
     pub name: String,
     pub git_url: String,
+    /// The provider `git_url` is read through; GitHub when unsaid.
+    #[serde(default = "plugin_provider_default")]
+    pub provider: moatless_types::source_control::SourceControlProviderKind,
 }
 
-/// Parse `PLUGIN_REPOSITORIES_JSON`, a JSON array of `{"name", "gitUrl"}`.
+/// Every plugin declared before plugins named a provider was a GitHub one.
+pub fn plugin_provider_default() -> moatless_types::source_control::SourceControlProviderKind {
+    moatless_types::source_control::SourceControlProviderKind::Github
+}
+
+/// Parse `PLUGIN_REPOSITORIES_JSON`, a JSON array of `{"name", "gitUrl",
+/// "provider"?}`.
 /// Malformed JSON fails the load: read as empty, it would disable them all.
 fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, ConfigError> {
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {

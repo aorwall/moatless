@@ -14,6 +14,7 @@ mod adapter_inbound_delivery_test;
 mod adapter_installation_test;
 mod default_branch_watch_test;
 mod event_ingress_test;
+mod forgejo_pull_request_test;
 mod github_push_claim_test;
 mod github_webhook_redelivery_test;
 mod inbound_message_buffer_test;

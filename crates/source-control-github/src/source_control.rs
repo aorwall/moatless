@@ -229,6 +229,16 @@ impl SourceControl for GithubSourceControl {
             .await
     }
 
+    async fn default_branch(
+        &self,
+        repo: &SourceControlRepo,
+        token: Option<&str>,
+    ) -> Result<Option<String>, SourceControlError> {
+        let metadata: Option<RepoMetadata> =
+            self.rest.get_json(&self.root(repo), JSON, token).await?;
+        Ok(metadata.and_then(|metadata| metadata.default_branch))
+    }
+
     async fn list_branches(
         &self,
         repo: &SourceControlRepo,

@@ -1178,6 +1178,76 @@ impl ApiClient {
     // GitHub (typed proxy for sandbox agents — `moat gh`)
     // ========================================================================
 
+    /// POST /api/v1/repositories/{repository_id}/pull-requests
+    pub async fn create_pull_request(
+        &self,
+        repository_id: &str,
+        req: &moatless_api_schemas::pull_requests::CreatePullRequestRequest,
+    ) -> Result<moatless_api_schemas::pull_requests::CreatePullRequestResponse, ApiError> {
+        self.post(
+            &format!("/api/v1/repositories/{repository_id}/pull-requests"),
+            req,
+        )
+        .await
+    }
+
+    /// GET /api/v1/repositories/{repository_id}/pull-requests?head=
+    pub async fn list_pull_requests(
+        &self,
+        repository_id: &str,
+        query: &moatless_api_schemas::pull_requests::ListPullRequestsQuery,
+    ) -> Result<Vec<moatless_api_schemas::pull_requests::PullRequestResponse>, ApiError> {
+        let url = format!(
+            "{}/api/v1/repositories/{repository_id}/pull-requests",
+            self.base_url
+        );
+        let resp = self.http.get(&url).query(query).send().await?;
+        self.parse_response(resp).await
+    }
+
+    /// GET /api/v1/repositories/{repository_id}/pull-requests/{number}
+    pub async fn view_pull_request(
+        &self,
+        repository_id: &str,
+        number: u64,
+        query: &moatless_api_schemas::pull_requests::ViewPullRequestQuery,
+    ) -> Result<moatless_api_schemas::pull_requests::PullRequestResponse, ApiError> {
+        let url = format!(
+            "{}/api/v1/repositories/{repository_id}/pull-requests/{number}",
+            self.base_url
+        );
+        let resp = self.http.get(&url).query(query).send().await?;
+        self.parse_response(resp).await
+    }
+
+    /// PATCH /api/v1/repositories/{repository_id}/pull-requests/{number}
+    pub async fn edit_pull_request(
+        &self,
+        repository_id: &str,
+        number: u64,
+        req: &moatless_api_schemas::pull_requests::EditPullRequestRequest,
+    ) -> Result<moatless_api_schemas::pull_requests::PullRequestResponse, ApiError> {
+        self.patch(
+            &format!("/api/v1/repositories/{repository_id}/pull-requests/{number}"),
+            req,
+        )
+        .await
+    }
+
+    /// POST /api/v1/repositories/{repository_id}/pull-requests/{number}/comments
+    pub async fn comment_on_pull_request(
+        &self,
+        repository_id: &str,
+        number: u64,
+        req: &moatless_api_schemas::pull_requests::PullRequestCommentRequest,
+    ) -> Result<moatless_api_schemas::pull_requests::PullRequestCommentResponse, ApiError> {
+        self.post(
+            &format!("/api/v1/repositories/{repository_id}/pull-requests/{number}/comments"),
+            req,
+        )
+        .await
+    }
+
     /// POST /api/v1/github/repos/{owner}/{repo}/pulls
     pub async fn github_create_pr(
         &self,

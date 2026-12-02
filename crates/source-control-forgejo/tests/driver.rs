@@ -18,10 +18,12 @@ use std::time::Duration;
 use moatless_core::git_provider::GitProviderError;
 use moatless_ports::identity::MockGitHostTokenIssuer;
 use moatless_ports::source_control::{
-    DirectoryEntry, DirectoryEntryKind, DriverFactory, SourceControl, SourceControlError,
+    DirectoryEntry, DirectoryEntryKind, DriverFactory, NewPullRequest, PullRequestEdit,
+    PullRequestState, PullRequests, SourceControl, SourceControlError,
 };
 use moatless_source_control_forgejo::{
-    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoSourceControl, HostConfigs,
+    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPullRequests,
+    ForgejoSourceControl, HostConfigs,
 };
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
@@ -347,4 +349,142 @@ async fn a_host_whose_certificate_is_not_trusted_is_unreachable() {
         matches!(refused, Err(SourceControlError::Transport { .. })),
         "{refused:?}"
     );
+}
+
+#[tokio::test]
+async fn a_branch_head_reads_the_default_branch_when_none_is_named() {
+    let target = Target::new().await;
+    let sc = target.source_control();
+    let token = Some(target.token.as_str());
+    assert_eq!(
+        sc.default_branch(&target.repo, token)
+            .await
+            .unwrap()
+            .as_deref(),
+        Some("main")
+    );
+    assert_eq!(
+        sc.default_branch(&target.missing(), token).await.unwrap(),
+        None
+    );
+    let head = sc.branch_head(&target.repo, None, token).await.unwrap();
+    assert_eq!(head.len(), 40, "{head}");
+    assert!(head.bytes().all(|b| b.is_ascii_hexdigit()), "{head}");
+    assert_eq!(
+        sc.branch_head(&target.repo, Some("main"), token)
+            .await
+            .unwrap(),
+        head
+    );
+    let missing = sc
+        .branch_head(&target.repo, Some("no-such-branch"), token)
+        .await;
+    assert!(
+        matches!(missing, Err(SourceControlError::Status { status: 404, .. })),
+        "{missing:?}"
+    );
+}
+
+/// The head `scripts/forgejo-test-instance.sh` commits on, so a pull request
+/// from it has changes.
+const PR_HEAD: &str = "feature-1";
+
+#[tokio::test]
+async fn a_pull_request_is_opened_found_by_head_edited_and_commented_on() {
+    let target = Target::new().await;
+    let prs = ForgejoPullRequests::new(target.client());
+    let (repo, token) = (&target.repo, target.token.as_str());
+    let new = NewPullRequest {
+        title: "Driver test".into(),
+        body: "Opened by the driver test.".into(),
+        head: PR_HEAD.into(),
+        base: "main".into(),
+        draft: false,
+    };
+    // A rerun against the same instance finds the one an earlier run opened.
+    let pr = match prs.create(repo, &new, token).await {
+        Ok(pr) => pr,
+        Err(e) => prs
+            .list_by_head(repo, PR_HEAD, token)
+            .await
+            .unwrap()
+            .into_iter()
+            .next()
+            .unwrap_or_else(|| panic!("{e}")),
+    };
+    assert_eq!(pr.state, PullRequestState::Open);
+    assert_eq!(pr.head_ref, PR_HEAD);
+    assert_eq!(pr.base_ref, "main");
+    assert!(
+        pr.html_url.ends_with(&format!(
+            "/{}/{}/pulls/{}",
+            repo.owner(),
+            repo.name(),
+            pr.number
+        )),
+        "{}",
+        pr.html_url
+    );
+
+    let again = prs.create(repo, &new, token).await;
+    assert!(
+        matches!(again, Err(SourceControlError::Status { status: 409, .. })),
+        "{again:?}"
+    );
+    let draft = NewPullRequest {
+        draft: true,
+        ..new.clone()
+    };
+    assert!(matches!(
+        prs.create(repo, &draft, token).await,
+        Err(SourceControlError::Unsupported { .. })
+    ));
+
+    let found = prs.list_by_head(repo, PR_HEAD, token).await.unwrap();
+    assert_eq!(
+        found.iter().map(|p| p.number).collect::<Vec<_>>(),
+        [pr.number]
+    );
+    assert!(
+        prs.list_by_head(repo, "feature-2", token)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+
+    let edit = PullRequestEdit {
+        title: Some("Driver test, edited".into()),
+        ..PullRequestEdit::default()
+    };
+    let edited = prs.edit(repo, pr.number, &edit, token).await.unwrap();
+    assert_eq!(edited.title, "Driver test, edited");
+    let read = prs
+        .get(repo, pr.number, Some(token))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(read.title, "Driver test, edited");
+    assert_eq!(read.body.as_deref(), Some("Opened by the driver test."));
+    assert_eq!(prs.get(repo, 999_999, Some(token)).await.unwrap(), None);
+
+    let comment = prs
+        .comment(repo, pr.number, "A comment.", token)
+        .await
+        .unwrap();
+    assert!(comment.id > 0);
+    assert!(
+        comment.html_url.contains("issuecomment"),
+        "{}",
+        comment.html_url
+    );
+}
+
+#[tokio::test]
+async fn the_factory_serves_pull_requests() {
+    let target = Target::new().await;
+    let driver = factory(target.ca_pem.clone())
+        .build(&target.host)
+        .await
+        .unwrap();
+    assert!(driver.pull_requests.is_some());
 }

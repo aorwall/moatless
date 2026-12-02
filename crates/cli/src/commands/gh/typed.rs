@@ -29,43 +29,43 @@ use crate::output;
 #[command(name = "moat gh pr create")]
 pub(super) struct PrCreateArgs {
     #[arg(long, short = 't')]
-    title: String,
+    pub(super) title: String,
     #[arg(long, short = 'b', conflicts_with = "body_file")]
-    body: Option<String>,
+    pub(super) body: Option<String>,
     /// Read the body from a file, as real `gh` does.
     #[arg(long = "body-file", short = 'F')]
-    body_file: Option<std::path::PathBuf>,
+    pub(super) body_file: Option<std::path::PathBuf>,
     /// Head branch. Defaults to the current git branch.
     #[arg(long, short = 'H')]
-    head: Option<String>,
+    pub(super) head: Option<String>,
     /// Base branch. Defaults to the repository's default branch.
     #[arg(long, short = 'B')]
-    base: Option<String>,
+    pub(super) base: Option<String>,
     #[arg(long, short = 'd')]
-    draft: bool,
+    pub(super) draft: bool,
     /// Label to put on the new PR (repeatable). Applied after the PR is opened,
     /// since the create endpoint takes none.
     #[arg(long = "label", short = 'l')]
-    labels: Vec<String>,
+    pub(super) labels: Vec<String>,
     /// Login or `org/team` to request review from (repeatable or
     /// comma-separated, as real `gh` takes it). Requested after the PR is
     /// opened, since the create endpoint takes none.
     #[arg(long = "reviewer", short = 'r', value_delimiter = ',')]
-    reviewers: Vec<String>,
+    pub(super) reviewers: Vec<String>,
     /// `owner/repo` (or a GitHub URL). Inferred from `git remote get-url
     /// origin` when omitted.
     #[arg(long = "repo", short = 'R')]
-    repo: Option<String>,
+    pub(super) repo: Option<String>,
     /// Task to bind the PR to (defaults to `$TASK_ID`).
     #[arg(long = "task")]
-    task: Option<String>,
+    pub(super) task: Option<String>,
     /// Close the bound task when the PR merges or closes.
     #[arg(long = "close-task-on-close")]
-    close_task_on_close: bool,
+    pub(super) close_task_on_close: bool,
     /// Output raw JSON. (The global `--json` lands here when written after `gh`
     /// because of trailing-var-arg capture.)
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 /// `moat gh pr comment` / `moat gh issue comment` flags.
@@ -73,23 +73,23 @@ pub(super) struct PrCreateArgs {
 #[command(name = "moat gh comment")]
 pub(super) struct CommentArgs {
     /// PR or issue number.
-    number: u64,
+    pub(super) number: u64,
     #[arg(long, short = 'b', required_unless_present = "body_file")]
-    body: Option<String>,
+    pub(super) body: Option<String>,
     /// Read the body from a file, as real `gh` does.
     #[arg(long = "body-file", short = 'F', conflicts_with = "body")]
-    body_file: Option<std::path::PathBuf>,
+    pub(super) body_file: Option<std::path::PathBuf>,
     /// `owner/repo` (or a GitHub URL). Inferred from `git remote get-url
     /// origin` when omitted.
     #[arg(long = "repo", short = 'R')]
-    repo: Option<String>,
+    pub(super) repo: Option<String>,
     /// Task to bind / dedup against (defaults to `$TASK_ID`).
     #[arg(long = "task")]
-    task: Option<String>,
+    pub(super) task: Option<String>,
     /// Output raw JSON. (The global `--json` lands here when written after `gh`
     /// because of trailing-var-arg capture.)
     #[arg(long)]
-    json: bool,
+    pub(super) json: bool,
 }
 
 /// `moat gh pr reply` flags. Moat-only subcommand (no real-gh equivalent):
@@ -227,7 +227,7 @@ fn refusal_reason(e: &clap::Error) -> String {
 }
 
 /// Prepend a dummy argv[0] for clap's `try_parse_from`.
-fn with_argv0(rest: &[String]) -> Vec<String> {
+pub(super) fn with_argv0(rest: &[String]) -> Vec<String> {
     std::iter::once("moat-gh".to_string())
         .chain(rest.iter().cloned())
         .collect()
@@ -460,7 +460,7 @@ pub(super) fn read_body(
 
 /// Same, where the API requires a body. clap guarantees one of the two is
 /// present, so `None` here is unreachable rather than a user error.
-fn required_body(
+pub(super) fn required_body(
     body: Option<String>,
     body_file: Option<&std::path::Path>,
 ) -> Result<String, Box<dyn std::error::Error>> {

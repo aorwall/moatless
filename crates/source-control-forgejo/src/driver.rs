@@ -1,6 +1,7 @@
 //! The Forgejo definition, its factory and its credentials facet.
 
 use crate::client::{ForgejoClient, ForgejoVersion};
+use crate::pull_requests::ForgejoPullRequests;
 use crate::source_control::ForgejoSourceControl;
 use std::future::Future;
 use std::pin::Pin;
@@ -16,8 +17,8 @@ use moatless_ports::source_control::{
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{
-    Capabilities, Definition, SourceControlAccount, SourceControlProviderKind, SourceControlRepo,
-    Terminology,
+    Capabilities, Definition, RemoteShape, SourceControlAccount, SourceControlProviderKind,
+    SourceControlRepo, Terminology,
 };
 use tracing::warn;
 
@@ -56,6 +57,7 @@ pub fn definition() -> Definition {
             review_summary_required_on_request_changes: true,
             actions_api: true,
         },
+        remote: RemoteShape::AnyHost,
     }
 }
 
@@ -167,7 +169,11 @@ impl DriverFactory for ForgejoDriverFactory {
         Ok(SourceControlDriver {
             definition: narrowed(self.definition.clone(), version),
             host: host.to_string(),
-            source_control: Arc::new(ForgejoSourceControl::new(client, self.archive_timeout)),
+            source_control: Arc::new(ForgejoSourceControl::new(
+                client.clone(),
+                self.archive_timeout,
+            )),
+            pull_requests: Some(Arc::new(ForgejoPullRequests::new(client))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),
             }),

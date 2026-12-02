@@ -22,11 +22,24 @@ pub async fn create_plugin(
     req: CreatePluginRequest,
 ) -> Result<Plugin, PluginError> {
     ensure_admin(auth, "manage the plugin registry")?;
+    let provider = req
+        .provider
+        .unwrap_or_else(moatless_core::config::plugin_provider_default);
+    if super::sync::plugin_remote(&req.git_url, provider)
+        .host_repo
+        .is_none()
+    {
+        return Err(PluginError::BadRequest(format!(
+            "{} is not a {provider} repository URL",
+            req.git_url
+        )));
+    }
     let id = uuid::Uuid::new_v4().to_string();
     let row = Plugin {
         id: id.clone(),
         name: req.name,
         git_url: req.git_url,
+        provider,
         source: PluginSource::Manual,
         synced_version: None,
         synced_at: None,

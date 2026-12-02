@@ -44,6 +44,10 @@ pub const PLUGIN_MARKETPLACE_PATHS: [&str; 2] = [
 pub struct PluginDelivery {
     pub name: String,
     pub git_url: String,
+    /// The provider `git_url` is read through. Absent from a configuration
+    /// written before plugins named one, when every plugin was GitHub's.
+    #[serde(default = "github_provider")]
+    pub provider: crate::repository::SourceControlProviderKind,
     /// Never empty — a plugin with no picked skills is not sent at all.
     pub skill_names: Vec<String>,
     /// The subset of `skillNames` to frontload into every fresh agent session,
@@ -53,6 +57,10 @@ pub struct PluginDelivery {
     /// covers that as no frontloads until somebody says so.
     #[serde(default)]
     pub frontload_skill_names: Vec<String>,
+}
+
+fn github_provider() -> crate::repository::SourceControlProviderKind {
+    crate::repository::SourceControlProviderKind::Github
 }
 
 /// One entry's `source` value from a repo's on-disk `marketplace.json`.

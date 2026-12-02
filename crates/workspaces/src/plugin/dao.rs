@@ -89,10 +89,11 @@ impl PluginDao for PgPluginDao {
     }
 
     async fn insert(&self, row: &Plugin) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO plugins (id, name, git_url) VALUES ($1, $2, $3)")
+        sqlx::query("INSERT INTO plugins (id, name, git_url, provider) VALUES ($1, $2, $3, $4)")
             .bind(&row.id)
             .bind(&row.name)
             .bind(&row.git_url)
+            .bind(row.provider.as_str())
             .execute(&self.0)
             .await?;
         Ok(())
@@ -125,27 +126,36 @@ impl PluginDao for PgPluginDao {
             sqlx::query(
                 r#"DELETE FROM plugin_skills USING plugins
                    WHERE plugin_skills.plugin_id = plugins.id AND plugins.source = 'deployment'
-                     AND plugins.name = $1 AND plugins.git_url <> $2"#,
+                     AND plugins.name = $1
+                     AND (plugins.git_url <> $2 OR plugins.provider <> $3)"#,
             )
             .bind(&plugin.name)
             .bind(&plugin.git_url)
+            .bind(plugin.provider.as_str())
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                r#"INSERT INTO plugins (id, name, git_url, source) VALUES ($1, $2, $3, 'deployment')
+                r#"INSERT INTO plugins (id, name, git_url, provider, source)
+                   VALUES ($1, $2, $3, $4, 'deployment')
                    ON CONFLICT (name) DO UPDATE
                    SET git_url = EXCLUDED.git_url,
+                       provider = EXCLUDED.provider,
                        synced_version = CASE WHEN plugins.git_url = EXCLUDED.git_url
+                                                  AND plugins.provider = EXCLUDED.provider
                                              THEN plugins.synced_version END,
                        synced_at = CASE WHEN plugins.git_url = EXCLUDED.git_url
+                                             AND plugins.provider = EXCLUDED.provider
                                         THEN plugins.synced_at END,
                        disabled_at = NULL, updated_at = now()
                    WHERE plugins.source = 'deployment'
-                     AND (plugins.git_url <> EXCLUDED.git_url OR plugins.disabled_at IS NOT NULL)"#,
+                     AND (plugins.git_url <> EXCLUDED.git_url
+                          OR plugins.provider <> EXCLUDED.provider
+                          OR plugins.disabled_at IS NOT NULL)"#,
             )
             .bind(Uuid::new_v4().to_string())
             .bind(&plugin.name)
             .bind(&plugin.git_url)
+            .bind(plugin.provider.as_str())
             .execute(&mut *tx)
             .await?;
         }

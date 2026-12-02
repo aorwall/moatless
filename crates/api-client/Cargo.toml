@@ -10,7 +10,7 @@ license.workspace = true
 [dependencies]
 moatless-workspace-types = { workspace = true, features = ["schemas"] }
 moatless-api-schemas = { workspace = true }
-reqwest = { workspace = true, features = ["json", "rustls", "multipart"] }
+reqwest = { workspace = true, features = ["json", "query", "rustls", "multipart"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 thiserror = { workspace = true }

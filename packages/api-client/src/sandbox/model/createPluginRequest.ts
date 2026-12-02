@@ -5,6 +5,7 @@
  * Sandbox orchestration and authentication for Moatless
  * OpenAPI spec version: 0.1.0
  */
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 /**
  * Request to register a new plugin.
@@ -12,4 +13,5 @@
 export interface CreatePluginRequest {
   gitUrl: string;
   name: string;
+  provider?: null | SourceControlProviderKind;
 }

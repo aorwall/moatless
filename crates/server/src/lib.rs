@@ -30,6 +30,7 @@ mod http_trace;
 pub mod model_gateway;
 pub mod network_secret_placeholder;
 mod proxy;
+pub mod pull_requests;
 pub mod reaper;
 mod reaper_decisions;
 pub mod reaper_stranded;

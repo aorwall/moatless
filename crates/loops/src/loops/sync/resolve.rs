@@ -10,9 +10,7 @@ use moatless_tasks::agent::catalog;
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::agent::{AgentProfile, AgentProperties};
 use moatless_types::loops::{LoopKind, RoutingMode};
-use moatless_workspace_types::repository::{
-    Repository, RepositoryRemote, SourceControlProviderKind as GitHostProvider,
-};
+use moatless_workspace_types::repository::{Repository, RepositoryRemote};
 use tracing::warn;
 
 /// Resolved values for one loop, ready to write to the loop tables.
@@ -96,8 +94,6 @@ fn checked_room(fm: &LoopFrontmatter) -> Result<(), String> {
 impl LoopSyncService {
     /// Resolve a parsed loop into persistence values. DB errors propagate; no
     /// connection, an invalid cron or an unknown `on` become `Skipped`.
-    ///
-    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub(super) async fn resolve_loop(
         &self,
         repo: &Repository,
@@ -192,24 +188,24 @@ impl LoopSyncService {
                         "repository has no remote URL".to_string(),
                     ));
                 };
-                let Some(parsed) = remote
-                    .host_repo
-                    .as_ref()
-                    .filter(|repo| repo.provider() == GitHostProvider::Github)
-                else {
+                let Some(parsed) = remote.host_repo.as_ref() else {
                     return Ok(ResolveOutcome::Skipped(format!(
-                        "cannot resolve GitHub repository from {}",
+                        "cannot resolve a repository from {}",
                         remote.url
                     )));
                 };
+                // Connections are one Adapter kind per provider, named as the
+                // provider is, and keyed by the owner its webhook covers.
+                let adapter_kind = parsed.provider().as_str();
                 let (owner, repo_name) = (parsed.owner(), parsed.name());
                 let Some(connection) = self
                     .adapter_connections
-                    .by_external_account("github", owner)
+                    .by_external_account(adapter_kind, owner)
                     .await?
                 else {
                     return Ok(ResolveOutcome::Skipped(format!(
-                        "no github connection for org `{owner}` — set up the GitHub App + connection first"
+                        "no {adapter_kind} connection for org `{owner}` — set up the \
+                         {adapter_kind} App or webhook connection first"
                     )));
                 };
                 let source_matcher = fm
@@ -217,7 +213,7 @@ impl LoopSyncService {
                     .clone()
                     .unwrap_or_else(|| format!("{owner}/{repo_name}"));
                 if let Some(e) = super::super::check_run_trigger::adapter_source_error(
-                    "github",
+                    adapter_kind,
                     &source_matcher,
                     fm.adapter_config.as_ref(),
                 ) {
@@ -237,7 +233,7 @@ impl LoopSyncService {
                 (
                     LoopKind::AdapterEvent,
                     Some(ResolvedAdapterSource {
-                        adapter_kind: "github".to_string(),
+                        adapter_kind: adapter_kind.to_string(),
                         connection_id: connection.id,
                         source_matcher,
                         event_filter,
@@ -479,19 +475,15 @@ pub(super) fn managed_loop_input(
 }
 
 impl LoopSyncService {
-    /// The caller's own GitHub token for loop fetching; `None`, an anonymous
-    /// fetch, when they have not connected GitHub or it cannot be minted.
-    ///
-    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
-    pub(super) async fn resolve_github_token(
+    /// The caller's own token for the repository's host, for loop fetching;
+    /// `None`, an anonymous fetch, when they have not connected the host or it
+    /// cannot be minted.
+    pub(super) async fn resolve_token(
         &self,
         ctx: &ScopeContext,
         remote: &RepositoryRemote,
     ) -> Option<String> {
-        let repo = remote
-            .host_repo
-            .as_ref()
-            .filter(|repo| repo.provider() == GitHostProvider::Github)?;
+        let repo = remote.host_repo.as_ref()?;
         match self
             .git_host_tokens
             .token(&Actor::caller(ctx), &repo.credential_account())

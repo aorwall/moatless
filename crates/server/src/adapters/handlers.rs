@@ -30,6 +30,7 @@ pub async fn list_adapters(State(state): State<AppState>) -> Json<Vec<String>> {
             AdapterKind::Github => "github".to_string(),
             AdapterKind::PullRequest => "github".to_string(),
             AdapterKind::Linear => "linear".to_string(),
+            AdapterKind::Forgejo => "forgejo".to_string(),
             AdapterKind::Webhook => "webhook".to_string(),
         })
         .collect();

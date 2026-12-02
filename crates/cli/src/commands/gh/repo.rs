@@ -83,7 +83,7 @@ pub(super) async fn resolve_repo(
 /// announces only the variant that is not simply a checkout `moat gh` does not
 /// serve.
 #[derive(Debug, thiserror::Error)]
-enum OriginError {
+pub(crate) enum OriginError {
     /// `origin` is absent, or names a repository this command has no path to.
     #[error("{0}")]
     Unaddressable(String),
@@ -155,17 +155,46 @@ fn classify_origin<'a>(base_url: &str, url: &'a str) -> OriginUrl<'a> {
 /// `upstream`: in a fork clone holding both, a read would answer about the
 /// upstream PR sharing the number while a write went to the fork.
 async fn origin_repo(client: &MoatClient) -> Result<(String, String), OriginError> {
+    match origin(client).await? {
+        Origin::Github(owner, name) => Ok((owner, name)),
+        Origin::Forge(forge) => Err(OriginError::Unaddressable(format!(
+            "repository {} is hosted on {}, and `moat gh` serves GitHub only — \
+             use `moat pr`",
+            forge.repository_id, forge.provider
+        ))),
+    }
+}
+
+/// What the cwd's `origin` remote names.
+pub(crate) enum Origin {
+    Github(String, String),
+    /// A proxied repository another provider hosts, which `moat pr` reaches
+    /// by its repository id.
+    Forge(ForgeRepo),
+}
+
+/// A repository `moat pr` addresses through the backend by id.
+pub(crate) struct ForgeRepo {
+    pub(crate) repository_id: String,
+    pub(crate) provider: String,
+    pub(crate) owner: String,
+    pub(crate) name: String,
+}
+
+/// The repository the cwd's `origin` remote names.
+pub(crate) async fn origin(client: &MoatClient) -> Result<Origin, OriginError> {
     let url = git_stdout(&["remote", "get-url", "origin"]).map_err(|e| {
         OriginError::Unaddressable(format!(
-            "could not infer the GitHub repository ({e}) — pass `-R owner/repo`"
+            "could not infer the repository ({e}) — pass `-R owner/repo`"
         ))
     })?;
     let bare = strip_userinfo(url.trim());
     match classify_origin(client.base_url(), &bare) {
-        OriginUrl::Github(owner, name) => Ok((owner, name)),
+        OriginUrl::Github(owner, name) => Ok(Origin::Github(owner, name)),
         OriginUrl::Proxied(id) => proxied_repo(client, id).await,
         OriginUrl::Foreign => Err(OriginError::Unaddressable(format!(
-            "origin remote `{}` is not a GitHub repository — pass `-R owner/repo`",
+            "origin remote `{}` is neither a GitHub repository nor one `moat repos clone` \
+             made — pass `-R owner/repo`",
             redact_userinfo(url.trim())
         ))),
     }
@@ -185,13 +214,10 @@ fn any_host_proxy_repository_id(url: &str) -> Option<&str> {
     (!id.is_empty() && !id.contains('/')).then_some(id)
 }
 
-/// The `(owner, repo)` the repository row behind a proxied origin names.
+/// The repository the row behind a proxied origin names.
 ///
-/// arch-allow(provider-kind-branch): the `gh` proxy reaches GitHub only.
-async fn proxied_repo(
-    client: &MoatClient,
-    repository_id: &str,
-) -> Result<(String, String), OriginError> {
+/// arch-allow(provider-kind-branch): the `gh` proxy reaches GitHub only; `moat pr` reaches every other provider by repository id.
+async fn proxied_repo(client: &MoatClient, repository_id: &str) -> Result<Origin, OriginError> {
     let row = client
         .api()
         .get_repository(repository_id)
@@ -210,13 +236,14 @@ async fn proxied_repo(
         ))
     })?;
     if host.provider != moatless_workspace_types::repository::SourceControlProviderKind::Github {
-        return Err(OriginError::Unaddressable(format!(
-            "repository {repository_id} is hosted on {}, and `moat gh` serves GitHub only — \
-             there is no pull-request path for it from a sandbox",
-            host.provider
-        )));
+        return Ok(Origin::Forge(ForgeRepo {
+            repository_id: repository_id.to_string(),
+            provider: host.provider.to_string(),
+            owner: host.owner,
+            name: host.name,
+        }));
     }
-    Ok((host.owner, host.name))
+    Ok(Origin::Github(host.owner, host.name))
 }
 
 /// The `owner/repo` to hand a spawned `gh` as `GH_REPO`, so a passthrough reads
@@ -295,7 +322,7 @@ pub(super) fn parse_pull_request_url(url: &str) -> Option<PullRequestRef> {
     })
 }
 
-pub(super) fn current_git_branch() -> Result<String, Box<dyn std::error::Error>> {
+pub(crate) fn current_git_branch() -> Result<String, Box<dyn std::error::Error>> {
     let branch = git_stdout(&["rev-parse", "--abbrev-ref", "HEAD"])
         .map_err(|e| format!("could not infer the head branch ({e}) — pass `--head <branch>`"))?;
     let branch = branch.trim().to_string();

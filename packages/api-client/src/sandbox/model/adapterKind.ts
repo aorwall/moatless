@@ -17,5 +17,6 @@ export const AdapterKind = {
   github: 'github',
   github_pr: 'github_pr',
   linear: 'linear',
+  forgejo: 'forgejo',
   webhook: 'webhook',
 } as const;

@@ -183,6 +183,17 @@ pub struct Capabilities {
     pub actions_api: bool,
 }
 
+/// How a provider's remote URLs name a repository.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RemoteShape {
+    /// One host, also reached as `git@{host}:`; the path is exactly
+    /// `owner/name`.
+    FixedHost(&'static str),
+    /// Any host, its non-default port kept; the namespace may nest, so the
+    /// last path segment is the name and everything before it the owner.
+    AnyHost,
+}
+
 /// A provider kind's fixed facts: names, URL shapes and capabilities.
 ///
 /// A driver instance holds its kind's baseline narrowed to its host's version.
@@ -194,6 +205,7 @@ pub struct Definition {
     pub pull_request_segment: &'static str,
     pub terminology: Terminology,
     pub capabilities: Capabilities,
+    pub remote: RemoteShape,
 }
 
 impl Definition {
@@ -207,6 +219,53 @@ impl Definition {
             self.pull_request_segment,
             pull_request.number
         )
+    }
+
+    /// The repository `remote_url` names, `None` when it is not a remote of
+    /// this kind's shape. Accepts `http(s)://` and `git@host:` forms.
+    pub fn parse_remote(&self, remote_url: &str) -> Option<SourceControlRepo> {
+        let trimmed = remote_url.trim().trim_end_matches('/');
+        let (host, path) = if let Some(rest) = trimmed.strip_prefix("git@") {
+            let (host, path) = rest.split_once(':')?;
+            (host.to_string(), path.to_string())
+        } else {
+            let parsed = url::Url::parse(trimmed).ok()?;
+            if !matches!(parsed.scheme(), "http" | "https") {
+                return None;
+            }
+            // The authority, not the host: an instance on `:3000` is addressed,
+            // and its credential keyed, with the port. A scheme's default port
+            // is `None` here, so `:443` never appears.
+            let host = match parsed.port() {
+                Some(port) => format!("{}:{port}", parsed.host_str()?),
+                None => parsed.host_str()?.to_string(),
+            };
+            (host, parsed.path().trim_start_matches('/').to_string())
+        };
+        let path = path.trim_end_matches(".git").trim_end_matches('/');
+        let (host, owner, name) = match self.remote {
+            RemoteShape::FixedHost(fixed) => {
+                if !host.eq_ignore_ascii_case(fixed) {
+                    return None;
+                }
+                let mut segments = path.split('/');
+                let owner = segments.next()?;
+                let name = segments.next()?;
+                if segments.next().is_some() {
+                    return None;
+                }
+                (fixed.to_string(), owner, name)
+            }
+            RemoteShape::AnyHost => {
+                let (owner, name) = path.rsplit_once('/')?;
+                (host, owner, name)
+            }
+        };
+        let (owner, name) = (owner.trim(), name.trim());
+        if host.is_empty() || owner.is_empty() || name.is_empty() {
+            return None;
+        }
+        Some(SourceControlRepo::new(self.kind, host, owner, name))
     }
 
     /// The pull request an `https` browser URL names, or `None` for any other
@@ -257,6 +316,7 @@ mod tests {
                 review_summary_required_on_request_changes: true,
                 actions_api: false,
             },
+            remote: RemoteShape::AnyHost,
         }
     }
 

@@ -1,5 +1,6 @@
 //! The GitHub definition, its factory and its credentials facet.
 
+use crate::pull_requests::GithubPullRequests;
 use crate::source_control::GithubSourceControl;
 use std::sync::Arc;
 use std::time::Duration;
@@ -12,8 +13,8 @@ use moatless_ports::source_control::{
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{
-    Capabilities, Definition, GITHUB_HOST, SourceControlAccount, SourceControlProviderKind,
-    SourceControlRepo, Terminology,
+    Capabilities, Definition, GITHUB_HOST, RemoteShape, SourceControlAccount,
+    SourceControlProviderKind, SourceControlRepo, Terminology,
 };
 
 /// GitHub's baseline, from T3 Code's GitHub definition.
@@ -38,6 +39,7 @@ pub fn definition() -> Definition {
             review_summary_required_on_request_changes: false,
             actions_api: true,
         },
+        remote: RemoteShape::FixedHost(GITHUB_HOST),
     }
 }
 
@@ -89,10 +91,18 @@ impl DriverFactory for GithubDriverFactory {
                     source: Box::new(source),
                 },
             )?;
+        let pull_requests =
+            GithubPullRequests::new(self.timeouts, &self.api_base).map_err(|source| {
+                SourceControlError::Transport {
+                    label: "GitHub",
+                    source: Box::new(source),
+                }
+            })?;
         Ok(SourceControlDriver {
             definition: self.definition.clone(),
             host: host.to_string(),
             source_control: Arc::new(source_control),
+            pull_requests: Some(Arc::new(pull_requests)),
             credentials: Arc::new(GithubCredentials {
                 tokens: self.tokens.clone(),
             }),

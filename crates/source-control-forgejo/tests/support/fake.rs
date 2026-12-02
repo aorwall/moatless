@@ -1,13 +1,13 @@
 //! A Forgejo over HTTPS, holding the repository `scripts/forgejo-test-instance.sh`
 //! seeds, in the shapes Forgejo 15 answers with.
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use serde_json::{Value, json};
@@ -37,6 +37,8 @@ pub enum Version {
 struct Fake {
     base: String,
     version: Version,
+    /// Every pull request opened, numbered from 1 by position.
+    pulls: Arc<Mutex<Vec<Value>>>,
 }
 
 pub struct FakeForgejo {
@@ -69,6 +71,7 @@ pub async fn start(version: Version) -> FakeForgejo {
     let fake = Fake {
         base: format!("https://{host}"),
         version,
+        pulls: Arc::default(),
     };
     let app = Router::new()
         .route("/api/v1/version", get(version_of))
@@ -77,6 +80,22 @@ pub async fn start(version: Version) -> FakeForgejo {
         .route("/api/v1/repos/search", get(search))
         .route("/api/v1/repos/{owner}/{repo}", get(repository))
         .route("/api/v1/repos/{owner}/{repo}/branches", get(branches))
+        .route(
+            "/api/v1/repos/{owner}/{repo}/branches/{*branch}",
+            get(branch),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/pulls",
+            get(list_pulls).post(create_pull),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/pulls/{number}",
+            get(read_pull).patch(edit_pull),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/issues/{number}/comments",
+            post(comment),
+        )
         .route(
             "/api/v1/repos/{owner}/{repo}/contents/{*path}",
             get(contents),
@@ -314,4 +333,158 @@ async fn archive(
         Some("main") => vec![0x1f_u8, 0x8b, 0x08, 0, 0, 0, 0, 0, 0, 3].into_response(),
         _ => not_found(),
     }
+}
+
+/// The sha each seeded branch points at.
+pub fn head_of(branch: &str) -> Option<String> {
+    let seeded = branch == "main"
+        || branch
+            .strip_prefix("feature-")
+            .and_then(|n| n.parse::<usize>().ok())
+            .is_some_and(|n| (1..BRANCHES).contains(&n));
+    seeded.then(|| if branch == "main" { "a" } else { "b" }.repeat(40))
+}
+
+async fn branch(
+    headers: HeaderMap,
+    Path((owner, repo, branch)): Path<(String, String, String)>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    match head_of(&branch) {
+        Some(id) => axum::Json(json!({"name": branch, "commit": {"id": id}})).into_response(),
+        None => not_found(),
+    }
+}
+
+fn conflict(message: &str) -> Response {
+    (
+        StatusCode::CONFLICT,
+        axum::Json(json!({"message": message})),
+    )
+        .into_response()
+}
+
+async fn create_pull(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    let field = |key: &str| body[key].as_str().unwrap_or_default().to_string();
+    let (head, base) = (field("head"), field("base"));
+    if head_of(&head).is_none() || head_of(&base).is_none() || head == base {
+        return (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(json!({"message": "Invalid head or base"})),
+        )
+            .into_response();
+    }
+    let mut pulls = fake.pulls.lock().unwrap();
+    if pulls
+        .iter()
+        .any(|pr| pr["head"]["ref"] == head.as_str() && pr["state"] == "open")
+    {
+        return conflict("pull request already exists for these targets");
+    }
+    let number = pulls.len() + 1;
+    let pr = json!({
+        "number": number, "title": field("title"), "body": field("body"),
+        "state": "open", "merged": false, "draft": false,
+        "html_url": format!("{}/{OWNER}/{REPO}/pulls/{number}", fake.base),
+        "head": {"ref": head, "repo": {"full_name": format!("{OWNER}/{REPO}")}},
+        "base": {"ref": base, "repo": {"full_name": format!("{OWNER}/{REPO}")}},
+        "user": {"login": "moatless-admin"},
+    });
+    pulls.push(pr.clone());
+    (StatusCode::CREATED, axum::Json(pr)).into_response()
+}
+
+/// Open pull requests, newest first, all on the first page.
+async fn list_pulls(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+    Query(page): Query<Page>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    if page.page.unwrap_or(1) > 1 {
+        return axum::Json(json!([])).into_response();
+    }
+    let pulls = fake.pulls.lock().unwrap();
+    let open: Vec<&Value> = pulls
+        .iter()
+        .rev()
+        .filter(|pr| pr["state"] == "open")
+        .collect();
+    axum::Json(open).into_response()
+}
+
+async fn read_pull(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, usize)>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    let pulls = fake.pulls.lock().unwrap();
+    match number.checked_sub(1).and_then(|i| pulls.get(i)) {
+        Some(pr) => axum::Json(pr.clone()).into_response(),
+        None => not_found(),
+    }
+}
+
+async fn edit_pull(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, usize)>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    let mut pulls = fake.pulls.lock().unwrap();
+    let Some(pr) = number.checked_sub(1).and_then(|i| pulls.get_mut(i)) else {
+        return not_found();
+    };
+    for key in ["title", "body"] {
+        if let Some(value) = body.get(key) {
+            pr[key] = value.clone();
+        }
+    }
+    if let Some(base) = body.get("base") {
+        pr["base"]["ref"] = base.clone();
+    }
+    (StatusCode::CREATED, axum::Json(pr.clone())).into_response()
+}
+
+async fn comment(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, usize)>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    if number == 0 || number > fake.pulls.lock().unwrap().len() || body["body"].as_str().is_none() {
+        return not_found();
+    }
+    let id = 1000 + number;
+    (
+        StatusCode::CREATED,
+        axum::Json(json!({
+            "id": id,
+            "html_url": format!("{}/{OWNER}/{REPO}/pulls/{number}#issuecomment-{id}", fake.base),
+            "body": body["body"],
+        })),
+    )
+        .into_response()
 }

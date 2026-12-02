@@ -5987,6 +5987,363 @@
         }
       }
     },
+    "/api/v1/repositories/{repository_id}/pull-requests": {
+      "get": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "list_pull_requests",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "head",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The open pull requests from the head branch",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/PullRequestResponse"
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "create_pull_request",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreatePullRequestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Opened, or the head's open pull request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreatePullRequestResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The provider cannot serve the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{repository_id}/pull-requests/{number}": {
+      "get": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "view_pull_request",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Pull request number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The pull request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository, task or pull request not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "patch": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "edit_pull_request",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Pull request number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/EditPullRequestRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The edited pull request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/repositories/{repository_id}/pull-requests/{number}/comments": {
+      "post": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "comment_on_pull_request",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Pull request number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PullRequestCommentRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Comment posted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestCommentResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{repository_id}/sync-config": {
       "post": {
         "tags": [
@@ -10584,6 +10941,7 @@
           "github",
           "github_pr",
           "linear",
+          "forgejo",
           "webhook"
         ]
       },
@@ -12400,6 +12758,83 @@
           },
           "name": {
             "type": "string"
+          },
+          "provider": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/SourceControlProviderKind",
+                "description": "The source control provider `git_url` is read through; GitHub when\nomitted."
+              }
+            ]
+          }
+        }
+      },
+      "CreatePullRequestRequest": {
+        "type": "object",
+        "description": "`POST …/pull-requests`: open a pull request.",
+        "required": [
+          "title",
+          "head"
+        ],
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Defaults to the repository's default branch."
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "closeTaskOnClose": {
+            "type": "boolean",
+            "description": "Close `task_id` when this pull request merges or closes."
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Binds the pull request to this task and footers its body with a link."
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "CreatePullRequestResponse": {
+        "type": "object",
+        "description": "The answer to a create.",
+        "required": [
+          "pullRequest"
+        ],
+        "properties": {
+          "bindingId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Set when `task_id` was given and the binding was written."
+          },
+          "openedExisting": {
+            "type": "boolean",
+            "description": "The head branch already had this pull request open, so none was made."
+          },
+          "pullRequest": {
+            "$ref": "#/components/schemas/PullRequestResponse"
           }
         }
       },
@@ -12875,6 +13310,37 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "EditPullRequestRequest": {
+        "type": "object",
+        "description": "`PATCH …/pull-requests/{number}`: change what is set.",
+        "properties": {
+          "base": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authorizes the write as this task's run-as user."
+          },
+          "title": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },
@@ -16040,6 +16506,7 @@
           "id",
           "name",
           "gitUrl",
+          "provider",
           "source"
         ],
         "properties": {
@@ -16059,6 +16526,9 @@
           },
           "name": {
             "type": "string"
+          },
+          "provider": {
+            "$ref": "#/components/schemas/SourceControlProviderKind"
           },
           "source": {
             "$ref": "#/components/schemas/PluginSource"
@@ -16381,6 +16851,99 @@
                 "description": "`private` limits the page and its records to readers of the Task;\n`public` lets any signed-in user read them. Omitted keeps the\nArtifact's current visibility, `public` for a new one. Every version\nfollows the latest choice."
               }
             ]
+          }
+        }
+      },
+      "PullRequestCommentRequest": {
+        "type": "object",
+        "description": "`POST …/pull-requests/{number}/comments`: a top-level comment.",
+        "required": [
+          "body"
+        ],
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "taskId": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Authorizes the write as this task's run-as user and footers the body."
+          }
+        }
+      },
+      "PullRequestCommentResponse": {
+        "type": "object",
+        "description": "A posted comment.",
+        "required": [
+          "id",
+          "htmlUrl"
+        ],
+        "properties": {
+          "htmlUrl": {
+            "type": "string"
+          },
+          "id": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          }
+        }
+      },
+      "PullRequestResponse": {
+        "type": "object",
+        "description": "A pull request as its provider reports it.",
+        "required": [
+          "provider",
+          "number",
+          "title",
+          "state",
+          "draft",
+          "htmlUrl",
+          "head",
+          "base"
+        ],
+        "properties": {
+          "author": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "base": {
+            "type": "string"
+          },
+          "body": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "draft": {
+            "type": "boolean"
+          },
+          "head": {
+            "type": "string"
+          },
+          "htmlUrl": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "provider": {
+            "type": "string",
+            "description": "`github`, `gitlab` or `forgejo`."
+          },
+          "state": {
+            "type": "string",
+            "description": "`open`, `closed` or `merged`."
+          },
+          "title": {
+            "type": "string"
           }
         }
       },

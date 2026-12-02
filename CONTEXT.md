@@ -322,7 +322,7 @@ _Avoid_: git host, git provider, bare "provider"
 **Source control driver**:
 The one implementation of a source control provider's operations, built per
 provider kind and host from a source-control definition's `definition`,
-`source_control` and `credentials` facets. Code outside the drivers asks it
+`source_control`, `pull_requests` and `credentials` facets. Code outside the drivers asks it
 rather than branching on the kind.
 _Avoid_: git client, bare "driver"
 

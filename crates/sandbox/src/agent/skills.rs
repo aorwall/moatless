@@ -735,6 +735,8 @@ mod tests {
                 |(name, frontload)| moatless_workspace_types::plugin::PluginDelivery {
                     name: (*name).to_string(),
                     git_url: format!("https://example.test/{name}.git"),
+                    provider:
+                        moatless_workspace_types::repository::SourceControlProviderKind::Github,
                     skill_names: frontload.iter().copied().map(String::from).collect(),
                     frontload_skill_names: frontload.iter().copied().map(String::from).collect(),
                 },

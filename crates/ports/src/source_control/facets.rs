@@ -187,6 +187,14 @@ pub trait SourceControl: Send + Sync {
         max_bytes: usize,
     ) -> Result<Option<Vec<u8>>, SourceControlError>;
 
+    /// The branch the host reports as the repository's default, `None` when
+    /// the repository is absent or names none.
+    async fn default_branch(
+        &self,
+        repo: &SourceControlRepo,
+        token: Option<&str>,
+    ) -> Result<Option<String>, SourceControlError>;
+
     /// Every branch, read to the last page.
     async fn list_branches(
         &self,
@@ -216,6 +224,119 @@ pub trait SourceControl: Send + Sync {
         name: &str,
         token: &str,
     ) -> Result<Option<OrganizationRepository>, SourceControlError>;
+}
+
+/// Where a pull request stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PullRequestState {
+    Open,
+    Closed,
+    Merged,
+}
+
+impl PullRequestState {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Open => "open",
+            Self::Closed => "closed",
+            Self::Merged => "merged",
+        }
+    }
+}
+
+/// A pull request as its provider reports it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PullRequest {
+    pub number: u64,
+    pub title: String,
+    pub body: Option<String>,
+    pub state: PullRequestState,
+    pub draft: bool,
+    /// The browser URL the host reports.
+    pub html_url: String,
+    pub head_ref: String,
+    pub base_ref: String,
+    /// The author's login.
+    pub author: Option<String>,
+}
+
+/// What opening a pull request takes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewPullRequest {
+    pub title: String,
+    pub body: String,
+    /// A branch of the same repository.
+    pub head: String,
+    pub base: String,
+    /// Refused as [`SourceControlError::Unsupported`] where the definition
+    /// says `draft` is not served.
+    pub draft: bool,
+}
+
+/// The fields an edit replaces; `None` keeps the current value.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct PullRequestEdit {
+    pub title: Option<String>,
+    pub body: Option<String>,
+    pub base: Option<String>,
+}
+
+/// A comment a provider stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedComment {
+    pub id: u64,
+    pub html_url: String,
+}
+
+/// The `pullRequests` facet, named after T3's `PullRequestProviderApi`: the
+/// pull requests of one host's repositories, written as `token`.
+///
+/// arch-allow(port-admission): consumers reach it through a `SourceControlDriver` field, not by name.
+#[async_trait]
+pub trait PullRequests: Send + Sync {
+    /// Open `pull_request`. A head that already has one open fails with the
+    /// host's own status; [`Self::list_by_head`] finds that one.
+    async fn create(
+        &self,
+        repo: &SourceControlRepo,
+        pull_request: &NewPullRequest,
+        token: &str,
+    ) -> Result<PullRequest, SourceControlError>;
+
+    /// The pull request `number`, `None` when the host answers 404.
+    async fn get(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        token: Option<&str>,
+    ) -> Result<Option<PullRequest>, SourceControlError>;
+
+    /// The open pull requests whose head is `head`, a branch of `repo` itself,
+    /// newest first.
+    async fn list_by_head(
+        &self,
+        repo: &SourceControlRepo,
+        head: &str,
+        token: &str,
+    ) -> Result<Vec<PullRequest>, SourceControlError>;
+
+    /// Replace the fields `edit` names.
+    async fn edit(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        edit: &PullRequestEdit,
+        token: &str,
+    ) -> Result<PullRequest, SourceControlError>;
+
+    /// Post a top-level comment on the pull request's conversation.
+    async fn comment(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        body: &str,
+        token: &str,
+    ) -> Result<PostedComment, SourceControlError>;
 }
 
 /// The `credentials` facet: which credential a repository is read and written

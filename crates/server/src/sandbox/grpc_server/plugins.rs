@@ -113,7 +113,7 @@ pub(super) async fn fetch_plugin(
     let known_version = Some(req.known_version.as_str()).filter(|v| !v.is_empty());
     let archive = handlers
         .plugin_archives
-        .archive(&actor, &plugin.git_url, known_version)
+        .archive(&actor, &plugin.git_url, plugin.provider, known_version)
         .await
         .map_err(|e| {
             warn!(task_id, plugin = %plugin.name, error = %e, "Failed to fetch plugin archive");

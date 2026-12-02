@@ -5,7 +5,9 @@ use std::time::Duration;
 
 use moatless_ports::source_control::SourceControlError;
 use moatless_types::http::HttpTimeouts;
+pub use reqwest::Method;
 use reqwest::{Client, Response, StatusCode, header};
+use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::warn;
 
@@ -111,9 +113,57 @@ impl Rest {
         token: Option<&str>,
         total: Option<Duration>,
     ) -> Result<Option<Response>, SourceControlError> {
+        self.exchange(Method::GET, url, accept, token, total, None)
+            .await
+    }
+
+    /// Send `body` as JSON to `url` with `method`, decoding the answer as
+    /// JSON. Fails as [`Self::send`] does, and a 404 is `Ok(None)` too.
+    pub async fn write_json<B: Serialize + ?Sized, T: DeserializeOwned>(
+        &self,
+        method: Method,
+        url: &str,
+        accept: &str,
+        token: &str,
+        body: &B,
+    ) -> Result<Option<T>, SourceControlError> {
+        let body = serde_json::to_vec(body).map_err(|source| SourceControlError::Decode {
+            label: self.label,
+            source: Box::new(source),
+        })?;
+        let Some(response) = self
+            .exchange(method, url, accept, Some(token), None, Some(body))
+            .await?
+        else {
+            return Ok(None);
+        };
+        response
+            .json()
+            .await
+            .map(Some)
+            .map_err(|source| self.decode_error(source))
+    }
+
+    async fn exchange(
+        &self,
+        method: Method,
+        url: &str,
+        accept: &str,
+        token: Option<&str>,
+        total: Option<Duration>,
+        body: Option<Vec<u8>>,
+    ) -> Result<Option<Response>, SourceControlError> {
         let mut attempt = 0;
         loop {
-            let mut request = self.client.get(url).header(header::ACCEPT, accept);
+            let mut request = self
+                .client
+                .request(method.clone(), url)
+                .header(header::ACCEPT, accept);
+            if let Some(body) = &body {
+                request = request
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(body.clone());
+            }
             if let Some(total) = total {
                 request = request.timeout(total);
             }

@@ -45,6 +45,26 @@ struct Named {
 }
 
 #[derive(Deserialize)]
+struct Branch {
+    commit: BranchCommit,
+}
+
+#[derive(Deserialize)]
+struct BranchCommit {
+    id: String,
+}
+
+/// A 404 on a head read proves nothing about the branch: the host answers a
+/// repository the credential cannot see the same way.
+fn absent(repo: &SourceControlRepo) -> SourceControlError {
+    SourceControlError::Status {
+        label: "Forgejo",
+        status: 404,
+        body: format!("no such branch or repository visible: {repo}"),
+    }
+}
+
+#[derive(Deserialize)]
 struct RepoMetadata {
     default_branch: Option<String>,
 }
@@ -66,7 +86,7 @@ impl ForgejoSourceControl {
         }
     }
 
-    /// An operation this driver gains in Phase 1 of the Forgejo parity plan.
+    /// An operation this driver does not serve yet.
     fn not_yet(operation: &'static str) -> SourceControlError {
         SourceControlError::Unsupported {
             provider: SourceControlProviderKind::Forgejo,
@@ -145,11 +165,40 @@ impl SourceControl for ForgejoSourceControl {
 
     async fn branch_head(
         &self,
-        _repo: &SourceControlRepo,
-        _branch: Option<&str>,
-        _token: Option<&str>,
+        repo: &SourceControlRepo,
+        branch: Option<&str>,
+        token: Option<&str>,
     ) -> Result<String, SourceControlError> {
-        Err(Self::not_yet("reading a branch head"))
+        let branch = match branch {
+            Some(branch) => branch.to_string(),
+            None => self
+                .default_branch(repo, token)
+                .await?
+                .ok_or_else(|| absent(repo))?,
+        };
+        // Forgejo routes the branch as a wildcard, so a `/` in its name stays.
+        let encoded: Vec<_> = branch.split('/').map(urlencoding::encode).collect();
+        let url = format!("{}/branches/{}", repo_api(repo), encoded.join("/"));
+        let found: Option<Branch> = self.client.rest().get_json(&url, JSON, token).await?;
+        Ok(found
+            .ok_or_else(|| absent(repo))?
+            .commit
+            .id
+            .trim()
+            .to_string())
+    }
+
+    async fn default_branch(
+        &self,
+        repo: &SourceControlRepo,
+        token: Option<&str>,
+    ) -> Result<Option<String>, SourceControlError> {
+        let metadata: Option<RepoMetadata> = self
+            .client
+            .rest()
+            .get_json(&repo_api(repo), JSON, token)
+            .await?;
+        Ok(metadata.and_then(|metadata| metadata.default_branch))
     }
 
     async fn archive(

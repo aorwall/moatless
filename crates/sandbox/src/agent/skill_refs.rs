@@ -327,6 +327,7 @@ mod tests {
             .push(moatless_workspace_types::plugin::PluginDelivery {
                 name: "soaplabs".to_string(),
                 git_url: "https://github.com/acme/skills".to_string(),
+                provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
                 skill_names: vec!["kept".to_string()],
                 frontload_skill_names: Vec::new(),
             });

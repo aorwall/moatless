@@ -2,6 +2,7 @@
 
 use chrono::{DateTime, Utc};
 use moatless_workspace_types::plugin::PluginSource;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 use uuid::Uuid;
 
 /// Row from the `plugins` table.
@@ -10,6 +11,9 @@ pub struct Plugin {
     pub id: String,
     pub name: String,
     pub git_url: String,
+    /// The provider `git_url` is read through.
+    #[sqlx(try_from = "String")]
+    pub provider: SourceControlProviderKind,
     #[sqlx(try_from = "String")]
     pub source: PluginSource,
     /// What the source called its current state at the last successful sync —

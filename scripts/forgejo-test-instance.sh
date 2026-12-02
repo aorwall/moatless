@@ -101,6 +101,8 @@ start() {
   for i in $(seq 1 "$BRANCHES"); do
     api POST "repos/$ORG/$REPO/branches" -d "{\"new_branch_name\":\"feature-$i\",\"old_branch_name\":\"main\"}" >/dev/null
   done
+  # The pull request tests open one from feature-1, which needs a change.
+  put_file "notes/pull-request.md" $'A change to open a pull request from.\n' feature-1
 
   echo "export FORGEJO_E2E_HOST=$HOST"
   echo "export FORGEJO_E2E_TOKEN=$TOKEN"

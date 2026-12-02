@@ -4228,6 +4228,7 @@ dependencies = [
  "moatless-types",
  "reqwest",
  "serde",
+ "serde_json",
  "tokio",
  "tracing",
 ]
@@ -4390,6 +4391,7 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "tracing",
+ "url",
  "utoipa",
  "uuid",
 ]
@@ -4433,6 +4435,7 @@ dependencies = [
  "moatless-identity",
  "moatless-ports",
  "moatless-source-control",
+ "moatless-source-control-forgejo",
  "moatless-source-control-github",
  "moatless-source-control-gitlab",
  "moatless-types",
