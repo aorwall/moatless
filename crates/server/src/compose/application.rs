@@ -217,6 +217,7 @@ impl AppState {
         ));
         let github_policy = Arc::new(crate::github_policy::GitHubPolicy::new(
             config.github_proxy_policy_mode,
+            config.github_proxy_policy_defaults.clone(),
             workspace_resolver.clone(),
             moatless_workspaces::compose::workspace_grants(
                 pool.clone(),

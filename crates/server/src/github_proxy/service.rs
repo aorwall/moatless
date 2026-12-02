@@ -306,6 +306,12 @@ impl GitHubProxy {
         Ok(pinned.get(GITHUB_TOKEN).cloned())
     }
 
+    /// The user a request from `scope` is made as, whose capabilities the
+    /// policy adds.
+    pub(crate) async fn run_as(&self, scope: &SandboxScope) -> String {
+        self.actor(scope).await.user_id().to_string()
+    }
+
     async fn actor(&self, scope: &SandboxScope) -> Actor {
         resolve_task_actor(
             Some(&self.workspaces),

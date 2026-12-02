@@ -81,7 +81,16 @@ pub(super) async fn forward(
         let Ok(bytes) = axum::body::to_bytes(body, GRAPHQL_BODY_LIMIT).await else {
             return too_large("The GraphQL request body is too large");
         };
-        if let Err(refusal) = proxy.policy.check_graphql(&scope.workspace, &bytes).await
+        // Only a mutation reads the scope, so only a mutation pays for the lookup.
+        let run_as = if GitHubPolicy::graphql_mutates(&bytes) {
+            proxy.run_as(scope).await
+        } else {
+            String::new()
+        };
+        if let Err(refusal) = proxy
+            .policy
+            .check_graphql(&scope.workspace, &run_as, &bytes)
+            .await
             && let Some(refused) = refuse(proxy, scope, &method, path_and_query, &refusal)
         {
             return refused;
@@ -464,6 +473,7 @@ async fn check_rest(
             };
         }
     };
+    let run_as = proxy.run_as(scope).await;
     let (decision, body) = if GitHubPolicy::rest_needs_body(method.as_str(), &path) {
         let bytes = match buffer(body, REVIEW_BODY_LIMIT).await {
             Buffered::Whole(bytes) => bytes,
@@ -482,13 +492,19 @@ async fn check_rest(
         };
         let decision = proxy
             .policy
-            .check_rest(&scope.workspace, method.as_str(), &path, Some(&bytes))
+            .check_rest(
+                &scope.workspace,
+                &run_as,
+                method.as_str(),
+                &path,
+                Some(&bytes),
+            )
             .await;
         (decision, reqwest::Body::from(bytes))
     } else {
         let decision = proxy
             .policy
-            .check_rest(&scope.workspace, method.as_str(), &path, None)
+            .check_rest(&scope.workspace, &run_as, method.as_str(), &path, None)
             .await;
         (decision, stream(body))
     };

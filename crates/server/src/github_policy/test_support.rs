@@ -26,6 +26,7 @@ pub(crate) fn policy(
 ) -> Arc<GitHubPolicy> {
     Arc::new(GitHubPolicy::new(
         mode,
+        Default::default(),
         workspaces,
         Arc::new(FixedGrant(grant)),
     ))
@@ -71,5 +72,7 @@ pub(crate) fn scope(capabilities: &[GitHubCapability]) -> PolicyScope {
             capabilities: capabilities.to_vec(),
             extra_repos: vec!["soaplabs/extra".to_string()],
         }),
+        &Default::default(),
+        "user-1",
     )
 }

@@ -774,6 +774,9 @@ pub struct Config {
     /// `GITHUB_PROXY_POLICY_MODE`: whether the GitHub and git proxies refuse
     /// a write outside `crate::workspace_identity_grants`' policy or only log it.
     pub github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode,
+    /// `GITHUB_PROXY_POLICY_ORGS` and `GITHUB_PROXY_POLICY_RUN_AS`: what the
+    /// proxies' policy allows in every Workspace, beside its grant.
+    pub github_proxy_policy_defaults: crate::workspace_identity_grants::GitHubPolicyDefaults,
     /// `GITLAB_TOKEN_TO_PODS`: whether pods are still handed a GitLab token.
     /// Off once no running sandbox image predates GitLab through the git proxy.
     pub gitlab_token_to_pods: bool,
@@ -1077,6 +1080,12 @@ impl Config {
                     .map_err(|e| ConfigError::Invalid(format!("GITHUB_PROXY_POLICY_MODE: {e}")))?,
                 None => crate::proxy_rules::ProxyPolicyMode::default(),
             },
+            github_proxy_policy_defaults:
+                crate::workspace_identity_grants::GitHubPolicyDefaults::parse(
+                    env_opt("GITHUB_PROXY_POLICY_ORGS").as_deref(),
+                    env_opt("GITHUB_PROXY_POLICY_RUN_AS").as_deref(),
+                )
+                .map_err(ConfigError::Invalid)?,
             secrets: SecretsConfig {
                 encryption_key: env_opt("SECRETS_ENCRYPTION_KEY"),
                 kms_key_id: env_opt("SECRETS_KMS_KEY_ID").or_else(|| env_opt("AWS_KMS_KEY_ID")),
@@ -1535,6 +1544,7 @@ impl Config {
             declared_plugins: vec![],
             service_proxies: ServiceProxyConfig::default(),
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
+            github_proxy_policy_defaults: Default::default(),
             gitlab_token_to_pods: true,
             secrets: SecretsConfig {
                 encryption_key: Some("0123456789abcdef0123456789abcdef".to_string()),

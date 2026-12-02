@@ -118,7 +118,8 @@ pub(super) fn check(
             "repo_scope",
             format!(
                 "{slug} is not one of this workspace's repositories: place it in the workspace, \
-                 or add it to `githubPolicy.extraRepos` in its WORKSPACE_IDENTITY_GRANTS entry"
+                 add it to `githubPolicy.extraRepos` in its WORKSPACE_IDENTITY_GRANTS entry, or \
+                 add its org to GITHUB_PROXY_POLICY_ORGS"
             ),
         ));
     }

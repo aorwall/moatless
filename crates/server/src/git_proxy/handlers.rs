@@ -391,6 +391,7 @@ async fn check_push(
         .policy
         .check_push(
             &upstream.workspace_id,
+            &upstream.run_as_user_id,
             &github_policy::repo_key(&upstream.host, owner, name),
             &commands.updates,
         )

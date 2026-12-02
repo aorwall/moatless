@@ -286,8 +286,8 @@ pub(super) fn check(document: &Document, scope: Option<&PolicyScope>) -> Result<
             "repo_scope",
             format!(
                 "{owner}/{name} is not one of this workspace's repositories: place it in the \
-                     workspace, or add it to `githubPolicy.extraRepos` in its \
-                     WORKSPACE_IDENTITY_GRANTS entry"
+                     workspace, add it to `githubPolicy.extraRepos` in its \
+                     WORKSPACE_IDENTITY_GRANTS entry, or add its org to GITHUB_PROXY_POLICY_ORGS"
             ),
         ));
     }
@@ -298,7 +298,7 @@ pub(super) fn check(document: &Document, scope: Option<&PolicyScope>) -> Result<
             _ if REVIEW_MUTATIONS.contains(&name) => {
                 mutation.approves.then_some(GitHubCapability::Approve)
             }
-            "mergePullRequest" => Some(GitHubCapability::Merge),
+            "mergePullRequest" | "enablePullRequestAutoMerge" => Some(GitHubCapability::Merge),
             _ => {
                 return Err(Refusal::new(
                     "graphql_mutation",
@@ -365,8 +365,9 @@ mod tests {
         let auto = "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"P\"}) { clientMutationId } }";
         assert_eq!(
             decide(&[GitHubCapability::Merge], auto, Value::Null),
-            Err("graphql_mutation")
+            Ok(())
         );
+        assert_eq!(decide(&[], auto, Value::Null), Err("merge"));
     }
 
     #[test]

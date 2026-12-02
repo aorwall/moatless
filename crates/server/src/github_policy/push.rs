@@ -130,8 +130,9 @@ pub(super) fn check(
         } else {
             Some(Refusal::new(
                 "repo_scope",
-                "not one of this workspace's repositories; place it, or add it to \
-                 githubPolicy.extraRepos in the workspace's grant",
+                "not one of this workspace's repositories; place it, add it to \
+                 githubPolicy.extraRepos in the workspace's grant, or add its org to \
+                 GITHUB_PROXY_POLICY_ORGS",
             ))
         };
         if let Some(refusal) = refusal {

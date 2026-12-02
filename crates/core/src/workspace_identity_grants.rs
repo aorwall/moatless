@@ -1,7 +1,7 @@
 //! The privileged sandbox settings an administrator assigns to one
 //! repository's one git-declared Workspace.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 
@@ -84,6 +84,55 @@ pub struct GitHubPolicyGrant {
     pub extra_repos: Vec<String>,
 }
 
+/// What the GitHub and git proxies allow in every Workspace, beside its grant.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GitHubPolicyDefaults {
+    /// `GITHUB_PROXY_POLICY_ORGS`: `host/owner` pairs, lowercased, whose
+    /// repositories every Workspace may push branches to and open pull
+    /// requests in, as if it placed them.
+    pub orgs: Vec<String>,
+    /// `GITHUB_PROXY_POLICY_RUN_AS`: the capabilities a request made as a
+    /// run-as user holds in every Workspace, keyed by user id.
+    pub run_as: HashMap<String, Vec<GitHubCapability>>,
+}
+
+impl GitHubPolicyDefaults {
+    /// Builds the defaults from the two env values; blank reads as unset.
+    pub fn parse(orgs: Option<&str>, run_as: Option<&str>) -> Result<Self, String> {
+        let orgs = orgs
+            .unwrap_or_default()
+            .split(',')
+            .map(str::trim)
+            .filter(|org| !org.is_empty())
+            .map(|org| {
+                org.split_once('/')
+                    .filter(|(host, owner)| host.contains('.') && valid_slug_part(owner))
+                    .map(|_| org.to_ascii_lowercase())
+                    .ok_or_else(|| format!("GITHUB_PROXY_POLICY_ORGS: `{org}` is not `host/owner`"))
+            })
+            .collect::<Result<_, _>>()?;
+        let run_as = match run_as.filter(|json| !json.trim().is_empty()) {
+            Some(json) => serde_json::from_str(json)
+                .map_err(|e| format!("GITHUB_PROXY_POLICY_RUN_AS: {e}"))?,
+            None => HashMap::new(),
+        };
+        Ok(Self { orgs, run_as })
+    }
+
+    /// The capabilities `user` holds in every Workspace.
+    pub fn run_as_capabilities(&self, user: &str) -> &[GitHubCapability] {
+        self.run_as.get(user).map_or(&[], Vec::as_slice)
+    }
+}
+
+/// Whether `part` is a valid owner or repository name.
+fn valid_slug_part(part: &str) -> bool {
+    !matches!(part, "" | "." | "..")
+        && part
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
 /// Every grant this deployment makes, read from `WORKSPACE_IDENTITY_GRANTS`.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct WorkspaceIdentityGrants(Vec<WorkspaceIdentityGrant>);
@@ -116,12 +165,6 @@ impl WorkspaceIdentityGrants {
 
     /// Refuses an `extraRepos` entry that is not `owner/name`.
     pub fn check_github_policy(&self) -> Result<(), String> {
-        let valid = |part: &str| {
-            !matches!(part, "" | "." | "..")
-                && part
-                    .chars()
-                    .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-        };
         for grant in &self.0 {
             let Some(policy) = &grant.github_policy else {
                 continue;
@@ -129,7 +172,7 @@ impl WorkspaceIdentityGrants {
             if let Some(slug) = policy.extra_repos.iter().find(|slug| {
                 !slug
                     .split_once('/')
-                    .is_some_and(|(owner, name)| valid(owner) && valid(name))
+                    .is_some_and(|(owner, name)| valid_slug_part(owner) && valid_slug_part(name))
             }) {
                 return Err(format!(
                     "{}/{}: githubPolicy.extraRepos names `{slug}`, which is not `owner/name`",
@@ -254,6 +297,44 @@ impl WorkspaceSyncConfig {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn policy_defaults_parse_orgs_and_run_as_capabilities() {
+        let defaults = GitHubPolicyDefaults::parse(
+            Some(" github.com/Soaplabs , git.moatless.xyz/config-dev,"),
+            Some(r#"{"bot":["approve","merge"]}"#),
+        )
+        .unwrap();
+        assert_eq!(
+            defaults.orgs,
+            ["github.com/soaplabs", "git.moatless.xyz/config-dev"]
+        );
+        assert_eq!(
+            defaults.run_as_capabilities("bot"),
+            [GitHubCapability::Approve, GitHubCapability::Merge]
+        );
+        assert!(defaults.run_as_capabilities("someone").is_empty());
+        assert_eq!(
+            GitHubPolicyDefaults::parse(None, Some(" ")).unwrap(),
+            GitHubPolicyDefaults::default()
+        );
+    }
+
+    #[test]
+    fn policy_defaults_refuse_an_org_without_a_host_or_an_unknown_capability() {
+        for orgs in [
+            "soaplabs",
+            "github.com/",
+            "github.com/a/b",
+            "localhost/soaplabs",
+        ] {
+            assert!(
+                GitHubPolicyDefaults::parse(Some(orgs), None).is_err(),
+                "{orgs}"
+            );
+        }
+        assert!(GitHubPolicyDefaults::parse(None, Some(r#"{"bot":["admin"]}"#)).is_err());
+    }
 
     #[test]
     fn a_grant_is_found_by_repository_case_insensitively_and_by_exact_key() {

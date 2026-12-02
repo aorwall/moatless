@@ -75,7 +75,9 @@ sync warning. Its `services` list
 opens an `availability: granted` **Service proxy** to that Workspace. Its
 `githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
 merging, pushing tags or the default branch, and repositories it does not
-place. Its `zone` admits the Workspace to the privileged **Egress zone** its
+place. `GITHUB_PROXY_POLICY_ORGS` opens every repository of an org to all
+Workspaces, and `GITHUB_PROXY_POLICY_RUN_AS` gives a run-as user capabilities
+in every Workspace. Its `zone` admits the Workspace to the privileged **Egress zone** its
 `networkProfile` names, and its `egressHosts` add to that zone's allowed hosts.
 
 **Service proxy**:
