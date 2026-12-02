@@ -2,6 +2,8 @@
 //!
 //! The patterns are assembled from pieces so this file does not match itself.
 //! Migrations are exempt: sqlx checksums each file, so one cannot be edited.
+//! So is `.moatless/workspaces.json`: it declares this repository's own Soap
+//! sandboxes, whose images live in the platform's private registry.
 
 use crate::Violation;
 use crate::workspace::Workspace;
@@ -40,10 +42,11 @@ fn patterns() -> Result<Vec<(Regex, &'static str)>> {
 }
 
 fn exempt(path: &str) -> bool {
-    path.contains("/migrations/")
-        && std::path::Path::new(path)
-            .extension()
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("sql"))
+    path == ".moatless/workspaces.json"
+        || (path.contains("/migrations/")
+            && std::path::Path::new(path)
+                .extension()
+                .is_some_and(|ext| ext.eq_ignore_ascii_case("sql")))
 }
 
 /// The placeholders of every pattern `text` contains.
@@ -115,5 +118,13 @@ mod tests {
     fn a_migration_is_exempt() {
         assert!(exempt("crates/core/migrations/0038_x.sql"));
         assert!(!exempt("crates/core/src/migrations.rs"));
+    }
+
+    #[test]
+    fn the_repository_s_own_sandbox_declarations_are_exempt() {
+        assert!(exempt(".moatless/workspaces.json"));
+        assert!(!exempt(".moatless/loops/x/LOOP.md"));
+        assert!(!exempt("crates/workspaces/src/.moatless/workspaces.json"));
+        assert!(!exempt("docs/workspaces.json"));
     }
 }
