@@ -20,7 +20,7 @@ use crate::repository::error::{RepositoryError, is_remote_url_conflict};
 use crate::repository::models::Repository;
 use crate::repository::remote::require_host_repo;
 use crate::repository::remote::{ensure_remote_url_scheme_allowed, normalize_remote_url};
-use crate::workspace::config_validation::validate_non_secret_env_vars;
+use crate::workspace::config_validation::{drop_reserved_env_vars, validate_non_secret_env_vars};
 use crate::workspace::dao::WorkspaceDao;
 use crate::workspace::git_skills::{SkillActivations, resolve_declared};
 use crate::workspace::models::WorkspacePatch;
@@ -531,6 +531,16 @@ impl GitSyncService {
         }
 
         let mut run = run_config_from_entry(entry);
+        for key in drop_reserved_env_vars(run.env_vars.as_mut()) {
+            warn!(repository_id = %repo.id, %source_key, key, "Ignoring a reserved envVars key");
+            summary.warnings.push(WorkspaceSyncWarning {
+                path: match index {
+                    Some(i) => format!("workspaces[{i}].envVars.{key}"),
+                    None => format!("envVars.{key}"),
+                },
+                message: RESERVED_ENV_VAR.to_string(),
+            });
+        }
         // Only the global registration: anyone may register a remote for
         // themselves, and would otherwise receive its grant.
         let grant = (repo.scope == Scope::Global)
@@ -696,6 +706,10 @@ fn default_entry() -> MoatlessWorkspaceEntry {
         ..MoatlessWorkspaceEntry::default()
     }
 }
+
+/// What the sync says about an `envVars` key it dropped.
+const RESERVED_ENV_VAR: &str =
+    "ignored: the sandbox reserves this key; set it in the deployment's sandbox env instead";
 
 /// What the sync says about an identity field it dropped.
 const UNGRANTED_IDENTITY: &str =

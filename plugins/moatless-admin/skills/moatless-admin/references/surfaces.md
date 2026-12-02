@@ -72,9 +72,9 @@ GitHub (every 30 minutes for a repository read without a credential).
 | `.moatless/loops/<name>/LOOP.md` | A loop: trigger, prompt, model. It lands inactive; `active` and the run-as user come only from `moat loops activate` |
 | `.agents/skills/*`, `.claude/skills/*` | The repository's own skills, loaded for any work on it with no activation record |
 
-Read the sync warnings after a change: an unknown key, a secret in `envVars`
-and an ungranted privileged field are each dropped with a warning, not an
-error.
+Read the sync warnings after a change: an unknown key, a secret in `envVars`,
+a reserved `envVars` key and an ungranted privileged field are each dropped
+with a warning, not an error.
 
 ## Deployment config
 

@@ -169,6 +169,9 @@ pub fn build_options(
         } else {
             config.permission_mode.clone()
         }),
+        // Above every checkout, so the CLI reads no repository's
+        // `.claude/settings.json`, hooks or `.mcp.json`: it takes project
+        // settings from its cwd alone. Do not start it in `repo_dir`.
         cwd: Some(config.workspace_dir.clone()),
         config_dir: Some(config.claude_config_dir.clone()),
         cli_path: Some(config.claude_cli_path.clone()),
@@ -779,6 +782,16 @@ mod tests {
             agent_mode: None,
             effort: None,
         }
+    }
+
+    /// Every checkout is a subdirectory (`repo_dirs_lists_every_checkout_under_the_workspace`).
+    #[test]
+    fn the_cli_starts_in_the_workspace_dir() {
+        let cwd = build_test_options(false).cwd;
+        assert_eq!(
+            cwd.as_deref(),
+            Some(test_config(false).workspace_dir.as_str())
+        );
     }
 
     fn build_test_options(use_tmux: bool) -> ClaudeOptions {
