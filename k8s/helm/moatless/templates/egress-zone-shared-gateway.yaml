@@ -193,34 +193,7 @@ spec:
           volumeMounts:
             - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
         {{- if $steer }}
-        - name: resolver
-          image: "{{ $resolver.image.repository }}:{{ $resolver.image.tag }}"
-          imagePullPolicy: {{ $resolver.image.pullPolicy }}
-          args: [-conf, /etc/coredns/Corefile]
-          ports:
-            - {name: dns, containerPort: 53, protocol: UDP}
-            - {name: dns-tcp, containerPort: 53, protocol: TCP}
-            - {name: resolver-ready, containerPort: 8181, protocol: TCP}
-          readinessProbe:
-            httpGet: {path: /ready, port: resolver-ready}
-            periodSeconds: 5
-          livenessProbe:
-            httpGet: {path: /ready, port: resolver-ready}
-            initialDelaySeconds: 10
-            periodSeconds: 20
-          securityContext:
-            allowPrivilegeEscalation: false
-            readOnlyRootFilesystem: true
-            capabilities:
-              drop: [ALL]
-              # The image's /coredns carries file capability
-              # cap_net_bind_service; without it in the bounding set, exec
-              # fails with "operation not permitted".
-              add: [NET_BIND_SERVICE]
-          resources:
-            {{- toYaml $resolver.resources | nindent 12 }}
-          volumeMounts:
-            - {name: envoy-template, mountPath: /etc/coredns, readOnly: true}
+        {{- include "moatless.zoneResolverContainer" $resolver | nindent 8 }}
         {{- end }}
       volumes:
         - name: envoy-template

@@ -53,16 +53,15 @@ pub struct EgressZone {
     /// profile. Refused in a privileged zone, whose gateway holds credentials.
     #[serde(default)]
     pub shared_gateway: bool,
-    /// A `CONNECT` outside [`Self::allowed_hosts`] or [`Self::allowed_ports`]
-    /// is allowed and logged with the reason it would be refused, to learn the
-    /// zone's allowlist. Only with [`Self::shared_gateway`].
+    /// A forwarded connection outside [`Self::allowed_hosts`] or
+    /// [`Self::allowed_ports`] is allowed and logged with the reason it would
+    /// be refused, to learn the zone's allowlist. Refused in a privileged zone.
     #[serde(default)]
     pub observe: bool,
-    /// The zone's pods resolve through the shared zone gateway's resolver,
-    /// which answers every name outside the cluster and its pass-through
-    /// domains with [`Self::cluster_ip`]: a tool that ignores `HTTPS_PROXY`
-    /// still reaches the gateway, and no query leaves the cluster. Only with
-    /// [`Self::shared_gateway`], and not with [`Self::dns`].
+    /// The zone's pods resolve through their gateway's resolver, which answers
+    /// every outside name with [`Self::cluster_ip`], so a tool that ignores
+    /// `HTTPS_PROXY` still reaches the gateway. Not with [`Self::dns`]; refused
+    /// in a privileged zone, as the resolver forwards reverse lookups out.
     #[serde(default)]
     pub steer_dns: bool,
 }
@@ -186,13 +185,20 @@ impl EgressZone {
                     .to_string(),
             );
         }
-        if self.observe && !self.shared_gateway {
-            return Err("sets observe, which only a sharedGateway zone takes".to_string());
+        if self.observe && self.privileged {
+            return Err("is privileged, so it refuses observe".to_string());
         }
-        if self.steer_dns && (!self.shared_gateway || self.dns) {
+        if self.privileged && self.steer_dns {
             return Err(
-                "sets steerDns, which needs sharedGateway and refuses dns: the cluster DNS \
-                 would resolve around the gateway's resolver"
+                "is privileged, so it refuses steerDns: its resolver forwards reverse and \
+                 passthrough lookups out of the cluster"
+                    .to_string(),
+            );
+        }
+        if self.steer_dns && self.dns {
+            return Err(
+                "sets steerDns, which refuses dns: the cluster DNS would resolve around \
+                 the gateway's resolver"
                     .to_string(),
             );
         }
@@ -490,25 +496,29 @@ mod tests {
     }
 
     #[test]
-    fn only_a_shared_zone_observes() {
-        let zone = |shared: bool| {
+    fn a_privileged_zone_does_not_observe() {
+        let zone = |privileged: bool| {
             with_zones(&format!(
-                r#"{{"z":{{"gatewayHost":"g","clusterIp":"10.0.0.1","sharedGateway":{shared},"observe":true}}}}"#
+                r#"{{"z":{{"gatewayHost":"g","clusterIp":"10.0.0.1","privileged":{privileged},"observe":true}}}}"#
             ))
         };
-        assert!(zone(true).is_ok());
-        assert!(zone(false).unwrap_err().contains("observe"));
+        assert!(zone(false).is_ok());
+        assert!(zone(true).unwrap_err().contains("observe"));
     }
 
     #[test]
-    fn only_a_shared_zone_without_dns_steers_dns() {
+    fn a_privileged_zone_or_one_with_dns_does_not_steer_dns() {
         let zone = |extra: &str| {
             with_zones(&format!(
                 r#"{{"z":{{"gatewayHost":"g","clusterIp":"10.0.0.1","steerDns":true{extra}}}}}"#
             ))
         };
         assert!(zone(r#","sharedGateway":true"#).is_ok());
-        assert!(zone("").unwrap_err().contains("steerDns"));
+        assert!(
+            zone(r#","privileged":true"#)
+                .unwrap_err()
+                .contains("steerDns")
+        );
         assert!(
             zone(r#","sharedGateway":true,"dns":true"#)
                 .unwrap_err()

@@ -11,6 +11,9 @@ use super::placement::resolve_sandbox_image;
 use super::security::app_security_context;
 use super::*;
 
+/// Set on every pod whose network profile names an egress zone, to the zone.
+pub(crate) const EGRESS_ZONE_LABEL: &str = "moatless.io/egress-zone";
+
 /// Where the zone CA `ConfigMap` is mounted, holding `ca.crt`.
 const ZONE_CA_DIR: &str = "/etc/moatless/zone-ca";
 /// Where the `prepare-zone-trust` init container writes the image's bundle
@@ -171,8 +174,8 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
     aliases
 }
 
-/// The DNS of a [`EgressZone::steer_dns`] pod: the shared zone gateway's
-/// resolver alone, with the cluster's search path so short Service names
+/// The DNS of a [`EgressZone::steer_dns`] pod: its zone gateway's resolver
+/// alone, with the cluster's search path so short Service names
 /// still resolve. Pair it with `dnsPolicy: None`.
 pub(super) fn zone_dns(config: &Config, zone: &EgressZone) -> Option<PodDNSConfig> {
     zone.steer_dns.then(|| PodDNSConfig {

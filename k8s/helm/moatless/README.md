@@ -795,6 +795,8 @@ one of these settings:
 For each zone the chart renders a NetworkPolicy. That policy allows egress to
 the backend, the zone's gateway pods, DNS when the zone sets `dns: true`, the
 gateway's 443, 80 and 53 when it sets `steerDns: true`, and `extraEgress`. The base sandbox policies leave these pods out. The backend
+labels every zone pod `moatless.io/egress-zone: <zone>`, so a policy kept
+outside the chart can leave them all out with `DoesNotExist` on that key. It
 gives a zone pod `hostAliases` for these hosts:
 
 - the gateway;
@@ -865,11 +867,15 @@ Each zone with `sharedGateway: true` must set:
 DNS rule a `dns: true` zone adds. Scale the Deployment to 0 to stop all
 outbound HTTPS from the shared zones; in-cluster traffic keeps working.
 
-A shared zone may set `steerDns: true` in place of `dns`. Then:
+A non-privileged zone on either gateway may set `steerDns: true` in place of
+`dns`. A privileged zone refuses it: the resolver forwards reverse and
+`passthroughDomains` lookups to the cluster DNS. Then:
 
-- The zone's pods use the gateway's IP as their only nameserver. A CoreDNS
-  sidecar resolves the cluster domain and `sharedGateway.resolver.passthroughDomains`
+- The zone's pods use their gateway's IP as their only nameserver. A CoreDNS
+  sidecar resolves the cluster domain and the resolver's `passthroughDomains`
   through the cluster DNS, and answers every other name with the gateway's IP.
+  The resolver is `sharedGateway.resolver`, or `gateway.resolver` on a zone's
+  own gateway.
   It returns no AAAA or HTTPS records. No other query leaves the cluster.
 - Envoy also listens on 443 and 80. On 443 the backend checks the TLS SNI and
   the connection passes through untouched. On 80 it checks the `Host`. Both
@@ -877,6 +883,11 @@ A shared zone may set `steerDns: true` in place of `dns`. Then:
   tool that ignores `HTTPS_PROXY` works without a proxy setting. Plain HTTP
   also needs port 80 in the zone's `allowedPorts` and in `sharedGateway.egress`,
   or it passes the check and then times out at the gateway's NetworkPolicy.
+- On a zone's own gateway, the TLS listener moves from 8443 to 443. A host
+  with a route is terminated there as before; any other SNI passes through.
+  Each pass-through check names the zone in the gRPC metadata
+  `x-moatless-forward-zone`. `gateway.egress` must allow what the pass-through
+  hosts need, and `gateway.idleTimeout` defaults to `sharedGateway.idleTimeout`.
 - A ClientHello without SNI is refused as `no_host_name`, even when observing.
 - The gateway pod sets the safe sysctl `net.ipv4.ip_unprivileged_port_start=0`
   to bind 443, 80 and 53 without root.

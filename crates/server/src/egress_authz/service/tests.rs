@@ -109,6 +109,7 @@ fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
 fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     ZoneRequest {
         zone: Some("smoke".into()),
+        pass_through: false,
         source: source.parse().unwrap(),
         host: host.into(),
         port: None,
@@ -124,6 +125,7 @@ fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
 fn connect(source: &str, authority: &str) -> ZoneRequest {
     ZoneRequest {
         zone: None,
+        pass_through: true,
         source: source.parse().unwrap(),
         host: authority.into(),
         port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
@@ -359,15 +361,17 @@ async fn a_privileged_zone_still_needs_its_grant_for_a_tunnel() {
     );
 }
 
+/// The backend alone gives a pod its profile, so a non-privileged zone's own
+/// gateway admits that pod without a grant, still within the allowlist.
 #[tokio::test]
-async fn a_zones_own_gateway_needs_the_grant_even_when_not_privileged() {
-    let mut on_own_gateway = connect(USER_IP, "pypi.org:443");
-    on_own_gateway.zone = Some("user".into());
-    let (_, message) = denied(authz_with(None).check(&on_own_gateway).await);
-    assert!(
-        message.contains("gives this Workspace the `user` zone"),
-        "{message}"
-    );
+async fn a_non_privileged_zones_own_gateway_needs_no_grant() {
+    let mut pass_through = sni(USER_IP, "pypi.org");
+    pass_through.zone = Some("user".into());
+    assert!(allowed(authz_with(None).check(&pass_through).await));
+
+    pass_through.host = "example.com".into();
+    let (_, message) = denied(authz_with(None).check(&pass_through).await);
+    assert!(message.contains("example.com"), "{message}");
 }
 
 #[test]

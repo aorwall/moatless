@@ -22,6 +22,11 @@ use super::service::{EgressAuthz, Verdict, ZoneRequest};
 /// zone. The shared zone gateway sets none.
 const ZONE_EXTENSION: &str = "zone";
 
+/// The gRPC metadata a zone gateway's pass-through listeners send their zone
+/// in: a network `ext_authz` filter has no context extensions. As trusted as
+/// [`ZONE_EXTENSION`], since both come with the gateway's bearer token.
+pub(super) const FORWARD_ZONE_METADATA: &str = "x-moatless-forward-zone";
+
 struct AuthzService {
     authz: Arc<EgressAuthz>,
     /// `Bearer <EGRESS_AUTHZ_TOKEN>`, compared with the call's metadata.
@@ -44,7 +49,12 @@ impl Authorization for AuthzService {
                 "This listener answers zone gateways only",
             ));
         }
-        let response = match zone_request(request.get_ref()) {
+        let forward_zone = request
+            .metadata()
+            .get(FORWARD_ZONE_METADATA)
+            .and_then(|value| value.to_str().ok())
+            .map(str::to_string);
+        let response = match zone_request(request.get_ref(), forward_zone) {
             Ok(zone_request) => respond(self.authz.check(&zone_request).await),
             Err(message) => respond(Verdict::Deny {
                 status: 400,
@@ -56,14 +66,17 @@ impl Authorization for AuthzService {
 }
 
 /// The [`ZoneRequest`] a `CheckRequest` describes, or why it describes none.
-/// A network filter's check carries no HTTP request: the shared zone gateway
-/// sends one per TLS connection, named by its SNI.
-fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
+/// A network filter's check carries no HTTP request: a pass-through listener
+/// sends one per TLS connection, named by its SNI. `forward_zone` is the
+/// [`FORWARD_ZONE_METADATA`] value.
+fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<ZoneRequest, String> {
     let attributes = check
         .attributes
         .as_ref()
         .ok_or("The check carries no attributes")?;
-    let zone = attributes.context_extensions.get(ZONE_EXTENSION).cloned();
+    let terminated = attributes.context_extensions.get(ZONE_EXTENSION).cloned();
+    let pass_through = terminated.is_none();
+    let zone = terminated.or(forward_zone);
     let source: IpAddr = check
         .get_client_address()
         .ok_or("The check carries no source address")?
@@ -87,6 +100,7 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
     else {
         return Ok(ZoneRequest {
             zone,
+            pass_through,
             source,
             host: attributes
                 .tls_session
@@ -119,6 +133,7 @@ fn zone_request(check: &CheckRequest) -> Result<ZoneRequest, String> {
         .or(listener_port);
     Ok(ZoneRequest {
         zone,
+        pass_through,
         source,
         host: http.host.clone(),
         port,
@@ -264,7 +279,7 @@ mod tests {
 
     #[test]
     fn a_check_names_the_zone_source_and_request() {
-        let request = zone_request(&check("10.0.1.5", Some("smoke"))).unwrap();
+        let request = zone_request(&check("10.0.1.5", Some("smoke")), None).unwrap();
         assert_eq!(request.zone.as_deref(), Some("smoke"));
         assert_eq!(request.source.to_string(), "10.0.1.5");
         assert_eq!(request.host, "api.example.com:443");
@@ -275,7 +290,7 @@ mod tests {
         assert_eq!(request.port, Some(443));
 
         assert!(request.body_complete, "no length and no transfer-encoding");
-        assert!(zone_request(&check("not-an-ip", Some("smoke"))).is_err());
+        assert!(zone_request(&check("not-an-ip", Some("smoke")), None).is_err());
     }
 
     #[test]
@@ -291,7 +306,7 @@ mod tests {
         http.host = "pypi.org:443".to_string();
         http.path = String::new();
         http.body = String::new();
-        let request = zone_request(&connect).unwrap();
+        let request = zone_request(&connect, None).unwrap();
         assert_eq!(request.zone, None);
         assert_eq!(request.method, "CONNECT");
         assert_eq!(request.host, "pypi.org:443");
@@ -308,7 +323,7 @@ mod tests {
             sni: "PyPI.org".to_string(),
         });
         attributes.destination = Some(peer("172.20.0.51", 443));
-        let request = zone_request(&tls).unwrap();
+        let request = zone_request(&tls, None).unwrap();
         assert_eq!(request.zone, None);
         assert_eq!(request.host, "pypi.org");
         assert_eq!(request.port, Some(443));
@@ -317,10 +332,30 @@ mod tests {
 
         tls.attributes.as_mut().unwrap().tls_session = None;
         assert_eq!(
-            zone_request(&tls).unwrap().host,
+            zone_request(&tls, None).unwrap().host,
             "",
             "a ClientHello without SNI"
         );
+    }
+
+    /// A zone gateway's pass-through listener names its zone in metadata, and
+    /// a context extension still marks a terminated route.
+    #[test]
+    fn a_pass_through_check_takes_its_zone_from_the_metadata() {
+        let mut tls = check("10.0.1.5", None);
+        let attributes = tls.attributes.as_mut().unwrap();
+        attributes.request = None;
+        attributes.tls_session = Some(TlsSession {
+            sni: "pypi.org".to_string(),
+        });
+        let request = zone_request(&tls, Some("nonprod".to_string())).unwrap();
+        assert_eq!(request.zone.as_deref(), Some("nonprod"));
+        assert!(request.pass_through);
+        assert!(request.forwarded());
+
+        let terminated = zone_request(&check("10.0.1.5", Some("smoke")), Some("x".into())).unwrap();
+        assert_eq!(terminated.zone.as_deref(), Some("smoke"));
+        assert!(!terminated.forwarded());
     }
 
     #[test]
@@ -331,7 +366,7 @@ mod tests {
         let http = attributes.request.as_mut().unwrap().http.as_mut().unwrap();
         http.method = "GET".to_string();
         http.host = "deb.debian.org".to_string();
-        let request = zone_request(&plain).unwrap();
+        let request = zone_request(&plain, None).unwrap();
         assert_eq!(request.port, Some(80));
         assert!(request.forwarded());
     }
@@ -350,7 +385,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect();
-            zone_request(&check).unwrap().body_complete
+            zone_request(&check, None).unwrap().body_complete
         };
         assert!(with(&[("content-length", "2")]));
         assert!(!with(&[("content-length", "4096")]));

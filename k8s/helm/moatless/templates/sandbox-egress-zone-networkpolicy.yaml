@@ -14,7 +14,8 @@ gRPC server.
 {{- if $zone.sharedGateway }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/shared-zone-gateway" "true") "ports" (list 3128) }}
 {{- else if and $zone.gateway $zone.gateway.enabled }}
-{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list 8443 8080) (list 8443) (not (empty $zone.gateway.services))) }}
+{{- $https := ternary 443 8443 (not (empty $zone.steerDns)) }}
+{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list $https 8080) (list $https) (not (empty $zone.gateway.services))) }}
 {{- end }}
 {{- $policy = required (printf "egressZones.zones.%s needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
 {{- /* NetworkPolicies add up. A sandboxAccess profile's API server and
@@ -26,8 +27,8 @@ default valid. They would open a route around a privileged zone's gateway. */}}
 {{- if and $zone.privileged $zone.dns }}
 {{- fail (printf "egressZones.zones.%s is privileged, so it refuses dns" $profile) }}
 {{- end }}
-{{- if and $zone.steerDns (or (not $zone.sharedGateway) $zone.dns) }}
-{{- fail (printf "egressZones.zones.%s sets steerDns, which needs sharedGateway and refuses dns" $profile) }}
+{{- if and $zone.steerDns (or $zone.dns $zone.privileged (not (or $zone.sharedGateway (and $zone.gateway $zone.gateway.enabled)))) }}
+{{- fail (printf "egressZones.zones.%s sets steerDns, which needs sharedGateway or gateway.enabled and refuses dns and privileged" $profile) }}
 {{- end }}
 ---
 apiVersion: networking.k8s.io/v1

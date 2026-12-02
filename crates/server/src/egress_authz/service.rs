@@ -20,9 +20,14 @@ use crate::service_proxy::{ServiceProxyError, ServiceProxyGateway, injected_head
 /// One request as the gateway's `CheckRequest` describes it.
 #[derive(Debug, Clone)]
 pub(crate) struct ZoneRequest {
-    /// The gateway's `zone` context extension; `None` from the shared zone
-    /// gateway.
+    /// The gateway's `zone` context extension or [`FORWARD_ZONE_METADATA`];
+    /// `None` from the shared zone gateway.
+    ///
+    /// [`FORWARD_ZONE_METADATA`]: super::grpc::FORWARD_ZONE_METADATA
     pub zone: Option<String>,
+    /// The gateway passes the connection on as it came: the shared zone
+    /// gateway, or a zone gateway's pass-through listener.
+    pub pass_through: bool,
     pub source: IpAddr,
     /// `:authority`, with or without a port, or a TLS `ClientHello`'s SNI.
     pub host: String,
@@ -41,9 +46,9 @@ pub(crate) struct ZoneRequest {
 
 impl ZoneRequest {
     /// True iff the gateway passes the request on as it came, rather than
-    /// terminating it: a `CONNECT`, or anything through the shared zone gateway.
+    /// terminating it: a `CONNECT`, or [`Self::pass_through`].
     pub fn forwarded(&self) -> bool {
-        self.zone.is_none() || self.method.eq_ignore_ascii_case("CONNECT")
+        self.pass_through || self.method.eq_ignore_ascii_case("CONNECT")
     }
 }
 
@@ -250,8 +255,8 @@ impl EgressAuthz {
     }
 
     /// The headers to set and to drop on an allowed request; `seen` is filled
-    /// for the refusal log. A zone's own gateway may hold credentials, so it
-    /// needs a grant naming the zone; the shared gateway admits by profile.
+    /// for the refusal log. A privileged zone needs a grant naming it; any
+    /// other zone admits the pods the backend gave its profile.
     async fn decide(
         &self,
         request: &ZoneRequest,
@@ -300,8 +305,7 @@ impl EgressAuthz {
             .grant_for(&scope.workspace)
             .await
             .map_err(Refusal::Lookup)?;
-        if (zone.privileged || request.zone.is_some())
-            && grant.as_ref().and_then(|g| g.zone.as_deref()) != Some(name.as_str())
+        if zone.privileged && grant.as_ref().and_then(|g| g.zone.as_deref()) != Some(name.as_str())
         {
             return Err(Refusal::NotGranted(name));
         }

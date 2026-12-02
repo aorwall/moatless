@@ -450,13 +450,22 @@ and a plain-HTTP relay listener for `services`. In each, ext_authz runs first,
 so the backend never sees an injected credential or signature. A route with
 `awsSigning` picks its signing role from the placeholder key ID in the
 sandbox's own signature. `@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
-Takes a dict: profile, gateway, routes, authzHost, authzPort.
+With `steer`, the TLS listener moves to 443, every SNI without a route
+passes through after a check, and plain HTTP on 80 is forwarded by Host; each
+check names the zone in `x-moatless-forward-zone`.
+Takes a dict: profile, gateway, routes, authzHost, authzPort, steer,
+idleTimeout.
 */}}
 {{- define "moatless.zoneGatewayEnvoy" -}}
 {{- $gw := .gateway -}}
 {{- $authzFilter := dict "maxRequestBytes" ($gw.maxRequestBytes | default 1048576 | int) -}}
+{{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" ($gw.dnsLookupFamily | default "V4_ONLY") -}}
+{{- $passThrough := dict "forwardZone" .profile "idleTimeout" .idleTimeout "dnsCache" $dnsCache "plainPort" 80 -}}
 # File-based SDS needs a node identity.
 node: {id: {{ printf "zone-%s" .profile | quote }}, cluster: {{ printf "zone-%s" .profile | quote }}}
+{{- if .steer }}
+{{ include "moatless.zoneInternalListenerBootstrap" . }}
+{{- end }}
 admin:
   address:
     socket_address: {address: 0.0.0.0, port_value: 9901}
@@ -464,12 +473,19 @@ static_resources:
   listeners:
     - name: zone
       address:
-        socket_address: {address: 0.0.0.0, port_value: 8443}
+        socket_address: {address: 0.0.0.0, port_value: {{ ternary 443 8443 (not (empty .steer)) }}}
       listener_filters:
         - name: envoy.filters.listener.tls_inspector
           typed_config:
             "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+      {{- if .steer }}
+      # Every SNI no route terminates passes through, checked first.
+      default_filter_chain:
+        filters:
+          {{- include "moatless.zonePassThroughFilters" $passThrough | nindent 10 }}
+      {{- end }}
       filter_chains:
+        {{- if not .routes }} []{{ end }}
         {{- range $i, $route := .routes }}
         - filter_chain_match:
             server_names: [{{ $route.host | quote }}]
@@ -584,7 +600,14 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
     {{- end }}
+    {{- if .steer }}
+    {{- include "moatless.zonePassThroughListeners" $passThrough | nindent 4 }}
+    {{- end }}
   clusters:
+    {{- if .steer }}
+    {{- include "moatless.zoneTlsCheckedCluster" . | nindent 4 }}
+    {{- include "moatless.zoneForwardCluster" $dnsCache | nindent 4 }}
+    {{- end }}
     - name: moatless_authz
       type: STRICT_DNS
       connect_timeout: 2s
@@ -640,7 +663,8 @@ envoy.filters.http.ext_authz:
 
 {{/*
 The ext_authz filter. Takes a dict: maxRequestBytes, which sends the body
-when set. A CONNECT tunnel has no body to wait for, so the shared gateway
+when set, and forwardZone, which a zone gateway's pass-through listener sets
+to its zone. A CONNECT tunnel has no body to wait for, so the shared gateway
 leaves it out.
 */}}
 {{- define "moatless.zoneGatewayAuthz" -}}
@@ -660,7 +684,19 @@ leaves it out.
       envoy_grpc: {cluster_name: moatless_authz}
       timeout: 2s
       initial_metadata:
-        - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
+        {{- include "moatless.zoneGatewayAuthzMetadata" . | nindent 8 }}
+{{- end -}}
+
+{{/*
+The gRPC metadata every ext_authz call sends: the gateway's bearer, and the
+zone of a pass-through listener as `x-moatless-forward-zone` (the backend's
+`FORWARD_ZONE_METADATA`). Takes a dict: forwardZone.
+*/}}
+{{- define "moatless.zoneGatewayAuthzMetadata" -}}
+- {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
+{{- with .forwardZone }}
+- {key: x-moatless-forward-zone, value: {{ . | quote }}}
+{{- end }}
 {{- end -}}
 
 {{/*
@@ -684,10 +720,7 @@ Takes a dict: authzHost, authzPort, dnsLookupFamily, idleTimeout, steer.
 {{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" .dnsLookupFamily -}}
 node: {id: zone-shared, cluster: zone-shared}
 {{- if .steer }}
-bootstrap_extensions:
-  - name: envoy.bootstrap.internal_listener
-    typed_config:
-      "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
+{{ include "moatless.zoneInternalListenerBootstrap" . }}
 {{- end }}
 admin:
   address:
@@ -747,88 +780,12 @@ static_resources:
             "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
       filter_chains:
         - filters:
-            - name: envoy.filters.network.ext_authz
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.ext_authz.v3.ExtAuthz
-                stat_prefix: tls_authz
-                transport_api_version: V3
-                failure_mode_allow: false
-                include_tls_session: true
-                send_tls_alert_on_denial: true
-                grpc_service:
-                  envoy_grpc: {cluster_name: moatless_authz}
-                  timeout: 2s
-                  initial_metadata:
-                    - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
-            - name: envoy.filters.network.tcp_proxy
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: tls_handoff
-                cluster: tls_checked
-                idle_timeout: {{ .idleTimeout }}
-                upstream_connect_mode: ON_DOWNSTREAM_DATA
-                max_early_data_bytes: 65536
-    - name: tls_checked
-      internal_listener: {}
-      listener_filters:
-        - name: envoy.filters.listener.tls_inspector
-          typed_config:
-            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
-      filter_chains:
-        - filters:
-            - name: envoy.filters.network.sni_dynamic_forward_proxy
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
-                port_value: 443
-                dns_cache_config: {{ toJson $dnsCache }}
-            - name: envoy.filters.network.tcp_proxy
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
-                stat_prefix: tls_forward
-                cluster: zone_forward
-                idle_timeout: {{ .idleTimeout }}
-    - name: plain
-      address:
-        socket_address: {address: 0.0.0.0, port_value: 80}
-      filter_chains:
-        - filters:
-            - name: envoy.filters.network.http_connection_manager
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-                stat_prefix: plain
-                stream_idle_timeout: {{ .idleTimeout }}
-                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
-                route_config:
-                  virtual_hosts:
-                    - name: plain
-                      domains: ["*"]
-                      routes:
-                        - match: {prefix: "/"}
-                          route:
-                            cluster: zone_forward
-                            # A download lasts as long as it keeps moving.
-                            timeout: 0s
-                            idle_timeout: {{ .idleTimeout }}
-                http_filters:
-                  {{- include "moatless.zoneGatewayAuthz" (dict) | nindent 18 }}
-                  - name: envoy.filters.http.dynamic_forward_proxy
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
-                      dns_cache_config: {{ toJson $dnsCache }}
-                  - name: envoy.filters.http.router
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+            {{- include "moatless.zonePassThroughFilters" . | nindent 12 }}
+    {{- include "moatless.zonePassThroughListeners" (merge (dict "plainPort" 80 "dnsCache" $dnsCache) .) | nindent 4 }}
     {{- end }}
   clusters:
     {{- if .steer }}
-    - name: tls_checked
-      load_assignment:
-        cluster_name: tls_checked
-        endpoints:
-          - lb_endpoints:
-              - endpoint:
-                  address:
-                    envoy_internal_address: {server_listener_name: tls_checked}
+    {{- include "moatless.zoneTlsCheckedCluster" . | nindent 4 }}
     {{- end }}
     - name: moatless_authz
       type: STRICT_DNS
@@ -844,14 +801,129 @@ static_resources:
               - endpoint:
                   address:
                     socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
-    - name: zone_forward
-      connect_timeout: 5s
-      lb_policy: CLUSTER_PROVIDED
-      cluster_type:
-        name: envoy.clusters.dynamic_forward_proxy
-        typed_config:
-          "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
-          dns_cache_config: {{ toJson $dnsCache }}
+    {{- include "moatless.zoneForwardCluster" $dnsCache | nindent 4 }}
+{{- end -}}
+
+{{/*
+The filters of a pass-through TLS chain: ext_authz checks the SNI, then the
+connection goes on to `tls_checked`. Takes a dict: idleTimeout, forwardZone.
+*/}}
+{{- define "moatless.zonePassThroughFilters" -}}
+- name: envoy.filters.network.ext_authz
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.network.ext_authz.v3.ExtAuthz
+    stat_prefix: tls_authz
+    transport_api_version: V3
+    failure_mode_allow: false
+    include_tls_session: true
+    send_tls_alert_on_denial: true
+    grpc_service:
+      envoy_grpc: {cluster_name: moatless_authz}
+      timeout: 2s
+      initial_metadata:
+        {{- include "moatless.zoneGatewayAuthzMetadata" . | nindent 8 }}
+- name: envoy.filters.network.tcp_proxy
+  typed_config:
+    "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+    stat_prefix: tls_handoff
+    cluster: tls_checked
+    idle_timeout: {{ .idleTimeout }}
+    upstream_connect_mode: ON_DOWNSTREAM_DATA
+    max_early_data_bytes: 65536
+{{- end -}}
+
+{{/*
+The listeners behind a pass-through chain: `tls_checked`, which forwards a
+checked TLS connection by its SNI, and `plain`, which forwards HTTP by Host.
+Takes a dict: plainPort, dnsCache, idleTimeout, forwardZone.
+*/}}
+{{- define "moatless.zonePassThroughListeners" -}}
+{{- /* Deliberately its own listener: `sni_dynamic_forward_proxy` resolves the
+SNI when a connection opens, before any check, so in the checking chain every
+refused name would still reach public DNS. */ -}}
+- name: tls_checked
+  internal_listener: {}
+  listener_filters:
+    - name: envoy.filters.listener.tls_inspector
+      typed_config:
+        "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
+  filter_chains:
+    - filters:
+        - name: envoy.filters.network.sni_dynamic_forward_proxy
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.sni_dynamic_forward_proxy.v3.FilterConfig
+            port_value: 443
+            dns_cache_config: {{ toJson .dnsCache }}
+        - name: envoy.filters.network.tcp_proxy
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.tcp_proxy.v3.TcpProxy
+            stat_prefix: tls_forward
+            cluster: zone_forward
+            idle_timeout: {{ .idleTimeout }}
+- name: plain
+  address:
+    socket_address: {address: 0.0.0.0, port_value: {{ .plainPort }}}
+  filter_chains:
+    - filters:
+        - name: envoy.filters.network.http_connection_manager
+          typed_config:
+            "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+            stat_prefix: plain
+            stream_idle_timeout: {{ .idleTimeout }}
+            {{- include "moatless.zoneGatewayAccessLog" . | nindent 12 }}
+            route_config:
+              virtual_hosts:
+                - name: plain
+                  domains: ["*"]
+                  routes:
+                    - match: {prefix: "/"}
+                      route:
+                        cluster: zone_forward
+                        # A download lasts as long as it keeps moving.
+                        timeout: 0s
+                        idle_timeout: {{ .idleTimeout }}
+            http_filters:
+              {{- include "moatless.zoneGatewayAuthz" (dict "forwardZone" .forwardZone) | nindent 14 }}
+              - name: envoy.filters.http.dynamic_forward_proxy
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+                  dns_cache_config: {{ toJson .dnsCache }}
+              - name: envoy.filters.http.router
+                typed_config:
+                  "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+{{- end -}}
+
+{{- define "moatless.zoneTlsCheckedCluster" -}}
+- name: tls_checked
+  load_assignment:
+    cluster_name: tls_checked
+    endpoints:
+      - lb_endpoints:
+          - endpoint:
+              address:
+                envoy_internal_address: {server_listener_name: tls_checked}
+{{- end -}}
+
+{{/*
+The cluster that forwards to whatever host a check allowed. Takes the DNS
+cache config.
+*/}}
+{{- define "moatless.zoneForwardCluster" -}}
+- name: zone_forward
+  connect_timeout: 5s
+  lb_policy: CLUSTER_PROVIDED
+  cluster_type:
+    name: envoy.clusters.dynamic_forward_proxy
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.clusters.dynamic_forward_proxy.v3.ClusterConfig
+      dns_cache_config: {{ toJson . }}
+{{- end -}}
+
+{{- define "moatless.zoneInternalListenerBootstrap" -}}
+bootstrap_extensions:
+  - name: envoy.bootstrap.internal_listener
+    typed_config:
+      "@type": type.googleapis.com/envoy.extensions.bootstrap.internal_listener.v3.InternalListener
 {{- end -}}
 
 {{/*
@@ -912,7 +984,7 @@ credential_provider:
 {{- end -}}
 
 {{/*
-The shared zone gateway's CoreDNS config for `steerDns` zones: the cluster
+A zone gateway's CoreDNS config for `steerDns` zones: the cluster
 domain, reverse lookups and `passthroughDomains` go to the cluster DNS, and
 every other name is answered with the gateway's IP and never leaves the
 cluster. No AAAA or HTTPS records, so a client neither bypasses the IPv4
@@ -936,4 +1008,39 @@ gateway nor hides its SNI behind ECH. Takes a dict: clusterIp, passthrough.
         rcode NOERROR
     }
 }
+{{- end -}}
+
+{{/*
+The CoreDNS sidecar that answers a `steerDns` zone's lookups from the
+`Corefile` key of the volume `envoy-template`. Takes the resolver values.
+*/}}
+{{- define "moatless.zoneResolverContainer" -}}
+- name: resolver
+  image: "{{ .image.repository }}:{{ .image.tag }}"
+  imagePullPolicy: {{ .image.pullPolicy }}
+  args: [-conf, /etc/coredns/Corefile]
+  ports:
+    - {name: dns, containerPort: 53, protocol: UDP}
+    - {name: dns-tcp, containerPort: 53, protocol: TCP}
+    - {name: resolver-ready, containerPort: 8181, protocol: TCP}
+  readinessProbe:
+    httpGet: {path: /ready, port: resolver-ready}
+    periodSeconds: 5
+  livenessProbe:
+    httpGet: {path: /ready, port: resolver-ready}
+    initialDelaySeconds: 10
+    periodSeconds: 20
+  securityContext:
+    allowPrivilegeEscalation: false
+    readOnlyRootFilesystem: true
+    capabilities:
+      drop: [ALL]
+      # The image's /coredns carries file capability
+      # cap_net_bind_service; without it in the bounding set, exec
+      # fails with "operation not permitted".
+      add: [NET_BIND_SERVICE]
+  resources:
+    {{- toYaml .resources | nindent 4 }}
+  volumeMounts:
+    - {name: envoy-template, mountPath: /etc/coredns, readOnly: true}
 {{- end -}}

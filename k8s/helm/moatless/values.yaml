@@ -1271,6 +1271,11 @@ egressZones:
   #     # -- The upstream clusters' DNS lookup family. IPv4 by default,
   #     # since Envoy otherwise prefers AAAA records.
   #     dnsLookupFamily: V4_ONLY
+  #     # With the zone's `steerDns`: the CoreDNS sidecar (default
+  #     # sharedGateway.resolver) and how long a pass-through connection may
+  #     # idle (default sharedGateway.idleTimeout).
+  #     # resolver: {}
+  #     # idleTimeout: 900s
   #     routes:
   #       - host: api.ts.prod.soaplabs.com
   #         upstream: {address: 127.0.0.1, port: 9443}

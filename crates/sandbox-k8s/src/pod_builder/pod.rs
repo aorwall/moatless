@@ -11,7 +11,9 @@ use super::placement::{
     resolve_sandbox_size,
 };
 use super::security::{pod_security_context, validate_service_account};
-use super::zone::{validate_zone, zone_dns, zone_for, zone_host_aliases, zone_trust};
+use super::zone::{
+    EGRESS_ZONE_LABEL, validate_zone, zone_dns, zone_for, zone_host_aliases, zone_trust,
+};
 use super::*;
 
 /// Build a complete Pod spec from config + plan (no template).
@@ -60,6 +62,10 @@ pub fn build_pod(
             "moatless.io/network-profile".to_string(),
             profile.to_string(),
         );
+        // Lets a NetworkPolicy leave zone pods out by one key, whichever zone.
+        if config.sandbox.egress_zones.get(profile).is_some() {
+            labels.insert(EGRESS_ZONE_LABEL.to_string(), profile.to_string());
+        }
     }
 
     // The `moatless.io/*` keys inserted below win over a configured one.

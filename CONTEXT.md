@@ -93,21 +93,22 @@ A network profile, defined in `SANDBOX_EGRESS_ZONES`, whose Sandboxes reach
 the outside only through that zone's **Zone gateway**. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
 `CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
-unless a shared zone sets `observe`: it then opens and is logged as one the
-zone would refuse.
-A zone's own **Zone gateway** admits a Workspace only through its
-**Identity grant**; the **Shared zone gateway** admits every pod with the
-zone's profile. A `privileged` zone's pods have no DNS, no `dockerAccess` and
-no user secrets; any other zone may set `dns`, or `steerDns`: its pods then
-resolve every outside name to the **Shared zone gateway**, which forwards
-TLS by its SNI and plain HTTP by its `Host`, so a tool needs no proxy setting.
+unless a non-privileged zone sets `observe`: it then opens and is logged as
+one the zone would refuse.
+A `privileged` zone admits a Workspace only through its **Identity grant**;
+any other zone admits every pod the backend gave its profile. A `privileged`
+zone's pods have no DNS, no `dockerAccess` and no user secrets; any other zone
+may set `dns`, or `steerDns`: its pods then resolve every outside name to
+their zone's gateway, which forwards TLS by its SNI and plain HTTP by
+its `Host`, so a tool needs no proxy setting.
 _Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
 
 **Zone gateway**:
 The Envoy Deployment in front of one **Egress zone**, which the chart deploys
 when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
 about each request, and adds the zone's credentials itself, so the Sandbox
-holds none.
+holds none. With `steerDns` it terminates TLS only for its routes and passes
+every other allowed host through by SNI.
 
 **Network secret**:
 A user or global secret bound to hosts (`allowedHosts`). A pod holds a

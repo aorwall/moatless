@@ -2,7 +2,9 @@
 The zone gateway: one Envoy Deployment per zone whose `gateway.enabled` is
 true. It terminates TLS for each route host, asks the backend's ext_authz
 service about every request, adds a route's credential from a file a sidecar
-writes, and forwards to the route's upstream.
+writes, and forwards to the route's upstream. When the zone sets `steerDns`, a
+CoreDNS sidecar answers the zone's lookups with the gateway's IP, and every
+other host passes through after a check, by SNI on 443 or by Host on 80.
 */}}
 {{- if .Values.kubernetes.enabled }}
 {{- $gateways := .Values.egressZones.gateways }}
@@ -10,6 +12,7 @@ writes, and forwards to the route's upstream.
 {{- $sandboxNs := include "moatless.sandboxNamespace" . }}
 {{- $fullname := include "moatless.fullname" . }}
 {{- $authz := .Values.egressZones.authz }}
+{{- $shared := .Values.egressZones.sharedGateway }}
 {{- $enabled := list }}
 {{- range $profile, $zone := .Values.egressZones.zones }}
 {{- if and $zone.gateway $zone.gateway.enabled }}{{ $enabled = append $enabled $profile }}{{ end }}
@@ -34,9 +37,12 @@ metadata:
 {{- end }}
 {{- $tlsSecret := required (printf "egressZones.zones.%s.gateway.tlsSecret is required: the certificate for every route host" $profile) $gw.tlsSecret }}
 {{- $routes := $gw.routes | default list }}
-{{- if not (or $routes $gw.services) }}
-{{- fail (printf "egressZones.zones.%s.gateway needs routes or services" $profile) }}
+{{- $steer := $zone.steerDns }}
+{{- if not (or $routes $gw.services $steer) }}
+{{- fail (printf "egressZones.zones.%s.gateway needs routes, services or steerDns" $profile) }}
 {{- end }}
+{{- $resolver := $gw.resolver | default $shared.resolver }}
+{{- $envoyArgs := dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "steer" $steer "idleTimeout" ($gw.idleTimeout | default $shared.idleTimeout) }}
 {{- if and $gw.services (ne ($zone.relayUpstream | default "") (printf "http://%s:8080" $fqdn)) }}
 {{- fail (printf "egressZones.zones.%s.relayUpstream must be http://%s:8080 for gateway.services" $profile $fqdn) }}
 {{- end }}
@@ -69,9 +75,13 @@ metadata:
     {{- include "moatless.labels" $ | nindent 4 }}
 data:
   envoy.yaml: |
-    {{- include "moatless.zoneGatewayEnvoy" (dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port) | nindent 4 }}
+    {{- include "moatless.zoneGatewayEnvoy" $envoyArgs | nindent 4 }}
   tls-sds.yaml: |
     {{- include "moatless.zoneGatewayTlsSds" . | nindent 4 }}
+  {{- if $steer }}
+  Corefile: |
+    {{- include "moatless.zoneResolverCorefile" (dict "clusterIp" $zone.clusterIp "passthrough" ($resolver.passthroughDomains | default list)) | nindent 4 }}
+  {{- end }}
 ---
 apiVersion: apps/v1
 kind: Deployment
@@ -92,7 +102,7 @@ spec:
         {{- include "moatless.labels" $ | nindent 8 }}
         {{- toYaml $selector | nindent 8 }}
       annotations:
-        checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" (dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" "" "authzPort" 0) | sha256sum }}
+        checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" (merge (dict "authzHost" "" "authzPort" 0) $envoyArgs) | sha256sum }}
     spec:
       serviceAccountName: {{ ($gw.serviceAccount).name | default $name }}
       # One node going away must not take every replica with it.
@@ -116,6 +126,13 @@ spec:
         fsGroup: 101
         seccompProfile:
           type: RuntimeDefault
+        {{- if $steer }}
+        # Lets the non-root Envoy and CoreDNS bind 443, 80 and 53. A higher
+        # port behind the Service would change the destination port the
+        # backend checks. A safe sysctl, so no node allowlist is needed.
+        sysctls:
+          - {name: net.ipv4.ip_unprivileged_port_start, value: "0"}
+        {{- end }}
       initContainers:
         # Envoy reads no env, so the authz token is written into its config
         # here rather than kept in the ConfigMap. It lands in a YAML string,
@@ -158,7 +175,10 @@ spec:
           imagePullPolicy: {{ $gateways.image.pullPolicy }}
           command: [envoy, -c, /etc/envoy/envoy.yaml, --log-level, info]
           ports:
-            - {name: https, containerPort: 8443, protocol: TCP}
+            - {name: https, containerPort: {{ ternary 443 8443 (not (empty $steer)) }}, protocol: TCP}
+            {{- if $steer }}
+            - {name: http, containerPort: 80, protocol: TCP}
+            {{- end }}
             {{- if $gw.services }}
             - {name: relay, containerPort: 8080, protocol: TCP}
             {{- end }}
@@ -181,6 +201,9 @@ spec:
             - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
             - {name: tls, mountPath: /etc/envoy-tls, readOnly: true}
             - {name: credentials, mountPath: /var/run/zone-credentials, readOnly: true}
+        {{- if $steer }}
+        {{- include "moatless.zoneResolverContainer" $resolver | nindent 8 }}
+        {{- end }}
         {{- with $gw.extraContainers }}
         {{- toYaml . | nindent 8 }}
         {{- end }}
@@ -216,6 +239,11 @@ spec:
     {{- if $gw.services }}
     - {name: relay, port: 8080, targetPort: relay, protocol: TCP}
     {{- end }}
+    {{- if $steer }}
+    - {name: http, port: 80, targetPort: http, protocol: TCP}
+    - {name: dns, port: 53, targetPort: dns, protocol: UDP}
+    - {name: dns-tcp, port: 53, targetPort: dns-tcp, protocol: TCP}
+    {{- end }}
 ---
 apiVersion: policy/v1
 kind: PodDisruptionBudget
@@ -231,7 +259,8 @@ spec:
       {{- toYaml $selector | nindent 6 }}
 ---
 # Only the zone's sandboxes reach the gateway; the gateway reaches the
-# backend's ext_authz port, DNS, and what `gateway.egress` adds.
+# backend's ext_authz port, DNS, and what `gateway.egress` adds, which for a
+# `steerDns` zone includes what its pass-through hosts need.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -253,9 +282,14 @@ spec:
             matchLabels:
               moatless.io/network-profile: {{ $profile }}
       ports:
-        - {protocol: TCP, port: 8443}
+        - {protocol: TCP, port: {{ ternary 443 8443 (not (empty $steer)) }}}
         {{- if $gw.services }}
         - {protocol: TCP, port: 8080}
+        {{- end }}
+        {{- if $steer }}
+        - {protocol: TCP, port: 80}
+        - {protocol: UDP, port: 53}
+        - {protocol: TCP, port: 53}
         {{- end }}
   egress:
     - to:

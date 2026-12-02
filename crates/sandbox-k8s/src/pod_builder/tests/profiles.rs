@@ -213,6 +213,8 @@ fn smoke_plan() -> ProvisionPlan {
 fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
     let config = zone_config(false, None);
     let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
+    let labels = pod.metadata.labels.as_ref().unwrap();
+    assert_eq!(labels["moatless.io/egress-zone"], "smoke");
     let spec = pod.spec.as_ref().unwrap();
 
     let aliases = spec.host_aliases.as_ref().unwrap();
@@ -458,6 +460,8 @@ fn a_privileged_zone_refuses_docker_access() {
 #[test]
 fn a_pod_outside_every_zone_is_unchanged() {
     let pod = build_pod(&zone_config(true, None), "task-1", &test_plan(), None, None).unwrap();
+    let labels = pod.metadata.labels.as_ref().unwrap();
+    assert!(!labels.contains_key("moatless.io/egress-zone"));
     let spec = pod.spec.as_ref().unwrap();
     assert!(spec.host_aliases.is_none());
     assert!(
