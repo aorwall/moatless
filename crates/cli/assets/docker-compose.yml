@@ -69,6 +69,9 @@ services:
 
       # Docker Configuration
       TASK_TOKEN_SECRET: ${TASK_TOKEN_SECRET:?TASK_TOKEN_SECRET must be set}
+      # 7 days rather than the 2-hour default: a sandbox's token cannot be
+      # refreshed while the host sleeps, and an expired one locks it out.
+      SANDBOX_USER_TOKEN_TTL_SECS: ${SANDBOX_USER_TOKEN_TTL_SECS:-604800}
       DOCKER_SANDBOX_IMAGE: ${SANDBOX_IMAGE:-aorwall/moatless-sandbox:latest}
       DOCKER_NETWORK: ${DOCKER_NETWORK:-moatless_moatless}
       DOCKER_BACKEND_HOSTNAME: moatless-backend

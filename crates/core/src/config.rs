@@ -352,8 +352,9 @@ pub struct SandboxConfig {
     /// TTL (seconds) for the long-lived user auth token delivered over
     /// `GetCredentials`.
     ///
-    /// Re-minted every fetch, so it only needs to outlive the 15-min refresher
-    /// gap. Env `SANDBOX_USER_TOKEN_TTL_SECS` (default 604800 = 7 days).
+    /// Re-minted every fetch, so it must outlive the 15-min refresher gap and
+    /// any backend outage: an expired one locks the sandbox out. Env
+    /// `SANDBOX_USER_TOKEN_TTL_SECS` (default 7200 = 2 hours).
     pub user_token_ttl_secs: u64,
     /// TTL (seconds) for the short-lived bootstrap token placed on the pod
     /// spec.
@@ -881,7 +882,7 @@ impl Config {
                     .and_then(|raw| raw.trim().parse::<u64>().ok())
                     .filter(|secs| *secs > 0),
                 task_token_secret: env_opt("TASK_TOKEN_SECRET"),
-                user_token_ttl_secs: env_or("SANDBOX_USER_TOKEN_TTL_SECS", 7 * 24 * 3600),
+                user_token_ttl_secs: env_or("SANDBOX_USER_TOKEN_TTL_SECS", 2 * 3600),
                 bootstrap_token_ttl_secs: env_or("SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS", 1800),
                 file_mount_path: env_str(
                     "SANDBOX_FILE_MOUNT_PATH",

@@ -271,6 +271,8 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   FRONTEND_URL="$BASE_URL"
   COOKIE_DOMAIN=
   SANDBOX_PROVIDER=local
+  # 7 days, as in Docker Compose: a sleeping host cannot refresh the token.
+  SANDBOX_USER_TOKEN_TTL_SECS=604800
   LOCAL_SANDBOX_ROOT="$SANDBOX_ROOT"
   LOCAL_SANDBOX_BIN="${BIN_DIR}/sandbox"
   AUTH_PROVIDER=local
