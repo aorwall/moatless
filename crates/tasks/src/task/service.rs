@@ -109,14 +109,25 @@ where
 /// Stop whatever a task's agent is doing. Lifecycle stops compute and issues
 /// the graceful `StopAgent`; the following event flips status back to open and
 /// dedupes against the sandbox's own `agent.stopped`.
+///
+/// A sandbox other active members share stays up and only this task's agent
+/// is stopped: stopping it would kill their turns, as settling one fork did.
 pub async fn stop_task(
     tasks: &TaskCommands,
+    turns: &TaskTurns,
     sandbox: &dyn SandboxLifecycle,
     events: Option<&dyn EventPublisher>,
     scope_ctx: &ScopeContext,
     task_id: &str,
 ) -> Result<(), TaskError> {
-    require_write(tasks, scope_ctx, task_id).await?;
+    let task = require_write(tasks, scope_ctx, task_id).await?;
+
+    let others = other_sandbox_members(tasks, &task, task_id).await?;
+    if !others.is_empty() {
+        tracing::info!(task_id = %task_id, shared_with = ?others, "Shared sandbox left running");
+        stop_agent_of(turns, sandbox, events, task_id).await?;
+        return Ok(());
+    }
 
     sandbox
         .stop(task_id, crate::task::models::SandboxStopReason::User)
@@ -142,7 +153,16 @@ pub async fn stop_agent(
     task_id: &str,
 ) -> Result<AgentStopOutcome, TaskError> {
     require_write(tasks, scope_ctx, task_id).await?;
+    stop_agent_of(turns, sandbox, events, task_id).await
+}
 
+/// [`stop_agent`] once the caller holds write access.
+async fn stop_agent_of(
+    turns: &TaskTurns,
+    sandbox: &dyn SandboxLifecycle,
+    events: Option<&dyn EventPublisher>,
+    task_id: &str,
+) -> Result<AgentStopOutcome, TaskError> {
     let outcome = sandbox
         .stop_agent(task_id, crate::task::models::SandboxStopReason::User)
         .await;
@@ -199,14 +219,7 @@ pub async fn force_stop_agent(
         return Ok(ForceStop::Superseded);
     }
 
-    let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id).to_string();
-    let others: Vec<String> = tasks
-        .list_sandbox_members(&[sandbox_id])
-        .await?
-        .into_iter()
-        .map(|(member, _)| member)
-        .filter(|member| member != task_id)
-        .collect();
+    let others = other_sandbox_members(tasks, &task, task_id).await?;
     if !others.is_empty() {
         publish_user_stop(events, task_id).await;
         tracing::warn!(task_id = %task_id, shared_with = ?others, "Force stop closed the turn of a shared sandbox");
@@ -219,6 +232,22 @@ pub async fn force_stop_agent(
     publish_user_stop(events, task_id).await;
     tracing::warn!(task_id = %task_id, "Agent force stopped by stopping its sandbox");
     Ok(ForceStop::Released)
+}
+
+/// The active members of `task`'s sandbox other than `task_id` itself.
+async fn other_sandbox_members(
+    tasks: &TaskCommands,
+    task: &Task,
+    task_id: &str,
+) -> Result<Vec<String>, TaskError> {
+    let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id).to_string();
+    Ok(tasks
+        .list_sandbox_members(&[sandbox_id])
+        .await?
+        .into_iter()
+        .map(|(member, _)| member)
+        .filter(|member| member != task_id)
+        .collect())
 }
 
 /// Existence hiding: a task the caller may not write is reported the same way

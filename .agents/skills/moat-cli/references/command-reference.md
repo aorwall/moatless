@@ -36,8 +36,9 @@ agents and discards the messages still waiting for them; the tasks stay open,
 unlike `close`.
 
 `moat tasks fork <task-id>` supports `--at-turn`, `--message`, and `--same-sandbox`.
-Read its help before combining these. Stop/start controls the sandbox; close
-controls task lifecycle. Never stop the sandbox that is running the verification
+Read its help before combining these. Stop/start controls the sandbox, except
+that stopping a Member whose sandbox other active Members share stops only its
+agent; close controls task lifecycle. Never stop the sandbox that is running the verification
 session. A shared sandbox can affect other task members.
 
 `moat rooms open --in channel:<id> [--invite requester] [--private]` gives the

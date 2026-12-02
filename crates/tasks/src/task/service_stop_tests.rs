@@ -223,3 +223,79 @@ async fn a_force_stop_after_a_newer_turn_started_stops_nothing() {
     assert!(sandbox.calls().is_empty());
     assert_eq!(stops(&events), 0);
 }
+
+#[tokio::test]
+async fn a_stop_of_an_unshared_sandbox_stops_the_sandbox() {
+    let mut turns = MockTaskTurnDao::new();
+    turns.expect_mark_stop_unresponsive().never();
+    let turns = TaskTurns::new(Arc::new(turns));
+    let sandbox = FakeSandbox::answering(AgentStopOutcome::Stopped);
+    let events = RecordingPublisher::new();
+
+    stop_task(
+        &tasks(&["task-1"]),
+        &turns,
+        &sandbox,
+        Some(&events),
+        &owner(),
+        "task-1",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sandbox.calls(), ["stop"]);
+    assert_eq!(stops(&events), 1);
+}
+
+/// Settling a fork goes through `stop_task`; stopping the shared sandbox there
+/// killed the other members' running turns.
+#[tokio::test]
+async fn a_stop_of_a_shared_sandbox_stops_only_this_agent() {
+    let mut turns = MockTaskTurnDao::new();
+    turns.expect_mark_stop_unresponsive().never();
+    let turns = TaskTurns::new(Arc::new(turns));
+    let sandbox = FakeSandbox::answering(AgentStopOutcome::Stopped);
+    let events = RecordingPublisher::new();
+
+    stop_task(
+        &tasks(&["task-1", "fork-1"]),
+        &turns,
+        &sandbox,
+        Some(&events),
+        &owner(),
+        "task-1",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sandbox.calls(), ["stop_agent"], "the sandbox stays up");
+    assert_eq!(stops(&events), 1);
+}
+
+/// The stamp is what offers Force stop for an agent the sandbox stop no longer ends.
+#[tokio::test]
+async fn an_unconfirmed_stop_in_a_shared_sandbox_stamps_the_turn() {
+    let mut turns = MockTaskTurnDao::new();
+    turns
+        .expect_mark_stop_unresponsive()
+        .withf(|task_id, _| task_id == "task-1")
+        .times(1)
+        .returning(|_, _| Ok(true));
+    let turns = TaskTurns::new(Arc::new(turns));
+    let sandbox = FakeSandbox::answering(AgentStopOutcome::Unresponsive);
+    let events = RecordingPublisher::new();
+
+    stop_task(
+        &tasks(&["task-1", "fork-1"]),
+        &turns,
+        &sandbox,
+        Some(&events),
+        &owner(),
+        "task-1",
+    )
+    .await
+    .unwrap();
+
+    assert_eq!(sandbox.calls(), ["stop_agent"]);
+    assert_eq!(stops(&events), 0);
+}

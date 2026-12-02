@@ -559,6 +559,7 @@ impl ThreadCommandSink for AppStateCommands {
     async fn stop(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
         task_service::stop_task(
             self.0.tasks.as_ref(),
+            self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
             self.0.events.as_deref(),
             viewer,
@@ -627,12 +628,14 @@ impl ThreadCommandSink for AppStateCommands {
             .await
             .map_err(|e| Self::state_refusal(task_id, e))?;
         // Settling means nobody is waiting on this thread, so its sandbox
-        // is released rather than left for the idle reaper. Best-effort:
+        // is released rather than left for the idle reaper. A shared one is
+        // left to the reaper: see `task_service::stop_task`. Best-effort:
         // the settlement is already durable, and a viewer who doesn't
         // write the sandbox has none to stop — neither fails the settle.
         // New activity clears it (`clear_settled_for_all_followers`).
         if let Err(error) = task_service::stop_task(
             self.0.tasks.as_ref(),
+            self.0.task_turns.as_ref(),
             self.0.sandbox.as_ref(),
             self.0.events.as_deref(),
             viewer,

@@ -770,6 +770,7 @@ pub async fn start_task(
 )]
 pub async fn stop_task(
     State(tasks): State<Arc<TaskCommands>>,
+    State(task_turns): State<Arc<TaskTurns>>,
     State(sandbox): State<Arc<dyn SandboxLifecycle>>,
     State(events): State<Option<Arc<dyn EventPublisher>>>,
     auth: AuthUser,
@@ -777,6 +778,7 @@ pub async fn stop_task(
 ) -> Result<axum::http::StatusCode, TaskError> {
     service::stop_task(
         tasks.as_ref(),
+        task_turns.as_ref(),
         sandbox.as_ref(),
         events.as_deref(),
         &auth.scope_context(),
