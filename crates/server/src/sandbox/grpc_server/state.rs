@@ -1,5 +1,6 @@
 //! The service handle every RPC on this surface is answered from.
 
+use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use crate::sandbox::lifecycle::SandboxIngress;
@@ -102,7 +103,7 @@ pub struct BackendSandboxServiceImpl {
     pub ingress: Option<IngressPorts>,
     /// JWT signing key for *minting* the user token delivered over
     /// `GetCredentials`. Token *verification* lives entirely in `authorizer`.
-    pub task_token_secret: Option<String>,
+    pub task_token_keys: Option<TokenKeys>,
     /// The single verification layer: every RPC resolves its bearer token to a
     /// [`TaskGrant`] through this before touching task data.
     pub authorizer: SandboxAuthorizer,
@@ -161,7 +162,7 @@ impl BackendSandboxServiceImpl {
             github_apps: Arc::new(GitHubAppRegistry::default()),
             event_dedup: Arc::new(crate::sandbox::event_dedup::EventDedup::new()),
             admissions: tokio_util::task::TaskTracker::new(),
-            task_token_secret: None,
+            task_token_keys: None,
             backend_config: Arc::new(Config::test_minimal()),
             s3: None,
             workspace_repository: None,

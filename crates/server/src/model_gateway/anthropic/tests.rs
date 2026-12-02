@@ -183,7 +183,7 @@ fn gateway() -> ModelGateway {
         Arc::new(crate::proxy::caller::SandboxCallers::new(
             moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
             Arc::new(StaticTokenGenerations::one("sandbox-1", 2, "user-1")),
-            Some(SECRET.to_string()),
+            Some(SECRET.into()),
         )),
         Arc::new(MockWorkspaceResolver::new()),
         Arc::new(MockWorkspaceCredentialReader::new()),
@@ -206,7 +206,8 @@ async fn error_of(response: Response) -> (StatusCode, serde_json::Value) {
 
 #[tokio::test]
 async fn a_token_from_an_older_generation_is_refused_in_anthropics_shape() {
-    let stale = generate_user_auth_token("user-1", "user", "sandbox-1", 1, SECRET, 3600).unwrap();
+    let stale =
+        generate_user_auth_token("user-1", "user", "sandbox-1", 1, &SECRET.into(), 3600).unwrap();
     let mut headers = HeaderMap::new();
     headers.insert("x-api-key", HeaderValue::from_str(&stale).unwrap());
     let uri: Uri = "/llm/anthropic/v1/messages?beta=true".parse().unwrap();

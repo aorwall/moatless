@@ -84,7 +84,7 @@ pub(super) fn service_with(
         events: None,
         handlers: None,
         ingress: None,
-        task_token_secret: None,
+        task_token_keys: None,
         authorizer: SandboxAuthorizer::dev_unauthenticated(Some(tasks), Some(users)),
         github_apps: Arc::new(GitHubAppRegistry::default()),
         backend_config: Arc::new(Config::test_minimal()),

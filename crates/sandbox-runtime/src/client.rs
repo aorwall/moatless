@@ -17,20 +17,27 @@ use super::schemas::{
     ScheduledJobKind, WakeupJobInfo as SchemaWakeupJobInfo,
 };
 
-/// The key the backend signs `sandbox_id`'s gRPC calls with, or `None` where
-/// the deployment has no `TASK_TOKEN_SECRET`.
-pub fn grpc_key(config: &SandboxConfig, sandbox_id: &str) -> Option<String> {
-    config
-        .task_token_secret
-        .as_deref()
-        .map(|secret| derive_key(secret, sandbox_id))
+/// The keys the backend signs `sandbox_id`'s gRPC calls with, one per token key.
+///
+/// The signing key's comes last: a pod holds the one derived when it started,
+/// and a pod from an older sandbox reads only the first. Empty without
+/// `TASK_TOKEN_SECRET`.
+pub fn grpc_keys(config: &SandboxConfig, sandbox_id: &str) -> Vec<String> {
+    let Some(keys) = &config.task_token_keys else {
+        return Vec::new();
+    };
+    let mut derived: Vec<String> = keys.all().map(|key| derive_key(key, sandbox_id)).collect();
+    derived.rotate_left(1);
+    derived
 }
 
-/// The env a sandbox needs to check [`grpc_key`]'s MAC: empty without a key.
+/// The env a sandbox needs to check [`grpc_keys`]' MACs: its key, derived
+/// from the signing key; empty without one.
 pub fn grpc_auth_env(config: &SandboxConfig, sandbox_id: &str) -> Vec<(&'static str, String)> {
-    grpc_key(config, sandbox_id)
-        .into_iter()
-        .map(|key| (SANDBOX_GRPC_KEY_ENV, key))
+    config
+        .task_token_keys
+        .iter()
+        .map(|keys| (SANDBOX_GRPC_KEY_ENV, derive_key(keys.signing(), sandbox_id)))
         .collect()
 }
 

@@ -2,6 +2,7 @@
 //! one of its network secrets, for a key saved after its credentials were
 //! fetched.
 
+use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use axum::Json;
@@ -35,7 +36,7 @@ pub struct PlaceholderLookup {
     secrets: Arc<dyn SecretResolver>,
     workspaces: Arc<dyn WorkspaceResolver>,
     /// `TASK_TOKEN_SECRET`; without it `callers` authenticates no sandbox.
-    task_token_secret: Option<String>,
+    task_token_keys: Option<TokenKeys>,
 }
 
 impl PlaceholderLookup {
@@ -43,13 +44,13 @@ impl PlaceholderLookup {
         callers: Arc<SandboxCallers>,
         secrets: Arc<dyn SecretResolver>,
         workspaces: Arc<dyn WorkspaceResolver>,
-        task_token_secret: Option<String>,
+        task_token_keys: Option<TokenKeys>,
     ) -> Self {
         Self {
             callers,
             secrets,
             workspaces,
-            task_token_secret,
+            task_token_keys,
         }
     }
 
@@ -78,7 +79,7 @@ impl PlaceholderLookup {
         scope: &SandboxScope,
         key: &str,
     ) -> Result<NetworkSecretPlaceholderResponse, (StatusCode, String)> {
-        let secret = self.task_token_secret.as_deref().ok_or_else(|| {
+        let keys = self.task_token_keys.as_ref().ok_or_else(|| {
             (
                 StatusCode::SERVICE_UNAVAILABLE,
                 "This deployment mints no task tokens".to_string(),
@@ -115,7 +116,7 @@ impl PlaceholderLookup {
                 )
             })?;
         Ok(NetworkSecretPlaceholderResponse {
-            placeholder: network_secret_placeholder(secret, &scope.sandbox, &key),
+            placeholder: network_secret_placeholder(keys.signing(), &scope.sandbox, &key),
             key,
             allowed_hosts,
         })
@@ -198,11 +199,11 @@ mod tests {
             Arc::new(SandboxCallers::new(
                 graph.sandbox_ingress(),
                 graph.token_generations(),
-                Some("secret".to_string()),
+                Some("secret".into()),
             )),
             Arc::new(secrets),
             Arc::new(workspaces),
-            Some("secret".to_string()),
+            Some("secret".into()),
         )
     }
 

@@ -69,10 +69,10 @@ impl LocalSandboxAdapter {
         let plan = &request.plan;
 
         // 1. Mint a user auth token, exactly like the Docker path.
-        let task_token_secret = self
+        let task_token_keys = self
             .config
             .sandbox
-            .task_token_secret
+            .task_token_keys
             .as_ref()
             .ok_or_else(|| SandboxError::ConfigMissing("TASK_TOKEN_SECRET".to_string()))?
             .clone();
@@ -81,7 +81,7 @@ impl LocalSandboxAdapter {
             &request.user_id,
             task_id,
             request.token_generation,
-            &task_token_secret,
+            &task_token_keys,
             self.config.sandbox.user_token_ttl_secs,
         )
         .map_err(|source| SandboxError::JwtSigning {

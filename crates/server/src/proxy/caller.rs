@@ -1,5 +1,6 @@
 //! The sandbox a presented task token speaks for.
 
+use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use moatless_core::sandbox_jwt::{
@@ -53,19 +54,19 @@ pub struct SandboxCallers {
     token_generations: Arc<dyn TokenGenerations>,
     /// `None` in a deployment that mints no task tokens, which refuses every
     /// proxied request rather than admitting an unverifiable one.
-    task_token_secret: Option<String>,
+    task_token_keys: Option<TokenKeys>,
 }
 
 impl SandboxCallers {
     pub(crate) fn new(
         sandboxes: Arc<SandboxIngress>,
         token_generations: Arc<dyn TokenGenerations>,
-        task_token_secret: Option<String>,
+        task_token_keys: Option<TokenKeys>,
     ) -> Self {
         Self {
             sandboxes,
             token_generations,
-            task_token_secret,
+            task_token_keys,
         }
     }
 
@@ -77,13 +78,13 @@ impl SandboxCallers {
     ) -> Result<SandboxScope, CallerError> {
         let task_token = task_token
             .ok_or_else(|| CallerError::Unauthorized("No task token was presented".to_string()))?;
-        let secret = self.task_token_secret.as_deref().ok_or_else(|| {
+        let keys = self.task_token_keys.as_ref().ok_or_else(|| {
             CallerError::Unauthorized(
                 "This deployment verifies no task tokens, so it proxies no sandbox traffic"
                     .to_string(),
             )
         })?;
-        let claims = verify_user_auth_token(task_token, secret)
+        let claims = verify_user_auth_token(task_token, keys)
             .map_err(|e| CallerError::Unauthorized(format!("Invalid task token: {e}")))?;
         // `generate_user_auth_token` binds the token to a Sandbox, not to a
         // Task: a shared Sandbox runs several Member tasks off one pod.
@@ -176,8 +177,9 @@ mod tests {
 
     #[test]
     fn a_minted_task_token_records_writes_for_the_founding_task() {
-        let token = generate_user_auth_token("user-1", "user", "task-1", 0, "secret", 600).unwrap();
-        let claims = verify_user_auth_token(&token, "secret").unwrap();
+        let token =
+            generate_user_auth_token("user-1", "user", "task-1", 0, &"secret".into(), 600).unwrap();
+        let claims = verify_user_auth_token(&token, &"secret".into()).unwrap();
         let sandbox_id = claims.sandbox_id.unwrap();
         assert_eq!(
             recorded_task(claims.task_id, &sandbox_id).as_deref(),

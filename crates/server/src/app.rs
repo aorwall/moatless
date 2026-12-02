@@ -264,7 +264,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         Arc::new(crate::egress_authz::NetworkSecrets::new(
             app_state.secrets.clone(),
             app_state.workspace_resolver.clone(),
-            config.sandbox.task_token_secret.clone(),
+            config.sandbox.task_token_keys.clone(),
         )),
     ) {
         supervisor.supervise(

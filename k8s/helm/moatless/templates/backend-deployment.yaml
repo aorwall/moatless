@@ -343,6 +343,12 @@ spec:
                   name: {{ include "moatless.secretsName" . }}
                   key: TASK_TOKEN_SECRET
                   optional: true
+            - name: TASK_TOKEN_PREVIOUS_SECRETS
+              valueFrom:
+                secretKeyRef:
+                  name: {{ include "moatless.secretsName" . }}
+                  key: TASK_TOKEN_PREVIOUS_SECRETS
+                  optional: true
             # Derives each task's workspace-repository password. Without it no
             # repository can be opened, so a stopped task's files are unreadable
             # and the sandbox has only its tar.

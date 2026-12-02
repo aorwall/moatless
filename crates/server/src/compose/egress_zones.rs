@@ -29,7 +29,7 @@ pub(crate) fn egress_authz(
     let callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
         ports.sandbox_graph.sandbox_ingress(),
         ports.sandbox_graph.token_generations(),
-        config.sandbox.task_token_secret.clone(),
+        config.sandbox.task_token_keys.clone(),
     ));
     let service = EgressAuthz::new(
         config.sandbox.profiles.clone(),

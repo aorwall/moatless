@@ -1132,7 +1132,7 @@ pub(super) mod tests {
                     generation,
                     POD_USER,
                 )),
-                Some(SECRET.to_string()),
+                Some(SECRET.into()),
             )),
             Arc::new(MockWorkspaceResolver::new()),
             Arc::new(MockRepositoryReader::new()),
@@ -1152,7 +1152,8 @@ pub(super) mod tests {
     async fn a_token_from_an_older_generation_is_refused() {
         let proxy = proxy(2);
         let superseded =
-            generate_user_auth_token("user-1", "user", "sandbox-1", 1, SECRET, 600).unwrap();
+            generate_user_auth_token("user-1", "user", "sandbox-1", 1, &SECRET.into(), 600)
+                .unwrap();
         let refused = proxy
             .resolve("repo-1", &superseded, false)
             .await
@@ -1173,7 +1174,8 @@ pub(super) mod tests {
         );
 
         let current =
-            generate_user_auth_token("user-1", "user", "sandbox-1", 2, SECRET, 600).unwrap();
+            generate_user_auth_token("user-1", "user", "sandbox-1", 2, &SECRET.into(), 600)
+                .unwrap();
         let past_the_check = proxy
             .resolve("repo-1", &current, false)
             .await

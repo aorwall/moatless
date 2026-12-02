@@ -133,30 +133,38 @@ pub fn verify(key: &str, header: Option<&str>, now: u64) -> Result<(), AuthError
         .map_err(|_| AuthError::Mismatch)
 }
 
-/// Signs every outgoing call with the Sandbox's key; with no key, a no-op, for
-/// a deployment that mints no tokens.
+/// Signs every outgoing call with one `x-sandbox-auth` value per key, in the
+/// order given; with no keys, a no-op, for a deployment that mints no tokens.
+///
+/// A pod checks the call against the one key it was given, so during a key
+/// rotation the backend signs with every key. A pod whose sandbox predates
+/// [`VerifyCalls`] reading every value reads only the first.
 #[derive(Clone, Default)]
 pub struct SignCalls {
-    key: Option<String>,
+    keys: Vec<String>,
 }
 
 impl SignCalls {
-    pub fn new(key: Option<String>) -> Self {
-        Self { key }
+    pub fn new(keys: Vec<String>) -> Self {
+        Self { keys }
     }
 }
 
 impl Interceptor for SignCalls {
     fn call(&mut self, mut request: Request<()>) -> Result<Request<()>, Status> {
-        if let Some(key) = &self.key {
-            let value = sign(key, now_secs())
+        let now = now_secs();
+        for key in &self.keys {
+            let value = sign(key, now)
                 .parse()
                 .map_err(|_| Status::internal("unencodable x-sandbox-auth"))?;
-            request.metadata_mut().insert(SANDBOX_AUTH_HEADER, value);
+            request.metadata_mut().append(SANDBOX_AUTH_HEADER, value);
         }
         Ok(request)
     }
 }
+
+/// The most `x-sandbox-auth` values a call is checked against.
+const MAX_AUTH_VALUES: usize = moatless_types::sandbox::MAX_TOKEN_KEYS;
 
 /// Checks every incoming call against the pod's key.
 ///
@@ -184,11 +192,20 @@ impl Interceptor for VerifyCalls {
         {
             return Ok(request);
         }
-        let header = request
+        let now = now_secs();
+        let mut result = Err(AuthError::Missing);
+        for value in request
             .metadata()
-            .get(SANDBOX_AUTH_HEADER)
-            .and_then(|value| value.to_str().ok());
-        match verify(key, header, now_secs()) {
+            .get_all(SANDBOX_AUTH_HEADER)
+            .iter()
+            .take(MAX_AUTH_VALUES)
+        {
+            result = verify(key, value.to_str().ok(), now);
+            if result.is_ok() {
+                break;
+            }
+        }
+        match result {
             Ok(()) => Ok(request),
             Err(error) => {
                 tracing::warn!(
@@ -260,8 +277,31 @@ mod tests {
         );
         assert!(VerifyCalls::new(None).call(unsigned()).is_ok());
 
-        let signed = SignCalls::new(Some(key.clone())).call(unsigned()).unwrap();
+        let signed = SignCalls::new(vec![key.clone()]).call(unsigned()).unwrap();
         assert!(VerifyCalls::new(Some(key)).call(signed).is_ok());
+    }
+
+    #[test]
+    fn a_call_signed_with_every_key_passes_a_pod_that_holds_any_one() {
+        let old = derive_key("old-secret", "sandbox-1");
+        let new = derive_key("new-secret", "sandbox-1");
+        let signed = || {
+            SignCalls::new(vec![old.clone(), new.clone()])
+                .call(Request::new(()))
+                .unwrap()
+        };
+
+        assert!(VerifyCalls::new(Some(old.clone())).call(signed()).is_ok());
+        assert!(VerifyCalls::new(Some(new.clone())).call(signed()).is_ok());
+        let other = derive_key("other-secret", "sandbox-1");
+        assert!(VerifyCalls::new(Some(other)).call(signed()).is_err());
+        // A pod that reads one value reads the first, the old key's.
+        let first = signed()
+            .metadata()
+            .get(SANDBOX_AUTH_HEADER)
+            .and_then(|v| v.to_str().ok())
+            .map(String::from);
+        assert_eq!(verify(&old, first.as_deref(), now_secs()), Ok(()));
     }
 
     #[test]

@@ -189,10 +189,10 @@ impl DockerSandboxAdapter {
         }
 
         // 2. Generate JWT using user_id directly (no DB lookup)
-        let task_token_secret = self
+        let task_token_keys = self
             .config
             .sandbox
-            .task_token_secret
+            .task_token_keys
             .as_ref()
             .ok_or_else(|| SandboxError::ConfigMissing("TASK_TOKEN_SECRET".to_string()))?
             .clone();
@@ -204,7 +204,7 @@ impl DockerSandboxAdapter {
             &request.user_id,
             task_id,
             request.token_generation,
-            &task_token_secret,
+            &task_token_keys,
             self.config.sandbox.user_token_ttl_secs,
         )
         .map_err(|source| SandboxError::JwtSigning {
@@ -636,8 +636,8 @@ impl moatless_sandbox_runtime::client::SandboxConnector for DockerSandboxAdapter
             "http://{}:{}",
             container_name, self.config.sandbox.grpc_port
         );
-        let key = moatless_sandbox_runtime::client::grpc_key(&self.config.sandbox, &sandbox_id);
-        SandboxClient::connect_signed(&url, key)
+        let keys = moatless_sandbox_runtime::client::grpc_keys(&self.config.sandbox, &sandbox_id);
+        SandboxClient::connect_signed(&url, keys)
             .map_err(|e| core_sandbox::SandboxError::GrpcClient(e.to_string()))
     }
 }

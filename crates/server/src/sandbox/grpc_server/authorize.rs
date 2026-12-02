@@ -1,5 +1,6 @@
 //! The one verification layer every task-scoped RPC here goes through.
 
+use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use tonic::{Request, Status};
@@ -67,7 +68,7 @@ pub struct SandboxAuthorizer {
 
 /// What a bearer token is verified against.
 enum TokenKey {
-    Secret(String),
+    Secret(TokenKeys),
     /// No `TASK_TOKEN_SECRET`: every token is refused. `Config::validate`
     /// refuses to boot without one, so only an unvalidated config lands here.
     Missing,
@@ -79,13 +80,13 @@ enum TokenKey {
 impl SandboxAuthorizer {
     /// Production constructor: verify every token against `secret`.
     pub(crate) fn enforcing(
-        secret: String,
+        keys: TokenKeys,
         tasks: Option<Arc<TaskCommands>>,
         users: Option<Arc<dyn CommitIdentity>>,
         generations: Option<Arc<dyn jwt::TokenGenerations>>,
     ) -> Self {
         Self {
-            key: TokenKey::Secret(secret),
+            key: TokenKey::Secret(keys),
             tasks,
             users,
             generations,
@@ -107,16 +108,16 @@ impl SandboxAuthorizer {
         }
     }
 
-    /// Select the mode from config: `Some(secret)` → enforcing, `None` →
+    /// Select the mode from config: `Some(keys)` → enforcing, `None` →
     /// refuse every token.
     pub fn from_config(
-        secret: Option<String>,
+        keys: Option<TokenKeys>,
         tasks: Option<Arc<TaskCommands>>,
         users: Option<Arc<dyn CommitIdentity>>,
         generations: Option<Arc<dyn jwt::TokenGenerations>>,
     ) -> Self {
-        match secret {
-            Some(secret) => Self::enforcing(secret, tasks, users, generations),
+        match keys {
+            Some(keys) => Self::enforcing(keys, tasks, users, generations),
             None => Self {
                 key: TokenKey::Missing,
                 tasks,
@@ -136,8 +137,8 @@ impl SandboxAuthorizer {
         request: &Request<T>,
         allow_bootstrap: bool,
     ) -> Result<VerifiedToken, Status> {
-        let secret = match &self.key {
-            TokenKey::Secret(secret) => secret.as_str(),
+        let keys = match &self.key {
+            TokenKey::Secret(keys) => keys,
             TokenKey::Missing => {
                 return Err(Status::unauthenticated(
                     "Sandbox authentication is not configured (no TASK_TOKEN_SECRET)",
@@ -158,9 +159,9 @@ impl SandboxAuthorizer {
             .ok_or_else(|| Status::unauthenticated("Invalid authorization format"))?;
 
         let claims = if allow_bootstrap {
-            jwt::verify_bootstrap_or_user_token(token, secret)
+            jwt::verify_bootstrap_or_user_token(token, keys)
         } else {
-            jwt::verify_user_auth_token(token, secret)
+            jwt::verify_user_auth_token(token, keys)
         }
         .map_err(|e| Status::unauthenticated(format!("Invalid token: {e}")))?;
 
@@ -610,7 +611,7 @@ mod tests {
         let mut task = task_fixture(Some("owner"));
         task.visibility = visibility;
         SandboxAuthorizer::enforcing(
-            "secret".to_string(),
+            "secret".into(),
             Some(tasks_returning(Some(task))),
             Some(users),
             Some(Arc::new(jwt::StaticTokenGenerations::one(

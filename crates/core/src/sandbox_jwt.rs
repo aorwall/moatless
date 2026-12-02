@@ -18,6 +18,8 @@ use moatless_types::store::StoreError;
 use serde::{Deserialize, Serialize};
 use tracing::debug;
 
+use crate::token_keys::{TokenKeys, kid};
+
 /// Audience marker for bootstrap tokens. A token carrying this `aud` may only
 /// authenticate the initial `GetCredentials` call — never the long-lived RPCs.
 /// Issuer stamped on sandbox tokens.
@@ -71,14 +73,19 @@ fn now_secs() -> u64 {
     u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0)
 }
 
+/// Signs with [`TokenKeys::signing`], naming it in the header's `kid`.
 fn encode_claims(
     claims: &UserTokenClaims,
-    secret: &str,
+    keys: &TokenKeys,
 ) -> Result<String, jsonwebtoken::errors::Error> {
+    let header = Header {
+        kid: Some(kid(keys.signing())),
+        ..Header::default()
+    };
     encode(
-        &Header::default(),
+        &header,
         claims,
-        &EncodingKey::from_secret(secret.as_bytes()),
+        &EncodingKey::from_secret(keys.signing().as_bytes()),
     )
 }
 
@@ -93,7 +100,7 @@ pub fn generate_user_auth_token(
     login: &str,
     task_id: &str,
     generation: i64,
-    secret: &str,
+    keys: &TokenKeys,
     ttl_secs: u64,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     let now = now_secs();
@@ -109,7 +116,7 @@ pub fn generate_user_auth_token(
         generation,
     };
 
-    let token = encode_claims(&claims, secret)?;
+    let token = encode_claims(&claims, keys)?;
     debug!(user_id, task_id, ttl_secs, "Generated user auth token");
     Ok(token)
 }
@@ -124,7 +131,7 @@ pub fn generate_bootstrap_token(
     login: &str,
     task_id: &str,
     generation: i64,
-    secret: &str,
+    keys: &TokenKeys,
     ttl_secs: u64,
 ) -> Result<String, jsonwebtoken::errors::Error> {
     let now = now_secs();
@@ -140,7 +147,7 @@ pub fn generate_bootstrap_token(
         generation,
     };
 
-    let token = encode_claims(&claims, secret)?;
+    let token = encode_claims(&claims, keys)?;
     debug!(
         user_id,
         task_id, ttl_secs, "Generated sandbox bootstrap token"
@@ -161,7 +168,7 @@ pub fn mint_sandbox_tokens(
     login: &str,
     task_id: &str,
     generation: i64,
-    secret: &str,
+    keys: &TokenKeys,
     bootstrap_ttl_secs: u64,
 ) -> Result<MintedSandboxTokens, jsonwebtoken::errors::Error> {
     let bootstrap = generate_bootstrap_token(
@@ -169,7 +176,7 @@ pub fn mint_sandbox_tokens(
         login,
         task_id,
         generation,
-        secret,
+        keys,
         bootstrap_ttl_secs,
     )?;
     Ok(MintedSandboxTokens { bootstrap })
@@ -181,7 +188,7 @@ pub fn mint_sandbox_tokens(
 /// on exactly one RPC and rejected everywhere else.
 fn decode_claims(
     token: &str,
-    secret: &str,
+    keys: &TokenKeys,
 ) -> Result<UserTokenClaims, jsonwebtoken::errors::Error> {
     let mut validation = Validation::default();
     validation.set_issuer(&[ISSUER, LEGACY_ISSUER]);
@@ -190,12 +197,26 @@ fn decode_claims(
     // trip the default `validate_aud = true` behaviour.
     validation.validate_aud = false;
 
-    let data = decode::<UserTokenClaims>(
-        token,
-        &DecodingKey::from_secret(secret.as_bytes()),
-        &validation,
-    )?;
-    Ok(data.claims)
+    // A token with a `kid` is checked against that key alone; one minted
+    // before `kid` existed is tried against each key.
+    let kid = jsonwebtoken::decode_header(token)?.kid;
+    let candidates: Vec<&str> = match kid.as_deref() {
+        Some(kid) => keys.by_kid(kid).into_iter().collect(),
+        None => keys.all().collect(),
+    };
+    let mut last =
+        jsonwebtoken::errors::Error::from(jsonwebtoken::errors::ErrorKind::InvalidSignature);
+    for key in candidates {
+        match decode::<UserTokenClaims>(
+            token,
+            &DecodingKey::from_secret(key.as_bytes()),
+            &validation,
+        ) {
+            Ok(data) => return Ok(data.claims),
+            Err(e) => last = e,
+        }
+    }
+    Err(last)
 }
 
 /// Verify a long-lived user auth token and return its claims.
@@ -204,9 +225,9 @@ fn decode_claims(
 /// call only (see [`verify_bootstrap_or_user_token`]).
 pub fn verify_user_auth_token(
     token: &str,
-    secret: &str,
+    keys: &TokenKeys,
 ) -> Result<UserTokenClaims, jsonwebtoken::errors::Error> {
-    let claims = decode_claims(token, secret)?;
+    let claims = decode_claims(token, keys)?;
     if claims.aud.as_deref() == Some(AUDIENCE_BOOTSTRAP) {
         return Err(jsonwebtoken::errors::Error::from(
             jsonwebtoken::errors::ErrorKind::InvalidAudience,
@@ -222,17 +243,17 @@ pub fn verify_user_auth_token(
 /// user tokens are accepted here.
 pub fn verify_bootstrap_or_user_token(
     token: &str,
-    secret: &str,
+    keys: &TokenKeys,
 ) -> Result<UserTokenClaims, jsonwebtoken::errors::Error> {
-    decode_claims(token, secret)
+    decode_claims(token, keys)
 }
 
 /// Check if a user auth token is near expiry.
 ///
 /// Returns `true` if the token expires within `threshold_secs` seconds, or if
 /// the token is invalid / cannot be decoded.
-pub fn is_token_near_expiry(token: &str, secret: &str, threshold_secs: u64) -> bool {
-    match verify_user_auth_token(token, secret) {
+pub fn is_token_near_expiry(token: &str, keys: &TokenKeys, threshold_secs: u64) -> bool {
+    match verify_user_auth_token(token, keys) {
         Ok(claims) => claims.exp <= now_secs() + threshold_secs,
         Err(_) => true, // Invalid/expired token should be regenerated
     }
@@ -331,23 +352,20 @@ impl TokenGenerations for StaticTokenGenerations {
     }
 }
 
-/// Verifies `X-User-Token` JWTs against the process token secret and their
+/// Verifies `X-User-Token` JWTs against the process token keys and their
 /// Sandbox's current generation.
 ///
 /// Satisfies the consumer-declared [`crate::http_auth::UserTokenVerifier`]
 /// port, keeping the `sandbox::jwt` dependency behind it so the auth extractors
 /// do not name this module.
 pub struct JwtUserTokenVerifier {
-    secret: Option<String>,
+    keys: Option<TokenKeys>,
     generations: Arc<dyn TokenGenerations>,
 }
 
 impl JwtUserTokenVerifier {
-    pub fn new(secret: Option<String>, generations: Arc<dyn TokenGenerations>) -> Self {
-        Self {
-            secret,
-            generations,
-        }
+    pub fn new(keys: Option<TokenKeys>, generations: Arc<dyn TokenGenerations>) -> Self {
+        Self { keys, generations }
     }
 }
 
@@ -359,11 +377,8 @@ impl crate::http_auth::UserTokenVerifier for JwtUserTokenVerifier {
     ) -> Result<crate::http_auth::VerifiedUserToken, crate::http_auth::TokenVerifyError> {
         use crate::http_auth::TokenVerifyError;
 
-        let secret = self
-            .secret
-            .as_deref()
-            .ok_or(TokenVerifyError::NotConfigured)?;
-        let claims = verify_user_auth_token(token, secret)
+        let keys = self.keys.as_ref().ok_or(TokenVerifyError::NotConfigured)?;
+        let claims = verify_user_auth_token(token, keys)
             .map_err(|e| TokenVerifyError::Invalid(e.to_string()))?;
         // A token naming no Sandbox has no generation to check, so it could
         // never be revoked; every minted token names one.
@@ -390,7 +405,8 @@ mod tests {
     #[test]
     fn test_generate_user_auth_token() {
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
         assert!(!token.is_empty());
         assert_eq!(token.split('.').count(), 3);
     }
@@ -398,8 +414,9 @@ mod tests {
     #[test]
     fn test_verify_user_auth_token() {
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
-        let claims = verify_user_auth_token(&token, "test-secret").unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
+        let claims = verify_user_auth_token(&token, &"test-secret".into()).unwrap();
         assert_eq!(claims.user_id, "user-456");
         assert_eq!(claims.login, "john");
         assert_eq!(claims.task_id, None);
@@ -411,29 +428,78 @@ mod tests {
     #[test]
     fn test_verify_user_auth_token_wrong_secret() {
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
-        let result = verify_user_auth_token(&token, "wrong-secret");
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
+        let result = verify_user_auth_token(&token, &"wrong-secret".into());
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_token_from_a_previous_key_verifies_until_that_key_is_removed() {
+        let before = TokenKeys::from("old");
+        let during = TokenKeys::new("new", vec!["old".into()]);
+        let after = TokenKeys::from("new");
+        let old_token = generate_user_auth_token("u", "u", "s", 0, &before, TTL).unwrap();
+        let new_token = generate_user_auth_token("u", "u", "s", 0, &during, TTL).unwrap();
+
+        assert_eq!(
+            jsonwebtoken::decode_header(&new_token).unwrap().kid,
+            Some(kid("new"))
+        );
+        assert!(verify_user_auth_token(&old_token, &during).is_ok());
+        assert!(verify_user_auth_token(&new_token, &during).is_ok());
+        assert!(verify_user_auth_token(&new_token, &after).is_ok());
+        assert!(verify_user_auth_token(&old_token, &after).is_err());
+    }
+
+    #[test]
+    fn a_token_without_a_kid_is_tried_against_every_key() {
+        let claims = UserTokenClaims {
+            user_id: "u".into(),
+            login: "u".into(),
+            task_id: None,
+            sandbox_id: Some("s".into()),
+            iat: now_secs(),
+            exp: now_secs() + TTL,
+            iss: ISSUER.into(),
+            aud: None,
+            generation: 0,
+        };
+        let token = encode(
+            &Header::default(),
+            &claims,
+            &EncodingKey::from_secret(b"old"),
+        )
+        .unwrap();
+
+        assert!(verify_user_auth_token(&token, &TokenKeys::new("new", vec!["old".into()])).is_ok());
+        assert!(verify_user_auth_token(&token, &TokenKeys::from("new")).is_err());
     }
 
     #[test]
     fn test_is_token_near_expiry_fresh_token() {
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
         // Fresh 7-day token should NOT be near expiry with a 1-day threshold.
-        assert!(!is_token_near_expiry(&token, "test-secret", 24 * 3600));
+        assert!(!is_token_near_expiry(
+            &token,
+            &"test-secret".into(),
+            24 * 3600
+        ));
     }
 
     #[test]
     fn test_is_token_near_expiry_invalid_token() {
-        assert!(is_token_near_expiry("invalid", "test-secret", 0));
+        assert!(is_token_near_expiry("invalid", &"test-secret".into(), 0));
     }
 
     #[test]
     fn bootstrap_token_carries_audience() {
         let token =
-            generate_bootstrap_token("user-456", "john", "task-1", 0, "test-secret", 600).unwrap();
-        let claims = verify_bootstrap_or_user_token(&token, "test-secret").unwrap();
+            generate_bootstrap_token("user-456", "john", "task-1", 0, &"test-secret".into(), 600)
+                .unwrap();
+        let claims = verify_bootstrap_or_user_token(&token, &"test-secret".into()).unwrap();
         assert_eq!(claims.aud.as_deref(), Some(AUDIENCE_BOOTSTRAP));
         assert_eq!(claims.user_id, "user-456");
         assert_eq!(claims.task_id, None);
@@ -444,16 +510,18 @@ mod tests {
     fn bootstrap_token_rejected_by_user_verifier() {
         // A bootstrap token must not authenticate the long-lived RPCs.
         let token =
-            generate_bootstrap_token("user-456", "john", "task-1", 0, "test-secret", 600).unwrap();
-        assert!(verify_user_auth_token(&token, "test-secret").is_err());
+            generate_bootstrap_token("user-456", "john", "task-1", 0, &"test-secret".into(), 600)
+                .unwrap();
+        assert!(verify_user_auth_token(&token, &"test-secret".into()).is_err());
     }
 
     #[test]
     fn user_token_accepted_by_bootstrap_verifier() {
         // GetCredentials accepts the long-lived user token.
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
-        let claims = verify_bootstrap_or_user_token(&token, "test-secret").unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
+        let claims = verify_bootstrap_or_user_token(&token, &"test-secret".into()).unwrap();
         assert_eq!(claims.user_id, "user-456");
         assert_eq!(claims.aud, None);
     }
@@ -475,10 +543,11 @@ mod tests {
         ));
 
         let verifier =
-            JwtUserTokenVerifier::new(Some("test-secret".to_string()), generations("task-1", 0));
+            JwtUserTokenVerifier::new(Some("test-secret".into()), generations("task-1", 0));
 
         let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, "test-secret", TTL).unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
+                .unwrap();
         let verified = verifier
             .verify_user_token(&token)
             .await
@@ -498,16 +567,18 @@ mod tests {
         use crate::http_auth::{TokenVerifyError, UserTokenVerifier};
 
         let verifier =
-            JwtUserTokenVerifier::new(Some("test-secret".to_string()), generations("task-1", 2));
+            JwtUserTokenVerifier::new(Some("test-secret".into()), generations("task-1", 2));
         let old =
-            generate_user_auth_token("user-456", "john", "task-1", 1, "test-secret", TTL).unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 1, &"test-secret".into(), TTL)
+                .unwrap();
         assert!(matches!(
             verifier.verify_user_token(&old).await,
             Err(TokenVerifyError::Invalid(_))
         ));
 
         let current =
-            generate_user_auth_token("user-456", "john", "task-1", 2, "test-secret", TTL).unwrap();
+            generate_user_auth_token("user-456", "john", "task-1", 2, &"test-secret".into(), TTL)
+                .unwrap();
         assert!(verifier.verify_user_token(&current).await.is_ok());
     }
 
@@ -532,7 +603,7 @@ mod tests {
             &EncodingKey::from_secret(b"test-secret"),
         )
         .unwrap();
-        let decoded = verify_user_auth_token(&token, "test-secret").unwrap();
+        let decoded = verify_user_auth_token(&token, &"test-secret".into()).unwrap();
         assert_eq!(decoded.generation, 0);
     }
 

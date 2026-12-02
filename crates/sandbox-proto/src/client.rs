@@ -54,20 +54,20 @@ impl SandboxClient {
         service_name: &str,
         namespace: &str,
         port: u16,
-        key: Option<String>,
+        keys: Vec<String>,
     ) -> Result<Self, ClientError> {
         let url = format!("http://{service_name}.{namespace}.svc.cluster.local:{port}");
-        Self::connect_signed(&url, key)
+        Self::connect_signed(&url, keys)
     }
 
     /// Create a gRPC client from a URL that signs no call.
     pub fn connect(url: &str) -> Result<Self, ClientError> {
-        Self::connect_signed(url, None)
+        Self::connect_signed(url, Vec::new())
     }
 
-    /// Create a gRPC client from a URL whose every call carries `key`'s MAC
-    /// (see [`crate::auth`]).
-    pub fn connect_signed(url: &str, key: Option<String>) -> Result<Self, ClientError> {
+    /// Create a gRPC client from a URL whose every call carries a MAC for each
+    /// of `keys` (see [`crate::auth::SignCalls`]).
+    pub fn connect_signed(url: &str, keys: Vec<String>) -> Result<Self, ClientError> {
         let channel = Channel::from_shared(url.to_string())?
             .connect_timeout(Duration::from_secs(5))
             .http2_keep_alive_interval(Duration::from_secs(30))
@@ -75,7 +75,7 @@ impl SandboxClient {
             .connect_lazy();
 
         Ok(Self {
-            client: SandboxServiceClient::with_interceptor(channel, SignCalls::new(key))
+            client: SandboxServiceClient::with_interceptor(channel, SignCalls::new(keys))
                 .max_decoding_message_size(MAX_GRPC_MESSAGE_SIZE)
                 .max_encoding_message_size(MAX_GRPC_MESSAGE_SIZE),
         })

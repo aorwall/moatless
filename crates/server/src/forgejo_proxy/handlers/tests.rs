@@ -58,7 +58,7 @@ fn proxy(tokens: Arc<dyn GitHostTokenIssuer>, base: &str) -> ForgejoProxy {
         Arc::new(SandboxCallers::new(
             moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
             Arc::new(StaticTokenGenerations::one("sandbox-1", 1, "user-1")),
-            Some("forgejo-proxy-test-secret".to_string()),
+            Some("forgejo-proxy-test-secret".into()),
         )),
         workspaces(),
         tokens,

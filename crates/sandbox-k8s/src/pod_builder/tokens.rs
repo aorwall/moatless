@@ -32,8 +32,8 @@ pub fn mint_sandbox_tokens(
 ) -> Result<MintedSandboxTokens, SandboxError> {
     let secret = config
         .sandbox
-        .task_token_secret
-        .as_deref()
+        .task_token_keys
+        .as_ref()
         .ok_or_else(|| SandboxError::ConfigMissing("TASK_TOKEN_SECRET".to_string()))?;
     jwt::mint_sandbox_tokens(
         user_id,

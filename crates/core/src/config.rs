@@ -8,11 +8,12 @@ use std::env;
 use std::fmt;
 use std::str::FromStr;
 
+use crate::token_keys::TokenKeys;
 use moatless_types::adapter::{LinearConfig, MessageBufferConfig};
 use moatless_types::agent::CodexOAuthConfig;
 use moatless_types::auth::{AllowedOrigin, AuthConfig, AuthProvider, OidcConfig};
 use moatless_types::model::CodexModel;
-use moatless_types::sandbox::SandboxProviderType;
+use moatless_types::sandbox::{MAX_TOKEN_KEYS, SandboxProviderType};
 use moatless_types::secret::SecretsConfig;
 use moatless_types::ui_rpc::T3UiRpcConfig;
 use moatless_workspace_types::workspace::ResourceCeiling;
@@ -367,8 +368,10 @@ pub struct SandboxConfig {
     /// it, forwarded as `GIT_CLONE_STALL_TIMEOUT_SECS`. `None` leaves the
     /// sandbox's own default. Env `K8S_SANDBOX_GIT_CLONE_STALL_TIMEOUT_SECS`.
     pub git_clone_stall_timeout_secs: Option<u64>,
-    /// Secret for signing task auth JWTs
-    pub task_token_secret: Option<String>,
+    /// Signs and verifies the backend↔sandbox tokens, gRPC keys and network
+    /// secret placeholders. Env `TASK_TOKEN_SECRET` signs; the comma-separated
+    /// `TASK_TOKEN_PREVIOUS_SECRETS` only verify.
+    pub task_token_keys: Option<TokenKeys>,
     /// TTL (seconds) for the long-lived user auth token delivered over
     /// `GetCredentials`.
     ///
@@ -870,7 +873,9 @@ impl Config {
                 git_clone_stall_timeout_secs: env_opt("K8S_SANDBOX_GIT_CLONE_STALL_TIMEOUT_SECS")
                     .and_then(|raw| raw.trim().parse::<u64>().ok())
                     .filter(|secs| *secs > 0),
-                task_token_secret: env_opt("TASK_TOKEN_SECRET"),
+                task_token_keys: env_opt("TASK_TOKEN_SECRET")
+                    .filter(|key| !key.is_empty())
+                    .map(|key| TokenKeys::new(key, env_csv("TASK_TOKEN_PREVIOUS_SECRETS"))),
                 user_token_ttl_secs: env_or("SANDBOX_USER_TOKEN_TTL_SECS", 2 * 3600),
                 bootstrap_token_ttl_secs: env_or("SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS", 1800),
                 file_mount_path: env_str(
@@ -1120,10 +1125,17 @@ impl Config {
 
         if self
             .sandbox
-            .task_token_secret
-            .as_deref()
-            .is_none_or(str::is_empty)
+            .task_token_keys
+            .as_ref()
+            .is_some_and(|keys| keys.all().count() > MAX_TOKEN_KEYS)
         {
+            return Err(ConfigError::Invalid(format!(
+                "TASK_TOKEN_PREVIOUS_SECRETS holds at most {} keys: a sandbox checks only \
+                 {MAX_TOKEN_KEYS} signatures, and the signing key's comes last",
+                MAX_TOKEN_KEYS - 1
+            )));
+        }
+        if self.sandbox.task_token_keys.is_none() {
             return Err(ConfigError::Invalid(
                 "TASK_TOKEN_SECRET required — it signs every backend↔sandbox token. \
                  Generate one with `openssl rand -hex 32`."
@@ -1382,7 +1394,7 @@ impl Config {
                 retain_storage_on_close: false,
                 pod_startup_timeout_secs: 10,
                 git_clone_stall_timeout_secs: None,
-                task_token_secret: None,
+                task_token_keys: None,
                 user_token_ttl_secs: 7 * 24 * 3600,
                 bootstrap_token_ttl_secs: 1800,
                 file_mount_path: "/tmp".into(),

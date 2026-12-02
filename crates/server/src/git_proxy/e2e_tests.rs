@@ -114,7 +114,7 @@ async fn proxy(env: &Env, repository_id: &str) -> GitProxy {
         Arc::new(crate::proxy::caller::SandboxCallers::new(
             graph.sandbox_ingress(),
             graph.token_generations(),
-            Some(SECRET.to_string()),
+            Some(SECRET.into()),
         )),
         workspaces.clone(),
         Arc::new(repositories),
@@ -183,7 +183,8 @@ async fn a_pod_clones_a_forgejo_repository_through_the_proxy() {
     let repository_id = "e2e-forgejo-repository";
     let base = serve(proxy(&env, repository_id).await).await;
     let token =
-        generate_user_auth_token("e2e-user", "e2e", &env.sandbox_id, 0, SECRET, 600).unwrap();
+        generate_user_auth_token("e2e-user", "e2e", &env.sandbox_id, 0, &SECRET.into(), 600)
+            .unwrap();
     let into = tempfile::tempdir().unwrap();
     let target = into.path().join("checkout");
 
@@ -219,7 +220,8 @@ async fn a_repository_outside_the_workspace_is_not_found() {
     };
     let base = serve(proxy(&env, "e2e-forgejo-repository").await).await;
     let token =
-        generate_user_auth_token("e2e-user", "e2e", &env.sandbox_id, 0, SECRET, 600).unwrap();
+        generate_user_auth_token("e2e-user", "e2e", &env.sandbox_id, 0, &SECRET.into(), 600)
+            .unwrap();
 
     let response = client()
         .get(format!(
@@ -240,9 +242,15 @@ async fn a_token_this_deployment_did_not_sign_is_refused() {
     };
     let repository_id = "e2e-forgejo-repository";
     let base = serve(proxy(&env, repository_id).await).await;
-    let forged =
-        generate_user_auth_token("e2e-user", "e2e", &env.sandbox_id, 0, "another-secret", 600)
-            .unwrap();
+    let forged = generate_user_auth_token(
+        "e2e-user",
+        "e2e",
+        &env.sandbox_id,
+        0,
+        &"another-secret".into(),
+        600,
+    )
+    .unwrap();
 
     let response = client()
         .get(format!(

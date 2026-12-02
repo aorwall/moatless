@@ -14,6 +14,11 @@ use std::str::FromStr;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
+/// The most `TASK_TOKEN_SECRET` keys, signing and previous together. A pod
+/// checks this many `x-sandbox-auth` values, so the backend never signs with
+/// more.
+pub const MAX_TOKEN_KEYS: usize = 4;
+
 /// The timestamp for a Sandbox that has never received durable lifecycle
 /// intent. Every real Message timestamp sorts after this sentinel.
 pub fn sandbox_intent_epoch() -> DateTime<Utc> {

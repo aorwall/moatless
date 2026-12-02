@@ -293,7 +293,7 @@ mod tests {
         config.sandbox_provider = SandboxProviderType::Docker;
         config.docker.image = "sandbox:latest".into();
         config.docker.network = "moatless".into();
-        config.sandbox.task_token_secret = Some("secret".into());
+        config.sandbox.task_token_keys = Some("secret".into());
         config
     }
 

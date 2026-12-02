@@ -38,6 +38,8 @@ Secret named by `externalSecrets.secretName`):
 | `DATABASE_URL` | Yes, unless `postgres.enabled: true` | Postgres connection string. With the bundled Postgres the chart sets `DATABASE_URL` for you. |
 | `SECRETS_ENCRYPTION_KEY` | Yes | Master key for credential encryption at rest. The backend refuses to boot without it. `openssl rand -base64 32`. |
 | `TASK_TOKEN_SECRET` | Yes | HMAC for task-scoped backend↔sandbox JWTs. Every sandbox provision fails without it. `openssl rand -hex 32`. |
+| `TASK_TOKEN_PREVIOUS_SECRETS` | During a rotation | Comma-separated earlier `TASK_TOKEN_SECRET` values. The backend accepts tokens, gRPC keys and network secret placeholders made with them, and makes nothing new with them. See [Rotating the token keys](#rotating-the-token-keys). |
+| `SESSION_JWT_SECRET` | Recommended | Signs WebSocket tickets, attachment upload URLs and Artifact page tokens. Without it the backend uses `TASK_TOKEN_SECRET`, so the two keys rotate together. `openssl rand -hex 32`. |
 | `SANDBOX_WORKSPACE_REPOSITORY_SECRET` | For workspace durability | Master secret each task's repository password is derived from. Without it a sandbox falls back to one tar per sync and a stopped task's files are unreadable. Rotating it makes every existing repository unreadable. `openssl rand -hex 32`. |
 
 Provide the Secret one of three ways:
@@ -66,6 +68,47 @@ kubectl create secret generic moatless-secrets \
 >
 > `extraSecretEnv` is an escape hatch for additional secret env vars (e.g. OAuth
 > client secrets) — each key is stored in the Secret and injected into the backend.
+
+### Rotating the token keys
+
+`TASK_TOKEN_SECRET` signs each sandbox's tokens and derives its gRPC key and
+its network secret placeholders. A running pod keeps the gRPC key and the
+placeholders it started with. `TASK_TOKEN_PREVIOUS_SECRETS` holds at most 3
+keys.
+
+Warning: every sandbox pod must run a sandbox image that checks every
+`x-sandbox-auth` value before you start. An older pod reads only the first
+value and refuses the backend's calls during the rotation.
+
+Rotate it in three backend restarts (`kubectl rollout restart
+deployment/<release>-backend`), each one finished before the next step:
+
+1. Set `SESSION_JWT_SECRET` if it is unset, so the session key does not rotate
+   too.
+2. Add the new value to `TASK_TOKEN_PREVIOUS_SECRETS` and restart. Every
+   replica then accepts the new key before any replica signs with it.
+3. Swap: set `TASK_TOKEN_SECRET` to the new value and
+   `TASK_TOKEN_PREVIOUS_SECRETS` to the old one. Restart.
+   - New tokens, pods and placeholders use the new key.
+   - Running sandboxes keep working. Their user token is re-minted with the
+     new key at the next credential refresh, within 15 minutes.
+4. Wait until no sandbox pod is older than step 3, or restart the older ones:
+
+   ```bash
+   kubectl get pods -n <ns> -l moatless.io/sandbox-id \
+     --sort-by=.metadata.creationTimestamp
+   ```
+
+5. Remove `TASK_TOKEN_PREVIOUS_SECRETS` and restart.
+
+After a leak, skip step 4's wait and do step 5 at once. Every sandbox older
+than step 3 then fails its next call to or from the backend; restart those
+sandboxes.
+
+`SESSION_JWT_SECRET` has no previous list: its tokens are short-lived. Replace
+it and restart the backend. Open WebSocket tickets (60 seconds), attachment
+upload URLs (10 minutes) and Artifact page tokens (12 hours) stop working, and
+a page reload gets a new one.
 
 ## Installation
 

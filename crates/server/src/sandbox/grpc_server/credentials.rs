@@ -43,7 +43,7 @@ impl BackendSandboxServiceImpl {
     /// carries, which the grant has just checked is current; returns `None`
     /// when the secret is unset, so the sandbox keeps its existing token.
     fn mint_user_auth_token(&self, grant: &TaskGrant) -> Option<String> {
-        let secret = self.task_token_secret.as_ref()?;
+        let secret = self.task_token_keys.as_ref()?;
         let ttl = self.backend_config.sandbox.user_token_ttl_secs;
         let user_id = grant.ctx.user_id.as_str();
         match jwt::generate_user_auth_token(
@@ -93,7 +93,7 @@ async fn network_secrets(
     service: &BackendSandboxServiceImpl,
     actor: &Actor,
 ) -> Vec<(String, Vec<String>)> {
-    let (Some(_), Some(handlers)) = (&service.task_token_secret, &service.handlers) else {
+    let (Some(_), Some(handlers)) = (&service.task_token_keys, &service.handlers) else {
         return Vec::new();
     };
     match handlers.secrets.network_keys(actor.user_id()).await {
@@ -286,9 +286,9 @@ pub(super) async fn get_credentials(
     };
     // In a zone and outside one: outside, the placeholder reaches no gateway
     // and does nothing.
-    let network_placeholders = match &service.task_token_secret {
-        Some(secret) => placeholders(
-            secret,
+    let network_placeholders = match &service.task_token_keys {
+        Some(keys) => placeholders(
+            keys.signing(),
             &grant.sandbox_id,
             network_secrets(service, &actor).await,
         ),

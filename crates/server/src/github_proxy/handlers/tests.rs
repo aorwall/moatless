@@ -145,7 +145,7 @@ fn proxy_under(
                 GENERATION,
                 "user-1",
             )),
-            Some(SECRET.to_string()),
+            Some(SECRET.into()),
         )),
         workspaces.clone(),
         credentials,
@@ -363,7 +363,7 @@ async fn a_token_this_deployment_did_not_sign_is_refused() {
         "user",
         "sandbox-1",
         GENERATION,
-        "another-secret",
+        &"another-secret".into(),
         600,
     )
     .unwrap();
@@ -374,9 +374,15 @@ async fn a_token_this_deployment_did_not_sign_is_refused() {
         "{refused}"
     );
 
-    let superseded =
-        generate_user_auth_token("user-1", "user", "sandbox-1", GENERATION - 1, SECRET, 600)
-            .unwrap();
+    let superseded = generate_user_auth_token(
+        "user-1",
+        "user",
+        "sandbox-1",
+        GENERATION - 1,
+        &SECRET.into(),
+        600,
+    )
+    .unwrap();
     let refused = proxy.authenticate(Some(&superseded)).await.unwrap_err();
     assert!(
         matches!(refused, GitHubProxyError::Unauthorized(_)),
@@ -384,8 +390,15 @@ async fn a_token_this_deployment_did_not_sign_is_refused() {
     );
     // A current one passes the check and reaches the sandbox row, which this
     // proxy's pool cannot read.
-    let current =
-        generate_user_auth_token("user-1", "user", "sandbox-1", GENERATION, SECRET, 600).unwrap();
+    let current = generate_user_auth_token(
+        "user-1",
+        "user",
+        "sandbox-1",
+        GENERATION,
+        &SECRET.into(),
+        600,
+    )
+    .unwrap();
     let past_the_check = proxy.authenticate(Some(&current)).await.unwrap_err();
     assert!(
         matches!(past_the_check, GitHubProxyError::Upstream(_)),

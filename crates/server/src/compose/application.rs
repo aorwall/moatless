@@ -209,7 +209,7 @@ impl AppState {
         let sandbox_callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
             ports.sandbox_graph.sandbox_ingress(),
             ports.sandbox_graph.token_generations(),
-            config.sandbox.task_token_secret.clone(),
+            config.sandbox.task_token_keys.clone(),
         ));
         let github_policy = Arc::new(crate::github_policy::GitHubPolicy::new(
             config.github_proxy_policy_mode,
@@ -266,7 +266,7 @@ impl AppState {
                 sandbox_callers.clone(),
                 secrets.clone(),
                 workspace_resolver.clone(),
-                config.sandbox.task_token_secret.clone(),
+                config.sandbox.task_token_keys.clone(),
             ));
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(
             sandbox_callers,

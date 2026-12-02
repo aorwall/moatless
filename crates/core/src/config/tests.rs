@@ -92,7 +92,7 @@ fn parse_bool_default_true_recognises_false_values() {
 /// Helper to build a minimal valid Config for testing.
 fn minimal_config() -> Config {
     let mut config = Config::test_minimal();
-    config.sandbox.task_token_secret = Some("task-secret".into());
+    config.sandbox.task_token_keys = Some("task-secret".into());
     config
 }
 
@@ -140,7 +140,7 @@ fn opaque_browser_sessions_do_not_require_a_signing_secret() {
 fn validate_local_accepts_task_token_secret_fallback() {
     let mut config = minimal_config();
     config.auth.session_jwt_secret = None;
-    config.sandbox.task_token_secret = Some("fallback-secret".into());
+    config.sandbox.task_token_keys = Some("fallback-secret".into());
     assert!(config.validate().is_ok());
 }
 
@@ -175,18 +175,30 @@ fn validate_production_with_auth_provider_passes() {
     config.auth.github_app_client_id = Some("id".into());
     config.auth.github_app_client_secret = Some("secret".into());
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
-    config.sandbox.task_token_secret = Some("task-secret".into());
+    config.sandbox.task_token_keys = Some("task-secret".into());
     assert!(config.validate().is_ok());
 }
 
 #[test]
+fn validate_refuses_more_previous_token_keys_than_a_sandbox_checks() {
+    let mut config = minimal_config();
+    let previous = |n: usize| (0..n).map(|i| format!("old-{i}")).collect();
+    config.sandbox.task_token_keys = Some(TokenKeys::new("new", previous(3)));
+    assert!(config.validate().is_ok());
+    config.sandbox.task_token_keys = Some(TokenKeys::new("new", previous(4)));
+    let err = config.validate().unwrap_err();
+    assert!(
+        err.to_string().contains("TASK_TOKEN_PREVIOUS_SECRETS"),
+        "{err}"
+    );
+}
+
+#[test]
 fn validate_without_task_token_secret_fails_outside_production_too() {
-    for secret in [None, Some(String::new())] {
-        let mut config = minimal_config();
-        config.sandbox.task_token_secret = secret;
-        let err = config.validate().unwrap_err();
-        assert!(err.to_string().contains("TASK_TOKEN_SECRET"));
-    }
+    let mut config = minimal_config();
+    config.sandbox.task_token_keys = None;
+    let err = config.validate().unwrap_err();
+    assert!(err.to_string().contains("TASK_TOKEN_SECRET"));
 }
 
 #[test]

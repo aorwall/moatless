@@ -172,7 +172,7 @@ fn gateway_with(
         Arc::new(crate::proxy::caller::SandboxCallers::new(
             moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
             Arc::new(StaticTokenGenerations::one("sandbox-1", 2, "user-1")),
-            Some(SECRET.to_string()),
+            Some(SECRET.into()),
         )),
         Arc::new(workspaces),
         Arc::new(workspace_credentials),
@@ -269,7 +269,8 @@ async fn error_of(response: Response) -> (StatusCode, serde_json::Value) {
 /// command on.
 #[tokio::test]
 async fn a_token_from_an_older_generation_is_a_401_in_openais_shape() {
-    let stale = generate_user_auth_token("user-1", "user", "sandbox-1", 1, SECRET, 3600).unwrap();
+    let stale =
+        generate_user_auth_token("user-1", "user", "sandbox-1", 1, &SECRET.into(), 3600).unwrap();
     let mut headers = HeaderMap::new();
     headers.insert(
         header::AUTHORIZATION,
@@ -533,7 +534,8 @@ async fn only_a_429_is_reshaped() {
 /// task token is refused in OpenAI's shape, which the CLI reports.
 #[tokio::test]
 async fn chat_completions_refuse_a_stale_token_in_openais_shape() {
-    let stale = generate_user_auth_token("user-1", "user", "sandbox-1", 1, SECRET, 3600).unwrap();
+    let stale =
+        generate_user_auth_token("user-1", "user", "sandbox-1", 1, &SECRET.into(), 3600).unwrap();
     let mut headers = HeaderMap::new();
     headers.insert(
         header::AUTHORIZATION,

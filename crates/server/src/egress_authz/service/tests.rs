@@ -490,6 +490,8 @@ use sandbox_proto::auth::network_secret_placeholder;
 use super::super::network_secrets::NetworkSecrets;
 
 const TOKEN_SECRET: &str = "task-token-secret";
+/// In `TASK_TOKEN_PREVIOUS_SECRETS`: it verifies but no longer signs.
+const PREVIOUS_TOKEN_SECRET: &str = "previous-task-token-secret";
 
 /// `user-1` holds `LINEAR_API_KEY`, bound to `api.example.com`; the resolver
 /// may be read at most `reads` times.
@@ -520,7 +522,10 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
         Some(Arc::new(NetworkSecrets::new(
             Arc::new(secrets),
             Arc::new(workspaces),
-            Some(TOKEN_SECRET.to_string()),
+            Some(moatless_core::token_keys::TokenKeys::new(
+                TOKEN_SECRET,
+                vec![PREVIOUS_TOKEN_SECRET.into()],
+            )),
         ))),
     )
 }
@@ -555,6 +560,24 @@ async fn a_bound_host_gets_the_value_in_the_header() {
     assert_eq!(authz.check(&request).await, expected);
     // The second request is answered from the cache.
     assert_eq!(authz.check(&request).await, expected);
+}
+
+#[tokio::test]
+async fn a_placeholder_from_a_previous_token_key_is_still_swapped() {
+    let authz = authz_with_secrets(1);
+    let request = with_bearer(
+        "api.example.com:443",
+        "/graphql",
+        &network_secret_placeholder(PREVIOUS_TOKEN_SECRET, "task-1", "LINEAR_API_KEY"),
+    );
+
+    assert_eq!(
+        authz.check(&request).await,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer lin_api_real".into())],
+            remove: vec![],
+        }
+    );
 }
 
 fn with_basic(host: &str, credentials: &str) -> ZoneRequest {

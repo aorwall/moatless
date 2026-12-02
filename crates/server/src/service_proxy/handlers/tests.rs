@@ -172,7 +172,7 @@ pub(crate) fn gateway(
         Arc::new(SandboxCallers::new(
             moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
             Arc::new(StaticTokenGenerations::one("sandbox-1", 1, "user-1")),
-            Some(SECRET.to_string()),
+            Some(SECRET.into()),
         )),
         Arc::new(ServiceAccess::new(
             services(upstream),

@@ -248,7 +248,7 @@ pub fn grpc_service(
     let users =
         Some(ports.user_directory.clone() as Arc<dyn moatless_ports::identity::CommitIdentity>);
     let backend_config = Arc::new(config.clone());
-    let token_secret = config.sandbox.task_token_secret.clone();
+    let token_keys = config.sandbox.task_token_keys.clone();
     let s3_bucket = config.s3.bucket_name.clone();
     let s3_key_prefix = config.s3.key_prefix.clone();
     let transcript_s3_prefix = config.s3.transcript_prefix.clone();
@@ -301,7 +301,7 @@ pub fn grpc_service(
     });
 
     let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::from_config(
-        token_secret.clone(),
+        token_keys.clone(),
         tasks.clone(),
         users.clone(),
         Some(ports.sandbox_graph.token_generations()
@@ -312,7 +312,7 @@ pub fn grpc_service(
         events: Some(event_publisher),
         handlers,
         ingress,
-        task_token_secret: token_secret,
+        task_token_keys: token_keys,
         authorizer,
         github_apps,
         backend_config,

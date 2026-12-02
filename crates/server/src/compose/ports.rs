@@ -359,7 +359,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         )),
         credentials,
         token_verifier: Arc::new(moatless_core::sandbox_jwt::JwtUserTokenVerifier::new(
-            config.sandbox.task_token_secret.clone(),
+            config.sandbox.task_token_keys.clone(),
             sandbox_graph.token_generations(),
         )),
         secret_audits,

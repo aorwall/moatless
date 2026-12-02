@@ -122,7 +122,7 @@ pub struct AuthConfig {
     /// Auth cache TTL in seconds (default: 30).
     pub cache_ttl_secs: u64,
     /// Secret for signing session JWTs (env: `SESSION_JWT_SECRET`). Falls back
-    /// to `sandbox.task_token_secret` when not set.
+    /// to the `TASK_TOKEN_SECRET` signing key when not set.
     pub session_jwt_secret: Option<String>,
     /// Raw `mvk_`-prefixed API key for a test user auto-created on startup.
     /// When set, upserts a dedicated `test-api-user` and inserts the API key.

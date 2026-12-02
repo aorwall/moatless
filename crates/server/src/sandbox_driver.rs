@@ -1,5 +1,6 @@
 //! Handing a Sandbox to the person whose message starts its turn.
 
+use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use tracing::{info, warn};
@@ -22,7 +23,7 @@ pub struct SandboxDrivers {
     pub broadcast: Arc<dyn CredentialBroadcast>,
     pub task_events: Arc<TaskEvents>,
     /// `None` only under an unvalidated config, which mints no tokens.
-    pub task_token_secret: Option<String>,
+    pub task_token_keys: Option<TokenKeys>,
     pub user_token_ttl_secs: u64,
 }
 
@@ -41,7 +42,7 @@ impl SandboxDrivers {
                 connector,
             )),
             task_events: ports.task_events.clone(),
-            task_token_secret: config.sandbox.task_token_secret.clone(),
+            task_token_keys: config.sandbox.task_token_keys.clone(),
             user_token_ttl_secs: config.sandbox.user_token_ttl_secs,
         })
     }
@@ -117,7 +118,7 @@ impl SandboxDrivers {
 
     /// `None` where the deployment mints no tokens, or the mint failed.
     async fn mint(&self, sandbox_id: &str, user_id: &str, generation: i64) -> Option<String> {
-        let secret = self.task_token_secret.as_deref()?;
+        let secret = self.task_token_keys.as_ref()?;
         // The login only labels the token, so an unreadable one is no reason
         // to leave the pod with a refused token.
         let login = match self.users.git_identity(user_id).await {
@@ -258,7 +259,7 @@ mod db_tests {
             users: Arc::new(users),
             broadcast: pushes,
             task_events: moatless_tasks::compose::task_graph(pool.clone()).task_events(),
-            task_token_secret: Some(SECRET.to_string()),
+            task_token_keys: Some(SECRET.into()),
             user_token_ttl_secs: 600,
         }
     }
@@ -278,7 +279,7 @@ mod db_tests {
             panic!("one token push, got {pushed:?}");
         };
         assert_eq!((task_id.as_str(), key.as_str()), ("t1", USER_AUTH_TOKEN));
-        let claims = jwt::verify_user_auth_token(token, SECRET).unwrap();
+        let claims = jwt::verify_user_auth_token(token, &SECRET.into()).unwrap();
         assert_eq!(claims.user_id, "visitor");
         assert_eq!(claims.login, "visitor-login");
         assert_eq!(claims.generation, 1);
@@ -346,7 +347,7 @@ mod db_tests {
             .await
             .unwrap()
             .expect("the token is minted regardless");
-        let claims = jwt::verify_user_auth_token(&token, SECRET).unwrap();
+        let claims = jwt::verify_user_auth_token(&token, &SECRET.into()).unwrap();
         assert_eq!((claims.user_id.as_str(), claims.generation), ("visitor", 1));
         assert_eq!(pushes.0.lock().unwrap().len(), 3, "the push is retried");
     }

@@ -437,6 +437,17 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | Sandbox-token sessions are still checked | `crates/identity/src/auth/middleware.rs::SANDBOX_TOKEN_SESSION_PROVIDER` refuses a session exchanged for a sandbox token | When the last such session has passed `SESSION_ABSOLUTE_MAX_AGE`. Then delete the check |
 | A sandbox does not recover from a user token that expired during a backend outage | `crates/sandbox/src/credentials/fetch.rs::fallback_tokens` gives a refresh no fallback, and `SandboxConfig::user_token_ttl_secs` defaults to 2 hours, so an outage longer than that locks every running sandbox out until it restarts. Docker Compose and `scripts/local-e2e/run.sh` set 7 days, since a sleeping host cannot refresh | When an outage strands sandboxes, or a deployment needs a shorter TTL. Let `GetCredentials` accept an expired token whose Sandbox generation is still current |
 
+## Platform key rotation
+
+`TASK_TOKEN_SECRET` rotates through `TASK_TOKEN_PREVIOUS_SECRETS` (`crates/core/src/token_keys.rs`), and `SESSION_JWT_SECRET` is swapped in place; the chart README holds the procedure. The other platform keys have none.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| `SECRETS_ENCRYPTION_KEY` cannot rotate | `crates/identity/src/secret/service.rs::LocalEnvelopeSecretCipher` wraps each secret's data key with the one master key, and `encryption_version` names the format, not the key. A new key makes every stored secret unreadable | When the key may have leaked, or an audit requires rotation. Then record a key version beside each wrapped data key and re-wrap them all, or move the wrap to KMS (`kms_key_id`) |
+| The GitHub App private key has no rotation procedure | `Config::auth.github_app_private_key` (`GITHUB_APP_PRIVATE_KEY`) holds one key. GitHub lets an App hold two, so a swap needs no overlap in Moatless, but no document says so | When the key is rotated for the first time. Then write the steps into the chart README beside "Rotating the token keys" |
+| `DATABASE_URL`'s password changes only with a restart | `Config::database.url` is read once at start, so a new password needs the Secret updated and the backend restarted before the old one is revoked | When the database password must rotate on a schedule. Then move the backend to Aurora IAM auth, or reload the pool's credentials |
+| The zone `ext_authz` token cannot overlap | `crates/core/src/egress_zones.rs` reads one `EGRESS_AUTHZ_TOKEN`, which every zone gateway sends and the backend compares. Changing it refuses every zone request until the gateways and the backend both restart | When the token may have leaked. Then accept a previous token as `TASK_TOKEN_PREVIOUS_SECRETS` does |
+
 ## Service proxies
 
 `crates/server/src/service_proxy` forwards a pod's `/proxy/{service}/…` request to an upstream `SERVICE_PROXIES_JSON` defines.

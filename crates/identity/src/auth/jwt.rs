@@ -9,6 +9,7 @@ use tracing::debug;
 use uuid::Uuid;
 
 use moatless_core::config::Config;
+use moatless_core::token_keys::TokenKeys;
 use moatless_types::auth::AuthIdentity;
 use moatless_types::user::UserRole;
 
@@ -161,17 +162,19 @@ pub fn verify_ws_ticket_jwt(
 /// Prefers `SESSION_JWT_SECRET`, falling back to `TASK_TOKEN_SECRET` for
 /// short-lived JWTs still used outside browser-session authentication.
 pub fn get_jwt_secret(config: &Config) -> Option<&str> {
-    config
-        .auth
-        .session_jwt_secret
-        .as_deref()
-        .or(config.sandbox.task_token_secret.as_deref())
+    config.auth.session_jwt_secret.as_deref().or_else(|| {
+        config
+            .sandbox
+            .task_token_keys
+            .as_ref()
+            .map(TokenKeys::signing)
+    })
 }
 
 /// Warn once at startup when session cookies are signed with the sandbox secret
 /// because `SESSION_JWT_SECRET` is unset.
 pub fn warn_on_jwt_secret_fallback(config: &Config) {
-    if config.auth.session_jwt_secret.is_none() && config.sandbox.task_token_secret.is_some() {
+    if config.auth.session_jwt_secret.is_none() && config.sandbox.task_token_keys.is_some() {
         tracing::warn!(
             "SESSION_JWT_SECRET is unset — signing short-lived authentication tickets with \
              TASK_TOKEN_SECRET. Set SESSION_JWT_SECRET to decouple those keys."

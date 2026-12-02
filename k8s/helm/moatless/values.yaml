@@ -1039,6 +1039,10 @@ secrets:
   # -- HMAC secret for task-scoped JWTs (backend↔sandbox auth). Required — every
   # provision fails without it. Generate with `openssl rand -hex 32`.
   taskTokenSecret: ""
+  # -- Comma-separated earlier `taskTokenSecret` values, at most 3, accepted
+  # but never signed with, while sandboxes started under them run out. See
+  # "Rotating the token keys" in the README.
+  taskTokenPreviousSecrets: ""
   # -- Master secret every task's workspace-repository password is derived from.
   # Required for workspace durability: without it no restic repository can be
   # opened or written, the sandbox falls back to one tar per sync, and a stopped

@@ -2,6 +2,7 @@
 //! decoded credentials of `Authorization: Basic`, becomes its secret's value,
 //! for a host the secret is bound to.
 
+use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -69,7 +70,7 @@ pub(crate) struct NetworkSecrets {
     secrets: Arc<dyn SecretResolver>,
     workspaces: Arc<dyn WorkspaceResolver>,
     /// `TASK_TOKEN_SECRET`; `None` makes every placeholder unknown.
-    task_token_secret: Option<String>,
+    task_token_keys: Option<TokenKeys>,
     /// By `(user, key)`. A miss is held too; an error is not.
     cache: Mutex<HashMap<(String, String), CacheEntry>>,
 }
@@ -78,12 +79,12 @@ impl NetworkSecrets {
     pub(crate) fn new(
         secrets: Arc<dyn SecretResolver>,
         workspaces: Arc<dyn WorkspaceResolver>,
-        task_token_secret: Option<String>,
+        task_token_keys: Option<TokenKeys>,
     ) -> Self {
         Self {
             secrets,
             workspaces,
-            task_token_secret,
+            task_token_keys,
             cache: Mutex::new(HashMap::new()),
         }
     }
@@ -135,9 +136,10 @@ impl NetworkSecrets {
                     continue;
                 }
                 let key = self
-                    .task_token_secret
-                    .as_deref()
-                    .and_then(|secret| {
+                    .task_token_keys
+                    .iter()
+                    .flat_map(TokenKeys::all)
+                    .find_map(|secret| {
                         verify_network_secret_placeholder(secret, &scope.sandbox, placeholder)
                     })
                     .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))?;
