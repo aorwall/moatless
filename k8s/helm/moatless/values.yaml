@@ -370,6 +370,12 @@ backend:
     periodSeconds: 10
     failureThreshold: 60
     timeoutSeconds: 5
+  # -- Seconds a terminating backend keeps serving before SIGTERM, so routers
+  # drop it from their endpoints first. 0 disables the preStop hook.
+  preStopSleepSeconds: 10
+  # -- Must cover preStopSleepSeconds plus the backend's 20s shutdown join
+  # deadline, or the kubelet SIGKILLs it mid-drain.
+  terminationGracePeriodSeconds: 45
   # -- PodDisruptionBudget for the backend.
   # Enable for production to survive voluntary drains (node upgrades, etc.).
   podDisruptionBudget:

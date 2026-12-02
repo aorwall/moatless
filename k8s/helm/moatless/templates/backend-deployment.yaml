@@ -36,6 +36,7 @@ spec:
         {{- toYaml . | nindent 8 }}
       {{- end }}
       serviceAccountName: {{ include "moatless.serviceAccountName" . }}
+      terminationGracePeriodSeconds: {{ .Values.backend.terminationGracePeriodSeconds | default 45 }}
       {{- with .Values.backend.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
@@ -579,6 +580,15 @@ spec:
             {{- end }}
           resources:
             {{- toYaml .Values.backend.resources | nindent 12 }}
+          {{- with .Values.backend.preStopSleepSeconds }}
+          # SIGTERM closes the listener at once, while Traefik and kube-proxy
+          # still route to this pod until they see it leave the EndpointSlice:
+          # without the sleep those requests are refused and surface as 502s.
+          lifecycle:
+            preStop:
+              sleep:
+                seconds: {{ . }}
+          {{- end }}
           startupProbe:
             httpGet:
               path: /health
