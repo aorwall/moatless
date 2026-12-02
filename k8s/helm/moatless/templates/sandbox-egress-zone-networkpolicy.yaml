@@ -1,5 +1,6 @@
+{{- include "moatless.normalizeProfiles" . }}
 {{- /*
-One NetworkPolicy per egress zone (egressZones.zones). A zone pod reaches the
+One NetworkPolicy per egress zone (a sandboxProfiles profile with `egress`). A zone pod reaches the
 backend, its zone gateway, DNS when the zone sets `dns`, and `extraEgress`.
 The backend gives it `hostAliases` for the gateway and the backend. The base
 sandbox policy leaves these pods out (moatless.sandboxExcludedProfiles), so
@@ -17,18 +18,18 @@ gRPC server.
 {{- $https := ternary 443 8443 (not (empty $zone.steerDns)) }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list $https 8080) (list $https) (not (empty $zone.gateway.services))) }}
 {{- end }}
-{{- $policy = required (printf "egressZones.zones.%s needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
-{{- /* NetworkPolicies add up. A sandboxAccess profile's API server and
-extraEgress may add to an ordinary zone, deliberately: that keeps a role
-default valid. They would open a route around a privileged zone's gateway. */}}
-{{- if or (has $profile $.Values.egressProxy.profiles) (and $zone.privileged (hasKey $.Values.sandboxAccess.profiles $profile)) (hasKey $.Values.networkPolicy.sandbox.profileEgress $profile) }}
-{{- fail (printf "egressZones.zones.%s is also an egressProxy, profileEgress or (for a privileged zone) sandboxAccess profile: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
+{{- $policy = required (printf "sandboxProfiles.profiles.%s.egress needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
+{{- /* NetworkPolicies add up: a profileEgress entry would add to the zone's
+egress. moatless.normalizeProfiles refuses Kubernetes access for a privileged
+zone, whose API server policy would be a route around the gateway. */}}
+{{- if hasKey $.Values.networkPolicy.sandbox.profileEgress $profile }}
+{{- fail (printf "sandboxProfiles.profiles.%s has egress and is also a networkPolicy.sandbox.profileEgress key: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
 {{- end }}
 {{- if and $zone.privileged $zone.dns }}
-{{- fail (printf "egressZones.zones.%s is privileged, so it refuses dns" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress is privileged, so it refuses dns" $profile) }}
 {{- end }}
 {{- if and $zone.steerDns (or $zone.dns $zone.privileged (not (or $zone.sharedGateway (and $zone.gateway $zone.gateway.enabled)))) }}
-{{- fail (printf "egressZones.zones.%s sets steerDns, which needs sharedGateway or gateway.enabled and refuses dns and privileged" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets steerDns, which needs sharedGateway or gateway.enabled and refuses dns and privileged" $profile) }}
 {{- end }}
 ---
 apiVersion: networking.k8s.io/v1
@@ -65,12 +66,12 @@ spec:
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ required (printf "egressZones.zones.%s.networkPolicy.gatewayNamespace is required" $profile) $policy.gatewayNamespace }}
+              kubernetes.io/metadata.name: {{ required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.gatewayNamespace is required" $profile) $policy.gatewayNamespace }}
           podSelector:
             matchLabels:
-              {{- toYaml (required (printf "egressZones.zones.%s.networkPolicy.gatewayPodLabels is required" $profile) $policy.gatewayPodLabels) | nindent 14 }}
+              {{- toYaml (required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.gatewayPodLabels is required" $profile) $policy.gatewayPodLabels) | nindent 14 }}
       ports:
-        {{- range (required (printf "egressZones.zones.%s.networkPolicy.ports is required" $profile) $policy.ports) }}
+        {{- range (required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.ports is required" $profile) $policy.ports) }}
         - protocol: TCP
           port: {{ . }}
         {{- end }}

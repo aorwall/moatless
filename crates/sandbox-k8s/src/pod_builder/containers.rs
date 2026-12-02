@@ -419,32 +419,9 @@ pub(super) fn build_sandbox_container(
 
     env.push(env_var("FRONTEND_URL", &config.auth.frontend_url));
 
-    // When this pod's network profile opts in, route outbound HTTP(S) through
-    // the in-cluster allowlist proxy. The paired per-profile NetworkPolicy
-    // blocks direct internet egress, so the proxy's hostname allowlist is the
-    // only way out. NO_PROXY keeps in-cluster traffic (backend gRPC, DNS) direct.
-    // A zone profile takes its proxy from the zone instead.
     let zone = zone_for(config, plan);
     if let Some(zone) = zone {
         env.extend(zone_env(zone));
-    } else if let (Some(proxy_url), Some(profile)) = (
-        config.sandbox.egress_proxy_url.as_deref(),
-        plan.repo_config
-            .network_profile
-            .as_deref()
-            .map(str::trim)
-            .filter(|p| !p.is_empty()),
-    ) && config
-        .sandbox
-        .egress_proxy_profiles
-        .iter()
-        .any(|p| p == profile)
-    {
-        for key in ["HTTPS_PROXY", "https_proxy", "HTTP_PROXY", "http_proxy"] {
-            env.push(env_var(key, proxy_url));
-        }
-        env.push(env_var("NO_PROXY", &config.sandbox.egress_proxy_no_proxy));
-        env.push(env_var("no_proxy", &config.sandbox.egress_proxy_no_proxy));
     }
 
     if let Some(ref model) = config.sandbox.default_model {

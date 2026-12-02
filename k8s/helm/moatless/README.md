@@ -664,10 +664,20 @@ for the full flow.
 > Dev clusters only. The field just *selects* the SA — RBAC (these bindings) is
 > what grants power, so leave `shadowDev.enabled=false` in production.
 
-### Sandbox access (using the cluster from a sandbox)
+### Sandbox profiles (identity, cluster access and egress)
+
+A `sandboxProfiles.profiles` entry says what a sandbox may reach and as whom:
+its ServiceAccount, its Kubernetes RBAC (`kubernetes`) and its egress zone
+(`egress`, see [Egress zones](#egress-zones)). The key is the pod's network
+profile label, so no selector can drift from the name. A Workspace gets a
+profile from a `workspaceSync.identityGrants` entry's `profile`, which the
+chart expands to the profile's ServiceAccount, network profile and, for a
+privileged zone, `zone`. A sandbox with no grant gets
+`sandboxProfiles.roleDefaults`.
 
 By default a sandbox cannot talk to the Kubernetes API at all, for two
-independent reasons — and a workspace needs **both** lifted:
+independent reasons — and a profile lifts **both** when its `kubernetes.access`
+is not `none`:
 
 | Gate | What blocks it | How a workspace opts in |
 |------|----------------|-------------------------|
@@ -686,54 +696,59 @@ Without this, cluster-audit tasks reconstruct state from
 Prometheus/kube-state-metrics, which exposes **neither NetworkPolicy objects nor
 namespace labels**.
 
-`sandboxAccess.profiles` is a map; the key is the pod label, so the policy
-selector can never drift from the profile name. `access` picks a **chart-owned**
-RBAC shape rather than putting raw rules in values — those rules decide who can
-read your Secrets, so they stay where code review sees them, and a chart upgrade
-can improve them without every install pinning a stale copy in gitops.
+`kubernetes.access` picks a **chart-owned** RBAC shape rather than putting raw
+rules in values — those rules decide who can read your Secrets, so they stay
+where code review sees them, and a chart upgrade can improve them without every
+install pinning a stale copy in gitops.
 
 | Preset | Scope | Grants |
 |--------|-------|--------|
+| `none` (default) | — | No RBAC and no route to the API server. The ServiceAccount still exists, for Pod Identity or IRSA. |
 | `cluster-read` | Cluster-wide ClusterRole | `get`/`list`/`watch`. **Secrets excluded by construction.** |
 | `namespace-admin` | The `cluster-read` ClusterRole, **plus** a Role + RoleBinding in the app **and** sandbox namespaces | Full verbs — read Secrets, delete, patch (`kubectl rollout restart`). Only the write half is namespaced: the blast radius of anything destructive stops at those two namespaces. |
 
-Every profile carries the `cluster-read` ClusterRole. A pod gets exactly one
-ServiceAccount, so a profile without it would leave `kubectl get nodes` Forbidden
-and no second identity to fall back to.
-
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `sandboxAccess.apiServerCidrs` | kube-apiserver ClusterIP(s), shared by all profiles. **Required once any profile is enabled** | `[]` |
-| `sandboxAccess.apiServerPort` | kube-apiserver port | `443` |
-| `sandboxAccess.roleDefaults.admin` | Enabled profile key for a private sandbox no Loop opened, whose owner and run-as user are platform admins, when its workspace names no identity | `""` |
-| `sandboxAccess.roleDefaults.user` | Enabled profile key for every other sandbox whose workspace names no identity | `""` |
-| `sandboxAccess.profiles.<key>.enabled` | Create this profile's SA, RBAC and NetworkPolicy | `false` |
-| `sandboxAccess.profiles.<key>.access` | `cluster-read` or `namespace-admin` | — |
-| `sandboxAccess.profiles.<key>.serviceAccount` | SA name, in the sandbox namespace | — |
-| `sandboxAccess.profiles.<key>.serviceAccountAnnotations` | SA annotations (EKS Pod Identity / IRSA) | `{}` |
-| `sandboxAccess.profiles.<key>.extraRules` | Extra rules appended verbatim to the profile's ClusterRole (environment CRDs) | `[]` |
-| `sandboxAccess.profiles.<key>.extraEgress` | Extra egress appended verbatim (databases, other in-VPC destinations) | `[]` |
+| `sandboxProfiles.apiServerCidrs` | kube-apiserver ClusterIP(s). **Required once a profile has Kubernetes access** | `[]` |
+| `sandboxProfiles.apiServerPort` | kube-apiserver port | `443` |
+| `sandboxProfiles.roleDefaults.admin` | Enabled profile key for a private sandbox no Loop opened, whose owner and run-as user are platform admins, when its workspace names no identity | `""` |
+| `sandboxProfiles.roleDefaults.user` | Enabled profile key for every other sandbox whose workspace names no identity | `""` |
+| `sandboxProfiles.hostSets.<name>` | A named host list a profile's `egress.hostSets` adds to its `allowedHosts` | `{}` |
+| `sandboxProfiles.defaults.egress` | Merged under every non-privileged profile's `egress`. A profile's own key wins; `hostSets`, `allowedHosts` and `extraEgress` add up | `{}` |
+| `sandboxProfiles.profiles.<key>.enabled` | Create this profile's ServiceAccount, RBAC and policies | `true` |
+| `sandboxProfiles.profiles.<key>.serviceAccount` | SA name, in the sandbox namespace | `moatless-<key>`, or `<key>` when it starts with `moatless-` |
+| `sandboxProfiles.profiles.<key>.serviceAccountAnnotations` | SA annotations (EKS Pod Identity / IRSA) | `{}` |
+| `sandboxProfiles.profiles.<key>.kubernetes.access` | `none`, `cluster-read` or `namespace-admin` | `none` |
+| `sandboxProfiles.profiles.<key>.kubernetes.extraRules` | Extra rules appended verbatim to the profile's ClusterRole (environment CRDs) | `[]` |
+| `sandboxProfiles.profiles.<key>.extraEgress` | Extra egress for a profile with no `egress` (databases, other in-VPC destinations) | `[]` |
+| `sandboxProfiles.profiles.<key>.egress` | The profile's egress zone | — |
 
 ```yaml
 # apiServerCidrs from: kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}'
-sandboxAccess:
+sandboxProfiles:
   apiServerCidrs: ["172.20.0.1/32"]
+  roleDefaults: {admin: nonprod, user: nonprod}
+  hostSets:
+    python: [pypi.org, files.pythonhosted.org]
   profiles:
-    cluster-reader:
-      enabled: true
-      access: cluster-read
-      serviceAccount: moatless-cluster-reader
-      extraRules:
-        - apiGroups: ["argoproj.io", "cilium.io", "traefik.io"]
-          resources: ["*"]
-          verbs: ["get", "list", "watch"]
-    admin:
-      enabled: true
-      access: namespace-admin
-      serviceAccount: moatless-admin
-      extraEgress:                     # so `psql` works while troubleshooting
-        - to: [{ ipBlock: { cidr: 10.30.20.0/24 } }]
-          ports: [{ protocol: TCP, port: 5432 }]
+    nonprod:
+      kubernetes:
+        access: cluster-read
+        extraRules:
+          - apiGroups: ["argoproj.io", "cilium.io", "traefik.io"]
+            resources: ["*"]
+            verbs: ["get", "list", "watch"]
+      egress:
+        gateway: shared
+        dns: true
+        hostSets: [python]
+        allowedHosts: [api.anthropic.com, .github.com]
+        extraEgress:                   # so `psql` works
+          - to: [{ ipBlock: { cidr: 10.30.20.0/24 } }]
+            ports: [{ protocol: TCP, port: 5432 }]
+workspaceSync:
+  identityGrants:
+    - {repository: example/ops, workspace: default, profile: nonprod}
 ```
 
 Then opt one workspace into one profile — nothing else changes:
@@ -741,13 +756,8 @@ Then opt one workspace into one profile — nothing else changes:
 ```bash
 # Admin-only: the API rejects both fields for non-admin callers with 403.
 moat workspaces update <workspace-id> \
-  --sandbox-service-account moatless-cluster-reader \
-  --network-profile cluster-reader
-
-# …or the admin profile, to read Secrets and restart workloads:
-moat workspaces update <workspace-id> \
-  --sandbox-service-account moatless-admin \
-  --network-profile admin
+  --sandbox-service-account moatless-nonprod \
+  --network-profile nonprod
 ```
 
 `update` only accepts a **manual** workspace. One synced from a repo's
@@ -772,9 +782,8 @@ not a way around this: that endpoint skips the mutability check but keeps the
 privilege gate.
 
 Admins are checked too, against the names this chart defines. The backend
-answers 400 to a write whose `networkProfile` is not a `sandboxAccess.profiles`
-key, an `egressProxy.profiles` entry, an `egressZones.zones` key, a
-`networkPolicy.sandbox.profileEgress` key or one of
+answers 400 to a write whose `networkProfile` is not a `sandboxProfiles.profiles`
+key, a `networkPolicy.sandbox.profileEgress` key or one of
 `kubernetes.extraNetworkProfiles`, so a typo fails at write time
 instead of yielding a pod no policy selects. `sandboxServiceAccount` is
 restricted only once `kubernetes.allowedSandboxServiceAccounts` is non-empty.
@@ -796,8 +805,8 @@ kubectl get networkpolicies -A
 
 Adding a third identity is a values entry when it reuses a preset; only a
 genuinely new RBAC *shape* needs a chart change. An unrecognised `access` value
-fails the render rather than creating an SA with no RBAC, and enabling any
-profile without `apiServerCidrs` fails too — otherwise you would deploy
+fails the render rather than creating an SA with no RBAC, and a profile with
+Kubernetes access but no `apiServerCidrs` fails too — otherwise you would deploy
 permissions that cannot reach the API server and get the same silent timeout
 this feature exists to remove.
 
@@ -808,26 +817,24 @@ this feature exists to remove.
 > point exactly one workspace at it and revoke when done. Use `cluster-read`
 > when read-only inspection is enough.
 
-> Keep profile keys out of `egressProxy.profiles`. A sealed profile is excluded
-> from the base sandbox policy, so those pods would get API-server access and
-> lose general internet egress. The chart fails the render on that combination
-> rather than leaving it as a runtime surprise.
-
-> A sealed pod's ingress is always restricted to the backend, Traefik and
-> `networkPolicy.sandbox.extraIngress`, whatever
-> `networkPolicy.sandbox.restrictIngress` says: the base policy excludes those
-> pods, so it cannot restrict them. Add any other source to `extraIngress`.
-
 ### Egress zones
 
-An `egressZones.zones` entry is a network profile whose sandboxes reach the
-outside only through one zone gateway, an Envoy Deployment. The gateway asks
-the backend's ext_authz service about every request. Choose the gateway with
-one of these settings:
+A profile's `egress` makes it an egress zone: its sandboxes reach the outside
+only through one zone gateway, an Envoy Deployment. The gateway asks the
+backend's ext_authz service about every request. Choose the gateway with one of
+these settings:
 
-- `sharedGateway: true` uses the shared zone gateway, a `CONNECT` proxy;
-- `gateway.enabled` deploys the zone's own gateway from this chart;
+- `gateway: shared` uses the shared zone gateway, a `CONNECT` proxy. The chart
+  sets `sharedGateway`, `gatewayHost`, `clusterIp` and `proxyUrl`.
+- `gateway: {...}` deploys the zone's own gateway from this chart. The chart
+  sets `gatewayHost` (`<key>-gateway.<gateways.namespace>.svc.cluster.local`),
+  `gateway.tlsSecret` (`<gateway>-tls`), and
+  `relayUpstream` when it has `services`.
 - `networkPolicy` selects a gateway you run elsewhere.
+
+`egress.hostSets` adds named `sandboxProfiles.hostSets` lists to
+`allowedHosts`. `sandboxProfiles.defaults.egress` applies to every
+non-privileged zone: a shared route there would widen a privileged one.
 
 For each zone the chart renders a NetworkPolicy. That policy allows egress to
 the backend, the zone's gateway pods, DNS when the zone sets `dns: true`, the
@@ -859,11 +866,12 @@ profile, and that zone must set `sharedGateway`. Then:
 - A zone's own gateway admits a Workspace only when its grant names the zone,
   because that gateway may hold credentials.
 - The shared zone gateway admits every pod with the zone's profile. The
-  backend sets that profile from a grant or a `sandboxAccess.roleDefaults`
-  entry. A `sandboxAccess` profile of the same name adds its API server and
-  `extraEgress` rules to the zone. A shared zone refuses `hostAliases`,
+  backend sets that profile from a grant or a `sandboxProfiles.roleDefaults`
+  entry. The profile's Kubernetes access adds its API server rule to the
+  zone. A shared zone refuses `hostAliases`,
   `caConfigMap` and `relayUpstream`: its gateway terminates no TLS.
-- A `privileged` zone refuses `dns`, `sharedGateway` and `dockerAccess`, and
+- A `privileged` zone refuses `dns`, `sharedGateway`, `dockerAccess` and
+  Kubernetes access, and
   its sandboxes get no user secrets and no `K8S_SANDBOX_EXTRA_ENV`.
 - A `CONNECT` tunnel opens only to a port in `allowedPorts` (default `[443]`)
   and a host in `allowedHosts` or the grant's `egressHosts`. An entry is an
@@ -876,8 +884,8 @@ profile, and that zone must set `sharedGateway`. Then:
 - A shared zone with `observe: true` opens such a tunnel anyway, to learn its
   allowlist. The log line `Allowed an egress zone request` carries
   `would_refuse`, and the outcome is `observed`. The caller and grant checks
-  still apply. A backend older than this key refuses to start on it.
-  `observed` does not mean the tunnel works: `sharedGateway.egress` still
+  still apply. `observeUntil: YYYY-MM-DD` ends observing on that date (UTC),
+  with no redeploy. `observed` does not mean the tunnel works: `sharedGateway.egress` still
   bounds it, so a port outside it times out.
 
 A zone with `proxyUrl` sets `HTTPS_PROXY`, `NO_PROXY` (`noProxy`, or the
@@ -1036,8 +1044,8 @@ Envoy serves no route until every credential file exists.
 `egressZones.gateways.dnsEgress` holds the DNS rule.
 
 `networkPolicy.sandbox.excludedProfiles` leaves other profiles out of the base
-policies too. Use it for a profile that a policy outside the chart seals, such
-as an umbrella-owned `sealed-egress`. Give that policy its own ingress rules:
+policies too. Use it for a profile that a policy outside the chart seals. Give
+that policy its own ingress rules:
 the base policy no longer restricts those pods.
 
 ### Ingress Parameters

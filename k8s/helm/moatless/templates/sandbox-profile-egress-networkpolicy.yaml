@@ -5,8 +5,7 @@ allows are additive, so these widen the base sandbox policy for the labelled
 pods only.
 
 Egress-only: ingress is left to the base sandbox policy so backend gRPC +
-Traefik preview still reach the pod. A profile listed here and in
-egressProxy.profiles is not sealed — these rules still apply.
+Traefik preview still reach the pod.
 */}}
 {{- if and .Values.kubernetes.enabled .Values.networkPolicy.sandbox.enabled }}
 {{- $ns := include "moatless.sandboxNamespace" . }}

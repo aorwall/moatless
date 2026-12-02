@@ -99,57 +99,6 @@ fn per_repo_network_profile_sets_pod_label() {
     );
 }
 
-/// The egress proxy env is injected only when a URL is configured AND the pod's
-/// network profile is in the opt-in list.
-#[test]
-fn egress_proxy_env_injected_only_for_opted_in_profile() {
-    const URL: &str = "http://moatless-egress-proxy.moatless.svc.cluster.local:3128";
-
-    let sandbox_proxy = |pod: &Pod, key: &str| -> Option<String> {
-        pod.spec
-            .as_ref()
-            .unwrap()
-            .containers
-            .iter()
-            .find(|c| c.name == "sandbox")
-            .unwrap()
-            .env
-            .as_ref()
-            .unwrap()
-            .iter()
-            .find(|e| e.name == key)
-            .and_then(|e| e.value.clone())
-    };
-
-    // Proxy configured + profile opted in → HTTPS_PROXY + NO_PROXY set.
-    let mut config = test_config();
-    config.sandbox.egress_proxy_url = Some(URL.to_string());
-    config.sandbox.egress_proxy_profiles = vec!["sealed-egress".to_string()];
-    config.sandbox.egress_proxy_no_proxy = "localhost,.svc.cluster.local".to_string();
-    let mut plan = test_plan();
-    plan.repo_config.network_profile = Some("sealed-egress".to_string());
-    let pod = build_pod(&config, "task-1", &plan, None, None).unwrap();
-    assert_eq!(sandbox_proxy(&pod, "HTTPS_PROXY").as_deref(), Some(URL));
-    assert_eq!(sandbox_proxy(&pod, "http_proxy").as_deref(), Some(URL));
-    assert_eq!(
-        sandbox_proxy(&pod, "NO_PROXY").as_deref(),
-        Some("localhost,.svc.cluster.local")
-    );
-
-    // Profile NOT in the opt-in list → no proxy env, even with a URL set.
-    let mut plan = test_plan();
-    plan.repo_config.network_profile = Some("some-other-profile".to_string());
-    let pod = build_pod(&config, "task-1", &plan, None, None).unwrap();
-    assert!(sandbox_proxy(&pod, "HTTPS_PROXY").is_none());
-
-    // No proxy URL configured (default) → no proxy env, even when opted in.
-    let config = test_config();
-    let mut plan = test_plan();
-    plan.repo_config.network_profile = Some("sealed-egress".to_string());
-    let pod = build_pod(&config, "task-1", &plan, None, None).unwrap();
-    assert!(sandbox_proxy(&pod, "HTTPS_PROXY").is_none());
-}
-
 /// Once the deployment lists permitted service accounts, a plan naming any
 /// other one fails to build, the deployment's default SA included: naming it
 /// mounts its token.
@@ -181,8 +130,6 @@ fn service_account_outside_the_allowlist_refuses_the_pod() {
 fn zone_config(privileged: bool, proxy_url: Option<&str>) -> Config {
     let proxy = proxy_url.map_or_default(|url| format!(r#","proxyUrl":"{url}""#));
     let mut config = test_config();
-    config.sandbox.egress_proxy_url = Some("http://squid:3128".to_string());
-    config.sandbox.egress_proxy_profiles = vec!["smoke".to_string()];
     let zones = format!(
         r#"{{"smoke":{{"gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
             "clusterIp":"172.20.200.10","relayUpstream":"http://smoke-gateway.moatless-gateways.svc.cluster.local:8080",
@@ -265,7 +212,7 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
     );
     assert!(
         value("HTTPS_PROXY").is_none(),
-        "a zone without proxyUrl takes no Squid proxy either"
+        "a zone without proxyUrl sets no proxy"
     );
 
     // No proxyUrl here, so the trust store flags are the whole value.

@@ -49,7 +49,6 @@ impl crate::config::SandboxConfig {
     /// profile the chart selects, every zone, and the allowlisted accounts.
     pub fn identities(&self) -> SandboxIdentities {
         let mut profiles = self.network_profiles.clone();
-        profiles.extend(self.egress_proxy_profiles.iter().cloned());
         profiles.extend(self.egress_zones.profiles().map(str::to_string));
         SandboxIdentities::new(profiles, self.allowed_service_accounts.clone())
     }

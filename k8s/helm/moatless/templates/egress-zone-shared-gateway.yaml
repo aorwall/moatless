@@ -1,3 +1,4 @@
+{{- include "moatless.normalizeProfiles" . }}
 {{- /*
 The shared zone gateway: one credential-free Envoy CONNECT proxy for every
 zone with `sharedGateway: true`. It asks the backend's ext_authz service about
@@ -22,25 +23,25 @@ answers that zone's lookups and Envoy also listens on 443 and 80.
 {{- $steered = append $steered $profile }}
 {{- end }}
 {{- if not $shared.enabled }}
-{{- fail (printf "egressZones.zones.%s sets sharedGateway, so egressZones.sharedGateway.enabled must be true" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway, so egressZones.sharedGateway.enabled must be true" $profile) }}
 {{- end }}
 {{- if $zone.privileged }}
-{{- fail (printf "egressZones.zones.%s is privileged, so it cannot use the shared zone gateway" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress is privileged, so it cannot use the shared zone gateway" $profile) }}
 {{- end }}
 {{- if and $zone.gateway $zone.gateway.enabled }}
-{{- fail (printf "egressZones.zones.%s sets sharedGateway and gateway.enabled; choose one" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway and gateway.enabled; choose one" $profile) }}
 {{- end }}
 {{- if ne $zone.gatewayHost $fqdn }}
-{{- fail (printf "egressZones.zones.%s.gatewayHost must be %s, the shared zone gateway" $profile $fqdn) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gatewayHost must be %s, the shared zone gateway" $profile $fqdn) }}
 {{- end }}
 {{- if ne (toString $zone.clusterIp) (toString $shared.clusterIp) }}
-{{- fail (printf "egressZones.zones.%s.clusterIp must be egressZones.sharedGateway.clusterIp" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.clusterIp must be egressZones.sharedGateway.clusterIp" $profile) }}
 {{- end }}
 {{- if or $zone.hostAliases $zone.caConfigMap $zone.relayUpstream }}
-{{- fail (printf "egressZones.zones.%s sets sharedGateway, whose gateway terminates no TLS and serves no relay: remove hostAliases, caConfigMap and relayUpstream" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway, whose gateway terminates no TLS and serves no relay: remove hostAliases, caConfigMap and relayUpstream" $profile) }}
 {{- end }}
 {{- if ne ($zone.proxyUrl | default "") (printf "http://%s:3128" $fqdn) }}
-{{- fail (printf "egressZones.zones.%s.proxyUrl must be http://%s:3128" $profile $fqdn) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.proxyUrl must be http://%s:3128" $profile $fqdn) }}
 {{- end }}
 {{- end }}
 {{- end }}

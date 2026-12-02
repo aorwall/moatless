@@ -1,3 +1,4 @@
+{{- include "moatless.normalizeProfiles" . }}
 {{- /*
 The zone gateway: one Envoy Deployment per zone whose `gateway.enabled` is
 true. It terminates TLS for each route host, asks the backend's ext_authz
@@ -33,22 +34,22 @@ metadata:
 {{- $name := include "moatless.zoneGatewayName" (list $profile $zone) }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name $ns }}
 {{- if ne $zone.gatewayHost $fqdn }}
-{{- fail (printf "egressZones.zones.%s.gatewayHost must be %s, the Service this chart creates" $profile $fqdn) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gatewayHost must be %s, the Service this chart creates" $profile $fqdn) }}
 {{- end }}
-{{- $tlsSecret := required (printf "egressZones.zones.%s.gateway.tlsSecret is required: the certificate for every route host" $profile) $gw.tlsSecret }}
+{{- $tlsSecret := required (printf "sandboxProfiles.profiles.%s.egress.gateway.tlsSecret is required: the certificate for every route host" $profile) $gw.tlsSecret }}
 {{- $routes := $gw.routes | default list }}
 {{- $steer := $zone.steerDns }}
 {{- if not (or $routes $gw.services $steer) }}
-{{- fail (printf "egressZones.zones.%s.gateway needs routes, services or steerDns" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway needs routes, services or steerDns" $profile) }}
 {{- end }}
 {{- $resolver := $gw.resolver | default $shared.resolver }}
 {{- $envoyArgs := dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "steer" $steer "idleTimeout" ($gw.idleTimeout | default $shared.idleTimeout) }}
 {{- if and $gw.services (ne ($zone.relayUpstream | default "") (printf "http://%s:8080" $fqdn)) }}
-{{- fail (printf "egressZones.zones.%s.relayUpstream must be http://%s:8080 for gateway.services" $profile $fqdn) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.relayUpstream must be http://%s:8080 for gateway.services" $profile $fqdn) }}
 {{- end }}
 {{- range $routes }}
 {{- if not (has .host ($zone.hostAliases | default list)) }}
-{{- fail (printf "egressZones.zones.%s.gateway.routes host %s is not in hostAliases, so no zone pod would reach it" $profile .host) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway.routes host %s is not in hostAliases, so no zone pod would reach it" $profile .host) }}
 {{- end }}
 {{- end }}
 {{- $selector := dict "moatless.io/zone-gateway" $profile }}

@@ -317,7 +317,7 @@ impl EgressAuthz {
                 return Err(Refusal::NoHostName);
             }
             if let Some(refusal) = self.tunnel_refusal(zone, &name, request, host, grant.as_ref()) {
-                if !zone.observe {
+                if !zone.observes(chrono::Utc::now().date_naive()) {
                     return Err(refusal);
                 }
                 seen.observed = Some(refusal.reason());

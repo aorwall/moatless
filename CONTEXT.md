@@ -81,6 +81,13 @@ names neither, picked by its people's role from `SANDBOX_ROLE_IDENTITIES_JSON`.
 are platform admins; every other Sandbox gets `user`. An **Identity grant**
 overrides it.
 
+**Sandbox profile**:
+A chart `sandboxProfiles.profiles` entry: one network profile with its
+ServiceAccount, its Kubernetes access and, under `egress`, its **Egress zone**.
+An **Identity grant** or a **Role identity** names it; the chart turns it into
+the `sandboxServiceAccount`, `networkProfile` and zone the backend reads.
+_Avoid_: access profile
+
 **Identity grant**:
 A deployment's `WORKSPACE_IDENTITY_GRANTS` entry that assigns one repository's
 Workspace the admin-only `sandboxServiceAccount`, `networkProfile` and
@@ -113,7 +120,7 @@ the outside only through that zone's **Zone gateway**. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
 `CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
 unless a non-privileged zone sets `observe`: it then opens and is logged as
-one the zone would refuse.
+one the zone would refuse, until the zone's `observeUntil` date.
 A `privileged` zone admits a Workspace only through its **Identity grant**;
 any other zone admits every pod the backend gave its profile. A `privileged`
 zone's pods have no DNS, no `dockerAccess` and no user secrets; any other zone

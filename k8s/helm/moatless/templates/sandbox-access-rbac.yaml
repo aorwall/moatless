@@ -1,3 +1,4 @@
+{{- include "moatless.normalizeProfiles" . }}
 {{- /*
 Sandbox-access identities: ServiceAccount + RBAC, one set per enabled profile.
 
@@ -59,6 +60,7 @@ metadata:
 imagePullSecrets:
   {{- toYaml $root.Values.imagePullSecrets | nindent 2 }}
 {{- end }}
+{{- if ne $preset "none" }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
@@ -125,6 +127,7 @@ roleRef:
   kind: Role
   name: {{ printf "%s-%s" $fullname $name | trunc 63 | trimSuffix "-" }}
   apiGroup: rbac.authorization.k8s.io
+{{- end }}
 {{- end }}
 {{- end }}
 {{- end }}

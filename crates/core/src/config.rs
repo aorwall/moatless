@@ -493,24 +493,9 @@ pub struct SandboxConfig {
     /// their memory charges against this limit. Env
     /// `K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT`.
     pub docker_dind_memory_limit: String,
-    /// In-cluster egress forward-proxy URL. Pods whose `network_profile` is
-    /// listed in [`SandboxConfig::egress_proxy_profiles`] get
-    /// `HTTPS_PROXY`/`HTTP_PROXY` pointed at it.
-    ///
-    /// Pairs with a per-profile `NetworkPolicy` that blocks direct egress and
-    /// forces this path. Env `SANDBOX_EGRESS_PROXY_URL` (default unset).
-    pub egress_proxy_url: Option<String>,
-    /// Network profiles that receive the egress proxy env (see
-    /// [`SandboxConfig::egress_proxy_url`]); a pod gets it only when its
-    /// `network_profile` is listed here.
-    ///
-    /// Env `SANDBOX_EGRESS_PROXY_PROFILES` (comma-separated). Opt-in: empty
-    /// means no pod gets the proxy even with a URL set.
-    pub egress_proxy_profiles: Vec<String>,
-    /// Network profiles the chart's templates select, beyond
-    /// [`SandboxConfig::egress_proxy_profiles`]; see
-    /// [`SandboxConfig::identities`]. Env `SANDBOX_NETWORK_PROFILES`
-    /// (comma-separated).
+    /// Network profiles the chart's templates select, besides the egress
+    /// zones; see [`SandboxConfig::identities`]. Env
+    /// `SANDBOX_NETWORK_PROFILES` (comma-separated).
     pub network_profiles: Vec<String>,
     /// Service accounts a Workspace may run its sandboxes as; see
     /// [`SandboxConfig::identities`]. Env
@@ -518,13 +503,6 @@ pub struct SandboxConfig {
     pub allowed_service_accounts: Vec<String>,
     /// See [`crate::sandbox_identities::RoleIdentities`].
     pub role_identities: crate::sandbox_identities::RoleIdentities,
-    /// `NO_PROXY` value paired with [`SandboxConfig::egress_proxy_url`] so
-    /// in-cluster traffic (gRPC, DNS, kube-apiserver, link-local metadata)
-    /// bypasses the proxy.
-    ///
-    /// Env `SANDBOX_EGRESS_PROXY_NO_PROXY` (default covers localhost, the
-    /// cluster domain, RFC-1918, and the link-local metadata IP).
-    pub egress_proxy_no_proxy: String,
     /// See [`crate::egress_zones::EgressZones::from_env`].
     pub egress_zones: crate::egress_zones::EgressZones,
     /// The backend's own values for [`LOCAL_PASSTHROUGH_ENV`], which a local
@@ -945,18 +923,12 @@ impl Config {
                     "1Gi",
                 ),
                 docker_dind_memory_limit: env_str("K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT", "4Gi"),
-                egress_proxy_url: env_opt("SANDBOX_EGRESS_PROXY_URL"),
-                egress_proxy_profiles: env_csv("SANDBOX_EGRESS_PROXY_PROFILES"),
                 network_profiles: env_csv("SANDBOX_NETWORK_PROFILES"),
                 allowed_service_accounts: env_csv("K8S_ALLOWED_SANDBOX_SERVICE_ACCOUNTS"),
                 role_identities: crate::sandbox_identities::RoleIdentities::parse(
                     env_opt("SANDBOX_ROLE_IDENTITIES_JSON").as_deref(),
                 )
                 .map_err(|e| ConfigError::Invalid(format!("SANDBOX_ROLE_IDENTITIES_JSON: {e}")))?,
-                egress_proxy_no_proxy: env_str(
-                    "SANDBOX_EGRESS_PROXY_NO_PROXY",
-                    crate::egress_zones::DEFAULT_NO_PROXY,
-                ),
                 egress_zones: crate::egress_zones::EgressZones::from_env(env_opt)
                     .map_err(ConfigError::Invalid)?,
                 local_passthrough_env: LOCAL_PASSTHROUGH_ENV
@@ -1464,12 +1436,9 @@ impl Config {
                 docker_dind_cpu_limit: "2".into(),
                 docker_dind_memory_request: "1Gi".into(),
                 docker_dind_memory_limit: "4Gi".into(),
-                egress_proxy_url: None,
-                egress_proxy_profiles: vec![],
                 network_profiles: vec![],
                 allowed_service_accounts: vec![],
                 role_identities: crate::sandbox_identities::RoleIdentities::default(),
-                egress_proxy_no_proxy: "localhost,.svc.cluster.local".into(),
                 egress_zones: crate::egress_zones::EgressZones::default(),
                 local_passthrough_env: vec![],
             },

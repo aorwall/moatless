@@ -58,6 +58,10 @@ pub struct EgressZone {
     /// be refused, to learn the zone's allowlist. Refused in a privileged zone.
     #[serde(default)]
     pub observe: bool,
+    /// The first day [`Self::observe`] no longer applies, so the zone enforces
+    /// from that date without a redeploy. Needs `observe`.
+    #[serde(default)]
+    pub observe_until: Option<chrono::NaiveDate>,
     /// The zone's pods resolve through their gateway's resolver, which answers
     /// every outside name with [`Self::cluster_ip`], so a tool that ignores
     /// `HTTPS_PROXY` still reaches the gateway. Not with [`Self::dns`]; refused
@@ -89,8 +93,8 @@ pub fn is_host_pattern(pattern: &str) -> bool {
         })
 }
 
-/// True iff `host` matches `pattern`, as Squid's `dstdomain` does: `.suffix`
-/// matches `suffix` and every subdomain, any other pattern only itself.
+/// True iff `host` matches `pattern`: `.suffix` matches `suffix` and every
+/// subdomain, any other pattern only itself.
 /// Compares ASCII case-insensitively.
 pub fn host_matches(pattern: &str, host: &str) -> bool {
     match pattern.strip_prefix('.') {
@@ -126,6 +130,11 @@ impl EgressZone {
         let host = host.trim_start_matches('[').trim_end_matches(']');
         host.eq_ignore_ascii_case(&self.gateway_host)
             || host.parse::<IpAddr>().is_ok_and(|ip| ip == self.cluster_ip)
+    }
+
+    /// True iff a refusal on `today` (UTC) is logged rather than enforced.
+    pub fn observes(&self, today: chrono::NaiveDate) -> bool {
+        self.observe && self.observe_until.is_none_or(|until| today < until)
     }
 
     /// The sandbox's `NO_PROXY` base, before the aliased hosts.
@@ -187,6 +196,9 @@ impl EgressZone {
         }
         if self.observe && self.privileged {
             return Err("is privileged, so it refuses observe".to_string());
+        }
+        if self.observe_until.is_some() && !self.observe {
+            return Err("sets observeUntil, which needs observe".to_string());
         }
         if self.privileged && self.steer_dns {
             return Err(
@@ -504,6 +516,24 @@ mod tests {
         };
         assert!(zone(false).is_ok());
         assert!(zone(true).unwrap_err().contains("observe"));
+    }
+
+    #[test]
+    fn observe_until_ends_observing_on_its_date() {
+        let zones = with_zones(
+            r#"{"z":{"gatewayHost":"g","clusterIp":"10.0.0.1","observe":true,"observeUntil":"2026-12-15"}}"#,
+        )
+        .unwrap();
+        let zone = zones.get("z").unwrap();
+        let day = |d: &str| d.parse::<chrono::NaiveDate>().unwrap();
+        assert!(zone.observes(day("2026-12-14")));
+        assert!(!zone.observes(day("2026-12-15")));
+
+        let err = with_zones(
+            r#"{"z":{"gatewayHost":"g","clusterIp":"10.0.0.1","observeUntil":"2026-12-15"}}"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("observeUntil"), "{err}");
     }
 
     #[test]

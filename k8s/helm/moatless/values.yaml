@@ -717,16 +717,16 @@ kubernetes:
   # -- Service accounts a workspace's `sandboxServiceAccount` may name. Empty
   # (the default) restricts nothing. Once set, the backend refuses a workspace
   # write or a sandbox start naming any other account; the accounts this chart
-  # creates (enabled `sandboxAccess.profiles`, `shadowDev`) are permitted
+  # creates (enabled `sandboxProfiles.profiles`, `shadowDev`) are permitted
   # without being listed. The default sandbox account is not: a workspace that
   # names it explicitly mounts its token, and on a default install it is the
   # backend's own. Opt in with an account you already use, e.g.
-  # `[moatless-cluster-reader]`.
+  # `[moatless-sandbox-builder]`.
   allowedSandboxServiceAccounts: []
   # -- Network profiles selected by NetworkPolicies managed outside this chart.
   # The backend refuses a workspace write whose `networkProfile` is neither one
-  # of these nor a profile the chart defines (`sandboxAccess.profiles`,
-  # `egressProxy.profiles`, `networkPolicy.sandbox.profileEgress`).
+  # of these nor a profile the chart defines (`sandboxProfiles.profiles`,
+  # `networkPolicy.sandbox.profileEgress`).
   extraNetworkProfiles: []
   # -- Resource limits for sandbox pods. The memory limit is raised to allow
   # many agents running in parallel inside one sandbox (each subagent + its
@@ -1127,8 +1127,8 @@ networkPolicy:
     extraInClusterEgress: []
     # -- Network profiles this policy and its Cilium sibling leave out, for
     # profiles a policy outside the chart seals. NetworkPolicy allows add up,
-    # so without this the broad rules above reach those pods too. Sealed
-    # `egressProxy.profiles` and `egressZones.zones` are left out already.
+    # so without this the broad rules above reach those pods too. Every
+    # `sandboxProfiles` profile with `egress` is left out already.
     excludedProfiles: []
     # -- External egress categories (only consulted when broadEgress=false).
     # Each enabled category adds its CIDR block from helpers.
@@ -1188,164 +1188,14 @@ networkPolicy:
       # Extra egress rules appended verbatim to the CiliumNetworkPolicy spec.
       extraEgress: []
 
-# In-cluster egress forward proxy (squid) with a hostname allowlist. Generic,
-# reusable capability — NOT tied to any one use case. Any sandbox whose repo
-# sets `networkProfile` to one of `profiles` below is pointed at this proxy via
-# HTTPS_PROXY by the backend, and can then reach ONLY the hosts in
-# `allowedDomains`. Typical use: pin an agent to an approved model/API host and
-# nothing else. Pair with `sealEgress` (or the networkPolicy.sandbox model) so
-# the pod's direct internet egress is blocked and the proxy is the only way out.
-egressProxy:
-  # -- Deploy the proxy (ConfigMap + Deployment + Service) in the sandbox
-  # namespace. Off by default — opt in per environment.
-  enabled: false
-  # -- Repository `networkProfile` values routed through this proxy. The backend
-  # stamps `moatless.io/network-profile=<v>` on matching sandbox pods and injects
-  # HTTPS_PROXY pointing here. Empty ⇒ proxy deployed but nothing routed through it.
-  profiles:
-    - sealed-egress
-  # -- enforce = allow only `allowedDomains` (empty ⇒ fail-closed: deny all).
-  #    audit   = allow all egress + log every destination so the real host set
-  #              can be harvested from `kubectl logs`. A discovery run — NOT sealed.
-  mode: enforce
-  # -- squid dstdomain allowlist (leading dot matches subdomains). Populate from
-  # an audit-mode run — do NOT guess. Empty + enforce = fail-closed.
-  allowedDomains: []
-  # -- Also render a per-profile NetworkPolicy that blocks direct internet egress
-  # (DNS + in-cluster only) for pods in `profiles`, and exclude those pods from
-  # the broad sandbox NetworkPolicy above (else its allow rules would leak
-  # internet — NetworkPolicy allows are additive). Set false to manage the
-  # egress block yourself via networkPolicy.sandbox.
-  sealEgress: true
-  # -- Proxy listen port.
-  port: 3128
-  # -- Squid image (must satisfy any image-registry admission policy). Empty uses
-  # the chart default below.
-  image: "docker.io/ubuntu/squid:6.6-24.04_edge"
-  # -- NO_PROXY injected alongside HTTPS_PROXY so in-cluster traffic (backend
-  # gRPC, DNS, kube-apiserver, link-local metadata) bypasses the proxy.
-  noProxy: "localhost,127.0.0.1,::1,.svc,.svc.cluster.local,.cluster.local,10.0.0.0/8,172.16.0.0/12,192.168.0.0/16,169.254.169.254,kubernetes.default"
-  # -- Proxy pod resources.
-  resources:
-    requests:
-      cpu: "50m"
-      memory: "64Mi"
-    limits:
-      cpu: "500m"
-      memory: "256Mi"
-
-# Egress zones: network profiles whose sandboxes reach the outside only through
-# one zone gateway (an Envoy Deployment) that checks every request with the
-# backend's ext_authz service. Only a zone with `dns: true` resolves names: the
-# backend adds `hostAliases` for the gateway, `hostAliases` hosts and the
-# backend Service (`backend.serviceClusterIP`, required with any zone).
+# What every egress zone shares: the gateway namespace and image, the shared
+# zone gateway, and the backend's ext_authz listener. A zone itself is a
+# `sandboxProfiles` profile's `egress`. Its sandboxes reach the outside only
+# through its gateway, which checks every request with the backend's ext_authz
+# service. Only a zone with `dns: true` resolves names: the backend adds
+# `hostAliases` for the gateway, `hostAliases` hosts and the backend Service
+# (`backend.serviceClusterIP`, required with any zone).
 egressZones:
-  # -- Zones by network profile. Every key except `networkPolicy`, `gateway`
-  # and `extraEgress` goes to the backend as SANDBOX_EGRESS_ZONES. Set
-  # `gateway.enabled` to deploy the zone's Envoy gateway from this chart,
-  # `sharedGateway: true` to use the shared zone gateway, or `networkPolicy`
-  # to point the zone at a gateway deployed elsewhere.
-  zones: {}
-  # An everyday zone on the shared zone gateway. Its pods keep DNS and their
-  # secrets, and tunnel HTTPS only to `allowedHosts`.
-  # user:
-  #   sharedGateway: true
-  #   gatewayHost: zone-gateway.moatless-gateways.svc.cluster.local
-  #   clusterIp: 172.20.0.51
-  #   proxyUrl: http://zone-gateway.moatless-gateways.svc.cluster.local:3128
-  #   dns: true
-  #   # Or, in place of dns: resolve through the gateway's resolver, so a tool
-  #   # that ignores HTTPS_PROXY still goes through the gateway by SNI or Host.
-  #   # steerDns: true
-  #   # An exact host, or `.domain` for the domain and its subdomains.
-  #   allowedHosts: [api.anthropic.com, .github.com, pypi.org]
-  #   allowedPorts: [443]
-  #   # NO_PROXY; the backend's default covers localhost, the cluster domain
-  #   # and RFC 1918.
-  #   noProxy: ""
-  #   extraEgress: []
-  # soaplabs-smoke:
-  #   gatewayHost: soaplabs-smoke-gateway.moatless-gateways.svc.cluster.local
-  #   clusterIp: 172.20.200.10
-  #   hostAliases: [api.ts.prod.soaplabs.com, soaplabs.app.ts.prod.soaplabs.com, api.linear.app]
-  #   caConfigMap: moatless-zone-ca
-  #   privileged: true
-  #   # Sandbox env; AWS_* keys only.
-  #   env:
-  #     AWS_SHARED_CREDENTIALS_FILE: /etc/moatless/zone-ca/aws-credentials
-  #   # NetworkPolicy egress rules the zone's sandboxes get besides the
-  #   # backend and the gateway, such as the API server for kubectl.
-  #   extraEgress: []
-  #   gateway:
-  #     enabled: true
-  #     replicas: 2
-  #     # Pod Identity or IRSA binds to this account; the backend holds no
-  #     # Role in the gateway namespace. Optional: the name defaults to the
-  #     # gateway's.
-  #     serviceAccount:
-  #       name: soaplabs-smoke-gateway
-  #       annotations: {}
-  #     # A kubernetes.io/tls Secret in the gateway namespace whose
-  #     # certificate covers every route host, signed by the CA in
-  #     # caConfigMap.
-  #     tlsSecret: soaplabs-smoke-gateway-tls
-  #     maxRequestBytes: 1048576
-  #     # -- The upstream clusters' DNS lookup family. IPv4 by default,
-  #     # since Envoy otherwise prefers AAAA records.
-  #     dnsLookupFamily: V4_ONLY
-  #     # With the zone's `steerDns`: the CoreDNS sidecar (default
-  #     # sharedGateway.resolver) and how long a pass-through connection may
-  #     # idle (default sharedGateway.idleTimeout).
-  #     # resolver: {}
-  #     # idleTimeout: 900s
-  #     routes:
-  #       - host: api.ts.prod.soaplabs.com
-  #         upstream: {address: 127.0.0.1, port: 9443}
-  #         # Envoy sets `header` to the secret in
-  #         # /var/run/zone-credentials/<file>.yaml, an SDS file a sidecar
-  #         # writes and replaces before the credential expires.
-  #         credential: {header: Authorization, file: api-token}
-  #       - host: soaplabs.app.ts.prod.soaplabs.com
-  #         upstream: {address: 127.0.0.1, port: 9443}
-  #         credential: {header: Cookie, file: ui-session}
-  #         removeResponseHeaders: [set-cookie]
-  #       # No credential: the backend puts a network secret's value in place
-  #       # of its placeholder. Needs gateway.egress to the upstream.
-  #       - host: api.linear.app
-  #         upstream: {address: api.linear.app, port: 443}
-  #       # Workspace snapshots for a zone with no DNS. `sendBody: false` keeps
-  #       # the body out of the ext_authz check, so a pack above
-  #       # maxRequestBytes is not refused.
-  #       - host: <bucket>.s3.eu-north-1.amazonaws.com
-  #         upstream: {address: <bucket>.s3.eu-north-1.amazonaws.com, port: 443}
-  #         sendBody: false
-  #         timeout: 300s
-  #       # An AWS API host: Envoy re-signs each request. The sandbox signs
-  #       # with placeholder profiles whose key ID picks the account; an
-  #       # account with `assumeRole` signs as that role, the rest as the
-  #       # gateway's own.
-  #       - host: logs.eu-north-1.amazonaws.com
-  #         upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
-  #         awsSigning:
-  #           service: logs
-  #           region: eu-north-1
-  #           accounts:
-  #             - {keyId: nonprod}
-  #             - {keyId: prod, assumeRole: "arn:aws:iam::<account>:role/<reader>"}
-  #     # Service proxies the sandbox's relay reaches through the gateway on
-  #     # 8080; the backend adds each credential. Needs relayUpstream
-  #     # http://<gatewayHost>:8080.
-  #     services:
-  #       - name: grafana
-  #         upstream: {host: grafana.example.com}
-  #     # Sidecars that open the upstream tunnel and write the credential
-  #     # files; mount the `credentials` volume to write them.
-  #     extraContainers: []
-  #     extraVolumes: []
-  #     # NetworkPolicy egress rules the sidecars need, such as the AWS
-  #     # endpoints.
-  #     egress: []
-  #     resources: {}
   # -- The shared zone gateway: a credential-free Envoy CONNECT proxy on
   # 3128 for every zone with `sharedGateway: true`. Such a zone sets
   # `gatewayHost` to `<name>.<gateways.namespace>.svc.cluster.local`,
@@ -1484,30 +1334,15 @@ shadowDev:
   # -- Annotations for the shadow-dev ServiceAccount (e.g. EKS Pod Identity / IRSA).
   serviceAccountAnnotations: {}
 
-# Sandbox access: opt-in Kubernetes access for the sandboxes that need it.
-#
-# By default a sandbox cannot talk to the cluster at all — the base sandbox
-# NetworkPolicy excludes the kube-apiserver ClusterIP as an RFC1918 range, and
-# the Roles in rbac.yaml bind the backend ServiceAccount, not the sandbox one.
-# So audit tasks reconstruct cluster state from Prometheus, which exposes
-# neither NetworkPolicy objects nor namespace labels.
-#
-# A workspace opts into a profile through two fields that already exist, and it
-# needs BOTH — RBAC alone still times out on connect, egress alone 403s:
-#   sandboxServiceAccount → the profile's `serviceAccount`
-#   networkProfile        → the profile's map key
-# Every other workspace is untouched.
-#
-# `access` selects a chart-owned RBAC shape instead of putting raw rules here.
-# Those rule sets decide who can read your Secrets, so they live in the chart
-# where code review sees them, and a chart upgrade can improve them without
-# every install pinning a stale copy in gitops. See _helpers.tpl.
-sandboxAccess:
-  # -- kube-apiserver ClusterIP(s) — what `kubectl` dials. Environment-specific,
-  # shared by every profile, and REQUIRED once any profile is enabled (rendering
-  # fails otherwise, since the SA would carry RBAC it cannot reach). Find it with:
+# Sandbox profiles: what a sandbox may reach and as whom. One entry per
+# profile. Its key is the pod's network profile label; a Workspace gets it from
+# a `workspaceSync.identityGrants` entry's `profile`, or a sandbox with no grant
+# from `roleDefaults`. Each enabled profile gets a ServiceAccount, by default
+# `moatless-<name>` (the name itself when it starts with `moatless-`).
+sandboxProfiles:
+  # -- kube-apiserver ClusterIP(s) — what `kubectl` dials. Required once a
+  # profile has `kubernetes.access` other than `none`. Find it with:
   #   kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}'
-  # Typically 172.20.0.1/32 (EKS default service CIDR) or 10.100.0.1/32.
   apiServerCidrs: []
   # -- Port the kube-apiserver listens on.
   apiServerPort: 443
@@ -1519,71 +1354,129 @@ sandboxAccess:
   roleDefaults:
     admin: ""
     user: ""
-  # -- Access profiles. The map key is the pod label a workspace selects with
-  # `networkProfile`, so the NetworkPolicy selector cannot drift from the name.
-  # Add your own entry to define a new identity; `access` must be one of the
-  # presets below or rendering fails.
-  profiles:
-    # Read-only cluster inspection — auditing NetworkPolicies, namespace labels,
-    # PodSecurity levels, what is deployed where.
-    cluster-reader:
-      # -- Create this profile's ServiceAccount, RBAC and egress NetworkPolicy.
-      enabled: false
-      # -- RBAC preset: `cluster-read` = cluster-wide ClusterRole, get/list/watch,
-      # Secrets deliberately excluded.
-      access: cluster-read
-      # -- ServiceAccount name (sandbox namespace). Put this in the workspace's
-      # `sandboxServiceAccount`.
-      serviceAccount: moatless-cluster-reader
-      # -- Annotations for the SA (e.g. EKS Pod Identity / IRSA — add an `eks:*`
-      # role here if the workspace should also run `aws eks describe-cluster`).
-      serviceAccountAnnotations: {}
-      # -- Extra read-only rules for environment CRDs, appended verbatim. Example:
-      #   - apiGroups: ["argoproj.io", "cilium.io"]
-      #     resources: ["*"]
-      #     verbs: ["get", "list", "watch"]
-      extraRules: []
-      # -- Extra egress appended verbatim — databases and other in-VPC
-      # destinations the base policy excludes as private ranges. Example:
-      #   - to:
-      #       - ipBlock:
-      #           cidr: 10.30.20.0/24
-      #     ports:
-      #       - protocol: TCP
-      #         port: 5432
-      extraEgress: []
-    # Cluster administration — read Secrets, delete, patch and restart workloads
-    # (e.g. `kubectl rollout restart` of the backend and t3 Deployments), but
-    # only inside the app and sandbox namespaces. This is the profile a sandbox
-    # opts into when it needs to administer the installation, not just inspect
-    # it. Pair it with `sandboxServiceAccount: moatless-admin` and
-    # `networkProfile: admin`.
-    #
-    # SECURITY: the app namespace holds the backend's own Secrets (database
-    # credentials, provider API keys, session signing keys). Enabling this gives
-    # an LLM agent with internet egress read access to all of them, plus delete
-    # on anything running there. Troubleshooting clusters only — point exactly
-    # one workspace at it and revoke when done. Prefer cluster-reader when
-    # read-only inspection is enough.
-    admin:
-      # -- Create this profile's ServiceAccount, RBAC and egress NetworkPolicy.
-      enabled: false
-      # -- RBAC preset: `namespace-admin` = the cluster-read ClusterRole every
-      # profile gets, plus a Role + RoleBinding with full verbs in the app and
-      # sandbox namespaces. Only the write half is namespaced — the blast radius
-      # of anything destructive stops at those two namespaces.
-      access: namespace-admin
-      # -- ServiceAccount name (sandbox namespace). Put this in the workspace's
-      # `sandboxServiceAccount`.
-      serviceAccount: moatless-admin
-      # -- Annotations for the SA (e.g. EKS Pod Identity / IRSA).
-      serviceAccountAnnotations: {}
-      # -- Extra read-only rules for environment CRDs, appended to this profile's
-      # ClusterRole. Same shape as cluster-reader's — in-namespace rules are
-      # already covered by the preset's `["*"]` Role.
-      extraRules: []
-      # -- Extra egress appended verbatim (e.g. the database, to run psql).
-      extraEgress: []
+  # -- Named host lists a profile's `egress.hostSets` adds to its
+  # `allowedHosts`, e.g. `{python: [pypi.org, files.pythonhosted.org]}`.
+  hostSets: {}
+  # -- Merged under every non-privileged profile's `egress`: a profile's own
+  # key wins, and `hostSets`, `allowedHosts` and `extraEgress` add to these.
+  defaults:
+    egress: {}
+  # -- The profiles. Keys of an entry:
+  #   enabled                    default true
+  #   serviceAccount             default moatless-<name>
+  #   serviceAccountAnnotations  e.g. EKS Pod Identity or IRSA
+  #   kubernetes.access          `none` (default): no RBAC and no route to the
+  #                              API server. `cluster-read`: the cluster-wide
+  #                              read ClusterRole, no Secrets. `namespace-admin`:
+  #                              that, plus every verb in the app and sandbox
+  #                              namespaces, Secrets included.
+  #   kubernetes.extraRules      read rules for environment CRDs, appended to
+  #                              the profile's ClusterRole
+  #   extraEgress                NetworkPolicy egress rules for a profile with
+  #                              no `egress`
+  #   egress                     the profile's egress zone. Without it the
+  #                              profile's pods keep the base sandbox policy.
+  #
+  # `egress.gateway: shared` uses the shared zone gateway and derives
+  # `sharedGateway`, `gatewayHost`, `clusterIp` and `proxyUrl`. A map deploys a
+  # dedicated gateway (`enabled` defaults to true) and derives `gatewayHost`
+  # (`<name>-gateway.<gateways.namespace>.svc.cluster.local`),
+  # `gateway.tlsSecret` (`<gateway>-tls`) and `relayUpstream`
+  # (with services). `egress.observeUntil: YYYY-MM-DD` ends `observe` on that
+  # date (UTC) with no redeploy. Every other `egress` key goes to the backend.
+  profiles: {}
+    # nonprod:
+    #   kubernetes: {access: cluster-read}
+    #   egress:
+    #     gateway: shared
+    #     dns: true
+    #     hostSets: [python]
+    #     allowedHosts: [api.anthropic.com, .github.com]
+    #     observe: true
+    #     observeUntil: "2026-12-15"
+    # A privileged zone with a dedicated gateway, every key written out:
+    # soaplabs-smoke:
+    #   egress:
+    #     clusterIp: 172.20.200.10
+    #     hostAliases: [api.ts.prod.soaplabs.com, soaplabs.app.ts.prod.soaplabs.com, api.linear.app]
+    #     caConfigMap: moatless-zone-ca
+    #     privileged: true
+    #     # Sandbox env; AWS_* keys only.
+    #     env:
+    #       AWS_SHARED_CREDENTIALS_FILE: /etc/moatless/zone-ca/aws-credentials
+    #     # NetworkPolicy egress rules the zone's sandboxes get besides the
+    #     # backend and the gateway, such as a database.
+    #     extraEgress: []
+    #     gateway:
+    #       enabled: true
+    #       replicas: 2
+    #       # Pod Identity or IRSA binds to this account; the backend holds no
+    #       # Role in the gateway namespace. Optional: the name defaults to the
+    #       # gateway's.
+    #       serviceAccount:
+    #         name: soaplabs-smoke-gateway
+    #         annotations: {}
+    #       # A kubernetes.io/tls Secret in the gateway namespace whose
+    #       # certificate covers every route host, signed by the CA in
+    #       # caConfigMap. Default `<gateway name>-tls`.
+    #       tlsSecret: soaplabs-smoke-gateway-tls
+    #       maxRequestBytes: 1048576
+    #       # -- The upstream clusters' DNS lookup family. IPv4 by default,
+    #       # since Envoy otherwise prefers AAAA records.
+    #       dnsLookupFamily: V4_ONLY
+    #       # With the zone's `steerDns`: the CoreDNS sidecar (default
+    #       # sharedGateway.resolver) and how long a pass-through connection may
+    #       # idle (default sharedGateway.idleTimeout).
+    #       # resolver: {}
+    #       # idleTimeout: 900s
+    #       routes:
+    #         - host: api.ts.prod.soaplabs.com
+    #           upstream: {address: 127.0.0.1, port: 9443}
+    #           # Envoy sets `header` to the secret in
+    #           # /var/run/zone-credentials/<file>.yaml, an SDS file a sidecar
+    #           # writes and replaces before the credential expires.
+    #           credential: {header: Authorization, file: api-token}
+    #         - host: soaplabs.app.ts.prod.soaplabs.com
+    #           upstream: {address: 127.0.0.1, port: 9443}
+    #           credential: {header: Cookie, file: ui-session}
+    #           removeResponseHeaders: [set-cookie]
+    #         # No credential: the backend puts a network secret's value in place
+    #         # of its placeholder. Needs gateway.egress to the upstream.
+    #         - host: api.linear.app
+    #           upstream: {address: api.linear.app, port: 443}
+    #         # Workspace snapshots for a zone with no DNS. `sendBody: false` keeps
+    #         # the body out of the ext_authz check, so a pack above
+    #         # maxRequestBytes is not refused.
+    #         - host: <bucket>.s3.eu-north-1.amazonaws.com
+    #           upstream: {address: <bucket>.s3.eu-north-1.amazonaws.com, port: 443}
+    #           sendBody: false
+    #           timeout: 300s
+    #         # An AWS API host: Envoy re-signs each request. The sandbox signs
+    #         # with placeholder profiles whose key ID picks the account; an
+    #         # account with `assumeRole` signs as that role, the rest as the
+    #         # gateway's own.
+    #         - host: logs.eu-north-1.amazonaws.com
+    #           upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
+    #           awsSigning:
+    #             service: logs
+    #             region: eu-north-1
+    #             accounts:
+    #               - {keyId: nonprod}
+    #               - {keyId: prod, assumeRole: "arn:aws:iam::<account>:role/<reader>"}
+    #       # Service proxies the sandbox's relay reaches through the gateway on
+    #       # 8080; the backend adds each credential. Derives relayUpstream
+    #       # http://<gatewayHost>:8080.
+    #       services:
+    #         - name: grafana
+    #           upstream: {host: grafana.example.com}
+    #       # Sidecars that open the upstream tunnel and write the credential
+    #       # files; mount the `credentials` volume to write them.
+    #       extraContainers: []
+    #       extraVolumes: []
+    #       # NetworkPolicy egress rules the sidecars need, such as the AWS
+    #       # endpoints.
+    #       egress: []
+    #       resources: {}
 
 # Plugins (git repositories of skills) the deployment owns, rendered as
 # PLUGIN_REPOSITORIES_JSON and reconciled on every backend start: a missing

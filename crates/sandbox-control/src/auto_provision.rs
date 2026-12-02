@@ -297,7 +297,7 @@ pub(crate) async fn build_provision_request(
 /// `network_profile` the identity of its people's role ([`RoleIdentities`]).
 ///
 /// A Workspace naming either keeps both as named, deliberately: overwriting a
-/// lone `networkProfile` would take a `sealed-egress` sandbox off its seal.
+/// lone `networkProfile` would take a zone sandbox out of its zone.
 async fn apply_role_identity(
     repo_config: &mut RepoConfig,
     roles: &RoleIdentities,
