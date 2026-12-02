@@ -26,6 +26,21 @@ impl GithubPrApi {
         self.create_reaction(&url, content).await
     }
 
+    /// Create a reaction on a pull request itself, through the Issues API.
+    pub(super) async fn create_pull_request_reaction(
+        &self,
+        owner: &str,
+        repo: &str,
+        pr_number: u64,
+        content: &str,
+    ) -> Result<u64, AdapterError> {
+        let url = format!(
+            "{}/repos/{owner}/{repo}/issues/{pr_number}/reactions",
+            self.base_url
+        );
+        self.create_reaction(&url, content).await
+    }
+
     /// Create a reaction on a PR review (line) comment.
     pub(super) async fn create_review_comment_reaction(
         &self,

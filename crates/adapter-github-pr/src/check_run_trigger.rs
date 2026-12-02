@@ -22,6 +22,7 @@ use moatless_types::task::Visibility;
 
 use super::api::PrInfo;
 use super::config::{CHECK_RUN_TRIGGER, CreateOn, GithubPrRuleConfig};
+use super::pickup::Pickup;
 use super::router::GithubPrInboundRouter;
 use super::routing::{ADAPTER, ADAPTER_LABEL, SUBJECT_KIND};
 use super::subject::GithubPrSubject;
@@ -299,10 +300,10 @@ fn new_skills(requested: &[String], held: &[String]) -> Vec<String> {
     fresh
 }
 
-/// The open triggered Task's Binding under `loop_id`. A closed Task's Binding
+/// The open Task's Binding that `loop_id` created. A closed Task's Binding
 /// is passed over, so a later trigger opens a new Task by taking over the
 /// closed one's creation claim rather than being dropped.
-fn open_trigger_binding(bindings: Vec<TaskBinding>, loop_id: &str) -> Option<TaskBinding> {
+pub(super) fn loop_binding(bindings: Vec<TaskBinding>, loop_id: &str) -> Option<TaskBinding> {
     bindings.into_iter().find(|b| {
         b.active
             && b.origin == super::routing::ORIGIN_ADAPTER_EVENT
@@ -426,7 +427,7 @@ impl GithubPrInboundRouter {
             .task_bindings
             .for_subject(ADAPTER, SUBJECT_KIND, &subject_key)
             .await?;
-        if let Some(binding) = open_trigger_binding(bindings, &rule.id) {
+        if let Some(binding) = loop_binding(bindings, &rule.id) {
             return self.deliver_repeat_trigger(rule, &binding, request).await;
         }
         let Some(pr) = self.current_pr(rule, request).await? else {
@@ -498,8 +499,8 @@ impl GithubPrInboundRouter {
         request: &Execution,
         message: InboundMessage,
     ) -> Result<(), AdapterError> {
-        let subject_key =
-            GithubPrSubject::new(&request.owner, &request.repo, request.pr_number).key();
+        let subject = GithubPrSubject::new(&request.owner, &request.repo, request.pr_number);
+        let subject_key = subject.key();
         let config = GithubPrRuleConfig::from_rule(rule);
         let workspace = self
             .trigger_workspaces
@@ -518,6 +519,8 @@ impl GithubPrInboundRouter {
             TriggerWorkspace::Found(id) => id,
             TriggerWorkspace::Skipped(reason) => {
                 warn!(subject_key = %subject_key, loop_id = %rule.id, reason, "Check-run trigger dropped: no workspace");
+                self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
+                    .await;
                 return Ok(());
             }
         };
@@ -574,6 +577,8 @@ impl GithubPrInboundRouter {
                     .release_task_creation(&rule.id, SUBJECT_KIND, &subject_key)
                     .await?;
                 warn!(subject_key = %subject_key, loop_id = %rule.id, error = %reason, "Triggered Task failed preflight");
+                self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
+                    .await;
                 return Ok(());
             }
             Err(other) => {
@@ -622,6 +627,7 @@ impl GithubPrInboundRouter {
             skills = ?context.skills,
             "Opened a Task for a check-run trigger"
         );
+        self.announce_pickup(rule, &subject, Pickup::Started).await;
 
         let binding_id = binding.id.clone();
         moatless_loops::adapters::subject_events::route_subject_event(

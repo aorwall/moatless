@@ -632,10 +632,8 @@ fn review_binding(task_id: &str, loop_id: &str, active: bool) -> TaskBinding {
 /// passed over, so the trigger opens a new Task through the claim takeover.
 #[test]
 fn a_closed_tasks_binding_is_passed_over() {
-    assert!(
-        open_trigger_binding(vec![review_binding("closed", "tr_gate", false)], "tr_gate").is_none()
-    );
-    let found = open_trigger_binding(
+    assert!(loop_binding(vec![review_binding("closed", "tr_gate", false)], "tr_gate").is_none());
+    let found = loop_binding(
         vec![
             review_binding("closed", "tr_gate", false),
             review_binding("other-loop", "tr_other", true),

@@ -23,7 +23,9 @@ use moatless_types::adapter::AdapterConnection;
 use moatless_types::adapter::InboundMessage;
 use moatless_types::loops::SubscriptionMatch;
 
+use crate::pickup::Pickup;
 use crate::router::GithubPrInboundRouter;
+use crate::subject::GithubPrSubject;
 use crate::webhook::PrCloseInfo;
 
 /// Adapter name on every record this module admits. Matches the value used for
@@ -234,11 +236,17 @@ pub(crate) fn request(
 
 async fn execute_pr_message(
     router: Arc<GithubPrInboundRouter>,
-    _delivery: moatless_adapter_model::delivery::AdapterDelivery,
+    delivery: moatless_adapter_model::delivery::AdapterDelivery,
     payload: PrMessageDelivery,
 ) -> Result<(), AdapterDeliveryFailure> {
     let (connection, trigger) = payload.context.resolve(&router).await?;
-    router
+    let opens = crate::routing::opens_task(
+        payload.message.external_event_id.as_deref(),
+        trigger.as_ref(),
+        &payload.context.filter,
+    );
+    let subject = GithubPrSubject::from_thread_properties(&payload.message.thread_properties).ok();
+    let routed = router
         .route_event(
             &connection,
             trigger.as_ref(),
@@ -246,7 +254,67 @@ async fn execute_pr_message(
             payload.message,
         )
         .await
-        .map_err(AdapterDeliveryFailure::from)
+        .map_err(AdapterDeliveryFailure::from);
+    if let (Err(failure), Some(rule), Some(subject), true) =
+        (&routed, trigger.as_ref(), subject.as_ref(), opens)
+    {
+        announce_if_terminal(&router, &delivery, failure, rule, subject).await;
+    }
+    routed
+}
+
+/// Whether `failure` ends `delivery` for good, as the worker decides it.
+fn ends(
+    delivery: &moatless_adapter_model::delivery::AdapterDelivery,
+    failure: &AdapterDeliveryFailure,
+) -> bool {
+    failure.throttled_until().is_none() && (failure.is_permanent() || delivery.is_last_attempt())
+}
+
+/// Comment on `subject` that `rule` gave up on it, when `failure` ends
+/// `delivery` and no Task of `rule` is bound there. Mirrors the worker's
+/// terminal rule: a throttled failure is rescheduled, so it ends nothing here.
+///
+/// The comment names the delivery rather than `failure`, whose source chain
+/// can carry internals a reader of the pull request must not see.
+async fn announce_if_terminal(
+    router: &GithubPrInboundRouter,
+    delivery: &moatless_adapter_model::delivery::AdapterDelivery,
+    failure: &AdapterDeliveryFailure,
+    rule: &SubscriptionMatch,
+    subject: &GithubPrSubject,
+) {
+    if !ends(delivery, failure) {
+        return;
+    }
+    // A bound Task of this loop means the Task started and a later step failed.
+    let subject_key = subject.key();
+    match router
+        .task_bindings
+        .for_subject(
+            crate::routing::ADAPTER,
+            crate::routing::SUBJECT_KIND,
+            &subject_key,
+        )
+        .await
+    {
+        Ok(bindings) => {
+            if crate::check_run_trigger::loop_binding(bindings, &rule.id).is_some() {
+                return;
+            }
+        }
+        Err(error) => {
+            tracing::warn!(%subject_key, %error, "Failure comment skipped: the pull request's bindings are unreadable");
+            return;
+        }
+    }
+    let reason = format!(
+        "Gave up after {} attempt(s). An operator can find the cause under delivery `{}`.",
+        delivery.attempts, delivery.id
+    );
+    router
+        .announce_pickup(rule, subject, Pickup::Failed(&reason))
+        .await;
 }
 
 async fn execute_close(
@@ -356,14 +424,20 @@ async fn execute_check_run(
 
 async fn execute_check_run_trigger(
     router: Arc<GithubPrInboundRouter>,
-    _delivery: moatless_adapter_model::delivery::AdapterDelivery,
+    delivery: moatless_adapter_model::delivery::AdapterDelivery,
     payload: CheckRunTriggerDelivery,
 ) -> Result<(), AdapterDeliveryFailure> {
     let (connection, trigger) = payload.context.resolve(&router).await?;
-    router
+    let run = router
         .run_check_run_trigger(&connection, trigger.as_ref(), &payload.execution)
         .await
-        .map_err(AdapterDeliveryFailure::from)
+        .map_err(AdapterDeliveryFailure::from);
+    if let (Err(failure), Some(rule)) = (&run, trigger.as_ref()) {
+        let execution = &payload.execution;
+        let subject = GithubPrSubject::new(&execution.owner, &execution.repo, execution.pr_number);
+        announce_if_terminal(&router, &delivery, failure, rule, &subject).await;
+    }
+    run
 }
 
 /// Log line shared by the admission sites, so an operator can follow one
@@ -417,6 +491,37 @@ mod tests {
             replies_to: Vec::new(),
             event: None,
         }
+    }
+
+    #[test]
+    fn only_a_failure_the_worker_will_not_retry_ends_the_delivery() {
+        let attempt = |attempts| moatless_adapter_model::delivery::AdapterDelivery {
+            id: "d-1".to_string(),
+            adapter: ADAPTER.to_string(),
+            kind: kind::PR_MESSAGE.to_string(),
+            event_id: "e-1".to_string(),
+            payload: serde_json::json!({}),
+            attempts,
+            max_attempts: 3,
+        };
+        let cause = || GithubDeliveryError::ConnectionGone("conn-1".to_string());
+
+        assert!(!ends(
+            &attempt(1),
+            &AdapterDeliveryFailure::retryable(cause())
+        ));
+        assert!(ends(
+            &attempt(3),
+            &AdapterDeliveryFailure::retryable(cause())
+        ));
+        assert!(ends(
+            &attempt(1),
+            &AdapterDeliveryFailure::permanent(cause())
+        ));
+        assert!(!ends(
+            &attempt(3),
+            &AdapterDeliveryFailure::throttled(cause(), None)
+        ));
     }
 
     /// The payload is the whole of what a handler gets after a restart, so

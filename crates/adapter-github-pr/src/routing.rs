@@ -26,6 +26,7 @@ use moatless_types::task::TaskStatus;
 use moatless_types::task::Visibility;
 
 use super::config::{FilterKey, GithubPrRuleConfig};
+use super::pickup::Pickup;
 use super::router::GithubPrInboundRouter;
 use super::subject::GithubPrSubject;
 use super::webhook::PrCloseInfo;
@@ -171,6 +172,21 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
 /// `create_on: check_run` loop only a trigger check run does.
 fn opening_creates_task(rule: &SubscriptionMatch) -> bool {
     GithubPrRuleConfig::from_rule(rule).create_on == super::config::CreateOn::PrOpened
+}
+
+/// Whether the event `external_event_id` names opens a Task under `rule`: a
+/// pull request opening or reopening the loop neither defers to a check run
+/// nor mutes. With no `rule`, whether it is an opening at all.
+pub(super) fn opens_task(
+    external_event_id: Option<&str>,
+    rule: Option<&SubscriptionMatch>,
+    filter: &FilterKey,
+) -> bool {
+    external_event_id
+        .is_some_and(|id| super::external_id::is_opened(id) || super::external_id::is_reopened(id))
+        && rule.is_none_or(|rule| {
+            opening_creates_task(rule) && !GithubPrRuleConfig::from_rule(rule).mutes(filter)
+        })
 }
 
 /// What the event says of the task named as its author: that it opened the
@@ -327,11 +343,7 @@ impl GithubPrInboundRouter {
         // Comments, reviews, check_runs etc. only deliver to existing bindings.
         // Origin is irrelevant here: an agent-created PR still gets a review task,
         // and a task never receives back an event it is named as the author of.
-        let is_pr_open_event = msg.external_event_id.as_deref().is_some_and(|id| {
-            super::external_id::is_opened(id) || super::external_id::is_reopened(id)
-        }) && rule.is_none_or(|rule| {
-            opening_creates_task(rule) && !GithubPrRuleConfig::from_rule(rule).mutes(filter)
-        });
+        let is_pr_open_event = opens_task(msg.external_event_id.as_deref(), rule, filter);
 
         // The binding of a task this very event created, so the shared router can
         // tell it apart from one that was already bound.
@@ -390,6 +402,7 @@ impl GithubPrInboundRouter {
 
                         new_task_binding_id = Some(binding.id.clone());
                         bindings.insert(0, binding);
+                        self.announce_pickup(rule, &subject, Pickup::Started).await;
                     }
                     // Preflight is permanent: no redelivery fixes a bad token,
                     // and retrying only accumulates errored rows. The service
@@ -403,6 +416,8 @@ impl GithubPrInboundRouter {
                             error = %reason,
                             "GitHub PR review task failed preflight; skipping new-task delivery"
                         );
+                        self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
+                            .await;
                     }
                     // Transient failures (DB blip, short-id exhaustion) must surface
                     // so the webhook 5xx's and GitHub redelivers, rather than
@@ -1452,6 +1467,22 @@ pub(crate) mod tests {
         assert!(super::opening_creates_task(&rule));
         rule.adapter_config = Some(serde_json::json!({"create_on": "check_run"}));
         assert!(!super::opening_creates_task(&rule));
+    }
+
+    #[test]
+    fn only_an_opening_the_loop_acts_on_opens_a_task() {
+        let mut rule = delivery_only_rule(&connection(None), "acme/widget");
+        let filter = super::FilterKey::new("pull_request", "octocat");
+        let opened = Some("github:pr:opened:acme/widget#7");
+
+        assert!(super::opens_task(opened, Some(&rule), &filter));
+        assert!(!super::opens_task(
+            Some("github:ic:42"),
+            Some(&rule),
+            &filter
+        ));
+        rule.adapter_config = Some(serde_json::json!({"create_on": "check_run"}));
+        assert!(!super::opens_task(opened, Some(&rule), &filter));
     }
 
     #[test]

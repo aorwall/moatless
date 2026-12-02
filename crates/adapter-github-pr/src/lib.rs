@@ -30,6 +30,7 @@ mod merge_conflict;
 mod merged;
 mod outbound;
 pub mod own_event;
+mod pickup;
 mod post_merge;
 mod reaction_api;
 mod reactions;

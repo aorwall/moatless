@@ -141,6 +141,8 @@ No sender is ignored by default. `ignored_events` also accepts `review_verdict`,
 
 The filters apply only to the tasks that loop opened. A task bound some other way, such as one that ran `moat gh pr create`, still gets its CI failures and conflicts.
 
+When the loop opens a task on a PR, its run-as user reacts to the PR with 👀. When no task can be opened, it comments on the PR instead. A failed preflight or a missing workspace gives the reason. A delivery that runs out of retries names its delivery id.
+
 ## Routing
 
 `routingMode` decides how events map to tasks:
