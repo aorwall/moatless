@@ -24,6 +24,8 @@ fn v1_refused(read: bool, method: &Method, rest: &[&str]) -> bool {
         ["auth", "me"] => *method != Method::GET,
         // Durable access: API keys, sessions, pairing, OAuth, passwords.
         ["auth", ..] => true,
+        // Hostnames and connection states only; see `list_forgejo_connections`.
+        ["settings", "forgejo", "instances"] => !read,
         // Credentials other sandboxes and services use.
         ["settings", ..]
         | ["workspaces", _, "credentials", ..]
@@ -55,6 +57,9 @@ mod tests {
             (Method::PUT, "/api/v1/auth/password"),
             (Method::PATCH, "/api/v1/auth/me"),
             (Method::PUT, "/api/v1/settings/github/pat"),
+            (Method::POST, "/api/v1/settings/forgejo/instances"),
+            (Method::PUT, "/api/v1/settings/forgejo/pat"),
+            (Method::DELETE, "/api/v1/settings/forgejo/pat"),
             (Method::POST, "/api/v1/settings/codex/login"),
             (Method::GET, "/api/v1/workspaces/w1/credentials"),
             (Method::PUT, "/api/v1/workspaces/w1/credentials/k"),
@@ -100,6 +105,7 @@ mod tests {
             (Method::PATCH, "/api/v1/workspaces/w1"),
             (Method::DELETE, "/api/v1/workspaces/w1"),
             (Method::GET, "/api/v1/admin/settings/apps"),
+            (Method::GET, "/api/v1/settings/forgejo/instances"),
             (Method::GET, "/api/v1/unlisted"),
         ] {
             assert!(!refused(&method, path), "{method} {path}");
