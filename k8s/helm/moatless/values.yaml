@@ -543,6 +543,8 @@ workspaceSync:
 # so only a pod in such a zone matches. The next rule decides for any other
 # pod. A rule's `query: {param, oneOf}` refuses a request unless `param`
 # appears once with a listed value.
+# `upstream` is an https origin, or http to an in-cluster `*.svc.cluster.local`
+# Service.
 # e.g. grafana: {upstream: https://grafana.example.com,
 #   credential: {secret: GRAFANA_TOKEN, inject: {style: bearer}},
 #   expose: {urlEnv: GRAFANA_URL, tokenEnv: GRAFANA_TOKEN},

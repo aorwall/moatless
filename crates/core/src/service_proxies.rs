@@ -281,13 +281,23 @@ fn definition(name: &str, spec: DefinitionSpec) -> Result<ServiceProxy, String> 
     })
 }
 
-/// `raw` as a bare `https` origin. A path, query, fragment or userinfo is
-/// refused rather than dropped: each would let the definition say one host and
-/// mean another.
+/// `raw` as a bare origin: `https`, or `http` to an in-cluster Service
+/// (`*.svc.cluster.local`), whose traffic never leaves the cluster. A path,
+/// query, fragment or userinfo is refused rather than dropped: each would let
+/// the definition say one host and mean another.
 fn upstream_origin(raw: &str) -> Result<String, String> {
     let url = reqwest::Url::parse(raw).map_err(|e| format!("upstream `{raw}`: {e}"))?;
-    if url.scheme() != "https" {
-        return Err(format!("upstream `{raw}` is not https"));
+    let in_cluster = url
+        .host_str()
+        .is_some_and(|host| host.ends_with(".svc.cluster.local"));
+    match url.scheme() {
+        "https" => {}
+        "http" if in_cluster => {}
+        _ => {
+            return Err(format!(
+                "upstream `{raw}` is neither https nor http to a `*.svc.cluster.local` Service"
+            ));
+        }
     }
     if !url.username().is_empty() || url.password().is_some() {
         return Err(format!("upstream `{raw}` carries userinfo"));
@@ -298,9 +308,10 @@ fn upstream_origin(raw: &str) -> Result<String, String> {
     let host = url
         .host_str()
         .ok_or_else(|| format!("upstream `{raw}` names no host"))?;
+    let scheme = url.scheme();
     Ok(match url.port() {
-        Some(port) => format!("https://{host}:{port}"),
-        None => format!("https://{host}"),
+        Some(port) => format!("{scheme}://{host}:{port}"),
+        None => format!("{scheme}://{host}"),
     })
 }
 
@@ -366,6 +377,7 @@ mod tests {
     fn an_upstream_that_could_mean_another_host_is_refused() {
         for upstream in [
             "http://grafana.example.com",
+            "http://grafana.svc.cluster.local.example.com",
             "https://grafana.example.com/api",
             "https://user:pw@grafana.example.com",
             "https://grafana.example.com?x=1",
@@ -385,6 +397,20 @@ mod tests {
         assert_eq!(
             trailing.unwrap().get("grafana").unwrap().upstream,
             "https://grafana.example.com"
+        );
+    }
+
+    #[test]
+    fn an_in_cluster_service_may_be_plain_http() {
+        let parsed = parse_one(with(
+            grafana(),
+            "/upstream",
+            "http://soap-auth.soap.svc.cluster.local:8080/".into(),
+        ))
+        .unwrap();
+        assert_eq!(
+            parsed.get("grafana").unwrap().upstream,
+            "http://soap-auth.soap.svc.cluster.local:8080"
         );
     }
 
