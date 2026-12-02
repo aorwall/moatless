@@ -66,21 +66,8 @@ moat workspaces create --name "moatless (shadow)" \
 ```
 
 The elevated identity is **not** part of that command — `sandboxServiceAccount`
-lives on the workspace, is admin-only, and has no `moat repos` flag. Grant it
-separately once the repo's workspace exists (see
-[Phase 2](#phase-2--provisioning-powers-rbac-only)):
-
-```bash
-# Manual workspace:
-moat workspaces update   <workspace-id> --sandbox-service-account moatless-dev
-# Workspace synced from .moatless/workspaces.json (source=git) — `update` 409s:
-moat workspaces override <workspace-id> --sandbox-service-account moatless-dev
-```
-
-Check which you have with `moat workspaces get <workspace-id>`; `override` is
-the one that takes a git-synced workspace, and it flips `source` to `manual` so
-git sync leaves it alone from then on. See
-[Phase 2](#phase-2--provisioning-powers-rbac-only) for the full caveat.
+comes only from the deployment's identity grant for the workspace (see
+[Phase 2](#phase-2--provisioning-powers-rbac-only)).
 
 `workspaces.shadow.json` is the equivalent as a committed
 `.moatless/workspaces.json` if
@@ -268,16 +255,13 @@ helm upgrade moatless k8s/helm/moatless -n moatless --set shadowDev.enabled=true
 # or: task deploy   (uses the chart)
 ```
 
-Then run the shadow sandbox under that SA via the **per-workspace**
-`sandboxServiceAccount` override (wired end-to-end into `pod_builder.rs`):
+Then run the shadow sandbox under that SA with an identity grant for its
+workspace, in the Helm values:
 
-```bash
-# Admin-only — the API returns 403 otherwise.
-# `update` is for manual workspaces; it 409s on a git-synced one.
-moat workspaces update   <workspace-id> --sandbox-service-account moatless-dev
-
-# A workspace declared in .moatless/workspaces.json has source=git, so use:
-moat workspaces override <workspace-id> --sandbox-service-account moatless-dev
+```yaml
+workspaceSync:
+  identityGrants:
+    - {repository: <shadow repo>, workspace: shadow, sandboxServiceAccount: moatless-dev}
 ```
 
 Only that workspace's sandboxes run elevated — every other workspace keeps the
@@ -285,20 +269,10 @@ default SA. (You *can* instead set it globally with
 `K8S_SANDBOX_SERVICE_ACCOUNT=moatless-dev`, but that elevates every sandbox on
 the cluster.)
 
-> **`override` is a one-way door until you reclaim it.** It sets `source=manual`
-> so git sync stops updating that workspace — later edits to
-> `.moatless/workspaces.json` no longer reach it, and you re-apply them by hand.
-> `moat workspaces reset-git <workspace-id>` hands it back to git, but that
-> re-syncs from the committed config, which sets the SA to the workspace's
-> identity grant, or clears it, and you have to re-`override` to restore it.
-
-> **Not settable from git.** Sync takes `sandboxServiceAccount` from the
-> workspace's identity grant (`git_sync.rs::apply_identity_grant`); a value in
-> `.moatless/workspaces.json` the grant does not name is dropped, logged, and
-> reported in the sync summary. Repo files are writable by anyone with commit access, a wider set
-> than "admin", so honouring them would bypass the gate. There is likewise no
-> `moat repos --sandbox-service-account` flag — the field lives on the
-> workspace, not the repository.
+> **Not settable from git.** Sync takes `sandboxServiceAccount` only from the
+> workspace's identity grant (`git_sync.rs::apply_identity_grant`), and
+> `.moatless/workspaces.json` has no such key. Repo files are writable by anyone
+> with commit access, a wider set than "admin".
 
 ## Phase 3 — own the control loop (small Rust change)
 

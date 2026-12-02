@@ -644,22 +644,17 @@ provision sandboxes.
 helm upgrade moatless k8s/helm/moatless -n moatless --set shadowDev.enabled=true
 ```
 
-Then opt one workspace into that identity — **admin-only**, like every other
-privileged sandbox identity:
+Then give one workspace that identity with a `workspaceSync.identityGrants`
+entry. A grant is the only way a Workspace gets a sandbox identity:
 
-```bash
-moat workspaces update   <workspace-id> --sandbox-service-account moatless-dev
-# ...or `override` instead of `update` if the workspace came from git (see below)
+```yaml
+workspaceSync:
+  identityGrants:
+    - {repository: acme/app, workspace: default, sandboxServiceAccount: moatless-dev}
 ```
 
 Only that workspace's sandboxes run elevated. See `scripts/shadow/README.md`
 for the full flow.
-
-> `sandboxServiceAccount` declared in `.moatless/workspaces.json` is
-> **ignored** — git sync takes it from the Workspace's identity grant, and
-> reports a declared value the grant does not name in the sync summary. Repo
-> files are writable by anyone with commit access, which is a wider set than
-> "admin", so honouring them would bypass the gate.
 
 > Dev clusters only. The field just *selects* the SA — RBAC (these bindings) is
 > what grants power, so leave `shadowDev.enabled=false` in production.
@@ -751,50 +746,31 @@ workspaceSync:
     - {repository: example/ops, workspace: default, profile: nonprod}
 ```
 
-Then opt one workspace into one profile — nothing else changes:
+Then give one workspace that profile with an identity grant:
 
-```bash
-# Admin-only: the API rejects both fields for non-admin callers with 403.
-moat workspaces update <workspace-id> \
-  --sandbox-service-account moatless-nonprod \
-  --network-profile nonprod
+```yaml
+workspaceSync:
+  identityGrants:
+    - {repository: acme/ops, workspace: default, profile: nonprod}
 ```
 
-`update` only accepts a **manual** workspace. One synced from a repo's
-`.moatless/workspaces.json` has `source=git` and is read-only, so `update`
-returns 409 — use `moat workspaces override` with the same flags. That sets
-`source=manual`, which takes the workspace out of git sync until you hand it
-back with `moat workspaces reset-git` (and that re-sync sets the identity
-fields to the Workspace's grant, or clears them).
+A grant is the only way a Workspace gets `sandboxServiceAccount` and
+`networkProfile`. Git sync writes them from the grant, via
+`git_sync.rs::apply_identity_grant`, and neither the API, the CLI nor
+`.moatless/workspaces.json` sets them: repo files are writable by anyone with
+commit access, a wider set than "admin". A synced file that still declares
+either key gets an unknown-key warning.
 
-`sandboxServiceAccount` and `networkProfile` are what actually inherit a
-profile, so **every** write path restricts them — otherwise enabling a profile
-here would make it self-serve for anyone who can create a workspace, and "point
-one workspace at it" would be advice rather than a control:
-
-| Path | Behaviour |
-|------|-----------|
-| `POST /workspaces`, `PATCH /workspaces/{id}`, `POST /workspaces/{id}/override` | 403 for non-admins, via `mutations.rs::ensure_privileged_sandbox_fields`. Only fires when the request carries a field, so ordinary non-admin edits are unaffected. |
-| Git sync — `.moatless/workspaces.json` | Both fields come from the Workspace's identity grant, via `git_sync.rs::apply_identity_grant`; a declared value the grant does not name is reported in the sync summary. Repo files are writable by anyone with commit access, a wider set than "admin". |
-
-Taking ownership of a git-synced workspace through `override` is deliberately
-not a way around this: that endpoint skips the mutability check but keeps the
-privilege gate.
-
-Admins are checked too, against the names this chart defines. The backend
-answers 400 to a write whose `networkProfile` is not a `sandboxProfiles.profiles`
-key, a `networkPolicy.sandbox.profileEgress` key or one of
-`kubernetes.extraNetworkProfiles`, so a typo fails at write time
-instead of yielding a pod no policy selects. `sandboxServiceAccount` is
-restricted only once `kubernetes.allowedSandboxServiceAccounts` is non-empty.
-From then on the backend permits the listed accounts and the ones this chart
-creates (enabled profiles, `shadowDev`). The default sandbox account is not
-permitted unless listed: a workspace that names it explicitly mounts its token,
-and on a default install it is the backend's own. The backend answers 400 to a
-write naming any other account and refuses to start a sandbox under one, which
-covers workspaces written before the list was set. A write that resends the
-value already stored passes, so a client sending the whole workspace can still
-edit an older row.
+The backend checks the grants against the names this chart defines and refuses
+to start on a `networkProfile` that is not a `sandboxProfiles.profiles` key, a
+`networkPolicy.sandbox.profileEgress` key or one of
+`kubernetes.extraNetworkProfiles`. `sandboxServiceAccount` is restricted only
+once `kubernetes.allowedSandboxServiceAccounts` is non-empty. From then on the
+backend permits the listed accounts and the ones this chart creates (enabled
+profiles, `shadowDev`), and refuses to start a sandbox under any other. The
+default sandbox account is not permitted unless listed: a workspace that names
+it explicitly mounts its token, and on a default install it is the backend's
+own.
 
 Verify from inside a sandbox of that workspace:
 

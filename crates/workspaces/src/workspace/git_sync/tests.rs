@@ -29,9 +29,9 @@ fn grant(json: &str) -> WorkspaceIdentityGrant {
 
 /// Repo config may not hand a sandbox an elevated Kubernetes identity —
 /// otherwise anyone with commit access could grant themselves the access an
-/// administrator withholds.
+/// administrator withholds. The identity keys are not part of the file.
 #[test]
-fn git_declared_privileged_identity_without_a_grant_is_stripped() {
+fn git_declared_privileged_identity_without_a_grant_is_ignored() {
     let entry = parse_entry(
         r#"{
             "name": "API",
@@ -43,13 +43,12 @@ fn git_declared_privileged_identity_without_a_grant_is_stripped() {
         }"#,
     );
 
+    assert!(entry.unknown.contains_key("sandboxServiceAccount"));
+    assert!(entry.unknown.contains_key("networkProfile"));
     let mut run = run_config_from_entry(&entry);
     let stripped = apply_identity_grant(&mut run, None, "repo-1", "api");
 
-    assert_eq!(
-        stripped,
-        ["sandboxServiceAccount", "networkProfile", "nodeSelector"]
-    );
+    assert_eq!(stripped, ["nodeSelector"]);
     assert!(run.sandbox_service_account.is_none());
     assert!(run.network_profile.is_none());
     assert!(run.node_selector.is_none());
@@ -66,9 +65,8 @@ fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
     let entry = parse_entry(
         r#"{
             "name": "Ops",
-            "sandboxServiceAccount": "moatless-cluster-reader",
             "networkProfile": "soap-nonprod-admin",
-            "nodeSelector": { "workload": "moatless-od" }
+            "nodeSelector": { "workload": "moatless-default" }
         }"#,
     );
     let grant = grant(
@@ -83,7 +81,7 @@ fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
     let mut run = run_config_from_entry(&entry);
     let stripped = apply_identity_grant(&mut run, Some(&grant), "repo-1", "ops");
 
-    assert_eq!(stripped, ["networkProfile"]);
+    assert_eq!(stripped, ["nodeSelector"]);
     assert_eq!(
         run.sandbox_service_account.as_deref(),
         Some("moatless-cluster-reader")
@@ -206,8 +204,7 @@ fn parse_workspaces_json() {
                 "dockerImage": "acme/sandbox:latest",
                 "codeExecution": { "setupCommands": ["bun install"] },
                 "scripts": [{ "name": "dev", "command": "bun dev", "port": 3000 }],
-                "envVars": { "LOG_LEVEL": "debug" },
-                "networkProfile": "sealed"
+                "envVars": { "LOG_LEVEL": "debug" }
             },
             { "name": "Web Only", "repos": [{ "url": "https://github.com/acme/web" }] }
         ]
@@ -235,7 +232,6 @@ fn parse_workspaces_json() {
             .unwrap(),
         &vec!["bun install".to_string()]
     );
-    assert_eq!(api.network_profile.as_deref(), Some("sealed"));
 
     // Missing key → resolved later from the name; primary defaults to false.
     let web = &file.workspaces[1];

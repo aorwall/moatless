@@ -41,8 +41,6 @@
         "limits": { "cpu": "4", "memory": "14Gi" },
         "storage": "60Gi"
       },
-      "sandboxServiceAccount": "moatless-admin",
-      "networkProfile": "moatless-admin",
       "systemPrompt": "After a PR you opened on this deployment's moatless repository merges, deploy it once the post-merge pipeline passes and verify it, following the deployment skill your plugins provide (`agentops:moatless-deployment` here). Roll back only with the user's agreement."
     },
     {

@@ -91,9 +91,9 @@ _Avoid_: access profile
 **Identity grant**:
 A deployment's `WORKSPACE_IDENTITY_GRANTS` entry that assigns one repository's
 Workspace the admin-only `sandboxServiceAccount`, `networkProfile` and
-`nodeSelector`, and optionally makes it private to one user. The git entry need
-not declare them; a declared value the grant does not name is dropped with a
-sync warning. Its `services` list
+`nodeSelector`, and optionally makes it private to one user. It is the only
+source of the first two; a `nodeSelector` the git entry declares and the grant
+does not name is dropped with a sync warning. Its `services` list
 opens an `availability: granted` **Service proxy** to that Workspace. Its
 `githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
 merging, pushing tags or the default branch, and repositories it does not

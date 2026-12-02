@@ -63,7 +63,7 @@ A trimmed entry from the moatless repo's own file, the workspace its admin tasks
 }
 ```
 
-Three fields are admin-only: `sandboxServiceAccount`, `networkProfile` and `nodeSelector`. The deployment's identity grant for that repository and workspace key assigns them, so git need not declare them. A value in git that the grant does not name is dropped with a sync warning. When a workspace names neither a service account nor a network profile, the sandbox gets a role identity. The `admin` identity goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`.
+Three fields are admin-only: `sandboxServiceAccount`, `networkProfile` and `nodeSelector`. The deployment's identity grant for that repository and workspace key assigns them. Git cannot declare the first two, and a `nodeSelector` in git that the grant does not name is dropped with a sync warning. When a workspace names neither a service account nor a network profile, the sandbox gets a role identity. The `admin` identity goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`.
 
 To start a task in a workspace:
 

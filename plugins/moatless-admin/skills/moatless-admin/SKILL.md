@@ -103,9 +103,9 @@ finished page and script exist: read `references/users.md`.
 ## Gotchas
 
 - **`moat api` exits 0 on every HTTP status.** It prints `{"body": …, "status": 404}`. Read `status`; a script that checks only the exit code reports a refused change as applied.
-- **The workspace commands may be older than the backend.** Workspaces are configured only in `.moatless/workspaces.json`. Treat `update` and `override` as legacy; they work until the next deploy.
+- **Workspaces are configured only in `.moatless/workspaces.json`.** `moat workspaces` reads and deletes; it has no `update` or `override`.
 - **A git-synced loop arrives inactive.** An admin runs `moat loops activate --id <id> --run-as-user-id <user>`; git cannot set either field.
-- **Privileged workspace fields need a grant.** `sandboxServiceAccount`, `networkProfile` and `nodeSelector` in `workspaces.json` are dropped with a sync warning unless the deployment's `WORKSPACE_IDENTITY_GRANTS` grants them to that repository and workspace key.
+- **Privileged workspace fields need a grant.** Only the Helm `workspaceSync.identityGrants` entry for that repository and workspace key sets `sandboxServiceAccount` and `networkProfile`; `workspaces.json` cannot. A `nodeSelector` there is dropped with a sync warning unless the grant names it.
 - **Secret values are write-only.** Never put a secret on a page, in a record or in a PR. Ask the person to run `moat secret set` or `moat workspaces credentials set` themselves, or to pass a file.
 - **Rules cannot say "admins only".** Any reader of the page can create a request or an approval. The plan and apply steps check that the submitter and the approver are admins, and that they are different people when the person asked for a second approver.
 - **Every publish sets the rules again.** A publish without `--rules` leaves the page rule-free, and then any reader can write a plan or a result.

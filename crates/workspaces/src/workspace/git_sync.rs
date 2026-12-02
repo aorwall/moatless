@@ -114,10 +114,8 @@ pub struct MoatlessWorkspaceEntry {
     /// Ids rather than [`LanguageServer`]: an id this backend does not know
     /// becomes a warning instead of failing the whole file.
     pub language_servers: Option<Vec<String>>,
-    /// This and the next two are honoured only as a
-    /// [`WorkspaceIdentityGrant`] names them; see [`apply_identity_grant`].
-    pub sandbox_service_account: Option<String>,
-    pub network_profile: Option<String>,
+    /// Honoured only as a [`WorkspaceIdentityGrant`] names it; see
+    /// [`apply_identity_grant`].
     pub node_selector: Option<BTreeMap<String, String>>,
     /// See [`crate::workspace::git_skills`].
     pub skills: Option<SkillActivations>,
@@ -715,12 +713,9 @@ const RESERVED_ENV_VAR: &str =
 const UNGRANTED_IDENTITY: &str =
     "ignored: no WORKSPACE_IDENTITY_GRANTS entry grants this value to this workspace";
 
-/// Set each privileged sandbox field to the value `grant` names, or to none,
-/// returning the fields whose declared value differed and was dropped.
-///
-/// Anyone with commit access edits the file, so only the grant decides: a
-/// declared value can never reach admin-gated Secrets. Dropped rather than
-/// rejected, so one stray field cannot fail the whole sync.
+/// Set the sandbox identity and `nodeSelector` to what `grant` names, returning
+/// `nodeSelector` when a declared value differed and was dropped. Only the
+/// grant decides: anyone with commit access edits the file.
 fn apply_identity_grant(
     run: &mut RunConfig,
     grant: Option<&WorkspaceIdentityGrant>,
@@ -728,18 +723,8 @@ fn apply_identity_grant(
     source_key: &str,
 ) -> Vec<&'static str> {
     let mut stripped = Vec::new();
-    assign_granted(
-        &mut run.sandbox_service_account,
-        grant.and_then(|g| g.sandbox_service_account.as_ref()),
-        "sandboxServiceAccount",
-        &mut stripped,
-    );
-    assign_granted(
-        &mut run.network_profile,
-        grant.and_then(|g| g.network_profile.as_ref()),
-        "networkProfile",
-        &mut stripped,
-    );
+    run.sandbox_service_account = grant.and_then(|g| g.sandbox_service_account.clone());
+    run.network_profile = grant.and_then(|g| g.network_profile.clone());
     assign_granted(
         &mut run.node_selector,
         grant.and_then(|g| g.node_selector.as_ref()),
@@ -751,7 +736,7 @@ fn apply_identity_grant(
             %repository_id,
             %source_key,
             field,
-            "Ignoring a repo-declared sandbox identity no grant allows"
+            "Ignoring a repo-declared nodeSelector no grant allows"
         );
     }
     stripped
@@ -857,8 +842,8 @@ fn run_config_from_entry(entry: &MoatlessWorkspaceEntry) -> RunConfig {
             .filter(|team| !team.is_empty()),
         docker_image: entry.docker_image.clone(),
         docker_access: entry.docker_access,
-        sandbox_service_account: entry.sandbox_service_account.clone(),
-        network_profile: entry.network_profile.clone(),
+        sandbox_service_account: None,
+        network_profile: None,
         node_selector: entry.node_selector.clone(),
         system_prompt: entry.system_prompt.clone(),
         setup_commands: entry

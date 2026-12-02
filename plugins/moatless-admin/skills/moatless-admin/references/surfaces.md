@@ -67,7 +67,7 @@ GitHub (every 30 minutes for a repository read without a credential).
 
 | File | Controls |
 |---|---|
-| `.moatless/workspaces.json` | `{version, workspaces: [...]}`. Per workspace: `key`, `name`, `repos`, `dockerImage`, `codeExecution.setupCommands`, `scripts`, `systemPrompt`, `resources`, `envVars` (no secrets), `languageServers`, `defaultModel`, `defaultEffort`, and the privileged `sandboxServiceAccount`, `networkProfile`, `nodeSelector`. A `"key": "default"` entry replaces the workspace every repository gets |
+| `.moatless/workspaces.json` | `{version, workspaces: [...]}`. Per workspace: `key`, `name`, `repos`, `dockerImage`, `codeExecution.setupCommands`, `scripts`, `systemPrompt`, `resources`, `envVars` (no secrets), `languageServers`, `defaultModel`, `defaultEffort`, and the privileged `nodeSelector`, which needs a grant. The sandbox identity comes only from the grant. A `"key": "default"` entry replaces the workspace every repository gets |
 | `skills` in a `workspaces.json` entry | When present, git owns that workspace's skill activations and replaces them on every sync. `"skills": {}` clears them; leaving the key out leaves them to the API |
 | `.moatless/loops/<name>/LOOP.md` | A loop: trigger, prompt, model. It lands inactive; `active` and the run-as user come only from `moat loops activate` |
 | `.agents/skills/*`, `.claude/skills/*` | The repository's own skills, loaded for any work on it with no activation record |
