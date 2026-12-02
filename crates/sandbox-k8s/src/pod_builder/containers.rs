@@ -6,7 +6,7 @@ use moatless_core::egress_zones::EgressZone;
 use super::env::{env_var, redact_url_userinfo};
 use super::placement::{resolve_sandbox_image, resolve_sandbox_size};
 use super::security::{app_security_context, privileged_security_context};
-use super::zone::{merge_java_proxy_options, zone_env, zone_for, zone_proxy_env};
+use super::zone::{merge_java_zone_options, zone_env, zone_for, zone_proxy_env};
 use super::*;
 
 /// Whether this repo opted into Docker access (privileged dind sidecar).
@@ -419,7 +419,7 @@ pub(super) fn build_sandbox_container(
         }
     }
     if let Some(zone) = zone {
-        merge_java_proxy_options(&mut env, zone);
+        merge_java_zone_options(&mut env, zone);
     }
 
     // Docker-in-Docker access (opt-in). Point the Docker CLI + Testcontainers at

@@ -21,6 +21,11 @@ const ZONE_CA_DIR: &str = "/etc/moatless/zone-ca";
 const ZONE_TRUST_DIR: &str = "/etc/moatless/zone-trust";
 /// The image's system bundle; Debian and Ubuntu path.
 const SYSTEM_BUNDLE: &str = "/etc/ssl/certs/ca-certificates.crt";
+/// The JDK's `cacerts` plus the zone CA, in [`ZONE_TRUST_DIR`]. Absent when
+/// the image has no `keytool`; the JVM then falls back to its own `cacerts`.
+const JAVA_TRUST_STORE: &str = "java-cacerts";
+/// The JDK's well-known default; the store holds only public certificates.
+const JAVA_TRUST_STORE_PASSWORD: &str = "changeit";
 
 /// The zone this plan's network profile selects, if any.
 pub(super) fn zone_for<'a>(config: &'a Config, plan: &ProvisionPlan) -> Option<&'a EgressZone> {
@@ -93,8 +98,24 @@ fn zone_no_proxy(zone: &EgressZone) -> String {
         .join(",")
 }
 
-/// The JVM's proxy flags: the JVM reads no `HTTPS_PROXY`. A CIDR in
-/// `NO_PROXY` has no `http.nonProxyHosts` form, so it is left out.
+/// The JVM's zone flags: the JVM reads neither `HTTPS_PROXY` nor
+/// `SSL_CERT_FILE`. `None` for a zone with no proxy and no CA.
+fn java_zone_options(zone: &EgressZone) -> Option<String> {
+    let trust = zone.ca_config_map.as_ref().map(|_| {
+        format!(
+            "-Djavax.net.ssl.trustStore={ZONE_TRUST_DIR}/{JAVA_TRUST_STORE} \
+             -Djavax.net.ssl.trustStorePassword={JAVA_TRUST_STORE_PASSWORD}"
+        )
+    });
+    let options = [java_proxy_options(zone), trust]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    (!options.is_empty()).then(|| options.join(" "))
+}
+
+/// The JVM's proxy flags. A CIDR in `NO_PROXY` has no `http.nonProxyHosts`
+/// form, so it is left out.
 fn java_proxy_options(zone: &EgressZone) -> Option<String> {
     let url = zone.proxy_url.as_deref()?;
     let (scheme, rest) = url.split_once("://").unwrap_or(("http", url));
@@ -120,12 +141,12 @@ fn java_proxy_options(zone: &EgressZone) -> Option<String> {
     ))
 }
 
-/// Appends the zone's [`java_proxy_options`] to the last `JAVA_TOOL_OPTIONS`
+/// Appends the zone's [`java_zone_options`] to the last `JAVA_TOOL_OPTIONS`
 /// in `env`, or adds it. Call it after every other env source: the JVM keeps
 /// the last value of a repeated `-D`, so the zone's flags win.
-pub(super) fn merge_java_proxy_options(env: &mut Vec<EnvVar>, zone: &EgressZone) {
+pub(super) fn merge_java_zone_options(env: &mut Vec<EnvVar>, zone: &EgressZone) {
     const KEY: &str = "JAVA_TOOL_OPTIONS";
-    let Some(options) = java_proxy_options(zone) else {
+    let Some(options) = java_zone_options(zone) else {
         return;
     };
     let existing = env
@@ -203,7 +224,17 @@ pub(super) struct ZoneTrust {
 /// bundle is the image's own plus the zone CA: a tool reaching a real
 /// certificate through the forward proxy must still verify it.
 const TRUST_PREPARE: &str = r#"set -eu
-cat "$1" "$2/ca.crt" > "$3/ca-bundle.crt""#;
+cat "$1" "$2/ca.crt" > "$3/ca-bundle.crt"
+if keytool=$(command -v keytool); then
+  home=$(dirname "$(dirname "$(readlink -f "$keytool")")")
+  cacerts=$home/lib/security/cacerts
+  [ -e "$cacerts" ] || cacerts=$home/jre/lib/security/cacerts
+  cp -L "$cacerts" "$3/$4.tmp" \
+    && keytool -J-Xmx32m -importcert -noprompt -alias moatless-zone-ca \
+      -file "$2/ca.crt" -keystore "$3/$4.tmp" -storepass "$5" >/dev/null \
+    && mv "$3/$4.tmp" "$3/$4" \
+    || rm -f "$3/$4.tmp"
+fi"#;
 
 /// `None` for a zone that names no CA.
 pub(super) fn zone_trust(
@@ -237,8 +268,11 @@ pub(super) fn zone_trust(
         ..Default::default()
     };
     let envelope = BTreeMap::from([
-        ("cpu".to_string(), Quantity("100m".to_string())),
-        ("memory".to_string(), Quantity("64Mi".to_string())),
+        // `keytool` starts a JVM; at 100m it takes about 20 seconds.
+        ("cpu".to_string(), Quantity("500m".to_string())),
+        // Covers the JVM's metaspace and code cache, which `-Xmx` does not cap:
+        // an OOM kill fails the pod, not just `keytool`.
+        ("memory".to_string(), Quantity("128Mi".to_string())),
     ]);
     let init = Container {
         name: "prepare-zone-trust".to_string(),
@@ -253,6 +287,8 @@ pub(super) fn zone_trust(
                 SYSTEM_BUNDLE,
                 ZONE_CA_DIR,
                 ZONE_TRUST_DIR,
+                JAVA_TRUST_STORE,
+                JAVA_TRUST_STORE_PASSWORD,
             ]
             .map(str::to_string)
             .to_vec(),

@@ -268,8 +268,23 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
         "a zone without proxyUrl takes no Squid proxy either"
     );
 
+    // No proxyUrl here, so the trust store flags are the whole value.
+    assert_eq!(
+        value("JAVA_TOOL_OPTIONS").as_deref(),
+        Some(
+            "-Djavax.net.ssl.trustStore=/etc/moatless/zone-trust/java-cacerts \
+             -Djavax.net.ssl.trustStorePassword=changeit"
+        )
+    );
+
     let init = spec.init_containers.as_ref().unwrap();
-    assert!(init.iter().any(|c| c.name == "prepare-zone-trust"));
+    let prepare = init
+        .iter()
+        .find(|c| c.name == "prepare-zone-trust")
+        .unwrap();
+    let command = prepare.command.as_deref().unwrap();
+    assert!(command[2].contains("keytool"), "{command:?}");
+    assert_eq!(command[7..], ["java-cacerts", "changeit"]);
     let volumes = spec.volumes.as_ref().unwrap();
     let ca = volumes.iter().find(|v| v.name == "zone-ca").unwrap();
     assert_eq!(ca.config_map.as_ref().unwrap().name, "zone-ca");
