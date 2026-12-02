@@ -207,6 +207,9 @@ jobs:
               - 'Cargo.toml'
               - 'Cargo.lock'
               - 'docker/Dockerfile.backend-cross'
+              # The chart publishes under the backend build's version, so a
+              # chart change builds a backend to version it.
+              - 'k8s/helm/moatless/**'
               - '.github/workflows/ci.yml'
             # The sandbox filters below gate the sandbox images; the binaries are
             # gated by the `sandbox-binaries` step. `.github/workflows/ci.yml` is
@@ -1993,16 +1996,38 @@ jobs:
         run: |
           echo "### Prerelease image: \`${PRERELEASE_REGISTRY}/moatless-backend:${{ steps.tags.outputs.sha }}\`" >> "$GITHUB_STEP_SUMMARY"
 
+  # ── Publish the chart under the main build's version ──
+  # The deployment moves chart and backend to one version together. Through
+  # soap-platform-ci's audited workflow: only its `GHA-HelmPush-moatless` role
+  # may push `helm-charts/moatless`, and only from `main`.
+  publish-prerelease-chart:
+    name: Publish prerelease Helm chart
+    needs: publish-prerelease-backend
+    if: >-
+      !cancelled() && github.event_name == 'push' &&
+      needs.publish-prerelease-backend.result == 'success' &&
+      needs.publish-prerelease-backend.outputs.version != ''
+    permissions:
+      contents: read
+      id-token: write
+    uses: soaplabs/soap-platform-ci/.github/workflows/publish-helm-ecr.yml@main
+    with:
+      service-name: moatless
+      chart-path: k8s/helm/moatless
+      image-tag: ${{ needs.publish-prerelease-backend.outputs.version }}
+
   # ── Tag the main build's version and announce it to the deployment ──
   # The deployment reads the version from the `prerelease/<version>` git tag.
-  # Never a `v*` tag: that is a Docker Hub release.
+  # Never a `v*` tag: that is a Docker Hub release. Waits for the chart, which
+  # the deployment pins at the same version.
   release-prerelease-backend:
     name: Tag prerelease and notify deployment
-    needs: publish-prerelease-backend
+    needs: [publish-prerelease-backend, publish-prerelease-chart]
     if: >-
       !cancelled() && github.event_name == 'push' &&
       vars.RELEASE_DISPATCH_REPOSITORY != '' &&
       needs.publish-prerelease-backend.result == 'success' &&
+      needs.publish-prerelease-chart.result == 'success' &&
       needs.publish-prerelease-backend.outputs.version != ''
     runs-on: ubuntu-latest
     # The App key is readable only from this environment (main, hotfix/**).

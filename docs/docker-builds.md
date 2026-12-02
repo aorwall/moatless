@@ -95,12 +95,20 @@ A backend built by a push to `main`, after the Rust tests pass, is also
 tagged with its version: `MAJOR.MINOR` from the `[workspace.package]` version
 in `Cargo.toml`, and the commit count as the patch. A dispatch skips the tests,
 so it gets no version. To move `MAJOR.MINOR`, change the `Cargo.toml` version.
+A change to `k8s/helm/moatless` also builds a backend, so it gets a version.
+
+`publish-prerelease-chart` then publishes the Helm chart at that version, as
+both `version` and `appVersion`, to the platform ECR
+`helm-charts/moatless`. It calls soap-platform-ci's `publish-helm-ecr.yml`,
+whose `GHA-HelmPush-moatless` role is the only one that may push there, and
+which runs only on `main`. The repository is immutable: a version already
+there is skipped.
 
 When `RELEASE_DISPATCH_REPOSITORY` is set, `release-prerelease-backend` then
 tags that commit `prerelease/<version>` and sends that repository an
 `image-release` dispatch carrying `RELEASE_DISPATCH_TARGET` and the version, so
-a deployment can roll the version out. It mints its token in the `gitops-app`
-environment.
+a deployment can roll the backend and the chart out at that version. It waits
+for the chart, and mints its token in the `gitops-app` environment.
 
 A `workflow_dispatch` publishes nothing to Docker Hub.
 
