@@ -77,6 +77,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::process::exit(match error {
             moatless_sandbox::init::InitError::Permanent(_) => 78,
             moatless_sandbox::init::InitError::Transient(_) => 1,
+            // sysexits `EX_NOPERM`; `pod_watcher::event::TOKENS_EXPIRED_EXIT_CODE`.
+            moatless_sandbox::init::InitError::TokensExpired(_) => 77,
         });
     }
     result

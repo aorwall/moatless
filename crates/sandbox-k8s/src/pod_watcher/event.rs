@@ -2,13 +2,19 @@
 
 use super::diagnostics::{emit_turn_interrupted, fetch_sandbox_logs};
 use super::observed::{extract_task_id, format_sandbox_lifecycle_message, record_sandbox_startup};
-use super::remediation::{CleanExitAction, clean_exit_action, crash_autostop};
+use super::remediation::{
+    CleanExitAction, TokenRestart, clean_exit_action, crash_autostop, restart_with_fresh_tokens,
+};
 use super::watch::WatcherDeps;
 use super::*;
 
 /// Exit code used by the sandbox to signal a permanent init failure (sysexits
 /// `EX_CONFIG`).
 pub(super) const PERMANENT_FAILURE_EXIT_CODE: i32 = 78;
+
+/// Exit code the sandbox uses when every token it holds has expired (sysexits
+/// `EX_NOPERM`), as in a pod the Deployment replaced after an eviction.
+pub(super) const TOKENS_EXPIRED_EXIT_CODE: i32 = 77;
 
 /// Return sibling pod states for a given `task_id`, excluding a specific pod.
 pub(super) fn sibling_pods_for_task<'a>(
@@ -316,6 +322,7 @@ pub(super) async fn process_watcher_event(
                 // Carry a still-pending auto-stop so a failed scale-to-0 is
                 // retried on this event (see the auto-stop block below).
                 new_state.auto_stop_pending = prev.auto_stop_pending;
+                new_state.token_restart_requested = prev.token_restart_requested;
             }
             // Start (or carry over) the GC clock for pods in the terminal
             // Failed phase — K8s never removes them on its own.
@@ -480,6 +487,62 @@ pub(super) async fn process_watcher_event(
                 // Mark the auto-stop as pending; the shared block below performs
                 // (and retries) the scale-to-0 so a transient failure isn't lost.
                 new_state.auto_stop_pending = true;
+            }
+
+            // Exit 77: the pod came up with expired tokens. A restart through
+            // the lifecycle mints fresh ones into the Deployment template; a
+            // failed one is reported and left to the auto-stop block below.
+            if has_terminated
+                && !is_intentional_stop
+                && new_state.exit_code == Some(TOKENS_EXPIRED_EXIT_CODE)
+                && !new_state.token_restart_requested
+            {
+                new_state.token_restart_requested = true;
+                warn!(
+                    task_id = %task_id,
+                    pod_name = %pod_name,
+                    "Sandbox tokens expired (exit 77), restarting with fresh ones"
+                );
+                let (status, message, error) = match restart_with_fresh_tokens(deps, &task_id).await
+                {
+                    TokenRestart::Restarted => (
+                        SandboxStatus::Initializing,
+                        "The sandbox's auth tokens expired; restarted it with fresh ones"
+                            .to_string(),
+                        None,
+                    ),
+                    TokenRestart::Failed(e) => {
+                        new_state.auto_stop_pending = true;
+                        let message = format!(
+                            "The sandbox's auth tokens expired and the restart with fresh \
+                             ones failed; stopping it: {e}"
+                        );
+                        (SandboxStatus::Error, message.clone(), Some(message))
+                    }
+                    TokenRestart::NoLifecycle => {
+                        new_state.auto_stop_pending = true;
+                        (
+                            SandboxStatus::Error,
+                            "The sandbox's auth tokens expired; stopping it".to_string(),
+                            None,
+                        )
+                    }
+                };
+                event_publisher
+                    .publish_sandbox_event_with_payload(
+                        &task_id,
+                        status,
+                        &SandboxEventPayload {
+                            message,
+                            lifecycle_event: Some("token_restart".to_string()),
+                            error,
+                            exit_code: new_state.effective_exit_code(),
+                            node_name: new_state.node_name.clone(),
+                            disruption_reason: new_state.disruption_reason.clone(),
+                            ..Default::default()
+                        },
+                    )
+                    .await;
             }
 
             if max_crash_restart_count > 0

@@ -422,3 +422,39 @@ async fn rejected_replacements_restate_no_published_failure() {
         2
     );
 }
+
+/// Without a lifecycle handle there is nothing to restart through, so an
+/// exit-77 pod is auto-stopped as an exit-78 one is, and asked for once.
+#[tokio::test]
+async fn expired_tokens_without_a_lifecycle_fall_back_to_auto_stop() {
+    use moatless_core::events::test_support::RecordingPublisher;
+
+    let _ = rustls::crypto::aws_lc_rs::default_provider().install_default();
+    let config = kube::Config::new("http://127.0.0.1:9".parse().expect("valid url"));
+    let k8s = K8sClient {
+        client: kube::Client::try_from(config).expect("client"),
+        namespace: Arc::new("test".to_string()),
+    };
+    let deps = WatcherDeps {
+        node_archive_enabled: false,
+        lifecycle: None,
+        storage_fallback: None,
+    };
+    let publisher = RecordingPublisher::new();
+    let mut pod_states = HashMap::new();
+    let mut expired = task_pod("pod-0", "Running", false, None);
+    if let Some(status) = expired.status.as_mut() {
+        status.container_statuses = Some(vec![terminated_container("sandbox", "Error", 77)]);
+    }
+
+    for event in [
+        watcher::Event::Apply(task_pod("pod-0", "Pending", false, None)),
+        watcher::Event::Apply(expired),
+    ] {
+        process_watcher_event(&k8s, &event, &mut pod_states, &publisher, 0, &deps).await;
+    }
+
+    let state = &pod_states["pod-0"];
+    assert!(state.token_restart_requested);
+    assert!(state.auto_stop_pending);
+}

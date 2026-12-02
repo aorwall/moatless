@@ -26,6 +26,30 @@ pub(super) async fn crash_autostop(deps: &WatcherDeps, task_id: &str) -> bool {
     }
 }
 
+/// How [`restart_with_fresh_tokens`] ended.
+pub(super) enum TokenRestart {
+    Restarted,
+    Failed(String),
+    /// DB-less: no intent owner to restart through.
+    NoLifecycle,
+}
+
+/// Restart an exit-77 sandbox through the lifecycle, which mints fresh tokens.
+/// Cannot loop: a restarted pod's token is fresh for
+/// `SANDBOX_BOOTSTRAP_TOKEN_TTL_SECS`, and a fresh token refused exits 78.
+pub(super) async fn restart_with_fresh_tokens(deps: &WatcherDeps, task_id: &str) -> TokenRestart {
+    let Some(lifecycle) = deps.lifecycle.as_ref() else {
+        return TokenRestart::NoLifecycle;
+    };
+    match lifecycle.restart(task_id).await {
+        Ok(_) => TokenRestart::Restarted,
+        Err(e) => {
+            warn!(task_id = %task_id, error = %e, "Restart with fresh tokens failed");
+            TokenRestart::Failed(e.to_string())
+        }
+    }
+}
+
 /// What to do with the Deployment when a sandbox pod exits cleanly (exit 0
 /// after SIGTERM). See the call site for why a clean exit is ambiguous.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -33,12 +33,19 @@ pub enum CredentialFetchError {
     /// this sandbox holds, and a retry or restart offers the same set. Surface
     /// an actionable error and stop the crash loop.
     Permanent(String),
+    /// The backend refused every token and the pod's bootstrap token has
+    /// expired: a replacement pod built from a stale Deployment template, as
+    /// after an eviction. Fresh tokens fix it, so the pod watcher restarts the
+    /// sandbox rather than stopping it.
+    TokensExpired(String),
 }
 
 impl std::fmt::Display for CredentialFetchError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Transient(msg) | Self::Permanent(msg) => f.write_str(msg),
+            Self::Transient(msg) | Self::Permanent(msg) | Self::TokensExpired(msg) => {
+                f.write_str(msg)
+            }
         }
     }
 }
@@ -250,8 +257,19 @@ pub async fn fetch_and_apply_credentials_with_mode(
                     // Every token this pod holds has been refused, and all are
                     // fixed for its lifetime — a retry, or a K8s restart into
                     // the same env and file, presents the same set again. Only
-                    // re-provisioning mints new ones, so fail permanently and
-                    // let the pod watcher stop the crash loop.
+                    // re-provisioning mints new ones.
+                    if state
+                        .config
+                        .bootstrap_token
+                        .as_deref()
+                        .is_some_and(|token| token_expired(token, unix_now()))
+                    {
+                        return Err(CredentialFetchError::TokensExpired(format!(
+                            "every auth token this sandbox holds has expired; the pod \
+                             watcher restarts it with fresh ones (credential fetch \
+                             failed: {e})"
+                        )));
+                    }
                     return Err(CredentialFetchError::Permanent(format!(
                         "backend rejected every auth token this sandbox holds; redeploy \
                          the task (`moat tasks redeploy`) to re-provision it with fresh \
@@ -293,6 +311,35 @@ fn fallback_tokens(config: &Config, mode: PersistMode) -> Vec<String> {
             .collect(),
         PersistMode::Refresh => Vec::new(),
     }
+}
+
+/// Seconds since the Unix epoch, the unit of a JWT `exp` claim.
+fn unix_now() -> u64 {
+    u64::try_from(chrono::Utc::now().timestamp()).unwrap_or(0)
+}
+
+/// Whether the JWT `token`'s `exp` claim is at or before `now`.
+///
+/// Reads the claims without verifying the signature: the answer only picks
+/// which failure init reports, never whether a token is trusted. A token whose
+/// claims cannot be read counts as unexpired, so its refusal stays permanent.
+fn token_expired(token: &str, now: u64) -> bool {
+    use base64::Engine as _;
+
+    #[derive(serde::Deserialize)]
+    struct Claims {
+        exp: u64,
+    }
+    token
+        .split('.')
+        .nth(1)
+        .and_then(|payload| {
+            base64::engine::general_purpose::URL_SAFE_NO_PAD
+                .decode(payload)
+                .ok()
+        })
+        .and_then(|json| serde_json::from_slice::<Claims>(&json).ok())
+        .is_some_and(|claims| claims.exp <= now)
 }
 
 /// Whether the backend refused the auth token on an *initial* fetch.
@@ -455,6 +502,7 @@ mod tests {
         exposed_user_token_paths, fallback_tokens, filter_agent_credentials,
         gateway_api_key_helper, is_auth_rejection, persist_agent_credentials,
         persist_user_auth_token, purge_exposed_user_tokens, terminal_rejection_reason,
+        token_expired,
     };
     use crate::config::{Config, test_support::minimal_config};
 
@@ -464,6 +512,29 @@ mod tests {
         let path = config.persisted_user_token_path();
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(path, token).unwrap();
+    }
+
+    /// A JWT whose payload carries `claims`; header and signature are filler.
+    fn jwt_with_claims(claims: &str) -> String {
+        use base64::Engine as _;
+        let payload = base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(claims);
+        format!("eyJhbGciOiJIUzI1NiJ9.{payload}.signature")
+    }
+
+    #[test]
+    fn token_expired_reads_the_exp_claim() {
+        let token = jwt_with_claims(r#"{"sub":"u","exp":1000}"#);
+        assert!(!token_expired(&token, 999));
+        assert!(token_expired(&token, 1000));
+        assert!(token_expired(&token, 5000));
+    }
+
+    #[test]
+    fn a_token_without_readable_claims_is_not_expired() {
+        // Unreadable must not turn a permanent refusal into a restart loop.
+        assert!(!token_expired("not-a-jwt", u64::MAX));
+        assert!(!token_expired("a.%%%.c", u64::MAX));
+        assert!(!token_expired(&jwt_with_claims(r#"{"sub":"u"}"#), u64::MAX));
     }
 
     #[test]

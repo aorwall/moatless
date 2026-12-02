@@ -86,6 +86,10 @@ pub(crate) struct PodObservedState {
     /// and sweep. Without that, a failed scale is lost and the threshold
     /// crossing never re-fires, so the pod crash-loops forever.
     pub(super) auto_stop_pending: bool,
+    /// Fire-once guard: an exit-77 restart with fresh tokens was requested for
+    /// this pod. Without it each container restart before the scale-down lands
+    /// would queue another restart.
+    pub(super) token_restart_requested: bool,
     /// Sandbox status most recently published from this pod's lifecycle
     /// transitions, carried across Apply events.
     ///
@@ -268,6 +272,7 @@ pub(crate) fn extract_pod_observed_state(
         failed_since_ms: None,
         gc_requested: false,
         auto_stop_pending: false,
+        token_restart_requested: false,
         last_published_sandbox_status: None,
     }
 }
