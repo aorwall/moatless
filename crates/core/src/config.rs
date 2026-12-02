@@ -281,7 +281,7 @@ pub struct SandboxConfig {
     /// Runs the sandbox and server containers as non-root via a pod
     /// securityContext (env `K8S_SANDBOX_RUN_AS_NON_ROOT`, default `false`).
     ///
-    /// The `dind` sidecar still runs as root.
+    /// The `dind` sidecar still runs as root of its pod's user namespace.
     pub run_as_non_root: bool,
     /// Size cap for the `shared-data` emptyDir mounted at `/opt/moatless/data`;
     /// without it, growth is unbounded and can evict the node.
@@ -447,11 +447,11 @@ pub struct SandboxConfig {
     pub cache_host_root: String,
     /// Backend Service host for sandboxes. Env `K8S_BACKEND_SERVICE_HOST`.
     pub backend_service_host: String,
-    /// Image for the privileged `dind` sidecar attached when a repo sets
-    /// `dockerAccess: true`. Env `K8S_SANDBOX_DOCKER_DIND_IMAGE`. Must be
-    /// allowlisted by any registry-restricting admission policy, and Docker
-    /// 25 or newer: the sidecar passes `--feature=` to `dockerd`, which an
-    /// older one rejects at startup rather than ignoring.
+    /// Image for the `dind` sidecar of a `dockerAccess` repo. Env
+    /// `K8S_SANDBOX_DOCKER_DIND_IMAGE`. Needs Docker 25 or newer (an older
+    /// `dockerd` rejects `--feature=`), the `docker` CLI for the readiness
+    /// probe, and a `runc` on `PATH` for `DIND_START` to replace. Allowlist it
+    /// in any registry-restricting admission policy.
     pub docker_dind_image: String,
     /// Size cap for the `dind` sidecar's `/var/lib/docker` emptyDir when
     /// `resources.dockerStorageMode` is `emptyDir`.

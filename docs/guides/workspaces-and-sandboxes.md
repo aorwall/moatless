@@ -159,7 +159,7 @@ Requests reserve capacity, and the scheduler packs nodes by them, so requests ar
 
 A deployment can run sandbox pods on a spot node pool. A spot reclaim mid-turn kills the agent's turn, so loops that run unattended can ask for an on-demand pool with `nodeSelector`, which is an admin-only field. The runbook `docs/runbooks/sandbox-node-pools.md` covers how the pool, its taint and the Helm tolerations fit together. A loop that sets `stopWhenDone` stops its sandbox when the agent finishes, so the node can be released.
 
-Docker is off unless a workspace sets `dockerAccess: true`. The sandbox then gets a privileged Docker-in-Docker sidecar. Its storage is `dockerStorage`, with `dockerStorageMode` choosing where it lives.
+Docker is off unless a workspace sets `dockerAccess: true`. The sandbox then gets a Docker-in-Docker sidecar in a user-namespaced pod, so its root has no privilege on the node. A container it runs cannot use `--privileged`, and `-m` and `--cpus` have no effect on it: the sidecar's own limits cap them all. Its storage is `dockerStorage`, with `dockerStorageMode` choosing where it lives.
 
 ## Security boundaries
 

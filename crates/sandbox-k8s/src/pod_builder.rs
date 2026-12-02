@@ -4,8 +4,8 @@
 
 use super::naming::generate_pod_name;
 use k8s_openapi::api::core::v1::{
-    Affinity, Capabilities, Container, ContainerPort, EmptyDirVolumeSource, EnvVar, HTTPGetAction,
-    HostPathVolumeSource, NodeAffinity, NodeSelectorRequirement, NodeSelectorTerm,
+    Affinity, Capabilities, Container, ContainerPort, EmptyDirVolumeSource, EnvVar, ExecAction,
+    HTTPGetAction, HostPathVolumeSource, NodeAffinity, NodeSelectorRequirement, NodeSelectorTerm,
     PersistentVolumeClaimVolumeSource, Pod, PodSecurityContext, PodSpec, PreferredSchedulingTerm,
     Probe, ResourceRequirements, SeccompProfile, SecurityContext, TCPSocketAction, Toleration,
     Volume, VolumeMount,

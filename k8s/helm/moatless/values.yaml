@@ -809,8 +809,8 @@ kubernetes:
   inactivityTimeoutMinutes: 15
   # -- Run the sandbox container as the non-root `moatless` user
   #    (UID/GID 1000) via a pod-level securityContext (runAsNonRoot, fsGroup: 1000,
-  #    seccompProfile: RuntimeDefault). The privileged `dind` sidecar keeps running
-  #    as root. Set false only for images whose workloads need root, which also
+  #    seccompProfile: RuntimeDefault). The `dind` sidecar keeps running as root
+  #    of its pod's user namespace. Set false only for images whose workloads need root, which also
   #    adds back DAC_OVERRIDE. Maps to K8S_SANDBOX_RUN_AS_NON_ROOT.
   sandboxRunAsNonRoot: true
   # -- Size cap for the shared `/opt/moatless/data` emptyDir (events, screenshots,

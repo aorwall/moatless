@@ -51,8 +51,8 @@ pub(crate) fn validate_service_account(
 /// is enabled; `None` leaves containers running as root.
 ///
 /// Runs containers as non-root `moatless` (UID/GID 1000) with `RuntimeDefault`
-/// seccomp and `fsGroup: 1000`; the privileged `dind` sidecar overrides back to
-/// root at the container level (see [`privileged_security_context`]).
+/// seccomp and `fsGroup: 1000`; the `dind` sidecar overrides back to root at
+/// the container level (see [`dind_security_context`]).
 pub(super) fn pod_security_context(config: &Config) -> Option<PodSecurityContext> {
     config.sandbox.run_as_non_root.then(|| PodSecurityContext {
         run_as_user: Some(1000),
@@ -72,17 +72,29 @@ pub(super) fn pod_security_context(config: &Config) -> Option<PodSecurityContext
     })
 }
 
-/// Privileged security context for the `dind` sidecar.
-///
-/// Pins `runAsUser: 0`/`runAsNonRoot: false` so it stays root (needed for
-/// `dockerd`) even when the pod-level context enables `runAsNonRoot`, or the
-/// kubelet would reject it; used only here, never by
-/// [`app_security_context`]'s containers.
-pub(super) fn privileged_security_context() -> SecurityContext {
+/// The `dind` sidecar's context, safe only with `hostUsers: false`, which maps
+/// its root and capabilities to an unprivileged range on the node. `dockerd`
+/// needs `SYS_ADMIN` to mount, `NET_ADMIN` for its bridge, `SYS_PTRACE` to open
+/// a non-root container's namespaces, and an unmasked `/proc` for network
+/// sysctls. Explicit root survives a pod-level `runAsNonRoot`.
+pub(super) fn dind_security_context() -> SecurityContext {
     SecurityContext {
-        privileged: Some(true),
+        privileged: Some(false),
         run_as_user: Some(0),
         run_as_non_root: Some(false),
+        capabilities: Some(Capabilities {
+            add: Some(
+                ["SYS_ADMIN", "NET_ADMIN", "SYS_PTRACE"]
+                    .map(str::to_string)
+                    .to_vec(),
+            ),
+            drop: None,
+        }),
+        proc_mount: Some("Unmasked".to_string()),
+        seccomp_profile: Some(SeccompProfile {
+            type_: "RuntimeDefault".to_string(),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }

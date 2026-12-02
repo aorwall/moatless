@@ -5,35 +5,49 @@ use moatless_core::egress_zones::EgressZone;
 
 use super::env::{env_var, redact_url_userinfo};
 use super::placement::{resolve_sandbox_image, resolve_sandbox_size};
-use super::security::{app_security_context, privileged_security_context};
+use super::security::{app_security_context, dind_security_context};
 use super::zone::{merge_java_zone_options, zone_env, zone_for, zone_proxy_env};
 use super::*;
 
-/// Whether this repo opted into Docker access (privileged dind sidecar).
+/// Whether this repo opted into Docker access (the `dind` sidecar).
 ///
 /// Reuses the existing `RepoConfig.docker_access` flag (already honoured by the
-/// Docker provider via a socket mount); in K8s mode it means a privileged
-/// `dind` sidecar instead. Defaults to `false`, so sandboxes stay hardened
-/// unless a repo opts in.
+/// Docker provider via a socket mount); in K8s mode it means a `dind` sidecar
+/// in a user-namespaced pod instead. Defaults to `false`.
 pub(super) fn docker_access_enabled(plan: &ProvisionPlan) -> bool {
     plan.repo_config.docker_access.unwrap_or(false)
 }
 
-/// Seeding an image's `VOLUME` copies `security.selinux`, which the dind's
-/// Bottlerocket `control_t` may not relabel (`EACCES`, fatal to moby). A
-/// `context=` overlay on `volumes` answers `ENOTSUP`, which moby skips; a node
-/// lacking `local_t` refuses the mount and dockerd starts without it.
-const DIND_START: &str = r#"D=/var/lib/docker; O="$D/.volumes-overlay"
+/// Where the `dind-runtime` init container leaves crun for the sidecar.
+const DIND_RUNTIME_DIR: &str = "/opt/moatless-dind";
+
+/// Where `Dockerfile.sandbox-base` puts the static crun.
+const CRUN_IN_SANDBOX_IMAGE: &str = "/usr/local/lib/moatless/dind/crun";
+
+/// Starts `dockerd` as root of the pod's user namespace. That namespace does
+/// not own the cgroup tree, so crun runs with cgroups disabled (`-m` has no
+/// effect), and `RuntimeDefault` seccomp refuses `keyctl` and `pivot_root`.
+/// `BuildKit` calls `runc` by name, so the wrapper replaces `runc` itself. The
+/// `context=` overlay serves SELinux-labelled nodes; AL2023 refuses the mount.
+const DIND_START: &str = r#"set -eu
+umount /sys/fs/cgroup && mount -t cgroup2 cgroup2 /sys/fs/cgroup
+install -m 755 /opt/moatless-dind/crun /usr/local/bin/crun
+cat > "$(command -v runc)" <<'EOF'
+#!/bin/sh
+for a; do shift; if [ "$a" = create ] || [ "$a" = run ]; then set -- "$@" "$a" --no-new-keyring --no-pivot; else set -- "$@" "$a"; fi; done
+exec /usr/local/bin/crun --cgroup-manager=disabled "$@"
+EOF
+D=/var/lib/docker; O="$D/.volumes-overlay"
 mkdir -p "$D/volumes" "$O/upper" "$O/work"
 mountpoint -q "$D/volumes" || mount -t overlay overlay \
   -o "lowerdir=$D/volumes,upperdir=$O/upper,workdir=$O/work,context=system_u:object_r:local_t:s0" \
   "$D/volumes" || echo "dind: no SELinux volumes overlay; seeding a VOLUME may fail" >&2
-exec dockerd-entrypoint.sh "$@""#;
+exec "$@""#;
 
-/// Build the privileged `dind` (docker-in-docker) sidecar container.
+/// Build the `dind` (docker-in-docker) sidecar container.
 ///
-/// Runs `dockerd` without TLS on `tcp://0.0.0.0:2375`, reachable only inside
-/// the pod's network namespace, plus the default socket; layers persist on the
+/// Runs `dockerd` without TLS on `tcp://127.0.0.1:2375`, so only the pod's own
+/// containers reach it, plus the default socket; layers persist on the
 /// `docker-storage` volume. The agent container keeps `app_security_context`.
 ///
 /// In a zone with a forward proxy, `dockerd` pulls through it too.
@@ -66,8 +80,6 @@ pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -
         name: "dind".to_string(),
         image: Some(config.sandbox.docker_dind_image.clone()),
         image_pull_policy: Some(config.sandbox.image_pull_policy.clone()),
-        // `DIND_START` ends in the image's `dockerd-entrypoint.sh`, which does
-        // the cgroup/iptables setup before exec'ing the `dockerd` in args.
         command: Some(vec![
             "sh".to_string(),
             "-c".to_string(),
@@ -76,33 +88,36 @@ pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -
         ]),
         args: Some(vec![
             "dockerd".to_string(),
-            "--host=tcp://0.0.0.0:2375".to_string(),
+            "--host=tcp://127.0.0.1:2375".to_string(),
             "--host=unix:///var/run/docker.sock".to_string(),
             "--tls=false".to_string(),
             // Back to the overlay2 graphdriver: Docker 29 defaults to the
             // containerd image store, whose copier treats a refused xattr as
-            // fatal, so on these SELinux-labelled nodes every layer unpack dies
+            // fatal, so on an SELinux-labelled node every layer unpack dies
             // with `failed to set xattr "security.selinux"`. A `VOLUME` seed
             // still copies it whatever the driver: see `DIND_START`.
             "--feature=containerd-snapshotter=false".to_string(),
         ]),
-        // Disable the entrypoint's automatic TLS cert generation so it listens
-        // in plaintext on 2375.
-        env: Some(
-            std::iter::once(env_var("DOCKER_TLS_CERTDIR", ""))
-                .chain(zone.map_or_default(zone_proxy_env))
-                .collect(),
-        ),
-        security_context: Some(privileged_security_context()),
-        volume_mounts: Some(vec![VolumeMount {
-            name: "docker-storage".to_string(),
-            mount_path: "/var/lib/docker".to_string(),
-            ..Default::default()
-        }]),
-        readiness_probe: Some(Probe {
-            tcp_socket: Some(TCPSocketAction {
-                port: IntOrString::Int(2375),
+        env: Some(zone.map_or_default(zone_proxy_env)),
+        security_context: Some(dind_security_context()),
+        volume_mounts: Some(vec![
+            VolumeMount {
+                name: "docker-storage".to_string(),
+                mount_path: "/var/lib/docker".to_string(),
                 ..Default::default()
+            },
+            VolumeMount {
+                name: "dind-runtime".to_string(),
+                mount_path: DIND_RUNTIME_DIR.to_string(),
+                read_only: Some(true),
+                ..Default::default()
+            },
+        ]),
+        // An exec probe: the kubelet's TCP probe dials the pod IP, where
+        // `dockerd` does not listen.
+        readiness_probe: Some(Probe {
+            exec: Some(ExecAction {
+                command: Some(vec!["docker".to_string(), "version".to_string()]),
             }),
             period_seconds: Some(5),
             failure_threshold: Some(6),
@@ -162,6 +177,37 @@ pub(super) fn build_tmp_init_container(config: &Config, plan: &ProvisionPlan) ->
         }),
         ..Default::default()
     })
+}
+
+/// The `dind-runtime` init container: copies crun from the deployment's
+/// sandbox image, not the repo's, since a repo's own `dockerImage` may lack it.
+pub(super) fn build_dind_runtime_init_container(config: &Config) -> Container {
+    let envelope = BTreeMap::from([
+        ("cpu".to_string(), Quantity("100m".to_string())),
+        ("memory".to_string(), Quantity("64Mi".to_string())),
+    ]);
+    Container {
+        name: "dind-runtime".to_string(),
+        image: Some(config.sandbox.image.clone()),
+        image_pull_policy: Some(config.sandbox.image_pull_policy.clone()),
+        command: Some(vec![
+            "cp".to_string(),
+            CRUN_IN_SANDBOX_IMAGE.to_string(),
+            format!("{DIND_RUNTIME_DIR}/crun"),
+        ]),
+        security_context: Some(app_security_context(config)),
+        volume_mounts: Some(vec![VolumeMount {
+            name: "dind-runtime".to_string(),
+            mount_path: DIND_RUNTIME_DIR.to_string(),
+            ..Default::default()
+        }]),
+        resources: Some(ResourceRequirements {
+            limits: Some(envelope.clone()),
+            requests: Some(envelope),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
 }
 
 /// Overlay a per-repo resource override onto the configured defaults, field
@@ -423,7 +469,7 @@ pub(super) fn build_sandbox_container(
     }
 
     // Docker-in-Docker access (opt-in). Point the Docker CLI + Testcontainers at
-    // the privileged `dind` sidecar over the shared pod network namespace, and
+    // the `dind` sidecar over the shared pod network namespace, and
     // disable Ryuk — its socket-reaper doesn't play well with the dind topology
     // (same as the CI runners). The sidecar itself is added in `build_pod`.
     if docker_access_enabled(plan) {

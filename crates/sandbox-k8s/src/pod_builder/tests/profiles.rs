@@ -459,7 +459,6 @@ fn a_zone_dind_sidecar_uses_the_zone_proxy() {
         value("NO_PROXY").as_deref(),
         Some("localhost,.svc.cluster.local,10.0.0.0/8")
     );
-    assert_eq!(value("DOCKER_TLS_CERTDIR").as_deref(), Some(""));
 }
 
 /// A privileged zone refuses the `dind` sidecar; an ordinary zone keeps it.

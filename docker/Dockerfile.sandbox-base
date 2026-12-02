@@ -169,6 +169,21 @@ RUN ARCH=$(dpkg --print-architecture) && \
     curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" -o /usr/local/bin/kubectl && \
     chmod +x /usr/local/bin/kubectl
 
+# Static crun for the unprivileged `dind` sidecar, which runs the upstream
+# Docker image: a `dind-runtime` init container copies it from this image
+# (`crates/sandbox-k8s/src/pod_builder/containers.rs::DIND_START`).
+# renovate: datasource=github-releases depName=containers/crun
+ARG CRUN_VERSION=1.31
+ARG CRUN_SHA256_AMD64=44d493d4b00914ea2f153631ad825c7653aacfa09c373c50dfe08c61258ede9d
+ARG CRUN_SHA256_ARM64=2fd023c8a110edd31a2eb2617a3d7633d2615364938250c89cb13fffd9f0ed38
+RUN ARCH=$(dpkg --print-architecture) && \
+    case "$ARCH" in amd64) SUM="$CRUN_SHA256_AMD64" ;; arm64) SUM="$CRUN_SHA256_ARM64" ;; *) exit 1 ;; esac && \
+    mkdir -p /usr/local/lib/moatless/dind && \
+    curl -fsSL "https://github.com/containers/crun/releases/download/${CRUN_VERSION}/crun-${CRUN_VERSION}-linux-${ARCH}-disable-systemd" \
+      -o /usr/local/lib/moatless/dind/crun && \
+    echo "${SUM}  /usr/local/lib/moatless/dind/crun" | sha256sum -c - && \
+    chmod 755 /usr/local/lib/moatless/dind/crun
+
 # yq v4 (mikefarah/yq, Go) — the YAML counterpart to jq, used by repo skills
 # that read Helm values and other manifests. Ubuntu's `yq` package is a
 # different, incompatible Python tool, so this is a pinned binary.

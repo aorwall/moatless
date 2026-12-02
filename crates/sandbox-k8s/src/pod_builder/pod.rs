@@ -2,8 +2,8 @@
 //! rebuild is needed, and the generation stamped on it.
 
 use super::containers::{
-    build_dind_container, build_sandbox_container, build_tmp_init_container, docker_access_enabled,
-    validate_compute_mode,
+    build_dind_container, build_dind_runtime_init_container, build_sandbox_container,
+    build_tmp_init_container, docker_access_enabled, validate_compute_mode,
 };
 use super::env::{chrono_now_iso, redact_url_userinfo};
 use super::placement::{
@@ -163,7 +163,7 @@ pub fn build_pod(
     // Shares the pod network namespace: the sandbox reaches dockerd at
     // `tcp://localhost:2375`, letting Testcontainers run real containers.
     // Storage is a node-local hostPath by default, or a capped emptyDir
-    // when requested; gated on opt-in so default sandboxes stay hardened.
+    // when requested. The pod gets `hostUsers: false` below.
     let docker_access = docker_access_enabled(plan);
     if docker_access {
         let mut volume = Volume {
@@ -185,6 +185,15 @@ pub fn build_pod(
             }
         }
         volumes.push(volume);
+        volumes.push(Volume {
+            name: "dind-runtime".to_string(),
+            empty_dir: Some(EmptyDirVolumeSource {
+                size_limit: Some(Quantity("64Mi".to_string())),
+                ..Default::default()
+            }),
+            ..Default::default()
+        });
+        init_containers.push(build_dind_runtime_init_container(config));
     }
 
     let mut all_containers = vec![sandbox_container];
@@ -257,6 +266,9 @@ pub fn build_pod(
                     .is_none()
                     .then_some(false),
                 security_context: pod_security_context(config),
+                // `dind_security_context` is root with capabilities; a user
+                // namespace keeps both off the node.
+                host_users: docker_access.then_some(false),
                 ..Default::default()
             }
         }),

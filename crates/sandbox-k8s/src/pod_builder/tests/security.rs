@@ -86,9 +86,9 @@ fn run_as_non_root_on_sets_pod_security_context_and_drops_dac_override() {
     }
 }
 
-/// Even with the flag ON, the privileged `dind` sidecar keeps running as root
-/// (explicit runAsUser 0 / runAsNonRoot false so the kubelet admits it under
-/// the pod-level runAsNonRoot).
+/// Even with the flag ON, the `dind` sidecar keeps running as root of the pod's
+/// user namespace (explicit runAsUser 0 / runAsNonRoot false so the kubelet
+/// admits it under the pod-level runAsNonRoot).
 #[test]
 fn run_as_non_root_on_keeps_dind_root() {
     let mut config = test_config();
@@ -106,35 +106,13 @@ fn run_as_non_root_on_keeps_dind_root() {
         .find(|c| c.name == "dind")
         .expect("dind sidecar present");
     let sc = dind.security_context.as_ref().unwrap();
-    assert_eq!(sc.privileged, Some(true));
+    assert_eq!(sc.privileged, Some(false));
     assert_eq!(sc.run_as_user, Some(0));
     assert_eq!(sc.run_as_non_root, Some(false));
-}
-
-/// Privileged containers carry no `seLinuxOptions`. The CRI drops the field for
-/// privileged containers on an SELinux-enforcing node, so emitting one would
-/// assert a guarantee the runtime does not honour.
-#[test]
-fn privileged_containers_have_no_selinux_options() {
-    let config = test_config();
-    let mut plan = test_plan();
-    plan.repo_config.docker_access = Some(true);
-
-    let pod = build_pod(&config, "task-1", &plan, None, None).unwrap();
-    let spec = pod.spec.as_ref().unwrap();
-
-    let dind = spec
-        .containers
-        .iter()
-        .find(|c| c.name == "dind")
-        .expect("dind sidecar present");
+    assert_eq!(sc.proc_mount.as_deref(), Some("Unmasked"));
     assert_eq!(
-        dind.security_context
-            .as_ref()
-            .unwrap()
-            .se_linux_options
-            .as_ref(),
-        None
+        sc.seccomp_profile.as_ref().map(|p| p.type_.as_str()),
+        Some("RuntimeDefault")
     );
 }
 
