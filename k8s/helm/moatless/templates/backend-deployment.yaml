@@ -318,9 +318,15 @@ spec:
               value: {{ .Values.kubernetes.sandboxCacheHostRoot | quote }}
             - name: K8S_BACKEND_SERVICE_HOST
               value: {{ printf "%s-backend" (include "moatless.fullname" .) | quote }}
-            {{- with include "moatless.egressZonesJson" . }}
-            - name: SANDBOX_EGRESS_ZONES
+            {{- with include "moatless.sandboxProfilesJson" . }}
+            - name: SANDBOX_PROFILES
               value: {{ . | quote }}
+            {{- end }}
+            {{- with include "moatless.sandboxRoleDefaultsJson" . }}
+            - name: SANDBOX_ROLE_DEFAULTS
+              value: {{ . | quote }}
+            {{- end }}
+            {{- if .Values.egressZones.zones }}
             - name: K8S_BACKEND_SERVICE_IP
               value: {{ $.Values.backend.serviceClusterIP | quote }}
             - name: EGRESS_AUTHZ_PORT
@@ -528,17 +534,6 @@ spec:
             # CodeArtifact access); otherwise they fall back to the backend SA.
             - name: K8S_SANDBOX_SERVICE_ACCOUNT
               value: {{ .Values.kubernetes.sandboxServiceAccount | default (include "moatless.serviceAccountName" .) | quote }}
-            # Names a workspace may set, so a typo is refused at write time.
-            - name: SANDBOX_NETWORK_PROFILES
-              value: {{ include "moatless.sandboxNetworkProfiles" . | quote }}
-            {{- with include "moatless.allowedSandboxServiceAccounts" . }}
-            - name: K8S_ALLOWED_SANDBOX_SERVICE_ACCOUNTS
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with include "moatless.sandboxRoleIdentities" . }}
-            - name: SANDBOX_ROLE_IDENTITIES_JSON
-              value: {{ . | quote }}
-            {{- end }}
             - name: K8S_RESOURCE_LIMIT_CPU
               value: {{ .Values.kubernetes.sandboxResources.limits.cpu | quote }}
             - name: K8S_RESOURCE_LIMIT_MEMORY

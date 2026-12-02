@@ -305,6 +305,36 @@ Usage: {{ include "moatless.accessPreset" (dict "name" $name "profile" $p) }}
 {{- end -}}
 
 {{/*
+Fails on a values key this chart no longer reads, naming its replacement.
+*/}}
+{{- define "moatless.refuseRemovedProfileKeys" -}}
+{{- if or (hasKey .Values "sandboxAccess") (hasKey (.Values.egressZones | default dict) "zones") -}}
+{{- fail "sandboxAccess and egressZones.zones are now sandboxProfiles.profiles: one entry per profile, with `kubernetes` for its RBAC and `egress` for its zone (see the chart README)" -}}
+{{- end -}}
+{{- if hasKey .Values "shadowDev" -}}
+{{- fail "shadowDev is now a sandboxProfiles profile: give it kubernetes.extraRoles (see the `dev` profile in the chart README)" -}}
+{{- end -}}
+{{- $k := .Values.kubernetes | default dict -}}
+{{- if hasKey $k "extraNetworkProfiles" -}}
+{{- fail "kubernetes.extraNetworkProfiles is removed: a sandbox's network profile is a sandboxProfiles profile" -}}
+{{- end -}}
+{{- if hasKey $k "allowedSandboxServiceAccounts" -}}
+{{- fail "kubernetes.allowedSandboxServiceAccounts is removed: a sandbox runs as a sandboxProfiles profile's serviceAccount or as kubernetes.sandboxServiceAccount" -}}
+{{- end -}}
+{{- $np := (.Values.networkPolicy | default dict).sandbox | default dict -}}
+{{- if hasKey $np "profileEgress" -}}
+{{- fail "networkPolicy.sandbox.profileEgress is now sandboxProfiles.profiles.<name>.extraEgress" -}}
+{{- end -}}
+{{- if hasKey $np "excludedProfiles" -}}
+{{- fail "networkPolicy.sandbox.excludedProfiles is removed: the base sandbox policy leaves out exactly the sandboxProfiles profiles with egress" -}}
+{{- end -}}
+{{- $defaults := (.Values.sandboxProfiles | default dict).defaults | default dict -}}
+{{- if hasKey ($defaults.egress | default dict) "extraEgress" -}}
+{{- fail "sandboxProfiles.defaults.egress.extraEgress is now sandboxProfiles.defaults.extraEgress" -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
 Fills `.Values.sandboxAccess` and `.Values.egressZones.zones`, which the
 templates read, from `sandboxProfiles`. Every template and helper that reads
 either calls this first; it runs once per render. It sets values in place
@@ -314,27 +344,40 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- define "moatless.normalizeProfiles" -}}
 {{- if not (hasKey .Values "_profilesNormalized") -}}
 {{- $_ := set .Values "_profilesNormalized" true -}}
-{{- if or (hasKey .Values "sandboxAccess") (hasKey (.Values.egressZones | default dict) "zones") -}}
-{{- fail "sandboxAccess and egressZones.zones are now sandboxProfiles.profiles: one entry per profile, with `kubernetes` for its RBAC and `egress` for its zone (see the chart README)" -}}
-{{- end -}}
+{{- include "moatless.refuseRemovedProfileKeys" . -}}
 {{- $sp := .Values.sandboxProfiles | default dict -}}
 {{- $hostSets := $sp.hostSets | default dict -}}
-{{- $defEgress := ($sp.defaults | default dict).egress | default dict -}}
+{{- $defaults := $sp.defaults | default dict -}}
+{{- $defEgress := $defaults.egress | default dict -}}
 {{- $gwNs := (.Values.egressZones.gateways | default dict).namespace | default .Release.Namespace -}}
+{{- $caConfigMap := (.Values.egressZones.ca | default dict).configMap | default "moatless-zone-ca" -}}
+{{- $removedZoneKeys := dict "privileged" "is now egress.sealed" "steerDns" "is now egress.dns: gateway" "hostAliases" "is derived from egress.gateway.routes" "clusterIp" "is now egress.gateway.clusterIp, or egressZones.sharedGateway.clusterIp with gateway: shared" "caConfigMap" "is now egressZones.ca.configMap" -}}
 {{- $access := dict -}}
 {{- $zones := dict -}}
 {{- range $name, $p := $sp.profiles | default dict }}
 {{- $k := $p.kubernetes | default dict }}
 {{- $sa := $p.serviceAccount | default (ternary $name (printf "moatless-%s" $name) (hasPrefix "moatless-" $name)) }}
-{{- $entry := dict "enabled" (ternary $p.enabled true (hasKey $p "enabled")) "access" ($k.access | default "none") "serviceAccount" $sa "serviceAccountAnnotations" ($p.serviceAccountAnnotations | default dict) "extraRules" ($k.extraRules | default list) "extraEgress" (list) }}
+{{- $entry := dict "enabled" (ternary $p.enabled true (hasKey $p "enabled")) "access" ($k.access | default "none") "serviceAccount" $sa "serviceAccountAnnotations" ($p.serviceAccountAnnotations | default dict) "extraRules" ($k.extraRules | default list) "extraRoles" ($k.extraRoles | default list) "extraEgress" ($p.extraEgress | default list) }}
 {{- if hasKey $p "egress" }}
 {{- /* Dropping the zone instead would leave its name valid, and its pods on the base policy's open internet. */}}
 {{- if not $entry.enabled }}
 {{- fail (printf "sandboxProfiles.profiles.%s sets enabled: false and egress: remove egress to retire its zone" $name) }}
 {{- end }}
 {{- $own := $p.egress | default dict }}
-{{- /* A privileged zone takes no defaults: a shared route would widen it. */}}
-{{- $base := ternary (dict) $defEgress (not (empty $own.privileged)) }}
+{{- if hasKey $own "extraEgress" }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.extraEgress is now sandboxProfiles.profiles.%s.extraEgress" $name $name) }}
+{{- end }}
+{{- range $key, $msg := $removedZoneKeys }}
+{{- if hasKey $own $key }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.%s %s" $name $key $msg) }}
+{{- end }}
+{{- end }}
+{{- if kindIs "bool" $own.dns }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.dns is cluster, gateway or none" $name) }}
+{{- end }}
+{{- $sealed := not (empty $own.sealed) }}
+{{- /* A sealed zone takes no defaults: a shared route would widen it. */}}
+{{- $base := ternary (dict) $defEgress $sealed }}
 {{- $e := mergeOverwrite (deepCopy $base) (deepCopy $own) }}
 {{- $sets := concat ($base.hostSets | default list) ($own.hostSets | default list) | uniq }}
 {{- $hosts := list }}
@@ -346,32 +389,60 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- end }}
 {{- $hosts = concat $hosts ($base.allowedHosts | default list) ($own.allowedHosts | default list) | uniq }}
 {{- if $hosts }}{{ $_ := set $e "allowedHosts" $hosts }}{{ end }}
-{{- $extra := concat ($base.extraEgress | default list) ($own.extraEgress | default list) }}
+{{- $extra := concat (ternary (list) ($defaults.extraEgress | default list) $sealed) ($p.extraEgress | default list) }}
 {{- if $extra }}{{ $_ := set $e "extraEgress" $extra }}{{ end }}
+{{- $_ := set $entry "extraEgress" (list) }}
 {{- $_ := unset $e "hostSets" }}
+{{- $dns := $e.dns | default "none" }}
+{{- if not (has $dns (list "cluster" "gateway" "none")) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.dns=%q is not cluster, gateway or none" $name $dns) }}
+{{- end }}
+{{- $_ := set $e "dns" $dns }}
+{{- if and $sealed (ne $dns "none") }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so its dns must be none: a lookup is a channel out around the gateway" $name) }}
+{{- end }}
 {{- $gw := $e.gateway }}
 {{- if eq (toString $gw) "shared" }}
+{{- if $sealed }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so it cannot use gateway: shared, whose gateway holds no credentials of its own" $name) }}
+{{- end }}
 {{- $shared := $.Values.egressZones.sharedGateway | default dict }}
 {{- $fqdn := include "moatless.sharedZoneGatewayFqdn" $ }}
 {{- $_ := unset $e "gateway" }}
 {{- $_ := set $e "sharedGateway" true }}
 {{- $_ := set $e "gatewayHost" $fqdn }}
 {{- $_ := set $e "clusterIp" (required "egressZones.sharedGateway.clusterIp is required by a profile with gateway: shared" $shared.clusterIp) }}
-{{- $_ := set $e "proxyUrl" (printf "http://%s:3128" $fqdn) }}
+{{- /* With dns: gateway every name resolves to the gateway, so no tool needs HTTPS_PROXY. */}}
+{{- if ne $dns "gateway" }}{{ $_ := set $e "proxyUrl" (printf "http://%s:3128" $fqdn) }}{{ end }}
 {{- else if kindIs "map" $gw }}
 {{- $_ := set $gw "enabled" (ternary $gw.enabled true (hasKey $gw "enabled")) }}
 {{- $gwName := $gw.name | default (printf "%s-gateway" $name) | trunc 63 | trimSuffix "-" }}
 {{- $host := $e.gatewayHost | default (printf "%s.%s.svc.cluster.local" $gwName $gwNs) }}
 {{- $_ := set $e "gatewayHost" $host }}
+{{- $_ := set $e "clusterIp" (required (printf "sandboxProfiles.profiles.%s.egress.gateway.clusterIp is required: zone pods alias the gateway to it" $name) $gw.clusterIp) }}
 {{- if not $gw.tlsSecret }}{{ $_ := set $gw "tlsSecret" (printf "%s-tls" $gwName) }}{{ end }}
 {{- if and $gw.services (not $e.relayUpstream) }}{{ $_ := set $e "relayUpstream" (printf "http://%s:8080" $host) }}{{ end }}
+{{- $aliases := list }}
+{{- range $gw.routes | default list }}
+{{- $aliases = append $aliases .host }}
+{{- if and .awsSigning (not .awsSigning.accounts) }}
+{{- $_ := set .awsSigning "accounts" (required (printf "sandboxProfiles.profiles.%s.egress.gateway route %s signs AWS requests but names no awsSigning.accounts and the gateway no awsAccounts" $name .host) $gw.awsAccounts) }}
 {{- end }}
-{{- if and $e.privileged (ne $entry.access "none") }}
-{{- fail (printf "sandboxProfiles.profiles.%s has a privileged zone and kubernetes.access %q: its policy to the API server would be a route around the gateway" $name $entry.access) }}
+{{- end }}
+{{- if $aliases }}
+{{- $_ := set $e "hostAliases" ($aliases | uniq) }}
+{{- $_ := set $e "caConfigMap" $caConfigMap }}
+{{- end }}
+{{- else }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress needs gateway: shared or a gateway map (enabled: false for a gateway outside this chart)" $name) }}
+{{- end }}
+{{- if and (eq $dns "gateway") (not (or $e.sharedGateway $gw.enabled)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets dns: gateway, which needs gateway: shared or a gateway this chart deploys" $name) }}
+{{- end }}
+{{- if and $sealed (ne $entry.access "none") }}
+{{- fail (printf "sandboxProfiles.profiles.%s has a sealed zone and kubernetes.access %q: its policy to the API server would be a route around the gateway" $name $entry.access) }}
 {{- end }}
 {{- $_ := set $zones $name $e }}
-{{- else if $p.extraEgress }}
-{{- $_ := set $entry "extraEgress" $p.extraEgress }}
 {{- end }}
 {{- $_ := set $access $name $entry }}
 {{- end }}
@@ -381,72 +452,54 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- end -}}
 
 {{/*
-WORKSPACE_IDENTITY_GRANTS: workspaceSync.identityGrants with each `profile`
-expanded to the profile's ServiceAccount, its network profile, and its `zone`
-when that zone is privileged.
+WORKSPACE_IDENTITY_GRANTS: workspaceSync.identityGrants as written. Fails on a
+grant whose `profile` is not an enabled profile.
 */}}
 {{- define "moatless.identityGrantsJson" -}}
 {{- include "moatless.normalizeProfiles" . -}}
-{{- $out := list -}}
 {{- range $i, $g := .Values.workspaceSync.identityGrants }}
-{{- $g = deepCopy $g }}
 {{- with $g.profile }}
 {{- $p := index $.Values.sandboxAccess.profiles . | default dict }}
 {{- if not $p.enabled }}
 {{- fail (printf "workspaceSync.identityGrants[%d] names profile %q, which is not an enabled sandboxProfiles profile" $i .) }}
 {{- end }}
-{{- $_ := set $g "sandboxServiceAccount" $p.serviceAccount }}
-{{- $_ := set $g "networkProfile" . }}
-{{- $z := index $.Values.egressZones.zones . }}
-{{- if and $z $z.privileged }}{{ $_ := set $g "zone" . }}{{ end }}
-{{- $_ := unset $g "profile" }}
 {{- end }}
-{{- $out = append $out $g }}
 {{- end -}}
-{{- $out | toJson -}}
+{{- .Values.workspaceSync.identityGrants | default list | toJson -}}
 {{- end -}}
 
 {{/*
-Comma-joined network profiles a chart template selects, besides the egress
-zones: every sandboxProfiles profile key (enabled or not, so disabling a
-profile does not fail a write that names it), every
-networkPolicy.sandbox.profileEgress key, and kubernetes.extraNetworkProfiles
-for policies managed outside the chart.
+SANDBOX_PROFILES: each enabled profile's ServiceAccount and, with `egress`, its
+zone without the chart-only `networkPolicy`, `gateway` and `extraEgress`. Every
+other zone key goes to the backend. Empty when no profile is enabled. Fails on
+a zone without backend.serviceClusterIP, since its pods could not reach the
+backend.
 */}}
-{{- define "moatless.sandboxNetworkProfiles" -}}
+{{- define "moatless.sandboxProfilesJson" -}}
 {{- include "moatless.normalizeProfiles" . -}}
-{{- $names := list -}}
-{{- range $name, $_ := .Values.sandboxAccess.profiles }}{{ $names = append $names $name }}{{ end -}}
-{{- range $name, $_ := .Values.networkPolicy.sandbox.profileEgress }}{{ $names = append $names $name }}{{ end -}}
-{{- range .Values.kubernetes.extraNetworkProfiles }}{{ $names = append $names . }}{{ end -}}
-{{- $names | uniq | join "," -}}
+{{- $out := dict -}}
+{{- range $name, $p := .Values.sandboxAccess.profiles }}
+{{- if $p.enabled }}
+{{- $entry := dict "serviceAccount" $p.serviceAccount }}
+{{- with index $.Values.egressZones.zones $name }}
+{{- $_ := set $entry "zone" (omit . "networkPolicy" "gateway" "extraEgress") }}
+{{- end }}
+{{- $_ := set $out $name $entry }}
+{{- end }}
+{{- end -}}
+{{- if and .Values.egressZones.zones (not .Values.backend.serviceClusterIP) -}}
+{{- fail "a sandboxProfiles profile with `egress` needs backend.serviceClusterIP: a zone pod without DNS reaches the backend only by that address" -}}
+{{- end -}}
+{{- if $out }}{{ $out | toJson }}{{ end -}}
 {{- end -}}
 
 {{/*
-Comma-joined service accounts a workspace may run its sandboxes as, or empty
-(no restriction) while kubernetes.allowedSandboxServiceAccounts is empty. Once
-set, the ServiceAccounts the chart creates for enabled sandboxAccess profiles
-and shadowDev join it. K8S_SANDBOX_SERVICE_ACCOUNT deliberately does not: a
-workspace naming it mounts its token, and by default it is the backend SA.
+SANDBOX_ROLE_DEFAULTS from sandboxProfiles.roleDefaults, or empty when no role
+names a profile. Fails on a profile that is not enabled, since the backend
+would mount a ServiceAccount that does not exist, and on a sealed one, which
+only a grant may give.
 */}}
-{{- define "moatless.allowedSandboxServiceAccounts" -}}
-{{- include "moatless.normalizeProfiles" . -}}
-{{- with .Values.kubernetes.allowedSandboxServiceAccounts -}}
-{{- $names := . -}}
-{{- range $_, $profile := $.Values.sandboxAccess.profiles }}
-{{- if $profile.enabled }}{{ $names = append $names $profile.serviceAccount }}{{ end }}
-{{- end -}}
-{{- if $.Values.shadowDev.enabled }}{{ $names = append $names $.Values.shadowDev.serviceAccount }}{{ end -}}
-{{- $names | uniq | join "," -}}
-{{- end -}}
-{{- end -}}
-
-{{/*
-SANDBOX_ROLE_IDENTITIES_JSON from sandboxAccess.roleDefaults, or empty when no
-role names a profile. Fails on a role naming a profile that is not enabled:
-the backend would mount a ServiceAccount that does not exist.
-*/}}
-{{- define "moatless.sandboxRoleIdentities" -}}
+{{- define "moatless.sandboxRoleDefaultsJson" -}}
 {{- include "moatless.normalizeProfiles" . -}}
 {{- $out := dict -}}
 {{- $defaults := .Values.sandboxAccess.roleDefaults | default dict -}}
@@ -456,7 +509,11 @@ the backend would mount a ServiceAccount that does not exist.
 {{- if not $profile.enabled }}
 {{- fail (printf "sandboxProfiles.roleDefaults.%s names %q, which is not an enabled sandboxProfiles profile" $role .) }}
 {{- end }}
-{{- $_ := set $out $role (dict "serviceAccount" $profile.serviceAccount "networkProfile" .) }}
+{{- $zone := index $.Values.egressZones.zones . | default dict }}
+{{- if $zone.sealed }}
+{{- fail (printf "sandboxProfiles.roleDefaults.%s names %q, whose zone is sealed: only an identity grant may give a sealed profile" $role .) }}
+{{- end }}
+{{- $_ := set $out $role . }}
 {{- end }}
 {{- end -}}
 {{- if $out }}{{ $out | toJson }}{{ end -}}
@@ -506,34 +563,13 @@ the `ingress:` list indent.
 
 {{/*
 Network profiles the base sandbox policies leave out, as a YAML list under
-`profiles`: every egress zone, and
-networkPolicy.sandbox.excludedProfiles.
+`profiles`: every egress zone.
 */}}
 {{- define "moatless.sandboxExcludedProfiles" -}}
 {{- include "moatless.normalizeProfiles" . -}}
 {{- $names := list -}}
 {{- range $name, $_ := .Values.egressZones.zones }}{{ $names = append $names $name }}{{ end -}}
-{{- range .Values.networkPolicy.sandbox.excludedProfiles }}{{ $names = append $names . }}{{ end -}}
-{{- dict "profiles" ($names | uniq) | toYaml -}}
-{{- end -}}
-
-{{/*
-SANDBOX_EGRESS_ZONES: the normalized zones without the chart-only `networkPolicy`,
-`gateway` and `extraEgress`. Every other key, `allowedHosts` and
-`sharedGateway` included, goes to the backend.
-Fails on a zone without backend.serviceClusterIP, since its pods could not
-reach the backend.
-*/}}
-{{- define "moatless.egressZonesJson" -}}
-{{- include "moatless.normalizeProfiles" . -}}
-{{- $out := dict -}}
-{{- range $name, $zone := .Values.egressZones.zones }}
-{{- $_ := set $out $name (omit $zone "networkPolicy" "gateway" "extraEgress") }}
-{{- end -}}
-{{- if and $out (not .Values.backend.serviceClusterIP) -}}
-{{- fail "a sandboxProfiles profile with `egress` needs backend.serviceClusterIP: a privileged zone pod has no DNS" -}}
-{{- end -}}
-{{- if $out }}{{ $out | toJson }}{{ end -}}
+{{- dict "profiles" $names | toYaml -}}
 {{- end -}}
 
 {{/*
@@ -1085,7 +1121,7 @@ credential_provider:
 {{- end -}}
 
 {{/*
-A zone gateway's CoreDNS config for `steerDns` zones: the cluster
+A zone gateway's CoreDNS config for `dns: gateway` zones: the cluster
 domain, reverse lookups and `passthroughDomains` go to the cluster DNS, and
 every other name is answered with the gateway's IP and never leaves the
 cluster. No AAAA or HTTPS records, so a client neither bypasses the IPv4
@@ -1112,7 +1148,7 @@ gateway nor hides its SNI behind ECH. Takes a dict: clusterIp, passthrough.
 {{- end -}}
 
 {{/*
-The CoreDNS sidecar that answers a `steerDns` zone's lookups from the
+The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
 `Corefile` key of the volume `envoy-template`. Takes the resolver values.
 */}}
 {{- define "moatless.zoneResolverContainer" -}}

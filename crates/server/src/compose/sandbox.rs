@@ -62,7 +62,7 @@ pub(crate) async fn build(
     let provision_deps = ports.sandbox_graph.provision_deps(
         ports.workspace_resolver.clone(),
         ports.user_directory.clone(),
-        config.sandbox.role_identities.clone(),
+        config.sandbox.profiles.clone(),
         sandbox::sizing::SandboxSizing::from_config(&config.sandbox),
     );
     // Build the configured runtime/observer/connector adapter once. The rich

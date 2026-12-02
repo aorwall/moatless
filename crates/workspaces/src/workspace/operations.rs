@@ -6,6 +6,7 @@ use moatless_types::access_control::ScopeContext;
 use moatless_workspace_types::workspace::ScriptConfig;
 
 use super::dao::WorkspaceDao;
+use super::grants::WorkspaceGrants;
 use super::models::{ListedWorkspace, WorkspaceRepo};
 #[cfg(any(test, feature = "test-support"))]
 use super::models::{UpdateOutcome, Workspace, WorkspacePatch};
@@ -18,16 +19,49 @@ use super::models::{UpdateOutcome, Workspace, WorkspacePatch};
 /// instead.
 pub struct Workspaces {
     store: Arc<dyn WorkspaceDao>,
+    /// `None` reports no Workspace's granted profile.
+    grants: Option<Arc<WorkspaceGrants>>,
 }
 
 impl Workspaces {
-    pub(crate) fn new(store: Arc<dyn WorkspaceDao>) -> Self {
-        Self { store }
+    pub(crate) fn new(store: Arc<dyn WorkspaceDao>, grants: Option<Arc<WorkspaceGrants>>) -> Self {
+        Self { store, grants }
     }
 
     /// The store, for this crate's own handlers and mutations.
     pub(crate) fn store(&self) -> &dyn WorkspaceDao {
         self.store.as_ref()
+    }
+
+    /// The sandbox profile each of `workspaces`' identity grants names, by
+    /// Workspace id; an id with none is absent.
+    pub(crate) async fn granted_profiles(
+        &self,
+        workspaces: &[super::models::Workspace],
+    ) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
+        let Some(grants) = &self.grants else {
+            return Ok(std::collections::HashMap::new());
+        };
+        Ok(grants
+            .grants_for_rows(workspaces)
+            .await?
+            .into_iter()
+            .filter_map(|(id, grant)| Some((id, grant?.profile?)))
+            .collect())
+    }
+
+    /// The sandbox profile `workspace`'s identity grant names, if any.
+    pub(crate) async fn granted_profile(
+        &self,
+        workspace: &super::models::Workspace,
+    ) -> Result<Option<String>, sqlx::Error> {
+        let Some(grants) = &self.grants else {
+            return Ok(None);
+        };
+        Ok(grants
+            .grant_for_row(workspace)
+            .await?
+            .and_then(|grant| grant.profile))
     }
 
     /// The workspace's primary repo placement, falling back to the

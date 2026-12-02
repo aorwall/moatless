@@ -29,13 +29,14 @@ pub struct ResolvedWorkspace {
     pub name: String,
     pub docker_image: Option<String>,
     pub docker_access: Option<bool>,
-    pub sandbox_service_account: Option<String>,
     pub system_prompt: Option<String>,
     pub setup_commands: Option<Vec<String>>,
     pub env_vars: Option<HashMap<String, String>>,
     pub resources: Option<ResourceConfig>,
     pub language_servers: Option<Vec<LanguageServer>>,
-    pub network_profile: Option<String>,
+    /// The sandbox profile the Workspace's identity grant names. Without one
+    /// its sandboxes take their people's role default.
+    pub granted_profile: Option<String>,
     /// Extra node labels sandbox pods must match, merged over the
     /// deployment-wide selector.
     pub node_selector: Option<std::collections::BTreeMap<String, String>>,

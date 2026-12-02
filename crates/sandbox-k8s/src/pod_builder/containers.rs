@@ -443,9 +443,9 @@ pub(super) fn build_sandbox_container(
     }
 
     // Deployment-wide build settings such as sccache and CodeArtifact: a
-    // privileged zone pod reaches neither, and each would stall every new
-    // shell on a timeout.
-    if !zone.is_some_and(|zone| zone.privileged) {
+    // sealed zone pod reaches neither, and each would stall every new shell
+    // on a timeout.
+    if !zone.is_some_and(|zone| zone.sealed) {
         for (key, value) in &config.sandbox.extra_env {
             env.push(env_var(key, value));
         }

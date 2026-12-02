@@ -39,7 +39,19 @@ pub fn repositories(db: DbPool) -> Arc<Repositories> {
 
 /// The `workspaces` and `workspace_repos` tables.
 pub fn workspaces(db: DbPool) -> Arc<Workspaces> {
-    Arc::new(Workspaces::new(Arc::new(PgWorkspaceDao(db))))
+    Arc::new(Workspaces::new(Arc::new(PgWorkspaceDao(db)), None))
+}
+
+/// [`workspaces`], reporting each Workspace's granted sandbox profile from
+/// `identity_grants`.
+pub fn granting_workspaces(
+    db: DbPool,
+    identity_grants: WorkspaceIdentityGrants,
+) -> Arc<Workspaces> {
+    Arc::new(Workspaces::new(
+        Arc::new(PgWorkspaceDao(db.clone())),
+        Some(workspace_grants(db, identity_grants)),
+    ))
 }
 
 /// The plugin, skill and activation tables, as a host and the plugin routes
@@ -50,12 +62,16 @@ pub fn plugins(db: DbPool) -> Arc<Plugins> {
 
 /// The workspace, placement and plugin stores behind the `WorkspaceResolver`
 /// port, delivering the plugin skills last stored without syncing them.
-pub fn workspace_resolver(db: DbPool) -> Arc<WorkspaceProjection> {
+pub fn workspace_resolver(
+    db: DbPool,
+    identity_grants: WorkspaceIdentityGrants,
+) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
         Arc::new(PgWorkspaceDao(db.clone())),
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db),
+        plugins(db.clone()),
         None,
+        workspace_grants(db, identity_grants),
     ))
 }
 
@@ -64,12 +80,14 @@ pub fn workspace_resolver(db: DbPool) -> Arc<WorkspaceProjection> {
 pub fn syncing_workspace_resolver(
     db: DbPool,
     plugin_sync: Arc<PluginSyncService>,
+    identity_grants: WorkspaceIdentityGrants,
 ) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
         Arc::new(PgWorkspaceDao(db.clone())),
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db),
+        plugins(db.clone()),
         Some(plugin_sync),
+        workspace_grants(db, identity_grants),
     ))
 }
 

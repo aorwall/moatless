@@ -12,7 +12,7 @@ rest.
 | --- | --- |
 | Outgoing traffic + DNS (reach Postgres, K8s API, sandbox ClusterIPs) | **Free** — the sandbox is on the pod network already |
 | Env / secret sync from the target | `sync-env.sh` reads the live backend Deployment env + resolves `moatless-secrets` |
-| Copy the target's ServiceAccount token (RBAC to create pods) | Helm `shadowDev` toggle (`templates/shadow-dev-rbac.yaml`) binds a `moatless-dev` SA to the backend's existing Roles |
+| Copy the target's ServiceAccount token (RBAC to create pods) | A Helm `dev` sandbox profile whose `kubernetes.extraRoles` gives a `moatless-dev` SA the backend's rights |
 | Steal incoming traffic | Not needed for HTTP: the backend has its own `--8080` preview URL, and sibling containers reach `localhost:8080`; for sandbox gRPC callbacks the backend self-advertises its address (Phase 3) |
 
 ## How the shadow backend actually runs (mechanism)
@@ -65,23 +65,22 @@ moat workspaces create --name "moatless (shadow)" \
   --repos-json "[{\"repositoryId\":\"$REPO_ID\",\"isPrimary\":true}]"
 ```
 
-The elevated identity is **not** part of that command — `sandboxServiceAccount`
+The elevated identity is **not** part of that command — the sandbox profile
 comes only from the deployment's identity grant for the workspace (see
 [Phase 2](#phase-2--provisioning-powers-rbac-only)).
 
 `workspaces.shadow.json` is the equivalent as a committed
 `.moatless/workspaces.json` if
 you'd rather wire it via a shadow branch — for the Script and setup commands
-only; it cannot carry the SA. Provisioning a task on the shadow workspace runs
+only; it cannot carry the profile. Provisioning a task on the shadow workspace runs
 the `backend` Script as a terminal session in the sandbox (start it with
 `moat tasks scripts run backend <task-id>`, or let `runOnStart` do it; read its
 output in that terminal in the T3 UI, not with `moat tasks logs`). Its API
 answers on the `--8080` preview URL.
 
 > Declared the `backend` Script on the wrong workspace by mistake? Revert with
-> `moat repos sync-config <repo_id>` (restores `scripts` from `main`), and clear
-> the SA directly — the update API can't null it —
-> `UPDATE repositories SET sandbox_service_account=NULL WHERE id='<repo_id>';`.
+> `moat repos sync-config <repo_id>`, which restores `scripts` from `main`. The
+> profile goes away only with the workspace's identity grant.
 
 ## Phase 1 — shadow app (works with today's sandbox permissions)
 
@@ -239,29 +238,31 @@ wiring needed beyond the image itself.
 
 ## Phase 2 — provisioning powers (RBAC only)
 
-Give the shadow backend the real backend's Kubernetes rights via the Helm chart's
-opt-in `shadowDev` toggle. It creates a `moatless-dev` ServiceAccount bound to the
-same Roles the backend uses (pod-manager, ingressroute-manager, observability):
+Give the shadow backend the real backend's Kubernetes rights with a `dev`
+sandbox profile in the Helm values (dev cluster only). Its
+`kubernetes.extraRoles` holds the rules of the backend's Roles (pod-manager,
+ingressroute-manager, observability) in the sandbox namespace; the chart README's
+Shadow-Dev section has the full rule list. An identity grant gives the shadow
+workspace that profile:
 
 ```yaml
-# values.yaml (dev cluster only)
-shadowDev:
-  enabled: true
-  serviceAccount: moatless-dev   # optional; this is the default
+sandboxProfiles:
+  apiServerCidrs: ["172.20.0.1/32"]
+  profiles:
+    dev:                          # ServiceAccount moatless-dev
+      kubernetes:
+        access: cluster-read
+        extraRoles:
+          - name: moatless-dev
+            namespaces: [moatless]
+            rules: []             # the backend's rules, from the chart README
+workspaceSync:
+  identityGrants:
+    - {repository: <shadow repo>, workspace: shadow, profile: dev}
 ```
 
 ```bash
-helm upgrade moatless k8s/helm/moatless -n moatless --set shadowDev.enabled=true
-# or: task deploy   (uses the chart)
-```
-
-Then run the shadow sandbox under that SA with an identity grant for its
-workspace, in the Helm values:
-
-```yaml
-workspaceSync:
-  identityGrants:
-    - {repository: <shadow repo>, workspace: shadow, sandboxServiceAccount: moatless-dev}
+task deploy   # uses the chart
 ```
 
 Only that workspace's sandboxes run elevated — every other workspace keeps the
@@ -269,10 +270,10 @@ default SA. (You *can* instead set it globally with
 `K8S_SANDBOX_SERVICE_ACCOUNT=moatless-dev`, but that elevates every sandbox on
 the cluster.)
 
-> **Not settable from git.** Sync takes `sandboxServiceAccount` only from the
-> workspace's identity grant (`git_sync.rs::apply_identity_grant`), and
-> `.moatless/workspaces.json` has no such key. Repo files are writable by anyone
-> with commit access, a wider set than "admin".
+> **Not settable from git.** A sandbox takes its profile only from the
+> workspace's identity grant, and `.moatless/workspaces.json` has no such key.
+> Repo files are writable by anyone with commit access, a wider set than
+> "admin".
 
 ## Phase 3 — own the control loop (small Rust change)
 
@@ -303,5 +304,5 @@ shadow. To fully act like the backend:
   caches so `up.sh` rebuilds fast (point the shadow repo's `dockerImage` at it)
 - `../../.github/workflows/build-dev-image.yml` — on-demand (workflow_dispatch)
   job that builds + pushes `moatless-dev:latest`
-- `../../k8s/helm/moatless/templates/shadow-dev-rbac.yaml` — Phase 2 dev SA +
-  RoleBindings, gated on `shadowDev.enabled` in `values.yaml`
+- `../../k8s/helm/moatless/templates/sandbox-access-rbac.yaml` — renders the
+  Phase 2 `dev` profile's ServiceAccount and `extraRoles`

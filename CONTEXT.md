@@ -74,33 +74,37 @@ The Workspace with key `default` that every registered repository has, with
 the repository alone as primary. An entry with `"key": "default"` in its
 `.moatless/workspaces.json` overrides its settings.
 
-**Role identity**:
-The service account and network profile a Sandbox runs as when its Workspace
-names neither, picked by its people's role from `SANDBOX_ROLE_IDENTITIES_JSON`.
+**Role default**:
+The **Sandbox profile** a Sandbox runs as when its Workspace's **Identity
+grant** names none, picked by its people's role from `SANDBOX_ROLE_DEFAULTS`.
 `admin` goes only to a private Sandbox no Loop opened, whose owner and run-as user
-are platform admins; every other Sandbox gets `user`. An **Identity grant**
-overrides it.
+are platform admins; every other Sandbox gets `user`. A role default is never
+`sealed`.
+_Avoid_: role identity
 
 **Sandbox profile**:
-A chart `sandboxProfiles.profiles` entry: one network profile with its
-ServiceAccount, its Kubernetes access and, under `egress`, its **Egress zone**.
-An **Identity grant** or a **Role identity** names it; the chart turns it into
-the `sandboxServiceAccount`, `networkProfile` and zone the backend reads.
-_Avoid_: access profile
+The one name for a Sandbox's ServiceAccount, Kubernetes access and **Egress
+zone**. The chart defines it as a `sandboxProfiles.profiles` entry and passes
+the backend its ServiceAccount and zone in `SANDBOX_PROFILES`. An **Identity
+grant** or a **Role default** names it; the backend resolves it when a pod
+starts, and the pod carries it as its network profile label. Nothing stores it
+on the Workspace.
+_Avoid_: access profile, network profile (the pod label only)
 
 **Identity grant**:
 A deployment's `WORKSPACE_IDENTITY_GRANTS` entry that assigns one repository's
-Workspace the admin-only `sandboxServiceAccount`, `networkProfile` and
-`nodeSelector`, and optionally makes it private to one user. It is the only
-source of the first two; a `nodeSelector` the git entry declares and the grant
-does not name is dropped with a sync warning. Its `services` list
+Workspace its **Sandbox profile** (`profile`) and the admin-only
+`nodeSelector`, and optionally makes it private to one user. Without a
+`profile` the Workspace's Sandboxes take their **Role default**; a
+`nodeSelector` the git entry declares and the grant does not name is dropped
+with a sync warning. Its `services` list
 opens an `availability: granted` **Service proxy** to that Workspace. Its
 `githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
 merging, pushing tags or the default branch, and repositories it does not
 place. `GITHUB_PROXY_POLICY_ORGS` opens every repository of an org to all
 Workspaces, and `GITHUB_PROXY_POLICY_RUN_AS` gives a run-as user capabilities
-in every Workspace. Its `zone` admits the Workspace to the privileged **Egress zone** its
-`networkProfile` names, and its `egressHosts` add to that zone's allowed hosts.
+in every Workspace. Its `egressHosts` add to the allowed hosts of its
+profile's **Egress zone**.
 
 **Service proxy**:
 An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
@@ -115,25 +119,26 @@ gateway** relays carried.
 _Avoid_: integration (that is an **Adapter**)
 
 **Egress zone**:
-A network profile, defined in `SANDBOX_EGRESS_ZONES`, whose Sandboxes reach
-the outside only through that zone's **Zone gateway**. `/etc/hosts` maps the
+A **Sandbox profile**'s `egress`, whose Sandboxes reach the outside only
+through that zone's **Zone gateway**. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
 `CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
-unless a non-privileged zone sets `observe`: it then opens and is logged as
-one the zone would refuse, until the zone's `observeUntil` date.
-A `privileged` zone admits a Workspace only through its **Identity grant**;
-any other zone admits every pod the backend gave its profile. A `privileged`
-zone's pods have no DNS, no `dockerAccess` and no user secrets; any other zone
-may set `dns`, or `steerDns`: its pods then resolve every outside name to
-their zone's gateway, which forwards TLS by its SNI and plain HTTP by
-its `Host`, so a tool needs no proxy setting.
+unless a zone that is not `sealed` sets `observe`: it then opens and is logged
+as one the zone would refuse, until the zone's `observeUntil` date.
+Every zone admits a pod only when its profile is its Workspace's granted one,
+or a **Role default** when the grant names none. A `sealed` zone's gateway
+holds credentials, so its pods have no DNS, no `dockerAccess` and no user
+secrets, and only a grant names it. Any other zone sets `dns`: `cluster`
+resolves through the cluster DNS, and `gateway` resolves every outside name to
+the zone's gateway, which forwards TLS by its SNI and plain HTTP by its
+`Host`, so a tool needs no proxy setting.
 _Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
 
 **Zone gateway**:
 The Envoy Deployment in front of one **Egress zone**, which the chart deploys
 when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
 about each request, and adds the zone's credentials itself, so the Sandbox
-holds none. With `steerDns` it terminates TLS only for its routes and passes
+holds none. With `dns: gateway` it terminates TLS only for its routes and passes
 every other allowed host through by SNI.
 
 **Network secret**:
@@ -148,10 +153,10 @@ holds a GitHub token or Anthropic key under a key the backend does not strip.
 _Avoid_: proxied secret (that is a **Service proxy**'s credential)
 
 **Shared zone gateway**:
-One credential-free Envoy `CONNECT` proxy that serves every non-privileged
-**Egress zone** with `sharedGateway: true`. It names no zone in its check, so
-the backend takes the zone from the caller pod's network profile. For a
-`steerDns` zone it also resolves names and forwards TLS and plain HTTP
+One credential-free Envoy `CONNECT` proxy that serves every **Egress zone**
+with `gateway: shared`, which cannot be `sealed`. It names no zone in its check,
+so the backend takes the zone from the caller pod's profile. For a
+`dns: gateway` zone it also resolves names and forwards TLS and plain HTTP
 without terminating them.
 
 **Org sync**:

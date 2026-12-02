@@ -6,8 +6,8 @@ pub(crate) const SERVICE_ACCOUNT_TOKEN: &str =
 
 /// The note for a pod in Kubernetes with no service-account token mounted.
 ///
-/// A token is mounted only when the workspace or the sandbox's role identity
-/// (`SANDBOX_ROLE_IDENTITIES_JSON`) names a service account. Without this note
+/// A token is mounted only when the sandbox runs as a sandbox profile, granted
+/// to its workspace or its people's role default. Without this note
 /// a skill that assumes one spends the turn on port-forwards and preview setup
 /// that cannot authenticate.
 pub(crate) fn build(kubectl_unauthenticated: bool) -> Option<String> {

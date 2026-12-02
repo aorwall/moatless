@@ -30,9 +30,9 @@ const ACTIVE_OR_GIT_TOMBSTONE: &str = "((deleted IS NULL OR deleted = false) OR 
 // A wildcard changes cached result metadata when another replica adds an
 // unrelated column, breaking shell and thread snapshots on surviving readers.
 const WORKSPACE_COLUMNS: &str = "w.id, w.name, w.description, w.icon, w.kind,
-    w.docker_image, w.docker_access, w.sandbox_service_account, w.system_prompt,
+    w.docker_image, w.docker_access, w.system_prompt,
     w.setup_commands, w.env_vars, w.scripts, w.resources, w.language_servers,
-    w.network_profile, w.node_selector, w.services, w.default_model, w.default_effort,
+    w.node_selector, w.services, w.default_model, w.default_effort,
     w.linear_team,
     w.source, w.source_repository_id, w.source_key, w.source_config_path,
     w.scope, w.owner_user_id, w.run_as_user_id, w.created_by, w.deleted,
@@ -292,16 +292,16 @@ impl WorkspaceDao for PgWorkspaceDao {
         sqlx::query(
             r#"INSERT INTO workspaces (
                    id, name, description, icon, kind,
-                   docker_image, docker_access, sandbox_service_account,
+                   docker_image, docker_access,
                    system_prompt, setup_commands, env_vars, scripts, resources,
-                   language_servers, network_profile, node_selector, default_model,
+                   language_servers, node_selector, default_model,
                    default_effort, source, source_repository_id, source_key,
                    source_config_path, scope, owner_user_id, run_as_user_id,
                    created_by, deleted, services, linear_team
                ) VALUES (
                    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13,
                    $14, $15, $16, $17, $18, $19, $20, $21, $22, $23, $24, $25, $26,
-                   $27, $28, $29
+                   $27
                )"#,
         )
         .bind(&row.id)
@@ -311,7 +311,6 @@ impl WorkspaceDao for PgWorkspaceDao {
         .bind(row.kind.as_str())
         .bind(&row.docker_image)
         .bind(row.docker_access)
-        .bind(&row.sandbox_service_account)
         .bind(&row.system_prompt)
         .bind(encode_column(
             row.setup_commands.as_ref(),
@@ -324,7 +323,6 @@ impl WorkspaceDao for PgWorkspaceDao {
             row.language_servers.as_ref(),
             "language_servers",
         )?)
-        .bind(&row.network_profile)
         .bind(encode_column(row.node_selector.as_ref(), "node_selector")?)
         .bind(&row.default_model)
         .bind(&row.default_effort)
@@ -453,14 +451,12 @@ impl WorkspaceDao for PgWorkspaceDao {
         push_set!(run_as_user_id);
         push_set!(docker_image);
         push_set!(docker_access);
-        push_set!(sandbox_service_account);
         push_set!(system_prompt);
         push_set!(setup_commands);
         push_set!(env_vars);
         push_set!(scripts);
         push_set!(resources);
         push_set!(language_servers);
-        push_set!(network_profile);
         push_set!(node_selector);
         push_set!(services);
         push_set!(default_model);
@@ -538,14 +534,12 @@ impl WorkspaceDao for PgWorkspaceDao {
         bind_opt!(run_as_user_id);
         bind_opt!(docker_image);
         bind_opt!(docker_access);
-        bind_opt!(sandbox_service_account);
         bind_opt!(system_prompt);
         bind_json!(setup_commands);
         bind_json!(env_vars);
         bind_json!(scripts);
         bind_json!(resources);
         bind_json!(language_servers);
-        bind_opt!(network_profile);
         bind_json!(node_selector);
         bind_json!(services);
         bind_opt!(default_model);

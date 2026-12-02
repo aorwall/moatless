@@ -6,7 +6,8 @@ use std::net::IpAddr;
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_core::egress_zones::{EgressZone, EgressZones, host_matches};
+use moatless_core::egress_zones::{EgressZone, host_matches};
+use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_core::service_proxies::Injection;
 use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use tracing::{info, warn};
@@ -68,7 +69,7 @@ pub(crate) enum Verdict {
 /// `moatless_egress_authz_total` names it.
 #[derive(Debug, thiserror::Error)]
 enum Refusal {
-    #[error("The gateway names zone `{0}`, which SANDBOX_EGRESS_ZONES does not define")]
+    #[error("The gateway names zone `{0}`, which SANDBOX_PROFILES does not define")]
     UnknownZone(String),
     #[error("No Running sandbox pod has this request's source address")]
     UnknownCaller,
@@ -80,7 +81,9 @@ enum Refusal {
     NoHostName,
     #[error("{0}")]
     Caller(CallerError),
-    #[error("No WORKSPACE_IDENTITY_GRANTS entry gives this Workspace the `{0}` zone")]
+    #[error(
+        "Neither a WORKSPACE_IDENTITY_GRANTS entry nor a role default gives this Workspace the `{0}` profile"
+    )]
     NotGranted(String),
     #[error("The `{zone}` zone does not reach {host}")]
     HostNotAllowed { zone: String, host: String },
@@ -148,7 +151,7 @@ impl ZoneCallers for SandboxCallers {
 
 /// Answers each zone gateway's checks.
 pub(crate) struct EgressAuthz {
-    zones: EgressZones,
+    profiles: SandboxProfiles,
     pods: CachedPods,
     callers: Arc<dyn ZoneCallers>,
     grants: Arc<dyn GrantReader>,
@@ -178,7 +181,7 @@ struct Seen {
 
 impl EgressAuthz {
     pub(crate) fn new(
-        zones: EgressZones,
+        profiles: SandboxProfiles,
         pods: CachedPods,
         callers: Arc<dyn ZoneCallers>,
         grants: Arc<dyn GrantReader>,
@@ -186,7 +189,7 @@ impl EgressAuthz {
         network_secrets: Option<Arc<NetworkSecrets>>,
     ) -> Self {
         Self {
-            zones,
+            profiles,
             pods,
             callers,
             grants,
@@ -255,8 +258,8 @@ impl EgressAuthz {
     }
 
     /// The headers to set and to drop on an allowed request; `seen` is filled
-    /// for the refusal log. A privileged zone needs a grant naming it; any
-    /// other zone admits the pods the backend gave its profile.
+    /// for the refusal log. A zone admits a pod whose profile is its
+    /// Workspace's granted one, or a role default when the grant names none.
     async fn decide(
         &self,
         request: &ZoneRequest,
@@ -265,8 +268,8 @@ impl EgressAuthz {
         let named = match &request.zone {
             Some(name) => Some((
                 name,
-                self.zones
-                    .get(name)
+                self.profiles
+                    .zone(name)
                     .ok_or_else(|| Refusal::UnknownZone(name.clone()))?,
             )),
             None => None,
@@ -287,8 +290,8 @@ impl EgressAuthz {
             // one gateway serves every shared zone.
             let profile = pod.network_profile.clone().ok_or(Refusal::NotShared)?;
             let zone = self
-                .zones
-                .get(&profile)
+                .profiles
+                .zone(&profile)
                 .filter(|zone| zone.shared_gateway)
                 .ok_or(Refusal::NotShared)?;
             (profile, zone)
@@ -305,8 +308,13 @@ impl EgressAuthz {
             .grant_for(&scope.workspace)
             .await
             .map_err(Refusal::Lookup)?;
-        if zone.privileged && grant.as_ref().and_then(|g| g.zone.as_deref()) != Some(name.as_str())
-        {
+        // The same rule `apply_profile` chose the pod's profile by, so a pod
+        // whose grant changed since it started is refused.
+        let admitted = match grant.as_ref().and_then(|g| g.profile.as_deref()) {
+            Some(granted) => granted == name,
+            None => self.profiles.role_defaults().contains(&name),
+        };
+        if !admitted {
             return Err(Refusal::NotGranted(name));
         }
 
@@ -377,7 +385,7 @@ impl EgressAuthz {
             });
         }
         let granted = grant
-            .filter(|g| g.network_profile.as_deref() == Some(name))
+            .filter(|g| g.profile.as_deref() == Some(name))
             .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
         let storage = self
             .storage_host

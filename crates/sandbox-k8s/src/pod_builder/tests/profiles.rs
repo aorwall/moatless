@@ -1,13 +1,13 @@
-//! What a per-repo service account, network profile or egress opt-in changes on
+//! What a plan's service account, network profile or egress zone changes on
 //! the pod.
 
 use super::fixtures::*;
 use super::*;
 
-/// Per-repo `sandboxServiceAccount` overrides the global default SA, and falls
-/// back to the global default (here `None`) when unset.
+/// A plan's `sandbox_service_account` overrides the global default SA, and
+/// falls back to the global default (here `None`) when unset.
 #[test]
-fn per_repo_sandbox_service_account_overrides_global() {
+fn a_plan_sandbox_service_account_overrides_global() {
     // Unset on the repo → falls back to the global default (None in test_config).
     let config = test_config();
     let plan = test_plan();
@@ -18,9 +18,10 @@ fn per_repo_sandbox_service_account_overrides_global() {
         "unset per-repo SA falls back to the global default"
     );
 
-    // Set on the repo → wins even when a global default is configured.
+    // Set on the plan → wins even when a global default is configured.
     let mut config = test_config();
     config.sandbox.service_account_name = Some("global-default-sa".to_string());
+    let config = with_profiles(config, r#"{"dev":{"serviceAccount":"moatless-dev"}}"#);
     let mut plan = test_plan();
     plan.repo_config.sandbox_service_account = Some("moatless-dev".to_string());
     let pod = build_pod(&config, "task-1", &plan, None, None).unwrap();
@@ -46,6 +47,10 @@ fn a_repo_that_did_not_opt_in_mounts_no_service_account_token() {
 
     let mut config = test_config();
     config.sandbox.service_account_name = Some("global-default-sa".to_string());
+    let config = with_profiles(
+        config,
+        r#"{"reader":{"serviceAccount":"moatless-cluster-reader"}}"#,
+    );
     assert_eq!(
         automounts(&config, &test_plan()),
         Some(false),
@@ -99,14 +104,31 @@ fn per_repo_network_profile_sets_pod_label() {
     );
 }
 
-/// Once the deployment lists permitted service accounts, a plan naming any
-/// other one fails to build, the deployment's default SA included: naming it
-/// mounts its token.
+/// Sets `SANDBOX_PROFILES` (and the zone addresses) on a test config.
+fn with_profiles(mut config: Config, profiles: &str) -> Config {
+    let profiles = profiles.to_string();
+    config.sandbox.profiles =
+        moatless_core::sandbox_profiles::SandboxProfiles::from_env(|key| match key {
+            "SANDBOX_PROFILES" => Some(profiles.clone()),
+            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+            "KUBERNETES_SERVICE_HOST" => Some("172.20.0.1".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
+            _ => None,
+        })
+        .unwrap();
+    config
+}
+
+/// A plan naming a service account no profile defines fails to build, the
+/// deployment's default SA included: naming it mounts its token.
 #[test]
-fn service_account_outside_the_allowlist_refuses_the_pod() {
+fn a_service_account_of_no_profile_refuses_the_pod() {
     let mut config = test_config();
     config.sandbox.service_account_name = Some("moatless-sandbox".to_string());
-    config.sandbox.allowed_service_accounts = vec!["moatless-cluster-reader".to_string()];
+    let config = with_profiles(
+        config,
+        r#"{"reader":{"serviceAccount":"moatless-cluster-reader"}}"#,
+    );
 
     let mut plan = test_plan();
     plan.repo_config.sandbox_service_account = Some("moatless-backend".to_string());
@@ -119,33 +141,27 @@ fn service_account_outside_the_allowlist_refuses_the_pod() {
     plan.repo_config.sandbox_service_account = Some("moatless-cluster-reader".to_string());
     assert!(build_pod(&config, "task-1", &plan, None, None).is_ok());
 
-    config.sandbox.allowed_service_accounts.clear();
+    plan.repo_config.sandbox_service_account = None;
+    assert!(build_pod(&test_config(), "task-1", &plan, None, None).is_ok());
     plan.repo_config.sandbox_service_account = Some("moatless-backend".to_string());
     assert!(
-        build_pod(&config, "task-1", &plan, None, None).is_ok(),
-        "an empty allowlist restricts nothing"
+        build_pod(&test_config(), "task-1", &plan, None, None).is_err(),
+        "no profiles admit no named account"
     );
 }
 
-fn zone_config(privileged: bool, proxy_url: Option<&str>) -> Config {
+fn zone_config(sealed: bool, proxy_url: Option<&str>) -> Config {
     let proxy = proxy_url.map_or_default(|url| format!(r#","proxyUrl":"{url}""#));
-    let mut config = test_config();
-    let zones = format!(
-        r#"{{"smoke":{{"gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
+    with_profiles(
+        test_config(),
+        &format!(
+            r#"{{"smoke":{{"serviceAccount":"moatless-smoke","zone":{{
+            "gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
             "clusterIp":"172.20.200.10","relayUpstream":"http://smoke-gateway.moatless-gateways.svc.cluster.local:8080",
             "hostAliases":["api.example.com"],"caConfigMap":"zone-ca","env":{{"AWS_REGION":"eu-north-1"}},
-            "privileged":{privileged}{proxy}}}}}"#
-    );
-    config.sandbox.egress_zones =
-        moatless_core::egress_zones::EgressZones::from_env(|key| match key {
-            "SANDBOX_EGRESS_ZONES" => Some(zones.clone()),
-            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
-            "KUBERNETES_SERVICE_HOST" => Some("172.20.0.1".to_string()),
-            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
-            _ => None,
-        })
-        .unwrap();
-    config
+            "sealed":{sealed}{proxy}}}}}}}"#
+        ),
+    )
 }
 
 fn smoke_plan() -> ProvisionPlan {
@@ -265,11 +281,11 @@ fn a_zone_proxy_skips_the_aliased_hosts() {
     );
 }
 
-/// Only a privileged zone withholds the deployment-wide sandbox env.
+/// Only a sealed zone withholds the deployment-wide sandbox env.
 #[test]
-fn a_privileged_zone_withholds_the_deployment_env() {
-    let has_sccache = |privileged: bool| {
-        let mut config = zone_config(privileged, None);
+fn a_sealed_zone_withholds_the_deployment_env() {
+    let has_sccache = |sealed: bool| {
+        let mut config = zone_config(sealed, None);
         config.sandbox.extra_env = vec![("SCCACHE_S3_BUCKET".to_string(), "b".to_string())];
         let pod = build_pod(&config, "task-1", &smoke_plan(), None, None).unwrap();
         sandbox_env(&pod)
@@ -281,33 +297,27 @@ fn a_privileged_zone_withholds_the_deployment_env() {
 }
 
 fn shared_zone_config() -> Config {
-    shared_zone_config_with(r#""dns":true"#)
+    shared_zone_config_with("cluster")
 }
 
-/// A `user` zone on the shared gateway, its DNS setting given as `dns`.
+/// A `user` zone on the shared gateway with the given `dns` mode.
 fn shared_zone_config_with(dns: &str) -> Config {
-    let mut config = test_config();
-    let zones = format!(
-        r#"{{"user":{{"gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
-        "clusterIp":"172.20.0.51","sharedGateway":true,{dns},
-        "proxyUrl":"http://zone-gateway.moatless-gateways.svc.cluster.local:3128",
-        "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}}}"#
-    );
-    config.sandbox.egress_zones =
-        moatless_core::egress_zones::EgressZones::from_env(|key| match key {
-            "SANDBOX_EGRESS_ZONES" => Some(zones.clone()),
-            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
-            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
-            _ => None,
-        })
-        .unwrap();
-    config
+    with_profiles(
+        test_config(),
+        &format!(
+            r#"{{"user":{{"serviceAccount":"moatless-user","zone":{{
+            "gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
+            "clusterIp":"172.20.0.51","sharedGateway":true,"dns":"{dns}",
+            "proxyUrl":"http://zone-gateway.moatless-gateways.svc.cluster.local:3128",
+            "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}}}}}"#
+        ),
+    )
 }
 
-/// A steered zone's pod resolves through the gateway's resolver alone; a
-/// `dns` zone keeps the cluster's.
+/// A `dns: gateway` zone's pod resolves through the gateway's resolver alone;
+/// a `dns: cluster` or `none` zone keeps the pod's default.
 #[test]
-fn a_steered_zone_pod_resolves_through_the_gateway() {
+fn a_gateway_dns_zone_pod_resolves_through_the_gateway() {
     let dns = |zone_dns: &str| {
         let pod = build_pod(
             &shared_zone_config_with(zone_dns),
@@ -320,7 +330,7 @@ fn a_steered_zone_pod_resolves_through_the_gateway() {
         let spec = pod.spec.unwrap();
         (spec.dns_policy, spec.dns_config)
     };
-    let (policy, config) = dns(r#""steerDns":true"#);
+    let (policy, config) = dns("gateway");
     assert_eq!(policy.as_deref(), Some("None"));
     let config = config.unwrap();
     assert_eq!(config.nameservers, Some(vec!["172.20.0.51".to_string()]));
@@ -328,7 +338,8 @@ fn a_steered_zone_pod_resolves_through_the_gateway() {
         config.searches.unwrap()[1..],
         ["svc.cluster.local", "cluster.local"]
     );
-    assert_eq!(dns(r#""dns":true"#), (None, None));
+    assert_eq!(dns("cluster"), (None, None));
+    assert_eq!(dns("none"), (None, None));
 }
 
 fn user_plan() -> ProvisionPlan {
@@ -408,9 +419,9 @@ fn a_zone_dind_sidecar_uses_the_zone_proxy() {
     );
 }
 
-/// A privileged zone refuses the `dind` sidecar; an ordinary zone keeps it.
+/// A sealed zone refuses the `dind` sidecar; an ordinary zone keeps it.
 #[test]
-fn a_privileged_zone_refuses_docker_access() {
+fn a_sealed_zone_refuses_docker_access() {
     let mut plan = smoke_plan();
     plan.repo_config.docker_access = Some(true);
     let err = build_pod(&zone_config(true, None), "task-1", &plan, None, None).unwrap_err();

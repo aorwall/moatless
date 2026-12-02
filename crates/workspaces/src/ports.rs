@@ -25,6 +25,7 @@ use crate::plugin::sync::PluginSyncService;
 use crate::repository::dao::RepositoryDao;
 use crate::workspace::credentials::WorkspaceCredentialService;
 use crate::workspace::dao::WorkspaceDao;
+use crate::workspace::grants::WorkspaceGrants;
 use crate::workspace::models::Workspace;
 
 /// The workspace, placement, and plugin stores behind the `WorkspaceResolver`
@@ -36,6 +37,7 @@ pub struct WorkspaceProjection {
     /// Refreshes stored skill names before a delivery reads them; `None` only
     /// where nothing delivers to a sandbox.
     plugin_sync: Option<Arc<PluginSyncService>>,
+    grants: Arc<WorkspaceGrants>,
 }
 
 impl WorkspaceProjection {
@@ -44,12 +46,14 @@ impl WorkspaceProjection {
         repositories: Arc<dyn RepositoryDao>,
         plugins: Arc<Plugins>,
         plugin_sync: Option<Arc<PluginSyncService>>,
+        grants: Arc<WorkspaceGrants>,
     ) -> Self {
         Self {
             workspaces,
             repositories,
             plugins,
             plugin_sync,
+            grants,
         }
     }
 
@@ -76,19 +80,18 @@ impl WorkspaceProjection {
     }
 }
 
-fn project(workspace: Workspace) -> ResolvedWorkspace {
+fn project(workspace: Workspace, granted_profile: Option<String>) -> ResolvedWorkspace {
     ResolvedWorkspace {
         id: workspace.id,
         name: workspace.name,
         docker_image: workspace.docker_image,
         docker_access: workspace.docker_access,
-        sandbox_service_account: workspace.sandbox_service_account,
         system_prompt: workspace.system_prompt,
         setup_commands: workspace.setup_commands,
         env_vars: workspace.env_vars,
         resources: workspace.resources,
         language_servers: workspace.language_servers,
-        network_profile: workspace.network_profile,
+        granted_profile,
         node_selector: workspace.node_selector,
         services: workspace.services.unwrap_or_default(),
         run_as_user_id: workspace.run_as_user_id,
@@ -109,7 +112,15 @@ impl WorkspaceResolver for WorkspaceProjection {
             .find_by_id(workspace_id, &sys)
             .await
             .map_err(|e| StoreError::with_source(format!("read workspace {workspace_id}"), e))?;
-        Ok(workspace.map(project))
+        let Some(workspace) = workspace else {
+            return Ok(None);
+        };
+        let grant = self
+            .grants
+            .grant_for_row(&workspace)
+            .await
+            .map_err(|e| StoreError::with_source(format!("read grant of {workspace_id}"), e))?;
+        Ok(Some(project(workspace, grant.and_then(|g| g.profile))))
     }
 
     async fn placements(&self, workspace_id: &str) -> Result<Vec<RepoPlacement>, StoreError> {

@@ -1,0 +1,327 @@
+//! Sandbox profiles: the one name the Helm chart, the backend and identity
+//! grants use for a sandbox's `ServiceAccount` and its egress zone.
+
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+
+use serde::Deserialize;
+
+use crate::egress_zones::EgressZone;
+
+/// One profile: the `ServiceAccount` its sandboxes run as, and its zone.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SandboxProfile {
+    pub service_account: String,
+    #[serde(default)]
+    pub zone: Option<EgressZone>,
+}
+
+/// The profile a sandbox without a grant takes from its people's role.
+///
+/// A missing role leaves that role's sandboxes on the deployment default.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RoleDefaults {
+    pub admin: Option<String>,
+    pub user: Option<String>,
+}
+
+impl RoleDefaults {
+    /// The profile for a sandbox whose people are all admins (`admin`), else
+    /// the `user` one.
+    pub fn for_role(&self, admin: bool) -> Option<&str> {
+        if admin {
+            self.admin.as_deref()
+        } else {
+            self.user.as_deref()
+        }
+    }
+
+    /// True iff some role defaults to `profile`.
+    pub fn contains(&self, profile: &str) -> bool {
+        [&self.admin, &self.user]
+            .into_iter()
+            .any(|role| role.as_deref() == Some(profile))
+    }
+}
+
+/// The `ext_authz` listener the zone gateways call.
+#[derive(Clone, PartialEq, Eq)]
+pub struct EgressAuthzConfig {
+    /// Env `EGRESS_AUTHZ_PORT` (default 50053). Its own port, deliberately
+    /// rather than the sandbox gRPC port: every sandbox policy admits that
+    /// one, and a sandbox calling `Check` itself could claim any source IP.
+    pub port: u16,
+    /// Env `EGRESS_AUTHZ_TOKEN`: the bearer every gateway sends as gRPC
+    /// metadata.
+    pub token: String,
+}
+
+impl std::fmt::Debug for EgressAuthzConfig {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("EgressAuthzConfig")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
+    }
+}
+
+/// The default [`EgressAuthzConfig::port`].
+const DEFAULT_AUTHZ_PORT: u16 = 50053;
+
+/// Every profile this deployment defines, its role defaults, and what zone
+/// pods need to reach the backend.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct SandboxProfiles {
+    profiles: BTreeMap<String, SandboxProfile>,
+    role_defaults: RoleDefaults,
+    /// The backend Service's `clusterIP`, aliased to its in-cluster name in a
+    /// zone pod. Set whenever a zone is defined.
+    backend_cluster_ip: Option<IpAddr>,
+    /// `KUBERNETES_SERVICE_HOST`, which every pod gets. `None` outside a cluster.
+    api_server_ip: Option<IpAddr>,
+    /// `None` while no zone is defined.
+    authz: Option<EgressAuthzConfig>,
+}
+
+impl SandboxProfiles {
+    /// Reads `SANDBOX_PROFILES` (a JSON object from name to profile),
+    /// `SANDBOX_ROLE_DEFAULTS`, `K8S_BACKEND_SERVICE_IP`, `EGRESS_AUTHZ_PORT`,
+    /// `EGRESS_AUTHZ_TOKEN` and `KUBERNETES_SERVICE_HOST` through `env`; blank
+    /// is unset. A malformed, inconsistent or missing value is an error.
+    pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
+        let set = |key: &str| env(key).filter(|value| !value.trim().is_empty());
+        let profiles: BTreeMap<String, SandboxProfile> = match set("SANDBOX_PROFILES") {
+            None => BTreeMap::new(),
+            Some(raw) => {
+                serde_json::from_str(&raw).map_err(|e| format!("SANDBOX_PROFILES: {e}"))?
+            }
+        };
+        let role_defaults: RoleDefaults = match set("SANDBOX_ROLE_DEFAULTS") {
+            None => RoleDefaults::default(),
+            Some(raw) => {
+                serde_json::from_str(&raw).map_err(|e| format!("SANDBOX_ROLE_DEFAULTS: {e}"))?
+            }
+        };
+        let mut this = Self {
+            profiles,
+            role_defaults,
+            ..Self::default()
+        };
+        this.check()?;
+        if this.zones().next().is_none() {
+            return Ok(this);
+        }
+        let backend_cluster_ip = set("K8S_BACKEND_SERVICE_IP")
+            .ok_or(
+                "SANDBOX_PROFILES defines a zone but K8S_BACKEND_SERVICE_IP is not set: a zone \
+                 pod without DNS reaches the backend only by that address",
+            )?
+            .trim()
+            .parse()
+            .map_err(|e| format!("K8S_BACKEND_SERVICE_IP: {e}"))?;
+        let token = set("EGRESS_AUTHZ_TOKEN").ok_or(
+            "SANDBOX_PROFILES defines a zone but EGRESS_AUTHZ_TOKEN is not set: the zone \
+             gateways authenticate to the backend with it",
+        )?;
+        let port = match set("EGRESS_AUTHZ_PORT") {
+            None => DEFAULT_AUTHZ_PORT,
+            Some(raw) => raw
+                .trim()
+                .parse()
+                .map_err(|e| format!("EGRESS_AUTHZ_PORT: {e}"))?,
+        };
+        this.backend_cluster_ip = Some(backend_cluster_ip);
+        this.api_server_ip = set("KUBERNETES_SERVICE_HOST").and_then(|ip| ip.trim().parse().ok());
+        this.authz = Some(EgressAuthzConfig { port, token });
+        Ok(this)
+    }
+
+    fn check(&self) -> Result<(), String> {
+        for (name, profile) in &self.profiles {
+            if profile.service_account.trim().is_empty() {
+                return Err(format!("SANDBOX_PROFILES: {name} has no serviceAccount"));
+            }
+            if let Some(zone) = &profile.zone {
+                zone.check()
+                    .map_err(|e| format!("SANDBOX_PROFILES: {name} {e}"))?;
+            }
+        }
+        for (role, name) in [
+            ("admin", &self.role_defaults.admin),
+            ("user", &self.role_defaults.user),
+        ] {
+            let Some(name) = name else { continue };
+            match self.profiles.get(name) {
+                None => {
+                    return Err(format!(
+                        "SANDBOX_ROLE_DEFAULTS: {role} names `{name}`, which SANDBOX_PROFILES \
+                         does not define"
+                    ));
+                }
+                Some(profile) if profile.zone.as_ref().is_some_and(|z| z.sealed) => {
+                    return Err(format!(
+                        "SANDBOX_ROLE_DEFAULTS: {role} names `{name}`, whose zone is sealed: \
+                         only a grant admits a sealed profile"
+                    ));
+                }
+                Some(_) => {}
+            }
+        }
+        Ok(())
+    }
+
+    /// The profile named `name`. Compares untrimmed, like the pod label.
+    pub fn get(&self, name: &str) -> Option<&SandboxProfile> {
+        self.profiles.get(name)
+    }
+
+    /// The zone of the profile named `name`, if it has one.
+    pub fn zone(&self, name: &str) -> Option<&EgressZone> {
+        self.get(name)?.zone.as_ref()
+    }
+
+    /// Every zone, by its profile's name.
+    pub fn zones(&self) -> impl Iterator<Item = (&str, &EgressZone)> {
+        self.profiles
+            .iter()
+            .filter_map(|(name, p)| Some((name.as_str(), p.zone.as_ref()?)))
+    }
+
+    /// Every profile's `ServiceAccount`: the only accounts a sandbox runs as
+    /// besides the deployment default.
+    pub fn service_accounts(&self) -> impl Iterator<Item = &str> {
+        self.profiles.values().map(|p| p.service_account.as_str())
+    }
+
+    pub fn role_defaults(&self) -> &RoleDefaults {
+        &self.role_defaults
+    }
+
+    pub fn backend_cluster_ip(&self) -> Option<IpAddr> {
+        self.backend_cluster_ip
+    }
+
+    /// The `kubernetes` Service IP, which a zone pod reaches by hostAliases.
+    pub fn api_server_ip(&self) -> Option<IpAddr> {
+        self.api_server_ip
+    }
+
+    /// `None` while no zone is defined, so no listener is served.
+    pub fn authz(&self) -> Option<&EgressAuthzConfig> {
+        self.authz.as_ref()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const PROFILES: &str = r#"{
+        "nonprod":{"serviceAccount":"moatless-nonprod","zone":{
+            "gatewayHost":"nonprod-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.52",
+            "dns":"gateway"}},
+        "obs":{"serviceAccount":"moatless-obs","zone":{
+            "gatewayHost":"obs-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.50",
+            "hostAliases":["logs.eu-north-1.amazonaws.com"],"caConfigMap":"moatless-zone-ca",
+            "sealed":true}},
+        "reader":{"serviceAccount":"moatless-cluster-reader"}}"#;
+
+    fn parse(vars: &[(&str, &str)]) -> Result<SandboxProfiles, String> {
+        SandboxProfiles::from_env(|key| {
+            vars.iter()
+                .find(|(k, _)| *k == key)
+                .map(|(_, v)| (*v).to_string())
+        })
+    }
+
+    fn with(profiles: &str, role_defaults: &str) -> Result<SandboxProfiles, String> {
+        parse(&[
+            ("SANDBOX_PROFILES", profiles),
+            ("SANDBOX_ROLE_DEFAULTS", role_defaults),
+            ("K8S_BACKEND_SERVICE_IP", "172.20.0.20"),
+            ("EGRESS_AUTHZ_TOKEN", "t0ken"),
+            ("KUBERNETES_SERVICE_HOST", "172.20.0.1"),
+        ])
+    }
+
+    #[test]
+    fn profiles_are_read_by_name_with_their_zones_and_accounts() {
+        let profiles = with(PROFILES, r#"{"admin":"nonprod","user":"reader"}"#).unwrap();
+        assert_eq!(
+            profiles.get("reader").unwrap().service_account,
+            "moatless-cluster-reader"
+        );
+        assert!(profiles.zone("reader").is_none());
+        assert!(profiles.zone("obs").unwrap().sealed);
+        assert_eq!(
+            profiles.zones().map(|(n, _)| n).collect::<Vec<_>>(),
+            ["nonprod", "obs"]
+        );
+        assert_eq!(
+            profiles.service_accounts().collect::<Vec<_>>(),
+            [
+                "moatless-nonprod",
+                "moatless-obs",
+                "moatless-cluster-reader"
+            ]
+        );
+        assert_eq!(profiles.role_defaults().for_role(true), Some("nonprod"));
+        assert_eq!(profiles.role_defaults().for_role(false), Some("reader"));
+        assert!(profiles.role_defaults().contains("reader"));
+        assert!(!profiles.role_defaults().contains("obs"));
+        assert_eq!(profiles.api_server_ip().unwrap().to_string(), "172.20.0.1");
+        let authz = profiles.authz().unwrap();
+        assert_eq!(authz.port, 50053);
+        assert!(!format!("{authz:?}").contains("t0ken"));
+    }
+
+    #[test]
+    fn blank_is_no_profiles_and_no_listener() {
+        let profiles = parse(&[("SANDBOX_PROFILES", " ")]).unwrap();
+        assert_eq!(profiles, SandboxProfiles::default());
+        assert!(profiles.authz().is_none());
+    }
+
+    #[test]
+    fn profiles_without_zones_need_no_backend_address() {
+        let profiles = parse(&[("SANDBOX_PROFILES", r#"{"r":{"serviceAccount":"sa"}}"#)]).unwrap();
+        assert!(profiles.authz().is_none());
+        assert!(profiles.get("r").is_some());
+    }
+
+    #[test]
+    fn a_role_default_must_name_a_profile_that_is_not_sealed() {
+        let err = with(PROFILES, r#"{"admin":"prod"}"#).unwrap_err();
+        assert!(err.contains("`prod`"), "{err}");
+        let err = with(PROFILES, r#"{"user":"obs"}"#).unwrap_err();
+        assert!(err.contains("sealed"), "{err}");
+        assert!(with(PROFILES, r#"{"admins":"reader"}"#).is_err());
+    }
+
+    #[test]
+    fn a_bad_zone_or_profile_is_refused_with_its_name() {
+        let err = with(
+            r#"{"z":{"serviceAccount":"sa","zone":{"gatewayHost":"g","clusterIp":"10.0.0.1",
+                "sealed":true,"dns":"cluster"}}}"#,
+            "",
+        )
+        .unwrap_err();
+        assert!(err.contains("SANDBOX_PROFILES: z is sealed"), "{err}");
+        assert!(with(r#"{"z":{"serviceAccount":" "}}"#, "").is_err());
+        assert!(with(r#"{"z":{"serviceAccount":"sa","networkProfile":"z"}}"#, "").is_err());
+    }
+
+    #[test]
+    fn zones_need_the_backend_address_and_the_authz_token() {
+        let err =
+            parse(&[("SANDBOX_PROFILES", PROFILES), ("EGRESS_AUTHZ_TOKEN", "t")]).unwrap_err();
+        assert!(err.contains("K8S_BACKEND_SERVICE_IP"), "{err}");
+        let err = parse(&[
+            ("SANDBOX_PROFILES", PROFILES),
+            ("K8S_BACKEND_SERVICE_IP", "172.20.0.20"),
+        ])
+        .unwrap_err();
+        assert!(err.contains("EGRESS_AUTHZ_TOKEN"), "{err}");
+    }
+}

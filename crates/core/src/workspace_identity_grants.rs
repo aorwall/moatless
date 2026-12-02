@@ -5,8 +5,8 @@ use std::collections::{BTreeMap, HashMap};
 
 use serde::Deserialize;
 
-use crate::egress_zones::{EgressZones, is_host_pattern};
-use crate::sandbox_identities::SandboxIdentities;
+use crate::egress_zones::is_host_pattern;
+use crate::sandbox_profiles::SandboxProfiles;
 
 /// One Workspace's grant: the value of each admin-only field, which git sync
 /// assigns whether or not its `.moatless/workspaces.json` entry declares it,
@@ -18,8 +18,9 @@ pub struct WorkspaceIdentityGrant {
     pub repository: String,
     /// The entry's `source_key`, `default` for the repository's own Workspace.
     pub workspace: String,
-    pub sandbox_service_account: Option<String>,
-    pub network_profile: Option<String>,
+    /// The sandbox profile the Workspace's sandboxes run as. Without one they
+    /// take their people's role default.
+    pub profile: Option<String>,
     pub node_selector: Option<BTreeMap<String, String>>,
     /// Makes the Workspace user-scoped to this user rather than inheriting the
     /// repository's scope. Never read from git: a privileged identity would
@@ -33,15 +34,8 @@ pub struct WorkspaceIdentityGrant {
     /// placed repositories' pull requests and feature branches.
     #[serde(default)]
     pub github_policy: Option<GitHubPolicyGrant>,
-    /// The egress zone the Workspace's sandboxes reach the outside through.
-    /// A zone's own gateway refuses a sandbox whose grant names another zone,
-    /// so there a Workspace that only sets the `networkProfile` gets nothing.
-    /// The shared zone gateway admits every pod with the zone's profile.
-    #[serde(default)]
-    pub zone: Option<String>,
-    /// Host patterns a `CONNECT` tunnel from the zone of
-    /// [`Self::network_profile`] may open besides the zone's own
-    /// `allowedHosts`.
+    /// Host patterns a `CONNECT` tunnel from the zone of [`Self::profile`] may
+    /// open besides the zone's own `allowedHosts`.
     #[serde(default)]
     pub egress_hosts: Vec<String>,
 }
@@ -147,17 +141,35 @@ impl WorkspaceIdentityGrants {
         serde_json::from_str(json).map(Self)
     }
 
-    /// Refuses a grant naming a network profile or service account
-    /// `identities` does not define, so a typo fails startup rather than a
-    /// sandbox start.
-    pub fn check(&self, identities: &SandboxIdentities) -> Result<(), String> {
+    /// Refuses a grant naming a profile `profiles` does not define, and
+    /// `egressHosts` outside a zone or not written as host patterns, so a typo
+    /// fails startup rather than a sandbox start.
+    pub fn check(&self, profiles: &SandboxProfiles) -> Result<(), String> {
         for grant in &self.0 {
-            let at = |e: String| format!("{}/{}: {e}", grant.repository, grant.workspace);
-            if let Some(profile) = &grant.network_profile {
-                identities.check_network_profile(profile).map_err(at)?;
+            let at = format!("{}/{}", grant.repository, grant.workspace);
+            if let Some(profile) = &grant.profile
+                && profiles.get(profile).is_none()
+            {
+                return Err(format!(
+                    "{at}: profile `{profile}` is not defined by SANDBOX_PROFILES"
+                ));
             }
-            if let Some(account) = &grant.sandbox_service_account {
-                identities.check_service_account(account).map_err(at)?;
+            if grant.egress_hosts.is_empty() {
+                continue;
+            }
+            if grant
+                .profile
+                .as_deref()
+                .is_none_or(|profile| profiles.zone(profile).is_none())
+            {
+                return Err(format!(
+                    "{at}: egressHosts needs a profile with an egress zone"
+                ));
+            }
+            if let Some(host) = grant.egress_hosts.iter().find(|h| !is_host_pattern(h)) {
+                return Err(format!(
+                    "{at}: egressHosts entry `{host}` is not a lowercase host or .suffix"
+                ));
             }
         }
         Ok(())
@@ -196,54 +208,8 @@ impl WorkspaceIdentityGrants {
         Ok(())
     }
 
-    /// Refuses a grant naming a zone `zones` does not define, or a zone other
-    /// than its `networkProfile`: the profile is what routes the pod there.
-    /// Refuses `egressHosts` outside a zone, or not written as host patterns.
-    pub fn check_zones(&self, zones: &EgressZones) -> Result<(), String> {
-        for grant in &self.0 {
-            let at = format!("{}/{}", grant.repository, grant.workspace);
-            if !grant.egress_hosts.is_empty() {
-                if grant
-                    .network_profile
-                    .as_deref()
-                    .is_none_or(|profile| zones.get(profile).is_none())
-                {
-                    return Err(format!(
-                        "{at}: egressHosts needs a networkProfile that names an egress zone"
-                    ));
-                }
-                if let Some(host) = grant.egress_hosts.iter().find(|h| !is_host_pattern(h)) {
-                    return Err(format!(
-                        "{at}: egressHosts entry `{host}` is not a lowercase host or .suffix"
-                    ));
-                }
-            }
-            let Some(zone) = &grant.zone else {
-                continue;
-            };
-            if zones.get(zone).is_none() {
-                return Err(format!(
-                    "{at}: zone `{zone}` is not defined by SANDBOX_EGRESS_ZONES"
-                ));
-            }
-            if grant.network_profile.as_deref() != Some(zone.as_str()) {
-                return Err(format!(
-                    "{at}: zone `{zone}` needs networkProfile `{zone}` in the same grant"
-                ));
-            }
-        }
-        Ok(())
-    }
-
-    /// True iff some grant names a service, a `githubPolicy`, a zone or an
-    /// egress host, so a Workspace's grant is worth reading.
-    pub fn grants_proxy_access(&self) -> bool {
-        self.0.iter().any(|g| {
-            !g.services.is_empty()
-                || g.github_policy.is_some()
-                || g.zone.is_some()
-                || !g.egress_hosts.is_empty()
-        })
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
     }
 
     /// The grant for `workspace` in the repository `owner/name`, if any.
@@ -340,16 +306,13 @@ mod tests {
     fn a_grant_is_found_by_repository_case_insensitively_and_by_exact_key() {
         let grants = WorkspaceIdentityGrants::parse(
             r#"[{"repository":"Soaplabs/soap-agent-ops","workspace":"admin",
-                 "sandboxServiceAccount":"moatless-soap-nonprod-admin",
+                 "profile":"nonprod",
                  "nodeSelector":{"workload":"moatless-od"},"ownerUserId":"u1"}]"#,
         )
         .unwrap();
 
         let grant = grants.find("soaplabs/soap-agent-ops", "admin").unwrap();
-        assert_eq!(
-            grant.sandbox_service_account.as_deref(),
-            Some("moatless-soap-nonprod-admin")
-        );
+        assert_eq!(grant.profile.as_deref(), Some("nonprod"));
         assert_eq!(grant.owner_user_id.as_deref(), Some("u1"));
         assert!(grants.find("soaplabs/soap-agent-ops", "Admin").is_none());
         assert!(grants.find("soaplabs/soap-specs", "admin").is_none());
@@ -361,7 +324,6 @@ mod tests {
             r#"[{"repository":"a/b","workspace":"default","services":["grafana","jira"]}]"#,
         )
         .unwrap();
-        assert!(grants.grants_proxy_access());
         let err = grants.check_services(|s| s == "grafana").unwrap_err();
         assert!(err.contains("`jira`"), "{err}");
         assert!(grants.check_services(|_| true).is_ok());
@@ -374,7 +336,6 @@ mod tests {
                 {"capabilities":["approve","pushDefaultBranch"],"extraRepos":["soaplabs/ci"]}}]"#,
         )
         .unwrap();
-        assert!(grants.grants_proxy_access());
         let policy = grants
             .find("a/b", "global")
             .unwrap()
@@ -403,74 +364,60 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_grant_naming_an_undefined_profile_is_refused() {
-        let grants = WorkspaceIdentityGrants::parse(
-            r#"[{"repository":"a/b","workspace":"default","networkProfile":"cluster-raeder"}]"#,
-        )
-        .unwrap();
-
-        let err = grants
-            .check(&SandboxIdentities::new(
-                vec!["cluster-reader".into()],
-                vec![],
-            ))
-            .unwrap_err();
-        assert!(
-            err.starts_with("a/b/default: networkProfile 'cluster-raeder'"),
-            "{err}"
-        );
-    }
-
-    #[test]
-    fn a_zone_must_be_defined_and_match_the_profile() {
-        let zones = EgressZones::from_env(|key| {
+    fn profiles() -> SandboxProfiles {
+        SandboxProfiles::from_env(|key| {
             match key {
-                "SANDBOX_EGRESS_ZONES" => {
-                    Some(r#"{"smoke":{"gatewayHost":"g","clusterIp":"172.20.200.10"}}"#)
-                }
+                "SANDBOX_PROFILES" => Some(
+                    r#"{"smoke":{"serviceAccount":"moatless-smoke",
+                        "zone":{"gatewayHost":"g","clusterIp":"172.20.200.10"}},
+                        "cluster-reader":{"serviceAccount":"moatless-cluster-reader"}}"#,
+                ),
                 "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20"),
                 "EGRESS_AUTHZ_TOKEN" => Some("t"),
                 _ => None,
             }
             .map(str::to_string)
         })
+        .unwrap()
+    }
+
+    #[test]
+    fn a_grant_naming_an_undefined_profile_is_refused() {
+        let grants = WorkspaceIdentityGrants::parse(
+            r#"[{"repository":"a/b","workspace":"default","profile":"cluster-raeder"}]"#,
+        )
         .unwrap();
+        let err = grants.check(&profiles()).unwrap_err();
+        assert!(
+            err.starts_with("a/b/default: profile `cluster-raeder`"),
+            "{err}"
+        );
+        let ok = WorkspaceIdentityGrants::parse(
+            r#"[{"repository":"a/b","workspace":"default","profile":"cluster-reader"}]"#,
+        )
+        .unwrap();
+        assert!(ok.check(&profiles()).is_ok());
+    }
+
+    #[test]
+    fn egress_hosts_need_a_profile_with_a_zone() {
         let grants = |json: &str| WorkspaceIdentityGrants::parse(json).unwrap();
-
-        let ok = grants(
-            r#"[{"repository":"a/b","workspace":"smoke","networkProfile":"smoke","zone":"smoke"}]"#,
-        );
-        assert!(ok.check_zones(&zones).is_ok());
-        assert!(ok.grants_proxy_access());
-
-        let undefined = grants(
-            r#"[{"repository":"a/b","workspace":"s","networkProfile":"prod","zone":"prod"}]"#,
-        );
-        let err = undefined.check_zones(&zones).unwrap_err();
-        assert!(err.contains("`prod` is not defined"), "{err}");
-
-        let mismatched = grants(r#"[{"repository":"a/b","workspace":"s","zone":"smoke"}]"#);
-        let err = mismatched.check_zones(&zones).unwrap_err();
-        assert!(err.contains("needs networkProfile `smoke`"), "{err}");
-
         let hosts = grants(
-            r#"[{"repository":"a/b","workspace":"s","networkProfile":"smoke",
+            r#"[{"repository":"a/b","workspace":"s","profile":"smoke",
                  "egressHosts":[".example.com"]}]"#,
         );
-        assert!(hosts.check_zones(&zones).is_ok());
-        assert!(hosts.grants_proxy_access());
+        assert!(hosts.check(&profiles()).is_ok());
         let outside = grants(
-            r#"[{"repository":"a/b","workspace":"s","networkProfile":"cluster-reader",
+            r#"[{"repository":"a/b","workspace":"s","profile":"cluster-reader",
                  "egressHosts":["example.com"]}]"#,
         );
-        let err = outside.check_zones(&zones).unwrap_err();
-        assert!(err.contains("names an egress zone"), "{err}");
+        let err = outside.check(&profiles()).unwrap_err();
+        assert!(err.contains("with an egress zone"), "{err}");
         let malformed = grants(
-            r#"[{"repository":"a/b","workspace":"s","networkProfile":"smoke",
+            r#"[{"repository":"a/b","workspace":"s","profile":"smoke",
                  "egressHosts":["*.example.com"]}]"#,
         );
-        let err = malformed.check_zones(&zones).unwrap_err();
+        let err = malformed.check(&profiles()).unwrap_err();
         assert!(err.contains("`*.example.com`"), "{err}");
     }
 
@@ -490,5 +437,14 @@ mod tests {
             )
             .is_err()
         );
+        for removed in ["networkProfile", "sandboxServiceAccount", "zone"] {
+            assert!(
+                WorkspaceIdentityGrants::parse(&format!(
+                    r#"[{{"repository":"a/b","workspace":"default","{removed}":"x"}}]"#
+                ))
+                .is_err(),
+                "{removed}"
+            );
+        }
     }
 }

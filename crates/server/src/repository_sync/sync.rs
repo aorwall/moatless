@@ -107,7 +107,7 @@ mod tests {
         let loops = moatless_loops::compose::loop_graph(pool.clone()).loop_sync(
             moatless_adapter_model::compose::adapter_connections(pool.clone()).routing(),
             moatless_tasks::compose::task_graph(pool.clone()).tag_catalog(),
-            compose::workspace_resolver(pool.clone()),
+            compose::workspace_resolver(pool.clone(), Default::default()),
             tokens.clone(),
             drivers.clone(),
         );

@@ -23,13 +23,14 @@ async fn load_response(
     auth: &AuthUser,
     workspace_id: &str,
 ) -> Result<WorkspaceResponse, WorkspaceError> {
-    let workspaces = workspaces.store();
-    let ws = workspaces
+    let store = workspaces.store();
+    let ws = store
         .find_by_id(workspace_id, &auth.scope_context())
         .await?
         .ok_or_else(|| WorkspaceError::NotFound(workspace_id.to_string()))?;
-    let repos = workspaces.find_repos(workspace_id).await?;
-    Ok(workspace_response(ws, repos))
+    let repos = store.find_repos(workspace_id).await?;
+    let profile = workspaces.granted_profile(&ws).await?;
+    Ok(workspace_response(ws, repos, profile))
 }
 
 #[utoipa::path(
@@ -49,6 +50,8 @@ pub async fn list_workspaces(
     let ids: Vec<String> = rows.iter().map(|w| w.id.clone()).collect();
     let all_repos = store.find_repos_for_workspaces(&ids).await?;
 
+    let mut profiles = workspaces.granted_profiles(&rows).await?;
+
     let responses: Vec<WorkspaceResponse> = rows
         .into_iter()
         .map(|w| {
@@ -57,7 +60,8 @@ pub async fn list_workspaces(
                 .filter(|r| r.workspace_id == w.id)
                 .cloned()
                 .collect();
-            workspace_response(w, repos)
+            let profile = profiles.remove(&w.id);
+            workspace_response(w, repos, profile)
         })
         .collect();
     Ok(Json(responses))

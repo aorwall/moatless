@@ -63,7 +63,7 @@ A trimmed entry from the moatless repo's own file, the workspace its admin tasks
 }
 ```
 
-Three fields are admin-only: `sandboxServiceAccount`, `networkProfile` and `nodeSelector`. The deployment's identity grant for that repository and workspace key assigns them. Git cannot declare the first two, and a `nodeSelector` in git that the grant does not name is dropped with a sync warning. When a workspace names neither a service account nor a network profile, the sandbox gets a role identity. The `admin` identity goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`.
+The sandbox profile and `nodeSelector` are admin-only. The deployment's identity grant for that repository and workspace key assigns them. Git cannot declare a profile, and a `nodeSelector` in git that the grant does not name is dropped with a sync warning. A sandbox profile gives the sandbox its Kubernetes service account and its egress zone. When the grant names no profile, the sandbox gets a role default. The `admin` default goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`. `moat workspaces get` shows the granted profile.
 
 To start a task in a workspace:
 
@@ -177,6 +177,6 @@ Docker is off unless a workspace sets `dockerAccess: true`. The sandbox then get
 
 ## Security boundaries
 
-Sandbox network traffic is limited by a Kubernetes NetworkPolicy. A sandbox can reach cluster DNS, the backend and the public internet on port 443, minus the private address ranges. That blocks traffic to other pods and to internal services. An admin can restrict external egress to an allowlist, or give a workspace a `networkProfile` with its own egress rules. Ingress is restricted to the backend and the preview proxy.
+Sandbox network traffic is limited by a Kubernetes NetworkPolicy. A sandbox can reach cluster DNS, the backend and the public internet on port 443, minus the private address ranges. That blocks traffic to other pods and to internal services. An admin can restrict external egress to an allowlist, or give a workspace a sandbox profile with its own egress zone. Ingress is restricted to the backend and the preview proxy.
 
 The backend's git proxy holds the git credential and injects it into requests, so a GitHub token never reaches the pod.

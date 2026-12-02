@@ -1,7 +1,8 @@
 {{- include "moatless.normalizeProfiles" . }}
 {{- /*
 One NetworkPolicy per egress zone (a sandboxProfiles profile with `egress`). A zone pod reaches the
-backend, its zone gateway, DNS when the zone sets `dns`, and `extraEgress`.
+backend, its zone gateway, the cluster DNS with `dns: cluster`, the gateway's
+resolver with `dns: gateway`, and `extraEgress`.
 The backend gives it `hostAliases` for the gateway and the backend. The base
 sandbox policy leaves these pods out (moatless.sandboxExcludedProfiles), so
 this policy also carries the ingress rules, or any pod could dial the sandbox
@@ -15,22 +16,10 @@ gRPC server.
 {{- if $zone.sharedGateway }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/shared-zone-gateway" "true") "ports" (list 3128) }}
 {{- else if and $zone.gateway $zone.gateway.enabled }}
-{{- $https := ternary 443 8443 (not (empty $zone.steerDns)) }}
+{{- $https := ternary 443 8443 (eq $zone.dns "gateway") }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list $https 8080) (list $https) (not (empty $zone.gateway.services))) }}
 {{- end }}
 {{- $policy = required (printf "sandboxProfiles.profiles.%s.egress needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
-{{- /* NetworkPolicies add up: a profileEgress entry would add to the zone's
-egress. moatless.normalizeProfiles refuses Kubernetes access for a privileged
-zone, whose API server policy would be a route around the gateway. */}}
-{{- if hasKey $.Values.networkPolicy.sandbox.profileEgress $profile }}
-{{- fail (printf "sandboxProfiles.profiles.%s has egress and is also a networkPolicy.sandbox.profileEgress key: NetworkPolicies add up, so that policy's egress would add to the zone's" $profile) }}
-{{- end }}
-{{- if and $zone.privileged $zone.dns }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress is privileged, so it refuses dns" $profile) }}
-{{- end }}
-{{- if and $zone.steerDns (or $zone.dns $zone.privileged (not (or $zone.sharedGateway (and $zone.gateway $zone.gateway.enabled)))) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress sets steerDns, which needs sharedGateway or gateway.enabled and refuses dns and privileged" $profile) }}
-{{- end }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -75,7 +64,7 @@ spec:
         - protocol: TCP
           port: {{ . }}
         {{- end }}
-    {{- if $zone.steerDns }}
+    {{- if eq $zone.dns "gateway" }}
     - to:
         - namespaceSelector:
             matchLabels:
@@ -89,7 +78,7 @@ spec:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
     {{- end }}
-    {{- if $zone.dns }}
+    {{- if eq $zone.dns "cluster" }}
     {{- toYaml $.Values.egressZones.sandboxDnsEgress | nindent 4 }}
     {{- end }}
     {{- with $zone.extraEgress }}

@@ -59,11 +59,15 @@ export interface WorkspaceResponse {
   linearTeam?: string | null;
   name: string;
   /** @nullable */
-  networkProfile?: string | null;
-  /** @nullable */
   nodeSelector?: WorkspaceResponseNodeSelector;
   /** @nullable */
   ownerUserId?: string | null;
+  /**
+     * The sandbox profile the Workspace's identity grant names. Without one
+     * its sandboxes take their people's role default.
+     * @nullable
+     */
+  profile?: string | null;
   repos: WorkspaceRepoResponse[];
   resources?: null | ResourceConfig;
   /**
@@ -72,8 +76,6 @@ export interface WorkspaceResponse {
      * @nullable
      */
   runAsUserId?: string | null;
-  /** @nullable */
-  sandboxServiceAccount?: string | null;
   scope: Scope;
   /** @nullable */
   setupCommands?: string[] | null;

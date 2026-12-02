@@ -280,7 +280,7 @@ pub fn grpc_service(
             provision: p.sandbox_graph.provision_deps(
                 p.workspace_resolver.clone(),
                 p.user_directory.clone(),
-                config.sandbox.role_identities.clone(),
+                config.sandbox.profiles.clone(),
                 crate::sandbox::sizing::SandboxSizing::from_config(&config.sandbox),
             ),
             workspace_credentials: p.workspace_credentials.clone(),

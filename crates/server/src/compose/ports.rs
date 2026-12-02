@@ -197,7 +197,10 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let secret_audits = moatless_identity::compose::secret_audit(pool.clone());
     let secrets = moatless_identity::compose::secret_service(pool.clone(), cipher.clone());
 
-    let workspaces = moatless_workspaces::compose::workspaces(pool.clone());
+    let workspaces = moatless_workspaces::compose::granting_workspaces(
+        pool.clone(),
+        config.workspace_sync.identity_grants.clone(),
+    );
     let workspace_credentials = moatless_workspaces::compose::workspace_credentials(
         pool.clone(),
         secret_audits.clone(),
@@ -250,8 +253,11 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         skill_fetcher.clone(),
         git_host_tokens.clone(),
     );
-    let workspace_resolver =
-        moatless_workspaces::compose::syncing_workspace_resolver(pool.clone(), plugin_sync.clone());
+    let workspace_resolver = moatless_workspaces::compose::syncing_workspace_resolver(
+        pool.clone(),
+        plugin_sync.clone(),
+        config.workspace_sync.identity_grants.clone(),
+    );
     let service_access = Arc::new(crate::service_proxy::ServiceAccess::new(
         Arc::new(config.service_proxies.services.clone()),
         config.service_proxies.broker_secrets,

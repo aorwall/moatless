@@ -114,7 +114,11 @@ pub fn workspace_repo_response(r: WorkspaceRepo) -> WorkspaceRepoResponse {
 ///
 /// A free function rather than `From<(..)>`: the orphan rule forbids
 /// implementing a foreign trait for a foreign type keyed on a tuple.
-pub fn workspace_response(w: Workspace, repos: Vec<WorkspaceRepo>) -> WorkspaceResponse {
+pub fn workspace_response(
+    w: Workspace,
+    repos: Vec<WorkspaceRepo>,
+    profile: Option<String>,
+) -> WorkspaceResponse {
     WorkspaceResponse {
         id: w.id,
         name: w.name,
@@ -123,14 +127,13 @@ pub fn workspace_response(w: Workspace, repos: Vec<WorkspaceRepo>) -> WorkspaceR
         kind: w.kind.to_string(),
         docker_image: w.docker_image,
         docker_access: w.docker_access,
-        sandbox_service_account: w.sandbox_service_account,
         system_prompt: w.system_prompt,
         setup_commands: w.setup_commands,
         env_vars: w.env_vars,
         scripts: w.scripts,
         resources: w.resources.map(resource_config_to_wire),
         language_servers: w.language_servers,
-        network_profile: w.network_profile,
+        profile,
         node_selector: w.node_selector,
         default_model: w.default_model,
         default_effort: w.default_effort,

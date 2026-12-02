@@ -713,9 +713,9 @@ const RESERVED_ENV_VAR: &str =
 const UNGRANTED_IDENTITY: &str =
     "ignored: no WORKSPACE_IDENTITY_GRANTS entry grants this value to this workspace";
 
-/// Set the sandbox identity and `nodeSelector` to what `grant` names, returning
-/// `nodeSelector` when a declared value differed and was dropped. Only the
-/// grant decides: anyone with commit access edits the file.
+/// Set `nodeSelector` to what `grant` names, returning it when a declared value
+/// differed and was dropped. Only the grant decides: anyone with commit access
+/// edits the file.
 fn apply_identity_grant(
     run: &mut RunConfig,
     grant: Option<&WorkspaceIdentityGrant>,
@@ -723,8 +723,6 @@ fn apply_identity_grant(
     source_key: &str,
 ) -> Vec<&'static str> {
     let mut stripped = Vec::new();
-    run.sandbox_service_account = grant.and_then(|g| g.sandbox_service_account.clone());
-    run.network_profile = grant.and_then(|g| g.network_profile.clone());
     assign_granted(
         &mut run.node_selector,
         grant.and_then(|g| g.node_selector.as_ref()),
@@ -763,8 +761,6 @@ struct RunConfig {
     linear_team: Option<String>,
     docker_image: Option<String>,
     docker_access: Option<bool>,
-    sandbox_service_account: Option<String>,
-    network_profile: Option<String>,
     node_selector: Option<BTreeMap<String, String>>,
     system_prompt: Option<String>,
     setup_commands: Option<Vec<String>>,
@@ -842,8 +838,6 @@ fn run_config_from_entry(entry: &MoatlessWorkspaceEntry) -> RunConfig {
             .filter(|team| !team.is_empty()),
         docker_image: entry.docker_image.clone(),
         docker_access: entry.docker_access,
-        sandbox_service_account: None,
-        network_profile: None,
         node_selector: entry.node_selector.clone(),
         system_prompt: entry.system_prompt.clone(),
         setup_commands: entry
@@ -898,14 +892,12 @@ impl GitSyncService {
                     kind: WorkspaceKind::Single, // `replace_git_placements` derives it
                     docker_image: desired.run.docker_image.clone(),
                     docker_access: desired.run.docker_access,
-                    sandbox_service_account: desired.run.sandbox_service_account.clone(),
                     system_prompt: desired.run.system_prompt.clone(),
                     setup_commands: desired.run.setup_commands.clone(),
                     env_vars: desired.run.env_vars.clone(),
                     scripts: desired.run.scripts.clone(),
                     resources: desired.run.resources.clone(),
                     language_servers: desired.run.language_servers.clone(),
-                    network_profile: desired.run.network_profile.clone(),
                     source: WorkspaceSource::Git,
                     source_repository_id: Some(repo.id.clone()),
                     source_key: Some(desired.source_key.clone()),
@@ -947,14 +939,12 @@ impl GitSyncService {
             linear_team: Some(desired.run.linear_team.clone()),
             docker_image: Some(desired.run.docker_image.clone()),
             docker_access: Some(desired.run.docker_access),
-            sandbox_service_account: Some(desired.run.sandbox_service_account.clone()),
             system_prompt: Some(desired.run.system_prompt.clone()),
             setup_commands: Some(desired.run.setup_commands.clone()),
             env_vars: Some(desired.run.env_vars.clone()),
             scripts: Some(desired.run.scripts.clone()),
             resources: Some(desired.run.resources.clone()),
             language_servers: Some(desired.run.language_servers.clone()),
-            network_profile: Some(desired.run.network_profile.clone()),
             source: Some(WorkspaceSource::Git),
             source_repository_id: Some(Some(repo.id.clone())),
             source_key: Some(Some(desired.source_key.clone())),

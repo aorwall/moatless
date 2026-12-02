@@ -347,11 +347,8 @@ fn format_workspace_detail(w: &WorkspaceResponse) {
     if let Some(docker_access) = w.docker_access {
         println!("Docker access: {docker_access}");
     }
-    if let Some(ref svc) = w.sandbox_service_account {
-        println!("Service account: {svc}");
-    }
-    if let Some(ref profile) = w.network_profile {
-        println!("Network profile: {profile}");
+    if let Some(ref profile) = w.profile {
+        println!("Profile: {profile}");
     }
     if let Some(labels) = w.node_selector.as_ref().filter(|s| !s.is_empty()) {
         let rendered: Vec<String> = labels.iter().map(|(k, v)| format!("{k}={v}")).collect();

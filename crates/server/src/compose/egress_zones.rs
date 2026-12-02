@@ -18,10 +18,10 @@ pub(crate) fn egress_authz(
     services: Arc<ServiceProxyGateway>,
     network_secrets: Arc<NetworkSecrets>,
 ) -> Option<(u16, String, Arc<EgressAuthz>)> {
-    let authz = config.sandbox.egress_zones.authz()?;
+    let authz = config.sandbox.profiles.authz()?;
     let Some(k8s) = k8s else {
         tracing::warn!(
-            "SANDBOX_EGRESS_ZONES is set but sandboxes do not run on Kubernetes; \
+            "SANDBOX_PROFILES defines a zone but sandboxes do not run on Kubernetes; \
              no zone gateway is answered"
         );
         return None;
@@ -32,7 +32,7 @@ pub(crate) fn egress_authz(
         config.sandbox.task_token_secret.clone(),
     ));
     let service = EgressAuthz::new(
-        config.sandbox.egress_zones.clone(),
+        config.sandbox.profiles.clone(),
         CachedPods::new(Arc::new(K8sSandboxPods(k8s.clone()))),
         callers,
         moatless_workspaces::compose::workspace_grants(

@@ -49,8 +49,6 @@ fn git_declared_privileged_identity_without_a_grant_is_ignored() {
     let stripped = apply_identity_grant(&mut run, None, "repo-1", "api");
 
     assert_eq!(stripped, ["nodeSelector"]);
-    assert!(run.sandbox_service_account.is_none());
-    assert!(run.network_profile.is_none());
     assert!(run.node_selector.is_none());
     // Everything else the repo declares still syncs.
     assert_eq!(
@@ -72,8 +70,7 @@ fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
     let grant = grant(
         r#"{
             "repository": "soaplabs/ops", "workspace": "ops",
-            "sandboxServiceAccount": "moatless-cluster-reader",
-            "networkProfile": "cluster-reader",
+            "profile": "cluster-reader",
             "nodeSelector": { "workload": "moatless-od" }
         }"#,
     );
@@ -83,11 +80,6 @@ fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
 
     assert_eq!(stripped, ["nodeSelector"]);
     assert_eq!(
-        run.sandbox_service_account.as_deref(),
-        Some("moatless-cluster-reader")
-    );
-    assert_eq!(run.network_profile.as_deref(), Some("cluster-reader"));
-    assert_eq!(
         run.node_selector
             .unwrap()
             .get("workload")
@@ -96,15 +88,15 @@ fn a_declared_value_the_grant_does_not_name_is_replaced_by_the_grants() {
     );
 }
 
-/// The grant alone assigns the identity: an entry declaring none still gets it.
+/// The grant alone assigns the `nodeSelector`: an entry declaring none still
+/// gets it.
 #[test]
-fn a_grant_assigns_its_identity_to_an_entry_declaring_none() {
+fn a_grant_assigns_its_node_selector_to_an_entry_declaring_none() {
     let entry = parse_entry(r#"{ "name": "API" }"#);
     let grant = grant(
         r#"{
             "repository": "a/b", "workspace": "api",
-            "sandboxServiceAccount": "moatless-admin",
-            "networkProfile": "moatless-admin",
+            "profile": "moatless-admin",
             "nodeSelector": { "workload": "moatless-od" }
         }"#,
     );
@@ -113,11 +105,6 @@ fn a_grant_assigns_its_identity_to_an_entry_declaring_none() {
     let stripped = apply_identity_grant(&mut run, Some(&grant), "repo-1", "api");
 
     assert!(stripped.is_empty());
-    assert_eq!(
-        run.sandbox_service_account.as_deref(),
-        Some("moatless-admin")
-    );
-    assert_eq!(run.network_profile.as_deref(), Some("moatless-admin"));
     assert_eq!(
         run.node_selector
             .unwrap()

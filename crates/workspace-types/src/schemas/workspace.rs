@@ -162,7 +162,6 @@ pub struct WorkspaceResponse {
     pub kind: String,
     pub docker_image: Option<String>,
     pub docker_access: Option<bool>,
-    pub sandbox_service_account: Option<String>,
     pub system_prompt: Option<String>,
     pub setup_commands: Option<Vec<String>>,
     pub env_vars: Option<HashMap<String, String>>,
@@ -172,8 +171,10 @@ pub struct WorkspaceResponse {
     pub resources: Option<ResourceConfig>,
     #[serde(default)]
     pub language_servers: Option<Vec<LanguageServer>>,
+    /// The sandbox profile the Workspace's identity grant names. Without one
+    /// its sandboxes take their people's role default.
     #[serde(default)]
-    pub network_profile: Option<String>,
+    pub profile: Option<String>,
     #[serde(default)]
     pub node_selector: Option<BTreeMap<String, String>>,
     /// Model catalog id a new Task on this Workspace starts with. An open

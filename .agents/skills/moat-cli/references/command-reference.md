@@ -71,9 +71,9 @@ Linear team key, such as `SP`, whose issues T3 lists for the Workspace), and
 `"skills": {"enable": [...], "disable": [...]}` naming `<plugin>` or
 `<plugin>:<skill>`, which replaces the Workspace's activation records on every
 sync (deleting the key keeps the last ones, so commit `{}` to clear).
-`sandboxServiceAccount` and `networkProfile` come only from the deployment's
+The sandbox `profile` comes only from the deployment's
 `workspaceSync.identityGrants` entry for that repository and key; the file
-cannot declare them. `nodeSelector` comes from the grant too, and a declared
+cannot declare it. `nodeSelector` comes from the grant too, and a declared
 value the grant does not name is dropped with a sync warning. The sync runs
 when a GitHub default branch moves; `moat repos sync-config` runs it at once.
 

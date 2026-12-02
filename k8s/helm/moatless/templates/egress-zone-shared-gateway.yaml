@@ -3,7 +3,7 @@
 The shared zone gateway: one credential-free Envoy CONNECT proxy for every
 zone with `sharedGateway: true`. It asks the backend's ext_authz service about
 each tunnel and sends no `zone` extension, so the backend takes the zone from
-the caller pod's profile. When a zone sets `steerDns`, a CoreDNS sidecar
+the caller pod's profile. When a zone sets `dns: gateway`, a CoreDNS sidecar
 answers that zone's lookups and Envoy also listens on 443 and 80.
 */}}
 {{- if .Values.kubernetes.enabled }}
@@ -19,14 +19,11 @@ answers that zone's lookups and Envoy also listens on 443 and 80.
 {{- range $profile, $zone := .Values.egressZones.zones }}
 {{- if $zone.sharedGateway }}
 {{- $profiles = append $profiles $profile }}
-{{- if $zone.steerDns }}
+{{- if eq $zone.dns "gateway" }}
 {{- $steered = append $steered $profile }}
 {{- end }}
 {{- if not $shared.enabled }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway, so egressZones.sharedGateway.enabled must be true" $profile) }}
-{{- end }}
-{{- if $zone.privileged }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress is privileged, so it cannot use the shared zone gateway" $profile) }}
 {{- end }}
 {{- if and $zone.gateway $zone.gateway.enabled }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway and gateway.enabled; choose one" $profile) }}
@@ -34,14 +31,11 @@ answers that zone's lookups and Envoy also listens on 443 and 80.
 {{- if ne $zone.gatewayHost $fqdn }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress.gatewayHost must be %s, the shared zone gateway" $profile $fqdn) }}
 {{- end }}
-{{- if ne (toString $zone.clusterIp) (toString $shared.clusterIp) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.clusterIp must be egressZones.sharedGateway.clusterIp" $profile) }}
+{{- if $zone.relayUpstream }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets gateway: shared, whose gateway serves no relay: remove relayUpstream" $profile) }}
 {{- end }}
-{{- if or $zone.hostAliases $zone.caConfigMap $zone.relayUpstream }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress sets sharedGateway, whose gateway terminates no TLS and serves no relay: remove hostAliases, caConfigMap and relayUpstream" $profile) }}
-{{- end }}
-{{- if ne ($zone.proxyUrl | default "") (printf "http://%s:3128" $fqdn) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.proxyUrl must be http://%s:3128" $profile $fqdn) }}
+{{- if and $zone.proxyUrl (ne $zone.proxyUrl (printf "http://%s:3128" $fqdn)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.proxyUrl is derived for gateway: shared; remove it" $profile) }}
 {{- end }}
 {{- end }}
 {{- end }}

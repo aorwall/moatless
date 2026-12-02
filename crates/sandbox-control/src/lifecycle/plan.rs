@@ -9,7 +9,7 @@ use crate::auto_provision::{
     build_provision_request, build_repo_config_from_workspace, minimal_repo_config,
 };
 use crate::sizing::{ResizeView, ResourceOverride, SandboxSizing};
-use moatless_core::sandbox_identities::RoleIdentities;
+use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_ports::identity::CommitIdentity;
 use moatless_sandbox_runtime::provisioning::ProvisionRequest;
 use moatless_workspace_ports::WorkspaceResolver;
@@ -23,14 +23,14 @@ use moatless_sandbox_runtime::runtime::map_sandbox_error;
 ///
 /// `sandboxes` is the sole source of a pod's shape, `workspaces` supplies run
 /// configuration and repository placements, and `users` resolves the
-/// platform-admin flag every plan is gated on, and `roles` picks the identity
-/// a sandbox whose Workspace names none runs as.
+/// platform-admin flag every plan is gated on, and `profiles` maps the
+/// sandbox's granted or role-default profile to its identity.
 #[derive(Clone)]
 pub struct ProvisionDeps {
     sandboxes: Arc<dyn LifecycleDao>,
     workspaces: Arc<dyn WorkspaceResolver>,
     users: Arc<dyn CommitIdentity>,
-    roles: Arc<RoleIdentities>,
+    profiles: Arc<SandboxProfiles>,
     sizing: Arc<SandboxSizing>,
 }
 
@@ -39,14 +39,14 @@ impl ProvisionDeps {
         sandboxes: Arc<dyn LifecycleDao>,
         workspaces: Arc<dyn WorkspaceResolver>,
         users: Arc<dyn CommitIdentity>,
-        roles: RoleIdentities,
+        profiles: SandboxProfiles,
         sizing: SandboxSizing,
     ) -> Self {
         Self {
             sandboxes,
             workspaces,
             users,
-            roles: Arc::new(roles),
+            profiles: Arc::new(profiles),
             sizing: Arc::new(sizing),
         }
     }
@@ -56,7 +56,7 @@ impl ProvisionDeps {
             self.sandboxes.as_ref(),
             self.workspaces.as_ref(),
             self.users.as_ref(),
-            &self.roles,
+            &self.profiles,
             &self.sizing,
             sandbox_id,
         )
@@ -158,11 +158,11 @@ mod db_tests {
     /// Assemble deps over a test pool through the crate's own composition root.
     fn deps_from_pool(pool: &PgPool) -> ProvisionDeps {
         crate::compose::sandbox_graph(pool.clone()).provision_deps(
-            moatless_workspaces::compose::workspace_resolver(pool.clone()),
+            moatless_workspaces::compose::workspace_resolver(pool.clone(), Default::default()),
             // The seeded task is user-scoped and owned by its creator, so the
             // control gate never reaches for the platform-admin flag.
             Arc::new(non_admin()),
-            RoleIdentities::default(),
+            SandboxProfiles::default(),
             SandboxSizing::default(),
         )
     }

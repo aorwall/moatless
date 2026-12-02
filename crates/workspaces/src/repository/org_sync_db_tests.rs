@@ -15,6 +15,7 @@ use crate::fake_github::FakeGithub;
 use crate::repository::dao::{PgRepositoryDao, RepositoryDao};
 use crate::test_support::make_repository_row;
 use crate::workspace::dao::{PgWorkspaceDao, WorkspaceDao};
+use moatless_workspace_ports::WorkspaceResolver;
 
 struct FixedToken;
 
@@ -228,12 +229,12 @@ async fn a_granted_identity_in_git_reaches_the_registered_workspace(pool: PgPool
     let grants = WorkspaceIdentityGrants::new(vec![WorkspaceIdentityGrant {
         repository: "acme/ops".to_string(),
         workspace: "default".to_string(),
-        sandbox_service_account: Some("cluster-reader".to_string()),
+        profile: Some("cluster-reader".to_string()),
         owner_user_id: Some("admin-1".to_string()),
         ..Default::default()
     }]);
 
-    org_sync(&pool, &github, grants)
+    org_sync(&pool, &github, grants.clone())
         .sync_org("acme")
         .await
         .unwrap();
@@ -243,17 +244,17 @@ async fn a_granted_identity_in_git_reaches_the_registered_workspace(pool: PgPool
         .await
         .unwrap()
         .unwrap();
-    let workspace = PgWorkspaceDao(pool)
+    let workspace = PgWorkspaceDao(pool.clone())
         .find_by_repository(&ops.id)
         .await
         .unwrap()
         .remove(0);
-    assert_eq!(
-        workspace.sandbox_service_account.as_deref(),
-        Some("cluster-reader")
-    );
-    // Not granted, so dropped.
-    assert_eq!(workspace.network_profile, None);
+    let resolved = crate::compose::workspace_resolver(pool, grants)
+        .resolve(&workspace.id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(resolved.granted_profile.as_deref(), Some("cluster-reader"));
     assert_eq!(workspace.scope, Scope::User);
     assert_eq!(workspace.owner_user_id.as_deref(), Some("admin-1"));
 }

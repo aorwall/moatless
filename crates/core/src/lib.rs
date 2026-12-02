@@ -36,8 +36,8 @@ pub mod change_feed;
 pub mod db_enum;
 
 pub(crate) mod message_buffer_config;
-pub mod sandbox_identities;
 pub mod sandbox_jwt;
+pub mod sandbox_profiles;
 pub mod service_proxies;
 mod user_agent;
 pub mod workspace_identity_grants;

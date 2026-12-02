@@ -493,18 +493,8 @@ pub struct SandboxConfig {
     /// their memory charges against this limit. Env
     /// `K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT`.
     pub docker_dind_memory_limit: String,
-    /// Network profiles the chart's templates select, besides the egress
-    /// zones; see [`SandboxConfig::identities`]. Env
-    /// `SANDBOX_NETWORK_PROFILES` (comma-separated).
-    pub network_profiles: Vec<String>,
-    /// Service accounts a Workspace may run its sandboxes as; see
-    /// [`SandboxConfig::identities`]. Env
-    /// `K8S_ALLOWED_SANDBOX_SERVICE_ACCOUNTS` (comma-separated).
-    pub allowed_service_accounts: Vec<String>,
-    /// See [`crate::sandbox_identities::RoleIdentities`].
-    pub role_identities: crate::sandbox_identities::RoleIdentities,
-    /// See [`crate::egress_zones::EgressZones::from_env`].
-    pub egress_zones: crate::egress_zones::EgressZones,
+    /// See [`crate::sandbox_profiles::SandboxProfiles::from_env`].
+    pub profiles: crate::sandbox_profiles::SandboxProfiles,
     /// The backend's own values for [`LOCAL_PASSTHROUGH_ENV`], which a local
     /// sandbox process (`SANDBOX_PROVIDER=local`) inherits.
     pub local_passthrough_env: Vec<(String, String)>,
@@ -923,13 +913,7 @@ impl Config {
                     "1Gi",
                 ),
                 docker_dind_memory_limit: env_str("K8S_SANDBOX_DOCKER_DIND_MEMORY_LIMIT", "4Gi"),
-                network_profiles: env_csv("SANDBOX_NETWORK_PROFILES"),
-                allowed_service_accounts: env_csv("K8S_ALLOWED_SANDBOX_SERVICE_ACCOUNTS"),
-                role_identities: crate::sandbox_identities::RoleIdentities::parse(
-                    env_opt("SANDBOX_ROLE_IDENTITIES_JSON").as_deref(),
-                )
-                .map_err(|e| ConfigError::Invalid(format!("SANDBOX_ROLE_IDENTITIES_JSON: {e}")))?,
-                egress_zones: crate::egress_zones::EgressZones::from_env(env_opt)
+                profiles: crate::sandbox_profiles::SandboxProfiles::from_env(env_opt)
                     .map_err(ConfigError::Invalid)?,
                 local_passthrough_env: LOCAL_PASSTHROUGH_ENV
                     .iter()
@@ -1123,7 +1107,7 @@ impl Config {
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         self.workspace_sync
             .identity_grants
-            .check(&self.sandbox.identities())
+            .check(&self.sandbox.profiles)
             .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
         self.workspace_sync
             .identity_grants
@@ -1132,10 +1116,6 @@ impl Config {
         self.workspace_sync
             .identity_grants
             .check_github_policy()
-            .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
-        self.workspace_sync
-            .identity_grants
-            .check_zones(&self.sandbox.egress_zones)
             .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
 
         if self
@@ -1436,10 +1416,7 @@ impl Config {
                 docker_dind_cpu_limit: "2".into(),
                 docker_dind_memory_request: "1Gi".into(),
                 docker_dind_memory_limit: "4Gi".into(),
-                network_profiles: vec![],
-                allowed_service_accounts: vec![],
-                role_identities: crate::sandbox_identities::RoleIdentities::default(),
-                egress_zones: crate::egress_zones::EgressZones::default(),
+                profiles: crate::sandbox_profiles::SandboxProfiles::default(),
                 local_passthrough_env: vec![],
             },
             proxy: ProxyConfig {

@@ -15,8 +15,10 @@ own the schema. `moat k8s init` generates the starting file; review it before ap
 | `externalSecrets.enabled`, `externalSecrets.secretName` | Reference the prepared app Secret. |
 | `kubernetes.sandboxStorage` | Match the compute substrate, StorageClass, and namespace. |
 | `workspaceSync.githubOrgs`, `workspaceSync.orgSyncUserId` | Set both or neither; the user must hold a GitHub credential that reads every listed organization's private repositories. |
-| `workspaceSync.identityGrants` | One entry per repository and Workspace key, assigning its `profile` (or `sandboxServiceAccount` and `networkProfile`) and `nodeSelector`; each value must exist in the cluster. |
-| `sandboxProfiles.roleDefaults` | `admin` and `user` each name an enabled `sandboxProfiles.profiles` key, or stay empty. A workspace with an identity grant keeps its own. |
+| `workspaceSync.identityGrants` | One entry per repository and Workspace key, assigning its `profile` (an enabled `sandboxProfiles.profiles` key) and `nodeSelector`. |
+| `sandboxProfiles.roleDefaults` | `admin` and `user` each name an enabled `sandboxProfiles.profiles` key whose zone is not `sealed`, or stay empty. A workspace whose grant names a profile keeps it. |
+| `sandboxProfiles.profiles.<key>.egress` | `dns` is `none`, `cluster` or `gateway`; `sealed: true` for a gateway that holds credentials. An own gateway takes `gateway.clusterIp`; the chart derives `hostAliases` from its `routes`. |
+| `egressZones.ca` | `configMap` holds the zone CA; with `issuer`, the chart renders each own gateway's Certificate. |
 
 Use [secret keys](secrets.md) for credentials; keep values files free of real keys.
 The installer storage-mode option and workspace `ResourceConfig` are different

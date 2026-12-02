@@ -12,6 +12,8 @@ const SANDBOX_IP: &str = "10.0.1.5";
 const USER_IP: &str = "10.0.1.7";
 /// A pod on the `audit` profile, a shared-gateway zone that observes.
 const AUDIT_IP: &str = "10.0.1.8";
+/// A pod on the `team` profile, a shared-gateway zone no role defaults to.
+const TEAM_IP: &str = "10.0.1.10";
 
 struct Pods;
 
@@ -34,6 +36,10 @@ impl SandboxPods for Pods {
             AUDIT_IP => Some(SandboxPod {
                 sandbox_id: "task-4".into(),
                 network_profile: Some("audit".into()),
+            }),
+            TEAM_IP => Some(SandboxPod {
+                sandbox_id: "task-5".into(),
+                network_profile: Some("team".into()),
             }),
             _ => None,
         })
@@ -67,18 +73,28 @@ impl GrantReader for Grants {
     }
 }
 
-fn zones() -> EgressZones {
-    let zones = r#"{"smoke":{"gatewayHost":"smoke-gateway","clusterIp":"172.20.200.10",
-            "hostAliases":["api.example.com","other.example.com"],"caConfigMap":"ca",
-            "privileged":true},
-        "user":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
-            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"dns":true,
-            "allowedHosts":[".github.com","pypi.org"]},
-        "audit":{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
-            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true,"observe":true,
-            "allowedHosts":["pypi.org"]}}"#;
-    EgressZones::from_env(|key| match key {
-        "SANDBOX_EGRESS_ZONES" => Some(zones.to_string()),
+/// `smoke` is sealed, `user` and `audit` are role defaults, `team` is not.
+fn zones() -> SandboxProfiles {
+    let shared = |extra: &str| {
+        format!(
+            r#"{{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
+            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true{extra}}}"#
+        )
+    };
+    let profiles = format!(
+        r#"{{"smoke":{{"serviceAccount":"s","zone":{{"gatewayHost":"smoke-gateway",
+            "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com"],
+            "caConfigMap":"ca","sealed":true}}}},
+        "user":{{"serviceAccount":"u","zone":{}}},
+        "audit":{{"serviceAccount":"a","zone":{}}},
+        "team":{{"serviceAccount":"t","zone":{}}}}}"#,
+        shared(r#","dns":"cluster","allowedHosts":[".github.com","pypi.org"]"#),
+        shared(r#","observe":true,"allowedHosts":["pypi.org"]"#),
+        shared(r#","allowedHosts":["pypi.org"]"#),
+    );
+    SandboxProfiles::from_env(|key| match key {
+        "SANDBOX_PROFILES" => Some(profiles.clone()),
+        "SANDBOX_ROLE_DEFAULTS" => Some(r#"{"admin":"audit","user":"user"}"#.into()),
         "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".into()),
         "EGRESS_AUTHZ_TOKEN" => Some("t".into()),
         _ => None,
@@ -86,11 +102,10 @@ fn zones() -> EgressZones {
     .unwrap()
 }
 
-/// A grant on the `smoke` profile naming `zone`.
-fn authz(zone: Option<&'static str>) -> EgressAuthz {
+/// A grant naming `profile`.
+fn authz(profile: Option<&'static str>) -> EgressAuthz {
     authz_with(Some(WorkspaceIdentityGrant {
-        network_profile: Some("smoke".into()),
-        zone: zone.map(str::to_string),
+        profile: profile.map(str::to_string),
         ..Default::default()
     }))
 }
@@ -201,14 +216,14 @@ async fn an_unknown_ip_or_another_profile_is_refused() {
 }
 
 #[tokio::test]
-async fn a_workspace_without_the_zone_in_its_grant_is_refused() {
+async fn a_grant_naming_no_profile_leaves_a_sealed_pod_refused() {
     let (_, message) = denied(
         authz(None)
             .check(&request(SANDBOX_IP, "api.example.com", "/"))
             .await,
     );
     assert!(
-        message.contains("gives this Workspace the `smoke` zone"),
+        message.contains("gives this Workspace the `smoke` profile"),
         "{message}"
     );
 }
@@ -246,8 +261,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
         )
     };
     let smoke = authz(WorkspaceIdentityGrant {
-        network_profile: Some("smoke".into()),
-        zone: Some("smoke".into()),
+        profile: Some("smoke".into()),
         ..Default::default()
     });
     let verdict = smoke
@@ -368,7 +382,7 @@ async fn a_shared_zone_tunnels_to_the_workspace_bucket_and_no_other() {
 async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
     let grant = |profile: &str| {
         authz_with(Some(WorkspaceIdentityGrant {
-            network_profile: Some(profile.into()),
+            profile: Some(profile.into()),
             egress_hosts: vec![".example.com".into()],
             ..Default::default()
         }))
@@ -386,7 +400,7 @@ async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
 }
 
 #[tokio::test]
-async fn the_shared_gateway_refuses_a_privileged_or_unzoned_pod() {
+async fn the_shared_gateway_refuses_a_sealed_or_unzoned_pod() {
     let authz = authz(Some("smoke"));
     let (_, message) = denied(authz.check(&connect(SANDBOX_IP, "pypi.org:443")).await);
     assert!(message.contains("shared zone gateway"), "{message}");
@@ -395,20 +409,20 @@ async fn the_shared_gateway_refuses_a_privileged_or_unzoned_pod() {
 }
 
 #[tokio::test]
-async fn a_privileged_zone_still_needs_its_grant_for_a_tunnel() {
+async fn a_sealed_profile_without_a_grant_is_refused_a_tunnel() {
     let mut tunnel = connect(SANDBOX_IP, "api.example.com:443");
     tunnel.zone = Some("smoke".into());
     let (_, message) = denied(authz_with(None).check(&tunnel).await);
     assert!(
-        message.contains("gives this Workspace the `smoke` zone"),
+        message.contains("gives this Workspace the `smoke` profile"),
         "{message}"
     );
 }
 
-/// The backend alone gives a pod its profile, so a non-privileged zone's own
-/// gateway admits that pod without a grant, still within the allowlist.
+/// A role-default profile's gateway admits its pod without a grant, still
+/// within the allowlist.
 #[tokio::test]
-async fn a_non_privileged_zones_own_gateway_needs_no_grant() {
+async fn a_role_default_profile_needs_no_grant() {
     let mut pass_through = sni(USER_IP, "pypi.org");
     pass_through.zone = Some("user".into());
     assert!(allowed(authz_with(None).check(&pass_through).await));
@@ -416,6 +430,39 @@ async fn a_non_privileged_zones_own_gateway_needs_no_grant() {
     pass_through.host = "example.com".into();
     let (_, message) = denied(authz_with(None).check(&pass_through).await);
     assert!(message.contains("example.com"), "{message}");
+}
+
+/// A pod started on a granted profile is refused once its grant is gone or
+/// names another profile.
+#[tokio::test]
+async fn a_revoked_grant_on_a_non_default_profile_is_refused() {
+    assert!(allowed(
+        authz(Some("team"))
+            .check(&connect(TEAM_IP, "pypi.org:443"))
+            .await
+    ));
+    for revoked in [authz_with(None), authz(None), authz(Some("user"))] {
+        let (status, message) = denied(revoked.check(&connect(TEAM_IP, "pypi.org:443")).await);
+        assert_eq!(status, 403);
+        assert!(
+            message.contains("gives this Workspace the `team` profile"),
+            "{message}"
+        );
+    }
+}
+
+/// A grant naming a profile takes the Workspace off its role default.
+#[tokio::test]
+async fn a_grant_naming_another_profile_refuses_the_role_default() {
+    let (_, message) = denied(
+        authz(Some("team"))
+            .check(&connect(USER_IP, "pypi.org:443"))
+            .await,
+    );
+    assert!(
+        message.contains("gives this Workspace the `user` profile"),
+        "{message}"
+    );
 }
 
 #[test]
@@ -466,8 +513,7 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
         CachedPods::new(Arc::new(Pods)),
         Arc::new(Callers),
         Arc::new(Grants(Some(WorkspaceIdentityGrant {
-            network_profile: Some("smoke".into()),
-            zone: Some("smoke".into()),
+            profile: Some("smoke".into()),
             ..Default::default()
         }))),
         None,

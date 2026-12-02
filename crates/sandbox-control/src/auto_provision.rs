@@ -17,7 +17,7 @@ use crate::lifecycle::dao::{LifecycleDao, SandboxShape};
 use crate::preflight::preflight_validate_sandbox_control;
 use crate::secrets::{is_model_credential_key, is_platform_owned_key};
 use crate::sizing::SandboxSizing;
-use moatless_core::sandbox_identities::RoleIdentities;
+use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_ports::identity::CommitIdentity;
 use moatless_sandbox_runtime::error::SandboxError;
 use moatless_sandbox_runtime::provisioning::{ProvisionRequest, RepoConfig};
@@ -30,8 +30,8 @@ use moatless_workspace_types::workspace::{RepoCheckout, derive_mount_name, sanit
 
 /// Builds a `RepoConfig` from a workspace row.
 ///
-/// Reads the workspace's JSONB run-config columns (`resources`,
-/// `network_profile`, …).
+/// Reads the workspace's JSONB run-config columns (`resources`, …). The
+/// sandbox identity comes from [`apply_profile`].
 pub fn build_repo_config_from_workspace(ws: &ResolvedWorkspace) -> RepoConfig {
     let resources: Option<ResourceConfig> = ws.resources.clone();
     let code_execution = build_code_execution_from_workspace(ws);
@@ -47,8 +47,8 @@ pub fn build_repo_config_from_workspace(ws: &ResolvedWorkspace) -> RepoConfig {
         language_servers: ws.language_servers.clone(),
         docker_access: ws.docker_access,
         docker_networks: None,
-        sandbox_service_account: ws.sandbox_service_account.clone(),
-        network_profile: ws.network_profile.clone(),
+        sandbox_service_account: None,
+        network_profile: None,
         node_selector: ws.node_selector.clone(),
     }
 }
@@ -96,7 +96,7 @@ pub(crate) async fn build_provision_request(
     sandboxes: &dyn LifecycleDao,
     workspaces: &dyn WorkspaceResolver,
     users: &dyn CommitIdentity,
-    roles: &RoleIdentities,
+    profiles: &SandboxProfiles,
     sizing: &SandboxSizing,
     sandbox_id: &str,
 ) -> Result<ProvisionRequest, SandboxError> {
@@ -214,7 +214,18 @@ pub(crate) async fn build_provision_request(
         shape.resource_override.as_ref().map(|o| &o.0),
     );
 
-    apply_role_identity(&mut repo_config, roles, users, &shape, sandbox_id).await;
+    let granted = workspace
+        .as_ref()
+        .and_then(|ws| ws.granted_profile.as_deref());
+    apply_profile(
+        &mut repo_config,
+        profiles,
+        granted,
+        users,
+        &shape,
+        sandbox_id,
+    )
+    .await?;
 
     // The profile the pod boots its first harness with; a delivery naming
     // another rebuilds it. The transport is fixed for the Sandbox lifetime.
@@ -293,31 +304,39 @@ pub(crate) async fn build_provision_request(
     })
 }
 
-/// Gives a sandbox whose Workspace names neither `sandbox_service_account` nor
-/// `network_profile` the identity of its people's role ([`RoleIdentities`]).
-///
-/// A Workspace naming either keeps both as named, deliberately: overwriting a
-/// lone `networkProfile` would take a zone sandbox out of its zone.
-async fn apply_role_identity(
+/// Sets the sandbox's `ServiceAccount` and network profile from the profile its
+/// grant names, else its people's role default; neither leaves the deployment
+/// default. An undefined profile is an error.
+async fn apply_profile(
     repo_config: &mut RepoConfig,
-    roles: &RoleIdentities,
+    profiles: &SandboxProfiles,
+    granted: Option<&str>,
     users: &dyn CommitIdentity,
     shape: &SandboxShape,
     sandbox_id: &str,
-) {
-    if repo_config.sandbox_service_account.is_some() || repo_config.network_profile.is_some() {
-        return;
-    }
-    let admin = roles.admin.is_some() && sandbox_people_are_admins(users, shape, sandbox_id).await;
-    if let Some(identity) = roles.for_role(admin) {
-        repo_config.sandbox_service_account = Some(identity.service_account.clone());
-        repo_config
-            .network_profile
-            .clone_from(&identity.network_profile);
-    }
+) -> Result<(), SandboxError> {
+    let name = if let Some(name) = granted {
+        Some(name)
+    } else {
+        let defaults = profiles.role_defaults();
+        let admin =
+            defaults.admin.is_some() && sandbox_people_are_admins(users, shape, sandbox_id).await;
+        defaults.for_role(admin)
+    };
+    let Some(name) = name else {
+        return Ok(());
+    };
+    let profile = profiles.get(name).ok_or_else(|| {
+        SandboxError::Internal(format!(
+            "sandbox profile '{name}' is not defined by SANDBOX_PROFILES"
+        ))
+    })?;
+    repo_config.sandbox_service_account = Some(profile.service_account.clone());
+    repo_config.network_profile = Some(name.to_string());
+    Ok(())
 }
 
-/// Whether the sandbox may run as the `admin` role identity: a private sandbox
+/// Whether the sandbox may run as the `admin` role default: a private sandbox
 /// no Loop opened, whose owner and run-as identity are both platform admins.
 ///
 /// Loop-opened and public sandboxes stay on `user`: a Loop or another user
@@ -606,13 +625,12 @@ mod tests {
             name: "ws".to_string(),
             docker_image: None,
             docker_access: None,
-            sandbox_service_account: None,
             system_prompt: None,
             setup_commands: None,
             env_vars: Some(env_vars),
             resources: None,
             language_servers: None,
-            network_profile: None,
+            granted_profile: None,
             node_selector: None,
             services: Vec::new(),
             run_as_user_id: None,
@@ -849,20 +867,28 @@ mod tests {
         assert_eq!(mounts, vec!["api", "web"]);
     }
 
-    mod role_identity {
+    mod profile {
         use super::super::*;
-        use moatless_core::sandbox_identities::SandboxIdentity;
         use moatless_ports::identity::MockCommitIdentity;
 
-        fn roles() -> RoleIdentities {
-            let identity = |name: &str| SandboxIdentity {
-                service_account: format!("sa-{name}"),
-                network_profile: Some(name.to_string()),
-            };
-            RoleIdentities {
-                admin: Some(identity("operator")),
-                user: Some(identity("reader")),
-            }
+        fn profiles_with(role_defaults: &str) -> SandboxProfiles {
+            SandboxProfiles::from_env(|key| {
+                match key {
+                    "SANDBOX_PROFILES" => Some(
+                        r#"{"operator":{"serviceAccount":"sa-operator"},
+                            "reader":{"serviceAccount":"sa-reader"},
+                            "ai":{"serviceAccount":"sa-ai"}}"#,
+                    ),
+                    "SANDBOX_ROLE_DEFAULTS" => Some(role_defaults),
+                    _ => None,
+                }
+                .map(str::to_string)
+            })
+            .unwrap()
+        }
+
+        fn profiles() -> SandboxProfiles {
+            profiles_with(r#"{"admin":"operator","user":"reader"}"#)
         }
 
         fn shape() -> SandboxShape {
@@ -897,7 +923,9 @@ mod tests {
 
         async fn applied(shape: &SandboxShape, users: &MockCommitIdentity) -> RepoConfig {
             let mut config = minimal_repo_config("ws");
-            apply_role_identity(&mut config, &roles(), users, shape, "sb").await;
+            apply_profile(&mut config, &profiles(), None, users, shape, "sb")
+                .await
+                .unwrap();
             config
         }
 
@@ -946,31 +974,53 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_workspace_identity_wins() {
-            let users = admins(&["owner"]);
-            for (account, profile) in [(Some("sa-ai"), None), (None, Some("sealed-egress"))] {
-                let mut config = minimal_repo_config("ws");
-                config.sandbox_service_account = account.map(String::from);
-                config.network_profile = profile.map(String::from);
-                apply_role_identity(&mut config, &roles(), &users, &shape(), "sb").await;
-                assert_eq!(config.sandbox_service_account.as_deref(), account);
-                assert_eq!(config.network_profile.as_deref(), profile);
-            }
-        }
-
-        #[tokio::test]
-        async fn no_role_identities_leave_the_default() {
+        async fn a_granted_profile_wins_over_the_role_default() {
             let mut config = minimal_repo_config("ws");
-            let users = admins(&["owner"]);
-            apply_role_identity(
+            apply_profile(
                 &mut config,
-                &RoleIdentities::default(),
-                &users,
+                &profiles(),
+                Some("ai"),
+                &admins(&["owner"]),
                 &shape(),
                 "sb",
             )
-            .await;
+            .await
+            .unwrap();
+            assert_eq!(config.sandbox_service_account.as_deref(), Some("sa-ai"));
+            assert_eq!(config.network_profile.as_deref(), Some("ai"));
+        }
+
+        #[tokio::test]
+        async fn an_unknown_granted_profile_is_refused() {
+            let mut config = minimal_repo_config("ws");
+            let err = apply_profile(
+                &mut config,
+                &profiles(),
+                Some("gone"),
+                &admins(&[]),
+                &shape(),
+                "sb",
+            )
+            .await
+            .unwrap_err();
+            assert!(err.to_string().contains("'gone'"), "{err}");
+        }
+
+        #[tokio::test]
+        async fn no_role_defaults_leave_the_default() {
+            let mut config = minimal_repo_config("ws");
+            apply_profile(
+                &mut config,
+                &profiles_with(""),
+                None,
+                &admins(&["owner"]),
+                &shape(),
+                "sb",
+            )
+            .await
+            .unwrap();
             assert_eq!(config.sandbox_service_account, None);
+            assert_eq!(config.network_profile, None);
         }
     }
 }

@@ -3,8 +3,8 @@
 The zone gateway: one Envoy Deployment per zone whose `gateway.enabled` is
 true. It terminates TLS for each route host, asks the backend's ext_authz
 service about every request, adds a route's credential from a file a sidecar
-writes, and forwards to the route's upstream. When the zone sets `steerDns`, a
-CoreDNS sidecar answers the zone's lookups with the gateway's IP, and every
+writes, and forwards to the route's upstream. When the zone sets `dns: gateway`,
+a CoreDNS sidecar answers the zone's lookups with the gateway's IP, and every
 other host passes through after a check, by SNI on 443 or by Host on 80.
 */}}
 {{- if .Values.kubernetes.enabled }}
@@ -38,19 +38,14 @@ metadata:
 {{- end }}
 {{- $tlsSecret := required (printf "sandboxProfiles.profiles.%s.egress.gateway.tlsSecret is required: the certificate for every route host" $profile) $gw.tlsSecret }}
 {{- $routes := $gw.routes | default list }}
-{{- $steer := $zone.steerDns }}
+{{- $steer := eq $zone.dns "gateway" }}
 {{- if not (or $routes $gw.services $steer) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway needs routes, services or steerDns" $profile) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway needs routes, services or dns: gateway" $profile) }}
 {{- end }}
 {{- $resolver := $gw.resolver | default $shared.resolver }}
 {{- $envoyArgs := dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "steer" $steer "idleTimeout" ($gw.idleTimeout | default $shared.idleTimeout) }}
 {{- if and $gw.services (ne ($zone.relayUpstream | default "") (printf "http://%s:8080" $fqdn)) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress.relayUpstream must be http://%s:8080 for gateway.services" $profile $fqdn) }}
-{{- end }}
-{{- range $routes }}
-{{- if not (has .host ($zone.hostAliases | default list)) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway.routes host %s is not in hostAliases, so no zone pod would reach it" $profile .host) }}
-{{- end }}
 {{- end }}
 {{- $selector := dict "moatless.io/zone-gateway" $profile }}
 ---
@@ -176,7 +171,7 @@ spec:
           imagePullPolicy: {{ $gateways.image.pullPolicy }}
           command: [envoy, -c, /etc/envoy/envoy.yaml, --log-level, info]
           ports:
-            - {name: https, containerPort: {{ ternary 443 8443 (not (empty $steer)) }}, protocol: TCP}
+            - {name: https, containerPort: {{ ternary 443 8443 $steer }}, protocol: TCP}
             {{- if $steer }}
             - {name: http, containerPort: 80, protocol: TCP}
             {{- end }}
@@ -258,10 +253,36 @@ spec:
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
+{{- with $.Values.egressZones.ca.issuer }}
+---
+# Signed by the zone CA; Envoy loads a renewal through SDS.
+apiVersion: cert-manager.io/v1
+kind: Certificate
+metadata:
+  name: {{ $tlsSecret }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "moatless.labels" $ | nindent 4 }}
+  annotations:
+    argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
+spec:
+  secretName: {{ $tlsSecret }}
+  dnsNames: {{ prepend ($zone.hostAliases | default list) $zone.gatewayHost | toJson }}
+  duration: 2160h
+  renewBefore: 720h
+  privateKey:
+    algorithm: ECDSA
+    size: 256
+    rotationPolicy: Always
+  usages: [digital signature, server auth]
+  issuerRef:
+    kind: {{ .kind | default "Issuer" }}
+    name: {{ required "egressZones.ca.issuer.name is required with egressZones.ca.issuer" .name }}
+{{- end }}
 ---
 # Only the zone's sandboxes reach the gateway; the gateway reaches the
 # backend's ext_authz port, DNS, and what `gateway.egress` adds, which for a
-# `steerDns` zone includes what its pass-through hosts need.
+# `dns: gateway` zone includes what its pass-through hosts need.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -283,7 +304,7 @@ spec:
             matchLabels:
               moatless.io/network-profile: {{ $profile }}
       ports:
-        - {protocol: TCP, port: {{ ternary 443 8443 (not (empty $steer)) }}}
+        - {protocol: TCP, port: {{ ternary 443 8443 $steer }}}
         {{- if $gw.services }}
         - {protocol: TCP, port: 8080}
         {{- end }}

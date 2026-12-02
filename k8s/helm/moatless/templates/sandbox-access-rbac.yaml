@@ -4,19 +4,14 @@ Sandbox-access identities: ServiceAccount + RBAC, one set per enabled profile.
 
 Opt-in Kubernetes access for sandboxes that need it — cluster inspection, deep
 troubleshooting — while every other sandbox keeps the default identity with no
-API access at all. A workspace opts in through two fields that already exist:
+API access at all. A sandbox runs as a profile through a Workspace's identity
+grant or its people's `roleDefaults`, which give it both the SA below (what it
+may do) and the profile's network label (whether it can reach the API server,
+see sandbox-access-networkpolicy.yaml).
 
-  sandboxServiceAccount  → the SA below   (what it may do)
-  networkProfile         → the map key    (whether it can reach the API server,
-                                           see sandbox-access-networkpolicy.yaml)
-
-Both are required. RBAC without the egress rule yields a sandbox that carries
-permissions and still times out on connect; egress without RBAC yields 403s.
-
-`access` selects a chart-owned RBAC shape rather than letting values carry raw
-rules. The rule sets are the part that decides who can read your Secrets, so
-they stay in the chart where code review sees them, and a chart upgrade can
-improve them without every install having pinned a stale copy in gitops:
+`access` selects a chart-owned RBAC shape. The rule sets decide who can read
+your Secrets, so they stay in the chart where code review sees them, and a
+chart upgrade can improve them without every install pinning a stale copy:
 
   cluster-read     ClusterRole, get/list/watch, no secrets. Cluster-wide.
   namespace-admin  The same ClusterRole, plus a Role + RoleBinding in the app and
@@ -29,6 +24,10 @@ preset each: a pod carries exactly one ServiceAccount, so a profile that dropped
 it would leave `kubectl get nodes` Forbidden with no second identity to fall back
 to. Read-only cluster state is the floor for every reason a sandbox is given API
 access at all.
+
+`kubernetes.extraRoles` adds a Role and RoleBinding per listed namespace, bound
+to the profile's SA, whatever its `access`. Its rules come from values, so the
+values file, not this chart, decides what they grant, Secrets included.
 
 SECURITY (namespace-admin): the app namespace holds the backend's own Secrets —
 database credentials, provider API keys, session signing keys — so this grants
@@ -128,6 +127,39 @@ roleRef:
   name: {{ printf "%s-%s" $fullname $name | trunc 63 | trimSuffix "-" }}
   apiGroup: rbac.authorization.k8s.io
 {{- end }}
+{{- end }}
+{{- end }}
+{{- range $i, $role := $profile.extraRoles }}
+{{- $roleName := $role.name | default (printf "%s-%d" $profile.serviceAccount $i) }}
+{{- range $ns := required (printf "sandboxProfiles.profiles.%s.kubernetes.extraRoles[%d].namespaces is required" $name $i) $role.namespaces }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: Role
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "moatless.labels" $root | nindent 4 }}
+    moatless.io/access-profile: {{ $name }}
+rules:
+  {{- toYaml (required (printf "sandboxProfiles.profiles.%s.kubernetes.extraRoles[%d].rules is required" $name $i) $role.rules) | nindent 2 }}
+---
+apiVersion: rbac.authorization.k8s.io/v1
+kind: RoleBinding
+metadata:
+  name: {{ $roleName }}
+  namespace: {{ $ns }}
+  labels:
+    {{- include "moatless.labels" $root | nindent 4 }}
+    moatless.io/access-profile: {{ $name }}
+subjects:
+  - kind: ServiceAccount
+    name: {{ $profile.serviceAccount }}
+    namespace: {{ $sandboxNamespace }}
+roleRef:
+  kind: Role
+  name: {{ $roleName }}
+  apiGroup: rbac.authorization.k8s.io
 {{- end }}
 {{- end }}
 {{- end }}

@@ -63,7 +63,7 @@ pub fn build_pod(
             profile.to_string(),
         );
         // Lets a NetworkPolicy leave zone pods out by one key, whichever zone.
-        if config.sandbox.egress_zones.get(profile).is_some() {
+        if config.sandbox.profiles.zone(profile).is_some() {
             labels.insert(EGRESS_ZONE_LABEL.to_string(), profile.to_string());
         }
     }

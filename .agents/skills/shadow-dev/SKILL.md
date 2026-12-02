@@ -30,8 +30,9 @@ belongs to the workspace, not the repository git record.
 - Image selection is the entry's `dockerImage`. The optional dev image comes from
   [Dockerfile.sandbox-dev](../../../docker/Dockerfile.sandbox-dev).
 - `sync-env.sh` needs access to the source backend deployment and Secrets.
-  Provisioning child sandboxes additionally needs the chart's `shadowDev` RBAC
-  and the configured workspace service account. Verify the actual permissions.
+  Provisioning child sandboxes additionally needs a `dev` sandbox profile with
+  the backend's rights as `kubernetes.extraRoles` (see the chart's
+  `values.yaml`), granted to the shadow workspace. Verify the actual permissions.
 
 ```bash
 moat tasks create --workspace <shadow-workspace-id> --agent-profile claude-code \

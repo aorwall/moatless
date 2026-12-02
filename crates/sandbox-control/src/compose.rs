@@ -62,10 +62,10 @@ impl SandboxGraph {
         &self,
         workspaces: Arc<dyn WorkspaceResolver>,
         users: Arc<dyn CommitIdentity>,
-        roles: moatless_core::sandbox_identities::RoleIdentities,
+        profiles: moatless_core::sandbox_profiles::SandboxProfiles,
         sizing: crate::sizing::SandboxSizing,
     ) -> ProvisionDeps {
-        ProvisionDeps::new(self.store.clone(), workspaces, users, roles, sizing)
+        ProvisionDeps::new(self.store.clone(), workspaces, users, profiles, sizing)
     }
 
     /// The `sandboxes` row as the Sandbox's own gRPC service reads and records

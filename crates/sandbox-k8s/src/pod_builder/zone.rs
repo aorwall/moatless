@@ -4,7 +4,7 @@
 use k8s_openapi::api::core::v1::{
     ConfigMapVolumeSource, HostAlias, PodDNSConfig, PodDNSConfigOption,
 };
-use moatless_core::egress_zones::EgressZone;
+use moatless_core::egress_zones::{DnsMode, EgressZone};
 
 use super::env::env_var;
 use super::placement::resolve_sandbox_image;
@@ -30,19 +30,19 @@ const JAVA_TRUST_STORE_PASSWORD: &str = "changeit";
 /// The zone this plan's network profile selects, if any.
 pub(super) fn zone_for<'a>(config: &'a Config, plan: &ProvisionPlan) -> Option<&'a EgressZone> {
     let profile = plan.repo_config.network_profile.as_deref()?;
-    config.sandbox.egress_zones.get(profile)
+    config.sandbox.profiles.zone(profile)
 }
 
-/// Refuses `dockerAccess` in a privileged zone (see [`EgressZone::privileged`]).
+/// Refuses `dockerAccess` in a sealed zone (see [`EgressZone::sealed`]).
 ///
 /// Every path that starts a pod calls this, as it does
 /// [`super::validate_service_account`].
 pub(crate) fn validate_zone(config: &Config, plan: &ProvisionPlan) -> Result<(), String> {
-    if zone_for(config, plan).is_some_and(|zone| zone.privileged)
+    if zone_for(config, plan).is_some_and(|zone| zone.sealed)
         && super::containers::docker_access_enabled(plan)
     {
         return Err(format!(
-            "networkProfile '{}' is a privileged egress zone, which refuses dockerAccess",
+            "sandbox profile '{}' has a sealed egress zone, which refuses dockerAccess",
             plan.repo_config
                 .network_profile
                 .as_deref()
@@ -170,7 +170,7 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
         ip: zone.cluster_ip.to_string(),
         hostnames: Some(gateway_hosts),
     }];
-    if let Some(ip) = config.sandbox.egress_zones.backend_cluster_ip() {
+    if let Some(ip) = config.sandbox.profiles.backend_cluster_ip() {
         let host = &config.sandbox.backend_service_host;
         let namespace = &config.sandbox.namespace;
         aliases.push(HostAlias {
@@ -178,7 +178,7 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
             hostnames: Some(vec![format!("{host}.{namespace}.svc.cluster.local")]),
         });
     }
-    if let Some(ip) = config.sandbox.egress_zones.api_server_ip() {
+    if let Some(ip) = config.sandbox.profiles.api_server_ip() {
         aliases.push(HostAlias {
             ip: ip.to_string(),
             hostnames: Some(
@@ -195,11 +195,11 @@ pub(super) fn zone_host_aliases(config: &Config, zone: &EgressZone) -> Vec<HostA
     aliases
 }
 
-/// The DNS of a [`EgressZone::steer_dns`] pod: its zone gateway's resolver
+/// The DNS of a [`DnsMode::Gateway`] pod: its zone gateway's resolver
 /// alone, with the cluster's search path so short Service names
 /// still resolve. Pair it with `dnsPolicy: None`.
 pub(super) fn zone_dns(config: &Config, zone: &EgressZone) -> Option<PodDNSConfig> {
-    zone.steer_dns.then(|| PodDNSConfig {
+    (zone.dns == DnsMode::Gateway).then(|| PodDNSConfig {
         nameservers: Some(vec![zone.cluster_ip.to_string()]),
         searches: Some(vec![
             format!("{}.svc.cluster.local", config.sandbox.namespace),

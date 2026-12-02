@@ -32,8 +32,8 @@ pub(super) fn app_security_context(config: &Config) -> SecurityContext {
     }
 }
 
-/// Refuses a plan whose `sandbox_service_account` the deployment's allowlist
-/// does not permit (see [`moatless_core::config::SandboxConfig::identities`]).
+/// Refuses a plan whose `sandbox_service_account` is no sandbox profile's
+/// (see [`moatless_core::sandbox_profiles::SandboxProfiles::service_accounts`]).
 ///
 /// Every path that starts a pod calls this, including the scale-up of a stopped
 /// Deployment whose frozen template never passes through [`super::build_pod`].
@@ -42,7 +42,18 @@ pub(crate) fn validate_service_account(
     plan: &ProvisionPlan,
 ) -> Result<(), String> {
     match plan.repo_config.sandbox_service_account.as_deref() {
-        Some(account) => config.sandbox.identities().check_service_account(account),
+        Some(account)
+            if config
+                .sandbox
+                .profiles
+                .service_accounts()
+                .any(|a| a == account) =>
+        {
+            Ok(())
+        }
+        Some(account) => Err(format!(
+            "sandboxServiceAccount '{account}' is no sandbox profile's ServiceAccount"
+        )),
         None => Ok(()),
     }
 }

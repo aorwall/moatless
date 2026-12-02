@@ -85,7 +85,6 @@ pub struct Workspace {
     // --- Run configuration ---
     pub docker_image: Option<String>,
     pub docker_access: Option<bool>,
-    pub sandbox_service_account: Option<String>,
     pub system_prompt: Option<String>,
     pub setup_commands: Option<Vec<String>>,
     pub env_vars: Option<HashMap<String, String>>,
@@ -94,10 +93,6 @@ pub struct Workspace {
     pub resources: Option<ResourceConfig>,
     /// Language servers the agent's code-intelligence tool may start.
     pub language_servers: Option<Vec<LanguageServer>>,
-    /// Selects a static `NetworkPolicy` through the pod label. Grants nothing
-    /// on its own, and the set of valid names is deployment configuration, so
-    /// this stays an open string.
-    pub network_profile: Option<String>,
     /// Extra node labels a sandbox pod must match, merged over the
     /// deployment-wide selector rather than replacing it — dropping the global
     /// labels would strand the pod on the taint they pair with. Selects
