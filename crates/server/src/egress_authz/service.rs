@@ -325,7 +325,7 @@ impl EgressAuthz {
         } else if host.eq_ignore_ascii_case(&zone.gateway_host)
             && request.path.starts_with(PROXY_PREFIX)
         {
-            return self.service_route(scope, request).await;
+            return self.service_route(&name, scope, request).await;
         } else if !reaches(zone, host) {
             return Err(Refusal::HostNotAllowed {
                 zone: name,
@@ -422,6 +422,7 @@ impl EgressAuthz {
     /// rules; the gateway forwards it with the credential headers returned.
     async fn service_route(
         &self,
+        zone: &str,
         scope: &SandboxScope,
         request: &ZoneRequest,
     ) -> Result<(Vec<(String, String)>, Vec<String>), Refusal> {
@@ -447,7 +448,14 @@ impl EgressAuthz {
             ))));
         }
         let decision = services
-            .authorize(scope, service, &path, &request.method, &request.body)
+            .authorize(
+                scope,
+                Some(zone),
+                service,
+                &path,
+                &request.method,
+                &request.body,
+            )
             .await
             .map_err(Refusal::Service)?;
         let headers = injected_headers(service, &decision.secret).map_err(Refusal::Service)?;

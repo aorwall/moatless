@@ -87,7 +87,9 @@ against the definition's rules and injects the credential. An
 `availability: all` service is on in every Workspace; a `granted` one only in a
 Workspace that lists it in `services` and whose **Identity grant** lists it too.
 A rule naming `serviceAccounts` or `users` applies only to a pod running as one
-of those accounts or acting for one of those Moatless users.
+of those accounts or acting for one of those Moatless users. A rule naming
+`zones` applies only to a request one of those **Egress zone**s' **Zone
+gateway** relays carried.
 _Avoid_: integration (that is an **Adapter**)
 
 **Egress zone**:

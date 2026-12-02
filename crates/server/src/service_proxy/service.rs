@@ -163,6 +163,7 @@ impl ServiceProxyGateway {
     pub(crate) async fn authorize(
         &self,
         scope: &SandboxScope,
+        zone: Option<&str>,
         service: &ServiceProxy,
         path: &NormalPath,
         method: &str,
@@ -179,6 +180,7 @@ impl ServiceProxyGateway {
             Caller {
                 service_account: scope.service_account.as_deref(),
                 user: Some(&scope.user),
+                zone,
             },
             Some(body),
         ) {

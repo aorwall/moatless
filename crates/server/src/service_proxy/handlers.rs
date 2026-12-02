@@ -75,7 +75,7 @@ pub(super) async fn forward(
         .await
         .map_err(|_| ServiceProxyError::TooLarge(service.limits.request_body_bytes))?;
     let Decision { rule, secret } = gateway
-        .authorize(scope, service, &path, method.as_str(), &body)
+        .authorize(scope, None, service, &path, method.as_str(), &body)
         .await?;
     let client = gateway
         .client(&service.name)
@@ -208,4 +208,4 @@ impl IntoResponse for ServiceProxyError {
 }
 
 #[cfg(test)]
-mod tests;
+pub(crate) mod tests;

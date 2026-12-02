@@ -415,6 +415,7 @@ mod tests {
         let as_account = |account| crate::proxy_rules::Caller {
             service_account: Some(account),
             user: None,
+            zone: None,
         };
         assert!(matches!(
             rules.check("POST", &query, as_account("moatless-ops"), None),

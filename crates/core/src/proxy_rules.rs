@@ -277,6 +277,11 @@ pub struct RuleSpec {
     /// With `service_accounts` too, a caller matching either list passes.
     #[serde(default)]
     pub users: Option<Vec<String>>,
+    /// Limits the rule to requests one of these egress zones' gateway relays
+    /// carried, on top of the two lists above. The backend's own route never
+    /// matches, so a pod cannot go around its zone's gateway.
+    #[serde(default)]
+    pub zones: Option<Vec<String>>,
 }
 
 /// Who a proxied request comes from, as a limited [`Rule`] reads it.
@@ -286,6 +291,9 @@ pub struct Caller<'a> {
     pub service_account: Option<&'a str>,
     /// The Moatless user id the sandbox acts for.
     pub user: Option<&'a str>,
+    /// The egress zone whose gateway relay carried the request; `None` on the
+    /// backend's own route.
+    pub zone: Option<&'a str>,
 }
 
 /// One allow rule, parsed.
@@ -297,6 +305,7 @@ pub struct Rule {
     query: Option<QueryRule>,
     service_accounts: Option<Vec<String>>,
     users: Option<Vec<String>>,
+    zones: Option<Vec<String>>,
 }
 
 impl Rule {
@@ -313,6 +322,7 @@ impl Rule {
             query: None,
             service_accounts: None,
             users: None,
+            zones: None,
         })
     }
 
@@ -344,6 +354,13 @@ impl Rule {
         Ok(self)
     }
 
+    /// Limit the rule to requests through one of `zones`' gateway relays,
+    /// refused when empty as [`Self::for_service_accounts`] is.
+    pub fn for_zones(mut self, zones: Vec<String>) -> Result<Self, String> {
+        self.zones = Some(non_empty(zones, "zones", self.path())?);
+        Ok(self)
+    }
+
     pub fn from_spec(spec: &RuleSpec) -> Result<Self, String> {
         let methods: Vec<&str> = spec.methods.iter().map(String::as_str).collect();
         let mut rule = Self::new(&methods, &spec.path, spec.body.clone())?;
@@ -352,6 +369,9 @@ impl Rule {
         }
         if let Some(users) = &spec.users {
             rule = rule.for_users(users.clone())?;
+        }
+        if let Some(zones) = &spec.zones {
+            rule = rule.for_zones(zones.clone())?;
         }
         if let Some(query) = &spec.query {
             rule = rule.with_query(query.clone())?;
@@ -367,9 +387,13 @@ impl Rule {
         self.body.is_some()
     }
 
-    /// Whether `caller` may use the rule: an unlimited rule admits everyone,
-    /// a limited one a caller on any of its lists.
+    /// Whether `caller` may use the rule: a zoned rule only a request through
+    /// one of its zones; then an unlimited rule admits everyone, a limited one
+    /// a caller on either of its lists.
     fn admits(&self, caller: Caller<'_>) -> bool {
+        if self.zones.is_some() && !on_list(self.zones.as_deref(), caller.zone) {
+            return false;
+        }
         if self.service_accounts.is_none() && self.users.is_none() {
             return true;
         }
@@ -604,6 +628,7 @@ mod tests {
             let caller = Caller {
                 service_account: account,
                 user: Some("user-1"),
+                zone: None,
             };
             rules.check("GET", p, caller, None)
         };
@@ -638,6 +663,7 @@ mod tests {
                 Caller {
                     service_account,
                     user,
+                    zone: None,
                 },
                 None,
             )
@@ -653,6 +679,61 @@ mod tests {
         ));
         assert_eq!(check(Some("moatless-user"), Some("human")), Verdict::NoRule);
         assert_eq!(check(None, None), Verdict::NoRule);
+    }
+
+    #[test]
+    fn a_zoned_rule_admits_only_its_zones_and_then_its_lists() {
+        let zoned = || {
+            Rule::new(&["GET"], "/prod/**", None)
+                .unwrap()
+                .for_zones(vec!["prod-observability".to_string()])
+                .unwrap()
+        };
+        let prod = path("/prod/x");
+        let check = |rules: &RuleSet, service_account, user, zone| {
+            rules.check(
+                "GET",
+                &prod,
+                Caller {
+                    service_account,
+                    user,
+                    zone,
+                },
+                None,
+            )
+        };
+        let open = RuleSet::new(vec![zoned()]);
+        assert!(matches!(
+            check(&open, None, None, Some("prod-observability")),
+            Verdict::Allow(_)
+        ));
+        assert_eq!(check(&open, None, None, Some("nonprod")), Verdict::NoRule);
+        // The backend's own route carries no zone, whoever calls.
+        assert_eq!(
+            check(
+                &open,
+                Some("moatless-prod-observability"),
+                Some("bot"),
+                None
+            ),
+            Verdict::NoRule
+        );
+
+        let limited = RuleSet::new(vec![zoned().for_users(vec!["bot".to_string()]).unwrap()]);
+        assert!(matches!(
+            check(&limited, None, Some("bot"), Some("prod-observability")),
+            Verdict::Allow(_)
+        ));
+        assert_eq!(
+            check(&limited, None, Some("human"), Some("prod-observability")),
+            Verdict::NoRule
+        );
+        assert!(
+            Rule::new(&["GET"], "/x", None)
+                .unwrap()
+                .for_zones(vec![])
+                .is_err()
+        );
     }
 
     #[test]

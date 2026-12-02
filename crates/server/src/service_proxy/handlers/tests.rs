@@ -30,9 +30,9 @@ impl GrantReader for NoGrant {
 }
 
 /// What the fake upstream saw: path and query, and the `Authorization` header.
-type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
+pub(crate) type Seen = Arc<Mutex<Vec<(String, Option<String>)>>>;
 
-async fn fake_upstream(seen: Seen) -> String {
+pub(crate) async fn fake_upstream(seen: Seen) -> String {
     let app = Router::new()
         .route(
             "/gateway-timeout",
@@ -64,8 +64,9 @@ async fn fake_upstream(seen: Seen) -> String {
     format!("http://{addr}")
 }
 
-/// A `grafana` (availability `all`, bearer), a `keyed` (query-injected) and a
-/// `gated` (availability `granted`) service, all pointed at `upstream`.
+/// A `grafana` (availability `all`, bearer), a `keyed` (query-injected), a
+/// `gated` (availability `granted`) and a `zoned` (one rule, for one zone's
+/// relay only) service, all pointed at `upstream`.
 fn services(upstream: &str) -> Arc<ServiceProxies> {
     let json = serde_json::json!({
         "grafana": {
@@ -94,11 +95,17 @@ fn services(upstream: &str) -> Arc<ServiceProxies> {
             "credential": { "secret": "GATED_TOKEN", "inject": { "style": "bearer" } },
             "availability": "granted",
             "rules": [{ "methods": ["GET"], "path": "/**" }]
+        },
+        "zoned": {
+            "upstream": "https://zoned.example.com",
+            "credential": { "secret": "ZONED_TOKEN", "inject": { "style": "bearer" } },
+            "availability": "all",
+            "rules": [{ "methods": ["GET"], "path": "/**", "zones": ["smoke"] }]
         }
     });
     // Two services sharing a secret is refused by the parser, so each is parsed
     // on its own before both are pointed at the local upstream.
-    let parsed: Vec<_> = ["grafana", "keyed", "gated"]
+    let parsed: Vec<_> = ["grafana", "keyed", "gated", "zoned"]
         .iter()
         .flat_map(|name| {
             let one = serde_json::json!({ *name: json[*name].clone() });
@@ -116,7 +123,11 @@ fn services(upstream: &str) -> Arc<ServiceProxies> {
     Arc::new(parsed.into_iter().collect())
 }
 
-fn gateway(upstream: &str, opted_in: &[&str], secrets: &[(&str, &str)]) -> ServiceProxyGateway {
+pub(crate) fn gateway(
+    upstream: &str,
+    opted_in: &[&str],
+    secrets: &[(&str, &str)],
+) -> ServiceProxyGateway {
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
@@ -271,6 +282,17 @@ async fn a_query_style_secret_replaces_the_callers_value() {
     let (path, authorization) = seen.lock().unwrap()[0].clone();
     assert_eq!(path, format!("/x?q=1&key={GRAFANA_SECRET}"));
     assert_eq!(authorization, None);
+}
+
+#[tokio::test]
+async fn a_zoned_rule_never_matches_on_the_backends_own_route() {
+    let seen = Seen::default();
+    let upstream = fake_upstream(Arc::clone(&seen)).await;
+    let gateway = gateway(&upstream, &[], &[("ZONED_TOKEN", GRAFANA_SECRET)]);
+
+    let response = send(&gateway, "zoned", Method::GET, "/api/health", "").await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(seen.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

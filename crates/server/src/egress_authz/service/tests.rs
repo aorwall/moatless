@@ -227,6 +227,50 @@ async fn a_service_route_without_service_proxies_is_refused() {
     assert!(message.contains("serves no service proxies"), "{message}");
 }
 
+/// `zoned`'s one rule names only the `smoke` zone, so another zone's request
+/// matches no rule.
+#[tokio::test]
+async fn a_zoned_rule_admits_only_its_own_zones_relay() {
+    use crate::service_proxy::test_support::{Seen, fake_upstream, gateway};
+
+    let upstream = fake_upstream(Seen::default()).await;
+    let services = Arc::new(gateway(&upstream, &[], &[("ZONED_TOKEN", "zoned-secret")]));
+    let authz = |grant: WorkspaceIdentityGrant| {
+        EgressAuthz::new(
+            zones(),
+            CachedPods::new(Arc::new(Pods)),
+            Arc::new(Callers),
+            Arc::new(Grants(Some(grant))),
+            Some(Arc::clone(&services)),
+            None,
+        )
+    };
+    let smoke = authz(WorkspaceIdentityGrant {
+        network_profile: Some("smoke".into()),
+        zone: Some("smoke".into()),
+        ..Default::default()
+    });
+    let verdict = smoke
+        .check(&request(
+            SANDBOX_IP,
+            "smoke-gateway",
+            "/proxy/zoned/api/health",
+        ))
+        .await;
+    assert!(
+        matches!(&verdict, Verdict::Allow { headers, .. }
+            if headers.iter().any(|(k, v)| k == "authorization" && v.ends_with("zoned-secret"))),
+        "{verdict:?}"
+    );
+
+    let user = authz(WorkspaceIdentityGrant::default());
+    let mut through_user = request(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
+    through_user.zone = Some("user".into());
+    let (status, message) = denied(user.check(&through_user).await);
+    assert_eq!(status, 403);
+    assert!(message.contains("allows no GET /api/health"), "{message}");
+}
+
 #[tokio::test]
 async fn a_service_route_with_an_incomplete_body_is_refused() {
     let mut partial = request(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
