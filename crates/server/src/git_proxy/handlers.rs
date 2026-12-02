@@ -95,6 +95,13 @@ enum Target {
     /// instance the Workspace may reach, which the pod's `insteadOf` rewrite
     /// of a GitLab URL addresses.
     GitLab { host: String, path: String },
+    /// `/git/forgejo/{host}/{owner}/{name}`: any repository on a Forgejo
+    /// instance the Workspace may reach.
+    Forgejo {
+        host: String,
+        owner: String,
+        name: String,
+    },
 }
 
 impl Target {
@@ -104,6 +111,7 @@ impl Target {
             Self::Registered(repository_id) => repository_id.clone(),
             Self::GitHub { owner, name } => format!("github.com/{owner}/{name}"),
             Self::GitLab { host, path } => format!("{host}/{path}"),
+            Self::Forgejo { host, owner, name } => format!("{host}/{owner}/{name}"),
         }
     }
 }
@@ -172,6 +180,39 @@ pub async fn github_receive_pack(
     body: Body,
 ) -> Response {
     let target = Target::GitHub { owner, name };
+    service_rpc(&proxy, target, GitService::ReceivePack, &headers, body).await
+}
+
+/// `GET /git/forgejo/{host}/{owner}/{name}/info/refs?service=…`; see [`info_refs`].
+pub async fn forgejo_info_refs(
+    State(proxy): State<Arc<GitProxy>>,
+    Path((host, owner, name)): Path<(String, String, String)>,
+    Query(query): Query<RefsQuery>,
+    headers: HeaderMap,
+) -> Response {
+    let target = Target::Forgejo { host, owner, name };
+    refs(&proxy, target, &query, &headers).await
+}
+
+/// `POST /git/forgejo/{host}/{owner}/{name}/git-upload-pack`; see [`upload_pack`].
+pub async fn forgejo_upload_pack(
+    State(proxy): State<Arc<GitProxy>>,
+    Path((host, owner, name)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let target = Target::Forgejo { host, owner, name };
+    service_rpc(&proxy, target, GitService::UploadPack, &headers, body).await
+}
+
+/// `POST /git/forgejo/{host}/{owner}/{name}/git-receive-pack`; see [`receive_pack`].
+pub async fn forgejo_receive_pack(
+    State(proxy): State<Arc<GitProxy>>,
+    Path((host, owner, name)): Path<(String, String, String)>,
+    headers: HeaderMap,
+    body: Body,
+) -> Response {
+    let target = Target::Forgejo { host, owner, name };
     service_rpc(&proxy, target, GitService::ReceivePack, &headers, body).await
 }
 
@@ -399,6 +440,11 @@ async fn resolve(
         Target::Registered(repository_id) => proxy.resolve(repository_id, &token, push).await?,
         Target::GitHub { owner, name } => proxy.resolve_github(owner, name, &token, push).await?,
         Target::GitLab { host, path } => proxy.resolve_gitlab(host, path, &token, push).await?,
+        Target::Forgejo { host, owner, name } => {
+            proxy
+                .resolve_forgejo(host, owner, name, &token, push)
+                .await?
+        }
     };
     info!(
         repository = %target.label(),

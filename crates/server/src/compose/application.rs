@@ -233,6 +233,7 @@ impl AppState {
                 github_policy.clone(),
                 config.http.git_proxy,
             )
+            .with_forgejo_instances(forgejo_instances.clone())
             .with_own_events(own_events.clone())
             .with_push_watch(&config.github_api_base),
         );

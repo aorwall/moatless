@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use moatless_adapter_github_pr::own_event::{self, Made};
+use moatless_identity::forgejo::ForgejoInstances;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{CommitIdentity, GitHostTokenError, GitHostTokenIssuer};
 use moatless_sandbox_control::secrets::{resolve_task_actor, resolve_task_git_token};
@@ -150,6 +151,9 @@ pub struct GitProxy {
     repositories: Arc<dyn RepositoryReader>,
     users: Arc<dyn CommitIdentity>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+    /// The Forgejo hosts an admin registered, which `/git/forgejo/{host}` may
+    /// reach beside the placed ones; `None` admits only placed hosts.
+    forgejo_instances: Option<Arc<ForgejoInstances>>,
     /// Decides which refs a push may update.
     pub(crate) policy: Arc<GitHubPolicy>,
     /// Where a pushed commit is claimed for its Task; `None` claims nothing.
@@ -193,6 +197,7 @@ impl GitProxy {
             repositories,
             users,
             git_host_tokens,
+            forgejo_instances: None,
             policy,
             own_events: None,
             push_watch: None,
@@ -201,6 +206,12 @@ impl GitProxy {
             // `moatless_core::USER_AGENT`.
             http: http_client(timeouts),
         }
+    }
+
+    /// Admit the Forgejo hosts `instances` registers to [`Self::resolve_forgejo`].
+    pub(crate) fn with_forgejo_instances(mut self, instances: Arc<ForgejoInstances>) -> Self {
+        self.forgejo_instances = Some(instances);
+        self
     }
 
     /// Record pushes through `own_events`; see [`Self::claim_pushed_commits`].
@@ -377,7 +388,9 @@ impl GitProxy {
     ) -> Result<Upstream, GitProxyError> {
         let repo = gitlab_repo(host, path).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
-        if !gitlab_host_allowed(&self.workspaces, &caller.workspace, repo.host()).await? {
+        let allowed = repo.host() == GITLAB_HOST
+            || host_placed(&self.workspaces, &caller.workspace, &repo).await?;
+        if !allowed {
             warn!(host, workspace_id = %caller.workspace, "Refused a git request to a GitLab host the workspace does not place");
             return Err(GitProxyError::NotFound);
         }
@@ -388,6 +401,48 @@ impl GitProxy {
             .await;
         let credential = host_credential(resolved, push, repo.host())?;
         Ok(Upstream::new(&repo, credential, &actor, caller))
+    }
+
+    /// Resolve `{owner}/{name}` on the Forgejo instance `host`, registered as a
+    /// repository or not; `push` is a `receive-pack`.
+    ///
+    /// `host` must be an instance an admin registered or the host of a Forgejo
+    /// repository the Workspace places: the proxy fetches from it, so a
+    /// pod-chosen host would let a pod reach any HTTPS origin from the backend.
+    pub async fn resolve_forgejo(
+        &self,
+        host: &str,
+        owner: &str,
+        name: &str,
+        task_token: &str,
+        push: bool,
+    ) -> Result<Upstream, GitProxyError> {
+        let repo = forgejo_repo(host, owner, name).ok_or(GitProxyError::NotFound)?;
+        let caller = self.authenticate(task_token).await?;
+        let allowed = host_placed(&self.workspaces, &caller.workspace, &repo).await?
+            || self.forgejo_registered(repo.host()).await?;
+        if !allowed {
+            warn!(host, workspace_id = %caller.workspace, "Refused a git request to a Forgejo host that is neither registered nor placed");
+            return Err(GitProxyError::NotFound);
+        }
+        let actor = self.actor(&caller).await;
+        let resolved = self
+            .git_host_tokens
+            .token(&actor, &repo.credential_account())
+            .await;
+        let credential = host_credential(resolved, push, repo.host())?;
+        Ok(Upstream::new(&repo, credential, &actor, caller))
+    }
+
+    /// Whether an admin registered `host` as a Forgejo instance.
+    async fn forgejo_registered(&self, host: &str) -> Result<bool, GitProxyError> {
+        let Some(instances) = &self.forgejo_instances else {
+            return Ok(false);
+        };
+        instances.app_available(host).await.map_err(|e| {
+            warn!(error = %e, host, "Failed to read the registered Forgejo instances");
+            GitProxyError::Upstream("Failed to read the Forgejo instances".to_string())
+        })
     }
 
     /// The Sandbox and Workspace a task token names.
@@ -493,36 +548,50 @@ fn github_repo(owner: &str, name: &str) -> Option<GitHostRepo> {
 /// for a host or path GitLab could not hold.
 ///
 /// Checked as [`github_repo`] is: each piece is interpolated into the
-/// upstream URL. A host carries no port or userinfo, so it names one HTTPS
-/// origin.
+/// upstream URL.
 fn gitlab_repo(host: &str, path: &str) -> Option<GitHostRepo> {
-    let host = host.to_ascii_lowercase();
-    let host_ok = host.contains('.')
-        && host.split('.').all(|label| {
-            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
-        });
+    let host = proxied_host(host)?;
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let (owner, name) = path.rsplit_once('/')?;
-    let segment_ok = |segment: &str| {
-        !matches!(segment, "" | "." | "..")
-            && segment
-                .chars()
-                .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
-    };
-    (host_ok && segment_ok(name) && owner.split('/').all(segment_ok))
+    (path_segment_ok(name) && owner.split('/').all(path_segment_ok))
         .then(|| GitHostRepo::new(RepositoryProvider::Gitlab, host, owner, name))
 }
 
-/// Whether `host` is `gitlab.com` or a GitLab host `workspace_id` places.
-async fn gitlab_host_allowed(
+/// `{owner}/{name}` on Forgejo `host` as a git URL path names it, or `None`
+/// for a host or path Forgejo could not hold.
+fn forgejo_repo(host: &str, owner: &str, name: &str) -> Option<GitHostRepo> {
+    let host = proxied_host(host)?;
+    let name = name.strip_suffix(".git").unwrap_or(name);
+    (path_segment_ok(owner) && path_segment_ok(name))
+        .then(|| GitHostRepo::new(RepositoryProvider::Forgejo, host, owner, name))
+}
+
+/// `host` lowercased, or `None` unless it is a dotted DNS name. It carries no
+/// port or userinfo, so it names one HTTPS origin.
+fn proxied_host(host: &str) -> Option<String> {
+    let host = host.to_ascii_lowercase();
+    let ok = host.contains('.')
+        && host.split('.').all(|label| {
+            !label.is_empty() && label.chars().all(|c| c.is_ascii_alphanumeric() || c == '-')
+        });
+    ok.then_some(host)
+}
+
+/// One `/`-free piece of a repository path that cannot leave it.
+fn path_segment_ok(segment: &str) -> bool {
+    !matches!(segment, "" | "." | "..")
+        && segment
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
+}
+
+/// Whether `workspace_id` places a repository on `repo`'s provider and host.
+async fn host_placed(
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
-    host: &str,
+    repo: &GitHostRepo,
 ) -> Result<bool, GitProxyError> {
-    if host == GITLAB_HOST {
-        return Ok(true);
-    }
     let placements = workspaces.placements(workspace_id).await.map_err(|e| {
         warn!(error = %e, workspace_id, "Failed to read the workspace placements");
         GitProxyError::Upstream("Failed to read the workspace".to_string())
@@ -530,8 +599,8 @@ async fn gitlab_host_allowed(
     Ok(placements
         .iter()
         .filter_map(|p| git_host_repo(p.repository.as_ref()?))
-        .any(|repo| {
-            repo.provider() == RepositoryProvider::Gitlab && repo.host().eq_ignore_ascii_case(host)
+        .any(|placed| {
+            placed.provider() == repo.provider() && placed.host().eq_ignore_ascii_case(repo.host())
         }))
 }
 
@@ -928,35 +997,36 @@ pub(super) mod tests {
         }
     }
 
-    #[tokio::test]
-    async fn a_gitlab_host_is_reachable_only_when_it_is_gitlab_com_or_placed() {
+    fn placed_on(
+        provider: RepositoryProvider,
+        host: &str,
+    ) -> moatless_workspace_ports::RepoPlacement {
         let mut placed = repository(Scope::Global, None);
-        placed.provider = Some(RepositoryProvider::Gitlab);
+        placed.provider = Some(provider);
         placed.remote = Some(moatless_workspace_types::repository::RepositoryRemote {
-            url: "https://gitlab.example.com/group/project.git".to_string(),
-            host_repo: Some(GitHostRepo::new(
-                RepositoryProvider::Gitlab,
-                "gitlab.example.com",
-                "group",
-                "project",
-            )),
+            url: format!("https://{host}/group/project.git"),
+            host_repo: Some(GitHostRepo::new(provider, host, "group", "project")),
         });
+        moatless_workspace_ports::RepoPlacement {
+            repository_id: format!("repo-{host}"),
+            branch: None,
+            mount_name: None,
+            is_primary: false,
+            position: 0,
+            repository: Some(placed),
+        }
+    }
+
+    /// A placed host admits only its own provider: a Forgejo token never goes
+    /// to a host the Workspace places as GitLab.
+    #[tokio::test]
+    async fn a_host_is_placed_only_for_the_provider_the_workspace_places_it_as() {
         let placements = vec![
+            placed_on(RepositoryProvider::Gitlab, "gitlab.example.com"),
+            placed_on(RepositoryProvider::Forgejo, "git.example.com"),
             moatless_workspace_ports::RepoPlacement {
-                repository_id: "repo-1".to_string(),
-                branch: None,
-                mount_name: None,
-                is_primary: true,
-                position: 0,
-                repository: Some(placed),
-            },
-            moatless_workspace_ports::RepoPlacement {
-                repository_id: "repo-2".to_string(),
-                branch: None,
-                mount_name: None,
-                is_primary: false,
-                position: 1,
                 repository: Some(repository(Scope::Global, None)),
+                ..placed_on(RepositoryProvider::Github, "github.com")
             },
         ];
         let mut workspaces = MockWorkspaceResolver::new();
@@ -964,19 +1034,57 @@ pub(super) mod tests {
             .expect_placements()
             .returning(move |_| Ok(placements.clone()));
         let workspaces: Arc<dyn WorkspaceResolver> = Arc::new(workspaces);
-        for (host, allowed) in [
-            ("gitlab.com", true),
-            ("gitlab.example.com", true),
-            ("GitLab.Example.com", true),
-            ("git.example.com", false),
-            ("attacker.example.com", false),
+        let gitlab = |host| gitlab_repo(host, "group/project").unwrap();
+        let forgejo = |host| forgejo_repo(host, "group", "project").unwrap();
+        for (repo, placed) in [
+            (gitlab("gitlab.example.com"), true),
+            (gitlab("GitLab.Example.com"), true),
+            (gitlab("git.example.com"), false),
+            (gitlab("attacker.example.com"), false),
+            (forgejo("git.example.com"), true),
+            (forgejo("Git.Example.com"), true),
+            (forgejo("gitlab.example.com"), false),
+            (forgejo("attacker.example.com"), false),
         ] {
             assert_eq!(
-                gitlab_host_allowed(&workspaces, "ws_1", host)
-                    .await
-                    .unwrap(),
-                allowed,
-                "{host}"
+                host_placed(&workspaces, "ws_1", &repo).await.unwrap(),
+                placed,
+                "{:?} {}",
+                repo.provider(),
+                repo.host()
+            );
+        }
+    }
+
+    #[test]
+    fn a_forgejo_path_names_one_repository_and_refuses_one_that_would_leave_the_host() {
+        let repo = forgejo_repo(
+            "Git.Staging.Example.com",
+            "config-dev",
+            "config-baseline.git",
+        )
+        .unwrap();
+        assert_eq!(
+            (repo.host(), repo.owner(), repo.name()),
+            ("git.staging.example.com", "config-dev", "config-baseline")
+        );
+        assert_eq!(
+            repo.credential_account(),
+            GitHostAccount::Forgejo {
+                host: "git.staging.example.com".to_string()
+            }
+        );
+        for (host, owner, name) in [
+            ("git.example.com", "..", "repo"),
+            ("git.example.com", "owner", ".git"),
+            ("git.example.com", "a%2Fb", "repo"),
+            ("git.example.com:3000", "owner", "repo"),
+            ("user@git.example.com", "owner", "repo"),
+            ("localhost", "owner", "repo"),
+        ] {
+            assert!(
+                forgejo_repo(host, owner, name).is_none(),
+                "{host} {owner}/{name}"
             );
         }
     }

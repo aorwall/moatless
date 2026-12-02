@@ -116,7 +116,7 @@ impl ForgejoInstances {
     /// With no encryption key configured, every stored secret stays sealed and
     /// no registration is usable; unlike [`Self::app`] this decrypts nothing,
     /// so a screen can ask it per listed host.
-    pub(crate) async fn app_available(&self, host: &str) -> Result<bool, AuthError> {
+    pub async fn app_available(&self, host: &str) -> Result<bool, AuthError> {
         if self.cipher.is_none() {
             // Registering needs a cipher, so no row here is usable.
             tracing::warn!(

@@ -465,14 +465,16 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | A signed push is unreadable | `github_policy/push.rs::parse` reads `<old> <new> <ref>` lines; a `push-cert` block fails it and logs `push_unreadable`, which `enforce` refuses | When the log shows a `push_unreadable` from a signed push. Then read the ref commands inside the certificate |
 | The default branch is guessed, not looked up | `github_policy/scope.rs::PolicyScope::is_default_branch` counts the registered `default_branch` plus `main` and `master` | When a repository whose default branch is something else is pushed to under a stale registration |
 
-## GitLab through the git proxy
+## GitLab and Forgejo through the git proxy
 
-GitLab checkouts clone through `/git/{repository_id}`, and the pod rewrites gitlab.com URLs to `/git/gitlab/gitlab.com/…`, which presents the run-as identity's GitLab token as `oauth2`.
+GitLab and Forgejo checkouts clone through `/git/{repository_id}`, and the pod rewrites gitlab.com URLs to `/git/gitlab/gitlab.com/…`, which presents the run-as identity's GitLab token as `oauth2`. `/git/forgejo/{host}/{owner}/{name}` reaches any repository on a registered or placed Forgejo host with the run-as identity's token for that host.
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | Pods are still handed a GitLab token | `moatless_core::config::Config::gitlab_token_to_pods` (Helm `gitlabTokenToPods`) defaults to `true` | When no running sandbox uses an image older than `sandbox::init::git::route_gitlab_through_proxy`. Then set `gitlabTokenToPods: false` |
-| A self-hosted GitLab URL is not rewritten in the pod | `sandbox::init::git::gitlab_proxy_rewrite` names only gitlab.com; `git_proxy::service::gitlab_host_allowed` already accepts a placed self-hosted host | When a Workspace fetches an unregistered repository from a self-hosted GitLab. Then rewrite each placed GitLab host too |
+| A self-hosted GitLab URL is not rewritten in the pod | `sandbox::init::git::gitlab_proxy_rewrite` names only gitlab.com; `git_proxy::service::host_placed` already accepts a placed self-hosted host | When a Workspace fetches an unregistered repository from a self-hosted GitLab. Then rewrite each placed GitLab host too |
+| A Forgejo URL is not rewritten in the pod | No `insteadOf` names a Forgejo host: the pod does not know which hosts `git_proxy::service::GitProxy::resolve_forgejo` admits, so a script addresses `$BACKEND_API_URL/git/forgejo/{host}/…` itself | When a second script or tool clones a Forgejo URL that is not a checkout. Then deliver the registered hosts to the pod and rewrite each |
+| The registered-host branch of the Forgejo route has no test | `git_proxy::service::GitProxy::forgejo_registered` reads `ForgejoInstances`, which needs Postgres; the proxy's unit tests have none, and `crates/server/tests` cannot reach the private check | When the git proxy gets a `db-tests` harness, or the check changes. Then register an instance and resolve an unplaced repository on it |
 | `glab` and the GitLab REST API have no proxy | With `gitlabTokenToPods: false` a pod holds no GitLab token for either | When a skill or a Loop calls `glab` or the GitLab API. Then add a GitLab API proxy beside `github_proxy` |
 
 ## Sandbox restarts

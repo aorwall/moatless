@@ -33,6 +33,18 @@ pub fn git_proxy_router(state: AppState) -> Router {
             post(handlers::github_receive_pack),
         )
         .route(
+            "/git/forgejo/{host}/{owner}/{name}/info/refs",
+            get(handlers::forgejo_info_refs),
+        )
+        .route(
+            "/git/forgejo/{host}/{owner}/{name}/git-upload-pack",
+            post(handlers::forgejo_upload_pack),
+        )
+        .route(
+            "/git/forgejo/{host}/{owner}/{name}/git-receive-pack",
+            post(handlers::forgejo_receive_pack),
+        )
+        .route(
             "/git/gitlab/{host}/{*rest}",
             get(handlers::gitlab).post(handlers::gitlab),
         )
