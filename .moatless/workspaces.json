@@ -29,7 +29,7 @@
       "repos": [
         { "url": "https://github.com/soaplabs/moatless.git", "primary": true }
       ],
-      "dockerImage": "aorwall/moatless-sandbox-recipe:soaplabs",
+      "dockerImage": "629015357880.dkr.ecr.eu-north-1.amazonaws.com/prerelease/moatless-sandbox-recipe:soaplabs",
       "dockerAccess": true,
       "envVars": {
         "CARGO_PROFILE_DEV_DEBUG": "0",
