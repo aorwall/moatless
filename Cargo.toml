@@ -28,6 +28,10 @@ members = [
     "crates/adapter-github-pr",
     "crates/decisions",
     "crates/t3code",
+    "crates/source-control",
+    "crates/source-control-github",
+    "crates/source-control-forgejo",
+    "crates/source-control-gitlab",
     "crates/types",
     "tooling/arch-rules",
 ]
@@ -83,6 +87,10 @@ moatless-sandbox-docker = { path = "crates/sandbox-docker" }
 moatless-sandbox-k8s = { path = "crates/sandbox-k8s" }
 moatless-sandbox-local = { path = "crates/sandbox-local" }
 moatless-sandbox-runtime = { path = "crates/sandbox-runtime" }
+moatless-source-control = { path = "crates/source-control" }
+moatless-source-control-forgejo = { path = "crates/source-control-forgejo" }
+moatless-source-control-github = { path = "crates/source-control-github" }
+moatless-source-control-gitlab = { path = "crates/source-control-gitlab" }
 moatless-supervisor = { path = "crates/supervisor" }
 moatless-t3code = { path = "crates/t3code" }
 moatless-tasks = { path = "crates/tasks" }

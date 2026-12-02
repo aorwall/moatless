@@ -31,7 +31,7 @@ async fn installation_registers_capabilities_deliveries_and_handler_access(pool:
 
     for kind in [
         AdapterKind::Slack,
-        AdapterKind::GithubPr,
+        AdapterKind::PullRequest,
         AdapterKind::Linear,
     ] {
         assert!(adapters.get(kind).is_some(), "registry missing {kind:?}");

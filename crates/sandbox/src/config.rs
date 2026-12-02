@@ -25,8 +25,10 @@ pub use crate::http_config::SandboxHttpConfig;
 /// or server sidecars.
 pub const RUNTIME_DIR: &str = "/run/moatless";
 
-const GITHUB_PROVIDER: &str = moatless_types::git_host::RepositoryProvider::Github.as_str();
-const GITLAB_PROVIDER: &str = moatless_types::git_host::RepositoryProvider::Gitlab.as_str();
+const GITHUB_PROVIDER: &str =
+    moatless_types::source_control::SourceControlProviderKind::Github.as_str();
+const GITLAB_PROVIDER: &str =
+    moatless_types::source_control::SourceControlProviderKind::Gitlab.as_str();
 
 /// Deadline a `moat cmd` command takes when it declares none.
 pub const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 4 * 60 * 60;

@@ -35,7 +35,7 @@ use super::text::{credit_driver, credit_pull_request, truncate_on_char_boundary}
 
 /// Provider label recorded on an external event, and the `external_adapter` an
 /// inbound event is matched under.
-const ADAPTER_LABEL: &str = moatless_types::adapter::AdapterKind::GithubPr.as_str();
+const ADAPTER_LABEL: &str = moatless_types::adapter::AdapterKind::PullRequest.as_str();
 
 fn require_provider(
     provider: Option<Arc<GithubPrAdapter>>,

@@ -3,7 +3,7 @@
 use moatless_adapter_model::binding::BindingContext;
 use moatless_adapter_model::capabilities::AdapterReactions;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
 use super::external_id::{self, CommentTarget};
@@ -53,7 +53,7 @@ impl AdapterReactions for GithubPrAdapter {
             .client_for_reaction(
                 binding,
                 acting_user_id,
-                &GitHostRepo::github(repository.owner(), repository.repo()),
+                &SourceControlRepo::github(repository.owner(), repository.repo()),
             )
             .await?;
         let reaction_id = match target {
@@ -98,7 +98,7 @@ impl AdapterReactions for GithubPrAdapter {
             .client_for_reaction(
                 binding,
                 acting_user_id,
-                &GitHostRepo::github(repository.owner(), repository.repo()),
+                &SourceControlRepo::github(repository.owner(), repository.repo()),
             )
             .await?;
         let bot_login = api.authenticated_login().await?;

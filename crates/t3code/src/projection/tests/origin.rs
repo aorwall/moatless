@@ -102,6 +102,23 @@ fn a_github_pr_message_derives_its_url_and_shows_the_external_author() {
         "https://github.com/octo/repo/pull/42#issuecomment-99887766"
     );
     assert_eq!(origin["user"], "octocat");
+
+    msg.external_adapter = Some("pull_request".into());
+    msg.external_subject_key = Some("github:github.com/octo/repo#42".into());
+    let origin = message_origin(
+        &msg,
+        &OriginContext {
+            frontend_url: "https://moatless.example",
+            source_task_names: &HashMap::new(),
+        },
+    )
+    .expect("origin present");
+    assert_eq!(origin["kind"], "github_pr");
+    assert_eq!(origin["label"], "octo/repo#42");
+    assert_eq!(
+        origin["url"],
+        "https://github.com/octo/repo/pull/42#issuecomment-99887766"
+    );
 }
 
 /// Any other adapter takes its label and URL from the Binding this Task holds,
@@ -154,7 +171,10 @@ fn an_external_message_whose_binding_names_nothing_falls_back_to_the_source_name
 #[test]
 fn a_github_pr_url_is_built_from_the_subject_key_and_event_id() {
     assert_eq!(
-        github_pr_url(Some("octo/repo#42"), Some("github:rc:12345")),
+        github_pr_url(
+            Some("github:github.com/octo/repo#42"),
+            Some("github:rc:12345")
+        ),
         Some("https://github.com/octo/repo/pull/42#discussion_r12345".to_string())
     );
     assert_eq!(
@@ -181,6 +201,10 @@ fn a_subject_key_that_is_not_owner_repo_number_yields_no_url() {
     assert_eq!(github_pr_url(Some("owner/repo#abc"), None), None);
     assert_eq!(github_pr_url(Some("owner#42"), None), None);
     assert_eq!(github_pr_url(Some("a/b/c#42"), None), None);
+    assert_eq!(
+        github_pr_url(Some("forgejo:git.example.com/a/b#42"), None),
+        None
+    );
     assert_eq!(github_pr_url(None, None), None);
 }
 

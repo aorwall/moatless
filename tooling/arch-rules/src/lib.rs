@@ -33,6 +33,7 @@ pub mod persistence_export;
 pub mod persistence_sql_location;
 pub mod port_admission;
 pub mod process_exit;
+pub mod provider_kind_branch;
 mod public_api;
 pub mod reqwest_default;
 pub mod route_registration;

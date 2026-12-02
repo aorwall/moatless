@@ -53,7 +53,7 @@ pub struct TranscriptEntry {
     /// When the database recorded it. `None` is impossible under the current
     /// schema's default and is treated as a missing value rather than assumed.
     pub created_at: Option<DateTime<Utc>>,
-    /// The adapter a Message reached this Task through — `slack`, `github_pr`,
+    /// The adapter a Message reached this Task through — `slack`, `pull_request`,
     /// `linear`. `None` on a Message that came from inside Moatless.
     pub external_adapter: Option<String>,
     /// The name the subscription knows the source by — a channel, a repository,

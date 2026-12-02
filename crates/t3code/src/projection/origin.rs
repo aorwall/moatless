@@ -5,7 +5,8 @@ use std::collections::HashMap;
 use serde_json::{Value, json};
 
 use crate::transcript::TranscriptMessage;
-use moatless_types::adapter::SCHEDULED_ORIGIN;
+use moatless_types::adapter::{AdapterKind, SCHEDULED_ORIGIN};
+use moatless_types::pull_request_key::parse_pull_request_key;
 
 /// What the projection needs to say where a Message came from, beyond the
 /// Message row itself: the deployment's own address, for a link back into
@@ -15,9 +16,11 @@ pub(crate) struct OriginContext<'a> {
     pub source_task_names: &'a HashMap<String, String>,
 }
 
-/// The one adapter whose URL is derived rather than joined: the GitHub PR
-/// adapter is GitHub-only and its subject key carries the coordinates.
-const GITHUB_PR_ADAPTER: &str = moatless_types::adapter::AdapterKind::GithubPr.as_str();
+/// The `kind` T3's origin chip knows a GitHub pull request by. A row's
+/// `external_adapter` is `pull_request`, or `github_pr` on an older row.
+///
+/// arch-allow(duplicate-constant-value): T3's chip vocabulary, not the legacy subject kind.
+const GITHUB_PR_CHIP: &str = "github_pr";
 
 /// Where one Message came from, or `None` when it came from inside T3.
 ///
@@ -58,13 +61,23 @@ pub(super) fn message_origin(
             "user": author
         }));
     }
-    if adapter == GITHUB_PR_ADAPTER {
-        let label = message
+    if AdapterKind::parse(adapter) == Some(AdapterKind::PullRequest) {
+        let pull_request = message
             .external_subject_key
             .as_deref()
-            .or(message.external_source_name.as_deref());
+            .and_then(parse_pull_request_key);
+        // The provider is the chip: a non-GitHub one falls back to its name.
+        let github = moatless_source_control_github::definition();
+        let kind = match &pull_request {
+            Some(pr) if pr.provider != github.kind => pr.provider.as_str(),
+            _ => GITHUB_PR_CHIP,
+        };
+        let label = pull_request
+            .map(|pr| format!("{}#{}", pr.repository(), pr.number))
+            .or_else(|| message.external_subject_key.clone())
+            .or_else(|| message.external_source_name.clone());
         return Some(json!({
-            "kind": adapter,
+            "kind": kind,
             "label": label,
             "url": github_pr_url(
                 message.external_subject_key.as_deref(),
@@ -86,18 +99,19 @@ pub(super) fn message_origin(
     }))
 }
 
-/// The GitHub URL a pull-request comment opens at, from `owner/repo#N`.
+/// The URL a GitHub pull-request comment opens at, from its subject key.
 ///
 /// The subject key carries the repository and PR number; the event id names the
-/// fragment. A key that is not `owner/repo#N` yields no URL, and an
+/// fragment. A key that is not a GitHub pull request yields no URL, and an
 /// unrecognised or absent event id leaves the reader at the pull request
 /// itself.
 pub(super) fn github_pr_url(
     subject_key: Option<&str>,
     external_event_id: Option<&str>,
 ) -> Option<String> {
-    let (repo, number) = moatless_types::pull_request_key::parse_pull_request_key(subject_key?)?;
-    let base = format!("https://github.com/{repo}/pull/{number}");
+    let github = moatless_source_control_github::definition();
+    let pr = parse_pull_request_key(subject_key?).filter(|pr| pr.provider == github.kind)?;
+    let base = github.pull_request_url(&pr);
     let fragment = external_event_id.and_then(|id| {
         id.strip_prefix("github:ic:")
             .map(|comment| format!("#issuecomment-{comment}"))

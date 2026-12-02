@@ -1,0 +1,74 @@
+[
+  {
+    "id": 1,
+    "user": {
+      "id": 1,
+      "login": "moatless-admin"
+    },
+    "state": "COMMENT",
+    "body": "",
+    "commit_id": "6ad34c170969354f6ae59c41779c91c2939091d5",
+    "stale": false,
+    "official": false,
+    "dismissed": false,
+    "comments_count": 1,
+    "submitted_at": "2026-12-01T04:11:47Z",
+    "updated_at": "2026-12-01T04:11:48Z",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/pulls/1#issuecomment-3",
+    "pull_request_url": "https://localhost:3443/moatless-e2e/skills/pulls/1"
+  },
+  {
+    "id": 2,
+    "user": {
+      "id": 3,
+      "login": "reviewer"
+    },
+    "state": "REQUEST_CHANGES",
+    "body": "please fix",
+    "commit_id": "6ad34c170969354f6ae59c41779c91c2939091d5",
+    "stale": false,
+    "official": false,
+    "dismissed": true,
+    "comments_count": 1,
+    "submitted_at": "2026-12-01T04:11:59Z",
+    "updated_at": "2026-12-01T04:12:00Z",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/pulls/1#issuecomment-6",
+    "pull_request_url": "https://localhost:3443/moatless-e2e/skills/pulls/1"
+  },
+  {
+    "id": 3,
+    "user": {
+      "id": 3,
+      "login": "reviewer"
+    },
+    "state": "COMMENT",
+    "body": "",
+    "commit_id": "6ad34c170969354f6ae59c41779c91c2939091d5",
+    "stale": false,
+    "official": false,
+    "dismissed": false,
+    "comments_count": 1,
+    "submitted_at": "2026-12-01T04:12:00Z",
+    "updated_at": "2026-12-01T04:12:00Z",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/pulls/1#issuecomment-8",
+    "pull_request_url": "https://localhost:3443/moatless-e2e/skills/pulls/1"
+  },
+  {
+    "id": 4,
+    "user": {
+      "id": 3,
+      "login": "reviewer"
+    },
+    "state": "APPROVED",
+    "body": "lgtm",
+    "commit_id": "6ad34c170969354f6ae59c41779c91c2939091d5",
+    "stale": false,
+    "official": true,
+    "dismissed": false,
+    "comments_count": 0,
+    "submitted_at": "2026-12-01T04:12:00Z",
+    "updated_at": "2026-12-01T04:12:00Z",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/pulls/1#issuecomment-9",
+    "pull_request_url": "https://localhost:3443/moatless-e2e/skills/pulls/1"
+  }
+]

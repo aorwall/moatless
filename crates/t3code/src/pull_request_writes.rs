@@ -14,6 +14,7 @@ use moatless_types::pull_request_conversation::{
     DiffSide, MergeMethod, PullRequestAction, PullRequestWrite, ReviewCommentDraft, ReviewPosition,
     ReviewVerdict,
 };
+use moatless_types::source_control::SourceControlProviderKind;
 
 use crate::changed_file_kind::{ChangedFileKind, classify};
 use crate::pull_request_conversation::{actor_json, check_json};
@@ -162,7 +163,7 @@ pub(crate) async fn run_action(
         .overview(viewer, None, target.repository, target.number)
         .await?;
     let mut summary = json!({
-        "provider": "github",
+        "provider": SourceControlProviderKind::Github.as_str(),
         "projectId": target.project_id,
         "repository": target.repository,
         "number": pr.number,

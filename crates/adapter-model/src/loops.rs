@@ -178,7 +178,7 @@ mod tests {
     #[test]
     fn a_connection_derived_subscription_says_it_is_delivery_only() {
         let subscription =
-            delivery_only_subscription(&connection(), AdapterKind::GithubPr, "acme/widget");
+            delivery_only_subscription(&connection(), AdapterKind::PullRequest, "acme/widget");
 
         assert!(subscription.is_delivery_only());
         assert_eq!(subscription.connection_id, "pc_org");

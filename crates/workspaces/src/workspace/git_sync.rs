@@ -28,11 +28,11 @@ use crate::workspace::models::{Workspace, WorkspaceKind, WorkspaceRepo, Workspac
 use moatless_core::db::DbPool;
 use moatless_core::workspace_identity_grants::{WorkspaceIdentityGrant, WorkspaceIdentityGrants};
 use moatless_ports::identity::GitHostTokenIssuer;
+use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::Actor;
 use moatless_types::access_control::{Scope, ScopeContext};
-use moatless_types::http::HttpTimeouts;
 use moatless_workspace_types::repository::RepositoryKind;
-use moatless_workspace_types::repository::{GitHostRepo, RepositoryProvider, RepositoryRemote};
+use moatless_workspace_types::repository::{RepositoryRemote, SourceControlRepo};
 use moatless_workspace_types::schemas::workspace::{
     WorkspaceSyncSkip, WorkspaceSyncSummary, WorkspaceSyncWarning,
 };
@@ -170,27 +170,20 @@ const RETIRED_CONFIG_PATH: &str = ".moatless/config.json";
 /// failure answers `None`: the warning exists to explain an empty sync, and
 /// inventing one from an unreachable provider would explain the wrong thing.
 async fn retired_config_warning(
-    http: &reqwest::Client,
-    github_api_base: &str,
+    drivers: &SourceControlDrivers,
     remote: &RepositoryRemote,
     branch: Option<&str>,
     token: Option<&str>,
 ) -> Option<WorkspaceSyncWarning> {
-    fetch_provider_file(
-        http,
-        github_api_base,
-        remote,
-        RETIRED_CONFIG_PATH,
-        branch,
-        token,
-    )
-    .await
-    .ok()
-    .flatten()
-    .map(|_| WorkspaceSyncWarning {
-        path: RETIRED_CONFIG_PATH.to_string(),
-        message: "not read: declare workspaces in .moatless/workspaces.json instead".to_string(),
-    })
+    fetch_provider_file(drivers, remote, RETIRED_CONFIG_PATH, branch, token)
+        .await
+        .ok()
+        .flatten()
+        .map(|_| WorkspaceSyncWarning {
+            path: RETIRED_CONFIG_PATH.to_string(),
+            message: "not read: declare workspaces in .moatless/workspaces.json instead"
+                .to_string(),
+        })
 }
 
 /// Every key in the file that no field of the schema claims, as JSON paths into
@@ -291,21 +284,12 @@ fn commentless(unknown: &UnknownKeys) -> impl Iterator<Item = &String> {
 ///
 /// Returns `Ok(None)` when the file does not exist.
 pub async fn fetch_moatless_workspaces(
-    http: &reqwest::Client,
-    github_api_base: &str,
+    drivers: &SourceControlDrivers,
     remote: &RepositoryRemote,
     branch: Option<&str>,
     token: Option<&str>,
 ) -> Result<Option<MoatlessWorkspacesFile>, RepositoryError> {
-    let Some(body) = fetch_provider_file(
-        http,
-        github_api_base,
-        remote,
-        WORKSPACES_PATH,
-        branch,
-        token,
-    )
-    .await?
+    let Some(body) = fetch_provider_file(drivers, remote, WORKSPACES_PATH, branch, token).await?
     else {
         return Ok(None);
     };
@@ -345,25 +329,18 @@ pub struct GitSyncService {
     /// Read for the registry a `skills` key resolves against.
     plugins: Arc<dyn PluginDao>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    http: reqwest::Client,
-    /// `Config::github_api_base`.
-    github_api_base: String,
+    drivers: Arc<SourceControlDrivers>,
     identity_grants: WorkspaceIdentityGrants,
 }
 
 impl GitSyncService {
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "`compose::git_sync`, the one caller, names each store and setting"
-    )]
     pub(crate) fn new(
         db: DbPool,
         workspaces: Arc<dyn WorkspaceDao>,
         repositories: Arc<dyn RepositoryDao>,
         plugins: Arc<dyn PluginDao>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-        git_content: HttpTimeouts,
-        github_api_base: String,
+        drivers: Arc<SourceControlDrivers>,
         identity_grants: WorkspaceIdentityGrants,
     ) -> Self {
         Self {
@@ -372,8 +349,7 @@ impl GitSyncService {
             repositories,
             plugins,
             git_host_tokens,
-            http: crate::repository::config_reader::client(git_content),
-            github_api_base,
+            drivers,
             identity_grants,
         }
     }
@@ -401,13 +377,11 @@ impl GitSyncService {
         let full_name = format!("{}/{}", host_repo.owner(), host_repo.name());
 
         let Some(file) =
-            fetch_moatless_workspaces(&self.http, &self.github_api_base, remote, branch, token_str)
-                .await?
+            fetch_moatless_workspaces(&self.drivers, remote, branch, token_str).await?
         else {
             debug!(repository_id = %repo.id, "No .moatless/workspaces.json; syncing the default workspace");
             if let Some(warning) =
-                retired_config_warning(&self.http, &self.github_api_base, remote, branch, token_str)
-                    .await
+                retired_config_warning(&self.drivers, remote, branch, token_str).await
             {
                 warn!(
                     repository_id = %repo.id,
@@ -628,10 +602,10 @@ impl GitSyncService {
         }))
     }
 
-    /// The commit sha a GitHub repository's default branch points at, read
-    /// with the credential `scope` resolves.
+    /// The commit sha a repository's default branch points at, read with the
+    /// credential `scope` resolves.
     ///
-    /// Errors on a non-GitHub remote, and on any answer but a sha.
+    /// Errors where the host's driver reads no head, and on any answer but a sha.
     pub async fn default_branch_head(
         &self,
         repo: &Repository,
@@ -642,15 +616,9 @@ impl GitSyncService {
             .as_ref()
             .ok_or_else(|| RepositoryError::BadRequest("Repository has no remote URL".into()))?;
         let host_repo = require_host_repo(remote)?;
-        if host_repo.provider() != RepositoryProvider::Github {
-            return Err(RepositoryError::BadRequest(
-                "Only a GitHub repository's head is read".into(),
-            ));
-        }
         let token = self.resolve_sync_token(scope, host_repo).await;
-        let sha = crate::repository::config_reader::github_branch_head(
-            &self.http,
-            &self.github_api_base,
+        let sha = crate::repository::config_reader::branch_head(
+            &self.drivers,
             remote,
             repo.default_branch.as_deref(),
             token.as_deref(),
@@ -683,8 +651,7 @@ impl GitSyncService {
         let branch = repo.default_branch.as_deref();
 
         if !crate::repository::config_reader::moatless_dir_exists(
-            &self.http,
-            &self.github_api_base,
+            &self.drivers,
             remote,
             branch,
             token_str,
@@ -1123,7 +1090,11 @@ impl GitSyncService {
     ///
     /// One rule on every host: the person who asked for the sync is the person
     /// it runs as.
-    async fn resolve_sync_token(&self, scope: &ScopeContext, repo: &GitHostRepo) -> Option<String> {
+    async fn resolve_sync_token(
+        &self,
+        scope: &ScopeContext,
+        repo: &SourceControlRepo,
+    ) -> Option<String> {
         match self
             .git_host_tokens
             .token(&Actor::caller(scope), &repo.credential_account())

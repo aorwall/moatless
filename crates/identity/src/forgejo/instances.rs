@@ -25,7 +25,17 @@ pub struct ForgejoOAuthApp {
 pub struct RegisteredForgejoInstance {
     pub host: String,
     pub client_id: String,
+    pub ca_bundle_pem: Option<String>,
     pub updated_at: DateTime<Utc>,
+}
+
+/// What a registration does to the host's stored CA bundle.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CaBundleChange<'a> {
+    /// Leave a re-registered host's bundle as stored; a new host gets none.
+    Keep,
+    Clear,
+    Set(&'a str),
 }
 
 /// The base URL every REST and OAuth call against `host` is built on.
@@ -132,6 +142,11 @@ impl ForgejoInstances {
             .is_some())
     }
 
+    /// The PEM bundle `host` is trusted with on top of the platform's roots.
+    pub async fn ca_bundle(&self, host: &str) -> Result<Option<String>, AuthError> {
+        self.instances.ca_bundle(&normalize_host(host)).await
+    }
+
     pub async fn list(&self) -> Result<Vec<RegisteredForgejoInstance>, AuthError> {
         Ok(self
             .instances
@@ -141,17 +156,20 @@ impl ForgejoInstances {
             .map(|row| RegisteredForgejoInstance {
                 host: row.host,
                 client_id: row.client_id,
+                ca_bundle_pem: row.ca_bundle_pem,
                 updated_at: row.updated_at,
             })
             .collect())
     }
 
-    /// Register `host`'s application, replacing any already registered for it.
+    /// Register `host`'s application, replacing any already registered for
+    /// it, and change its CA bundle as `ca_bundle` says.
     pub async fn register(
         &self,
         host: &str,
         client_id: &str,
         client_secret: &str,
+        ca_bundle: CaBundleChange<'_>,
         actor_id: &str,
     ) -> Result<RegisteredForgejoInstance, AuthError> {
         let host = normalize_host(host);
@@ -176,7 +194,11 @@ impl ForgejoInstances {
             AuthError::Config(format!("Failed to encrypt the Forgejo client secret: {e}"))
         })?;
 
-        let updated_at = self
+        let ca_bundle_pem = match ca_bundle {
+            CaBundleChange::Set(pem) => Some(pem.to_string()),
+            CaBundleChange::Keep | CaBundleChange::Clear => None,
+        };
+        let (updated_at, ca_bundle_pem) = self
             .instances
             .upsert(
                 &ForgejoInstanceRecord {
@@ -184,13 +206,16 @@ impl ForgejoInstances {
                     host: host.clone(),
                     client_id: client_id.trim().to_string(),
                     client_secret: sealed,
+                    ca_bundle_pem,
                 },
+                ca_bundle == CaBundleChange::Keep,
                 actor_id,
             )
             .await?;
         Ok(RegisteredForgejoInstance {
             host,
             client_id: client_id.trim().to_string(),
+            ca_bundle_pem,
             updated_at,
         })
     }

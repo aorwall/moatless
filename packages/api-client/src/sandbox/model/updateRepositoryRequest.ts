@@ -5,8 +5,8 @@
  * Sandbox orchestration and authentication for Moatless
  * OpenAPI spec version: 0.1.0
  */
-import type { RepositoryProvider } from './repositoryProvider';
 import type { Scope } from './scope';
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 export interface UpdateRepositoryRequest {
   /** @nullable */
@@ -15,7 +15,7 @@ export interface UpdateRepositoryRequest {
   description?: string | null;
   /** @nullable */
   name?: string | null;
-  provider?: null | RepositoryProvider;
+  provider?: null | SourceControlProviderKind;
   /** @nullable */
   remoteUrl?: string | null;
   scope?: null | Scope;

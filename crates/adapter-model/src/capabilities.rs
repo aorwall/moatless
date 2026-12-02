@@ -32,9 +32,9 @@ pub trait Adapter: Send + Sync {
 
     /// Adapter key used by Adapter connections and Subscription sources.
     ///
-    /// Most adapters use the same key everywhere; GitHub PR is the exception —
-    /// `github` for connections/Subscriptions, `github_pr` for task bindings
-    /// and message metadata.
+    /// Most adapters use the same key everywhere; pull requests are the
+    /// exception: the provider (`github`) for connections and Subscriptions,
+    /// `pull_request` for message metadata.
     fn connection_provider_key(&self) -> &'static str {
         self.provider_key()
     }

@@ -22,7 +22,6 @@ use moatless_ports::task::{
 use moatless_tasks::artifact::notice_reply::NoticeReplies;
 use moatless_types::adapter::MessageBufferConfig;
 use moatless_types::auth::AuthConfig;
-use moatless_types::http::HttpTimeouts;
 use moatless_workspace_ports::WorkspaceResolver;
 
 use crate::adapters::delivery::AdapterDeliveryWorker;
@@ -124,8 +123,7 @@ impl LoopGraph {
         tags: Arc<dyn TagResolver>,
         workspaces: Arc<dyn WorkspaceResolver>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-        git_content: HttpTimeouts,
-        github_api_base: String,
+        drivers: Arc<moatless_source_control::SourceControlDrivers>,
     ) -> Arc<LoopSyncService> {
         Arc::new(LoopSyncService::new(
             adapter_connections,
@@ -133,8 +131,7 @@ impl LoopGraph {
             tags,
             workspaces,
             git_host_tokens,
-            git_content,
-            github_api_base,
+            drivers,
         ))
     }
 

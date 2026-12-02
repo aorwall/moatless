@@ -36,10 +36,9 @@ export interface LoopConfig {
   memoryPreload?: string[];
   /**
      * Longest, in seconds, inbound Adapter events for one Binding are held so
-     * those arriving together reach the Task as a single message; a lone
-     * event leaves after a short quiet period. `None` inherits
-     * the deployment default for the Loop's adapter kind (60 for `github_pr`,
-     * off elsewhere); `0` delivers every event on its own.
+     * they reach the Task as one message. `None` inherits the deployment
+     * default for the adapter kind (60 for `pull_request`, else off); `0`
+     * delivers every event on its own.
      * @nullable
      */
   messageBufferSeconds?: number | null;

@@ -40,6 +40,8 @@ moatless-api-schemas = { workspace = true, features = ["openapi"] }
 moatless-ports = { workspace = true, features = ["openapi"] }
 moatless-core = { workspace = true, features = ["openapi"] }
 moatless-adapter-model = { workspace = true }
+moatless-source-control = { workspace = true }
+moatless-source-control-forgejo = { workspace = true }
 moatless-types = { workspace = true }
 
 [features]

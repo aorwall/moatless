@@ -18,7 +18,7 @@ use moatless_types::task::RelatedTask;
 pub struct CreatedByParent {
     pub parent_task_id: String,
     /// Free-form metadata describing why/how the relation was created (e.g.
-    /// `{"via":"github_pr_webhook","subject_kind":"github_pr","subject_key":"o/r#42"}`).
+    /// `{"via":"github_pr_webhook","subject_kind":"pull_request",...}`).
     pub context: serde_json::Value,
 }
 

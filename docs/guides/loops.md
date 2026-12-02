@@ -17,7 +17,7 @@ Each firing starts or feeds a task. One-off tasks you create by hand are not par
 | `schedule` | A cron time arrives | `e2e-nightly` in the moatless repo runs the API E2E suite at 03:00 UTC |
 | `slack` | A message arrives in one channel | `alerts-moatless-monitor` in the moatless repo watches the deployment's alert channel |
 | `linear` | An issue enters a state, gets a label, or the Moatless agent is mentioned, assigned or delegated to | A loop that starts one task per ticket in a team |
-| `github_pr` | A pull request opens or changes | `code-review` in the moatless repo reviews each PR |
+| `pull_request` | A pull request opens or changes | `code-review` in the moatless repo reviews each PR |
 
 ```mermaid
 flowchart LR
@@ -57,7 +57,7 @@ The keys you will use most:
 
 | Key | Meaning |
 | --- | --- |
-| `on` | Required. `schedule`, `slack`, `linear` or `github_pr` |
+| `on` | Required. `schedule`, `slack`, `linear` or `pull_request` (`github_pr` is still accepted) |
 | `name` | Required. What the loop is called in the UI and CLI. It can be reworded freely |
 | `schedule` | For `on: schedule`: `cron`, `timezone` (default `UTC`) and the kickoff `message` |
 | `workspace` | The [Workspace](workspaces-and-sandboxes.md) tasks run in, by display name. It must be one this repository is placed in. Omit it to use the repository's own Workspace |
@@ -128,7 +128,7 @@ A task bound to an issue closes when the issue reaches a terminal state. `termin
 
 ### GitHub PR
 
-A `github_pr` loop needs a GitHub connection for the org. `sourceMatcher` defaults to the repository's own `owner/repo`. These keys filter what the loop's tasks hear:
+A `pull_request` loop needs a GitHub connection for the org. `sourceMatcher` defaults to the repository's own `owner/repo`. These keys filter what the loop's tasks hear:
 
 | Key | Effect |
 | --- | --- |
@@ -168,7 +168,7 @@ A task settles when it has been idle, and closes some days after that. These key
 | `closeAfterSettledDays` | Days from settling to auto-close. Omit it for the platform default. `inactiveTtlDays` is the old name |
 | `stopWhenDone` | Stop the sandbox as soon as the agent run finishes, instead of holding the pod for the idle time |
 | `agentProperties.promptCacheTtl` | `5m` or `1h`. The hour pays off when a task idles between 5 and 60 minutes between turns |
-| `messageBufferSeconds` | How long a burst of events is held so it arrives as one turn. The default is 60 for `github_pr` and off elsewhere. `0` turns it off |
+| `messageBufferSeconds` | How long a burst of events is held so it arrives as one turn. The default is 60 for `pull_request` and off elsewhere. `0` turns it off |
 
 The `feedback-triage` loop sets `closeAfterSettledDays: 7` because its approval page lives on the task. The `code-review` loop sets 1.
 

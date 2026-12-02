@@ -1,6 +1,6 @@
 //! Merge-conflict candidate derivation and durable execution.
 
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 use tracing::{debug, info, warn};
 
 use moatless_adapter_model::error::AdapterError;
@@ -85,7 +85,7 @@ impl GithubPrInboundRouter {
 
         if !self
             .task_bindings
-            .for_subject("github", "github_pr", &subject_key)
+            .for_subject("github", crate::subject::SUBJECT_KIND, &subject_key)
             .await?
             .iter()
             .any(|binding| binding.active)
@@ -107,7 +107,7 @@ impl GithubPrInboundRouter {
                 &execution.sender_login,
                 rule,
                 self.users.as_ref(),
-                &GitHostRepo::github(&execution.owner, &execution.repo),
+                &SourceControlRepo::github(&execution.owner, &execution.repo),
             )
             .await?;
 
@@ -131,7 +131,7 @@ impl GithubPrInboundRouter {
 
         let pr_is_open = pr.state.eq_ignore_ascii_case("open");
         let conflict_message = InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: rule.source_matcher.clone(),
             thread_id: Some(execution.pr_number.to_string()),
             message_thread_id: execution.pr_number.to_string(),
@@ -193,7 +193,7 @@ impl GithubPrInboundRouter {
     ) -> bool {
         let binding_repo = self.task_bindings.clone();
         let bindings = match binding_repo
-            .for_subject("github", "github_pr", subject_key)
+            .for_subject("github", crate::subject::SUBJECT_KIND, subject_key)
             .await
         {
             Ok(bindings) => bindings,

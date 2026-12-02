@@ -5,7 +5,7 @@ use tracing::info;
 
 use moatless_core::db::DbPool;
 use moatless_types::access_control::{Scope, ScopeContext};
-use moatless_workspace_types::repository::{RepositoryKind, RepositoryProvider};
+use moatless_workspace_types::repository::{RepositoryKind, SourceControlProviderKind};
 
 use super::operations::Workspaces;
 use crate::repository::error::RepositoryError;
@@ -119,7 +119,7 @@ async fn provision_locked(
                 remote_url: Some(remote_url.to_string()),
                 default_branch: request.default_branch.clone(),
                 description: request.description.clone(),
-                provider: Some(RepositoryProvider::Github),
+                provider: Some(SourceControlProviderKind::Github),
                 scope: Some(Scope::Global),
             },
         )

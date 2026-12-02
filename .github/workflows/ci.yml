@@ -886,6 +886,40 @@ jobs:
         if: always() && env.RUSTC_WRAPPER != ''
         run: "$RUSTC_WRAPPER --show-stats || true"
 
+  forgejo-driver:
+    name: Forgejo driver against Forgejo
+    needs: detect-changes
+    # Bot PR gate: see `detect-changes`.
+    if: >-
+      !cancelled() &&
+      (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor)) &&
+      (needs.detect-changes.outputs.rust == 'true' || github.event_name == 'workflow_dispatch')
+    # On the runner, not in a container: the script drives Docker, which a
+    # job container has no socket for.
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+
+      - name: Cache Rust dependencies
+        uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
+        with:
+          workspaces: ". -> target"
+          shared-key: rust-forgejo
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Start and seed Forgejo
+        run: scripts/forgejo-test-instance.sh start | sed 's/^export //' >> "$GITHUB_ENV"
+
+      - name: Test the driver against it
+        run: cargo test -p moatless-source-control-forgejo --locked --test driver
+
+      - name: Stop Forgejo
+        if: always()
+        run: scripts/forgejo-test-instance.sh stop
+
   # ── Build every Rust binary the images need (push + manual) ──
   #
   # Backend, sandbox and `moat` share `crates/**` and nearly all of their

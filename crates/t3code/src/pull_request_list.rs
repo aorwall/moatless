@@ -5,6 +5,7 @@ use std::collections::{BTreeMap, HashSet};
 
 use futures::StreamExt;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::source_control::SourceControlProviderKind;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -295,7 +296,7 @@ fn entry(source: &Source, item: &PullRequestListItem, viewer: Option<&str>) -> O
                 .any(|login| login.eq_ignore_ascii_case(viewer))
     });
     let mut entry = json!({
-        "provider": "github",
+        "provider": SourceControlProviderKind::Github.as_str(),
         "host": HOST,
         "projectId": source.project_id,
         "projectTitle": source.project_title,
@@ -345,7 +346,7 @@ fn result(
     } else {
         vec![json!({
             "host": HOST,
-            "kind": "github",
+            "kind": SourceControlProviderKind::Github.as_str(),
             "searchesOnHost": true,
             "actions": [],
             "projectCount": repositories,

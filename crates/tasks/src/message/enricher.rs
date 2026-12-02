@@ -12,8 +12,9 @@ use crate::task::schemas::MessageContextInput;
 use moatless_core::config::Config;
 use moatless_core::config::DEFAULT_CODEX_MODEL;
 use moatless_core::file_storage::Files;
-use moatless_types::adapter::SCHEDULED_ORIGIN;
+use moatless_types::adapter::{AdapterKind, SCHEDULED_ORIGIN};
 use moatless_types::agent::AgentProfile;
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key};
 
 use crate::agent::catalog::{self, UNRESOLVED_MODEL_CHOICE};
 
@@ -379,7 +380,23 @@ pub(crate) fn build_message_header(
     if external {
         let mut header = format!("<message_id>{}</message_id>\n", row.uuid);
         if let Some(source) = row.external_adapter.as_deref() {
+            // Either stored name renders as the `pull_request` the reply
+            // routing documents.
+            let pull_request = AdapterKind::parse(source) == Some(AdapterKind::PullRequest);
+            let source = if pull_request {
+                PULL_REQUEST_SUBJECT_KIND
+            } else {
+                source
+            };
             let _ = writeln!(header, "<source>{source}</source>");
+            if pull_request
+                && let Some(pr) = row
+                    .external_subject_key
+                    .as_deref()
+                    .and_then(parse_pull_request_key)
+            {
+                let _ = writeln!(header, "<provider>{}</provider>", pr.provider);
+            }
         }
         if let Some(thread) = row.external_subject_key.as_deref() {
             let _ = writeln!(header, "<thread>{thread}</thread>");
@@ -967,6 +984,28 @@ mod tests {
              <thread>T06:C0A:1781593153.718929</thread>\n\nhello",
             "a row with no sender id names nobody rather than naming sent_by"
         );
+    }
+
+    /// A pull request names its provider apart from its source, and either
+    /// stored adapter name renders as `pull_request`.
+    #[tokio::test]
+    async fn a_pull_request_row_names_its_provider() {
+        for adapter in ["pull_request", "github_pr"] {
+            let mut message = pending_message(1, "msg_abc", "hello");
+            message.external_event_id = Some("github:ic:1".to_string());
+            message.external_adapter = Some(adapter.to_string());
+            message.external_subject_key = Some("acme/api#42".to_string());
+
+            let deliveries = prompt_builder(&HashMap::new(), None)
+                .build_pending_deliveries(&[message], &HashMap::new())
+                .await;
+
+            assert_eq!(
+                deliveries[0].prompt_text,
+                "<message_id>msg_abc</message_id>\n<source>pull_request</source>\n\
+                 <provider>github</provider>\n<thread>acme/api#42</thread>\n\nhello",
+            );
+        }
     }
 
     #[tokio::test]

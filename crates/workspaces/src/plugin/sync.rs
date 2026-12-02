@@ -22,8 +22,8 @@ use crate::skill::models::SkillSource;
 use crate::skill::scanner;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_types::access_control::Actor;
-use moatless_workspace_types::repository::RepositoryProvider;
 use moatless_workspace_types::repository::RepositoryRemote;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 
 /// How long a plugin's stored skills are served before its source is asked
 /// again whether it moved on.
@@ -279,7 +279,10 @@ impl PluginSyncService {
 /// A plugin's repository, which is always read as a GitHub one: the `plugins`
 /// table records no provider (see `docs/deferred-changes.md`).
 pub(super) fn plugin_remote(git_url: &str) -> RepositoryRemote {
-    crate::repository::remote::resolve_remote(Some(RepositoryProvider::Github), git_url.to_string())
+    crate::repository::remote::resolve_remote(
+        Some(SourceControlProviderKind::Github),
+        git_url.to_string(),
+    )
 }
 
 /// `actor`'s own credential for a plugin's repository.
@@ -778,11 +781,11 @@ mod tests {
         async fn token(
             &self,
             actor: &Actor,
-            _account: &moatless_types::git_host::GitHostAccount,
+            _account: &moatless_types::source_control::SourceControlAccount,
         ) -> Result<String, GitHostTokenError> {
             Err(GitHostTokenError::Broken {
                 actor: actor.clone(),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 source: "bad_refresh_token".into(),
             })
         }

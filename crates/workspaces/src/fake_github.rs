@@ -166,3 +166,22 @@ async fn account_repos(
     let repos = contents.lock().unwrap().users.get(&account).cloned();
     page(repos, &query)
 }
+
+/// A registry serving GitHub at `github_api_base`, a [`FakeGithub::base`]
+/// say, and GitLab. Its drivers' credential facets are never asked here.
+pub(crate) fn drivers(github_api_base: &str) -> Arc<moatless_source_control::SourceControlDrivers> {
+    use moatless_ports::source_control::DriverFactory;
+    let timeouts = moatless_core::config::HttpConfig::default().git_content;
+    let tokens = Arc::new(moatless_ports::identity::MockGitHostTokenIssuer::new());
+    Arc::new(moatless_source_control::SourceControlDrivers::new([
+        Arc::new(moatless_source_control_github::GithubDriverFactory::new(
+            github_api_base,
+            timeouts,
+            timeouts.total,
+            tokens.clone(),
+        )) as Arc<dyn DriverFactory>,
+        Arc::new(moatless_source_control_gitlab::GitlabDriverFactory::new(
+            timeouts, tokens,
+        )),
+    ]))
+}

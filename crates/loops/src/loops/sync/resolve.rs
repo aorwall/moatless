@@ -11,7 +11,7 @@ use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::agent::{AgentProfile, AgentProperties};
 use moatless_types::loops::{LoopKind, RoutingMode};
 use moatless_workspace_types::repository::{
-    Repository, RepositoryProvider as GitHostProvider, RepositoryRemote,
+    Repository, RepositoryRemote, SourceControlProviderKind as GitHostProvider,
 };
 use tracing::warn;
 
@@ -94,11 +94,10 @@ fn checked_room(fm: &LoopFrontmatter) -> Result<(), String> {
 }
 
 impl LoopSyncService {
-    /// Resolve a parsed loop into concrete persistence values, or a skip
-    /// reason.
+    /// Resolve a parsed loop into persistence values. DB errors propagate; no
+    /// connection, an invalid cron or an unknown `on` become `Skipped`.
     ///
-    /// Hard errors (DB lookups) propagate; logical problems (no connection,
-    /// invalid cron, unknown `on`) become a `Skipped` outcome.
+    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub(super) async fn resolve_loop(
         &self,
         repo: &Repository,
@@ -128,13 +127,13 @@ impl LoopSyncService {
         // repository; the Loop still stores this repository's own as the
         // concrete one every Loop carries.
         if declared_workspace == Some(super::super::check_run_trigger::AUTO_WORKSPACE)
-            && (fm.on.trim() != "github_pr"
+            && (!is_pull_request_trigger(&fm.on)
                 || !super::super::check_run_trigger::creates_on_check_run(
                     fm.adapter_config.as_ref(),
                 ))
         {
             return Ok(ResolveOutcome::Skipped(
-                "`workspace: auto` needs `on: github_pr` with `adapterConfig.create_on: check_run`"
+                "`workspace: auto` needs `on: pull_request` with `adapterConfig.create_on: check_run`"
                     .to_string(),
             ));
         }
@@ -187,7 +186,7 @@ impl LoopSyncService {
         let skills = fm.skills.clone().unwrap_or_default();
 
         let (kind, adapter, schedule) = match fm.on.trim() {
-            "github_pr" => {
+            on if is_pull_request_trigger(on) => {
                 let Some(remote) = repo.remote.as_ref() else {
                     return Ok(ResolveOutcome::Skipped(
                         "repository has no remote URL".to_string(),
@@ -480,11 +479,10 @@ pub(super) fn managed_loop_input(
 }
 
 impl LoopSyncService {
-    /// The caller's own GitHub token for loop fetching, best-effort.
+    /// The caller's own GitHub token for loop fetching; `None`, an anonymous
+    /// fetch, when they have not connected GitHub or it cannot be minted.
     ///
-    /// Returns `None` — an unauthenticated fetch, which works for public
-    /// repositories — when they have not connected GitHub or the credential
-    /// cannot be minted.
+    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub(super) async fn resolve_github_token(
         &self,
         ctx: &ScopeContext,
@@ -554,10 +552,23 @@ pub(crate) fn build_linear_adapter_config(fm: &LoopFrontmatter) -> serde_json::V
     serde_json::Value::Object(obj)
 }
 
+/// Whether a LOOP.md `on:` names pull-request events: `pull_request`, or the
+/// `github_pr` existing LOOP.md files still say.
+fn is_pull_request_trigger(on: &str) -> bool {
+    matches!(on.trim(), "pull_request" | "github_pr")
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::loops::sync::models::LoopMemory;
+
+    #[test]
+    fn pull_request_and_its_github_pr_alias_are_one_trigger() {
+        assert!(is_pull_request_trigger("pull_request"));
+        assert!(is_pull_request_trigger(" github_pr "));
+        assert!(!is_pull_request_trigger("slack"));
+    }
 
     #[test]
     fn default_schedule_message_uses_loop_name() {

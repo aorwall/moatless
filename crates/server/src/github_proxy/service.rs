@@ -12,7 +12,9 @@ use moatless_sandbox_control::secrets::{
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpStreamTimeouts;
 use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
-use moatless_workspace_types::repository::{GitHostRepo, Repository, RepositoryProvider};
+use moatless_workspace_types::repository::{
+    Repository, SourceControlProviderKind, SourceControlRepo,
+};
 use tracing::{debug, warn};
 
 use crate::github_policy::GitHubPolicy;
@@ -161,7 +163,7 @@ impl GitHubProxy {
     pub async fn token(
         &self,
         scope: &SandboxScope,
-        requested: Option<&GitHostRepo>,
+        requested: Option<&SourceControlRepo>,
     ) -> Result<String, GitHubProxyError> {
         if let Some(token) = self.pinned(scope).await? {
             return Ok(token);
@@ -200,10 +202,12 @@ impl GitHubProxy {
     /// The App's token for a write on `repository`, else the primary
     /// repository, per [`GitHostTokenIssuer::github_app_write`]; `None` means
     /// send it with [`Self::token`].
+    ///
+    /// arch-allow(provider-kind-branch): this proxy serves GitHub repositories only.
     pub async fn app_write(
         &self,
         scope: &SandboxScope,
-        repository: Option<GitHostRepo>,
+        repository: Option<SourceControlRepo>,
     ) -> Result<Option<AppWriteToken>, GitHubProxyError> {
         if self.pinned(scope).await?.is_some() {
             return Ok(None);
@@ -215,7 +219,8 @@ impl GitHubProxy {
                 .await?
                 .and_then(|primary| primary.remote?.host_repo),
         };
-        let Some(repository) = repository.filter(|r| r.provider() == RepositoryProvider::Github)
+        let Some(repository) =
+            repository.filter(|r| r.provider() == SourceControlProviderKind::Github)
         else {
             return Ok(None);
         };
@@ -266,7 +271,11 @@ impl GitHubProxy {
 
     /// The repository GraphQL node `id` belongs to, asked as `scope`'s own
     /// identity; `None` when GitHub does not say.
-    pub async fn repository_of_node(&self, scope: &SandboxScope, id: &str) -> Option<GitHostRepo> {
+    pub async fn repository_of_node(
+        &self,
+        scope: &SandboxScope,
+        id: &str,
+    ) -> Option<SourceControlRepo> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { \
             ... on Repository { nameWithOwner } \
             ... on RepositoryNode { repository { nameWithOwner } } \
@@ -290,7 +299,7 @@ impl GitHubProxy {
         .iter()
         .find_map(|pointer| node.pointer(pointer)?.as_str())?;
         let (owner, name) = slug.split_once('/')?;
-        Some(GitHostRepo::github(owner, name))
+        Some(SourceControlRepo::github(owner, name))
     }
 
     async fn pinned(&self, scope: &SandboxScope) -> Result<Option<String>, GitHubProxyError> {

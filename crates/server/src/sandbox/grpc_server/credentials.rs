@@ -20,7 +20,7 @@ use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key;
 use moatless_workspace_ports::WorkspaceResolver;
-use moatless_workspace_types::repository::{GitHostRepo, RepositoryProvider};
+use moatless_workspace_types::repository::{SourceControlProviderKind, SourceControlRepo};
 
 use super::authorize::TaskGrant;
 use super::state::BackendSandboxServiceImpl;
@@ -137,10 +137,12 @@ fn placeholders(
 /// The Workspace's primary repository, its first placement, when it is on
 /// GitHub; `None` when it is elsewhere or unreadable, which commits as the
 /// run-as identity.
+///
+/// arch-allow(provider-kind-branch): picks the repository the pod's GitHub token is minted for.
 async fn primary_github_repository(
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
-) -> Option<GitHostRepo> {
+) -> Option<SourceControlRepo> {
     let placements = workspaces
         .placements(workspace_id)
         .await
@@ -154,7 +156,7 @@ async fn primary_github_repository(
         .repository?
         .remote?
         .host_repo
-        .filter(|repo| repo.provider() == RepositoryProvider::Github)
+        .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
 }
 
 /// True iff the Workspace runs in a privileged egress zone, whose sandboxes

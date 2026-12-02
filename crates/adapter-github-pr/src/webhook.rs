@@ -947,7 +947,7 @@ async fn inbound_message(
     )
     .await;
     InboundMessage {
-        adapter_kind: AdapterKind::GithubPr,
+        adapter_kind: AdapterKind::PullRequest,
         source_id: context.rule.source_matcher.clone(),
         thread_id,
         message_thread_id: pr_number.to_string(),

@@ -35,9 +35,9 @@ use super::webhook::PrCloseInfo;
 pub(super) const ADAPTER: &str = AdapterKind::Github.as_str();
 pub(super) use super::subject::SUBJECT_KIND;
 /// Label written to `task_inbox.external_adapter`. Matches the
-/// `AdapterKind::GithubPr.as_str()` value so existing UI treats new rows the
+/// `AdapterKind::PullRequest.as_str()` value so existing UI treats new rows the
 /// same as the legacy ones.
-pub(super) const ADAPTER_LABEL: &str = AdapterKind::GithubPr.as_str();
+pub(super) const ADAPTER_LABEL: &str = AdapterKind::PullRequest.as_str();
 
 pub(super) const ORIGIN_ADAPTER_EVENT: &str = ADAPTER_EVENT_BINDING_ORIGIN;
 const ORIGIN_CONNECTED_THREAD: &str = CONNECTED_THREAD_BINDING_ORIGIN;
@@ -52,7 +52,7 @@ pub(super) fn delivery_only_rule(
     connection: &AdapterConnection,
     repo_full_name: &str,
 ) -> SubscriptionMatch {
-    delivery_only_subscription(connection, AdapterKind::GithubPr, repo_full_name)
+    delivery_only_subscription(connection, AdapterKind::PullRequest, repo_full_name)
 }
 
 /// The source matcher of an org's check-run trigger loop, which matches every
@@ -162,7 +162,7 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
         row.id != binding.id
             && row.active
             && row.adapter_kind.as_str() == ADAPTER
-            && row.subject_kind == SUBJECT_KIND
+            && moatless_types::pull_request_key::is_pull_request_subject_kind(&row.subject_kind)
             && !pr_is_closed(row)
     });
     1 + open_prs.count()
@@ -468,12 +468,9 @@ impl GithubPrInboundRouter {
         // Metering and message labelling need a route; a repo with no trigger of
         // its own routes under the delivery-only one owned by routing.
         let delivery_rule = rule.cloned().unwrap_or_else(|| {
-            delivery_only_rule(
-                connection,
-                subject_key
-                    .split_once('#')
-                    .map_or(subject_key.as_str(), |(repo, _)| repo),
-            )
+            let repository = moatless_types::pull_request_key::parse_pull_request_key(&subject_key)
+                .map_or_else(|| subject_key.clone(), |pr| pr.repository());
+            delivery_only_rule(connection, &repository)
         });
 
         moatless_loops::adapters::subject_events::route_subject_event(
@@ -760,7 +757,7 @@ impl GithubPrInboundRouter {
         .await;
 
         InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: rule.source_matcher.clone(),
             thread_id: None, // skip thread-context fetch (matches `opened`)
             message_thread_id: info.pr_number.to_string(),
@@ -935,7 +932,7 @@ pub(crate) mod tests {
 
     fn authored(external_event_id: &str, adapter_context: serde_json::Value) -> InboundMessage {
         InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: "acme/widgets".into(),
             thread_id: None,
             message_thread_id: "7".into(),
@@ -1093,7 +1090,7 @@ pub(crate) mod tests {
             TaskBinding {
                 id: "tb_1".into(),
                 task_id: "task-1".into(),
-                adapter_kind: AdapterKind::GithubPr,
+                adapter_kind: AdapterKind::PullRequest,
                 subject_kind: SUBJECT_KIND.into(),
                 subject_key: "soaplabs/repo#42".into(),
                 connection_id: "pc_test".into(),

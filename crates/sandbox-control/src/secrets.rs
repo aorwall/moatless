@@ -15,8 +15,8 @@ use moatless_core::secret_keys::is_reserved_key;
 use moatless_types::access_control::Actor;
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key::{GH_TOKEN, GIT_CO_AUTHOR, GIT_TOKEN};
-use moatless_workspace_types::repository::GitHostRepo;
-use moatless_workspace_types::repository::RepositoryProvider as GitHostProvider;
+use moatless_workspace_types::repository::SourceControlProviderKind as GitHostProvider;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use crate::lifecycle::ingress::{SandboxIdentity, SandboxIngress};
 use moatless_ports::identity::{
@@ -40,7 +40,7 @@ pub struct TaskCredentialInputs<'a> {
     pub attribution: &'a Attribution,
     /// The Workspace's primary repository when it is on GitHub, whose App
     /// authors the commits; see [`fill_commit_author`](crate::commit_author).
-    pub github_repository: Option<&'a GitHostRepo>,
+    pub github_repository: Option<&'a SourceControlRepo>,
     pub secrets: Option<&'a Arc<dyn SecretResolver>>,
     /// The one way to a git-host token. Supplied once at the composition root,
     /// so this struct threads no credential ports of its own.
@@ -240,11 +240,11 @@ pub fn is_model_credential_key(key: &str) -> bool {
     )
 }
 
-/// Resolve the GitHub token a task's run-as identity presents through the
-/// backend's GitHub proxy.
+/// The GitHub token a task's run-as identity presents through the backend's
+/// GitHub proxy. The preflight resolves here too, so a task it admits is one
+/// the proxy serves.
 ///
-/// The preflight resolves here too, so a task it admits is one the proxy
-/// serves.
+/// arch-allow(provider-kind-branch): only the GitHub proxy hands a pod this token.
 pub async fn resolve_task_github_token(
     git_host_tokens: Option<&Arc<dyn GitHostTokenIssuer>>,
     actor: &Actor,
@@ -455,7 +455,7 @@ async fn resolve_scoped_secrets(
 }
 
 /// The repository a task's git-host token is minted against.
-fn task_git_host_repo(repository: Option<&Repository>) -> Option<&GitHostRepo> {
+fn task_git_host_repo(repository: Option<&Repository>) -> Option<&SourceControlRepo> {
     let repository = repository?;
     repository.remote.as_ref()?.host_repo.as_ref()
 }
@@ -480,7 +480,10 @@ async fn fill_git_host_tokens(
             GITLAB_TOKEN,
             actor,
             git_host_tokens
-                .token(actor, &moatless_types::git_host::GitHostAccount::Gitlab)
+                .token(
+                    actor,
+                    &moatless_types::source_control::SourceControlAccount::Gitlab,
+                )
                 .await,
         );
     }
@@ -639,16 +642,18 @@ mod tests {
             kind: moatless_workspace_types::repository::RepositoryKind::Remote,
             remote: Some(moatless_workspace_types::repository::RepositoryRemote {
                 url: "https://github.com/acme/repo.git".to_string(),
-                host_repo: Some(moatless_workspace_types::repository::GitHostRepo::new(
-                    moatless_workspace_types::repository::RepositoryProvider::Github,
-                    "github.com",
-                    "acme",
-                    "repo",
-                )),
+                host_repo: Some(
+                    moatless_workspace_types::repository::SourceControlRepo::new(
+                        moatless_workspace_types::repository::SourceControlProviderKind::Github,
+                        "github.com",
+                        "acme",
+                        "repo",
+                    ),
+                ),
             }),
             default_branch: None,
             description: None,
-            provider: Some(moatless_workspace_types::repository::RepositoryProvider::Github),
+            provider: Some(moatless_workspace_types::repository::SourceControlProviderKind::Github),
             scope,
             owner_user_id: Some("u1".to_string()),
             created_by: Some("u1".to_string()),

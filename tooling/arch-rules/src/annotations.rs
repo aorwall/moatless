@@ -115,6 +115,7 @@ fn applicable(rule: &str, r: &Record) -> bool {
         | "transport-direction"
         | "persistence-sql-location"
         | "process-exit"
+        | "provider-kind-branch"
         | "env-read-owner"
         | "store-privacy"
         | "table-ownership"
@@ -157,9 +158,10 @@ pub fn check(ws: &Workspace) -> Result<Vec<Violation>> {
                     &r.file,
                 )),
                 Ok(Some(a)) => {
-                    // Only `agent-id-literal` reads an exception on one method.
+                    // Only these two rules read an exception on one method.
                     let fits = if method {
                         a.rule == crate::agent_id_literal::RULE
+                            || a.rule == crate::provider_kind_branch::RULE
                     } else {
                         applicable(a.rule, r)
                     };

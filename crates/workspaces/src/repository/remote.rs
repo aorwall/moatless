@@ -1,12 +1,12 @@
 //! Repository URL interpretation and matching.
 
 use moatless_workspace_types::repository::{
-    GITHUB_HOST, GitHostRepo, RepositoryProvider, RepositoryRemote,
+    GITHUB_HOST, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
 
 /// Resolve the remote facts carried by a repository read.
 pub(crate) fn resolve_remote(
-    provider: Option<RepositoryProvider>,
+    provider: Option<SourceControlProviderKind>,
     url: String,
 ) -> RepositoryRemote {
     RepositoryRemote {
@@ -16,27 +16,18 @@ pub(crate) fn resolve_remote(
 }
 
 /// Parse a supported remote for its declared git host.
-fn parse_host_repo(provider: RepositoryProvider, remote_url: &str) -> Option<GitHostRepo> {
+///
+/// arch-allow(provider-kind-branch): each provider's remote URL shape; moves to the driver in Phase 1.
+fn parse_host_repo(
+    provider: SourceControlProviderKind,
+    remote_url: &str,
+) -> Option<SourceControlRepo> {
     match provider {
-        RepositoryProvider::Github => parse_github(remote_url),
-        RepositoryProvider::Gitlab | RepositoryProvider::Forgejo => {
+        SourceControlProviderKind::Github => parse_github(remote_url),
+        SourceControlProviderKind::Gitlab | SourceControlProviderKind::Forgejo => {
             parse_hosted(provider, remote_url)
         }
     }
-}
-
-/// Forgejo's REST API v1 root for `repo`, on the host its remote named.
-///
-/// Every Forgejo call in this crate builds on this, so the scheme is decided
-/// once — by [`moatless_identity::forgejo::instances::base_url`], which owns
-/// why it is never the remote URL's.
-pub(crate) fn forgejo_repo_api(repo: &GitHostRepo) -> String {
-    format!(
-        "{}/api/v1/repos/{}/{}",
-        moatless_identity::forgejo::instances::base_url(repo.host()),
-        repo.owner(),
-        repo.name()
-    )
 }
 
 /// Normalize a remote URL for identity matching without changing persisted spelling.
@@ -55,7 +46,7 @@ pub(crate) fn normalize_remote_url(remote_url: &str) -> String {
 
 /// Extra path segments, an empty owner and any host but `github.com` are
 /// rejected.
-fn parse_github(remote_url: &str) -> Option<GitHostRepo> {
+fn parse_github(remote_url: &str) -> Option<SourceControlRepo> {
     let trimmed = remote_url.trim().trim_end_matches('/');
     let path = if let Some(path) = trimmed.strip_prefix("git@github.com:") {
         path.to_string()
@@ -76,13 +67,16 @@ fn parse_github(remote_url: &str) -> Option<GitHostRepo> {
     if owner.is_empty() || name.is_empty() || segments.next().is_some() {
         return None;
     }
-    Some(GitHostRepo::github(owner, name))
+    Some(SourceControlRepo::github(owner, name))
 }
 
 /// A self-hostable provider: any host, and a namespace that may nest, so
 /// the last path segment is the repository and everything before it is the
 /// owner.
-fn parse_hosted(provider: RepositoryProvider, remote_url: &str) -> Option<GitHostRepo> {
+fn parse_hosted(
+    provider: SourceControlProviderKind,
+    remote_url: &str,
+) -> Option<SourceControlRepo> {
     let trimmed = remote_url.trim().trim_end_matches('/');
     let (host, path) = if let Some(rest) = trimmed.strip_prefix("git@") {
         let (host, path) = rest.split_once(':')?;
@@ -109,7 +103,7 @@ fn parse_hosted(provider: RepositoryProvider, remote_url: &str) -> Option<GitHos
     if host.is_empty() || owner.is_empty() || name.is_empty() {
         return None;
     }
-    Some(GitHostRepo::new(provider, host, owner, name))
+    Some(SourceControlRepo::new(provider, host, owner, name))
 }
 /// Reject a `remote_url` that is not `https://` or `http://`.
 ///
@@ -135,7 +129,7 @@ pub(crate) fn ensure_remote_url_scheme_allowed(
 /// A URL no provider reads as `owner/repo` resolves to no host however it is
 /// declared, and is accepted: `sandbox::init::git` clones it anonymously.
 pub(crate) fn ensure_no_provider_mismatch(
-    provider: Option<RepositoryProvider>,
+    provider: Option<SourceControlProviderKind>,
     url: &str,
 ) -> Result<(), super::error::RepositoryError> {
     let Some(provider) = provider else {
@@ -145,11 +139,11 @@ pub(crate) fn ensure_no_provider_mismatch(
         return Ok(());
     }
 
-    let parses_under: Vec<&str> = RepositoryProvider::ALL
+    let parses_under: Vec<&str> = SourceControlProviderKind::ALL
         .iter()
         .copied()
         .filter(|candidate| *candidate != provider && parse_host_repo(*candidate, url).is_some())
-        .map(RepositoryProvider::as_str)
+        .map(SourceControlProviderKind::as_str)
         .collect();
     if parses_under.is_empty() {
         return Ok(());
@@ -163,7 +157,7 @@ pub(crate) fn ensure_no_provider_mismatch(
 /// The resolved identity required by a git-host operation.
 pub(crate) fn require_host_repo(
     remote: &RepositoryRemote,
-) -> Result<&GitHostRepo, super::error::RepositoryError> {
+) -> Result<&SourceControlRepo, super::error::RepositoryError> {
     remote.host_repo.as_ref().ok_or_else(|| {
         super::error::RepositoryError::BadRequest(format!(
             "Repository has no resolved git host: {}",
@@ -179,11 +173,11 @@ mod tests {
     #[test]
     fn resolving_a_remote_keeps_its_spelling_and_requires_a_declared_host() {
         let url = "  https://github.com/Acme/Repo.git/  ".to_string();
-        let resolved = resolve_remote(Some(RepositoryProvider::Github), url.clone());
+        let resolved = resolve_remote(Some(SourceControlProviderKind::Github), url.clone());
         assert_eq!(resolved.url, url);
         assert_eq!(
             resolved.host_repo,
-            Some(GitHostRepo::github("Acme", "Repo"))
+            Some(SourceControlRepo::github("Acme", "Repo"))
         );
         assert!(resolve_remote(None, url).host_repo.is_none());
     }
@@ -191,7 +185,7 @@ mod tests {
     #[test]
     fn a_mismatched_declared_host_keeps_the_remote_unresolved() {
         let remote = resolve_remote(
-            Some(RepositoryProvider::Github),
+            Some(SourceControlProviderKind::Github),
             "https://gitlab.com/acme/repo".to_string(),
         );
         assert_eq!(remote.url, "https://gitlab.com/acme/repo");
@@ -201,7 +195,7 @@ mod tests {
     #[test]
     fn a_host_another_provider_serves_is_rejected_under_the_declared_one() {
         let message = match ensure_no_provider_mismatch(
-            Some(RepositoryProvider::Github),
+            Some(SourceControlProviderKind::Github),
             "https://git.example.com/config-dev/config-default",
         ) {
             Err(super::super::error::RepositoryError::BadRequest(message)) => message,
@@ -222,16 +216,16 @@ mod tests {
         // remote the CLI has no provider value to re-declare.
         for (provider, url) in [
             (
-                Some(RepositoryProvider::Forgejo),
+                Some(SourceControlProviderKind::Forgejo),
                 "https://git.example.com/config-dev/config-default",
             ),
             (None, "https://git.example.com/acme/repo"),
             (
-                Some(RepositoryProvider::Github),
+                Some(SourceControlProviderKind::Github),
                 "https://git.example.com/repo.git",
             ),
             (
-                Some(RepositoryProvider::Github),
+                Some(SourceControlProviderKind::Github),
                 "git://git.example.com/acme/repo",
             ),
         ] {
@@ -263,7 +257,7 @@ mod tests {
         );
     }
 
-    fn parse(provider: RepositoryProvider, url: &str) -> Option<(String, String)> {
+    fn parse(provider: SourceControlProviderKind, url: &str) -> Option<(String, String)> {
         parse_host_repo(provider, url).map(|r| (r.owner().to_string(), r.name().to_string()))
     }
 
@@ -272,36 +266,48 @@ mod tests {
         let expected = Some(("acme".to_string(), "repo".to_string()));
         assert_eq!(
             parse(
-                RepositoryProvider::Github,
+                SourceControlProviderKind::Github,
                 "https://github.com/acme/repo.git"
             ),
             expected
         );
         assert_eq!(
-            parse(RepositoryProvider::Github, "git@github.com:acme/repo.git"),
+            parse(
+                SourceControlProviderKind::Github,
+                "git@github.com:acme/repo.git"
+            ),
             expected
         );
         assert_eq!(
-            parse(RepositoryProvider::Github, "https://gitlab.com/acme/repo"),
+            parse(
+                SourceControlProviderKind::Github,
+                "https://gitlab.com/acme/repo"
+            ),
             None
         );
-        assert_eq!(parse(RepositoryProvider::Github, "not-a-url"), None);
+        assert_eq!(parse(SourceControlProviderKind::Github, "not-a-url"), None);
     }
 
     #[test]
     fn github_carries_the_one_host_it_has() {
-        let repo = parse_host_repo(RepositoryProvider::Github, "https://github.com/acme/repo")
-            .expect("parses");
+        let repo = parse_host_repo(
+            SourceControlProviderKind::Github,
+            "https://github.com/acme/repo",
+        )
+        .expect("parses");
         assert_eq!(repo.host(), GITHUB_HOST);
-        assert_eq!(repo.provider(), RepositoryProvider::Github);
+        assert_eq!(repo.provider(), SourceControlProviderKind::Github);
         assert_eq!(repo.to_string(), "acme/repo");
-        assert_eq!(GitHostRepo::github("acme", "repo").host(), GITHUB_HOST);
+        assert_eq!(
+            SourceControlRepo::github("acme", "repo").host(),
+            GITHUB_HOST
+        );
     }
 
     #[test]
     fn a_self_hosted_provider_keeps_its_own_host() {
         let repo = parse_host_repo(
-            RepositoryProvider::Gitlab,
+            SourceControlProviderKind::Gitlab,
             "https://gitlab.example.com/acme/repo.git",
         )
         .expect("parses");
@@ -310,7 +316,7 @@ mod tests {
         assert_eq!(repo.name(), "repo");
 
         let ssh = parse_host_repo(
-            RepositoryProvider::Forgejo,
+            SourceControlProviderKind::Forgejo,
             "git@forgejo.internal:team/repo",
         )
         .expect("parses");
@@ -321,18 +327,14 @@ mod tests {
     #[test]
     fn a_self_hosted_instance_on_a_non_default_port_keeps_it() {
         let repo = parse_host_repo(
-            RepositoryProvider::Forgejo,
+            SourceControlProviderKind::Forgejo,
             "https://Git.Example.com:3000/acme/repo.git",
         )
         .expect("parses");
         assert_eq!(repo.host(), "git.example.com:3000");
-        assert_eq!(
-            forgejo_repo_api(&repo),
-            "https://git.example.com:3000/api/v1/repos/acme/repo"
-        );
 
         let default_port = parse_host_repo(
-            RepositoryProvider::Forgejo,
+            SourceControlProviderKind::Forgejo,
             "https://git.example.com:443/acme/repo",
         )
         .expect("parses");
@@ -342,7 +344,7 @@ mod tests {
     #[test]
     fn a_nested_namespace_keeps_every_segment_but_the_last_as_the_owner() {
         let repo = parse_host_repo(
-            RepositoryProvider::Gitlab,
+            SourceControlProviderKind::Gitlab,
             "https://gitlab.com/group/subgroup/repo.git",
         )
         .expect("parses");
@@ -426,9 +428,9 @@ mod tests {
     #[test]
     fn an_incomplete_path_is_rejected() {
         assert_eq!(
-            parse(RepositoryProvider::Gitlab, "https://gitlab.com/acme"),
+            parse(SourceControlProviderKind::Gitlab, "https://gitlab.com/acme"),
             None
         );
-        assert_eq!(parse(RepositoryProvider::Forgejo, "not-a-url"), None);
+        assert_eq!(parse(SourceControlProviderKind::Forgejo, "not-a-url"), None);
     }
 }

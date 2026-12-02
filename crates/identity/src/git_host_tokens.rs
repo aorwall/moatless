@@ -11,7 +11,7 @@ use tracing::warn;
 use crate::git_credential_overrides::GitCredentialOverrides;
 use moatless_core::secret_keys::{GITHUB_TOKEN, forgejo_token_key};
 use moatless_ports::identity::{AppWriteToken, GitHostTokenError, GitHostTokenIssuer, GitIdentity};
-use moatless_types::git_host::{GitHostAccount, RepositoryProvider};
+use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
 use moatless_types::store::StoreError;
 
 use crate::auth::credentials::{
@@ -126,7 +126,7 @@ impl GitHostTokens {
     async fn pinned_token(
         &self,
         actor: &Actor,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
     ) -> Result<Option<String>, GitHostTokenError> {
         let (Some(store), Some(workspace_id)) =
             (self.credential_overrides.as_ref(), actor.workspace_id())
@@ -148,7 +148,7 @@ impl GitHostTokens {
     async fn stored_host_token(
         &self,
         actor: &Actor,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
     ) -> Result<String, GitHostTokenError> {
         self.provider_tokens
             .find_provider_token(actor.user_id(), provider.as_str())
@@ -177,7 +177,7 @@ impl GitHostTokens {
         else {
             return Err(GitHostTokenError::NoCredential {
                 actor: actor.clone(),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: None,
             });
         };
@@ -195,7 +195,7 @@ impl GitHostTokens {
 
         checked.map_err(|source| GitHostTokenError::Broken {
             actor: actor.clone(),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             source: Box::new(source),
         })
     }
@@ -215,7 +215,7 @@ impl GitHostTokens {
         else {
             return Err(GitHostTokenError::NoCredential {
                 actor: actor.clone(),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: None,
             });
         };
@@ -244,7 +244,7 @@ impl GitHostTokens {
         resolved.map_err(|source| {
             classify(
                 actor,
-                GitHostAccount::Github {
+                SourceControlAccount::Github {
                     owner: owner.to_string(),
                     repository: repository.map(str::to_string),
                 },
@@ -267,7 +267,7 @@ impl GitHostTokens {
         repository: &str,
         person: &str,
     ) -> Result<String, GitHostTokenError> {
-        let account = || GitHostAccount::Github {
+        let account = || SourceControlAccount::Github {
             owner: owner.to_string(),
             repository: Some(repository.to_string()),
         };
@@ -280,7 +280,7 @@ impl GitHostTokens {
             .map_err(|e| StoreError::with_source(format!("read {person}'s GitHub row"), e))?
             .ok_or_else(|| GitHostTokenError::NoCredential {
                 actor: person_actor.clone(),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: None,
             })?;
         if person_row.auth_method.as_deref() == Some(AUTH_METHOD_APP_INSTALLATION) {
@@ -291,7 +291,7 @@ impl GitHostTokens {
         }
         let login = github_login(&person_row).ok_or_else(|| GitHostTokenError::Broken {
             actor: person_actor.clone(),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             source: "the GitHub connection records no login to check repository access for".into(),
         })?;
         let app = self.installation_app(row).await.map_err(as_actor)?;
@@ -380,7 +380,7 @@ impl GitHostTokens {
                 "no GitHub login App is configured to post as",
             ));
         };
-        let account = GitHostAccount::Github {
+        let account = SourceControlAccount::Github {
             owner: owner.to_string(),
             repository: Some(repository.to_string()),
         };
@@ -564,7 +564,7 @@ impl GitHostTokens {
             })?
             .ok_or_else(|| GitHostTokenError::NoCredential {
                 actor: actor.clone(),
-                provider: RepositoryProvider::Forgejo,
+                provider: SourceControlProviderKind::Forgejo,
                 host: Some(host.to_string()),
             })?;
 
@@ -582,7 +582,7 @@ impl GitHostTokens {
         resolved.map_err(|source| {
             classify(
                 actor,
-                GitHostAccount::Forgejo {
+                SourceControlAccount::Forgejo {
                     host: host.to_string(),
                 },
                 source,
@@ -730,7 +730,7 @@ fn stash_is_fresh(stash: &StashedOAuthCredential) -> bool {
 fn broken(actor: &Actor, reason: &str) -> GitHostTokenError {
     GitHostTokenError::Broken {
         actor: actor.clone(),
-        provider: RepositoryProvider::Github,
+        provider: SourceControlProviderKind::Github,
         source: reason.into(),
     }
 }
@@ -773,7 +773,7 @@ fn fallback_after_failed_refresh(
 /// Separate "the credential cannot reach this repository" from "the credential
 /// is broken". The remedies differ, and "connect GitHub" is wrong advice for
 /// someone already connected.
-fn classify(actor: &Actor, account: GitHostAccount, source: AuthError) -> GitHostTokenError {
+fn classify(actor: &Actor, account: SourceControlAccount, source: AuthError) -> GitHostTokenError {
     let out_of_reach = match &source {
         AuthError::Forbidden | AuthError::NotInstalled { .. } => true,
         AuthError::Config(message) => message.contains("does not have access to repository"),
@@ -818,28 +818,29 @@ pub fn seam_over(
 /// be cached.
 #[async_trait]
 impl GitHostTokenIssuer for GitHostTokens {
+    /// arch-allow(provider-kind-branch): a Workspace may not pin the account GitHub work acts as.
     async fn token(
         &self,
         actor: &Actor,
-        account: &GitHostAccount,
+        account: &SourceControlAccount,
     ) -> Result<String, GitHostTokenError> {
         let provider = account.provider();
         // No GitHub pin: a Workspace cannot name the account GitHub work acts
         // as, which would bypass the App authoring it.
-        if provider != RepositoryProvider::Github
+        if provider != SourceControlProviderKind::Github
             && let Some(pinned) = self.pinned_token(actor, provider).await?
         {
             return Ok(pinned);
         }
         match account {
-            GitHostAccount::Github { owner, repository } => {
+            SourceControlAccount::Github { owner, repository } => {
                 self.github_token(actor, owner, repository.as_deref()).await
             }
-            GitHostAccount::Gitlab => {
-                self.stored_host_token(actor, RepositoryProvider::Gitlab)
+            SourceControlAccount::Gitlab => {
+                self.stored_host_token(actor, SourceControlProviderKind::Gitlab)
                     .await
             }
-            GitHostAccount::Forgejo { host } => self.forgejo_token(actor, host).await,
+            SourceControlAccount::Forgejo { host } => self.forgejo_token(actor, host).await,
         }
     }
 
@@ -933,8 +934,8 @@ mod tests {
     use crate::auth::test_support::{StubProviderTokens, github_row};
     use crate::secret::test_support::{secret, service_with};
 
-    fn github_account() -> GitHostAccount {
-        GitHostAccount::Github {
+    fn github_account() -> SourceControlAccount {
+        SourceControlAccount::Github {
             owner: "acme".into(),
             repository: Some("repo".into()),
         }
@@ -1343,7 +1344,7 @@ mod tests {
     async fn gitlab_reads_the_row_for_that_provider_only() {
         let mut row = github_row("manual", "glpat_mine");
         row.provider = "gitlab".to_string();
-        let repo = GitHostAccount::Gitlab;
+        let repo = SourceControlAccount::Gitlab;
         let token = tokens(
             StubProviderTokens::with_user_row(Some(row)),
             service_with(vec![]),
@@ -1356,7 +1357,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_missing_gitlab_row_names_gitlab_and_not_github() {
-        let repo = GitHostAccount::Gitlab;
+        let repo = SourceControlAccount::Gitlab;
         let error = tokens(StubProviderTokens::default(), service_with(vec![]))
             .token(&Actor::of("u1"), &repo)
             .await
@@ -1372,14 +1373,14 @@ mod tests {
             StubProviderTokens::with_user_row(Some(row)),
             service_with(vec![]),
         );
-        let account = GitHostAccount::Forgejo {
+        let account = SourceControlAccount::Forgejo {
             host: "git.acme.test".into(),
         };
         assert_eq!(
             seam.token(&Actor::of("u1"), &account).await.unwrap(),
             "forgejo_token"
         );
-        let other = GitHostAccount::Forgejo {
+        let other = SourceControlAccount::Forgejo {
             host: "git.other.test".into(),
         };
         assert!(matches!(seam.token(&Actor::of("u1"), &other).await,
@@ -1391,7 +1392,7 @@ mod tests {
     /// A credential store answering one workspace, or failing for every read.
     struct PinnedCredentials {
         workspace_id: &'static str,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         value: String,
         fails: bool,
     }
@@ -1399,7 +1400,7 @@ mod tests {
     impl PinnedCredentials {
         fn holding(
             workspace_id: &'static str,
-            provider: RepositoryProvider,
+            provider: SourceControlProviderKind,
             value: &str,
         ) -> Arc<dyn GitCredentialOverrides> {
             Arc::new(Self {
@@ -1413,7 +1414,7 @@ mod tests {
         fn unreadable() -> Arc<dyn GitCredentialOverrides> {
             Arc::new(Self {
                 workspace_id: "ws_1",
-                provider: RepositoryProvider::Gitlab,
+                provider: SourceControlProviderKind::Gitlab,
                 value: String::new(),
                 fails: true,
             })
@@ -1425,7 +1426,7 @@ mod tests {
         async fn token(
             &self,
             workspace_id: &str,
-            provider: RepositoryProvider,
+            provider: SourceControlProviderKind,
         ) -> Result<Option<String>, moatless_types::store::StoreError> {
             if self.fails {
                 return Err(moatless_types::store::StoreError::new("unreadable"));
@@ -1445,7 +1446,7 @@ mod tests {
         )
         .with_credential_overrides(PinnedCredentials::holding(
             "ws_1",
-            RepositoryProvider::Github,
+            SourceControlProviderKind::Github,
             "ghp_workspace",
         ));
 
@@ -1461,15 +1462,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_pin_answers_for_an_identity_holding_no_row_at_all() {
-        let seam =
-            tokens(StubProviderTokens::default(), service_with(vec![])).with_credential_overrides(
-                PinnedCredentials::holding("ws_1", RepositoryProvider::Gitlab, "glpat_workspace"),
-            );
+        let seam = tokens(StubProviderTokens::default(), service_with(vec![]))
+            .with_credential_overrides(PinnedCredentials::holding(
+                "ws_1",
+                SourceControlProviderKind::Gitlab,
+                "glpat_workspace",
+            ));
 
         assert_eq!(
             seam.token(
                 &Actor::of("u1").on_workspace(Some("ws_1")),
-                &GitHostAccount::Gitlab
+                &SourceControlAccount::Gitlab
             )
             .await
             .expect("resolves"),
@@ -1485,7 +1488,7 @@ mod tests {
         )
         .with_credential_overrides(PinnedCredentials::holding(
             "ws_1",
-            RepositoryProvider::Gitlab,
+            SourceControlProviderKind::Gitlab,
             "sk-workspace",
         ));
 
@@ -1512,7 +1515,7 @@ mod tests {
         let error = seam
             .token(
                 &Actor::of("u1").on_workspace(Some("ws_1")),
-                &GitHostAccount::Gitlab,
+                &SourceControlAccount::Gitlab,
             )
             .await
             .expect_err("an unreadable pin is not an absent pin");
@@ -1524,11 +1527,13 @@ mod tests {
 
     #[tokio::test]
     async fn a_workspace_pin_governs_gitlab_the_same_way() {
-        let repo = GitHostAccount::Gitlab;
-        let seam =
-            tokens(StubProviderTokens::default(), service_with(vec![])).with_credential_overrides(
-                PinnedCredentials::holding("ws_1", RepositoryProvider::Gitlab, "glpat_workspace"),
-            );
+        let repo = SourceControlAccount::Gitlab;
+        let seam = tokens(StubProviderTokens::default(), service_with(vec![]))
+            .with_credential_overrides(PinnedCredentials::holding(
+                "ws_1",
+                SourceControlProviderKind::Gitlab,
+                "glpat_workspace",
+            ));
 
         assert_eq!(
             seam.token(&Actor::of("u1").on_workspace(Some("ws_1")), &repo)

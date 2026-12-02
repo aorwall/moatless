@@ -14,4 +14,5 @@
 pub mod activity;
 pub mod identity;
 pub mod sandbox;
+pub mod source_control;
 pub mod task;

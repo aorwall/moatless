@@ -8,7 +8,7 @@ use moatless_types::adapter::AdapterConnection;
 use moatless_types::adapter::TaskBinding;
 use moatless_types::loops::LoopContext;
 use moatless_types::loops::SubscriptionMatch;
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
 use super::external_id::{self, CommentTarget};
@@ -47,7 +47,7 @@ impl AdapterBindingReply for GithubPrAdapter {
                 message.author_user_id.as_deref(),
                 binding,
                 rule,
-                &GitHostRepo::github(subject.owner(), subject.repo()),
+                &SourceControlRepo::github(subject.owner(), subject.repo()),
             )
             .await?;
 
@@ -88,7 +88,7 @@ impl AdapterMessageReply for GithubPrAdapter {
                         message.author_user_id.as_deref(),
                         binding,
                         rule,
-                        &GitHostRepo::github(subject.owner(), subject.repo()),
+                        &SourceControlRepo::github(subject.owner(), subject.repo()),
                     )
                     .await?;
 
@@ -274,7 +274,7 @@ mod tests {
         TaskBinding {
             id: "tb_test".into(),
             task_id: "task_test".into(),
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             subject_kind: "github_pr".into(),
             subject_key: "soaplabs/repo#42".into(),
             connection_id: "pc_test".into(),

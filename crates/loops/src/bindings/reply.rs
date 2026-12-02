@@ -7,6 +7,7 @@ use moatless_api_schemas::message::ReplyToMessageResponse;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::OutboundPresentation;
 use moatless_types::adapter::TaskBinding;
+use moatless_types::pull_request_key::subject_key_forms;
 
 use crate::bindings::access::ensure_task_access_with;
 use crate::bindings::operations::Bindings;
@@ -445,12 +446,15 @@ fn select_binding_for_reply<'a>(
     // The room outranks the thread that opened it, so a Task answering that
     // mention answers in the room; any other named subject is honoured.
     let on_candidate = |b: &&TaskBinding| candidates.iter().any(|c| c == b.adapter_kind.as_str());
-    let names_ingress = |sk: &str| {
+    // A pull request's message and binding may carry its key in either form.
+    let key_forms = subject_key.map_or_else(Vec::new, subject_key_forms);
+    let on_subject = |b: &TaskBinding| key_forms.contains(&b.subject_key);
+    let names_ingress = || {
         rows.iter()
             .filter(on_candidate)
-            .any(|b| b.origin == ADAPTER_EVENT_BINDING_ORIGIN && b.subject_key == sk)
+            .any(|b| b.origin == ADAPTER_EVENT_BINDING_ORIGIN && on_subject(b))
     };
-    if subject_key.is_none_or(names_ingress)
+    if (subject_key.is_none() || names_ingress())
         && let Some(room) = rows
             .iter()
             .filter(on_candidate)
@@ -458,10 +462,10 @@ fn select_binding_for_reply<'a>(
     {
         return Some(room);
     }
-    if let Some(sk) = subject_key
-        && let Some(binding) = rows.iter().find(|b| {
-            candidates.iter().any(|c| c == b.adapter_kind.as_str()) && b.subject_key == sk
-        })
+    if subject_key.is_some()
+        && let Some(binding) = rows
+            .iter()
+            .find(|b| candidates.iter().any(|c| c == b.adapter_kind.as_str()) && on_subject(b))
     {
         return Some(binding);
     }

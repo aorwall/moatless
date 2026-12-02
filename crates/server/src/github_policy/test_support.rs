@@ -34,7 +34,7 @@ pub(crate) fn policy(
 
 use moatless_core::workspace_identity_grants::{GitHubCapability, GitHubPolicyGrant};
 use moatless_workspace_types::repository::{
-    GitHostRepo, Repository, RepositoryKind, RepositoryProvider, RepositoryRemote,
+    Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
 
 use super::scope::PolicyScope;
@@ -48,11 +48,11 @@ pub(crate) fn github_repository(slug: &str, default_branch: Option<&str>) -> Rep
         kind: RepositoryKind::Git,
         remote: Some(RepositoryRemote {
             url: format!("https://github.com/{slug}.git"),
-            host_repo: Some(GitHostRepo::github(owner, name)),
+            host_repo: Some(SourceControlRepo::github(owner, name)),
         }),
         default_branch: default_branch.map(str::to_string),
         description: None,
-        provider: Some(RepositoryProvider::Github),
+        provider: Some(SourceControlProviderKind::Github),
         scope: moatless_types::access_control::Scope::Global,
         owner_user_id: None,
         created_by: None,

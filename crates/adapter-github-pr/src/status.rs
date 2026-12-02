@@ -1,6 +1,6 @@
 //! External status capability and display fields for GitHub PR bindings.
 
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 use tracing::warn;
 
 use moatless_adapter_model::capabilities::AdapterBindingStatus;
@@ -63,7 +63,7 @@ pub(super) fn apply_webhook_observation(
         let subject_key = observation.subject_key();
         let subject_key = subject_key.as_str();
         let bindings = match repository
-            .for_subject("github", "github_pr", subject_key)
+            .for_subject("github", crate::subject::SUBJECT_KIND, subject_key)
             .await
         {
             Ok(bindings) => bindings,
@@ -308,12 +308,17 @@ fn is_terminal_state_kind(state_kind: &str) -> bool {
 
 /// Human label and web URL for the pull request a binding points at.
 ///
-/// The label is the binding's `subject_key` (already `owner/repo#N`); the URL
+/// The label is `owner/repo#N`, read from the binding's `subject_key`; the URL
 /// falls back to a previously persisted status's `url` so bindings created
 /// before the config carried PR coordinates still render a link.
 fn binding_label_and_url(binding: &TaskBinding) -> (String, Option<String>) {
     let url = pull_request_url(binding).or_else(|| status_raw_url(binding));
-    (binding.subject_key.clone(), url)
+    let label = moatless_types::pull_request_key::parse_pull_request_key(&binding.subject_key)
+        .map_or_else(
+            || binding.subject_key.clone(),
+            |pr| format!("{}#{}", pr.repository(), pr.number),
+        );
+    (label, url)
 }
 
 fn pull_request_url(binding: &TaskBinding) -> Option<String> {
@@ -362,7 +367,7 @@ impl AdapterBindingStatus for GithubPrAdapter {
             .auth()
             .client_for_live_status(
                 acting_user,
-                &GitHostRepo::github(subject.owner(), subject.repo()),
+                &SourceControlRepo::github(subject.owner(), subject.repo()),
             )
             .await
         {

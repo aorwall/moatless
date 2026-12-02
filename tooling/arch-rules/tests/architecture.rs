@@ -150,6 +150,7 @@ enforce!(
     persistence_sql_location,
     persistence_export,
     process_exit,
+    provider_kind_branch,
     env_read_owner,
     reqwest_default,
     annotations,

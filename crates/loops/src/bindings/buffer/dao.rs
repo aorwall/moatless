@@ -348,7 +348,7 @@ mod tests {
 
     fn message(text: &str) -> InboundMessage {
         InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: "acme/repo".to_string(),
             thread_id: None,
             message_thread_id: "pr:1".to_string(),

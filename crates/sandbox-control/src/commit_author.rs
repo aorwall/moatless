@@ -145,7 +145,7 @@ mod tests {
         GitHostTokenIssuer, MockCommitIdentity, MockGitHostTokenIssuer,
     };
     use moatless_types::access_control::Actor;
-    use moatless_workspace_types::repository::GitHostRepo;
+    use moatless_workspace_types::repository::SourceControlRepo;
 
     use crate::secrets::resolve_task_credentials;
     use moatless_types::attribution::Attribution;
@@ -183,7 +183,7 @@ mod tests {
         actor: &Actor,
         attribution: &Attribution,
         users: &Arc<dyn CommitIdentity>,
-        github: Option<(&Arc<dyn GitHostTokenIssuer>, &GitHostRepo)>,
+        github: Option<(&Arc<dyn GitHostTokenIssuer>, &SourceControlRepo)>,
     ) -> [Option<String>; 3] {
         let mut credentials = resolve_task_credentials(TaskCredentialInputs {
             task_id: "t1",
@@ -318,7 +318,7 @@ mod tests {
             .expect_github_noreply_email()
             .returning(|user| Ok(Some(format!("1+{user}@users.noreply.github.com"))));
         let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(issuer);
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
 
         let identity = commit_identity(
             &Actor::of("ada"),
@@ -347,7 +347,7 @@ mod tests {
             .returning(|_, _, _| Ok(None));
         issuer.expect_github_noreply_email().returning(|_| Ok(None));
         let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(issuer);
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
 
         let identity = commit_identity(
             &Actor::of("bot").on_behalf_of(Some("driver")),

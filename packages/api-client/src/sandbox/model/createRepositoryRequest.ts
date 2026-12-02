@@ -6,8 +6,8 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RepositoryKind } from './repositoryKind';
-import type { RepositoryProvider } from './repositoryProvider';
 import type { Scope } from './scope';
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 /**
  * A repository is a connection to a git repo. Run-configuration lives on the
@@ -20,7 +20,7 @@ export interface CreateRepositoryRequest {
   description?: string | null;
   kind: RepositoryKind;
   name: string;
-  provider?: null | RepositoryProvider;
+  provider?: null | SourceControlProviderKind;
   /** @nullable */
   remoteUrl?: string | null;
   scope?: null | Scope;

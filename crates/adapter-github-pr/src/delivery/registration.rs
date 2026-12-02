@@ -470,7 +470,7 @@ mod tests {
 
     fn message() -> InboundMessage {
         InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: "acme/widgets".to_string(),
             thread_id: Some("42".to_string()),
             message_thread_id: "42".to_string(),
@@ -544,7 +544,7 @@ mod tests {
             back.message.external_event_id.as_deref(),
             Some("github:pr:opened:42")
         );
-        assert_eq!(back.message.adapter_kind, AdapterKind::GithubPr);
+        assert_eq!(back.message.adapter_kind, AdapterKind::PullRequest);
         assert_eq!(
             back.message.thread_properties,
             delivery.message.thread_properties

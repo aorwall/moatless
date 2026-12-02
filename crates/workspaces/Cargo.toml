@@ -33,6 +33,7 @@ uuid = { workspace = true, features = ["v4", "serde"] }
 moatless-ports = { workspace = true, features = ["openapi"] }
 moatless-core = { workspace = true, features = ["openapi"] }
 moatless-identity = { workspace = true }
+moatless-source-control = { workspace = true }
 moatless-types = { workspace = true, features = ["openapi"] }
 
 [features]
@@ -55,4 +56,7 @@ moatless-identity = { workspace = true, features = ["test-support"] }
 # `MockUserResolver`, which workspace/mutations' unit tests pass where a handler
 # passes the real resolver.
 moatless-ports = { workspace = true, features = ["test-support"] }
+# `fake_github::drivers`, the registry a unit test reads through.
+moatless-source-control-github = { workspace = true }
+moatless-source-control-gitlab = { workspace = true }
 tokio-test = { workspace = true }

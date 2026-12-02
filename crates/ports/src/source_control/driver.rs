@@ -1,0 +1,33 @@
+//! One host's driver and the factory that builds it.
+
+use std::sync::Arc;
+
+use async_trait::async_trait;
+use moatless_types::source_control::Definition;
+
+use super::{ProviderCredentials, SourceControl, SourceControlError};
+
+/// One host's driver. A facet the provider cannot serve is absent here; an
+/// operation one cannot serve answers [`SourceControlError::Unsupported`].
+#[derive(Clone)]
+pub struct SourceControlDriver {
+    /// The kind's baseline narrowed to what this host's version supports.
+    pub definition: Definition,
+    /// Lower case, with a non-default port.
+    pub host: String,
+    pub source_control: Arc<dyn SourceControl>,
+    pub credentials: Arc<dyn ProviderCredentials>,
+}
+
+/// Builds the driver instances of one provider kind, one per host.
+#[async_trait]
+pub trait DriverFactory: Send + Sync {
+    /// The kind's baseline, before any host narrows it.
+    fn definition(&self) -> &Definition;
+
+    /// The instance for `host`, read from its config row and narrowed to its
+    /// probed version. [`SourceControlError::Unsupported`] when the host is
+    /// not one this kind serves, [`SourceControlError::UnsupportedVersion`]
+    /// when it runs a version below the kind's minimum.
+    async fn build(&self, host: &str) -> Result<SourceControlDriver, SourceControlError>;
+}

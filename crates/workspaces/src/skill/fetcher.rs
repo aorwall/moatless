@@ -1,28 +1,33 @@
-//! Git-host REST fetcher for skill directories, over GitHub and Forgejo.
+//! Skill directories, read through the source control driver of the host a
+//! repository lives on.
 //!
 //! Two layouts — see [`SkillLayout::Workspace`] and [`SkillLayout::Plugin`].
 //!
 //! Lists directories via `GET .../contents/{prefix}` and fetches each
 //! `SKILL.md` raw (a 404 on the parent means no skills). Symlinked entries —
 //! which neither host traverses through directly — are resolved via their
-//! contents object's `target` field. [`RepoApi`] is the only thing here that
-//! knows which host it is addressing.
+//! contents object's `target` field. The host's driver is the only thing
+//! here that knows which host it is addressing.
 
 use std::collections::HashSet;
 
+use std::sync::Arc;
+
 use async_trait::async_trait;
 use futures::future::try_join_all;
-use reqwest::{Client, StatusCode};
+use moatless_ports::source_control::{
+    DirectoryEntry, DirectoryEntryKind, SourceControlDriver, SourceControlError,
+};
+use moatless_source_control::SourceControlDrivers;
+use moatless_types::source_control::SourceControlRepo;
 use serde::Deserialize;
 use tracing::{debug, warn};
 
 use super::error::SkillError;
-use moatless_types::http::HttpTimeouts;
 use moatless_workspace_types::plugin::{
     PLUGIN_MANIFEST_PATHS, PLUGIN_MARKETPLACE_PATHS, PluginMarketplaceSource, REPO_SKILL_ROOTS,
     marketplace_local_path,
 };
-use moatless_workspace_types::repository::RepositoryProvider;
 use moatless_workspace_types::repository::RepositoryRemote;
 
 /// Raw SKILL.md content plus its enclosing directory name, so callers can parse
@@ -89,45 +94,15 @@ pub trait SkillFetcher: Send + Sync {
 /// plugin that vendors something huge fails instead of filling backend memory.
 pub const MAX_ARCHIVE_BYTES: usize = 64 * 1024 * 1024;
 
-/// REST implementation of [`SkillFetcher`], over every host [`RepoApi`] reads.
+/// [`SkillFetcher`] over every host a source control driver reads.
 pub struct GitHostSkillFetcher {
-    client: Client,
+    drivers: Arc<SourceControlDrivers>,
 }
 
 impl GitHostSkillFetcher {
-    /// A fetcher whose client is bounded by `timeouts`.
-    ///
-    /// Panics when the TLS backend cannot be loaded, as `reqwest::Client::new`
-    /// does.
-    #[expect(
-        clippy::disallowed_methods,
-        clippy::expect_used,
-        reason = "sets the timeouts `Config::http` holds, and fails as `Client::new` would"
-    )]
-    pub fn new(timeouts: HttpTimeouts) -> Self {
-        let client = Client::builder()
-            .connect_timeout(timeouts.connect)
-            .timeout(timeouts.total)
-            .user_agent(moatless_core::USER_AGENT)
-            .build()
-            .expect("the TLS backend initialises");
-        Self { client }
+    pub fn new(drivers: Arc<SourceControlDrivers>) -> Self {
+        Self { drivers }
     }
-}
-
-#[derive(Debug, Deserialize)]
-struct ContentEntry {
-    name: String,
-    #[serde(rename = "type")]
-    entry_type: String,
-}
-
-/// Contents API object for a single symlink path. Only the link target is
-/// needed; directory listings include the field as `null`.
-#[derive(Debug, Deserialize)]
-struct SymlinkObject {
-    #[serde(default)]
-    target: Option<String>,
 }
 
 /// Subset of plugin manifests we need: only the optional `skills` path. All
@@ -149,126 +124,85 @@ pub(crate) struct PluginMarketplaceEntry {
     pub(crate) source: PluginMarketplaceSource,
 }
 
-/// One repository's REST surface, on whichever host it lives on.
-///
-/// GitHub and Forgejo answer the three reads a skill fetch needs — list a
-/// directory, read a symlink's target, read a file — in the same JSON shapes,
-/// under different roots, media types and authorization schemes. This type is
-/// where that difference is stated; the layouts above it are one code path.
-#[derive(Debug, Clone)]
-struct RepoApi {
-    host: SkillHost,
-    /// What an endpoint path is appended to, e.g.
-    /// `https://api.github.com/repos/{owner}/{name}`.
-    root: String,
+/// One repository, read through the driver of the host it lives on.
+#[derive(Clone)]
+struct RepoSource {
+    driver: Arc<SourceControlDriver>,
+    repo: SourceControlRepo,
+    git_url: String,
 }
 
-/// A git host whose contents API this module reads.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum SkillHost {
-    Github,
-    Forgejo,
-}
-
-impl SkillHost {
-    /// The host's name, for a message whose reader has to act on it.
-    fn label(self) -> &'static str {
-        match self {
-            SkillHost::Github => "GitHub",
-            SkillHost::Forgejo => "Forgejo",
-        }
-    }
-
-    /// The scheme the host reads its own credential under. Forgejo takes a
-    /// personal access token under `token`, which is how every other Forgejo
-    /// call in this crate presents one.
-    fn authorization(self, token: &str) -> String {
-        match self {
-            SkillHost::Github => format!("Bearer {token}"),
-            SkillHost::Forgejo => format!("token {token}"),
-        }
-    }
-}
-
-impl RepoApi {
-    /// The API `remote` is read through, or [`SkillError::UnsupportedProvider`]
-    /// for a host with no contents surface wired here.
-    fn of(remote: &RepositoryRemote) -> Result<Self, SkillError> {
-        let unsupported = SkillError::UnsupportedProvider {
+impl RepoSource {
+    /// The driver `remote` is read through, or [`SkillError::UnsupportedProvider`]
+    /// for a remote no driver serves.
+    async fn of(
+        drivers: &SourceControlDrivers,
+        remote: &RepositoryRemote,
+    ) -> Result<Self, SkillError> {
+        let unsupported = || SkillError::UnsupportedProvider {
             git_url: remote.url.clone(),
         };
-        let Some(repo) = remote.host_repo.as_ref() else {
-            return Err(unsupported);
-        };
-        let (owner, name) = (repo.owner(), repo.name());
-        match repo.provider() {
-            RepositoryProvider::Github => Ok(Self {
-                host: SkillHost::Github,
-                root: format!("https://api.github.com/repos/{owner}/{name}"),
-            }),
-            RepositoryProvider::Forgejo => Ok(Self {
-                host: SkillHost::Forgejo,
-                root: crate::repository::remote::forgejo_repo_api(repo),
-            }),
-            RepositoryProvider::Gitlab => Err(unsupported),
-        }
+        let repo = remote.host_repo.clone().ok_or_else(unsupported)?;
+        let driver = drivers
+            .for_repo(&repo)
+            .await
+            .map_err(|e| skill_error(e, &remote.url))?;
+        Ok(Self {
+            driver,
+            repo,
+            git_url: remote.url.clone(),
+        })
     }
 
-    /// The media type the host answers its JSON endpoints under.
-    fn json_accept(&self) -> &'static str {
-        match self.host {
-            SkillHost::Github => "application/vnd.github+json",
-            SkillHost::Forgejo => "application/json",
-        }
+    fn facet(&self) -> &dyn moatless_ports::source_control::SourceControl {
+        self.driver.source_control.as_ref()
+    }
+
+    fn error(&self, e: SourceControlError) -> SkillError {
+        skill_error(e, &self.git_url)
     }
 
     /// One directory's entries, or `None` when the directory is absent.
     async fn list_dir(
         &self,
-        client: &Client,
         path: &str,
         token: Option<&str>,
-        git_url: &str,
-    ) -> Result<Option<Vec<ContentEntry>>, SkillError> {
-        self.get_json(
-            client,
-            &self.contents_url(path),
-            self.json_accept(),
-            token,
-            git_url,
-        )
-        .await
+    ) -> Result<Option<Vec<DirectoryEntry>>, SkillError> {
+        self.facet()
+            .list_directory(&self.repo, path, None, token)
+            .await
+            .map_err(|e| self.error(e))
     }
 
     /// Fails with [`Self::unreadable`] when the repository itself answers 404,
     /// so a caller can tell an absent file from an invisible repository.
-    async fn ensure_readable(
-        &self,
-        client: &Client,
-        token: Option<&str>,
-        git_url: &str,
-    ) -> Result<(), SkillError> {
-        let repo: Option<serde_json::Value> = self
-            .get_json(client, &self.root, self.json_accept(), token, git_url)
-            .await?;
-        repo.map(|_| ())
-            .ok_or_else(|| self.unreadable(token, git_url))
+    async fn ensure_readable(&self, token: Option<&str>) -> Result<(), SkillError> {
+        let readable = self
+            .facet()
+            .repository_readable(&self.repo, token)
+            .await
+            .map_err(|e| self.error(e))?;
+        if readable {
+            Ok(())
+        } else {
+            Err(self.unreadable(token))
+        }
     }
 
     /// The error for a repository that answered 404 as a whole. GitHub answers
     /// a private repository `token` cannot read that way. Taking it for an
     /// empty repository rather than an error stores no skills for a private
     /// plugin synced with an expired token.
-    fn unreadable(&self, token: Option<&str>, git_url: &str) -> SkillError {
+    fn unreadable(&self, token: Option<&str>) -> SkillError {
         match token {
             None => SkillError::AuthRequired {
-                git_url: git_url.to_string(),
+                git_url: self.git_url.clone(),
             },
             Some(_) => SkillError::Fetch {
-                git_url: git_url.to_string(),
+                git_url: self.git_url.clone(),
                 message: format!(
                     "{} has no such repository, or the token cannot read it",
-                    self.host.label()
+                    self.driver.definition.label
                 ),
             },
         }
@@ -278,203 +212,69 @@ impl RepoApi {
     /// names no target.
     async fn symlink_target(
         &self,
-        client: &Client,
         path: &str,
         token: Option<&str>,
-        git_url: &str,
     ) -> Result<Option<String>, SkillError> {
-        // GitHub serves a symlink's own object only under this media type: ask
-        // for the default one and it answers with the target file's content.
-        let accept = match self.host {
-            SkillHost::Github => "application/vnd.github.object+json",
-            SkillHost::Forgejo => "application/json",
-        };
-        let link: Option<SymlinkObject> = self
-            .get_json(client, &self.contents_url(path), accept, token, git_url)
-            .await?;
-        Ok(link.and_then(|link| link.target))
+        self.facet()
+            .symlink_target(&self.repo, path, token)
+            .await
+            .map_err(|e| self.error(e))
     }
 
     /// One file's contents as text, or `None` when it is absent.
     async fn read_file(
         &self,
-        client: &Client,
         path: &str,
         token: Option<&str>,
-        git_url: &str,
     ) -> Result<Option<String>, SkillError> {
-        let (url, accept) = self.file_url(path);
-        self.get_text(client, &url, accept, token, git_url).await
+        self.facet()
+            .read_file(&self.repo, path, None, token)
+            .await
+            .map_err(|e| self.error(e))
     }
 
-    /// The default branch's head commit SHA, from one request returning 40
-    /// bytes; a 404 is [`Self::unreadable`].
+    /// The default branch's head commit SHA; a 404 is [`Self::unreadable`].
     ///
-    /// GitHub only. `Ok(None)` is [`SkillFetcher::fetch_version`]'s "cannot be
-    /// asked cheaply": Forgejo answers a page of commit JSON rather than a bare
-    /// SHA, and plugin sync, the only caller, addresses GitHub.
-    async fn head_sha(
-        &self,
-        client: &Client,
-        token: Option<&str>,
-        git_url: &str,
-    ) -> Result<Option<String>, SkillError> {
-        if self.host != SkillHost::Github {
-            return Ok(None);
+    /// `Ok(None)` is [`SkillFetcher::fetch_version`]'s "cannot be asked
+    /// cheaply", which is how a driver without
+    /// [`moatless_ports::source_control::SourceControl::branch_head`] answers.
+    async fn head_sha(&self, token: Option<&str>) -> Result<Option<String>, SkillError> {
+        match self.facet().branch_head(&self.repo, None, token).await {
+            Ok(sha) => Ok(Some(sha).filter(|sha| !sha.is_empty())),
+            Err(SourceControlError::Unsupported { .. }) => Ok(None),
+            Err(SourceControlError::Status { status: 404, .. }) => Err(self.unreadable(token)),
+            Err(e) => Err(self.error(e)),
         }
-        let sha = self
-            .get_text(
-                client,
-                &format!("{}/commits/HEAD", self.root),
-                "application/vnd.github.sha",
-                token,
-                git_url,
-            )
-            .await?
-            .ok_or_else(|| self.unreadable(token, git_url))?;
-        Ok(Some(sha.trim().to_string()).filter(|sha| !sha.is_empty()))
     }
 
     /// The repository at `version` as a gzip tarball, or `None` on a 404.
     async fn tarball(
         &self,
-        client: &Client,
         version: &str,
         token: Option<&str>,
-        git_url: &str,
     ) -> Result<Option<Vec<u8>>, SkillError> {
-        let (url, accept) = match self.host {
-            // Redirects to codeload, which reqwest follows without the
-            // `Authorization` header; the redirect URL carries its own token.
-            SkillHost::Github => (
-                format!("{}/tarball/{version}", self.root),
-                "application/vnd.github+json",
-            ),
-            SkillHost::Forgejo => (format!("{}/archive/{version}.tar.gz", self.root), "*/*"),
-        };
-        let Some(mut resp) = self.send(client, &url, accept, token, git_url).await? else {
-            return Ok(None);
-        };
-        let fetch_error = |message: String| SkillError::Fetch {
-            git_url: git_url.to_string(),
-            message,
-        };
-        let mut data = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
+        self.facet()
+            .archive(&self.repo, version, token, MAX_ARCHIVE_BYTES)
             .await
-            .map_err(|e| fetch_error(format!("failed to read archive body: {e}")))?
-        {
-            if data.len() + chunk.len() > MAX_ARCHIVE_BYTES {
-                return Err(fetch_error(format!(
-                    "archive exceeds {MAX_ARCHIVE_BYTES} bytes"
-                )));
-            }
-            data.extend_from_slice(&chunk);
-        }
-        Ok(Some(data))
+            .map_err(|e| self.error(e))
     }
+}
 
-    fn contents_url(&self, path: &str) -> String {
-        format!("{}/contents/{path}", self.root)
-    }
-
-    /// Where one file's own bytes are served, and the `Accept` that asks for
-    /// them — the one endpoint the two hosts do not share.
-    fn file_url(&self, path: &str) -> (String, &'static str) {
-        match self.host {
-            SkillHost::Github => (self.contents_url(path), "application/vnd.github.raw+json"),
-            // Forgejo's contents object carries the file base64-encoded, so its
-            // raw endpoint is the one that answers with the file itself.
-            SkillHost::Forgejo => (format!("{}/raw/{path}", self.root), "*/*"),
-        }
-    }
-
-    /// GET a contents URL and parse the body as JSON.
-    ///
-    /// Returns `Ok(None)` on 404, `Err(SkillError::AuthRequired)` on 401/403,
-    /// `Err(SkillError::Fetch)` on any other non-success status or transport
-    /// failure.
-    async fn get_json<T: for<'de> Deserialize<'de>>(
-        &self,
-        client: &Client,
-        url: &str,
-        accept: &str,
-        token: Option<&str>,
-        git_url: &str,
-    ) -> Result<Option<T>, SkillError> {
-        let Some(resp) = self.send(client, url, accept, token, git_url).await? else {
-            return Ok(None);
-        };
-        let host = self.host.label();
-        let parsed = resp.json::<T>().await.map_err(|e| SkillError::Fetch {
+/// A facet failure as the [`SkillError`] callers classify: a refused
+/// credential is [`SkillError::AuthRequired`], a host no driver reads is
+/// [`SkillError::UnsupportedProvider`].
+fn skill_error(e: SourceControlError, git_url: &str) -> SkillError {
+    match e {
+        SourceControlError::Unauthorized { .. } => SkillError::AuthRequired {
             git_url: git_url.to_string(),
-            message: format!("failed to decode {host} JSON response: {e}"),
-        })?;
-        Ok(Some(parsed))
-    }
-
-    /// GET a URL and return the body as text, or `None` on 404.
-    async fn get_text(
-        &self,
-        client: &Client,
-        url: &str,
-        accept: &str,
-        token: Option<&str>,
-        git_url: &str,
-    ) -> Result<Option<String>, SkillError> {
-        let Some(resp) = self.send(client, url, accept, token, git_url).await? else {
-            return Ok(None);
-        };
-        let host = self.host.label();
-        let body = resp.text().await.map_err(|e| SkillError::Fetch {
+        },
+        SourceControlError::Unsupported { .. } => SkillError::UnsupportedProvider {
             git_url: git_url.to_string(),
-            message: format!("failed to read {host} response body: {e}"),
-        })?;
-        Ok(Some(body))
-    }
-
-    /// The one request both readers make, with every status they agree on
-    /// already decided: `Ok(None)` is a 404.
-    async fn send(
-        &self,
-        client: &Client,
-        url: &str,
-        accept: &str,
-        token: Option<&str>,
-        git_url: &str,
-    ) -> Result<Option<reqwest::Response>, SkillError> {
-        let host = self.host.label();
-        let mut req = client
-            .get(url)
-            .header("User-Agent", moatless_core::USER_AGENT)
-            .header("Accept", accept);
-        if let Some(token) = token {
-            req = req.header("Authorization", self.host.authorization(token));
-        }
-
-        let resp = req.send().await.map_err(|e| SkillError::Fetch {
+        },
+        other => SkillError::Fetch {
             git_url: git_url.to_string(),
-            message: format!("{host} API request failed: {e}"),
-        })?;
-
-        let status = resp.status();
-        if status == StatusCode::NOT_FOUND {
-            return Ok(None);
-        }
-        if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
-            return Err(SkillError::AuthRequired {
-                git_url: git_url.to_string(),
-            });
-        }
-        if !status.is_success() {
-            let body = resp.text().await.unwrap_or_default();
-            return Err(SkillError::Fetch {
-                git_url: git_url.to_string(),
-                message: format!("{host} API returned {status}: {body}"),
-            });
-        }
-        Ok(Some(resp))
+            message: other.to_string(),
+        },
     }
 }
 
@@ -487,7 +287,7 @@ impl SkillFetcher for GitHostSkillFetcher {
         token: Option<&str>,
     ) -> Result<Vec<FetchedSkillFile>, SkillError> {
         let remote_url = remote.url.as_str();
-        let api = RepoApi::of(remote)?;
+        let api = RepoSource::of(&self.drivers, remote).await?;
 
         match layout {
             SkillLayout::Workspace => {
@@ -515,8 +315,7 @@ impl SkillFetcher for GitHostSkillFetcher {
                 Ok(dedup_by_dir_name(groups))
             }
             SkillLayout::Plugin => {
-                let prefixes =
-                    resolve_plugin_skills_prefixes(&self.client, &api, token, remote_url).await?;
+                let prefixes = resolve_plugin_skills_prefixes(&api, token).await?;
                 let mut groups: Vec<Vec<FetchedSkillFile>> = Vec::new();
                 for prefix in prefixes {
                     if let Some(files) = self
@@ -537,7 +336,7 @@ impl SkillFetcher for GitHostSkillFetcher {
         }
     }
 
-    /// See [`RepoApi::head_sha`] for which hosts answer this and which return
+    /// See [`RepoSource::head_sha`] for which hosts answer this and which return
     /// `Ok(None)`; a remote with no contents surface at all returns `Ok(None)`
     /// too, leaving the fetch to fail where it can name the reason.
     async fn fetch_version(
@@ -545,10 +344,10 @@ impl SkillFetcher for GitHostSkillFetcher {
         remote: &RepositoryRemote,
         token: Option<&str>,
     ) -> Result<Option<String>, SkillError> {
-        let Ok(api) = RepoApi::of(remote) else {
+        let Ok(api) = RepoSource::of(&self.drivers, remote).await else {
             return Ok(None);
         };
-        api.head_sha(&self.client, token, remote.url.as_str()).await
+        api.head_sha(token).await
     }
 
     async fn fetch_archive(
@@ -558,14 +357,14 @@ impl SkillFetcher for GitHostSkillFetcher {
         token: Option<&str>,
     ) -> Result<Vec<u8>, SkillError> {
         let git_url = remote.url.as_str();
-        let api = RepoApi::of(remote)?;
-        api.tarball(&self.client, version, token, git_url)
+        let api = RepoSource::of(&self.drivers, remote).await?;
+        api.tarball(version, token)
             .await?
             .ok_or_else(|| SkillError::Fetch {
                 git_url: git_url.to_string(),
                 message: format!(
                     "{} has no archive at {version}, or it cannot be read without a token",
-                    api.host.label()
+                    api.driver.definition.label
                 ),
             })
     }
@@ -578,41 +377,35 @@ impl GitHostSkillFetcher {
     /// but empty".
     async fn fetch_skills_at_prefix(
         &self,
-        api: &RepoApi,
+        api: &RepoSource,
         skills_prefix: &str,
         token: Option<&str>,
         remote_url: &str,
         skip_unreadable_entries: bool,
     ) -> Result<Option<Vec<FetchedSkillFile>>, SkillError> {
-        let Some(entries) = api
-            .list_dir(&self.client, skills_prefix, token, remote_url)
-            .await?
-        else {
+        let Some(entries) = api.list_dir(skills_prefix, token).await? else {
             return Ok(None);
         };
 
         let fetches = entries
             .into_iter()
-            .filter(|e| e.entry_type == "dir" || e.entry_type == "symlink")
+            .filter(|e| {
+                matches!(
+                    e.kind,
+                    DirectoryEntryKind::Directory | DirectoryEntryKind::Symlink
+                )
+            })
             .map(|entry| {
                 let api = api.clone();
                 let remote_url = remote_url.to_string();
-                let client = self.client.clone();
                 let token = token.map(str::to_string);
                 let skills_prefix = skills_prefix.to_string();
                 async move {
-                    let is_symlink = entry.entry_type == "symlink";
+                    let is_symlink = entry.kind == DirectoryEntryKind::Symlink;
                     let dir_name = entry.name;
                     let dir_path = if is_symlink {
-                        match resolve_symlink_dir(
-                            &client,
-                            &api,
-                            &skills_prefix,
-                            &dir_name,
-                            token.as_deref(),
-                            &remote_url,
-                        )
-                        .await
+                        match resolve_symlink_dir(&api, &skills_prefix, &dir_name, token.as_deref())
+                            .await
                         {
                             Ok(Some(path)) => path,
                             Ok(None) => return Ok(None),
@@ -636,10 +429,7 @@ impl GitHostSkillFetcher {
                         format!("{skills_prefix}/{dir_name}")
                     };
                     let path = format!("{dir_path}/SKILL.md");
-                    let content = match api
-                        .read_file(&client, &path, token.as_deref(), &remote_url)
-                        .await
-                    {
+                    let content = match api.read_file(&path, token.as_deref()).await {
                         Ok(content) => content,
                         Err(err)
                             if should_skip_skill_entry_fetch_error(
@@ -711,15 +501,14 @@ fn dedup_by_dir_name(groups: Vec<Vec<FetchedSkillFile>>) -> Vec<FetchedSkillFile
 /// directory; returns `Ok(None)` (entry skipped) if the target is missing,
 /// absolute, or escapes the repo root.
 async fn resolve_symlink_dir(
-    client: &Client,
-    api: &RepoApi,
+    api: &RepoSource,
     skills_prefix: &str,
     name: &str,
     token: Option<&str>,
-    git_url: &str,
 ) -> Result<Option<String>, SkillError> {
+    let git_url = api.git_url.as_str();
     let Some(target) = api
-        .symlink_target(client, &format!("{skills_prefix}/{name}"), token, git_url)
+        .symlink_target(&format!("{skills_prefix}/{name}"), token)
         .await?
     else {
         return Ok(None);
@@ -766,21 +555,16 @@ fn resolve_relative_path(base_dir: &str, target: &str) -> Option<String> {
 /// resolve relative to the repository root, matching both Codex's and Claude
 /// Code's marketplace.json conventions.
 async fn resolve_plugin_skills_prefixes(
-    client: &Client,
-    api: &RepoApi,
+    api: &RepoSource,
     token: Option<&str>,
-    git_url: &str,
 ) -> Result<Vec<String>, SkillError> {
-    if let Some(prefix) =
-        resolve_plugin_manifest_skills_prefix(client, api, "", token, git_url).await?
-    {
+    let git_url = api.git_url.as_str();
+    if let Some(prefix) = resolve_plugin_manifest_skills_prefix(api, "", token).await? {
         return Ok(vec![prefix]);
     }
 
-    let Some((marketplace_path, raw)) =
-        fetch_first_marketplace(client, api, token, git_url).await?
-    else {
-        api.ensure_readable(client, token, git_url).await?;
+    let Some((marketplace_path, raw)) = fetch_first_marketplace(api, token).await? else {
+        api.ensure_readable(token).await?;
         return Ok(vec!["skills".to_string()]);
     };
 
@@ -800,10 +584,9 @@ async fn resolve_plugin_skills_prefixes(
             message,
         })?;
         let plugin_root = plugin_root.trim_matches('/').to_string();
-        let prefix =
-            resolve_plugin_manifest_skills_prefix(client, api, &plugin_root, token, git_url)
-                .await?
-                .unwrap_or_else(|| join_repo_paths(&plugin_root, "skills"));
+        let prefix = resolve_plugin_manifest_skills_prefix(api, &plugin_root, token)
+            .await?
+            .unwrap_or_else(|| join_repo_paths(&plugin_root, "skills"));
         prefixes.push(prefix);
     }
 
@@ -815,16 +598,11 @@ async fn resolve_plugin_skills_prefixes(
 }
 
 async fn fetch_first_marketplace(
-    client: &Client,
-    api: &RepoApi,
+    api: &RepoSource,
     token: Option<&str>,
-    git_url: &str,
 ) -> Result<Option<(&'static str, String)>, SkillError> {
     for marketplace_path in PLUGIN_MARKETPLACE_PATHS {
-        if let Some(raw) = api
-            .read_file(client, marketplace_path, token, git_url)
-            .await?
-        {
+        if let Some(raw) = api.read_file(marketplace_path, token).await? {
             return Ok(Some((marketplace_path, raw)));
         }
     }
@@ -832,15 +610,14 @@ async fn fetch_first_marketplace(
 }
 
 async fn resolve_plugin_manifest_skills_prefix(
-    client: &Client,
-    api: &RepoApi,
+    api: &RepoSource,
     plugin_root: &str,
     token: Option<&str>,
-    git_url: &str,
 ) -> Result<Option<String>, SkillError> {
+    let git_url = api.git_url.as_str();
     for manifest_path in PLUGIN_MANIFEST_PATHS {
         let repo_path = join_repo_paths(plugin_root, manifest_path);
-        let Some(raw) = api.read_file(client, &repo_path, token, git_url).await? else {
+        let Some(raw) = api.read_file(&repo_path, token).await? else {
             continue;
         };
         let manifest: PluginManifest =
@@ -899,6 +676,7 @@ fn join_repo_paths(base: &str, child: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moatless_types::source_control::SourceControlProviderKind;
 
     struct StubFetcher {
         files: Vec<FetchedSkillFile>,
@@ -945,7 +723,7 @@ mod tests {
         let files = stub
             .fetch_skill_files(
                 &crate::repository::remote::resolve_remote(
-                    Some(RepositoryProvider::Github),
+                    Some(SourceControlProviderKind::Github),
                     "https://github.com/x/y.git".to_string(),
                 ),
                 SkillLayout::Workspace,
@@ -978,12 +756,11 @@ mod tests {
 
     #[tokio::test]
     async fn a_host_with_no_contents_surface_is_unsupported() {
-        let fetcher =
-            GitHostSkillFetcher::new(moatless_core::config::HttpConfig::default().git_content);
+        let fetcher = GitHostSkillFetcher::new(crate::fake_github::drivers("http://127.0.0.1:9"));
         let err = fetcher
             .fetch_skill_files(
                 &crate::repository::remote::resolve_remote(
-                    Some(RepositoryProvider::Gitlab),
+                    Some(moatless_types::source_control::SourceControlProviderKind::Gitlab),
                     "https://gitlab.com/foo/bar.git".to_string(),
                 ),
                 SkillLayout::Workspace,
@@ -997,77 +774,6 @@ mod tests {
             }
             other => panic!("expected UnsupportedProvider, got {other:?}"),
         }
-    }
-
-    fn api_of(provider: RepositoryProvider, url: &str) -> RepoApi {
-        RepoApi::of(&crate::repository::remote::resolve_remote(
-            Some(provider),
-            url.to_string(),
-        ))
-        .expect("a supported host")
-    }
-
-    #[test]
-    fn a_forgejo_repository_is_addressed_on_the_host_its_remote_names() {
-        // The instance is whatever the remote URL carries — "Forgejo" names no
-        // single host the way `api.github.com` does.
-        let api = api_of(
-            RepositoryProvider::Forgejo,
-            "https://git.example.com/juni/config-juni-dev.git",
-        );
-
-        assert_eq!(api.host, SkillHost::Forgejo);
-        assert_eq!(
-            api.contents_url(".claude/skills"),
-            "https://git.example.com/api/v1/repos/juni/config-juni-dev/contents/.claude/skills"
-        );
-        // The one endpoint that is not GitHub's: a typo here 404s, and
-        // `should_skip_skill_entry_fetch_error` swallows that into no skills.
-        assert_eq!(
-            api.file_url(".claude/skills/deploy/SKILL.md").0,
-            "https://git.example.com/api/v1/repos/juni/config-juni-dev/raw/.claude/skills/deploy/SKILL.md"
-        );
-        assert_eq!(api.host.authorization("fj-token"), "token fj-token");
-    }
-
-    #[test]
-    fn a_forgejo_remote_on_http_is_still_read_over_https() {
-        let api = api_of(
-            RepositoryProvider::Forgejo,
-            "http://git.example.com/juni/config-juni-dev",
-        );
-
-        assert!(api.root.starts_with("https://git.example.com/api/v1/"));
-    }
-
-    #[test]
-    fn a_github_repository_keeps_its_own_api_root_and_bearer_token() {
-        let api = api_of(RepositoryProvider::Github, "https://github.com/x/y.git");
-
-        assert_eq!(api.host, SkillHost::Github);
-        assert_eq!(
-            api.contents_url(".agents/skills"),
-            "https://api.github.com/repos/x/y/contents/.agents/skills"
-        );
-        assert_eq!(
-            api.file_url(".agents/skills/deploy/SKILL.md").0,
-            "https://api.github.com/repos/x/y/contents/.agents/skills/deploy/SKILL.md"
-        );
-        assert_eq!(api.host.authorization("gh-token"), "Bearer gh-token");
-    }
-
-    #[tokio::test]
-    async fn only_github_answers_a_cheap_version_probe() {
-        let fetcher =
-            GitHostSkillFetcher::new(moatless_core::config::HttpConfig::default().git_content);
-        let remote = crate::repository::remote::resolve_remote(
-            Some(RepositoryProvider::Forgejo),
-            "https://git.example.com/juni/config-juni-dev.git".to_string(),
-        );
-
-        // No request is made, so this passes without a reachable host: `None`
-        // tells plugin sync to fetch rather than trust a stored version.
-        assert_eq!(fetcher.fetch_version(&remote, None).await.unwrap(), None);
     }
 
     #[test]
@@ -1164,26 +870,6 @@ mod tests {
             join_repo_paths("plugins/moatless-skills/", "./skills"),
             "plugins/moatless-skills/skills"
         );
-    }
-
-    #[test]
-    fn symlink_object_deserialises_target() {
-        let json = r#"{
-            "name": "code-review",
-            "path": ".claude/skills/code-review",
-            "type": "symlink",
-            "target": "../../.agents/skills/code-review"
-        }"#;
-        let link: SymlinkObject = serde_json::from_str(json).unwrap();
-        assert_eq!(
-            link.target.as_deref(),
-            Some("../../.agents/skills/code-review")
-        );
-
-        // Directory objects carry `"target": null` — must not fail to parse.
-        let dir = r#"{"name": "skills", "type": "dir", "target": null}"#;
-        let link: SymlinkObject = serde_json::from_str(dir).unwrap();
-        assert!(link.target.is_none());
     }
 
     #[test]

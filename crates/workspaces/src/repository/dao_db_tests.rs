@@ -205,14 +205,14 @@ async fn soft_delete_releases_canonical_url(pool: PgPool) {
 
 #[sqlx::test]
 async fn reading_after_a_remote_update_rebuilds_the_host(pool: PgPool) {
-    use crate::repository::models::RepositoryProvider;
+    use crate::repository::models::SourceControlProviderKind;
     let dao = PgRepositoryDao(pool);
     let initial = make_repository_row("repo-remote", "user-1");
     dao.insert(&initial).await.unwrap();
     dao.update(
         "repo-remote",
         &RepositoryPatch {
-            provider: Some(Some(RepositoryProvider::Forgejo)),
+            provider: Some(Some(SourceControlProviderKind::Forgejo)),
             remote_url: Some(Some("https://git.internal/team/service.git".to_string())),
             ..Default::default()
         },
@@ -228,12 +228,12 @@ async fn reading_after_a_remote_update_rebuilds_the_host(pool: PgPool) {
     let remote = updated.remote.unwrap();
     assert_eq!(remote.url, "https://git.internal/team/service.git");
     let host = remote.host_repo.unwrap();
-    assert_eq!(host.provider(), RepositoryProvider::Forgejo);
+    assert_eq!(host.provider(), SourceControlProviderKind::Forgejo);
     assert_eq!(host.host(), "git.internal");
     assert_eq!(host.owner(), "team");
     assert_eq!(host.name(), "service");
     assert_eq!(
         initial.remote.unwrap().host_repo.unwrap().provider(),
-        RepositoryProvider::Github
+        SourceControlProviderKind::Github
     );
 }

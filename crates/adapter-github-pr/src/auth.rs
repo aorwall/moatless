@@ -13,7 +13,7 @@ use moatless_types::adapter::TaskBinding;
 use moatless_types::attribution::Attribution;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::loops::SubscriptionMatch;
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
@@ -93,7 +93,7 @@ impl GithubPrAuth {
         github_login: &str,
         rule: &SubscriptionMatch,
         users: &dyn ProviderIdentityLink,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<AuthenticatedGithub, AdapterError> {
         let user_id = resolve_sender_user(github_login, None, rule, users).await;
         let api = self.client_for(&Actor::of(&user_id), repo).await?;
@@ -105,7 +105,7 @@ impl GithubPrAuth {
         author_user_id: Option<&str>,
         binding: &TaskBinding,
         rule: Option<&SubscriptionMatch>,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<RepoWriter, AdapterError> {
         let actor = outbound_actor(author_user_id, binding, rule)?;
         let attribution = Attribution {
@@ -119,7 +119,7 @@ impl GithubPrAuth {
         &self,
         binding: &BindingContext,
         acting_user_id: &str,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<GithubPrApi, AdapterError> {
         let (api, _) = self
             .app_or_own(&reaction_actor(binding, acting_user_id), repo)
@@ -130,7 +130,7 @@ impl GithubPrAuth {
     pub(super) async fn client_for_live_status(
         &self,
         acting_user: &str,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<GithubPrApi, AdapterError> {
         self.client_for(&Actor::of(acting_user), repo).await
     }
@@ -140,7 +140,7 @@ impl GithubPrAuth {
     pub(super) async fn writer_for(
         &self,
         actor: &Actor,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
         attribution: &Attribution,
     ) -> Result<RepoWriter, AdapterError> {
         let (api, by_app) = self.app_or_own(actor, repo).await?;
@@ -170,7 +170,7 @@ impl GithubPrAuth {
     pub(super) async fn pull_request_openers(
         &self,
         actor: &Actor,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
         attribution: &Attribution,
     ) -> Result<(RepoWriter, Option<RepoWriter>), AdapterError> {
         let writer = self.writer_for(actor, repo, attribution).await?;
@@ -208,7 +208,7 @@ impl GithubPrAuth {
     async fn app_or_own(
         &self,
         actor: &Actor,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<(GithubPrApi, bool), AdapterError> {
         let app = self
             .git_host_tokens
@@ -229,7 +229,7 @@ impl GithubPrAuth {
     pub(super) async fn client_for(
         &self,
         actor: &Actor,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<GithubPrApi, AdapterError> {
         let token = self
             .git_host_tokens
@@ -383,7 +383,7 @@ pub(super) async fn resolve_task_github_api(
 ) -> Result<GithubPrApi, AdapterError> {
     adapter
         .auth()
-        .client_for(actor, &GitHostRepo::github(owner, repo_name))
+        .client_for(actor, &SourceControlRepo::github(owner, repo_name))
         .await
 }
 
@@ -397,7 +397,11 @@ pub(super) async fn resolve_pull_request_openers(
 ) -> Result<(RepoWriter, Option<RepoWriter>), AdapterError> {
     adapter
         .auth()
-        .pull_request_openers(actor, &GitHostRepo::github(owner, repo_name), attribution)
+        .pull_request_openers(
+            actor,
+            &SourceControlRepo::github(owner, repo_name),
+            attribution,
+        )
         .await
 }
 
@@ -411,7 +415,11 @@ pub(super) async fn resolve_task_github_writer(
 ) -> Result<RepoWriter, AdapterError> {
     adapter
         .auth()
-        .writer_for(actor, &GitHostRepo::github(owner, repo_name), attribution)
+        .writer_for(
+            actor,
+            &SourceControlRepo::github(owner, repo_name),
+            attribution,
+        )
         .await
 }
 
@@ -471,7 +479,7 @@ mod tests {
             &Actor::of("ada"),
             GitHostTokenError::Forbidden {
                 actor: Actor::of("ada"),
-                account: Box::new(GitHostRepo::github("acme", "repo").credential_account()),
+                account: Box::new(SourceControlRepo::github("acme", "repo").credential_account()),
                 source: "ada needs write access to acme/repo".into(),
             },
         );
@@ -514,7 +522,7 @@ mod tests {
         TaskBinding {
             id: "binding".into(),
             task_id: "task".into(),
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             subject_kind: "github_pr".into(),
             subject_key: "soaplabs/repo#42".into(),
             connection_id: "connection".into(),
@@ -686,7 +694,7 @@ mod tests {
             auth.client_for_reaction(
                 &binding_context(Some("filter-user")),
                 "caller",
-                &GitHostRepo::github("soaplabs", "repo"),
+                &SourceControlRepo::github("soaplabs", "repo"),
             )
             .await
             .is_ok()
@@ -703,7 +711,7 @@ mod tests {
             auth.client_for_reaction(
                 &binding_context(None),
                 "caller",
-                &GitHostRepo::github("soaplabs", "repo"),
+                &SourceControlRepo::github("soaplabs", "repo"),
             )
             .await
             .is_ok()
@@ -717,7 +725,7 @@ mod tests {
         let error = auth
             .client_for(
                 &Actor::of("unmapped-user"),
-                &GitHostRepo::github("soaplabs", "repo"),
+                &SourceControlRepo::github("soaplabs", "repo"),
             )
             .await
             .err()
@@ -745,7 +753,7 @@ mod tests {
         let error = auth
             .client_for(
                 &Actor::of("bot-user"),
-                &GitHostRepo::github("soaplabs", "repo"),
+                &SourceControlRepo::github("soaplabs", "repo"),
             )
             .await
             .err()
@@ -772,7 +780,7 @@ mod tests {
             } else {
                 Err(GitHostTokenError::NoCredential {
                     actor: actor.clone(),
-                    provider: moatless_types::git_host::RepositoryProvider::Github,
+                    provider: moatless_types::source_control::SourceControlProviderKind::Github,
                     host: None,
                 })
             }
@@ -789,7 +797,7 @@ mod tests {
         let (opener, fallback) = app_signed_auth(true)
             .pull_request_openers(
                 &Actor::of("ada-id"),
-                &GitHostRepo::github("acme", "repo"),
+                &SourceControlRepo::github("acme", "repo"),
                 &Attribution::of_caller("ada-id", None, None),
             )
             .await
@@ -806,7 +814,7 @@ mod tests {
         let (opener, fallback) = app_signed_auth(false)
             .pull_request_openers(
                 &Actor::of("ada-id"),
-                &GitHostRepo::github("acme", "repo"),
+                &SourceControlRepo::github("acme", "repo"),
                 &Attribution::of_caller("ada-id", None, None),
             )
             .await

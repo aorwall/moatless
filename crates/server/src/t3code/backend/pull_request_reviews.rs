@@ -21,11 +21,12 @@ use moatless_types::pull_request_conversation::{
     PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
     ReviewThreadCommentPage,
 };
-use moatless_workspace_types::repository::RepositoryProvider;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 use std::sync::Arc;
 
 #[async_trait]
 impl PullRequestReviewSource for AppStateBoundPullRequests {
+    /// arch-allow(provider-kind-branch): T3 pull-request reviews read GitHub only until Phase 1.
     async fn project_repositories(
         &self,
         viewer: &ScopeContext,
@@ -48,7 +49,7 @@ impl PullRequestReviewSource for AppStateBoundPullRequests {
                 .map_err(store)?;
             if let Some(repo) = repository
                 .and_then(|repository| repository.remote?.host_repo)
-                .filter(|repo| repo.provider() == RepositoryProvider::Github)
+                .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
             {
                 repositories.push(format!("{}/{}", repo.owner(), repo.name()));
             }
@@ -56,6 +57,7 @@ impl PullRequestReviewSource for AppStateBoundPullRequests {
         Ok(repositories)
     }
 
+    /// arch-allow(provider-kind-branch): T3 pull-request reviews read GitHub only until Phase 1.
     async fn task_repositories(
         &self,
         viewer: &ScopeContext,
@@ -84,7 +86,7 @@ impl PullRequestReviewSource for AppStateBoundPullRequests {
             if let Some(repo) = repository
                 .remote
                 .and_then(|remote| remote.host_repo)
-                .filter(|repo| repo.provider() == RepositoryProvider::Github)
+                .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
             {
                 repositories.push(format!("{}/{}", repo.owner(), repo.name()));
             }

@@ -22,7 +22,10 @@ const COMMENT_EDITED_PREFIX: &str = "github:ic-edited:";
 /// `github:ic-edited:<owner>/<repo>#<number>:<id>:<digest>` - conversation
 /// comment `id` edited to the body [`edit_digest`] digests as `comment`.
 pub(super) fn issue_comment_edited(subject: &GithubPrSubject, id: u64, digest: &str) -> String {
-    format!("{COMMENT_EDITED_PREFIX}{}:{id}:{digest}", subject.key())
+    format!(
+        "{COMMENT_EDITED_PREFIX}{}:{id}:{digest}",
+        subject.legacy_key()
+    )
 }
 
 /// `github:ic-edit:<owner>/<repo>:<digest>` - a conversation comment body the
@@ -48,7 +51,7 @@ pub(super) fn review(id: u64) -> String {
 
 /// `github:pr:<action>:<owner>/<repo>#<number>[:<sha>]` - PR-level event.
 pub(super) fn pr_event(action: &str, subject: &GithubPrSubject, sha: Option<&str>) -> String {
-    let key = subject.key();
+    let key = subject.legacy_key();
     match sha {
         Some(s) if !s.is_empty() => format!("github:pr:{action}:{key}:{s}"),
         _ => format!("github:pr:{action}:{key}"),
@@ -213,7 +216,7 @@ pub(super) fn pipeline_passed(owner: &str, repo: &str, sha: &str) -> String {
 /// Keyed by the PR head sha: re-checking the same head is deduped, but a new
 /// push that is still conflicted re-notifies.
 pub(super) fn merge_conflict(subject: &GithubPrSubject, sha: &str) -> String {
-    let key = subject.key();
+    let key = subject.legacy_key();
     if sha.is_empty() {
         format!("github:conflict:{key}")
     } else {

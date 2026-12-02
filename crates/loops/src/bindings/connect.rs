@@ -257,7 +257,7 @@ impl Connector {
             .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("github_pr".into()))?;
         self.connect_binding_optional_subscription(
             adapter_destination,
-            AdapterKind::GithubPr.as_str(),
+            AdapterKind::PullRequest.as_str(),
             source_id,
             task_id,
             "",

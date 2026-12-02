@@ -5,8 +5,8 @@ use std::sync::Arc;
 use moatless_core::proxy_rules::NormalPath;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_sandbox_control::secrets::resolve_task_actor;
-use moatless_types::git_host::GitHostAccount;
 use moatless_types::http::HttpStreamTimeouts;
+use moatless_types::source_control::SourceControlAccount;
 use moatless_workspace_ports::WorkspaceResolver;
 use tracing::warn;
 
@@ -128,7 +128,7 @@ impl ForgejoProxy {
             &scope.user,
         )
         .await;
-        let account = GitHostAccount::Forgejo {
+        let account = SourceControlAccount::Forgejo {
             host: host.to_string(),
         };
         self.git_host_tokens

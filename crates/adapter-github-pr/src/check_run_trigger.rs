@@ -710,7 +710,7 @@ impl GithubPrInboundRouter {
         let user_id =
             super::auth::resolve_sender_user(author, None, rule, self.users.as_ref()).await;
         InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: rule.source_matcher.clone(),
             thread_id: None,
             message_thread_id: request.pr_number.to_string(),

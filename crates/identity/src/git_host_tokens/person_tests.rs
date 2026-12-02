@@ -139,8 +139,8 @@ async fn issuer(people: &[(&str, ProviderToken)]) -> (GitHostTokens, Requests) {
     (tokens, requests)
 }
 
-fn repo() -> GitHostAccount {
-    GitHostAccount::Github {
+fn repo() -> SourceControlAccount {
+    SourceControlAccount::Github {
         owner: "acme".into(),
         repository: Some("repo".into()),
     }
@@ -232,7 +232,7 @@ async fn a_person_who_never_connected_github_is_asked_to() {
 #[tokio::test]
 async fn a_person_never_gets_a_token_for_a_whole_account() {
     let (tokens, _) = issuer(&[("u_ada", person_row("ada"))]).await;
-    let account = GitHostAccount::Github {
+    let account = SourceControlAccount::Github {
         owner: "acme".into(),
         repository: None,
     };
@@ -257,7 +257,7 @@ async fn a_bot_running_its_own_work_keeps_the_installation_token() {
 #[tokio::test]
 async fn an_owner_the_app_is_not_installed_on_is_out_of_reach_not_broken() {
     let (tokens, _) = issuer(&[("ada", person_row("ada"))]).await;
-    let elsewhere = |repository: Option<&str>| GitHostAccount::Github {
+    let elsewhere = |repository: Option<&str>| SourceControlAccount::Github {
         owner: "openai".into(),
         repository: repository.map(str::to_string),
     };

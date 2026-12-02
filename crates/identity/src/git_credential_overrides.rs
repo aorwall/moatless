@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use moatless_types::git_host::RepositoryProvider;
+use moatless_types::source_control::SourceControlProviderKind;
 use moatless_types::store::StoreError;
 
 /// Credentials that override a user's own git-host connection.
@@ -9,6 +9,6 @@ pub trait GitCredentialOverrides: Send + Sync {
     async fn token(
         &self,
         workspace_id: &str,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
     ) -> Result<Option<String>, StoreError>;
 }

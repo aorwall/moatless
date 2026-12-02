@@ -1,11 +1,11 @@
 //! The repository a proxied GitHub request names, which its token is minted
 //! for.
 
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 use serde::Deserialize;
 
 /// The repository a REST `path_and_query` addresses: `/repos/{owner}/{repo}…`.
-pub fn from_path(path_and_query: &str) -> Option<GitHostRepo> {
+pub fn from_path(path_and_query: &str) -> Option<SourceControlRepo> {
     let path = path_and_query.split('?').next()?;
     let mut segments = path.strip_prefix("/repos/")?.split('/');
     repository(segments.next()?, segments.next()?)
@@ -29,7 +29,7 @@ struct GraphqlVariables {
 /// The repository a GraphQL request's variables name.
 ///
 /// A mutation addressing a node by id names none.
-pub fn from_graphql(body: &[u8]) -> Option<GitHostRepo> {
+pub fn from_graphql(body: &[u8]) -> Option<SourceControlRepo> {
     let variables = serde_json::from_slice::<GraphqlRequest>(body)
         .ok()?
         .variables?;
@@ -39,21 +39,21 @@ pub fn from_graphql(body: &[u8]) -> Option<GitHostRepo> {
     )
 }
 
-fn repository(owner: &str, name: &str) -> Option<GitHostRepo> {
+fn repository(owner: &str, name: &str) -> Option<SourceControlRepo> {
     let valid = |part: &str| {
         !part.is_empty()
             && part
                 .chars()
                 .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
     };
-    (valid(owner) && valid(name)).then(|| GitHostRepo::github(owner, name))
+    (valid(owner) && valid(name)).then(|| SourceControlRepo::github(owner, name))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    fn slug(repo: Option<GitHostRepo>) -> Option<String> {
+    fn slug(repo: Option<SourceControlRepo>) -> Option<String> {
         repo.map(|repo| repo.to_string())
     }
 

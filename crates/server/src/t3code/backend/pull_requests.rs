@@ -10,7 +10,11 @@ use moatless_t3code::ports::{
 };
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::TaskBinding;
-use moatless_types::pull_request_key::{parse_pull_request_key, pull_request_key};
+use moatless_types::pull_request_key::{
+    PULL_REQUEST_SUBJECT_KIND, is_pull_request_subject_kind, parse_pull_request_key,
+    pull_request_key,
+};
+use moatless_types::source_control::{GITHUB_HOST, PullRequestRef};
 
 pub struct AppStateBoundPullRequests(pub AppState);
 
@@ -24,7 +28,7 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         for binding in bindings.into_iter().filter(|binding| {
             binding.active
                 && binding.adapter_kind == moatless_types::adapter::AdapterKind::Github
-                && binding.subject_kind == "github_pr"
+                && is_pull_request_subject_kind(&binding.subject_kind)
         }) {
             if let Some(pr) = bound_pull_request_from_binding(&binding) {
                 bound.push(pr);
@@ -48,11 +52,20 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
     }
 
     async fn tasks_bound_to(&self, repository: &str, number: u64) -> Vec<String> {
-        let subject_key = pull_request_key(repository, number);
+        let Some((owner, repo)) = repository.split_once('/') else {
+            return Vec::new();
+        };
+        let subject_key = pull_request_key(&PullRequestRef {
+            provider: moatless_types::source_control::SourceControlProviderKind::Github,
+            host: GITHUB_HOST.to_string(),
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+            number,
+        });
         let Ok(bindings) = self
             .0
             .task_bindings
-            .for_subject("github", "github_pr", &subject_key)
+            .for_subject("github", PULL_REQUEST_SUBJECT_KIND, &subject_key)
             .await
         else {
             return Vec::new();
@@ -168,6 +181,8 @@ impl AppStateBoundPullRequests {
 
     /// The `owner/repo` a repository's GitHub remote names, if the viewer can
     /// be shown the repository and it is a GitHub remote.
+    ///
+    /// arch-allow(provider-kind-branch): T3 pull-request writes reach GitHub only until Phase 1.
     async fn github_owner_repo(
         &self,
         viewer: &ScopeContext,
@@ -184,7 +199,8 @@ impl AppStateBoundPullRequests {
         remote
             .host_repo
             .filter(|repo| {
-                repo.provider() == moatless_workspace_types::repository::RepositoryProvider::Github
+                repo.provider()
+                    == moatless_workspace_types::repository::SourceControlProviderKind::Github
             })
             .map(|repo| (repo.owner().to_string(), repo.name().to_string()))
             .ok_or_else(|| {
@@ -239,7 +255,8 @@ fn resolved_pull_request(
 /// surface reports. `None` when the persisted blob predates base and head, so
 /// the toolbar shows no pull request rather than one with blank branches.
 fn bound_pull_request_from_binding(binding: &TaskBinding) -> Option<BoundPullRequest> {
-    let (repository, number) = parse_pull_request_key(&binding.subject_key)?;
+    let pull_request = parse_pull_request_key(&binding.subject_key)?;
+    let (repository, number) = (pull_request.repository(), pull_request.number);
     let raw = binding.external_status_raw.as_ref()?;
     let non_empty = |key: &str| {
         raw.get(key)

@@ -21,7 +21,7 @@ use moatless_loops::bindings::operations::Bindings;
 use moatless_ports::identity::ProviderIdentityLink;
 use moatless_types::adapter::AdapterConnection;
 use moatless_types::loops::SubscriptionMatch;
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
 use super::config::{CreateOn, FilterKey, GithubPrRuleConfig};
@@ -241,7 +241,11 @@ pub(crate) async fn receive(
         .filter(|observation| observation.reads_live())
     {
         if task_bindings
-            .for_subject("github", "github_pr", &observation.subject_key())
+            .for_subject(
+                "github",
+                crate::subject::SUBJECT_KIND,
+                &observation.subject_key(),
+            )
             .await
             .is_ok_and(|bindings| !bindings.is_empty())
         {
@@ -254,7 +258,7 @@ pub(crate) async fn receive(
             .auth()
             .client_for_live_status(
                 rule_for_parse.effective_user_id(),
-                &GitHostRepo::github(owner, repo),
+                &SourceControlRepo::github(owner, repo),
             )
             .await
             .inspect_err(|error| {

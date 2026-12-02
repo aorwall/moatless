@@ -1,6 +1,9 @@
 //! Durable adapter-event deduplication.
 
 use moatless_core::db::DbPool;
+use sqlx::AssertSqlSafe;
+
+use crate::bindings::dao::{subject_forms, subject_match};
 
 pub(crate) struct EventReceipts(DbPool);
 
@@ -52,15 +55,24 @@ impl EventReceipts {
         adapter_kind: &str,
         external_event_id: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
+        let forms = subject_forms(subject_kind, subject_key);
+        // A claim held under the subject's other form is a claim on it too.
+        let result = sqlx::query(AssertSqlSafe(format!(
             r#"INSERT INTO adapter_task_creation_claims
                (loop_id, subject_kind, subject_key, adapter_kind, external_event_id)
-               VALUES ($1, $2, $3, $4, $5)
+               SELECT $1, $2, $3, $6, $7
+               WHERE NOT EXISTS (
+                   SELECT 1 FROM adapter_task_creation_claims
+                   WHERE loop_id = $1 AND {}
+               )
                ON CONFLICT (loop_id, subject_kind, subject_key) DO NOTHING"#,
-        )
+            subject_match(2)
+        )))
         .bind(loop_id)
-        .bind(subject_kind)
-        .bind(subject_key)
+        .bind(&forms[0])
+        .bind(&forms[1])
+        .bind(&forms[2])
+        .bind(&forms[3])
         .bind(adapter_kind)
         .bind(external_event_id)
         .execute(&self.0)
@@ -77,13 +89,17 @@ impl EventReceipts {
         subject_key: &str,
         task_id: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
-            r#"UPDATE adapter_task_creation_claims SET task_id = $4
-               WHERE loop_id = $1 AND subject_kind = $2 AND subject_key = $3"#,
-        )
+        let forms = subject_forms(subject_kind, subject_key);
+        sqlx::query(AssertSqlSafe(format!(
+            r#"UPDATE adapter_task_creation_claims SET task_id = $6
+               WHERE loop_id = $1 AND {}"#,
+            subject_match(2)
+        )))
         .bind(loop_id)
-        .bind(subject_kind)
-        .bind(subject_key)
+        .bind(&forms[0])
+        .bind(&forms[1])
+        .bind(&forms[2])
+        .bind(&forms[3])
         .bind(task_id)
         .execute(&self.0)
         .await?;
@@ -97,13 +113,18 @@ impl EventReceipts {
         subject_kind: &str,
         subject_key: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        let task_id: Option<Option<String>> = sqlx::query_scalar(
+        let forms = subject_forms(subject_kind, subject_key);
+        let task_id: Option<Option<String>> = sqlx::query_scalar(AssertSqlSafe(format!(
             r#"SELECT task_id FROM adapter_task_creation_claims
-               WHERE loop_id = $1 AND subject_kind = $2 AND subject_key = $3"#,
-        )
+               WHERE loop_id = $1 AND {}
+               ORDER BY claimed_at ASC LIMIT 1"#,
+            subject_match(2)
+        )))
         .bind(loop_id)
-        .bind(subject_kind)
-        .bind(subject_key)
+        .bind(&forms[0])
+        .bind(&forms[1])
+        .bind(&forms[2])
+        .bind(&forms[3])
         .fetch_optional(&self.0)
         .await?;
         Ok(task_id.flatten())
@@ -122,15 +143,19 @@ impl EventReceipts {
         adapter_kind: &str,
         external_event_id: Option<&str>,
     ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
+        let forms = subject_forms(subject_kind, subject_key);
+        let result = sqlx::query(AssertSqlSafe(format!(
             r#"UPDATE adapter_task_creation_claims
-               SET task_id = NULL, adapter_kind = $5, external_event_id = $6, claimed_at = now()
-               WHERE loop_id = $1 AND subject_kind = $2 AND subject_key = $3
-                 AND task_id = $4"#,
-        )
+               SET task_id = NULL, adapter_kind = $7, external_event_id = $8, claimed_at = now()
+               WHERE loop_id = $1 AND {}
+                 AND task_id = $6"#,
+            subject_match(2)
+        )))
         .bind(loop_id)
-        .bind(subject_kind)
-        .bind(subject_key)
+        .bind(&forms[0])
+        .bind(&forms[1])
+        .bind(&forms[2])
+        .bind(&forms[3])
         .bind(stale_task_id)
         .bind(adapter_kind)
         .bind(external_event_id)
@@ -149,14 +174,18 @@ impl EventReceipts {
         subject_kind: &str,
         subject_key: &str,
     ) -> Result<(), sqlx::Error> {
-        sqlx::query(
+        let forms = subject_forms(subject_kind, subject_key);
+        sqlx::query(AssertSqlSafe(format!(
             r#"DELETE FROM adapter_task_creation_claims
-               WHERE loop_id = $1 AND subject_kind = $2 AND subject_key = $3
+               WHERE loop_id = $1 AND {}
                  AND task_id IS NULL"#,
-        )
+            subject_match(2)
+        )))
         .bind(loop_id)
-        .bind(subject_kind)
-        .bind(subject_key)
+        .bind(&forms[0])
+        .bind(&forms[1])
+        .bind(&forms[2])
+        .bind(&forms[3])
         .execute(&self.0)
         .await?;
         Ok(())

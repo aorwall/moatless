@@ -499,22 +499,24 @@ mod tests {
         .expect("owner may set");
 
         use moatless_identity::git_credential_overrides::GitCredentialOverrides;
-        use moatless_types::git_host::RepositoryProvider;
+        use moatless_types::source_control::SourceControlProviderKind;
 
         assert_eq!(
-            svc.token("ws_1", RepositoryProvider::Gitlab)
+            svc.token("ws_1", SourceControlProviderKind::Gitlab)
                 .await
                 .unwrap()
                 .as_deref(),
             Some("glpat_workspace")
         );
         assert_eq!(
-            svc.token("ws_1", RepositoryProvider::Github).await.unwrap(),
+            svc.token("ws_1", SourceControlProviderKind::Github)
+                .await
+                .unwrap(),
             None,
             "a Workspace cannot pin GitHub"
         );
         assert_eq!(
-            svc.token("another_workspace", RepositoryProvider::Gitlab)
+            svc.token("another_workspace", SourceControlProviderKind::Gitlab)
                 .await
                 .unwrap(),
             None
@@ -697,7 +699,7 @@ mod tests {
             moatless_identity::git_credential_overrides::GitCredentialOverrides::token(
                 &stale,
                 "ws_1",
-                moatless_types::git_host::RepositoryProvider::Gitlab,
+                moatless_types::source_control::SourceControlProviderKind::Gitlab,
             )
             .await
             .is_err(),

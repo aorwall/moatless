@@ -19,7 +19,7 @@ A review Loop is a `LOOP.md` under `.moatless/loops/<name>/` in the repository. 
 
 ```yaml
 ---
-on: github_pr                 # subscribe to the GitHub PR adapter
+on: pull_request              # subscribe to pull request events
 name: Full-Repo Code Review
 workspace: moatless-global    # the workspace the review task runs in
 agentProfile: claude-code

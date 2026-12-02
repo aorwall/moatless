@@ -12,13 +12,13 @@ use moatless_ports::identity::{
 };
 use moatless_types::access_control::Scope;
 use moatless_types::attribution::Attribution;
-use moatless_types::git_host::GitHostAccount;
+use moatless_types::source_control::SourceControlAccount;
 use moatless_workspace_ports::{
     MockWorkspaceCredentialReader, MockWorkspaceResolver, RepoPlacement, WorkspaceCredentialReader,
     WorkspaceResolver,
 };
 use moatless_workspace_types::repository::{
-    GitHostRepo, Repository, RepositoryKind, RepositoryProvider, RepositoryRemote,
+    Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
 
 use moatless_core::proxy_rules::ProxyPolicyMode;
@@ -37,7 +37,7 @@ const GENERATION: i64 = 2;
 /// The token the fake GitHub accepts, and the issuer hands out, at the moment.
 type LiveToken = Arc<Mutex<String>>;
 
-fn repository(provider: RepositoryProvider, host_repo: GitHostRepo) -> Repository {
+fn repository(provider: SourceControlProviderKind, host_repo: SourceControlRepo) -> Repository {
     Repository {
         id: "repo-1".to_string(),
         name: "repo".to_string(),
@@ -60,8 +60,8 @@ fn repository(provider: RepositoryProvider, host_repo: GitHostRepo) -> Repositor
 
 fn github_repository() -> Repository {
     repository(
-        RepositoryProvider::Github,
-        GitHostRepo::github("owner", "repo"),
+        SourceControlProviderKind::Github,
+        SourceControlRepo::github("owner", "repo"),
     )
 }
 
@@ -285,7 +285,7 @@ async fn an_identity_that_has_not_connected_github_gets_a_message_not_a_502() {
     tokens.expect_token().returning(|actor, _| {
         Err(GitHostTokenError::NoCredential {
             actor: actor.clone(),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             host: None,
         })
     });
@@ -307,9 +307,9 @@ async fn an_identity_that_has_not_connected_github_gets_a_message_not_a_502() {
 #[tokio::test]
 async fn a_workspace_with_no_github_repository_gets_a_message_not_a_502() {
     let forgejo = repository(
-        RepositoryProvider::Forgejo,
-        GitHostRepo::new(
-            RepositoryProvider::Forgejo,
+        SourceControlProviderKind::Forgejo,
+        SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
             "git.example.com",
             "owner",
             "repo",
@@ -432,7 +432,7 @@ async fn the_route_refuses_a_request_without_a_valid_task_token() {
 fn per_repository_issuer(refused: &'static str) -> Arc<dyn GitHostTokenIssuer> {
     let mut tokens = MockGitHostTokenIssuer::new();
     tokens.expect_token().returning(move |actor, account| {
-        let GitHostAccount::Github {
+        let SourceControlAccount::Github {
             repository: Some(repository),
             ..
         } = account
@@ -705,7 +705,7 @@ fn app_issuer(refused: &'static str) -> Arc<dyn GitHostTokenIssuer> {
             if repository == refused {
                 return Err(GitHostTokenError::Forbidden {
                     actor: actor.clone(),
-                    account: Box::new(GitHostAccount::Github {
+                    account: Box::new(SourceControlAccount::Github {
                         owner: owner.to_string(),
                         repository: Some(repository.to_string()),
                     }),

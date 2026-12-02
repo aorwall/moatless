@@ -58,7 +58,9 @@ async fn a_host_reached_only_by_a_token_is_listed(pool: PgPool) {
                     kms_key_id: "kms".into(),
                     encryption_version: 1,
                 },
+                ca_bundle_pem: None,
             },
+            false,
             "admin",
         )
         .await
@@ -95,4 +97,37 @@ async fn a_host_reached_only_by_a_token_is_listed(pool: PgPool) {
             status("registered.example.com", None),
         ]
     );
+}
+
+/// A re-registration that keeps the bundle leaves it stored, and one that
+/// sends none clears it.
+#[sqlx::test]
+async fn a_re_registration_keeps_or_clears_the_ca_bundle(pool: PgPool) {
+    let dao = PgForgejoInstanceDao(pool);
+    let record = |ca_bundle_pem: Option<&str>| ForgejoInstanceRecord {
+        id: "fi-1".into(),
+        host: "ca.example.com".into(),
+        client_id: "client".into(),
+        client_secret: EncryptedSecretValue {
+            value_ciphertext: vec![1],
+            encryption_nonce: vec![2],
+            encrypted_data_key: vec![3],
+            kms_key_id: "kms".into(),
+            encryption_version: 1,
+        },
+        ca_bundle_pem: ca_bundle_pem.map(str::to_string),
+    };
+    let (_, stored) = dao
+        .upsert(&record(Some("pem")), false, "admin")
+        .await
+        .unwrap();
+    assert_eq!(stored.as_deref(), Some("pem"));
+    let (_, kept) = dao.upsert(&record(None), true, "admin").await.unwrap();
+    assert_eq!(kept.as_deref(), Some("pem"));
+    assert_eq!(
+        dao.ca_bundle("ca.example.com").await.unwrap().as_deref(),
+        Some("pem")
+    );
+    let (_, cleared) = dao.upsert(&record(None), false, "admin").await.unwrap();
+    assert_eq!(cleared, None);
 }

@@ -10,16 +10,18 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use serde::Deserialize;
 use tracing::info;
 
 use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::db::DbPool;
 use moatless_ports::identity::GitHostTokenIssuer;
+use moatless_ports::source_control::{
+    OrganizationListing, OrganizationRepository, SourceControlError,
+};
+use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
-use moatless_types::git_host::GitHostAccount;
-use moatless_types::http::HttpTimeouts;
-use moatless_workspace_types::repository::{RepositoryKind, RepositoryProvider};
+use moatless_types::source_control::{GITHUB_HOST, SourceControlAccount};
+use moatless_workspace_types::repository::{RepositoryKind, SourceControlProviderKind};
 
 use super::error::RepositoryError;
 use super::models::{Repository, RepositoryPatch};
@@ -27,36 +29,6 @@ use super::operations::Repositories;
 use super::remote::normalize_remote_url;
 use super::schemas::CreateRepositoryRequest;
 use crate::workspace::git_sync::GitSyncService;
-
-/// GitHub's largest page.
-const PAGE_SIZE: usize = 100;
-
-/// One repository in a listing, or `GET /repos/{owner}/{name}`'s answer.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct OrgRepo {
-    name: String,
-    html_url: String,
-    #[serde(default)]
-    archived: bool,
-    #[serde(default)]
-    disabled: bool,
-    owner: Option<RepoOwner>,
-    default_branch: Option<String>,
-    description: Option<String>,
-}
-
-#[derive(Debug, Clone, Deserialize)]
-struct RepoOwner {
-    login: String,
-}
-
-/// An account's repositories, and whether they are all of them.
-struct Listing {
-    repos: Vec<OrgRepo>,
-    /// `false` for `/users/{account}/repos`, which lists public repositories
-    /// only, so an unlisted repository says nothing about whether it exists.
-    complete: bool,
-}
 
 /// What `GET /repos/{owner}/{name}` says about a repository a listing left out.
 #[derive(Debug, PartialEq, Eq)]
@@ -66,16 +38,10 @@ enum Unlisted {
     Kept(String),
 }
 
-impl OrgRepo {
-    fn is_live(&self) -> bool {
-        !self.archived && !self.disabled
-    }
-}
-
 /// What one organization's listing asks of the registry.
 #[derive(Default)]
 pub(crate) struct OrgPlan {
-    pub(crate) register: Vec<OrgRepo>,
+    pub(crate) register: Vec<OrganizationRepository>,
     /// A known repository whose default branch or description GitHub reports
     /// differently.
     pub(crate) refresh: Vec<(String, RepositoryPatch)>,
@@ -106,15 +72,17 @@ pub struct OrgSyncSummary {
 /// Only a global, GitHub-hosted repository whose host owner is `org` is
 /// compared, so a user's own registration of an organization repository is
 /// never refreshed or removed.
-pub(crate) fn plan(org: &str, listed: &[OrgRepo], known: &[Repository]) -> OrgPlan {
+pub(crate) fn plan(org: &str, listed: &[OrganizationRepository], known: &[Repository]) -> OrgPlan {
     let ours: Vec<&Repository> = known
         .iter()
-        .filter(|r| r.scope == Scope::Global && r.provider == Some(RepositoryProvider::Github))
+        .filter(|r| r.scope == Scope::Global)
         .filter(|r| {
             r.remote
                 .as_ref()
                 .and_then(|remote| remote.host_repo.as_ref())
-                .is_some_and(|host| host.owner().eq_ignore_ascii_case(org))
+                .is_some_and(|host| {
+                    host.host() == GITHUB_HOST && host.owner().eq_ignore_ascii_case(org)
+                })
         })
         .collect();
     let url_key = |r: &Repository| {
@@ -131,7 +99,7 @@ pub(crate) fn plan(org: &str, listed: &[OrgRepo], known: &[Repository]) -> OrgPl
         let existing = ours
             .iter()
             .find(|r| url_key(r).as_deref() == Some(key.as_str()));
-        if !repo.is_live() {
+        if repo.archived {
             plan.remove.extend(existing.map(|r| r.id.clone()));
             continue;
         }
@@ -183,20 +151,17 @@ pub(crate) fn plan(org: &str, listed: &[OrgRepo], known: &[Repository]) -> OrgPl
 fn judge_unlisted(
     org: &str,
     name: &str,
-    status: reqwest::StatusCode,
-    repo: Option<&OrgRepo>,
+    answer: Result<Option<OrganizationRepository>, SourceControlError>,
 ) -> Unlisted {
-    match (status, repo) {
-        (reqwest::StatusCode::NOT_FOUND, _) => {
-            Unlisted::Kept("404: deleted, or hidden from the token".to_string())
-        }
-        (status, Some(repo)) if status.is_success() => {
-            if !repo.is_live() {
+    match answer {
+        Ok(None) => Unlisted::Kept("404: deleted, or hidden from the token".to_string()),
+        Ok(Some(repo)) => {
+            if repo.archived {
                 Unlisted::Gone("archived")
             } else if repo
-                .owner
+                .owner_login
                 .as_ref()
-                .is_some_and(|owner| !owner.login.eq_ignore_ascii_case(org))
+                .is_some_and(|owner| !owner.eq_ignore_ascii_case(org))
             {
                 Unlisted::Gone("transferred")
             } else if !repo.name.eq_ignore_ascii_case(name) {
@@ -205,7 +170,7 @@ fn judge_unlisted(
                 Unlisted::Kept("GitHub still serves it; the listing left it out".to_string())
             }
         }
-        (status, _) => Unlisted::Kept(format!("GitHub answered {status}")),
+        Err(e) => Unlisted::Kept(e.to_string()),
     }
 }
 
@@ -215,8 +180,7 @@ pub struct OrgSync {
     git_sync: Arc<GitSyncService>,
     db: DbPool,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    http: reqwest::Client,
-    github_api_base: String,
+    drivers: Arc<SourceControlDrivers>,
     orgs: Vec<String>,
     /// Whose GitHub credential lists the organizations, and who is recorded as
     /// each registration's creator, so `DefaultBranchWatch` reads it with the
@@ -231,8 +195,7 @@ impl OrgSync {
         git_sync: Arc<GitSyncService>,
         db: DbPool,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-        timeouts: HttpTimeouts,
-        github_api_base: String,
+        drivers: Arc<SourceControlDrivers>,
         config: &WorkspaceSyncConfig,
     ) -> Option<Self> {
         let acting_user_id = config.github_org_sync_user_id.clone()?;
@@ -244,8 +207,7 @@ impl OrgSync {
             git_sync,
             db,
             git_host_tokens,
-            http: super::config_reader::client(timeouts),
-            github_api_base,
+            drivers,
             orgs: config.github_orgs.clone(),
             acting_user_id,
         })
@@ -266,7 +228,7 @@ impl OrgSync {
         #[expect(clippy::disallowed_methods, reason = "the org sync acts for no caller")]
         let system = ScopeContext::system();
         let known = self.repositories.list_all(&system).await?;
-        let mut plan = plan(org, &listing.repos, &known);
+        let mut plan = plan(org, &listing.repositories, &known);
 
         let mut summary = OrgSyncSummary::default();
         for (id, owner, name) in std::mem::take(&mut plan.unlisted) {
@@ -318,17 +280,25 @@ impl OrgSync {
     }
 
     async fn confirm_unlisted(&self, org: &str, owner: &str, name: &str, token: &str) -> Unlisted {
-        let resp = match self.get(&format!("repos/{owner}/{name}"), token).await {
-            Ok(resp) => resp,
-            Err(e) => return Unlisted::Kept(e.to_string()),
+        let answer = match self.github().await {
+            Ok(driver) => {
+                driver
+                    .source_control
+                    .owner_repository(owner, name, token)
+                    .await
+            }
+            Err(e) => Err(e),
         };
-        let status = resp.status();
-        let repo = if status.is_success() {
-            resp.json::<OrgRepo>().await.ok()
-        } else {
-            None
-        };
-        judge_unlisted(org, name, status, repo.as_ref())
+        judge_unlisted(org, name, answer)
+    }
+
+    /// The GitHub driver: `github_orgs` names GitHub organizations only.
+    async fn github(
+        &self,
+    ) -> Result<Arc<moatless_ports::source_control::SourceControlDriver>, SourceControlError> {
+        self.drivers
+            .for_host(SourceControlProviderKind::Github, GITHUB_HOST)
+            .await
     }
 
     /// Register `repo` as a global repository, which syncs its Workspaces.
@@ -339,7 +309,7 @@ impl OrgSync {
     async fn register(
         &self,
         admin: &ScopeContext,
-        repo: &OrgRepo,
+        repo: &OrganizationRepository,
     ) -> Result<bool, RepositoryError> {
         let key = normalize_remote_url(&repo.html_url);
         if self
@@ -360,7 +330,7 @@ impl OrgSync {
                 remote_url: Some(repo.html_url.clone()),
                 default_branch: repo.default_branch.clone(),
                 description: repo.description.clone().filter(|d| !d.is_empty()),
-                provider: Some(RepositoryProvider::Github),
+                provider: Some(SourceControlProviderKind::Github),
                 scope: Some(Scope::Global),
             },
         )
@@ -373,7 +343,7 @@ impl OrgSync {
         self.git_host_tokens
             .token(
                 &Actor::of(&self.acting_user_id),
-                &GitHostAccount::Github {
+                &SourceControlAccount::Github {
                     owner: org.to_string(),
                     repository: None,
                 },
@@ -383,93 +353,14 @@ impl OrgSync {
     }
 
     /// Every repository `org` owns.
-    ///
-    /// Reads `/orgs/{org}/repos`, and for a user account `/user/repos` when
-    /// the token is that user's, else the public `/users/{org}/repos`.
-    async fn list(&self, org: &str, token: &str) -> Result<Listing, RepositoryError> {
-        if let Some(repos) = self
-            .list_pages(&format!("orgs/{org}/repos?type=all"), token)
-            .await?
-        {
-            return Ok(Listing {
-                repos,
-                complete: true,
-            });
-        }
-        let login = match self.get("user", token).await {
-            Ok(resp) if resp.status().is_success() => {
-                resp.json::<RepoOwner>().await.ok().map(|owner| owner.login)
-            }
-            _ => None,
-        };
-        if login.is_some_and(|login| login.eq_ignore_ascii_case(org)) {
-            let repos = self
-                .list_pages("user/repos?affiliation=owner&visibility=all", token)
-                .await?
-                .unwrap_or_default()
-                .into_iter()
-                .filter(|r| {
-                    r.owner
-                        .as_ref()
-                        .is_some_and(|o| o.login.eq_ignore_ascii_case(org))
-                })
-                .collect();
-            return Ok(Listing {
-                repos,
-                complete: true,
-            });
-        }
-        let repos = self
-            .list_pages(&format!("users/{org}/repos?type=owner"), token)
-            .await?
-            .ok_or_else(|| RepositoryError::NotFound(format!("GitHub account {org}")))?;
-        Ok(Listing {
-            repos,
-            complete: false,
-        })
-    }
-
-    async fn get(&self, path: &str, token: &str) -> Result<reqwest::Response, RepositoryError> {
-        self.http
-            .get(format!("{}/{path}", self.github_api_base))
-            .header("User-Agent", moatless_core::USER_AGENT)
-            .header("Accept", "application/vnd.github+json")
-            .header("Authorization", format!("Bearer {token}"))
-            .send()
+    async fn list(&self, org: &str, token: &str) -> Result<OrganizationListing, RepositoryError> {
+        self.github()
             .await
-            .map_err(|e| RepositoryError::ProviderError(format!("GitHub request failed: {e}")))
-    }
-
-    /// Read every page of `path`, stopping on an empty one. `None` when the
-    /// first page answers 404.
-    async fn list_pages(
-        &self,
-        path: &str,
-        token: &str,
-    ) -> Result<Option<Vec<OrgRepo>>, RepositoryError> {
-        let mut repos = Vec::new();
-        for page in 1.. {
-            let resp = self
-                .get(&format!("{path}&per_page={PAGE_SIZE}&page={page}"), token)
-                .await?;
-            let status = resp.status();
-            if status == reqwest::StatusCode::NOT_FOUND && page == 1 {
-                return Ok(None);
-            }
-            if !status.is_success() {
-                return Err(RepositoryError::ProviderError(format!(
-                    "GitHub returned {status} listing {path}"
-                )));
-            }
-            let batch: Vec<OrgRepo> = resp.json().await.map_err(|e| {
-                RepositoryError::ProviderError(format!("unreadable GitHub listing of {path}: {e}"))
-            })?;
-            if batch.is_empty() {
-                break;
-            }
-            repos.extend(batch);
-        }
-        Ok(Some(repos))
+            .map_err(super::config_reader::provider_error)?
+            .source_control
+            .list_owner_repositories(org, token)
+            .await
+            .map_err(super::config_reader::provider_error)
     }
 }
 
@@ -478,15 +369,12 @@ mod tests {
     use super::*;
     use crate::repository::remote::resolve_remote;
 
-    fn listed(name: &str) -> OrgRepo {
-        OrgRepo {
+    fn listed(name: &str) -> OrganizationRepository {
+        OrganizationRepository {
             name: name.to_string(),
             html_url: format!("https://github.com/acme/{name}"),
             archived: false,
-            disabled: false,
-            owner: Some(RepoOwner {
-                login: "acme".to_string(),
-            }),
+            owner_login: Some("acme".to_string()),
             default_branch: Some("main".to_string()),
             description: None,
         }
@@ -498,12 +386,12 @@ mod tests {
             name: id.to_string(),
             kind: RepositoryKind::Remote,
             remote: Some(resolve_remote(
-                Some(RepositoryProvider::Github),
+                Some(SourceControlProviderKind::Github),
                 url.to_string(),
             )),
             default_branch: Some("main".to_string()),
             description: None,
-            provider: Some(RepositoryProvider::Github),
+            provider: Some(SourceControlProviderKind::Github),
             scope,
             owner_user_id: None,
             created_by: None,
@@ -557,28 +445,25 @@ mod tests {
     /// repository itself removes it.
     #[test]
     fn an_unlisted_repository_is_gone_only_when_github_says_so() {
-        use reqwest::StatusCode;
         let live = listed("api");
         let mut archived = listed("api");
         archived.archived = true;
         let mut moved = listed("api");
-        moved.owner = Some(RepoOwner {
-            login: "other".to_string(),
-        });
+        moved.owner_login = Some("other".to_string());
         let renamed = listed("api-v2");
-        let verdict = |status, repo| {
-            matches!(
-                judge_unlisted("acme", "api", status, repo),
-                Unlisted::Gone(_)
-            )
+        let verdict = |answer| matches!(judge_unlisted("acme", "api", answer), Unlisted::Gone(_));
+        let forbidden = SourceControlError::Status {
+            label: "GitHub",
+            status: 403,
+            body: String::new(),
         };
 
-        assert!(!verdict(StatusCode::NOT_FOUND, None));
-        assert!(!verdict(StatusCode::FORBIDDEN, None));
-        assert!(!verdict(StatusCode::OK, Some(&live)));
-        assert!(verdict(StatusCode::OK, Some(&archived)));
-        assert!(verdict(StatusCode::OK, Some(&moved)));
-        assert!(verdict(StatusCode::OK, Some(&renamed)));
+        assert!(!verdict(Ok(None)));
+        assert!(!verdict(Err(forbidden)));
+        assert!(!verdict(Ok(Some(live))));
+        assert!(verdict(Ok(Some(archived))));
+        assert!(verdict(Ok(Some(moved))));
+        assert!(verdict(Ok(Some(renamed))));
     }
 
     /// The org sync owns the global registrations of its organization only, and

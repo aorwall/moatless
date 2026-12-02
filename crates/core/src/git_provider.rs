@@ -1,5 +1,5 @@
 //! The shared failure type for the HTTP git-provider credential clients
-//! (`github_client`, `forgejo_client`, `identity::git_host_access`).
+//! (`github_client`, `moatless_source_control_forgejo::ForgejoClient`, `identity::git_host_access`).
 
 /// Failure from a git-provider credential check (GitHub or Forgejo).
 ///

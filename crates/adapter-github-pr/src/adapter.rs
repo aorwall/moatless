@@ -47,7 +47,7 @@ impl GithubPrAdapter {
     /// Register `GithubPrAdapter`'s capabilities into `adapters`. See
     /// [`moatless_loops::adapters::Adapters`].
     pub fn register_into(self: Arc<Self>, adapters: &mut Adapters) {
-        let kind = AdapterKind::GithubPr;
+        let kind = AdapterKind::PullRequest;
         adapters.register_trait_object(self.clone());
         adapters.register_binding_reply(self.clone());
         adapters.register_message_reply(self.clone());
@@ -157,11 +157,7 @@ impl GithubPrAdapter {
 
 impl Adapter for GithubPrAdapter {
     fn adapter_kind(&self) -> AdapterKind {
-        AdapterKind::GithubPr
-    }
-
-    fn provider_key(&self) -> &'static str {
-        "github_pr"
+        AdapterKind::PullRequest
     }
 
     fn connection_provider_key(&self) -> &'static str {

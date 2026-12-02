@@ -20,4 +20,4 @@ pub use moatless_types::task::Visibility;
 pub use moatless_types::user::UserRole;
 pub use moatless_types::user::UserStatus;
 pub use moatless_workspace_types::repository::RepositoryKind;
-pub use moatless_workspace_types::repository::RepositoryProvider;
+pub use moatless_workspace_types::repository::SourceControlProviderKind;

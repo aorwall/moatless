@@ -1,7 +1,7 @@
 //! Fetch and reconcile Git-owned Loop declarations.
 
 use super::error::LoopError;
-use super::fetcher::{GitHubLoopFetcher, LoopFetcher};
+use super::fetcher::{DriverLoopFetcher, LoopFetcher};
 use super::models::ParsedLoop;
 use super::parser::parse_loop;
 use super::resolve::{ResolveOutcome, declared_agent_profile, managed_loop_input};
@@ -13,7 +13,7 @@ use moatless_ports::task::TagResolver;
 use moatless_tasks::agent::catalog;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspace_ports::WorkspaceResolver;
-use moatless_workspace_types::repository::{Repository, RepositoryProvider};
+use moatless_workspace_types::repository::{Repository, SourceControlProviderKind};
 use std::collections::HashSet;
 use std::sync::Arc;
 use tracing::{debug, warn};
@@ -23,7 +23,7 @@ use tracing::{debug, warn};
 /// Holds the five ports the reconcile tree reads: adapter connections, loop
 /// store, tags, workspaces, and the git-host token seam.
 pub struct LoopSyncService {
-    pub(super) fetcher: GitHubLoopFetcher,
+    pub(super) fetcher: DriverLoopFetcher,
     pub(super) adapter_connections: Arc<ConnectionRouting>,
     pub(super) loops: Arc<LoopDao>,
     pub(super) tags: Arc<dyn TagResolver>,
@@ -32,11 +32,11 @@ pub struct LoopSyncService {
 }
 
 impl LoopSyncService {
-    /// Fetch, parse, and reconcile the loops declared in a repository.
+    /// Fetch, parse, and reconcile the loops declared in a repository. A
+    /// non-GitHub repository returns an empty summary; a failed fetch is the
+    /// caller's to surface or swallow.
     ///
-    /// GitHub-only for v1 (non-GitHub repos return an empty summary with a
-    /// warning); the fetch step can still fail hard, which callers surface or
-    /// swallow as appropriate.
+    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub async fn sync_repo_loops_for(
         &self,
         repo: &Repository,
@@ -46,7 +46,7 @@ impl LoopSyncService {
             return Ok(LoopSyncSummary::default());
         };
         let provider = repo.provider;
-        if provider != Some(RepositoryProvider::Github) {
+        if provider != Some(SourceControlProviderKind::Github) {
             warn!(
                 repository_id = %repo.id,
                 provider = ?provider,
@@ -81,12 +81,11 @@ impl LoopSyncService {
             .await
     }
 
-    /// Reset one overridden or deleted Loop to its current Git declaration.
+    /// Reset one overridden or deleted Loop to its current Git declaration,
+    /// keeping the row's identity and execution approval: a deleted Loop
+    /// awaits approval, an overridden one keeps its run-as user.
     ///
-    /// Unlike repository reconciliation this never considers sibling removals:
-    /// the row keeps its identity and its execution approval untouched — so a
-    /// deleted Loop awaits approval and an overridden one keeps its run-as
-    /// user.
+    /// arch-allow(provider-kind-branch): Loops sync from GitHub only until Forgejo's loop sync lands.
     pub async fn reset_repo_loop_for(
         &self,
         repo: &Repository,
@@ -98,7 +97,7 @@ impl LoopSyncService {
             message: "repository has no remote URL".to_string(),
         })?;
         let provider = repo.provider;
-        if provider != Some(RepositoryProvider::Github) {
+        if provider != Some(SourceControlProviderKind::Github) {
             return Err(LoopError::Fetch {
                 git_url: remote.url.clone(),
                 message: "Loop sync only supports GitHub repositories".to_string(),

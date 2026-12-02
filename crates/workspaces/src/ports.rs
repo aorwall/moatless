@@ -281,7 +281,7 @@ impl moatless_identity::git_credential_overrides::GitCredentialOverrides
     async fn token(
         &self,
         workspace_id: &str,
-        provider: moatless_types::git_host::RepositoryProvider,
+        provider: moatless_types::source_control::SourceControlProviderKind,
     ) -> Result<Option<String>, StoreError> {
         let Some(pin) =
             moatless_workspace_types::workspace::WorkspaceCredentialProvider::git_host(provider)

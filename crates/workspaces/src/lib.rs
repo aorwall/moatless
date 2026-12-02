@@ -16,7 +16,11 @@
 //! backend stays the composition root wiring these ports into `AppState`.
 
 pub mod compose;
-#[cfg(all(test, feature = "db-tests"))]
+#[cfg(test)]
+#[cfg_attr(
+    not(feature = "db-tests"),
+    expect(dead_code, reason = "the fake server serves the database tests only")
+)]
 mod fake_github;
 pub mod plugin;
 pub mod ports;

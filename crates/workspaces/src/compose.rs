@@ -11,7 +11,7 @@ use moatless_core::workspace_identity_grants::WorkspaceIdentityGrants;
 use moatless_identity::secret::audit::SecretAudit;
 use moatless_identity::secret::service::SecretCipher;
 use moatless_ports::identity::GitHostTokenIssuer;
-use moatless_types::http::HttpTimeouts;
+use moatless_source_control::SourceControlDrivers;
 use moatless_workspace_ports::RepositoryReader;
 
 use crate::plugin::archive::PluginArchives;
@@ -90,13 +90,12 @@ pub fn workspace_grants(
     ))
 }
 
-/// Reconciles a repository's git-declared workspaces, reading files within
-/// `git_content` from GitHub at `github_api_base`.
+/// Reconciles a repository's git-declared workspaces, reading files through
+/// `drivers`.
 pub fn git_sync(
     db: DbPool,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    git_content: HttpTimeouts,
-    github_api_base: String,
+    drivers: Arc<SourceControlDrivers>,
     identity_grants: WorkspaceIdentityGrants,
 ) -> Arc<GitSyncService> {
     Arc::new(GitSyncService::new(
@@ -105,8 +104,7 @@ pub fn git_sync(
         Arc::new(PgRepositoryDao(db.clone())),
         Arc::new(PgPluginDao(db)),
         git_host_tokens,
-        git_content,
-        github_api_base,
+        drivers,
         identity_grants,
     ))
 }
@@ -118,32 +116,23 @@ pub fn org_sync(
     repositories: Arc<Repositories>,
     git_sync: Arc<GitSyncService>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    git_content: HttpTimeouts,
-    github_api_base: String,
+    drivers: Arc<SourceControlDrivers>,
     config: &WorkspaceSyncConfig,
 ) -> Option<OrgSync> {
-    OrgSync::new(
-        repositories,
-        git_sync,
-        db,
-        git_host_tokens,
-        git_content,
-        github_api_base,
-        config,
-    )
+    OrgSync::new(repositories, git_sync, db, git_host_tokens, drivers, config)
 }
 
 /// Lists the branches of a repository the caller may read.
 pub fn repository_branches(
     db: DbPool,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    http: Arc<reqwest::Client>,
+    drivers: Arc<SourceControlDrivers>,
 ) -> Arc<RepositoryBranchService> {
     Arc::new(RepositoryBranchService::new(
         Arc::new(PgRepositoryDao(db.clone())),
         Arc::new(PgWorkspaceDao(db)),
         git_host_tokens,
-        http,
+        drivers,
     ))
 }
 

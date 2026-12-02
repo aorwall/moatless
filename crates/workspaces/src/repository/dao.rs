@@ -6,7 +6,7 @@ use sqlx::AssertSqlSafe;
 use super::models::{Repository, RepositoryPatch, RepositoryRow};
 use moatless_core::db::DbPool;
 use moatless_types::access_control::{Scope, ScopeContext, ScopedEntity};
-use moatless_workspace_types::repository::RepositoryProvider;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 
 /// DAO trait for repository persistence.
 #[cfg_attr(test, mockall::automock)]
@@ -113,7 +113,7 @@ impl RepositoryDao for PgRepositoryDao {
         .bind(row.remote.as_ref().map(|remote| remote.url.as_str()))
         .bind(&row.default_branch)
         .bind(&row.description)
-        .bind(row.provider.map(RepositoryProvider::as_str))
+        .bind(row.provider.map(SourceControlProviderKind::as_str))
         .bind(row.scope.as_str())
         .bind(&row.owner_user_id)
         .bind(&row.created_by)
@@ -191,7 +191,7 @@ impl RepositoryDao for PgRepositoryDao {
         bind_opt!(default_branch);
         bind_opt!(description);
         if let Some(provider) = patch.provider {
-            q = q.bind(provider.map(RepositoryProvider::as_str));
+            q = q.bind(provider.map(SourceControlProviderKind::as_str));
         }
 
         q = q.bind(now);

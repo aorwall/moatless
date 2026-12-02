@@ -38,7 +38,7 @@ _Avoid_: isolation level, workspace mode
 ### Workspace & repositories
 
 **Repository**:
-A connection to a git repo — its name, remote URL, default branch, and Git host.
+A connection to a git repo — its name, remote URL, default branch, and source control provider.
 Run-configuration lives on the Workspace, not here. A Task references a Workspace,
 never a Repository directly; a Workspace references Repositories through
 WorkspaceRepo placements.
@@ -312,9 +312,17 @@ _Avoid_: sandbox provider
 A stored OAuth or PAT credential for an external service (e.g. a GitHub token).
 "Provider" appears here only as a qualifier of "token", never alone.
 
-**Git host**:
-The service hosting a Repository's git remote — GitHub, GitLab, or Forgejo.
-_Avoid_: git provider, bare "provider"
+**Source control provider**:
+The hosting service a Repository lives on — GitHub, GitLab, or Forgejo — whose
+pull requests, branches and files Moatless reads and writes.
+_Avoid_: git host, git provider, bare "provider"
+
+**Source control driver**:
+The one implementation of a source control provider's operations, built per
+provider kind and host from a source-control definition's `definition`,
+`source_control` and `credentials` facets. Code outside the drivers asks it
+rather than branching on the kind.
+_Avoid_: git client, bare "driver"
 
 **Decision provider**:
 The external model the backend asks for a Decision, chosen by
@@ -487,7 +495,7 @@ after its driver. Scheduled and unmapped events have no Reporter, and a Loop
 Task's owner is never made the Linear reporter in its place.
 
 **Check-run trigger**:
-A completed GitHub check run, from a trusted App and matching a `github_pr`
+A completed GitHub check run, from a trusted App and matching a `pull_request`
 Subscription's `check_run` names and conclusions, that fires the Subscription
 instead of PR open (`create_on: check_run`); such a Subscription may match a
 whole org as `<owner>/*`. Example: a review gate's neutral
@@ -837,8 +845,8 @@ credential an Adapter authenticates its own app with, read and rotated.
 environment variables; a **Network secret** is left out of that map. **SecretCatalog** — which secrets exist for a caller, by name
 alone, with nothing decrypted. **CodexScopeReader** — the Codex scopes a
 background refresh should sweep. **GitHostTokenIssuer** — the one way to a
-git-host token: an `Actor` — the identity the call is made as — plus a
-**GitHostAccount** selecting a GitHub owner, a Forgejo instance, or GitLab.
+source control provider token: an `Actor` — the identity the call is made as — plus a
+**SourceControlAccount** selecting a GitHub owner, a Forgejo instance, or GitLab.
 **GitCredentialOverrides** — the identity-owned interface through
 which Workspaces supply pinned credentials.
 _Note_: each secret read walks `user > global` and marks the records it used, so

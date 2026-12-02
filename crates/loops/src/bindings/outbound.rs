@@ -362,7 +362,7 @@ impl OutboundSender {
         task_id: &str,
     ) -> Option<String> {
         match adapter_kind {
-            AdapterKind::GithubPr | AdapterKind::Linear => {
+            AdapterKind::PullRequest | AdapterKind::Linear => {
                 crate::bindings::footer::task_comment_footer(
                     self.tasks.as_ref(),
                     &self.auth_config.frontend_url,

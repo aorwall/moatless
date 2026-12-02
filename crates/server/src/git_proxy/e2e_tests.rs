@@ -1,12 +1,11 @@
-//! A real clone, through the real routes, from a real Forgejo.
-//!
-//! Ignored by default; needs a Postgres `sandboxes` row, a Forgejo remote,
-//! and a token:
+//! A real clone, through the real routes, from a real Forgejo. Each test
+//! passes without running unless all four values below are set;
+//! `scripts/forgejo-test-instance.sh start` prints the remote and token:
 //!
 //! ```text
 //! FORGEJO_E2E_SANDBOX_ID=… FORGEJO_E2E_REMOTE=https://example.com/o/r.git \
 //!   FORGEJO_TOKEN=… DATABASE_URL=… \
-//!   cargo test -p moatless-backend git_proxy::e2e -- --ignored --nocapture
+//!   cargo test -p moatless-backend git_proxy::e2e -- --nocapture
 //! ```
 
 use std::process::Command;
@@ -19,7 +18,7 @@ use moatless_core::sandbox_jwt::generate_user_auth_token;
 use moatless_ports::identity::{MockCommitIdentity, MockGitHostTokenIssuer};
 use moatless_types::access_control::Scope;
 use moatless_workspace_ports::{MockRepositoryReader, MockWorkspaceResolver, RepoPlacement};
-use moatless_workspace_types::repository::{Repository, RepositoryKind, RepositoryProvider};
+use moatless_workspace_types::repository::{Repository, RepositoryKind, SourceControlProviderKind};
 
 use super::handlers;
 use crate::git_proxy::service::GitProxy;
@@ -35,6 +34,16 @@ struct Env {
 
 /// The four values the run needs, or `None` when it was not configured.
 fn env() -> Option<Env> {
+    let env = configured();
+    if env.is_none() {
+        eprintln!(
+            "skipped: set FORGEJO_E2E_SANDBOX_ID, FORGEJO_E2E_REMOTE, FORGEJO_TOKEN and DATABASE_URL"
+        );
+    }
+    env
+}
+
+fn configured() -> Option<Env> {
     Some(Env {
         sandbox_id: std::env::var("FORGEJO_E2E_SANDBOX_ID").ok()?,
         remote: std::env::var("FORGEJO_E2E_REMOTE").ok()?,
@@ -49,12 +58,12 @@ fn repository(id: &str, remote: &str) -> Repository {
         name: "e2e".to_string(),
         kind: RepositoryKind::Git,
         remote: Some(moatless_workspaces::test_support::repository_remote(
-            Some(RepositoryProvider::Forgejo),
+            Some(SourceControlProviderKind::Forgejo),
             remote,
         )),
         default_branch: None,
         description: None,
-        provider: Some(RepositoryProvider::Forgejo),
+        provider: Some(SourceControlProviderKind::Forgejo),
         scope: Scope::User,
         owner_user_id: None,
         created_by: None,
@@ -167,12 +176,8 @@ fn basic(password: &str) -> String {
 // `git` is driven to completion by a blocking call, which would starve the
 // proxy's own task on the single-threaded runtime `#[tokio::test]` gives.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-#[ignore = "needs a Forgejo instance, a token for it, and the database holding the sandbox row"]
 async fn a_pod_clones_a_forgejo_repository_through_the_proxy() {
     let Some(env) = env() else {
-        eprintln!(
-            "skipped: set FORGEJO_E2E_SANDBOX_ID, FORGEJO_E2E_REMOTE, FORGEJO_TOKEN and DATABASE_URL"
-        );
         return;
     };
     let repository_id = "e2e-forgejo-repository";
@@ -208,7 +213,6 @@ async fn a_pod_clones_a_forgejo_repository_through_the_proxy() {
 }
 
 #[tokio::test]
-#[ignore = "needs a Forgejo instance, a token for it, and the database holding the sandbox row"]
 async fn a_repository_outside_the_workspace_is_not_found() {
     let Some(env) = env() else {
         return;
@@ -230,7 +234,6 @@ async fn a_repository_outside_the_workspace_is_not_found() {
 }
 
 #[tokio::test]
-#[ignore = "needs a Forgejo instance, a token for it, and the database holding the sandbox row"]
 async fn a_token_this_deployment_did_not_sign_is_refused() {
     let Some(env) = env() else {
         return;

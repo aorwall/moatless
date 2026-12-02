@@ -2,7 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::repository::{RepositoryKind, RepositoryProvider};
+use crate::repository::{RepositoryKind, SourceControlProviderKind};
 use moatless_types::access_control::Scope;
 
 // =============================================================================
@@ -20,7 +20,7 @@ pub struct CreateRepositoryRequest {
     pub remote_url: Option<String>,
     pub default_branch: Option<String>,
     pub description: Option<String>,
-    pub provider: Option<RepositoryProvider>,
+    pub provider: Option<SourceControlProviderKind>,
     pub scope: Option<Scope>,
 }
 
@@ -32,7 +32,7 @@ pub struct CreateRepositoryRequest {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRepositoryRequest {
-    pub provider: Option<RepositoryProvider>,
+    pub provider: Option<SourceControlProviderKind>,
     pub name: Option<String>,
     /// Change the repository's access scope (`global` or `user`); requires
     /// admin for `global`.
@@ -61,7 +61,7 @@ pub struct RepositoryResponse {
     pub kind: RepositoryKind,
     pub default_branch: Option<String>,
     pub description: Option<String>,
-    pub provider: Option<RepositoryProvider>,
+    pub provider: Option<SourceControlProviderKind>,
     pub scope: Scope,
     pub owner_user_id: Option<String>,
     pub created_by: Option<String>,
@@ -127,7 +127,7 @@ impl From<RepositoryRemoteResponse> for RepositoryRemoteWire {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct GitHostRepoResponse {
-    pub provider: RepositoryProvider,
+    pub provider: SourceControlProviderKind,
     pub host: String,
     pub owner: String,
     pub name: String,
@@ -154,7 +154,7 @@ mod tests {
         let remote = RepositoryRemoteResponse {
             url: "https://github.com/acme/api.git".to_string(),
             host_repo: Some(GitHostRepoResponse {
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: "github.com".to_string(),
                 owner: "acme".to_string(),
                 name: "api".to_string(),

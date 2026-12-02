@@ -14,7 +14,10 @@ crate::string_enum!(
     AdapterKind [Hash] {
         Slack => "slack",
         Github => "github",
-        GithubPr => "github_pr",
+        /// A pull request on any source control provider; the subject key
+        /// names which. Written as `github_pr`, the only name a replica on the
+        /// previous release decodes, until the switch in `docs/deferred-changes.md`.
+        PullRequest => "github_pr" | "pull_request",
         Linear => "linear",
         /// No Adapter implements it. It stays as the lenient decode target for
         /// stored rows and the placeholder origin of a schedule firing.
@@ -27,7 +30,7 @@ impl AdapterKind {
         match value {
             "slack" => Some(Self::Slack),
             "github" => Some(Self::Github),
-            "github_pr" => Some(Self::GithubPr),
+            "pull_request" | "github_pr" => Some(Self::PullRequest),
             "linear" => Some(Self::Linear),
             "webhook" => Some(Self::Webhook),
             _ => None,
@@ -664,9 +667,6 @@ pub struct AdapterConnection {
 // =============================================================================
 // Binding
 // =============================================================================
-
-/// The `subject_kind` of a [`TaskBinding`] to a GitHub pull request.
-pub const GITHUB_PR_SUBJECT_KIND: &str = "github_pr";
 
 /// The live tie between a Task and an external subject reached through an
 /// Adapter — a GitHub PR, a Slack thread, or a Linear issue.

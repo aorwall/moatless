@@ -27,7 +27,7 @@ pub(crate) const QUIET_PERIOD: Duration = Duration::from_secs(10);
 /// keystroke-batch, so holding them only adds latency.
 fn builtin_window(adapter: AdapterKind) -> Duration {
     match adapter {
-        AdapterKind::GithubPr => Duration::from_mins(1),
+        AdapterKind::PullRequest => Duration::from_mins(1),
         _ => Duration::ZERO,
     }
 }
@@ -36,7 +36,7 @@ fn builtin_window(adapter: AdapterKind) -> Duration {
 ///
 /// `event_kind` is the event's own Adapter, deliberately not
 /// `subscription.adapter_kind`, which holds the connection's kind: a GitHub PR
-/// Loop reads `github` there and never reaches the `github_pr` default. A
+/// Loop reads `github` there and never reaches the `pull_request` default. A
 /// delivery-only Subscription has no Loop window, so the deployment's applies.
 pub(crate) fn buffer_window(
     subscription: &SubscriptionMatch,
@@ -45,9 +45,8 @@ pub(crate) fn buffer_window(
     deployment: &MessageBufferConfig,
 ) -> Duration {
     if let Some(event) = event {
-        let key = format!("{}_{}", event_kind.as_str(), event.name).to_uppercase();
-        if let Some(seconds) = deployment.per_kind_seconds.get(&key) {
-            return clamp(*seconds);
+        if let Some(seconds) = per_kind_seconds(deployment, event_kind, &event.name) {
+            return clamp(seconds);
         }
         if !event.arrives_in_bursts {
             return Duration::ZERO;
@@ -79,11 +78,29 @@ fn configured_window(
 /// `None` is "the deployment says nothing", so the built-in applies; `Some(0)`
 /// is an operator explicitly turning buffering off for that kind.
 fn deployment_default(adapter: AdapterKind, deployment: &MessageBufferConfig) -> Option<i32> {
-    deployment
-        .per_kind_seconds
-        .get(&adapter.as_str().to_uppercase())
-        .copied()
-        .or(deployment.global_seconds)
+    per_kind_seconds(deployment, adapter, "").or(deployment.global_seconds)
+}
+
+/// The deployment's `{KIND}[_{EVENT}]` setting. A pull request reads
+/// `PULL_REQUEST` first, then the `GITHUB_PR` name its kind is written as, so a
+/// deployment configured under either keeps its windows.
+fn per_kind_seconds(
+    deployment: &MessageBufferConfig,
+    adapter: AdapterKind,
+    event: &str,
+) -> Option<i32> {
+    let renamed = (adapter == AdapterKind::PullRequest).then_some("pull_request");
+    [renamed, Some(adapter.as_str())]
+        .into_iter()
+        .flatten()
+        .find_map(|kind| {
+            let key = if event.is_empty() {
+                kind.to_uppercase()
+            } else {
+                format!("{kind}_{event}").to_uppercase()
+            };
+            deployment.per_kind_seconds.get(&key).copied()
+        })
 }
 
 #[cfg(test)]
@@ -119,7 +136,7 @@ mod tests {
 
     /// A Loop's Subscription as `subscriptions` stores one: `adapter_kind` is
     /// the connection's, `github`, even where every event it routes is a
-    /// `github_pr` one.
+    /// `pull_request` one.
     fn loop_subscription(window: Option<i32>) -> SubscriptionMatch {
         let mut subscription =
             delivery_only_subscription(&connection(), AdapterKind::Github, "acme/widget");
@@ -140,10 +157,10 @@ mod tests {
     #[test]
     fn a_subject_with_no_loop_takes_the_deployment_window() {
         let delivery_only =
-            delivery_only_subscription(&connection(), AdapterKind::GithubPr, "acme/widget");
+            delivery_only_subscription(&connection(), AdapterKind::PullRequest, "acme/widget");
 
         assert_eq!(
-            buffer_window(&delivery_only, AdapterKind::GithubPr, None, &none()),
+            buffer_window(&delivery_only, AdapterKind::PullRequest, None, &none()),
             Duration::from_mins(1)
         );
     }
@@ -154,7 +171,7 @@ mod tests {
         assert_eq!(
             buffer_window(
                 &loop_subscription(Some(30)),
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 Some(&event("post_merge", false)),
                 &none()
             ),
@@ -163,7 +180,7 @@ mod tests {
         assert_eq!(
             buffer_window(
                 &loop_subscription(Some(30)),
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 Some(&event("issue_comment", true)),
                 &none()
             ),
@@ -187,7 +204,7 @@ mod tests {
         assert_eq!(
             buffer_window(
                 &subscription,
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 Some(&event("post_merge", false)),
                 &deployment
             ),
@@ -196,7 +213,7 @@ mod tests {
         assert_eq!(
             buffer_window(
                 &subscription,
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 Some(&event("issue_comment", true)),
                 &deployment
             ),
@@ -204,14 +221,14 @@ mod tests {
         );
     }
 
-    /// The window follows the event's Adapter, so a `github_pr` event buffers
+    /// The window follows the event's Adapter, so a `pull_request` event buffers
     /// under a Loop whose Subscription says `github`.
     #[test]
     fn a_pr_event_takes_the_pr_window_under_a_github_subscription() {
         assert_eq!(
             buffer_window(
                 &loop_subscription(None),
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 None,
                 &none()
             ),
@@ -220,7 +237,7 @@ mod tests {
         assert_eq!(
             buffer_window(
                 &loop_subscription(Some(5)),
-                AdapterKind::GithubPr,
+                AdapterKind::PullRequest,
                 None,
                 &none()
             ),
@@ -229,9 +246,9 @@ mod tests {
     }
 
     #[test]
-    fn github_pr_buffers_for_a_minute_and_other_adapters_do_not() {
+    fn a_pull_request_buffers_for_a_minute_and_other_adapters_do_not() {
         assert_eq!(
-            builtin_window(AdapterKind::GithubPr),
+            builtin_window(AdapterKind::PullRequest),
             Duration::from_mins(1)
         );
         assert_eq!(builtin_window(AdapterKind::Slack), Duration::ZERO);
@@ -241,11 +258,11 @@ mod tests {
     #[test]
     fn a_loop_override_outranks_the_builtin_in_both_directions() {
         assert_eq!(
-            configured_window(Some(5), AdapterKind::GithubPr, &none()),
+            configured_window(Some(5), AdapterKind::PullRequest, &none()),
             Duration::from_secs(5)
         );
         assert_eq!(
-            configured_window(Some(0), AdapterKind::GithubPr, &none()),
+            configured_window(Some(0), AdapterKind::PullRequest, &none()),
             Duration::ZERO
         );
         assert_eq!(
@@ -266,9 +283,9 @@ mod tests {
         );
     }
 
-    /// The per-kind default is keyed by the kind string upcased, so `github_pr`
-    /// reads `ADAPTER_MESSAGE_BUFFER_SECONDS_GITHUB_PR`, and it outranks the
-    /// global default.
+    /// The per-kind default is keyed by the kind string upcased, so a pull
+    /// request reads `ADAPTER_MESSAGE_BUFFER_SECONDS_PULL_REQUEST`, or the
+    /// legacy `_GITHUB_PR`, and it outranks the global default.
     #[test]
     fn the_per_kind_default_outranks_the_global_one() {
         let deployment = MessageBufferConfig {
@@ -276,8 +293,20 @@ mod tests {
             per_kind_seconds: [("GITHUB_PR".to_string(), 7)].into(),
         };
         assert_eq!(
-            configured_window(None, AdapterKind::GithubPr, &deployment),
+            configured_window(None, AdapterKind::PullRequest, &deployment),
             Duration::from_secs(7)
+        );
+        let renamed = MessageBufferConfig {
+            global_seconds: None,
+            per_kind_seconds: [
+                ("GITHUB_PR".to_string(), 7),
+                ("PULL_REQUEST".to_string(), 9),
+            ]
+            .into(),
+        };
+        assert_eq!(
+            configured_window(None, AdapterKind::PullRequest, &renamed),
+            Duration::from_secs(9)
         );
         assert_eq!(
             configured_window(None, AdapterKind::Slack, &deployment),

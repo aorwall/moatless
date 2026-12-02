@@ -84,7 +84,7 @@ mod tests {
         async fn token(
             &self,
             _: &Actor,
-            _: &moatless_types::git_host::GitHostAccount,
+            _: &moatless_types::source_control::SourceControlAccount,
         ) -> Result<String, GitHostTokenError> {
             panic!("sync was refused before credentials")
         }
@@ -103,23 +103,17 @@ mod tests {
     fn services() -> (Arc<LoopSyncService>, Arc<GitSyncService>) {
         let pool = disconnected_pool();
         let tokens: Arc<dyn GitHostTokenIssuer> = Arc::new(NoGitTokens);
+        let drivers = Arc::new(moatless_source_control::SourceControlDrivers::new([]));
         let loops = moatless_loops::compose::loop_graph(pool.clone()).loop_sync(
             moatless_adapter_model::compose::adapter_connections(pool.clone()).routing(),
             moatless_tasks::compose::task_graph(pool.clone()).tag_catalog(),
             compose::workspace_resolver(pool.clone()),
             tokens.clone(),
-            moatless_core::config::HttpConfig::default().git_content,
-            moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
+            drivers.clone(),
         );
         (
             loops,
-            compose::git_sync(
-                pool,
-                tokens,
-                moatless_core::config::HttpConfig::default().git_content,
-                moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
-                Default::default(),
-            ),
+            compose::git_sync(pool, tokens, drivers, Default::default()),
         )
     }
 

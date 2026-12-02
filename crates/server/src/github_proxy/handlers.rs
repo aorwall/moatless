@@ -10,7 +10,7 @@ use futures::{StreamExt, TryStreamExt};
 use tracing::{info, warn};
 
 use moatless_core::proxy_rules::NormalPath;
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use crate::github_policy::{GitHubPolicy, Refusal, Request as PolicyRequest};
 use moatless_adapter_github_pr::own_event;
@@ -213,7 +213,7 @@ async fn record_made(
     request: &Outbound<'_>,
     write: &Write,
     graphql: bool,
-    repository: Option<&GitHostRepo>,
+    repository: Option<&SourceControlRepo>,
     response: Response,
 ) -> Response {
     let (Some(own_events), Some(task_id), Some(repository)) = (
@@ -348,9 +348,9 @@ impl Outbound<'_> {
 async fn send_write(
     request: &Outbound<'_>,
     graphql: bool,
-    requested: Option<&GitHostRepo>,
+    requested: Option<&SourceControlRepo>,
     write: &Write,
-) -> Result<(Response, Option<GitHostRepo>), Box<Response>> {
+) -> Result<(Response, Option<SourceControlRepo>), Box<Response>> {
     let (proxy, scope) = (request.proxy, request.scope);
     let repository = match (requested, graphql) {
         (None, true) => match authorship::graphql_subject(&write.bytes) {
@@ -401,7 +401,7 @@ async fn send_write(
 async fn open_as_driver(
     request: &Outbound<'_>,
     graphql: bool,
-    requested: Option<&GitHostRepo>,
+    requested: Option<&SourceControlRepo>,
     write: &Write,
 ) -> Result<Option<Response>, Box<Response>> {
     let token = match request.proxy.token(request.scope, requested).await {

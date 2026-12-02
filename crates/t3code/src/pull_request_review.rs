@@ -7,6 +7,7 @@
 use chrono::{DateTime, Utc};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::pull_request_conversation::{PullRequestStatus, PullRequestViewerRights};
+use moatless_types::source_control::SourceControlProviderKind;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -220,7 +221,7 @@ fn detail_json(
     let now = now_rfc3339();
     let created_at = pr.created_at.clone().unwrap_or_else(|| now.clone());
     let mut detail = json!({
-        "provider": "github",
+        "provider": SourceControlProviderKind::Github.as_str(),
         "capabilities": capabilities_json(),
         "viewerPermissions": viewer_permissions_json(status.viewer.as_ref()),
         "projectId": target.project_id,

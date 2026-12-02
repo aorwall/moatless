@@ -43,6 +43,18 @@ pub const BANDS: &[(&[&str], &str)] = &[
         ],
         "runtime contracts and API consumers",
     ),
+    (
+        &["moatless-source-control"],
+        "the source control driver registry",
+    ),
+    (
+        &[
+            "moatless-source-control-github",
+            "moatless-source-control-forgejo",
+            "moatless-source-control-gitlab",
+        ],
+        "source control drivers",
+    ),
     (&["moatless-identity"], "identity services"),
     (&["moatless-workspaces"], "workspace services"),
     (

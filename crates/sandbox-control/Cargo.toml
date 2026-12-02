@@ -35,6 +35,7 @@ moatless-core = { workspace = true, features = ["openapi"] }
 moatless-s3 = { workspace = true, features = ["restic-backend", "sts"] }
 # Opens the per-task workspace repository for the read calls.
 rustic_core = { workspace = true }
+moatless-source-control = { workspace = true }
 moatless-types = { workspace = true, features = ["openapi"] }
 # What a runtime implements and the machinery it reuses — the band below.
 moatless-sandbox-runtime = { workspace = true }

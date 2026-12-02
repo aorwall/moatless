@@ -13,7 +13,7 @@ Code's `SKILL.md`.
 
 ```markdown
 ---
-on: github_pr            # event source; also: schedule, slack, linear
+on: pull_request         # event source; also: schedule, slack, linear
 name: Java Review        # required — what the loop is called in the UI and CLI
 agentProfile: claude-code   # optional, default claude-code
 model: opus              # optional; sync skips the loop if another agentProfile owns it
@@ -101,7 +101,7 @@ Notes:
 - The Loop list prints the source beside the name (`Slack · C0123456789`,
   `Schedule · 0 0 6 * * MON-FRI *`), so the name never has to carry the id. What
   reads well depends on `on`: for `slack`, the channel as people say it
-  (`#general`); for `github_pr`, the job plus the repo, since nearly every repo
+  (`#general`); for `pull_request`, the job plus the repo, since nearly every repo
   declares one and the list otherwise fills with identical rows (`PR review —
   acme/my-service`); for `schedule`, the job rather than the cron (`Daily
   Health Check`); for `linear`, what the loop picks up (`Ready Pool`). A name like
@@ -130,10 +130,10 @@ Notes:
   a `LOOP.md`, and re-attach with `moat loops reset-git --id <id>`, which
   discards the local edits and takes the file again. `reset-git` also restores a
   loop an administrator tombstoned.
-- `github_pr` loops need a pre-existing GitHub **connection** for the org (it
+- `pull_request` loops need a pre-existing GitHub **connection** for the org (it
   holds the webhook secret and can't be committed to git). With no connection the
   loop is **skipped** with a reason, not errored. Schedule loops need no connection.
-- A `github_pr` loop with `adapterConfig.create_on: check_run` opens its task
+- A `pull_request` loop with `adapterConfig.create_on: check_run` opens its task
   only when a trusted GitHub App completes a matching check run, never on PR
   open. The check run must match all of `check_run.names` (required),
   `check_run.app_ids` (required) and `check_run.conclusions` (optional; absent
@@ -165,7 +165,7 @@ Notes:
   `ignored_events: [check_run_trigger]`. A review gate is the example:
 
   ```yaml
-  on: github_pr
+  on: pull_request
   name: gate-review
   sourceMatcher: acme/*
   workspace: auto
@@ -181,9 +181,9 @@ Notes:
   ```
 - A loop holds a bound task's inbound events and delivers a burst as one turn.
   `messageBufferSeconds` caps the hold from the burst's first event (default
-  60 for `github_pr`, off elsewhere); each event waits 10 s for the next. A
+  60 for `pull_request`, off elsewhere); each event waits 10 s for the next. A
   brand-new task's first turn is never held.
-- A `github_pr` loop's `eventFilter`, `adapterConfig.ignored_events` and
+- A `pull_request` loop's `eventFilter`, `adapterConfig.ignored_events` and
   `adapterConfig.ignored_senders` filter only the tasks that loop opened. A task
   bound some other way, such as the one that ran `moat gh pr create`, still gets
   its CI failures, conflicts and post-merge notices, but never an approval or

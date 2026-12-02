@@ -9,16 +9,17 @@
 use std::collections::BTreeMap;
 use std::sync::Arc;
 
-use chrono::{DateTime, Utc};
 use moatless_api_schemas::provider_apps::{ProviderAppField, ProviderAppSpec, ProviderAppSummary};
 use moatless_core::git_provider::GitProviderError;
 use moatless_identity::adapter_apps::administration::{
     AdapterAppSave, AppAdministration, require_admin,
 };
 use moatless_identity::forgejo::{
-    ForgejoInstances, ForgejoOAuth, ForgejoOAuthApp, callback_url, normalize_host,
+    CaBundleChange, ForgejoInstances, ForgejoOAuth, ForgejoOAuthApp, RegisteredForgejoInstance,
+    callback_url, normalize_host,
 };
 use moatless_types::access_control::ScopeContext;
+use moatless_types::source_control::SourceControlProviderKind;
 
 use crate::access_settings::error::{AccessSettingsError, auth_error};
 
@@ -28,12 +29,14 @@ use crate::access_settings::error::{AccessSettingsError, auth_error};
 /// Extracted as `State<ProviderApps>` via the `FromRef` impl in `crate::state`.
 pub struct ProviderApps {
     pub forgejo_instances: Arc<ForgejoInstances>,
+    /// Told when a Forgejo registration changes, so its driver is rebuilt.
+    pub source_control: Arc<moatless_source_control::SourceControlDrivers>,
     pub app_administration: Arc<AppAdministration>,
     pub frontend_url: String,
     pub self_hosted_git: moatless_types::http::HttpTimeouts,
 }
 
-pub const FORGEJO: &str = moatless_types::git_host::RepositoryProvider::Forgejo.as_str();
+pub const FORGEJO: &str = SourceControlProviderKind::Forgejo.as_str();
 pub const SLACK: &str = moatless_adapter_slack::delivery::ADAPTER;
 pub const LINEAR: &str = moatless_adapter_linear::delivery::ADAPTER;
 
@@ -83,6 +86,14 @@ const FORGEJO_SPEC: SpecEntry = SpecEntry {
             description: "Shown once by Forgejo when the application is created.",
             secret: true,
             required: true,
+        },
+        FieldEntry {
+            name: "caBundle",
+            stored_as: "ca_bundle_pem",
+            label: "CA bundle",
+            description: "PEM certificates to trust for an instance behind a private CA.",
+            secret: false,
+            required: false,
         },
     ],
 };
@@ -290,11 +301,7 @@ pub async fn list(
         .await
         .map_err(auth_error)?
     {
-        apps.push(forgejo_summary(
-            instance.host,
-            instance.client_id,
-            instance.updated_at,
-        ));
+        apps.push(forgejo_summary(instance));
     }
     for app in apps_state.app_administration.list_adapter_apps(ctx).await? {
         let Some(entry) = entry(&app.adapter_kind) else {
@@ -327,10 +334,15 @@ pub async fn save(
     require_admin(ctx, "save")?;
     let entry = registered(provider)?;
     let spec = spec_of(entry, &apps_state.frontend_url);
+    // `validate` drops an empty value, which for `caBundle` is the clear.
+    let clears_ca_bundle = fields
+        .get("caBundle")
+        .is_some_and(|pem| pem.trim().is_empty());
     let fields = validate(&spec, fields)?;
 
     if entry.provider == FORGEJO {
-        return save_forgejo(apps_state, ctx, key, &fields).await;
+        let ca_bundle = ca_bundle_change(&fields, clears_ca_bundle)?;
+        return save_forgejo(apps_state, ctx, key, &fields, ca_bundle).await;
     }
     let saved = apps_state
         .app_administration
@@ -356,11 +368,15 @@ pub async fn remove(
     require_admin(ctx, "delete")?;
     let entry = registered(provider)?;
     if entry.provider == FORGEJO {
-        return apps_state
+        let removed = apps_state
             .forgejo_instances
             .remove(key)
             .await
-            .map_err(auth_error);
+            .map_err(auth_error)?;
+        apps_state
+            .source_control
+            .invalidate(SourceControlProviderKind::Forgejo, &normalize_host(key));
+        return Ok(removed);
     }
     // `delete_adapter_app` reports no row count, so the caller is told whether
     // anything was registered by reading first.
@@ -385,6 +401,7 @@ async fn save_forgejo(
     ctx: &ScopeContext,
     key: &str,
     fields: &BTreeMap<String, String>,
+    ca_bundle: CaBundleChange<'_>,
 ) -> Result<ProviderAppSummary, AccessSettingsError> {
     let host = normalize_host(key);
     if host.is_empty() {
@@ -397,42 +414,83 @@ async fn save_forgejo(
         client_id: required(fields, "clientId")?,
         client_secret: required(fields, "clientSecret")?,
     };
+    // The probe trusts the bundle the row will hold, so a host behind a
+    // private CA can be registered at all.
+    let probe_bundle = match ca_bundle {
+        CaBundleChange::Set(pem) => Some(pem.to_string()),
+        CaBundleChange::Clear => None,
+        CaBundleChange::Keep => apps_state
+            .forgejo_instances
+            .ca_bundle(&host)
+            .await
+            .map_err(auth_error)?,
+    };
     let redirect_uri = callback_url(&apps_state.frontend_url);
-    ForgejoOAuth::new(apps_state.self_hosted_git)
+    ForgejoOAuth::with_ca_bundle(apps_state.self_hosted_git, probe_bundle.as_deref())
+        .map_err(|e| AccessSettingsError::BadRequest(format!("The CA bundle is unreadable: {e}")))?
         .verify_client_credentials(&app, &redirect_uri)
         .await
         .map_err(|error| forgejo_rejection(error, &host, &redirect_uri))?;
 
     let instance = apps_state
         .forgejo_instances
-        .register(&host, &app.client_id, &app.client_secret, &ctx.user_id)
+        .register(
+            &host,
+            &app.client_id,
+            &app.client_secret,
+            ca_bundle,
+            &ctx.user_id,
+        )
         .await
         .map_err(auth_error)?;
-    Ok(forgejo_summary(
-        instance.host,
-        instance.client_id,
-        instance.updated_at,
-    ))
+    apps_state
+        .source_control
+        .invalidate(SourceControlProviderKind::Forgejo, &host);
+    Ok(forgejo_summary(instance))
+}
+
+/// The validated `caBundle` field as a change: absent keeps the stored bundle,
+/// so a save that omits it does not drop it, and `cleared` (sent empty) clears
+/// it. A bundle must hold a certificate, since reqwest skips text that is not PEM.
+fn ca_bundle_change(
+    fields: &BTreeMap<String, String>,
+    cleared: bool,
+) -> Result<CaBundleChange<'_>, AccessSettingsError> {
+    let Some(pem) = fields.get("caBundle") else {
+        return Ok(if cleared {
+            CaBundleChange::Clear
+        } else {
+            CaBundleChange::Keep
+        });
+    };
+    let certificates = reqwest::Certificate::from_pem_bundle(pem.as_bytes()).map_err(|e| {
+        AccessSettingsError::BadRequest(format!("The CA bundle is unreadable: {e}"))
+    })?;
+    if certificates.is_empty() {
+        return Err(AccessSettingsError::BadRequest(
+            "The CA bundle holds no PEM certificate".to_string(),
+        ));
+    }
+    Ok(CaBundleChange::Set(pem))
 }
 
 /// A Forgejo registration as a summary. `forgejo_instances` returns the column
 /// names, so [`rekey`] carries them to the names [`FORGEJO_SPEC`] publishes.
-fn forgejo_summary(
-    host: String,
-    client_id: String,
-    updated_at: DateTime<Utc>,
-) -> ProviderAppSummary {
+/// The CA bundle is in `config`, since it is not secret and a form that
+/// shows it saves it back.
+fn forgejo_summary(instance: RegisteredForgejoInstance) -> ProviderAppSummary {
+    let mut config = BTreeMap::from([("client_id".to_string(), instance.client_id)]);
+    if let Some(pem) = instance.ca_bundle_pem {
+        config.insert("ca_bundle_pem".to_string(), pem);
+    }
     ProviderAppSummary {
         provider: FORGEJO.to_string(),
-        key: host,
+        key: instance.host,
         display_name: FORGEJO_SPEC.display_name.to_string(),
-        config: rekey(
-            &FORGEJO_SPEC,
-            BTreeMap::from([("client_id".to_string(), client_id)]),
-        ),
+        config: rekey(&FORGEJO_SPEC, config),
         // `forgejo_instances` stores no digest of the client secret.
         secret_fingerprints: BTreeMap::new(),
-        updated_at: updated_at.to_rfc3339(),
+        updated_at: instance.updated_at.to_rfc3339(),
     }
 }
 
@@ -508,6 +566,7 @@ mod tests {
     use moatless_identity::adapter_apps::administration::adapter_app_input;
 
     use super::*;
+    use chrono::Utc;
 
     fn spec_for(provider: &str) -> ProviderAppSpec {
         let entry = registered(provider).expect("a registered provider");
@@ -634,12 +693,49 @@ mod tests {
             assert_eq!(read.len(), entry.fields.len(), "{}", entry.provider);
         }
 
-        let summary = forgejo_summary(
-            "git.acme.dev".to_string(),
-            "Iv1.abc".to_string(),
-            Utc::now(),
-        );
+        let summary = forgejo_summary(RegisteredForgejoInstance {
+            host: "git.acme.dev".to_string(),
+            client_id: "Iv1.abc".to_string(),
+            ca_bundle_pem: Some("pem".to_string()),
+            updated_at: Utc::now(),
+        });
         assert_eq!(summary.config.get("clientId"), Some(&"Iv1.abc".to_string()));
+        assert_eq!(summary.config.get("caBundle"), Some(&"pem".to_string()));
+    }
+
+    #[test]
+    fn a_ca_bundle_is_kept_unless_sent_and_cleared_when_sent_empty() {
+        let ca = include_str!(concat!(
+            env!("CARGO_MANIFEST_DIR"),
+            "/../source-control-forgejo/testdata/ca.pem"
+        ));
+        let none = BTreeMap::new();
+        assert_eq!(
+            ca_bundle_change(&none, false).unwrap(),
+            CaBundleChange::Keep
+        );
+        assert_eq!(
+            ca_bundle_change(&none, true).unwrap(),
+            CaBundleChange::Clear
+        );
+        let given = fields(&[("caBundle", ca)]);
+        assert_eq!(
+            ca_bundle_change(&given, false).unwrap(),
+            CaBundleChange::Set(ca)
+        );
+        for not_a_certificate in [
+            "no armor at all",
+            "-----BEGIN CERTIFICATE-----\n!!\n-----END CERTIFICATE-----",
+        ] {
+            let given = fields(&[("caBundle", not_a_certificate)]);
+            assert!(
+                matches!(
+                    ca_bundle_change(&given, false),
+                    Err(AccessSettingsError::BadRequest(_))
+                ),
+                "{not_a_certificate}"
+            );
+        }
     }
 
     #[test]

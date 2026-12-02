@@ -246,7 +246,8 @@ impl RepoCheckout {
 /// A Forgejo token is never delivered into a pod: the pod addresses the
 /// backend, which attaches the credential. The sandbox proxies a GitHub
 /// checkout too; a GitLab checkout reaches its host directly.
-pub const PROXIED_PROVIDER: &str = moatless_types::git_host::RepositoryProvider::Forgejo.as_str();
+pub const PROXIED_PROVIDER: &str =
+    moatless_types::source_control::SourceControlProviderKind::Forgejo.as_str();
 
 /// The proxied remote for `repository_id`:
 /// `{backend_api_url}/git/{repository_id}`.
@@ -413,8 +414,10 @@ impl WorkspaceCredentialProvider {
 impl WorkspaceCredentialProvider {
     /// The pin a Workspace may hold for `host`; `None` for GitHub, which a
     /// Workspace cannot pin.
-    pub fn git_host(host: crate::repository::RepositoryProvider) -> Option<Self> {
-        use crate::repository::RepositoryProvider as Host;
+    ///
+    /// arch-allow(provider-kind-branch): a Workspace may not pin a GitHub token.
+    pub fn git_host(host: crate::repository::SourceControlProviderKind) -> Option<Self> {
+        use crate::repository::SourceControlProviderKind as Host;
         match host {
             Host::Github => None,
             Host::Gitlab => Some(Self::Gitlab),

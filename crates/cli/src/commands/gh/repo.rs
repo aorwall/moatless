@@ -186,6 +186,8 @@ fn any_host_proxy_repository_id(url: &str) -> Option<&str> {
 }
 
 /// The `(owner, repo)` the repository row behind a proxied origin names.
+///
+/// arch-allow(provider-kind-branch): the `gh` proxy reaches GitHub only.
 async fn proxied_repo(
     client: &MoatClient,
     repository_id: &str,
@@ -207,7 +209,7 @@ async fn proxied_repo(
             "repository {repository_id} has no resolved git host to address"
         ))
     })?;
-    if host.provider != moatless_workspace_types::repository::RepositoryProvider::Github {
+    if host.provider != moatless_workspace_types::repository::SourceControlProviderKind::Github {
         return Err(OriginError::Unaddressable(format!(
             "repository {repository_id} is hosted on {}, and `moat gh` serves GitHub only — \
              there is no pull-request path for it from a sandbox",

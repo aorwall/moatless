@@ -243,6 +243,16 @@ impl ProviderTokenDao for StubProviderTokens {
             .map_or_default(|r| vec![r.provider.clone()]))
     }
 
+    async fn link_provider_account(
+        &self,
+        _user_id: &str,
+        _provider: &str,
+        _provider_user_id: &str,
+        _provider_login: &str,
+    ) -> Result<(), sqlx::Error> {
+        Ok(())
+    }
+
     async fn delete_token(&self, _user_id: &str, _provider: &str) -> Result<(), sqlx::Error> {
         self.writes.fetch_add(1, Ordering::Relaxed);
         Ok(())

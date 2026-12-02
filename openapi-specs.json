@@ -12435,7 +12435,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/RepositoryProvider"
+                "$ref": "#/components/schemas/SourceControlProviderKind"
               }
             ]
           },
@@ -13595,7 +13595,7 @@
             "type": "string"
           },
           "provider": {
-            "$ref": "#/components/schemas/RepositoryProvider"
+            "$ref": "#/components/schemas/SourceControlProviderKind"
           }
         }
       },
@@ -14897,7 +14897,7 @@
               "null"
             ],
             "format": "int32",
-            "description": "Longest, in seconds, inbound Adapter events for one Binding are held so\nthose arriving together reach the Task as a single message; a lone\nevent leaves after a short quiet period. `None` inherits\nthe deployment default for the Loop's adapter kind (60 for `github_pr`,\noff elsewhere); `0` delivers every event on its own."
+            "description": "Longest, in seconds, inbound Adapter events for one Binding are held so\nthey reach the Task as one message. `None` inherits the deployment\ndefault for the adapter kind (60 for `pull_request`, else off); `0`\ndelivers every event on its own."
           },
           "model": {
             "type": [
@@ -16710,15 +16710,6 @@
           "template"
         ]
       },
-      "RepositoryProvider": {
-        "type": "string",
-        "description": "Git hosting provider.",
-        "enum": [
-          "github",
-          "gitlab",
-          "forgejo"
-        ]
-      },
       "RepositoryRemoteResponse": {
         "type": "object",
         "description": "Resolved facts about the repository's remote.",
@@ -16796,7 +16787,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/RepositoryProvider"
+                "$ref": "#/components/schemas/SourceControlProviderKind"
               }
             ]
           },
@@ -18604,6 +18595,15 @@
           }
         }
       },
+      "SourceControlProviderKind": {
+        "type": "string",
+        "description": "Source control provider kind. The strings are stored in\n`repositories.provider` and `provider_tokens`.",
+        "enum": [
+          "github",
+          "gitlab",
+          "forgejo"
+        ]
+      },
       "StorageMedium": {
         "type": "string",
         "description": "Where a node-local sandbox volume is backed.",
@@ -20094,7 +20094,7 @@
                 "type": "null"
               },
               {
-                "$ref": "#/components/schemas/RepositoryProvider"
+                "$ref": "#/components/schemas/SourceControlProviderKind"
               }
             ]
           },

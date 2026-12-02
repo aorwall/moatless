@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use moatless_types::access_control::Actor;
 use moatless_types::attribution::Attribution;
-use moatless_types::git_host::{GitHostAccount, RepositoryProvider};
+use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
 use moatless_types::store::StoreError;
 
 use super::GitIdentity;
@@ -17,7 +17,7 @@ pub enum GitHostTokenError {
     #[error("{actor} has not connected {provider}{}", host.as_deref().map_or(String::new(), |h| format!(" at {h}")))]
     NoCredential {
         actor: Actor,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         /// Which instance of a self-hostable `provider` is unconnected. `None`
         /// for a provider with one host, and for a credential resolved without
         /// naming a repository.
@@ -27,7 +27,7 @@ pub enum GitHostTokenError {
     #[error("{actor}'s credential cannot access {account}")]
     Forbidden {
         actor: Actor,
-        account: Box<GitHostAccount>,
+        account: Box<SourceControlAccount>,
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
@@ -35,7 +35,7 @@ pub enum GitHostTokenError {
     #[error("{actor}'s {provider} credential is unusable: {source}")]
     Broken {
         actor: Actor,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         #[source]
         source: Box<dyn std::error::Error + Send + Sync + 'static>,
     },
@@ -67,7 +67,7 @@ pub trait GitHostTokenIssuer: Send + Sync {
     async fn token(
         &self,
         actor: &Actor,
-        account: &GitHostAccount,
+        account: &SourceControlAccount,
     ) -> Result<String, GitHostTokenError>;
 
     /// Whether `actor`'s GitHub credential is usable, with no repository in

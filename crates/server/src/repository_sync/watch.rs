@@ -16,7 +16,7 @@ use moatless_core::leader::LeaderGuard;
 use moatless_loops::loops::sync::LoopSyncService;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::AdapterKind;
-use moatless_workspace_types::repository::RepositoryProvider;
+use moatless_workspace_types::repository::SourceControlProviderKind;
 use moatless_workspaces::repository::{Repositories, models::Repository};
 use moatless_workspaces::workspace::git_sync::GitSyncService;
 use tokio::task::JoinHandle;
@@ -117,6 +117,8 @@ impl DefaultBranchWatch {
 
     /// Sync every GitHub repository whose head moved, stopping between
     /// repositories once `cancel` fires.
+    ///
+    /// arch-allow(provider-kind-branch): the default-branch watch polls GitHub only until Phase 1.
     pub async fn tick(&self, cancel: &CancellationToken) {
         #[expect(
             clippy::disallowed_methods,
@@ -132,7 +134,7 @@ impl DefaultBranchWatch {
         };
         let coverage = self.push_coverage().await;
         for repo in repositories.iter().filter(|repo| {
-            repo.remote.is_some() && repo.provider == Some(RepositoryProvider::Github)
+            repo.remote.is_some() && repo.provider == Some(SourceControlProviderKind::Github)
         }) {
             if cancel.is_cancelled() {
                 return;

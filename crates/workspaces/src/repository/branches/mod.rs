@@ -1,6 +1,5 @@
-//! Resolve repository branches through provider and workspace capabilities.
+//! Resolve repository branches through the host's driver and workspace capabilities.
 
-mod providers;
 mod service;
 
 pub use service::RepositoryBranchService;

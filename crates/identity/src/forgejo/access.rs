@@ -22,13 +22,17 @@ use crate::forgejo::oauth::{ForgejoOAuth, ForgejoOAuthTokens};
 use crate::git_host_access::{GitHostAccessError, GitHostPrincipal};
 use crate::secret::schemas::PutSecretRequest;
 use crate::secret::service::{SecretService, SecretWriter};
+use moatless_core::git_provider::GitProviderError;
+use moatless_ports::source_control::SourceControlError;
+use moatless_source_control_forgejo::{ForgejoClient, ForgejoUser};
 use moatless_types::secret::SecretKind;
+use tracing::warn;
 
 /// One person's connection to one Forgejo instance.
 ///
 /// There is no login: a `read:repository` token cannot reach Forgejo's `user`
-/// endpoint, so [`crate::forgejo::api::validate_token`] only confirms the
-/// credential works; a screen names [`Self::host`] instead.
+/// endpoint, so validating one only confirms it works; a screen names
+/// [`Self::host`] instead.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ForgejoProviderTokenStatus {
     pub host: String,
@@ -49,7 +53,7 @@ pub struct ForgejoAccess {
     secrets: Arc<SecretService>,
     instances: Arc<ForgejoInstances>,
     oauth: ForgejoOAuth,
-    http: reqwest::Client,
+    timeouts: moatless_types::http::HttpTimeouts,
 }
 
 impl ForgejoAccess {
@@ -64,7 +68,7 @@ impl ForgejoAccess {
             secrets,
             instances,
             oauth: ForgejoOAuth::new(timeouts),
-            http: super::http_client(timeouts),
+            timeouts,
         }
     }
 
@@ -139,9 +143,12 @@ impl ForgejoAccess {
         token: String,
     ) -> Result<ForgejoProviderTokenStatus, GitHostAccessError> {
         let host = normalize_host(host);
-        crate::forgejo::api::validate_token(&self.http, &host, &token)
+        let client = self.client(&host).await?;
+        client
+            .validate_token(&token)
             .await
             .map_err(GitHostAccessError::Provider)?;
+        let account = client.user(&token).await;
 
         if let Some(existing) = self
             .provider_tokens
@@ -196,6 +203,7 @@ impl ForgejoAccess {
                 None,
             )
             .await?;
+        self.link_account(&principal.user_id, &host, account).await;
 
         Ok(ForgejoProviderTokenStatus {
             has_pat_override: self
@@ -227,7 +235,61 @@ impl ForgejoAccess {
             .map_err(GitHostAccessError::Provider)?;
         self.write_oauth_row(&principal.user_id, &host, &tokens)
             .await?;
+        match self.client(&host).await {
+            Ok(client) => {
+                let account = client.user(&tokens.access_token).await;
+                self.link_account(&principal.user_id, &host, account).await;
+            }
+            Err(e) => warn!(host, error = %e, "Forgejo account not linked"),
+        }
         self.status(&principal.user_id, &host).await
+    }
+
+    /// `host`'s REST client, trusting the CA bundle its row names.
+    async fn client(&self, host: &str) -> Result<ForgejoClient, GitHostAccessError> {
+        let ca_bundle = self
+            .instances
+            .ca_bundle(host)
+            .await
+            .map_err(auth_to_access_error)?;
+        ForgejoClient::new(host, self.timeouts, ca_bundle.as_deref()).map_err(|source| {
+            GitHostAccessError::Provider(GitProviderError::Unreachable {
+                operation: moatless_source_control_forgejo::client::OPERATION,
+                source,
+            })
+        })
+    }
+
+    /// Record which Forgejo account `user_id`'s token for `host` belongs to.
+    ///
+    /// Best effort: a token that may not read `/user` links nothing, and a
+    /// failed write leaves the credential connected.
+    async fn link_account(
+        &self,
+        user_id: &str,
+        host: &str,
+        account: Result<Option<ForgejoUser>, SourceControlError>,
+    ) {
+        let user = match account {
+            Ok(Some(user)) => user,
+            Ok(None) => return,
+            Err(e) => {
+                warn!(host, error = %e, "Forgejo account unreadable; not linked");
+                return;
+            }
+        };
+        if let Err(e) = self
+            .provider_tokens
+            .link_provider_account(
+                user_id,
+                &forgejo_provider_key(host),
+                &user.id.to_string(),
+                &user.login,
+            )
+            .await
+        {
+            warn!(host, error = %e, "Forgejo account not linked");
+        }
     }
 
     /// Where to send `principal` to authorize this deployment against `host`.

@@ -605,7 +605,7 @@ fn review_binding(task_id: &str, loop_id: &str, active: bool) -> TaskBinding {
     TaskBinding {
         id: format!("tb_{task_id}"),
         task_id: task_id.into(),
-        adapter_kind: AdapterKind::GithubPr,
+        adapter_kind: AdapterKind::PullRequest,
         subject_kind: crate::routing::SUBJECT_KIND.into(),
         subject_key: "soaplabs/repo#42".into(),
         connection_id: "pc_test".into(),

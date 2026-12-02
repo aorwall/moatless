@@ -1,0 +1,86 @@
+{
+  "action": "reviewed",
+  "number": 1,
+  "pull_request": {
+    "id": 1,
+    "number": 1,
+    "user": {
+      "id": 1,
+      "login": "moatless-admin",
+      "email": "admin@example.com",
+      "is_admin": false
+    },
+    "title": "Add lib",
+    "body": "PR body",
+    "state": "open",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/pulls/1",
+    "head": {
+      "label": "feature-1",
+      "ref": "feature-1",
+      "sha": "6ad34c170969354f6ae59c41779c91c2939091d5",
+      "repo_id": 1
+    },
+    "base": {
+      "label": "main",
+      "ref": "main",
+      "sha": "3d8acc13897549fea0b637250e24749e502ce85a",
+      "repo_id": 1
+    },
+    "merged": false,
+    "mergeable": true,
+    "merge_base": "3d8acc13897549fea0b637250e24749e502ce85a",
+    "updated_at": "2026-12-01T04:12:00Z"
+  },
+  "requested_reviewer": {
+    "id": 3,
+    "login": "reviewer",
+    "login_name": "",
+    "source_id": 0,
+    "full_name": "",
+    "email": "reviewer@noreply.localhost",
+    "avatar_url": "https://localhost:3443/avatars/b59a8b17f8d2d17bcccb45c7607e289d",
+    "html_url": "https://localhost:3443/reviewer",
+    "language": "",
+    "is_admin": false,
+    "last_login": "0001-01-01T00:00:00Z",
+    "created": "2026-12-01T04:11:58Z",
+    "restricted": false,
+    "active": false,
+    "prohibit_login": false,
+    "location": "",
+    "pronouns": "",
+    "website": "",
+    "description": "",
+    "visibility": "public",
+    "followers_count": 0,
+    "following_count": 0,
+    "starred_repos_count": 0,
+    "username": "reviewer"
+  },
+  "repository": {
+    "id": 1,
+    "name": "skills",
+    "full_name": "moatless-e2e/skills",
+    "owner": {
+      "id": 2,
+      "login": "moatless-e2e",
+      "email": "moatless-e2e@noreply.localhost",
+      "is_admin": false
+    },
+    "html_url": "https://localhost:3443/moatless-e2e/skills",
+    "clone_url": "https://localhost:3443/moatless-e2e/skills.git",
+    "default_branch": "main",
+    "private": true
+  },
+  "sender": {
+    "id": 3,
+    "login": "reviewer",
+    "email": "reviewer@noreply.localhost",
+    "is_admin": false
+  },
+  "commit_id": "",
+  "review": {
+    "type": "pull_request_review_approved",
+    "content": "lgtm"
+  }
+}

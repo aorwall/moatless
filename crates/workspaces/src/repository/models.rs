@@ -9,7 +9,9 @@ use chrono::{DateTime, Utc};
 use moatless_types::access_control::Scope;
 // The repository band's vocabulary surface: call sites keep naming these
 // through `repository::models`, which is where a reader of this crate looks.
-pub use moatless_workspace_types::repository::{Repository, RepositoryKind, RepositoryProvider};
+pub use moatless_workspace_types::repository::{
+    Repository, RepositoryKind, SourceControlProviderKind,
+};
 
 pub use moatless_workspace_types::workspace::ScriptConfig;
 
@@ -23,7 +25,7 @@ pub struct RepositoryPatch {
     pub remote_url: Option<Option<String>>,
     pub default_branch: Option<Option<String>>,
     pub description: Option<Option<String>>,
-    pub provider: Option<Option<RepositoryProvider>>,
+    pub provider: Option<Option<SourceControlProviderKind>>,
 }
 
 // =============================================================================
@@ -93,8 +95,8 @@ impl From<RepositoryRow> for Repository {
 ///
 /// An unreadable provider reads as unset rather than failing the row, so one
 /// stale value cannot make a repository disappear from every listing.
-fn decode_provider(repository_id: &str, raw: Option<&str>) -> Option<RepositoryProvider> {
-    match RepositoryProvider::try_from(raw?) {
+fn decode_provider(repository_id: &str, raw: Option<&str>) -> Option<SourceControlProviderKind> {
+    match SourceControlProviderKind::try_from(raw?) {
         Ok(provider) => Some(provider),
         Err(error) => {
             tracing::warn!(%repository_id, %error, "unreadable provider column");

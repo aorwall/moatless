@@ -10,7 +10,7 @@
 //! crate's own db-tests and, off `test-support`, the backend suites that seed a
 //! repository or a workspace before exercising their own band.
 
-use crate::repository::models::{Repository, RepositoryKind, RepositoryProvider};
+use crate::repository::models::{Repository, RepositoryKind, SourceControlProviderKind};
 use crate::workspace::models::{Workspace, WorkspaceRepo};
 
 /// A minimal user-scoped Repository.
@@ -21,11 +21,11 @@ pub fn make_repository_row(id: &str, user_id: &str) -> Repository {
         name: format!("repo-{id}"),
         kind: RepositoryKind::Git,
         remote: Some(format!("https://github.com/test/{id}.git")).map(|url| {
-            crate::repository::remote::resolve_remote(Some(RepositoryProvider::Github), url)
+            crate::repository::remote::resolve_remote(Some(SourceControlProviderKind::Github), url)
         }),
         default_branch: Some("main".to_string()),
         description: None,
-        provider: Some(RepositoryProvider::Github),
+        provider: Some(SourceControlProviderKind::Github),
         scope: moatless_types::access_control::Scope::User,
         owner_user_id: Some(user_id.to_string()),
         created_by: Some(user_id.to_string()),
@@ -104,7 +104,7 @@ pub fn make_workspace_repo_row(
 
 /// Resolve a remote for cross-crate repository fixtures.
 pub fn repository_remote(
-    provider: Option<RepositoryProvider>,
+    provider: Option<SourceControlProviderKind>,
     url: &str,
 ) -> moatless_workspace_types::repository::RepositoryRemote {
     crate::repository::remote::resolve_remote(provider, url.to_string())

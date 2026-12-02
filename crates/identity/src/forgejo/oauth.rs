@@ -43,6 +43,21 @@ impl ForgejoOAuth {
         }
     }
 
+    /// The flow against a host whose certificate may chain to
+    /// `ca_bundle_pem` rather than to a platform root.
+    pub fn with_ca_bundle(
+        timeouts: HttpTimeouts,
+        ca_bundle_pem: Option<&str>,
+    ) -> Result<Self, reqwest::Error> {
+        Ok(Self {
+            client: moatless_source_control::rest::http_client(
+                timeouts,
+                moatless_core::USER_AGENT,
+                ca_bundle_pem,
+            )?,
+        })
+    }
+
     /// Where to send somebody to authorize `app`.
     ///
     /// No `scope` parameter: Forgejo's OAuth2 has none, and sending one is a

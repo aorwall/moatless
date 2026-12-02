@@ -152,7 +152,7 @@ mod tests {
             "Please re-check the null handling.",
             InboxOrigin::Adapter {
                 channel: AdapterChannel {
-                    adapter: "github_pr".into(),
+                    adapter: "pull_request".into(),
                     external_message_id: "c-1".into(),
                     subject_key: Some("org/repo#7".into()),
                     source_name: None,
@@ -169,7 +169,7 @@ mod tests {
         let replay = fallback_replay("t1", 3, &[comment]).expect("a replay");
         assert!(
             replay.item.text.starts_with(&format!(
-                "<message_id>{id}</message_id>\n<source>github_pr</source>"
+                "<message_id>{id}</message_id>\n<source>pull_request</source>\n<provider>github</provider>"
             )),
             "{}",
             replay.item.text

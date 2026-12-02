@@ -143,8 +143,6 @@ pub struct Ports {
     /// One per process: the lock that serializes a concurrent store lives in
     /// it.
     pub credentials: Arc<CredentialService>,
-    /// Shared HTTP client for the Codex refresh path, kept warm across calls.
-    pub codex_http: Arc<reqwest::Client>,
     /// Verifies sandbox-issued user tokens behind a port, so the token secret
     /// and `sandbox::jwt` stay out of the auth handlers that consume it.
     pub token_verifier: Arc<dyn moatless_core::http_auth::UserTokenVerifier>,
@@ -169,6 +167,8 @@ pub struct Ports {
     /// The OAuth2 application registered for each Forgejo instance. One
     /// instance per process, shared by the connect flow and by token renewal.
     pub forgejo_instances: Arc<ForgejoInstances>,
+    /// One source control driver per provider kind and host.
+    pub source_control: Arc<moatless_source_control::SourceControlDrivers>,
     /// One person's Forgejo credential, per instance. Built here because the
     /// auth capsule's connect flow and the settings routes write the same rows.
     pub forgejo_access: Arc<ForgejoAccess>,
@@ -219,7 +219,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let codex_http = Arc::new(codex_http(config.http.codex));
     let credentials = moatless_identity::compose::credentials(
         pool.clone(),
-        codex_http.clone(),
+        codex_http,
         config.codex_oauth.refresh_url.clone(),
     );
     let harness_credentials = moatless_identity::compose::harness_credentials(pool.clone());
@@ -241,8 +241,10 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         config.auth.github_pats_disabled,
     );
 
+    let source_control =
+        super::source_control::drivers(config, git_host_tokens.clone(), forgejo_instances.clone());
     let skill_fetcher: Arc<dyn SkillFetcher> =
-        Arc::new(GitHostSkillFetcher::new(config.http.git_content));
+        Arc::new(GitHostSkillFetcher::new(source_control.clone()));
     let plugin_sync = moatless_workspaces::compose::plugin_sync(
         pool.clone(),
         skill_fetcher.clone(),
@@ -350,7 +352,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
             Arc::new(config.clone()),
         )),
         credentials,
-        codex_http,
         token_verifier: Arc::new(moatless_core::sandbox_jwt::JwtUserTokenVerifier::new(
             config.sandbox.task_token_secret.clone(),
             sandbox_graph.token_generations(),
@@ -364,6 +365,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         git_host_tokens,
         forgejo_instances,
         forgejo_access,
+        source_control,
 
         t3_graph,
 
@@ -404,8 +406,7 @@ impl Ports {
     }
 }
 
-/// Codex refresh and branch listing's client. Branch listing reaches a
-/// self-hosted Forgejo, so it sends `moatless_core::USER_AGENT`.
+/// Codex refresh's client.
 ///
 /// Panics when the TLS backend cannot be loaded, as `reqwest::Client::new`
 /// does.

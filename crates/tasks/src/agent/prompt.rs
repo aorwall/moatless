@@ -121,8 +121,9 @@ moat messages reply --message msg_abc123 --text \"…\"
 The backend routes the reply to the right surface based on `<source>`:
 - `slack` → reply in the same Slack thread
 - `linear` → comment on the same Linear issue
-- `github_pr` → threaded review-comment reply (or top-level PR comment for
-  conversation comments)
+- `pull_request` → threaded review-comment reply (or top-level comment for
+  conversation comments) on the pull request `<thread>` names, on the host
+  `<provider>` names
 - `artifact` → a record a reader saved on one of this task's Artifact pages.
   The reply is saved on that Artifact as the record `agent-reply/<message id>`,
   which the page shows, as the `artifacts` skill describes.

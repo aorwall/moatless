@@ -9,6 +9,7 @@
 //! request would.
 
 use moatless_types::access_control::ScopeContext;
+use moatless_types::source_control::GITHUB_HOST;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -387,6 +388,7 @@ fn resolved_pull_request_value(pr: &ResolvedPullRequest) -> Value {
 /// GitHub auth reflects the viewer's provider-token row, not session auth;
 /// `Option` fields use the Effect wire form `Schema.Option` decodes.
 pub fn discovery(github: Option<&crate::ports::GithubIdentity>) -> Value {
+    let provider = moatless_source_control_github::definition();
     json!({
         "versionControlSystems": [{
             "kind": "git",
@@ -398,8 +400,8 @@ pub fn discovery(github: Option<&crate::ports::GithubIdentity>) -> Value {
             "detail": option_none(),
         }],
         "sourceControlProviders": [{
-            "kind": "github",
-            "label": "GitHub",
+            "kind": provider.kind.as_str(),
+            "label": provider.label,
             "status": "available",
             "version": option_none(),
             "installHint": "Connect a GitHub account to open pull requests.",
@@ -419,14 +421,14 @@ fn github_auth(github: Option<&crate::ports::GithubIdentity>) -> Value {
             json!({
                 "status": "authenticated",
                 "account": account,
-                "host": option_some(json!("github.com")),
+                "host": option_some(json!(GITHUB_HOST)),
                 "detail": option_none(),
             })
         }
         None => json!({
             "status": "unauthenticated",
             "account": option_none(),
-            "host": option_some(json!("github.com")),
+            "host": option_some(json!(GITHUB_HOST)),
             "detail": option_none(),
         }),
     }

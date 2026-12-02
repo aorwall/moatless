@@ -128,6 +128,8 @@ pub struct AppState {
     pub forgejo_access: Arc<ForgejoAccess>,
     /// The OAuth2 application registered for each Forgejo instance.
     pub forgejo_instances: Arc<ForgejoInstances>,
+    /// One source control driver per provider kind and host.
+    pub source_control: Arc<moatless_source_control::SourceControlDrivers>,
     /// Resolves a proxied git request to an upstream and a credential.
     pub git_proxy: Arc<GitProxy>,
     /// Resolves a proxied GitHub API request to an upstream and a token.
@@ -578,6 +580,7 @@ impl axum::extract::FromRef<AppState> for ProviderApps {
     fn from_ref(state: &AppState) -> Self {
         ProviderApps {
             forgejo_instances: state.forgejo_instances.clone(),
+            source_control: state.source_control.clone(),
             app_administration: state.app_administration.clone(),
             frontend_url: state.config.auth.frontend_url.clone(),
             self_hosted_git: state.config.http.self_hosted_git,

@@ -5,7 +5,7 @@
  * Sandbox orchestration and authentication for Moatless
  * OpenAPI spec version: 0.1.0
  */
-import type { RepositoryProvider } from './repositoryProvider';
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 /**
  * A repository's identity on its declared git host.
@@ -14,5 +14,5 @@ export interface GitHostRepoResponse {
   host: string;
   name: string;
   owner: string;
-  provider: RepositoryProvider;
+  provider: SourceControlProviderKind;
 }

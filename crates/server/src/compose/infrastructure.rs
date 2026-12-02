@@ -284,7 +284,7 @@ pub fn grpc_service(
             trajectory: p.task_graph.trajectory(),
             tags: p.tags.clone(),
             plugin_archives: moatless_workspaces::compose::plugin_archives(
-                Arc::new(GitHostSkillFetcher::new(config.http.plugin_archive)),
+                Arc::new(GitHostSkillFetcher::new(p.source_control.clone())),
                 p.git_host_tokens.clone(),
             ),
             service_access: p.service_access.clone(),

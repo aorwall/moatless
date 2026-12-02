@@ -11,16 +11,15 @@ use moatless_types::http::{HttpStreamTimeouts, HttpTimeouts};
 /// HTTP client timeouts, one entry per integration whose bounds can differ.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct HttpConfig {
-    /// GitHub's REST API: token and repository checks, the PR adapter, GitHub
-    /// sign-in and App installation. Prefix `GITHUB`.
+    /// GitHub's REST API outside the source control driver: token checks, the
+    /// PR adapter, GitHub sign-in and App installation. Prefix `GITHUB`.
     pub github: HttpTimeouts,
-    /// A self-hosted git host (Forgejo): access checks, token
-    /// validation and instance calls. Task creation and start await the access
-    /// check, so the total bounds a host that accepts and then stalls. Prefix
-    /// `SELF_HOSTED_GIT`.
+    /// Every Forgejo call: its source control driver's reads and access check,
+    /// token validation and OAuth. Task start awaits the access check, so the
+    /// total bounds a host that accepts and then stalls. Prefix `SELF_HOSTED_GIT`.
     pub self_hosted_git: HttpTimeouts,
-    /// Skill, loop and repository-config file reads from any git host. Prefix
-    /// `GIT_CONTENT`.
+    /// The GitHub and GitLab source control drivers: file reads, branch lists
+    /// and the access check task start awaits. Prefix `GIT_CONTENT`.
     pub git_content: HttpTimeouts,
     /// Plugin archive downloads, each a whole repository. Prefix
     /// `PLUGIN_ARCHIVE`.

@@ -1224,8 +1224,8 @@ pub struct Fanout<'a> {
     pub adapter_label: &'a str,
     /// The provider key the subject's delivery receipts are stored under — the
     /// same key its bindings are. Equal to `adapter_label` for every adapter
-    /// whose registry name is also its binding provider; GitHub PR binds under
-    /// `github` and delivers as `github_pr`.
+    /// whose registry name is also its binding provider; a pull request binds
+    /// under its provider (`github`) and delivers as `pull_request`.
     pub binding_provider: &'a str,
     pub subject_kind: &'a str,
     pub subject_key: &'a str,

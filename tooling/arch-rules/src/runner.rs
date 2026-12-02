@@ -5,10 +5,11 @@ use crate::{
     conversation_writer, declaration_only_roots, dependency_privacy, deployment_identifiers,
     duplicate_comment_prose, duplicate_constant_value, duplicate_names, env_read_owner, file_size,
     floor_type_admission, manifest_inheritance, migration_contract, module_names,
-    persistence_export, persistence_sql_location, port_admission, process_exit, reqwest_default,
-    route_registration, row_stays_with_query, session_line_parsing, single_implementation_trait,
-    sqlx_test_migrations, store_privacy, table_ownership, transport_direction, vendor_crate_owner,
-    vendor_type_export, wildcard_projection,
+    persistence_export, persistence_sql_location, port_admission, process_exit,
+    provider_kind_branch, reqwest_default, route_registration, row_stays_with_query,
+    session_line_parsing, single_implementation_trait, sqlx_test_migrations, store_privacy,
+    table_ownership, transport_direction, vendor_crate_owner, vendor_type_export,
+    wildcard_projection,
 };
 use anyhow::{Context, Result};
 
@@ -74,6 +75,7 @@ rules!(
     agent_id_literal => "Production code names an agent profile through `AgentProfile`, not its wire id.",
     deployment_identifiers => "No tracked file names a private deployment's hosts or ids.",
     migration_contract => "A migration dropping or renaming a table or column names the release that stopped reading it.",
+    provider_kind_branch => "Only the source-control drivers and `server::compose` branch on the provider kind.",
     wildcard_projection => "Production SQL names its projected columns rather than `*`.",
 );
 

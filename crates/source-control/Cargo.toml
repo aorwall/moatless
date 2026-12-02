@@ -1,0 +1,25 @@
+[package]
+name = "moatless-source-control"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "The source control driver registry, and the REST plumbing every driver shares"
+
+[dependencies]
+moatless-ports = { workspace = true }
+moatless-types = { workspace = true }
+async-trait = { workspace = true }
+chrono = { workspace = true }
+reqwest = { workspace = true, features = ["json", "rustls"] }
+serde = { workspace = true }
+tokio = { workspace = true, features = ["time"] }
+tracing = { workspace = true }
+
+[dev-dependencies]
+moatless-ports = { workspace = true, features = ["test-support"] }
+axum = { workspace = true }
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
+
+[lints]
+workspace = true

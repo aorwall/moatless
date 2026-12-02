@@ -5,7 +5,7 @@
 //! only git-connection fields.
 
 use clap::Subcommand;
-use moatless_api_schemas::enums::{RepositoryKind, RepositoryProvider, Scope};
+use moatless_api_schemas::enums::{RepositoryKind, Scope, SourceControlProviderKind};
 use moatless_api_schemas::task::AddTaskRepositoryRequest;
 use moatless_workspace_types::schemas::repository::{
     CreateRepositoryRequest, RepositoryResponse, UpdateRepositoryRequest,
@@ -417,12 +417,14 @@ fn clone_url(base_url: &str, repo: &RepositoryResponse) -> Result<String, Client
 /// The `git clone --config` values a clone of `repo` takes: the
 /// [`github_remote_config`] for a GitHub repository, which clones through the
 /// proxy and so names no GitHub repository in `origin`.
+///
+/// arch-allow(provider-kind-branch): the credential helper brokers GitHub origins only.
 fn clone_config(repo: &RepositoryResponse) -> Vec<String> {
     let Some(remote) = repo.remote.as_ref() else {
         return Vec::new();
     };
     match &remote.host_repo {
-        Some(host) if host.provider == RepositoryProvider::Github => {
+        Some(host) if host.provider == SourceControlProviderKind::Github => {
             github_remote_config(&remote.url).to_vec()
         }
         _ => Vec::new(),
@@ -479,11 +481,11 @@ fn parse_repo_kind(s: &str) -> RepositoryKind {
     }
 }
 
-fn parse_repo_provider(s: &str) -> Option<RepositoryProvider> {
+fn parse_repo_provider(s: &str) -> Option<SourceControlProviderKind> {
     match s {
-        "github" => Some(RepositoryProvider::Github),
-        "gitlab" => Some(RepositoryProvider::Gitlab),
-        "forgejo" => Some(RepositoryProvider::Forgejo),
+        "github" => Some(SourceControlProviderKind::Github),
+        "gitlab" => Some(SourceControlProviderKind::Gitlab),
+        "forgejo" => Some(SourceControlProviderKind::Forgejo),
         _ => None,
     }
 }
@@ -576,6 +578,7 @@ fn plan_import(
     }
 }
 
+/// arch-allow(provider-kind-branch): organization import lists GitHub organizations only.
 async fn import_org(
     client: &MoatClient,
     env_token_set: bool,
@@ -607,7 +610,7 @@ async fn import_org(
         .iter()
         .filter_map(|repo| {
             let host = repo.remote.as_ref()?.host_repo.as_ref()?;
-            (host.provider == RepositoryProvider::Github).then(|| {
+            (host.provider == SourceControlProviderKind::Github).then(|| {
                 (
                     format!("{}/{}", host.owner, host.name).to_ascii_lowercase(),
                     repo,
@@ -667,7 +670,7 @@ async fn import_org(
                             .as_ref()
                             .map(|b| b.name.clone())
                             .or_else(|| Some("main".to_string())),
-                        provider: Some(RepositoryProvider::Github),
+                        provider: Some(SourceControlProviderKind::Github),
                         description: repo.description.clone(),
                         scope: Some(scope),
                     };
@@ -761,7 +764,7 @@ fn format_import_report(report: &ImportReport, dry_run: bool) {
 /// The `--provider`, `--scope` and `--search` predicates a listing applies
 /// client-side; `GET /api/v1/repositories` takes no query parameters.
 struct RepoFilter {
-    provider: Option<RepositoryProvider>,
+    provider: Option<SourceControlProviderKind>,
     scope: Option<Scope>,
     search: Option<String>,
 }
@@ -873,7 +876,7 @@ mod tests {
     const BASE_URL: &str = "https://moatless.example.com";
 
     fn repository(
-        provider: Option<RepositoryProvider>,
+        provider: Option<SourceControlProviderKind>,
         remote_url: Option<&str>,
     ) -> RepositoryResponse {
         RepositoryResponse {
@@ -909,7 +912,7 @@ mod tests {
     #[test]
     fn a_forgejo_repository_clones_through_the_proxy() {
         let repo = repository(
-            Some(RepositoryProvider::Forgejo),
+            Some(SourceControlProviderKind::Forgejo),
             Some("https://git.example.com/owner/config-default.git"),
         );
         assert_eq!(clone_url(BASE_URL, &repo).unwrap(), proxied());
@@ -918,7 +921,7 @@ mod tests {
     #[test]
     fn a_github_repository_clones_through_the_proxy() {
         let repo = repository(
-            Some(RepositoryProvider::Github),
+            Some(SourceControlProviderKind::Github),
             Some("https://github.com/owner/repo.git"),
         );
         assert_eq!(clone_url(BASE_URL, &repo).unwrap(), proxied());
@@ -929,7 +932,7 @@ mod tests {
     #[test]
     fn a_github_clone_names_its_repository_in_a_github_remote() {
         let repo = repository(
-            Some(RepositoryProvider::Github),
+            Some(SourceControlProviderKind::Github),
             Some("https://github.com/owner/repo.git"),
         );
         assert_eq!(
@@ -945,7 +948,7 @@ mod tests {
     #[test]
     fn a_non_github_clone_adds_no_remote() {
         let forgejo = repository(
-            Some(RepositoryProvider::Forgejo),
+            Some(SourceControlProviderKind::Forgejo),
             Some("https://git.example.com/owner/config-default.git"),
         );
         assert!(clone_config(&forgejo).is_empty());
@@ -963,14 +966,14 @@ mod tests {
 
     #[test]
     fn a_repository_with_no_remote_has_no_clone_url() {
-        let repo = repository(Some(RepositoryProvider::Github), None);
+        let repo = repository(Some(SourceControlProviderKind::Github), None);
         assert!(clone_url(BASE_URL, &repo).is_err());
     }
 
     #[test]
     fn a_proxied_clone_is_named_after_the_remote() {
         let repo = repository(
-            Some(RepositoryProvider::Forgejo),
+            Some(SourceControlProviderKind::Forgejo),
             Some("https://git.example.com/owner/config-default.git"),
         );
         assert_eq!(checkout_dir(&repo), "config-default");
@@ -978,7 +981,7 @@ mod tests {
 
     #[test]
     fn a_repository_with_no_remote_is_named_after_itself() {
-        let repo = repository(Some(RepositoryProvider::Github), None);
+        let repo = repository(Some(SourceControlProviderKind::Github), None);
         assert_eq!(checkout_dir(&repo), "config-default");
     }
 
@@ -988,14 +991,14 @@ mod tests {
 
     #[test]
     fn a_filter_naming_no_predicate_keeps_every_repository() {
-        let repo = repository(Some(RepositoryProvider::Github), None);
+        let repo = repository(Some(SourceControlProviderKind::Github), None);
         assert!(filter(None, None, None).matches(&repo));
     }
 
     #[test]
     fn provider_and_scope_narrow_independently() {
         let repo = repository(
-            Some(RepositoryProvider::Forgejo),
+            Some(SourceControlProviderKind::Forgejo),
             Some("https://git.example.com/owner/repo.git"),
         );
         assert!(filter(Some("forgejo"), None, None).matches(&repo));
@@ -1007,7 +1010,7 @@ mod tests {
     #[test]
     fn search_reads_name_description_and_remote_url_case_insensitively() {
         let mut repo = repository(
-            Some(RepositoryProvider::Github),
+            Some(SourceControlProviderKind::Github),
             Some("https://github.com/soaplabs/soap-backend.git"),
         );
         repo.description = Some("Core AML API".to_string());
@@ -1054,7 +1057,7 @@ mod tests {
 
     #[test]
     fn a_description_is_filled_only_where_the_registry_has_none() {
-        let mut known = repository(Some(RepositoryProvider::Github), None);
+        let mut known = repository(Some(SourceControlProviderKind::Github), None);
         let described = gh_repo("foo", Some("what it does"), false);
 
         assert_eq!(

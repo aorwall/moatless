@@ -4,11 +4,13 @@ use moatless_adapter_model::binding::{BindingContext, BindingDestination};
 use moatless_adapter_model::capabilities::AdapterDestinationBuilder;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_types::adapter::TaskBinding;
+use moatless_types::pull_request_key;
 
 use super::adapter::GithubPrAdapter;
 
-/// Subject kind for GitHub PRs (`task_bindings.subject_kind`).
-pub(super) const SUBJECT_KIND: &str = moatless_types::adapter::GITHUB_PR_SUBJECT_KIND;
+/// The `task_bindings.subject_kind` this adapter writes; see
+/// [`pull_request_key::LEGACY_GITHUB_PR_SUBJECT_KIND`] for why it is the legacy one.
+pub(super) const SUBJECT_KIND: &str = pull_request_key::LEGACY_GITHUB_PR_SUBJECT_KIND;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) struct GithubPrSubject {
@@ -111,15 +113,25 @@ impl GithubPrSubject {
         self.pr_number
     }
 
+    /// The `subject_key` a binding or message about this pull request is
+    /// written under, the legacy form beside [`SUBJECT_KIND`]. Every read
+    /// matches both forms.
     pub(super) fn key(&self) -> String {
-        moatless_types::pull_request_key::pull_request_key(
+        self.legacy_key()
+    }
+
+    /// `owner/repo#N`, which external event ids and the status key embed
+    /// whatever [`Self::key`] writes: a changed id re-delivers an event the
+    /// dedupe already saw.
+    pub(super) fn legacy_key(&self) -> String {
+        pull_request_key::legacy_pull_request_key(
             &format!("{}/{}", self.owner, self.repo),
             self.pr_number,
         )
     }
 
     pub(super) fn status_key(&self) -> String {
-        format!("gh:{}", self.key())
+        format!("gh:{}", self.legacy_key())
     }
 
     pub(super) fn pull_request_url(&self) -> String {
@@ -248,6 +260,7 @@ mod tests {
         assert_eq!(subject.repo(), "widgets");
         assert_eq!(subject.pr_number(), 42);
         assert_eq!(subject.key(), "acme/widgets#42");
+        assert_eq!(subject.legacy_key(), "acme/widgets#42");
         assert_eq!(subject.status_key(), "gh:acme/widgets#42");
         assert_eq!(
             subject.pull_request_url(),

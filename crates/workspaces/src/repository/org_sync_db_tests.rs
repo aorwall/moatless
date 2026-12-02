@@ -6,7 +6,7 @@ use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::workspace_identity_grants::{WorkspaceIdentityGrant, WorkspaceIdentityGrants};
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
-use moatless_types::git_host::GitHostAccount;
+use moatless_types::source_control::SourceControlAccount;
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -20,7 +20,11 @@ struct FixedToken;
 
 #[async_trait::async_trait]
 impl GitHostTokenIssuer for FixedToken {
-    async fn token(&self, _: &Actor, _: &GitHostAccount) -> Result<String, GitHostTokenError> {
+    async fn token(
+        &self,
+        _: &Actor,
+        _: &SourceControlAccount,
+    ) -> Result<String, GitHostTokenError> {
         Ok("t".to_string())
     }
     async fn github_is_usable(&self, _: &Actor) -> Result<(), GitHostTokenError> {
@@ -49,8 +53,7 @@ fn org_sync(pool: &PgPool, github: &FakeGithub, grants: WorkspaceIdentityGrants)
     let git_sync = crate::compose::git_sync(
         pool.clone(),
         Arc::new(FixedToken),
-        moatless_core::config::HttpConfig::default().git_content,
-        github.base.clone(),
+        crate::fake_github::drivers(&github.base),
         grants,
     );
     crate::compose::org_sync(
@@ -58,8 +61,7 @@ fn org_sync(pool: &PgPool, github: &FakeGithub, grants: WorkspaceIdentityGrants)
         crate::compose::repositories(pool.clone()),
         git_sync,
         Arc::new(FixedToken),
-        moatless_core::config::HttpConfig::default().git_content,
-        github.base.clone(),
+        crate::fake_github::drivers(&github.base),
         &WorkspaceSyncConfig {
             github_orgs: vec!["acme".to_string()],
             github_org_sync_user_id: Some("admin-1".to_string()),
@@ -76,10 +78,10 @@ fn admin() -> ScopeContext {
 async fn seed_global(pool: &PgPool, id: &str, url: &str) {
     let mut repo = make_repository_row(id, "admin-1");
     repo.remote = Some(super::super::remote::resolve_remote(
-        Some(RepositoryProvider::Github),
+        Some(SourceControlProviderKind::Github),
         url.to_string(),
     ));
-    repo.provider = Some(RepositoryProvider::Github);
+    repo.provider = Some(SourceControlProviderKind::Github);
     repo.scope = Scope::Global;
     repo.owner_user_id = None;
     PgRepositoryDao(pool.clone()).insert(&repo).await.unwrap();

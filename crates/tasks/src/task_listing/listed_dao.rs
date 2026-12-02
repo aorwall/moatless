@@ -12,6 +12,7 @@ use moatless_core::db::DbPool;
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::activity::{PLAN_TOOL, QUESTION_TOOL};
 use moatless_types::pull_request_key::PULL_REQUEST_KEY_PATTERN;
+use moatless_types::source_control::GITHUB_HOST;
 use moatless_types::task::{TaskRelationType, TaskStatus};
 
 use super::listed::{ListedTask, ListingCursor};
@@ -188,6 +189,7 @@ pub(super) fn statement(
     let follower = access.next_param();
     let parent_join = listed_parent_join();
     let children_join = listed_children_join();
+    let pull_request_segment = moatless_source_control_github::definition().pull_request_segment;
     let question_tool = follower + 1;
     let plan_tool = follower + 2;
     // Every clause below allocates the next position in turn, and the binds
@@ -485,10 +487,10 @@ pub(super) fn statement(
                -- carry several — the unique index keys on `subject_key`, and
                -- nothing retires the binding a new one lands beside.
                --
-               -- `subject_key` is `owner/repo#N`, matched by
-               -- `PULL_REQUEST_KEY_PATTERN`; the guard is what makes the
-               -- `::bigint` casts total, so a malformed key drops its row
-               -- instead of failing the whole listing.
+               -- `subject_key` is `github:{{host}}/owner/repo#N`, or `owner/repo#N`
+               -- on a `github_pr` row, matched by `PULL_REQUEST_KEY_PATTERN`;
+               -- the guard is what makes the `::bigint` casts total, so a
+               -- malformed key drops its row instead of failing the listing.
                --
                -- `subject_key` is the only column a row needs to be reportable,
                -- so a binding links before its status blob is fetched. Reading
@@ -519,12 +521,19 @@ pub(super) fn statement(
                           ) AS pull_requests
                    FROM (
                        SELECT
-                           split_part(b.subject_key, '#', 1) AS repository,
+                           regexp_replace(
+                               split_part(b.subject_key, '#', 1), '^[a-z]+:[^/]+/', ''
+                           ) AS repository,
                            split_part(b.subject_key, '#', 2)::bigint AS number,
                            COALESCE(
                                NULLIF(b.external_status_raw ->> 'url', ''),
-                               'https://github.com/' || split_part(b.subject_key, '#', 1)
-                                   || '/pull/' || split_part(b.subject_key, '#', 2)::bigint
+                               'https://'
+                                   || COALESCE(substring(b.subject_key FROM '^github:([^/]+)/'),
+                                               '{GITHUB_HOST}')
+                                   || '/' || regexp_replace(
+                                       split_part(b.subject_key, '#', 1), '^[a-z]+:[^/]+/', ''
+                                   )
+                                   || '/{pull_request_segment}/' || split_part(b.subject_key, '#', 2)::bigint
                            ) AS url,
                            NULLIF(b.external_status_raw ->> 'title', '')  AS title,
                            NULLIF(b.external_status_raw ->> 'baseRef', '') AS base_ref,
@@ -546,8 +555,9 @@ pub(super) fn statement(
                        WHERE b.task_id = t.task_id
                          AND b.active
                          AND b.adapter_kind = 'github'
-                         AND b.subject_kind = 'github_pr'
+                         AND b.subject_kind IN ('pull_request', 'github_pr')
                          AND b.subject_key ~ '{PULL_REQUEST_KEY_PATTERN}'
+                         AND b.subject_key !~ '^(gitlab|forgejo):'
                    ) bound
                ) pr ON TRUE
                -- The Linear issues the thread row links to. A Binding written

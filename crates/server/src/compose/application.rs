@@ -84,7 +84,6 @@ impl AppState {
             message_buffer_worker,
             user_directory,
             credentials,
-            codex_http,
             harness_credentials,
             adapter_apps,
             secrets,
@@ -92,6 +91,7 @@ impl AppState {
             git_host_tokens,
             forgejo_instances,
             forgejo_access,
+            source_control,
             token_verifier,
             ..
         } = ports.clone();
@@ -107,15 +107,14 @@ impl AppState {
         let repository_branches = moatless_workspaces::compose::repository_branches(
             pool.clone(),
             git_host_tokens.clone(),
-            codex_http,
+            source_control.clone(),
         );
         let credential_sync = task_graph.credential_sync(credentials.clone());
 
         let git_sync = moatless_workspaces::compose::git_sync(
             pool.clone(),
             git_host_tokens.clone(),
-            config.http.git_content,
-            config.github_api_base.clone(),
+            source_control.clone(),
             config.workspace_sync.identity_grants.clone(),
         );
 
@@ -124,8 +123,7 @@ impl AppState {
             tag_resolver.clone(),
             workspace_resolver.clone(),
             git_host_tokens.clone(),
-            config.http.git_content,
-            config.github_api_base.clone(),
+            source_control.clone(),
         );
 
         // One instance: its in-memory window only answers for what it recorded.
@@ -151,9 +149,7 @@ impl AppState {
                 workspace_credentials: workspace_credentials.clone(),
             },
             Arc::new(RealGitHostValidator {
-                github_api_base: config.github_api_base.clone(),
-                github: config.http.github,
-                self_hosted_git: config.http.self_hosted_git,
+                drivers: source_control.clone(),
             }),
             ports.sandbox_graph.sandbox_ingress(),
         ));
@@ -470,6 +466,7 @@ impl AppState {
             git_host_access,
             forgejo_access,
             forgejo_instances,
+            source_control,
             git_proxy,
             github_proxy,
             forgejo_proxy,

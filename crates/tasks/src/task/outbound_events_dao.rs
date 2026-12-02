@@ -77,23 +77,23 @@ pub(crate) async fn task_for_any(
 }
 
 /// The Task that produced any of `external_event_ids` **at `source_name`**, if
-/// any. `source_name` disambiguates rows sharing an id; a sourceless row never
-/// matches, avoiding misattribution.
+/// any, recorded under one of `providers`. `source_name` disambiguates rows
+/// sharing an id; a sourceless row never matches, avoiding misattribution.
 pub(crate) async fn task_for_any_from_source(
     pool: &DbPool,
     external_event_ids: &[String],
-    provider: &str,
+    providers: &[String],
     source_name: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT task_id FROM task_outbound_events
            WHERE external_event_id = ANY($1)
-             AND provider = $2
+             AND provider = ANY($2)
              AND source_name = $3
            LIMIT 1"#,
     )
     .bind(external_event_ids)
-    .bind(provider)
+    .bind(providers)
     .bind(source_name)
     .fetch_optional(pool)
     .await

@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
-use moatless_types::git_host::GitHostAccount;
+use moatless_types::source_control::SourceControlAccount;
 use sqlx::PgPool;
 
 use super::*;
@@ -21,17 +21,21 @@ struct NoGitTokens;
 
 #[async_trait::async_trait]
 impl GitHostTokenIssuer for NoGitTokens {
-    async fn token(&self, actor: &Actor, _: &GitHostAccount) -> Result<String, GitHostTokenError> {
+    async fn token(
+        &self,
+        actor: &Actor,
+        _: &SourceControlAccount,
+    ) -> Result<String, GitHostTokenError> {
         Err(GitHostTokenError::NoCredential {
             actor: actor.clone(),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             host: None,
         })
     }
     async fn github_is_usable(&self, actor: &Actor) -> Result<(), GitHostTokenError> {
         Err(GitHostTokenError::NoCredential {
             actor: actor.clone(),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             host: None,
         })
     }
@@ -54,8 +58,7 @@ impl Fixture {
             git_sync: crate::compose::git_sync(
                 pool.clone(),
                 Arc::new(NoGitTokens),
-                moatless_core::config::HttpConfig::default().git_content,
-                github.base.clone(),
+                crate::fake_github::drivers(&github.base),
                 Default::default(),
             ),
             pool,
@@ -91,7 +94,7 @@ fn request(template: Option<&str>) -> ProvisionRequest {
 async fn seed_repository(pool: &PgPool) -> String {
     let mut repo = make_repository_row("repo-known", "admin-1");
     repo.remote = Some(crate::repository::remote::resolve_remote(
-        Some(RepositoryProvider::Github),
+        Some(SourceControlProviderKind::Github),
         "https://github.com/soaplabs/widgets.git".to_string(),
     ));
     repo.scope = Scope::Global;

@@ -1,6 +1,6 @@
 //! Post-merge workflow-run parsing and delivery for the GitHub PR adapter.
 
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 use std::fmt::Write;
 
 use tracing::{debug, info, warn};
@@ -205,7 +205,7 @@ impl GithubPrInboundRouter {
                 &execution.sender_login,
                 rule,
                 self.users.as_ref(),
-                &GitHostRepo::github(&execution.owner, &execution.repo),
+                &SourceControlRepo::github(&execution.owner, &execution.repo),
             )
             .await?;
         let api = authenticated.api;
@@ -239,7 +239,7 @@ impl GithubPrInboundRouter {
 
         if !self
             .task_bindings
-            .for_subject("github", "github_pr", &subject_key)
+            .for_subject("github", crate::subject::SUBJECT_KIND, &subject_key)
             .await?
             .iter()
             .any(|b| b.active)
@@ -289,7 +289,7 @@ impl GithubPrInboundRouter {
         };
 
         let notice = InboundMessage {
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             source_id: rule.source_matcher.clone(),
             thread_id: Some(pr_number.to_string()),
             message_thread_id: pr_number.to_string(),

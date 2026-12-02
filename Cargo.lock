@@ -3807,6 +3807,10 @@ dependencies = [
  "moatless-sandbox-k8s",
  "moatless-sandbox-local",
  "moatless-sandbox-runtime",
+ "moatless-source-control",
+ "moatless-source-control-forgejo",
+ "moatless-source-control-github",
+ "moatless-source-control-gitlab",
  "moatless-supervisor",
  "moatless-t3code",
  "moatless-tasks",
@@ -3941,6 +3945,8 @@ dependencies = [
  "moatless-api-schemas",
  "moatless-core",
  "moatless-ports",
+ "moatless-source-control",
+ "moatless-source-control-forgejo",
  "moatless-types",
  "mockall",
  "moka",
@@ -3978,6 +3984,7 @@ dependencies = [
  "moatless-core",
  "moatless-identity",
  "moatless-ports",
+ "moatless-source-control",
  "moatless-tasks",
  "moatless-types",
  "moatless-workspace-ports",
@@ -4091,6 +4098,7 @@ dependencies = [
  "moatless-ports",
  "moatless-s3",
  "moatless-sandbox-runtime",
+ "moatless-source-control",
  "moatless-types",
  "moatless-workspace-ports",
  "moatless-workspace-types",
@@ -4210,6 +4218,77 @@ dependencies = [
 ]
 
 [[package]]
+name = "moatless-source-control"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "chrono",
+ "moatless-ports",
+ "moatless-types",
+ "reqwest",
+ "serde",
+ "tokio",
+ "tracing",
+]
+
+[[package]]
+name = "moatless-source-control-forgejo"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "moatless-core",
+ "moatless-ports",
+ "moatless-source-control",
+ "moatless-types",
+ "reqwest",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tokio-rustls",
+ "tracing",
+ "urlencoding",
+]
+
+[[package]]
+name = "moatless-source-control-github"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "moatless-core",
+ "moatless-ports",
+ "moatless-source-control",
+ "moatless-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "urlencoding",
+]
+
+[[package]]
+name = "moatless-source-control-gitlab"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "axum",
+ "moatless-core",
+ "moatless-ports",
+ "moatless-source-control",
+ "moatless-types",
+ "reqwest",
+ "serde",
+ "serde_json",
+ "tokio",
+ "tracing",
+ "urlencoding",
+]
+
+[[package]]
 name = "moatless-supervisor"
 version = "0.1.0"
 dependencies = [
@@ -4235,6 +4314,7 @@ dependencies = [
  "moatless-identity",
  "moatless-ports",
  "moatless-sandbox-runtime",
+ "moatless-source-control-github",
  "moatless-tasks",
  "moatless-types",
  "moatless-workspace-types",
@@ -4278,6 +4358,7 @@ dependencies = [
  "moatless-identity",
  "moatless-ports",
  "moatless-s3",
+ "moatless-source-control-github",
  "moatless-types",
  "moatless-workspace-ports",
  "moatless-workspace-types",
@@ -4351,6 +4432,9 @@ dependencies = [
  "moatless-core",
  "moatless-identity",
  "moatless-ports",
+ "moatless-source-control",
+ "moatless-source-control-github",
+ "moatless-source-control-gitlab",
  "moatless-types",
  "moatless-workspace-ports",
  "moatless-workspace-types",

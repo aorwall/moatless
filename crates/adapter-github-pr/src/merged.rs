@@ -204,7 +204,7 @@ impl GithubPrInboundRouter {
                 continue;
             }
             let notice = InboundMessage {
-                adapter_kind: AdapterKind::GithubPr,
+                adapter_kind: AdapterKind::PullRequest,
                 source_id: rule.source_matcher.clone(),
                 thread_id: Some(merged.pr_number.to_string()),
                 message_thread_id: merged.pr_number.to_string(),
@@ -337,7 +337,7 @@ mod tests {
         TaskBinding {
             id: "tb_1".into(),
             task_id: "task-1".into(),
-            adapter_kind: AdapterKind::GithubPr,
+            adapter_kind: AdapterKind::PullRequest,
             subject_kind: SUBJECT_KIND.into(),
             subject_key: "soaplabs/repo#42".into(),
             connection_id: "pc_test".into(),

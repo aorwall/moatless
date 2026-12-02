@@ -11,7 +11,8 @@ use serde::Deserialize;
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct LoopFrontmatter {
-    /// Event source: `github_pr`, `schedule`, `slack`, or `linear`.
+    /// Event source: `pull_request` (or its alias `github_pr`), `schedule`,
+    /// `slack`, or `linear`.
     pub on: String,
     /// Human-readable name (`loops.name`). Required — the directory name is the
     /// reconciliation key, not a name anybody chose.

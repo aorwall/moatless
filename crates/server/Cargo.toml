@@ -95,6 +95,11 @@ moatless-core = { workspace = true, features = ["openapi"] }
 # Adapter domain types + adapter_connections persistence (lifted out of adapters/)
 moatless-adapter-model = { workspace = true, features = ["postgres", "http"] }
 moatless-identity = { workspace = true }
+# One driver crate per source control provider kind, registered in `compose::source_control`.
+moatless-source-control = { workspace = true }
+moatless-source-control-forgejo = { workspace = true }
+moatless-source-control-github = { workspace = true }
+moatless-source-control-gitlab = { workspace = true }
 moatless-workspaces = { workspace = true }
 moatless-s3 = { workspace = true, features = ["default-chain", "sts"] }
 moatless-tasks = { workspace = true }

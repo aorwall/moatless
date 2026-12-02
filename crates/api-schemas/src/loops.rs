@@ -74,10 +74,9 @@ pub struct LoopConfig {
     /// holding the pod for the idle TTL.
     pub stop_when_done: Option<bool>,
     /// Longest, in seconds, inbound Adapter events for one Binding are held so
-    /// those arriving together reach the Task as a single message; a lone
-    /// event leaves after a short quiet period. `None` inherits
-    /// the deployment default for the Loop's adapter kind (60 for `github_pr`,
-    /// off elsewhere); `0` delivers every event on its own.
+    /// they reach the Task as one message. `None` inherits the deployment
+    /// default for the adapter kind (60 for `pull_request`, else off); `0`
+    /// delivers every event on its own.
     pub message_buffer_seconds: Option<i32>,
     /// Re-run a spawned Task's failed turn once on another agent, in the same
     /// Task, when its provider will not serve it; see

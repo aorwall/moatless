@@ -3,36 +3,37 @@ use super::super::dao::RepositoryDao;
 use super::super::error::RepositoryError;
 use super::super::models::RepositoryPatch;
 use super::super::schemas::{BranchEntry, BranchListResponse};
-use super::providers::{fetch_forgejo_branches, fetch_github_branches, fetch_gitlab_branches};
 use crate::repository::remote::require_host_repo;
 use crate::workspace::dao::WorkspaceDao;
 use moatless_ports::identity::GitHostTokenIssuer;
+use moatless_ports::source_control::SourceControlError;
+use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, ScopeContext};
-use moatless_workspace_types::repository::RepositoryProvider;
 use std::sync::Arc;
 use tracing::{info, warn};
 
-/// Lists repository branches with one credential gate and a shared HTTP client.
+/// Lists repository branches with one credential gate, through the host's
+/// source control driver.
 pub struct RepositoryBranchService {
     repositories: Arc<dyn RepositoryDao>,
     workspaces: Arc<dyn WorkspaceDao>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-    http: Arc<reqwest::Client>,
+    drivers: Arc<SourceControlDrivers>,
 }
 
 impl RepositoryBranchService {
-    /// Bind branch listing to the stores, credential issuer and HTTP client.
+    /// Bind branch listing to the stores, credential issuer and drivers.
     pub(crate) fn new(
         repositories: Arc<dyn RepositoryDao>,
         workspaces: Arc<dyn WorkspaceDao>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-        http: Arc<reqwest::Client>,
+        drivers: Arc<SourceControlDrivers>,
     ) -> Self {
         Self {
             repositories,
             workspaces,
             git_host_tokens,
-            http,
+            drivers,
         }
     }
 
@@ -64,7 +65,11 @@ impl RepositoryBranchService {
         })?;
 
         let host_repo = require_host_repo(remote)?;
-        let provider = host_repo.provider();
+        let driver = self
+            .drivers
+            .for_repo(host_repo)
+            .await
+            .map_err(crate::repository::config_reader::provider_error)?;
 
         // The viewer's own credential on every host, unless they named a
         // workspace that pins one. A shared repository doesn't lend its
@@ -76,17 +81,11 @@ impl RepositoryBranchService {
             .await
             .map_err(git_host_token_error)?;
 
-        let result = match provider {
-            RepositoryProvider::Github => {
-                fetch_github_branches(&self.http, remote, &access_token).await?
-            }
-            RepositoryProvider::Gitlab => {
-                fetch_gitlab_branches(&self.http, remote, &access_token).await?
-            }
-            RepositoryProvider::Forgejo => {
-                fetch_forgejo_branches(&self.http, remote, &access_token).await?
-            }
-        };
+        let result = driver
+            .source_control
+            .list_branches(host_repo, &access_token)
+            .await
+            .map_err(|e| branch_error(e, driver.definition.label))?;
 
         let default_branch = repo
             .default_branch
@@ -129,6 +128,21 @@ impl RepositoryBranchService {
     }
 }
 
+/// A listing failure, naming the remedy where the credential was refused.
+fn branch_error(e: SourceControlError, label: &str) -> RepositoryError {
+    match e {
+        SourceControlError::Unauthorized { .. } => RepositoryError::Forbidden(format!(
+            "Cannot access repository. Your {label} token may lack the required permissions. \
+             Try reconnecting your {label} account in Settings."
+        )),
+        SourceControlError::RepositoryForbidden { .. } => RepositoryError::Forbidden(format!(
+            "Repository not found or not accessible. If this is a private repository, \
+             ensure your {label} token has access."
+        )),
+        other => crate::repository::config_reader::provider_error(other),
+    }
+}
+
 async fn branch_listing_actor(
     workspaces: &Arc<dyn WorkspaceDao>,
     ctx: &ScopeContext,
@@ -166,6 +180,7 @@ mod tests {
     use crate::repository::models::Repository;
     use crate::repository::mutations::preserved_user_scope;
     use moatless_types::access_control::Scope;
+    use moatless_types::source_control::SourceControlProviderKind;
     use moatless_workspace_types::repository::RepositoryKind;
 
     fn repository(scope: Scope, owner_user_id: Option<&str>) -> Repository {
@@ -174,11 +189,14 @@ mod tests {
             name: "repo".to_string(),
             kind: RepositoryKind::Remote,
             remote: Some("https://github.com/acme/repo.git".to_string()).map(|url| {
-                crate::repository::remote::resolve_remote(Some(RepositoryProvider::Github), url)
+                crate::repository::remote::resolve_remote(
+                    Some(SourceControlProviderKind::Github),
+                    url,
+                )
             }),
             default_branch: None,
             description: None,
-            provider: Some(RepositoryProvider::Github),
+            provider: Some(SourceControlProviderKind::Github),
             scope,
             owner_user_id: owner_user_id.map(str::to_string),
             created_by: Some("creator".to_string()),

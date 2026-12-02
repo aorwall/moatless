@@ -7,7 +7,7 @@ use axum::routing::any;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer, MockGitHostTokenIssuer};
 use moatless_types::attribution::Attribution;
-use moatless_types::git_host::{GitHostAccount, RepositoryProvider};
+use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
 use moatless_workspace_ports::{MockWorkspaceResolver, WorkspaceResolver};
 
 use super::*;
@@ -31,10 +31,10 @@ fn issuer() -> Arc<dyn GitHostTokenIssuer> {
     tokens
         .expect_token()
         .returning(|actor, account| match account {
-            GitHostAccount::Forgejo { host } if host == HOST => Ok("forgejo_pat".to_string()),
+            SourceControlAccount::Forgejo { host } if host == HOST => Ok("forgejo_pat".to_string()),
             _ => Err(GitHostTokenError::NoCredential {
                 actor: actor.clone(),
-                provider: RepositoryProvider::Forgejo,
+                provider: SourceControlProviderKind::Forgejo,
                 host: None,
             }),
         });

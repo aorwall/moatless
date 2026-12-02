@@ -9,11 +9,11 @@ use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{CommitIdentity, GitHostTokenError, GitHostTokenIssuer};
 use moatless_sandbox_control::secrets::{resolve_task_actor, resolve_task_git_token};
 use moatless_types::access_control::{Actor, ScopeContext, ScopedResource};
-use moatless_types::git_host::GitHostAccount;
 use moatless_types::http::HttpStreamTimeouts;
+use moatless_types::source_control::SourceControlAccount;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 use moatless_workspace_types::repository::{
-    GITLAB_HOST, GitHostRepo, Repository, RepositoryKind, RepositoryProvider,
+    GITLAB_HOST, Repository, RepositoryKind, SourceControlProviderKind, SourceControlRepo,
 };
 use tracing::warn;
 
@@ -71,8 +71,9 @@ impl Credential {
 }
 
 impl Upstream {
+    /// arch-allow(provider-kind-branch): the basic-auth user each provider's git server expects.
     fn new(
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
         credential: Credential,
         actor: &Actor,
         caller: SandboxScope,
@@ -83,8 +84,10 @@ impl Upstream {
             host,
             credential,
             username: match repo.provider() {
-                RepositoryProvider::Gitlab => "oauth2",
-                RepositoryProvider::Github | RepositoryProvider::Forgejo => "x-access-token",
+                SourceControlProviderKind::Gitlab => "oauth2",
+                SourceControlProviderKind::Github | SourceControlProviderKind::Forgejo => {
+                    "x-access-token"
+                }
             },
             path: format!("{}/{}", repo.owner(), repo.name()),
             run_as_user_id: actor.user_id().to_string(),
@@ -397,7 +400,7 @@ impl GitProxy {
         let actor = self.actor(&caller).await;
         let resolved = self
             .git_host_tokens
-            .token(&actor, &GitHostAccount::Gitlab)
+            .token(&actor, &SourceControlAccount::Gitlab)
             .await;
         let credential = host_credential(resolved, push, repo.host())?;
         Ok(Upstream::new(&repo, credential, &actor, caller))
@@ -522,7 +525,7 @@ async fn usable_repository(
 ///
 /// A row naming no provider, or a remote URL its provider's parser rejects, has
 /// no host to forward to.
-fn git_host_repo(repository: &Repository) -> Option<&GitHostRepo> {
+fn git_host_repo(repository: &Repository) -> Option<&SourceControlRepo> {
     repository.remote.as_ref()?.host_repo.as_ref()
 }
 
@@ -531,7 +534,7 @@ fn git_host_repo(repository: &Repository) -> Option<&GitHostRepo> {
 ///
 /// Checked here rather than left to GitHub: both halves are interpolated into
 /// the upstream URL, so a `..` or a `/` would address some other path on it.
-fn github_repo(owner: &str, name: &str) -> Option<GitHostRepo> {
+fn github_repo(owner: &str, name: &str) -> Option<SourceControlRepo> {
     let name = name.strip_suffix(".git").unwrap_or(name);
     let owner_ok = !owner.is_empty()
         && owner
@@ -541,7 +544,7 @@ fn github_repo(owner: &str, name: &str) -> Option<GitHostRepo> {
         && name
             .chars()
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'));
-    (owner_ok && name_ok).then(|| GitHostRepo::github(owner, name))
+    (owner_ok && name_ok).then(|| SourceControlRepo::github(owner, name))
 }
 
 /// `{group…}/{name}` on GitLab `host` as a git URL path names it, or `None`
@@ -549,22 +552,22 @@ fn github_repo(owner: &str, name: &str) -> Option<GitHostRepo> {
 ///
 /// Checked as [`github_repo`] is: each piece is interpolated into the
 /// upstream URL.
-fn gitlab_repo(host: &str, path: &str) -> Option<GitHostRepo> {
+fn gitlab_repo(host: &str, path: &str) -> Option<SourceControlRepo> {
     let host = proxied_host(host)?;
     let path = path.trim_end_matches('/');
     let path = path.strip_suffix(".git").unwrap_or(path);
     let (owner, name) = path.rsplit_once('/')?;
     (path_segment_ok(name) && owner.split('/').all(path_segment_ok))
-        .then(|| GitHostRepo::new(RepositoryProvider::Gitlab, host, owner, name))
+        .then(|| SourceControlRepo::new(SourceControlProviderKind::Gitlab, host, owner, name))
 }
 
 /// `{owner}/{name}` on Forgejo `host` as a git URL path names it, or `None`
 /// for a host or path Forgejo could not hold.
-fn forgejo_repo(host: &str, owner: &str, name: &str) -> Option<GitHostRepo> {
+fn forgejo_repo(host: &str, owner: &str, name: &str) -> Option<SourceControlRepo> {
     let host = proxied_host(host)?;
     let name = name.strip_suffix(".git").unwrap_or(name);
     (path_segment_ok(owner) && path_segment_ok(name))
-        .then(|| GitHostRepo::new(RepositoryProvider::Forgejo, host, owner, name))
+        .then(|| SourceControlRepo::new(SourceControlProviderKind::Forgejo, host, owner, name))
 }
 
 /// `host` lowercased, or `None` unless it is a dotted DNS name. It carries no
@@ -590,7 +593,7 @@ fn path_segment_ok(segment: &str) -> bool {
 async fn host_placed(
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
-    repo: &GitHostRepo,
+    repo: &SourceControlRepo,
 ) -> Result<bool, GitProxyError> {
     let placements = workspaces.placements(workspace_id).await.map_err(|e| {
         warn!(error = %e, workspace_id, "Failed to read the workspace placements");
@@ -606,13 +609,15 @@ async fn host_placed(
 
 /// The App's installation token when `push` goes to GitHub `repo`, per
 /// [`GitHostTokenIssuer::github_app_write`]; `None` sends the run-as token.
+///
+/// arch-allow(provider-kind-branch): GitHub App push tokens exist only for GitHub.
 async fn app_push_token(
     issuer: &Arc<dyn GitHostTokenIssuer>,
     actor: &Actor,
-    repo: &GitHostRepo,
+    repo: &SourceControlRepo,
     push: bool,
 ) -> Result<Option<String>, GitProxyError> {
-    if !push || repo.provider() != RepositoryProvider::Github {
+    if !push || repo.provider() != SourceControlProviderKind::Github {
         return Ok(None);
     }
     let app = issuer
@@ -687,7 +692,7 @@ pub(super) mod tests {
     use moatless_types::access_control::Scope;
     use moatless_types::store::StoreError;
     use moatless_workspace_ports::{MockRepositoryReader, MockWorkspaceResolver};
-    use moatless_workspace_types::repository::RepositoryProvider;
+    use moatless_workspace_types::repository::SourceControlProviderKind;
 
     const POD_USER: &str = "user-1";
     const SECRET: &str = "git-proxy-test-secret";
@@ -699,16 +704,18 @@ pub(super) mod tests {
             kind: RepositoryKind::Git,
             remote: Some(moatless_workspace_types::repository::RepositoryRemote {
                 url: "https://git.example.com/owner/config-default.git".to_string(),
-                host_repo: Some(moatless_workspace_types::repository::GitHostRepo::new(
-                    RepositoryProvider::Forgejo,
-                    "git.example.com",
-                    "owner",
-                    "config-default",
-                )),
+                host_repo: Some(
+                    moatless_workspace_types::repository::SourceControlRepo::new(
+                        SourceControlProviderKind::Forgejo,
+                        "git.example.com",
+                        "owner",
+                        "config-default",
+                    ),
+                ),
             }),
             default_branch: None,
             description: None,
-            provider: Some(RepositoryProvider::Forgejo),
+            provider: Some(SourceControlProviderKind::Forgejo),
             scope,
             owner_user_id: owner_user_id.map(str::to_string),
             created_by: None,
@@ -806,7 +813,7 @@ pub(super) mod tests {
         let missing = || {
             Err(GitHostTokenError::NoCredential {
                 actor: Actor::of(POD_USER),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: None,
             })
         };
@@ -834,7 +841,7 @@ pub(super) mod tests {
         let missing = || {
             Some(Err(GitHostTokenError::NoCredential {
                 actor: Actor::of(POD_USER),
-                provider: RepositoryProvider::Github,
+                provider: SourceControlProviderKind::Github,
                 host: None,
             }))
         };
@@ -859,10 +866,12 @@ pub(super) mod tests {
         let out_of_reach = || {
             Err(GitHostTokenError::Forbidden {
                 actor: Actor::of(POD_USER),
-                account: Box::new(moatless_types::git_host::GitHostAccount::Github {
-                    owner: "openai".to_string(),
-                    repository: Some("plugins".to_string()),
-                }),
+                account: Box::new(
+                    moatless_types::source_control::SourceControlAccount::Github {
+                        owner: "openai".to_string(),
+                        repository: Some("plugins".to_string()),
+                    },
+                ),
                 source: "GitHub App reviewer is not installed on owner openai".into(),
             })
         };
@@ -878,7 +887,7 @@ pub(super) mod tests {
         ));
         let broken = Err(GitHostTokenError::Broken {
             actor: Actor::of(POD_USER),
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             source: "bad_refresh_token".into(),
         });
         assert!(matches!(
@@ -916,10 +925,10 @@ pub(super) mod tests {
         assert_eq!(git_host_repo(&forgejo).unwrap().host(), "git.example.com");
 
         let mut github = repository(Scope::User, None);
-        github.provider = Some(RepositoryProvider::Github);
+        github.provider = Some(SourceControlProviderKind::Github);
         github.remote = Some(moatless_workspace_types::repository::RepositoryRemote {
             url: "https://github.com/owner/repo.git".to_string(),
-            host_repo: Some(GitHostRepo::github("owner", "repo")),
+            host_repo: Some(SourceControlRepo::github("owner", "repo")),
         });
         let repo = git_host_repo(&github).expect("a GitHub row resolves");
         assert_eq!(repo.host(), "github.com");
@@ -998,14 +1007,14 @@ pub(super) mod tests {
     }
 
     fn placed_on(
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         host: &str,
     ) -> moatless_workspace_ports::RepoPlacement {
         let mut placed = repository(Scope::Global, None);
         placed.provider = Some(provider);
         placed.remote = Some(moatless_workspace_types::repository::RepositoryRemote {
             url: format!("https://{host}/group/project.git"),
-            host_repo: Some(GitHostRepo::new(provider, host, "group", "project")),
+            host_repo: Some(SourceControlRepo::new(provider, host, "group", "project")),
         });
         moatless_workspace_ports::RepoPlacement {
             repository_id: format!("repo-{host}"),
@@ -1022,11 +1031,11 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_host_is_placed_only_for_the_provider_the_workspace_places_it_as() {
         let placements = vec![
-            placed_on(RepositoryProvider::Gitlab, "gitlab.example.com"),
-            placed_on(RepositoryProvider::Forgejo, "git.example.com"),
+            placed_on(SourceControlProviderKind::Gitlab, "gitlab.example.com"),
+            placed_on(SourceControlProviderKind::Forgejo, "git.example.com"),
             moatless_workspace_ports::RepoPlacement {
                 repository: Some(repository(Scope::Global, None)),
-                ..placed_on(RepositoryProvider::Github, "github.com")
+                ..placed_on(SourceControlProviderKind::Github, "github.com")
             },
         ];
         let mut workspaces = MockWorkspaceResolver::new();
@@ -1070,7 +1079,7 @@ pub(super) mod tests {
         );
         assert_eq!(
             repo.credential_account(),
-            GitHostAccount::Forgejo {
+            SourceControlAccount::Forgejo {
                 host: "git.staging.example.com".to_string()
             }
         );
@@ -1193,14 +1202,14 @@ pub(super) mod tests {
                 token: "ghs_app".to_string(),
             }))
         });
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
         let token = app_push_token(&issuer, &Actor::of("user-1"), &repo, true).await;
         assert_eq!(token.unwrap().as_deref(), Some("ghs_app"));
     }
 
     #[tokio::test]
     async fn a_push_without_an_app_token_falls_back_to_the_run_as_token() {
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
         let not_app = issuer(|| Ok(None));
         assert_eq!(
             app_push_token(&not_app, &Actor::of("user-1"), &repo, true)
@@ -1212,11 +1221,11 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_push_by_a_driver_below_write_access_is_refused() {
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
         let below_write = issuer(|| {
             Err(GitHostTokenError::Forbidden {
                 actor: Actor::of("user-1"),
-                account: Box::new(GitHostAccount::Github {
+                account: Box::new(SourceControlAccount::Github {
                     owner: "acme".to_string(),
                     repository: Some("widgets".to_string()),
                 }),
@@ -1235,7 +1244,7 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_fetch_never_asks_for_an_app_token() {
         let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(MockGitHostTokenIssuer::new());
-        let repo = GitHostRepo::github("acme", "widgets");
+        let repo = SourceControlRepo::github("acme", "widgets");
         assert_eq!(
             app_push_token(&issuer, &Actor::of("user-1"), &repo, false)
                 .await
@@ -1247,7 +1256,12 @@ pub(super) mod tests {
     #[tokio::test]
     async fn a_gitlab_push_never_asks_for_an_app_token() {
         let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(MockGitHostTokenIssuer::new());
-        let repo = GitHostRepo::new(RepositoryProvider::Gitlab, "gitlab.com", "acme", "widgets");
+        let repo = SourceControlRepo::new(
+            SourceControlProviderKind::Gitlab,
+            "gitlab.com",
+            "acme",
+            "widgets",
+        );
         assert_eq!(
             app_push_token(&issuer, &Actor::of("user-1"), &repo, true)
                 .await

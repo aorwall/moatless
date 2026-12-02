@@ -6,9 +6,9 @@
  * OpenAPI spec version: 0.1.0
  */
 import type { RepositoryKind } from './repositoryKind';
-import type { RepositoryProvider } from './repositoryProvider';
 import type { RepositoryRemoteResponse } from './repositoryRemoteResponse';
 import type { Scope } from './scope';
+import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 export interface RepositoryResponse {
   /** @nullable */
@@ -24,7 +24,7 @@ export interface RepositoryResponse {
   name: string;
   /** @nullable */
   ownerUserId?: string | null;
-  provider?: null | RepositoryProvider;
+  provider?: null | SourceControlProviderKind;
   remote: null | RepositoryRemoteResponse;
   scope: Scope;
   /** @nullable */

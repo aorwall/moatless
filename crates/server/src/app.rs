@@ -605,8 +605,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 app_state.repositories.clone(),
                 app_state.git_sync.clone(),
                 app_state.git_host_tokens.clone(),
-                config.http.git_content,
-                config.github_api_base.clone(),
+                app_state.source_control.clone(),
                 &config.workspace_sync,
             ) {
                 supervisor.supervise(

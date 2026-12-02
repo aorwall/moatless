@@ -533,10 +533,13 @@ mod tests {
     fn checkouts_keep_declared_providers_when_host_identity_is_unresolved() {
         use moatless_types::access_control::Scope;
         use moatless_workspace_types::repository::{
-            Repository, RepositoryKind, RepositoryProvider, RepositoryRemote,
+            Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind,
         };
 
-        for (provider, expected) in [(Some(RepositoryProvider::Github), "github"), (None, "")] {
+        for (provider, expected) in [
+            (Some(SourceControlProviderKind::Github), "github"),
+            (None, ""),
+        ] {
             let placements = resolve_placements(
                 &[RepoPlacement {
                     repository_id: "repo".to_string(),

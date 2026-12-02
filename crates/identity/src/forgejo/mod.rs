@@ -7,7 +7,6 @@
 //! the applications and administers the credentials it reads.
 
 pub mod access;
-pub mod api;
 mod client;
 pub(crate) mod dao;
 pub mod instances;
@@ -17,6 +16,7 @@ pub(crate) use client::http_client;
 
 pub use access::{ForgejoAccess, ForgejoProviderTokenStatus};
 pub use instances::{
-    ForgejoInstances, ForgejoOAuthApp, RegisteredForgejoInstance, callback_url, normalize_host,
+    CaBundleChange, ForgejoInstances, ForgejoOAuthApp, RegisteredForgejoInstance, callback_url,
+    normalize_host,
 };
 pub use oauth::{ForgejoOAuth, ForgejoOAuthTokens};

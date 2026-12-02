@@ -55,7 +55,7 @@ async fn registry_exposes_expected_capability_slots_for_current_adapters() {
 
     for kind in [
         AdapterKind::Slack,
-        AdapterKind::GithubPr,
+        AdapterKind::PullRequest,
         AdapterKind::Linear,
     ] {
         assert!(providers.get(kind).is_some(), "{kind:?} identity adapter");
@@ -74,7 +74,7 @@ async fn registry_exposes_expected_capability_slots_for_current_adapters() {
     }
     assert!(providers.get(AdapterKind::Webhook).is_none());
 
-    for kind in [AdapterKind::Slack, AdapterKind::GithubPr] {
+    for kind in [AdapterKind::Slack, AdapterKind::PullRequest] {
         assert!(providers.reactions(kind).is_ok(), "{kind:?} reactions");
         assert!(
             providers
@@ -84,7 +84,7 @@ async fn registry_exposes_expected_capability_slots_for_current_adapters() {
         );
     }
 
-    for kind in [AdapterKind::GithubPr, AdapterKind::Linear] {
+    for kind in [AdapterKind::PullRequest, AdapterKind::Linear] {
         assert!(
             providers.binding_status_by_name(kind.as_str()).is_some(),
             "{kind:?} binding status"
@@ -113,12 +113,12 @@ async fn registry_exposes_expected_capability_slots_for_current_adapters() {
     );
     assert!(
         providers
-            .outbound_for_direct_destination(AdapterKind::GithubPr)
+            .outbound_for_direct_destination(AdapterKind::PullRequest)
             .is_err()
     );
     assert!(
         providers
-            .outbound_for_direct_message(AdapterKind::GithubPr)
+            .outbound_for_direct_message(AdapterKind::PullRequest)
             .is_err()
     );
     assert!(
@@ -151,7 +151,7 @@ async fn direct_message_registration_requires_direct_destination_send() {
     const ALL: [AdapterKind; 5] = [
         AdapterKind::Slack,
         AdapterKind::Github,
-        AdapterKind::GithubPr,
+        AdapterKind::PullRequest,
         AdapterKind::Linear,
         AdapterKind::Webhook,
     ];
@@ -162,7 +162,7 @@ async fn direct_message_registration_requires_direct_destination_send() {
         match kind {
             AdapterKind::Slack
             | AdapterKind::Github
-            | AdapterKind::GithubPr
+            | AdapterKind::PullRequest
             | AdapterKind::Linear
             | AdapterKind::Webhook => true,
         }
@@ -202,14 +202,14 @@ async fn capability_lookup_by_name_preserves_provider_aliases() {
             .outbound_for_binding_reply_by_name("github")
             .expect("github alias should resolve to GitHub PR binding reply")
             .adapter_kind(),
-        AdapterKind::GithubPr
+        AdapterKind::PullRequest
     );
     assert_eq!(
         providers
             .reactions_by_name("github")
             .expect("github alias should resolve to GitHub PR reactions")
             .adapter_kind(),
-        AdapterKind::GithubPr
+        AdapterKind::PullRequest
     );
 
     match providers.reactions_by_name("linear") {
@@ -240,7 +240,7 @@ async fn name_resolution_resolves_against_the_adapter_map() {
     let github = providers
         .get_by_name("github")
         .expect("github alias resolves to an adapter");
-    assert_eq!(github.adapter_kind(), AdapterKind::GithubPr);
+    assert_eq!(github.adapter_kind(), AdapterKind::PullRequest);
     assert_eq!(github.provider_key(), "github_pr");
     assert_eq!(github.connection_provider_key(), "github");
 

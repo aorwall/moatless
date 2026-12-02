@@ -15,12 +15,14 @@ pub(crate) struct ForgejoInstanceRecord {
     pub host: String,
     pub client_id: String,
     pub client_secret: EncryptedSecretValue,
+    pub ca_bundle_pem: Option<String>,
 }
 
 /// What an admin screen may see: everything but the secret.
 pub(crate) struct ForgejoInstanceSummary {
     pub host: String,
     pub client_id: String,
+    pub ca_bundle_pem: Option<String>,
     pub updated_at: DateTime<Utc>,
 }
 
@@ -36,6 +38,7 @@ struct ForgejoInstanceRow {
     client_secret_data_key: Vec<u8>,
     kms_key_id: String,
     encryption_version: i32,
+    ca_bundle_pem: Option<String>,
 }
 
 impl From<ForgejoInstanceRow> for ForgejoInstanceRecord {
@@ -51,6 +54,7 @@ impl From<ForgejoInstanceRow> for ForgejoInstanceRecord {
                 kms_key_id: row.kms_key_id,
                 encryption_version: row.encryption_version,
             },
+            ca_bundle_pem: row.ca_bundle_pem,
         }
     }
 }
@@ -62,7 +66,7 @@ impl PgForgejoInstanceDao {
     ) -> Result<Option<ForgejoInstanceRecord>, AuthError> {
         let row: Option<ForgejoInstanceRow> = sqlx::query_as(
             "SELECT id, host, client_id, client_secret_ciphertext, client_secret_nonce, \
-                    client_secret_data_key, kms_key_id, encryption_version \
+                    client_secret_data_key, kms_key_id, encryption_version, ca_bundle_pem \
              FROM forgejo_instances WHERE host = $1",
         )
         .bind(host)
@@ -71,40 +75,55 @@ impl PgForgejoInstanceDao {
         Ok(row.map(Into::into))
     }
 
+    /// The CA bundle registered for `host`, `None` without a row or a bundle.
+    pub(crate) async fn ca_bundle(&self, host: &str) -> Result<Option<String>, AuthError> {
+        let bundle: Option<Option<String>> =
+            sqlx::query_scalar("SELECT ca_bundle_pem FROM forgejo_instances WHERE host = $1")
+                .bind(host)
+                .fetch_optional(&self.0)
+                .await?;
+        Ok(bundle.flatten())
+    }
+
     pub(crate) async fn list(&self) -> Result<Vec<ForgejoInstanceSummary>, AuthError> {
-        let rows: Vec<(String, String, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT host, client_id, updated_at FROM forgejo_instances ORDER BY host",
+        let rows: Vec<(String, String, Option<String>, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT host, client_id, ca_bundle_pem, updated_at FROM forgejo_instances \
+             ORDER BY host",
         )
         .fetch_all(&self.0)
         .await?;
         Ok(rows
             .into_iter()
-            .map(|(host, client_id, updated_at)| ForgejoInstanceSummary {
-                host,
-                client_id,
-                updated_at,
-            })
+            .map(
+                |(host, client_id, ca_bundle_pem, updated_at)| ForgejoInstanceSummary {
+                    host,
+                    client_id,
+                    ca_bundle_pem,
+                    updated_at,
+                },
+            )
             .collect())
     }
 
-    /// Insert `record`, or replace the application registered for its host,
-    /// returning the row's `updated_at`.
+    /// Insert `record`, or replace its host's row, returning the row's
+    /// `updated_at` and CA bundle. `keep_ca_bundle` ignores
+    /// `record.ca_bundle_pem` and leaves a replaced row's bundle as it was.
     ///
-    /// A replace keeps the stored `id`; the ciphertext is sealed under `host`
-    /// (the conflict key) so the caller need not first read the row it may be
-    /// racing to write.
+    /// The ciphertext is sealed under `host`, the conflict key, so the caller
+    /// need not read the row it may be racing to write.
     pub(crate) async fn upsert(
         &self,
         record: &ForgejoInstanceRecord,
+        keep_ca_bundle: bool,
         actor_id: &str,
-    ) -> Result<DateTime<Utc>, AuthError> {
-        let (updated_at,): (DateTime<Utc>,) = sqlx::query_as(
+    ) -> Result<(DateTime<Utc>, Option<String>), AuthError> {
+        let stored: (DateTime<Utc>, Option<String>) = sqlx::query_as(
             r#"INSERT INTO forgejo_instances (
                    id, host, client_id, client_secret_ciphertext, client_secret_nonce,
                    client_secret_data_key, kms_key_id, encryption_version,
-                   created_by, updated_by
+                   created_by, updated_by, ca_bundle_pem
                )
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $9, $10)
                ON CONFLICT (host) DO UPDATE SET
                    client_id = $3,
                    client_secret_ciphertext = $4,
@@ -113,8 +132,10 @@ impl PgForgejoInstanceDao {
                    kms_key_id = $7,
                    encryption_version = $8,
                    updated_by = $9,
+                   ca_bundle_pem = CASE WHEN $11 THEN forgejo_instances.ca_bundle_pem
+                                        ELSE $10 END,
                    updated_at = now()
-               RETURNING updated_at"#,
+               RETURNING updated_at, ca_bundle_pem"#,
         )
         .bind(&record.id)
         .bind(&record.host)
@@ -125,9 +146,11 @@ impl PgForgejoInstanceDao {
         .bind(&record.client_secret.kms_key_id)
         .bind(record.client_secret.encryption_version)
         .bind(actor_id)
+        .bind(&record.ca_bundle_pem)
+        .bind(keep_ca_bundle)
         .fetch_one(&self.0)
         .await?;
-        Ok(updated_at)
+        Ok(stored)
     }
 
     pub(crate) async fn delete(&self, host: &str) -> Result<bool, AuthError> {

@@ -15,17 +15,16 @@ use async_trait::async_trait;
 use crate::lifecycle::dao::SandboxShape;
 use crate::lifecycle::ingress::SandboxIngress;
 use crate::secrets::{resolve_task_actor, resolve_task_git_token, resolve_workspace_credentials};
-use moatless_core::git_provider::GitProviderError;
 use moatless_ports::identity::CommitIdentity;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::sandbox::{CodexCredentials, PreflightPort, PreflightRejection};
+use moatless_ports::source_control::SourceControlError;
+use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
-use moatless_types::http::HttpTimeouts;
 use moatless_types::task::{Task, Visibility};
 use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
-use moatless_workspace_types::repository::RepositoryProvider as GitHostProvider;
-use moatless_workspace_types::repository::{GitHostRepo, Repository};
-use moatless_workspace_types::repository::{RepositoryKind, RepositoryProvider};
+use moatless_workspace_types::repository::{Repository, SourceControlRepo};
+use moatless_workspace_types::repository::{RepositoryKind, SourceControlProviderKind};
 
 /// The exact set of credential-resolution dependencies the preflight consumes.
 ///
@@ -60,7 +59,7 @@ pub enum PreflightError {
     #[error("{provider} account not connected for user {user_id}{}", host.as_deref().map_or(String::new(), |h| format!(" at {h}")))]
     NoGitCredential {
         user_id: String,
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         /// Which instance of a self-hostable `provider` is unconnected, and
         /// `None` for a repository whose remote names no host this seam can
         /// parse — the other way to reach this variant.
@@ -75,13 +74,13 @@ pub enum PreflightError {
 
     #[error("{provider} token invalid: {reason}")]
     InvalidGitCredential {
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         reason: String,
     },
 
     #[error("No access to {provider} repository {owner}/{repo} on {host}: {reason}")]
     NoRepoAccess {
-        provider: RepositoryProvider,
+        provider: SourceControlProviderKind,
         host: String,
         owner: String,
         repo: String,
@@ -143,7 +142,7 @@ pub trait GitHostValidator: Send + Sync {
     async fn check_repo_access(
         &self,
         token: &str,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<(), RepoAccessFailure>;
 }
 
@@ -159,15 +158,10 @@ pub enum RepoAccessFailure {
     Refused(String),
 }
 
-/// Production validator — delegates to the per-provider clients in
-/// `moatless_core`.
+/// Production validator: asks the repository's own host through its source
+/// control driver.
 pub struct RealGitHostValidator {
-    /// GitHub REST API root, from `Config::github_api_base`.
-    pub github_api_base: String,
-    /// From `Config::http`.
-    pub github: HttpTimeouts,
-    /// From `Config::http`.
-    pub self_hosted_git: HttpTimeouts,
+    pub drivers: Arc<SourceControlDrivers>,
 }
 
 #[async_trait]
@@ -175,35 +169,14 @@ impl GitHostValidator for RealGitHostValidator {
     async fn check_repo_access(
         &self,
         token: &str,
-        repo: &GitHostRepo,
+        repo: &SourceControlRepo,
     ) -> Result<(), RepoAccessFailure> {
-        match repo.provider() {
-            GitHostProvider::Github => {
-                moatless_core::github_client::check_github_repo_access(
-                    self.github,
-                    &self.github_api_base,
-                    token,
-                    repo.owner(),
-                    repo.name(),
-                )
-                .await
-            }
-            GitHostProvider::Forgejo => {
-                moatless_core::forgejo_client::check_forgejo_repo_access(
-                    self.self_hosted_git,
-                    repo.host(),
-                    token,
-                    repo.owner(),
-                    repo.name(),
-                )
-                .await
-            }
-            // No probe is defined for a provider `requires_credential_preflight`
-            // exempts: resolving its credential is the whole check.
-            GitHostProvider::Gitlab => Ok(()),
-        }
-        .map_err(|e| match e {
-            GitProviderError::RateLimited { retry_at, .. } => RepoAccessFailure::RateLimited {
+        let checked = match self.drivers.for_repo(repo).await {
+            Ok(driver) => driver.source_control.check_access(repo, token).await,
+            Err(e) => Err(e),
+        };
+        checked.map_err(|e| match e {
+            SourceControlError::RateLimited { retry_at, .. } => RepoAccessFailure::RateLimited {
                 retry_at,
                 reason: e.to_string(),
             },
@@ -460,18 +433,17 @@ pub async fn preflight_validate_git_credential(
 }
 
 /// The provider whose credential a repo's sandbox must hold to start, if any.
+/// Templates are exempt, since the sandbox clones them anonymously.
 ///
-/// GitLab is absent — a check that cannot fail is worse than none;
-/// templates are exempt despite `provider: Github` since the sandbox clones
-/// them anonymously.
-fn requires_credential_preflight(repo: &Repository) -> Option<RepositoryProvider> {
+/// arch-allow(provider-kind-branch): GitLab has no access probe, and a check that cannot fail is worse than none.
+fn requires_credential_preflight(repo: &Repository) -> Option<SourceControlProviderKind> {
     if repo.kind == RepositoryKind::Template {
         return None;
     }
     match repo.provider {
-        Some(provider @ (RepositoryProvider::Github | RepositoryProvider::Forgejo)) => {
-            Some(provider)
-        }
+        Some(
+            provider @ (SourceControlProviderKind::Github | SourceControlProviderKind::Forgejo),
+        ) => Some(provider),
         _ => None,
     }
 }
@@ -494,14 +466,14 @@ mod tests {
     use std::sync::atomic::{AtomicUsize, Ordering};
 
     use moatless_ports::identity::MockGitHostTokenIssuer;
-    use moatless_types::git_host::GitHostAccount;
+    use moatless_types::source_control::SourceControlAccount;
 
     /// Mock validator with configurable responses + call counters so tests can
     /// assert which branch was taken, and which repository was probed.
     struct MockValidator {
         repo_result: std::sync::Mutex<Result<(), RepoAccessFailure>>,
         repo_calls: AtomicUsize,
-        probed: std::sync::Mutex<Option<GitHostRepo>>,
+        probed: std::sync::Mutex<Option<SourceControlRepo>>,
     }
 
     impl Default for MockValidator {
@@ -533,7 +505,7 @@ mod tests {
         async fn check_repo_access(
             &self,
             _token: &str,
-            repo: &GitHostRepo,
+            repo: &SourceControlRepo,
         ) -> Result<(), RepoAccessFailure> {
             self.repo_calls.fetch_add(1, Ordering::SeqCst);
             *self.probed.lock().unwrap() = Some(repo.clone());
@@ -714,15 +686,15 @@ mod tests {
         };
         let no_token = PreflightError::NoGitCredential {
             user_id: "u".to_string(),
-            provider: RepositoryProvider::Forgejo,
+            provider: SourceControlProviderKind::Forgejo,
             host: Some("git.example.com".to_string()),
         };
         let invalid = PreflightError::InvalidGitCredential {
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             reason: "401".to_string(),
         };
         let no_access = PreflightError::NoRepoAccess {
-            provider: RepositoryProvider::Github,
+            provider: SourceControlProviderKind::Github,
             host: "github.com".to_string(),
             owner: "o".to_string(),
             repo: "r".to_string(),
@@ -752,9 +724,9 @@ mod tests {
 
     /// The host a fixture's provider is reached on. Self-hosted providers carry
     /// whatever their remote named, which is the fact the Forgejo cases turn on.
-    fn host_of(provider: RepositoryProvider) -> &'static str {
+    fn host_of(provider: SourceControlProviderKind) -> &'static str {
         match provider {
-            RepositoryProvider::Github => "github.com",
+            SourceControlProviderKind::Github => "github.com",
             _ => "git.example.com",
         }
     }
@@ -764,7 +736,7 @@ mod tests {
     /// The remote is parsed for the row's own provider, as
     /// `workspaces::repository::remote::resolve_remote` does — a row naming no
     /// provider has no host repo either.
-    fn repo(kind: RepositoryKind, provider: Option<RepositoryProvider>) -> Repository {
+    fn repo(kind: RepositoryKind, provider: Option<SourceControlProviderKind>) -> Repository {
         let host = provider.map_or("github.com", host_of);
         Repository {
             id: "r".into(),
@@ -772,7 +744,8 @@ mod tests {
             kind,
             remote: Some(moatless_workspace_types::repository::RepositoryRemote {
                 url: format!("https://{host}/o/r"),
-                host_repo: provider.map(|provider| GitHostRepo::new(provider, host, "o", "r")),
+                host_repo: provider
+                    .map(|provider| SourceControlRepo::new(provider, host, "o", "r")),
             }),
             default_branch: None,
             description: None,
@@ -788,7 +761,10 @@ mod tests {
 
     #[test]
     fn github_and_forgejo_remote_repos_require_preflight() {
-        for provider in [RepositoryProvider::Github, RepositoryProvider::Forgejo] {
+        for provider in [
+            SourceControlProviderKind::Github,
+            SourceControlProviderKind::Forgejo,
+        ] {
             assert_eq!(
                 requires_credential_preflight(&repo(RepositoryKind::Remote, Some(provider))),
                 Some(provider)
@@ -800,7 +776,10 @@ mod tests {
     fn template_repo_is_exempt_even_when_provider_is_github() {
         // The seeded starter template is a public repo the sandbox clones
         // anonymously — requiring a token would wall off first-run users.
-        let r = repo(RepositoryKind::Template, Some(RepositoryProvider::Github));
+        let r = repo(
+            RepositoryKind::Template,
+            Some(SourceControlProviderKind::Github),
+        );
         assert!(requires_credential_preflight(&r).is_none());
     }
 
@@ -808,7 +787,7 @@ mod tests {
     fn unvalidated_and_provider_less_repos_are_exempt() {
         // GitLab has no validated preflight path, so a check here could only
         // ever pass.
-        for provider in [Some(RepositoryProvider::Gitlab), None] {
+        for provider in [Some(SourceControlProviderKind::Gitlab), None] {
             assert!(
                 requires_credential_preflight(&repo(RepositoryKind::Remote, provider)).is_none()
             );
@@ -843,10 +822,10 @@ mod tests {
     /// An issuer holding a credential for `held` and nothing else, recording
     /// every account it was asked for.
     fn issuer_for(
-        held: Option<RepositoryProvider>,
+        held: Option<SourceControlProviderKind>,
     ) -> (
         MockGitHostTokenIssuer,
-        Arc<std::sync::Mutex<Vec<GitHostAccount>>>,
+        Arc<std::sync::Mutex<Vec<SourceControlAccount>>>,
     ) {
         let asked = Arc::new(std::sync::Mutex::new(Vec::new()));
         let recorded = asked.clone();
@@ -860,7 +839,7 @@ mod tests {
                 actor: actor.clone(),
                 provider: account.provider(),
                 host: match account {
-                    GitHostAccount::Forgejo { host } => Some(host.clone()),
+                    SourceControlAccount::Forgejo { host } => Some(host.clone()),
                     _ => None,
                 },
             })
@@ -884,7 +863,10 @@ mod tests {
             &creds(tokens),
             &alice(),
             None,
-            &repo(RepositoryKind::Remote, Some(RepositoryProvider::Forgejo)),
+            &repo(
+                RepositoryKind::Remote,
+                Some(SourceControlProviderKind::Forgejo),
+            ),
             &validator,
         )
         .await
@@ -893,7 +875,7 @@ mod tests {
         assert!(matches!(
             err,
             PreflightError::NoGitCredential {
-                provider: RepositoryProvider::Forgejo,
+                provider: SourceControlProviderKind::Forgejo,
                 ..
             }
         ));
@@ -906,14 +888,17 @@ mod tests {
     /// not an answer for a Forgejo instance it has not connected.
     #[tokio::test]
     async fn a_credential_for_another_provider_does_not_satisfy_a_forgejo_repository() {
-        let (tokens, _) = issuer_for(Some(RepositoryProvider::Github));
+        let (tokens, _) = issuer_for(Some(SourceControlProviderKind::Github));
         let validator = MockValidator::default();
 
         let err = preflight_validate_git_credential(
             &creds(tokens),
             &alice(),
             None,
-            &repo(RepositoryKind::Remote, Some(RepositoryProvider::Forgejo)),
+            &repo(
+                RepositoryKind::Remote,
+                Some(SourceControlProviderKind::Forgejo),
+            ),
             &validator,
         )
         .await
@@ -922,7 +907,7 @@ mod tests {
         assert!(matches!(
             err,
             PreflightError::NoGitCredential {
-                provider: RepositoryProvider::Forgejo,
+                provider: SourceControlProviderKind::Forgejo,
                 ..
             }
         ));
@@ -935,7 +920,10 @@ mod tests {
     /// either grew a lookup of its own.
     #[tokio::test]
     async fn the_account_resolved_is_the_one_the_git_proxy_presents() {
-        for provider in [RepositoryProvider::Github, RepositoryProvider::Forgejo] {
+        for provider in [
+            SourceControlProviderKind::Github,
+            SourceControlProviderKind::Forgejo,
+        ] {
             let (tokens, asked) = issuer_for(Some(provider));
             let repository = repo(RepositoryKind::Remote, Some(provider));
 
@@ -965,7 +953,10 @@ mod tests {
     /// exists and cannot reach this repository is refused before a pod exists.
     #[tokio::test]
     async fn a_repository_the_credential_cannot_reach_is_rejected() {
-        for provider in [RepositoryProvider::Github, RepositoryProvider::Forgejo] {
+        for provider in [
+            SourceControlProviderKind::Github,
+            SourceControlProviderKind::Forgejo,
+        ] {
             let (tokens, _) = issuer_for(Some(provider));
             let validator = MockValidator::default();
             validator.set_repo_err("404 Not Found");
@@ -993,7 +984,7 @@ mod tests {
     /// the clone is what fails if access is really missing.
     #[tokio::test]
     async fn a_rate_limited_probe_lets_the_task_start_unchecked() {
-        let (tokens, _) = issuer_for(Some(RepositoryProvider::Github));
+        let (tokens, _) = issuer_for(Some(SourceControlProviderKind::Github));
         let validator = MockValidator::default();
         validator.set_repo_failure(RepoAccessFailure::RateLimited {
             retry_at: chrono::DateTime::from_timestamp(1_800_000_000, 0),
@@ -1004,7 +995,10 @@ mod tests {
             &creds(tokens),
             &alice(),
             None,
-            &repo(RepositoryKind::Remote, Some(RepositoryProvider::Github)),
+            &repo(
+                RepositoryKind::Remote,
+                Some(SourceControlProviderKind::Github),
+            ),
             &validator,
         )
         .await
@@ -1015,14 +1009,17 @@ mod tests {
 
     #[tokio::test]
     async fn a_forgejo_repository_the_credential_reaches_passes() {
-        let (tokens, _) = issuer_for(Some(RepositoryProvider::Forgejo));
+        let (tokens, _) = issuer_for(Some(SourceControlProviderKind::Forgejo));
         let validator = MockValidator::default();
 
         preflight_validate_git_credential(
             &creds(tokens),
             &alice(),
             None,
-            &repo(RepositoryKind::Remote, Some(RepositoryProvider::Forgejo)),
+            &repo(
+                RepositoryKind::Remote,
+                Some(SourceControlProviderKind::Forgejo),
+            ),
             &validator,
         )
         .await

@@ -4,7 +4,7 @@
 //! second read [`super::api::CheckAnnotation`] describes, which a webhook
 //! handler must not block on.
 
-use moatless_workspace_types::repository::GitHostRepo;
+use moatless_workspace_types::repository::SourceControlRepo;
 use tracing::warn;
 
 use moatless_adapter_model::error::AdapterError;
@@ -84,7 +84,7 @@ impl GithubPrInboundRouter {
             .auth()
             .client_for(
                 &Actor::of(&execution.message.user_id),
-                &GitHostRepo::github(&execution.owner, &execution.repo),
+                &SourceControlRepo::github(&execution.owner, &execution.repo),
             )
             .await?
             .get_check_run_annotations(&execution.owner, &execution.repo, execution.check_run_id)

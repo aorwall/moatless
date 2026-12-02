@@ -22,6 +22,7 @@ use super::workspace::{self, WorkspaceAccessError};
 use crate::workspace_listing::WorkspaceListing;
 use moatless_ports::sandbox::SandboxError;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::source_control::SourceControlProviderKind;
 use moatless_workspace_types::schemas::repository::{BranchEntry, BranchListResponse};
 use sandbox_proto::client::{SandboxConnector, classify_grpc_error};
 use sandbox_proto::{GetGitDiffPreviewResponse, GetGitStatusResponse, ListGitRefsResponse};
@@ -722,7 +723,7 @@ pub(crate) async fn readable_binding(
 
 fn pull_request_summary_json(project_id: &str, repository: &str, pr: &BoundPullRequest) -> Value {
     json!({
-        "provider": "github",
+        "provider": SourceControlProviderKind::Github.as_str(),
         "projectId": project_id,
         // The reference the caller asked with, so the answer keys against the
         // request even where the binding recorded a different capitalization.
