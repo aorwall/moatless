@@ -72,8 +72,10 @@ pub enum ResizeError {
     /// `storage` names a PVC, which a resize cannot grow.
     #[error("storage is a persistent volume claim and cannot be resized")]
     StorageNotResizable,
-    /// The node can never fit the new size. The stored size is put back.
-    #[error("the node cannot fit the new size")]
+    /// The sandbox's node can never fit the new size, and the caller did not
+    /// allow a rebuild. A rebuild schedules the pod anew; it stays pending
+    /// until a node with room joins. The stored size is put back.
+    #[error("this node cannot fit the new size; a rebuild moves the sandbox to a node that can")]
     Infeasible,
     /// The change needs a rebuild, and the caller did not allow one. The
     /// stored size is put back.
@@ -217,14 +219,8 @@ impl Lifecycle {
             let ctx = RuntimeOperationContext::new(generation);
             match self.runtime.resize_in_place(&intent.sandbox_id, ctx).await {
                 Ok(InPlaceOutcome::Applied) => (ResizeMethod::InPlace, SandboxStatus::Ready),
-                Ok(InPlaceOutcome::Infeasible) => {
-                    // `None`: a size no node fits never stays stored, or the
-                    // next restart builds a pod that cannot schedule.
-                    self.undo_in_place(&task_id, &intent, previous.as_ref(), None, ctx)
-                        .await?;
-                    moatless_sandbox_runtime::metrics::record_resize("in_place", "infeasible");
-                    return Err(ResizeError::Infeasible);
-                }
+                // `Infeasible` speaks for this node only, so a rebuild may
+                // still place the pod on one that fits.
                 Ok(other) if request.allow_rebuild => {
                     tracing::info!(
                         outcome = other.as_str(),
@@ -234,6 +230,14 @@ impl Lifecycle {
                         ResizeMethod::Rebuild,
                         self.rebuild(&task_id, &intent).await?,
                     )
+                }
+                Ok(InPlaceOutcome::Infeasible) => {
+                    // `None`: a size this node cannot fit never stays stored, or
+                    // the next restart may build a pod that cannot schedule.
+                    self.undo_in_place(&task_id, &intent, previous.as_ref(), None, ctx)
+                        .await?;
+                    moatless_sandbox_runtime::metrics::record_resize("in_place", "infeasible");
+                    return Err(ResizeError::Infeasible);
                 }
                 Ok(other) => {
                     if other == InPlaceOutcome::Unsupported {

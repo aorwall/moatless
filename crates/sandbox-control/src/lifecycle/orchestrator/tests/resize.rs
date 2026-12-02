@@ -208,6 +208,24 @@ async fn a_deferred_resize_without_rebuild_is_refused_and_put_back() {
 }
 
 #[tokio::test]
+async fn an_infeasible_resize_with_rebuild_moves_to_a_node_that_fits() {
+    let h = resize_harness(open_running(), None);
+    h.runtime
+        .resize_res
+        .lock()
+        .expect("lock")
+        .push_back(Ok(InPlaceOutcome::Infeasible));
+    let request = ResizeRequest {
+        allow_rebuild: true,
+        ..memory("16Gi")
+    };
+    let out = h.lifecycle.resize("t", request).await.expect("resize");
+    assert_eq!(out.method, ResizeMethod::Rebuild);
+    assert_eq!(log(&h), vec!["runtime_resize_in_place", "runtime_redeploy"]);
+    assert_eq!(stored(&h).and_then(|o| o.memory), Some(q("16Gi")));
+}
+
+#[tokio::test]
 async fn a_refused_revert_keeps_the_new_size_stored() {
     let h = resize_harness(open_running(), None);
     h.runtime.resize_res.lock().expect("lock").extend([

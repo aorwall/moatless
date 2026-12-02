@@ -158,9 +158,12 @@ fn explain_refusal(task_id: &str, args: &ResizeArgs, status: u16, body: String) 
              it grows or the next time it starts.",
             refusal.error
         ),
-        "infeasible" => {
-            "No node can fit that size. Ask for less, or ask a person about larger nodes.".to_string()
-        }
+        "infeasible" => format!(
+            "This node cannot fit that size. Run `{}` to rebuild the sandbox on a node that can; \
+             it ends the current turn when it is your own sandbox, and the sandbox stays \
+             pending until a node with room joins the cluster.",
+            with_yes(task_id, args)
+        ),
         _ => refusal.error,
     };
     ClientError::Api {
@@ -375,6 +378,15 @@ mod tests {
         };
         assert!(
             body.contains("moat tasks resize t1 --memory 16Gi --yes"),
+            "{body}"
+        );
+
+        let body = r#"{"error":"this node cannot fit the new size","code":"infeasible"}"#;
+        let ClientError::Api { body, .. } = explain_refusal("t1", &args, 409, body.into()) else {
+            panic!("an API error");
+        };
+        assert!(
+            body.contains("moat tasks resize t1 --memory 16Gi --yes` to rebuild the sandbox"),
             "{body}"
         );
 

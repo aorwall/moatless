@@ -164,7 +164,7 @@ An agent can change the size of its own sandbox, within a ceiling. The deploymen
 - `moat tasks resources <task>` shows the current size, the workspace default and the ceiling, with who set each bound. Inside the sandbox it also shows memory and disk use now.
 - `moat tasks resize <task> --memory 16Gi` raises a limit. The request scales with the limit, so the pod keeps its QoS class.
 - A CPU or memory increase applies in place: the pod and its processes keep running. This needs Kubernetes 1.33 or later and the `pods/resize` permission in the chart's role.
-- `--storage`, `--docker`, a decrease, or an increase that cannot apply in place rebuilds the pod. A rebuild needs `--yes`, because it ends the current turn. Files stay: a PVC keeps them, and an emptyDir comes back from the S3 snapshot.
+- `--storage`, `--docker`, a decrease, or an increase that cannot apply in place rebuilds the pod. A rebuild needs `--yes`, because it ends the current turn. It can place the sandbox on another node, so it also applies a size that the current node cannot fit. When no node has room, the sandbox stays pending until the cluster adds one. Files stay: a PVC keeps them, and an emptyDir comes back from the S3 snapshot.
 - `--storage` sizes the `workspace-data` emptyDir only. A sandbox with a PVC refuses it, because the claim is not expanded.
 
 A resize lasts for the task. It survives a stop, a start, a restart and a redeploy. A new task starts at the workspace's sizing. Each resize writes a "Resized" row to the task's timeline.
