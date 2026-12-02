@@ -143,7 +143,8 @@ gateway**'s check puts the value in place of the placeholder in a request
 header, or in the decoded credentials of `Authorization: Basic`, to a bound
 host that the zone routes, and refuses it anywhere else. Only a person binds
 hosts; a sandbox token cannot bind them, change such a secret, or write a
-global secret.
+global secret. No secret is bound to a GitHub or model API host, and none
+holds a GitHub token or Anthropic key under a key the backend does not strip.
 _Avoid_: proxied secret (that is a **Service proxy**'s credential)
 
 **Shared zone gateway**:

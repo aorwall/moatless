@@ -3,10 +3,11 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
+pub use moatless_core::secret_keys::is_model_credential_key;
 use moatless_core::secret_keys::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN,
     CODEX_AUTH_JSON, GITHUB_TOKEN, GITLAB_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL,
-    is_forgejo_credential_key,
+    is_proxied_credential_key,
 };
 use tracing::warn;
 
@@ -211,33 +212,6 @@ pub fn check_service_proxy_keys(
     services: &moatless_core::service_proxies::ServiceProxies,
 ) -> Result<(), String> {
     services.check_keys(|key| is_platform_owned_key(key) || is_proxied_credential_key(key))
-}
-
-/// Whether `key` names a credential only the backend's proxies and model
-/// gateway present. A Workspace pins `GITHUB_TOKEN` like any other provider
-/// key.
-fn is_proxied_credential_key(key: &str) -> bool {
-    matches!(key, GITHUB_TOKEN | GH_TOKEN)
-        || is_forgejo_credential_key(key)
-        || is_model_credential_key(key)
-}
-
-/// Whether `key` is one the model gateway calls upstream with, which no
-/// channel reaching a pod may carry.
-///
-/// A base URL counts: the gateway reads it as the upstream, and in a pod it
-/// would point the agent past the gateway.
-pub fn is_model_credential_key(key: &str) -> bool {
-    matches!(
-        key,
-        ANTHROPIC_API_KEY
-            | ANTHROPIC_AUTH_TOKEN
-            | ANTHROPIC_BASE_URL
-            | CLAUDE_CODE_OAUTH_TOKEN
-            | OPENAI_API_KEY
-            | OPENAI_BASE_URL
-            | CODEX_AUTH_JSON
-    )
 }
 
 /// The GitHub token a task's run-as identity presents through the backend's

@@ -71,16 +71,43 @@ pub fn is_forgejo_credential_key(key: &str) -> bool {
 pub const CLAUDE_CODE_OAUTH_TOKEN: &str = "CLAUDE_CODE_OAUTH_TOKEN";
 
 use moatless_types::agent::CLAUDE_ENV_DEFAULTS;
-use moatless_types::credential_key::USER_AUTH_TOKEN;
 pub use moatless_types::credential_key::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, CODEX_AUTH_JSON,
 };
+use moatless_types::credential_key::{GH_TOKEN, USER_AUTH_TOKEN};
 
 /// OpenAI API key — a Codex agent's model credential.
 pub const OPENAI_API_KEY: &str = "OPENAI_API_KEY";
 
 /// Where a Codex agent sends its OpenAI requests.
 pub const OPENAI_BASE_URL: &str = "OPENAI_BASE_URL";
+
+/// Whether `key` names a credential only the backend's proxies and model
+/// gateway present. A Workspace pins `GITHUB_TOKEN` like any other provider
+/// key.
+pub fn is_proxied_credential_key(key: &str) -> bool {
+    matches!(key, GITHUB_TOKEN | GH_TOKEN)
+        || is_forgejo_credential_key(key)
+        || is_model_credential_key(key)
+}
+
+/// Whether `key` is one the model gateway calls upstream with, which no
+/// channel reaching a pod may carry.
+///
+/// A base URL counts: the gateway reads it as the upstream, and in a pod it
+/// would point the agent past the gateway.
+pub fn is_model_credential_key(key: &str) -> bool {
+    matches!(
+        key,
+        ANTHROPIC_API_KEY
+            | ANTHROPIC_AUTH_TOKEN
+            | ANTHROPIC_BASE_URL
+            | CLAUDE_CODE_OAUTH_TOKEN
+            | OPENAI_API_KEY
+            | OPENAI_BASE_URL
+            | CODEX_AUTH_JSON
+    )
+}
 
 /// Key names controlled by the platform/runtime.
 pub const RESERVED_SECRET_KEYS: &[&str] = &[

@@ -90,7 +90,9 @@ moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
 ```
 
 A sandbox token cannot set `--host`, change a secret that has hosts, or write a
-global secret. Send a placeholder only in a header, never in the URL or the
+global secret. The backend refuses a GitHub token or Anthropic key under any
+key but its own (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`), and a `--host` on GitHub
+or a model API. Send a placeholder only in a header, never in the URL or the
 body. As the password of HTTP Basic auth it works too, for example
 `curl -u "$CLIENT_ID:$PLACEHOLDER"`. Run `moat secret placeholder` for a key
 saved during the current turn.

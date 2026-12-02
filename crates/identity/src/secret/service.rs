@@ -12,6 +12,9 @@ use super::dao::{SecretDao, SecretInsert, SecretReplace};
 use super::error::SecretError;
 use super::models::{EncryptedSecretValue, SecretRecord};
 use super::schemas::{PatchSecretRequest, PutSecretRequest, SecretMetadataResponse};
+use super::write_checks::{
+    refuse_kind_change_out_of_internal, refuse_proxied_credential_value, refuse_proxied_hosts,
+};
 use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
 use moatless_ports::identity::SecretValue;
 use moatless_types::access_control::AccessControlError;
@@ -287,11 +290,13 @@ impl SecretService {
         let resolved =
             resolve_scope_for_create(ctx, req.scope).map_err(map_access_control_error)?;
         validate_secret_shape(&req.key, req.value.as_ref(), req.external_ref.as_ref())?;
+        refuse_proxied_credential_value(req.kind, &req.key, req.value.as_deref())?;
         let requested_hosts = req
             .allowed_hosts
             .as_deref()
             .map(normalize_allowed_hosts)
             .transpose()?;
+        refuse_proxied_hosts(requested_hosts.as_deref())?;
 
         let existing = self
             .secrets
@@ -397,16 +402,19 @@ impl SecretService {
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
 
-        let kind = req.kind.unwrap_or(
-            SecretKind::try_from(existing.kind.as_str()).map_err(SecretError::Internal)?,
-        );
+        let existing_kind =
+            SecretKind::try_from(existing.kind.as_str()).map_err(SecretError::Internal)?;
+        let kind = req.kind.unwrap_or(existing_kind);
         let provider = req.provider.or(existing.provider.clone());
         validate_secret_shape(&existing.key, req.value.as_ref(), req.external_ref.as_ref())?;
+        refuse_kind_change_out_of_internal(existing_kind, kind, req.value.as_deref())?;
+        refuse_proxied_credential_value(kind, &existing.key, req.value.as_deref())?;
         let requested_hosts = req
             .allowed_hosts
             .as_deref()
             .map(normalize_allowed_hosts)
             .transpose()?;
+        refuse_proxied_hosts(requested_hosts.as_deref())?;
         let allowed_hosts = requested_hosts
             .clone()
             .unwrap_or_else(|| existing.allowed_hosts.clone());
@@ -1416,6 +1424,62 @@ mod tests {
             .await
             .unwrap();
         assert!(cleared.allowed_hosts.is_empty());
+    }
+
+    #[tokio::test]
+    async fn put_and_patch_refuse_a_github_token_and_a_github_host() {
+        let f = fixture(Vec::new());
+        let ctx = ScopeContext::user("u1");
+        let mut req = put("MY_GH_PAT", None);
+        req.value = Some("ghp_abc".to_string());
+        let err = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Person, req)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
+        assert!(f.record("MY_GH_PAT").is_none());
+
+        let stored = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Person, put("MY_TOKEN", None))
+            .await
+            .unwrap();
+        for req in [
+            PatchSecretRequest {
+                value: Some("ghp_abc".to_string()),
+                ..patch(None)
+            },
+            patch(Some(&["api.github.com"])),
+        ] {
+            let err = f
+                .svc
+                .patch_secret(&ctx, "u1", SecretWriter::Person, &stored.id, req)
+                .await
+                .unwrap_err();
+            assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
+        }
+
+        let mut stash = put("MY_GH_PAT", None);
+        stash.kind = SecretKind::Internal;
+        stash.value = Some("ghp_abc".to_string());
+        let stash = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Person, stash)
+            .await
+            .unwrap();
+        let to_env = PatchSecretRequest {
+            kind: Some(SecretKind::Env),
+            value: None,
+            ..patch(None)
+        };
+        let err = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Person, &stash.id, to_env)
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
+        assert_eq!(f.record("MY_GH_PAT").unwrap().kind, "internal");
     }
 
     #[tokio::test]
