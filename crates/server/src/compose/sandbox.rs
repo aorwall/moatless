@@ -63,6 +63,7 @@ pub(crate) async fn build(
         ports.workspace_resolver.clone(),
         ports.user_directory.clone(),
         config.sandbox.role_identities.clone(),
+        sandbox::sizing::SandboxSizing::from_config(&config.sandbox),
     );
     // Build the configured runtime/observer/connector adapter once. The rich
     // 13-field read the HTTP routes need is the backend-local

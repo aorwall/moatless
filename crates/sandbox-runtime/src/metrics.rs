@@ -46,6 +46,11 @@ pub(crate) const WORKSPACE_SYNC_TOTAL: &str = "moatless_workspace_sync_total";
 /// unproven or rescue failed), `skipped` (nothing to do).
 pub(crate) const STORAGE_RECLAIM_TOTAL: &str = "moatless_sandbox_storage_reclaim_total";
 
+/// Sandbox resizes by `method` (`in_place` | `rebuild` | `none`) and `outcome`
+/// (`applied` | `refused` | `infeasible` | `in_place_unavailable` | `failed`)
+/// (counter).
+pub(crate) const RESIZES_TOTAL: &str = "moatless_sandbox_resizes_total";
+
 /// Repairs a sandbox sweep or reconciler performed, by `repair` (counter).
 /// A label that stays at zero names a sweep whose race no longer happens.
 pub(crate) const SANDBOX_REPAIRS_TOTAL: &str = "moatless_sandbox_repairs_total";
@@ -102,6 +107,10 @@ pub fn describe_sandbox_metrics() {
         "Workspace S3 sync outcomes (ok | error) by direction"
     );
     metrics::describe_counter!(
+        RESIZES_TOTAL,
+        "Sandbox resizes by method (in_place | rebuild | none) and outcome"
+    );
+    metrics::describe_counter!(
         STORAGE_RECLAIM_TOTAL,
         "Cold-transition outcomes (reclaimed | rescued | blocked | skipped)"
     );
@@ -119,6 +128,11 @@ pub fn record_repair(repair: Repair) {
 /// Record one cold-transition attempt.
 pub fn record_storage_reclaim(outcome: &'static str) {
     metrics::counter!(STORAGE_RECLAIM_TOTAL, "outcome" => outcome).increment(1);
+}
+
+/// Record one sandbox resize request.
+pub fn record_resize(method: &'static str, outcome: &'static str) {
+    metrics::counter!(RESIZES_TOTAL, "method" => method, "outcome" => outcome).increment(1);
 }
 
 /// Record one provision call's duration and outcome.

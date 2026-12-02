@@ -387,6 +387,35 @@ fronts the deployment.
 | `kubernetes.nodeArchive.enabled` | Track, retain, and clean node-local archives | `false` |
 | `kubernetes.imagePrepull.enabled` | DaemonSet that pre-pulls the sandbox image | `true` |
 | `kubernetes.nodeStorageJanitor.enabled` | Per-node cleanup of stale workspace/docker dirs when node archives are enabled | `true` |
+| `kubernetes.sandboxResourceCeiling` | The most an agent may resize its sandbox to (`cpu`, `memory`, `storage`, `docker`); an unset field is not resizable | `{}` |
+
+#### Letting an agent resize its sandbox
+
+`moat tasks resize` lets an agent raise its own sandbox's CPU, memory,
+workspace emptyDir size or Docker access, up to
+`kubernetes.sandboxResourceCeiling`. A Workspace can lower the ceiling with
+`resources.ceiling`. The empty default refuses every resize:
+
+```yaml
+kubernetes:
+  sandboxResourceCeiling:
+    cpu: "8"
+    memory: 32Gi
+    storage: 100Gi
+    docker: true
+```
+
+A CPU or memory increase applies in place through the `pods/resize`
+subresource, which needs Kubernetes 1.33 or newer and the `pods/resize`
+`patch` rule in `rbac.rules`. Without either, every resize rebuilds the pod,
+which ends the agent's turn. `storage` sizes only the `workspace-data`
+emptyDir: a sandbox with a PVC refuses a storage resize.
+
+When the node cannot take an increase yet, the backend sends the old size back
+to the pod. Kubernetes 1.33 refuses to lower a memory limit that way, so on 1.33
+the pod keeps the request and grows when the node has room. The refusal is
+`resize_pending`, and the stored size is the new one. Kubernetes 1.34 and newer
+take the old size back.
 
 #### Sizing Rust-heavy repositories
 

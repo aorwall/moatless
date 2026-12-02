@@ -133,6 +133,15 @@ impl LifecycleEventSink for CollectSink {
         _diagnostics: &moatless_sandbox_runtime::outcome::Diagnostics,
     ) {
     }
+
+    async fn publish_payload(
+        &self,
+        _task_id: &str,
+        _event_id: &str,
+        _status: moatless_types::sandbox::SandboxStatus,
+        _payload: &moatless_types::sandbox::SandboxEventPayload,
+    ) {
+    }
 }
 
 struct NoopAgentStop;

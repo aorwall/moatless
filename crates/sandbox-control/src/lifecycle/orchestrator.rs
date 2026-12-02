@@ -147,6 +147,15 @@ pub trait LifecycleEventSink: Send + Sync {
         observed: ObservedStatus,
         diagnostics: &moatless_sandbox_runtime::outcome::Diagnostics,
     );
+    /// Publish an event that reports no operation fact, such as a resize,
+    /// under `event_id` with the Sandbox's current `status`.
+    async fn publish_payload(
+        &self,
+        task_id: &str,
+        event_id: &str,
+        status: moatless_types::sandbox::SandboxStatus,
+        payload: &moatless_types::sandbox::SandboxEventPayload,
+    );
 }
 
 /// A held per-Task lock. Dropping it releases the lock.
@@ -188,14 +197,14 @@ impl WallClock for SystemWallClock {
 #[derive(Clone)]
 pub struct Lifecycle {
     store: Arc<dyn LifecycleDao>,
-    runtime: Arc<dyn SandboxRuntime>,
+    pub(super) runtime: Arc<dyn SandboxRuntime>,
     agent_stop: Arc<dyn AgentStopPort>,
     workspace_sync: Option<Arc<dyn WorkspaceSyncPort>>,
     workspace_archive: Option<Arc<dyn WorkspaceArchivePort>>,
-    events: Arc<dyn LifecycleEventSink>,
+    pub(super) events: Arc<dyn LifecycleEventSink>,
     lock: Arc<dyn LifecycleLock>,
     clock: Arc<dyn WallClock>,
-    plan: Option<super::plan::ProvisionDeps>,
+    pub(super) plan: Option<super::plan::ProvisionDeps>,
     default_sandbox_image: Option<String>,
     /// Bounded lock-acquire attempts before surfacing `OperationInProgress`.
     lock_attempts: u32,
@@ -329,7 +338,7 @@ impl Lifecycle {
     /// Must not reuse the caller's span: `tracing-opentelemetry` restamps a
     /// span's end time on every exit, so the caller would report as having
     /// run as long as the whole detached operation.
-    fn detached_span(op: &'static str, task_id: &str) -> tracing::Span {
+    pub(super) fn detached_span(op: &'static str, task_id: &str) -> tracing::Span {
         let span =
             tracing::info_span!(parent: None, "sandbox.lifecycle", op = %op, task_id = %task_id);
         span.follows_from(tracing::Span::current());
@@ -657,7 +666,7 @@ impl Lifecycle {
 
     // ---- Shared helpers ----
 
-    async fn acquire(
+    pub(super) async fn acquire(
         &self,
         task_id: &str,
         kind: OperationKind,
@@ -672,7 +681,7 @@ impl Lifecycle {
         Err(LifecycleError::OperationInProgress { kind: last_holder })
     }
 
-    async fn require_intent(&self, task_id: &str) -> Result<TaskIntent, LifecycleError> {
+    pub(super) async fn require_intent(&self, task_id: &str) -> Result<TaskIntent, LifecycleError> {
         self.store
             .load(task_id)
             .await
@@ -686,7 +695,7 @@ impl Lifecycle {
     /// The Closed guard is per-operation: start/restart/redeploy are rejected
     /// for a Closed task; stop/remove stay permitted (close flows persist
     /// `Closed` before removing the sandbox).
-    fn guard_toward_running(
+    pub(super) fn guard_toward_running(
         task_id: &str,
         kind: OperationKind,
         intent: &TaskIntent,
@@ -723,7 +732,10 @@ impl Lifecycle {
         Ok((self.allocate(task_id).await?, false))
     }
 
-    async fn allocate(&self, task_id: &str) -> Result<OperationGeneration, LifecycleError> {
+    pub(super) async fn allocate(
+        &self,
+        task_id: &str,
+    ) -> Result<OperationGeneration, LifecycleError> {
         self.store.allocate_generation(task_id).await.map_err(|e| {
             LifecycleError::GenerationUnavailable {
                 task_id: task_id.to_string(),
@@ -746,7 +758,7 @@ impl Lifecycle {
             })
     }
 
-    async fn run_toward_running(
+    pub(super) async fn run_toward_running(
         &self,
         task_id: &str,
         kind: OperationKind,

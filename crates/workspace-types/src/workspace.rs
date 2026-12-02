@@ -443,7 +443,7 @@ pub struct QuantityParseError {
 ///
 /// Keeps the original spelling for pass-through to the Kubernetes API, and
 /// exposes the parsed value in millicores for the Docker path and metrics.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Cpu {
     raw: String,
     millicores: u64,
@@ -458,6 +458,17 @@ impl Cpu {
     /// The quantity in millicores.
     pub fn millicores(&self) -> u64 {
         self.millicores
+    }
+
+    /// A quantity of `millicores`, spelled in whole cores when it divides.
+    #[must_use]
+    pub fn from_millicores(millicores: u64) -> Self {
+        let raw = if millicores.is_multiple_of(1000) {
+            (millicores / 1000).to_string()
+        } else {
+            format!("{millicores}m")
+        };
+        Self { raw, millicores }
     }
 }
 
@@ -501,6 +512,21 @@ impl FromStr for Cpu {
     }
 }
 
+/// Ordered by value, so `"16"` sorts above `"8"`; the spelling breaks a tie.
+impl Ord for Cpu {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.millicores
+            .cmp(&other.millicores)
+            .then_with(|| self.raw.cmp(&other.raw))
+    }
+}
+
+impl PartialOrd for Cpu {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
 impl fmt::Display for Cpu {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(&self.raw)
@@ -528,7 +554,7 @@ impl<'de> Deserialize<'de> for Cpu {
 ///
 /// Keeps the original spelling for pass-through to the Kubernetes API, and
 /// exposes the parsed value in bytes for the Docker path and metrics.
-#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Memory {
     raw: String,
     bytes: u64,
@@ -543,6 +569,24 @@ impl Memory {
     /// The quantity in bytes.
     pub fn bytes(&self) -> u64 {
         self.bytes
+    }
+
+    /// A quantity of `bytes`, spelled in the largest binary unit that divides it.
+    #[must_use]
+    pub fn from_bytes(bytes: u64) -> Self {
+        let raw = [
+            ("Ti", 1024_u64.pow(4)),
+            ("Gi", 1024_u64.pow(3)),
+            ("Mi", 1024 * 1024),
+            ("Ki", 1024),
+        ]
+        .into_iter()
+        .find(|(_, unit)| bytes != 0 && bytes.is_multiple_of(*unit))
+        .map_or_else(
+            || bytes.to_string(),
+            |(suffix, unit)| format!("{}{suffix}", bytes / unit),
+        );
+        Self { raw, bytes }
     }
 }
 
@@ -576,6 +620,21 @@ impl FromStr for Memory {
             raw: value.to_string(),
             bytes,
         })
+    }
+}
+
+/// Ordered by value, so `"16"` sorts above `"8"`; the spelling breaks a tie.
+impl Ord for Memory {
+    fn cmp(&self, other: &Self) -> std::cmp::Ordering {
+        self.bytes
+            .cmp(&other.bytes)
+            .then_with(|| self.raw.cmp(&other.raw))
+    }
+}
+
+impl PartialOrd for Memory {
+    fn partial_cmp(&self, other: &Self) -> Option<std::cmp::Ordering> {
+        Some(self.cmp(other))
     }
 }
 
@@ -682,6 +741,116 @@ pub struct ResourceConfig {
     /// [`StorageMedium::Node`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker_storage_mode: Option<StorageMedium>,
+    /// The most a resize may raise this Workspace's sandboxes to. It only
+    /// lowers the deployment cap; see [`ResourceCeiling::lower`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<ResourceCeiling>,
+}
+
+// =============================================================================
+// Resize: ceiling and override
+// =============================================================================
+
+crate::string_enum!(
+    /// Who set a bound of an [`EffectiveCeiling`].
+    CeilingSource {
+        /// The deployment cap, `K8S_SANDBOX_RESOURCE_CEILING`.
+        Deployment => "deployment",
+        /// The Workspace's `resources.ceiling`.
+        Workspace => "workspace",
+    }
+);
+
+/// The largest size a sandbox may be resized to.
+///
+/// The deployment sets one cap and a Workspace may set its own; see
+/// [`ResourceCeiling::lower`] for how the two combine.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceCeiling {
+    /// The highest CPU limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<Cpu>,
+    /// The highest memory limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<Memory>,
+    /// The largest `workspace-data` emptyDir.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<Memory>,
+    /// Whether a resize may turn on `dockerAccess`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<bool>,
+}
+
+impl ResourceCeiling {
+    /// Combine this deployment cap with a Workspace ceiling.
+    ///
+    /// Per field the lower value wins, and `docker` is the AND of the two. A
+    /// field the deployment cap leaves unset is not resizable, whatever the
+    /// Workspace sets: a Workspace ceiling can only lower the cap.
+    #[must_use]
+    pub fn lower(&self, workspace: Option<&Self>) -> EffectiveCeiling {
+        fn pick<T: Clone + Ord>(
+            deployment: Option<&T>,
+            workspace: Option<&T>,
+        ) -> Option<CeilingBound<T>> {
+            let deployment = deployment?;
+            Some(match workspace {
+                Some(lower) if lower < deployment => CeilingBound {
+                    value: lower.clone(),
+                    source: CeilingSource::Workspace,
+                },
+                _ => CeilingBound {
+                    value: deployment.clone(),
+                    source: CeilingSource::Deployment,
+                },
+            })
+        }
+        let docker = self.docker.map(|allowed| {
+            if allowed && workspace.and_then(|w| w.docker) == Some(false) {
+                CeilingBound {
+                    value: false,
+                    source: CeilingSource::Workspace,
+                }
+            } else {
+                CeilingBound {
+                    value: allowed,
+                    source: CeilingSource::Deployment,
+                }
+            }
+        });
+        EffectiveCeiling {
+            cpu: pick(self.cpu.as_ref(), workspace.and_then(|w| w.cpu.as_ref())),
+            memory: pick(
+                self.memory.as_ref(),
+                workspace.and_then(|w| w.memory.as_ref()),
+            ),
+            storage: pick(
+                self.storage.as_ref(),
+                workspace.and_then(|w| w.storage.as_ref()),
+            ),
+            docker,
+        }
+    }
+}
+
+/// One bound of an [`EffectiveCeiling`] and who set it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CeilingBound<T> {
+    pub value: T,
+    pub source: CeilingSource,
+}
+
+/// The ceiling one sandbox is held to. `None` for a field means the field is
+/// not resizable.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct EffectiveCeiling {
+    pub cpu: Option<CeilingBound<Cpu>>,
+    pub memory: Option<CeilingBound<Memory>>,
+    pub storage: Option<CeilingBound<Memory>>,
+    pub docker: Option<CeilingBound<bool>>,
 }
 
 #[cfg(test)]
@@ -966,5 +1135,126 @@ mod tests {
             checkout.dir("/opt/moatless/workspace/"),
             "/opt/moatless/workspace/service"
         );
+    }
+}
+
+#[cfg(test)]
+mod ceiling_tests {
+    use super::*;
+
+    fn q<T: FromStr>(value: &str) -> T
+    where
+        T::Err: fmt::Debug,
+    {
+        value.parse().unwrap()
+    }
+
+    fn ceiling(
+        cpu: Option<&str>,
+        memory: Option<&str>,
+        storage: Option<&str>,
+        docker: Option<bool>,
+    ) -> ResourceCeiling {
+        ResourceCeiling {
+            cpu: cpu.map(q),
+            memory: memory.map(q),
+            storage: storage.map(q),
+            docker,
+        }
+    }
+
+    #[test]
+    fn the_lower_bound_wins_per_field_and_names_its_source() {
+        let deployment = ceiling(Some("8"), Some("32Gi"), Some("100Gi"), Some(true));
+        let workspace = ceiling(Some("16"), Some("16Gi"), None, None);
+        let effective = deployment.lower(Some(&workspace));
+        assert_eq!(
+            effective.cpu,
+            Some(CeilingBound {
+                value: q("8"),
+                source: CeilingSource::Deployment
+            })
+        );
+        assert_eq!(
+            effective.memory,
+            Some(CeilingBound {
+                value: q("16Gi"),
+                source: CeilingSource::Workspace
+            })
+        );
+        assert_eq!(
+            effective.storage,
+            Some(CeilingBound {
+                value: q("100Gi"),
+                source: CeilingSource::Deployment
+            })
+        );
+        assert_eq!(
+            effective.docker,
+            Some(CeilingBound {
+                value: true,
+                source: CeilingSource::Deployment
+            })
+        );
+    }
+
+    #[test]
+    fn a_field_the_deployment_leaves_unset_is_not_resizable() {
+        let deployment = ceiling(None, Some("32Gi"), None, None);
+        let workspace = ceiling(Some("4"), None, Some("10Gi"), Some(true));
+        let effective = deployment.lower(Some(&workspace));
+        assert_eq!(effective.cpu, None);
+        assert_eq!(effective.storage, None);
+        assert_eq!(effective.docker, None);
+        assert_eq!(
+            ResourceCeiling::default().lower(None),
+            EffectiveCeiling::default()
+        );
+    }
+
+    #[test]
+    fn docker_is_the_and_of_both() {
+        let on = ceiling(None, None, None, Some(true));
+        let off = ceiling(None, None, None, Some(false));
+        let docker = |d: &ResourceCeiling, w: Option<&ResourceCeiling>| {
+            d.lower(w).docker.map(|b| (b.value, b.source))
+        };
+        assert_eq!(
+            docker(&on, Some(&on)),
+            Some((true, CeilingSource::Deployment))
+        );
+        assert_eq!(
+            docker(&on, Some(&off)),
+            Some((false, CeilingSource::Workspace))
+        );
+        assert_eq!(
+            docker(&off, Some(&on)),
+            Some((false, CeilingSource::Deployment))
+        );
+        assert_eq!(docker(&on, None), Some((true, CeilingSource::Deployment)));
+    }
+
+    #[test]
+    fn a_ceiling_round_trips_in_resource_config() {
+        let json = r#"{"limits":{"memory":"8Gi"},"ceiling":{"cpu":"8","memory":"32Gi","storage":"100Gi","docker":true}}"#;
+        let config: ResourceConfig = serde_json::from_str(json).unwrap();
+        assert_eq!(serde_json::to_string(&config).unwrap(), json);
+        assert_eq!(config.ceiling.unwrap().docker, Some(true));
+    }
+
+    #[test]
+    fn built_quantities_spell_the_largest_unit_that_divides() {
+        assert_eq!(Cpu::from_millicores(2000).as_str(), "2");
+        assert_eq!(Cpu::from_millicores(1500).as_str(), "1500m");
+        assert_eq!(Memory::from_bytes(8 * 1024 * 1024 * 1024).as_str(), "8Gi");
+        assert_eq!(Memory::from_bytes(1536 * 1024 * 1024).as_str(), "1536Mi");
+        assert_eq!(Memory::from_bytes(1000).as_str(), "1000");
+        assert_eq!(Memory::from_bytes(0).as_str(), "0");
+        for memory in [
+            Memory::from_bytes(3 * 1024 * 1024),
+            Memory::from_bytes(1000),
+        ] {
+            assert_eq!(memory.as_str().parse::<Memory>().unwrap(), memory);
+        }
     }
 }

@@ -52,6 +52,8 @@ metrics-exporter-prometheus = "0.18"
 
 # Shared type definitions
 moatless-types = { workspace = true }
+# `ResourceCeiling`, the deployment cap on a sandbox resize.
+moatless-workspace-types = { workspace = true }
 
 [features]
 # Forwards to the downstream `openapi` features of the shared crates this crate

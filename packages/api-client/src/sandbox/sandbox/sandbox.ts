@@ -34,6 +34,10 @@ import type {
   LiveStatus,
   ProvisionResponse,
   ReadFileHandlerParams,
+  ResizeErrorBody,
+  ResizeRequest,
+  ResizeResponse,
+  ResourcesResponse,
   SandboxLogsHandlerParams,
   SandboxStatusFullResponse,
   SearchByNameRequest,
@@ -1354,7 +1358,277 @@ export const prefetchRedeployHandlerQuery = async <TData = Awaited<ReturnType<ty
 
 
 
-export type restartHandlerResponse204 = {
+export type resizeHandlerResponse200 = {
+  data: ResizeResponse
+  status: 200
+}
+
+export type resizeHandlerResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type resizeHandlerResponse403 = {
+  data: ResizeErrorBody
+  status: 403
+}
+
+export type resizeHandlerResponse409 = {
+  data: ResizeErrorBody
+  status: 409
+}
+
+export type resizeHandlerResponse500 = {
+  data: ErrorBody
+  status: 500
+}
+
+export type resizeHandlerResponseSuccess = (resizeHandlerResponse200) & {
+  headers: Headers;
+};
+export type resizeHandlerResponseError = (resizeHandlerResponse400 | resizeHandlerResponse403 | resizeHandlerResponse409 | resizeHandlerResponse500) & {
+  headers: Headers;
+};
+
+export type resizeHandlerResponse = (resizeHandlerResponseSuccess | resizeHandlerResponseError)
+
+export const getResizeHandlerUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/sandbox/v1/tasks/${taskId}/resize`
+}
+
+/**
+ * Applies in place when the pod can take the change. Otherwise it rebuilds
+ * the pod when `allowRebuild` is true, which ends the running turn, and
+ * refuses with `in_place_unavailable` when it is false.
+ * @summary Resize a task's sandbox within its ceiling.
+ */
+export const resizeHandler = async (taskId: string,
+    resizeRequest: ResizeRequest, options?: Parameters<typeof customInstance>[1]): Promise<resizeHandlerResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<resizeHandlerResponse>(getResizeHandlerUrl(taskId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(resizeRequest)
+  }
+);}
+
+
+
+
+
+export const getResizeHandlerQueryKey = (taskId: string,
+    resizeRequest?: ResizeRequest,) => {
+    return [
+    'POST', `/api/sandbox/v1/tasks/${taskId}/resize`, resizeRequest
+    ] as const;
+    }
+
+
+export const getResizeHandlerQueryOptions = <TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(taskId: string,
+    resizeRequest: ResizeRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getResizeHandlerQueryKey(taskId,resizeRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof resizeHandler>>> = ({ signal }) => resizeHandler(taskId,resizeRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: taskId !== null && taskId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ResizeHandlerQueryResult = NonNullable<Awaited<ReturnType<typeof resizeHandler>>>
+export type ResizeHandlerQueryError = ErrorType<ErrorBody | ResizeErrorBody>
+
+
+export function useResizeHandler<TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(
+ taskId: string,
+    resizeRequest: ResizeRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof resizeHandler>>,
+          TError,
+          Awaited<ReturnType<typeof resizeHandler>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useResizeHandler<TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(
+ taskId: string,
+    resizeRequest: ResizeRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof resizeHandler>>,
+          TError,
+          Awaited<ReturnType<typeof resizeHandler>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useResizeHandler<TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(
+ taskId: string,
+    resizeRequest: ResizeRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Resize a task's sandbox within its ceiling.
+ */
+
+export function useResizeHandler<TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(
+ taskId: string,
+    resizeRequest: ResizeRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getResizeHandlerQueryOptions(taskId,resizeRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary Resize a task's sandbox within its ceiling.
+ */
+export const prefetchResizeHandlerQuery = async <TData = Awaited<ReturnType<typeof resizeHandler>>, TError = ErrorType<ErrorBody | ResizeErrorBody>>(
+ queryClient: QueryClient, taskId: string,
+    resizeRequest: ResizeRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof resizeHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getResizeHandlerQueryOptions(taskId,resizeRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type resourcesHandlerResponse200 = {
+  data: ResourcesResponse
+  status: 200
+}
+
+export type resourcesHandlerResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type resourcesHandlerResponse500 = {
+  data: ErrorBody
+  status: 500
+}
+
+export type resourcesHandlerResponseSuccess = (resourcesHandlerResponse200) & {
+  headers: Headers;
+};
+export type resourcesHandlerResponseError = (resourcesHandlerResponse404 | resourcesHandlerResponse500) & {
+  headers: Headers;
+};
+
+export type resourcesHandlerResponse = (resourcesHandlerResponseSuccess | resourcesHandlerResponseError)
+
+export const getResourcesHandlerUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/sandbox/v1/tasks/${taskId}/resources`
+}
+
+/**
+ * @summary A task sandbox's size, its Workspace default and its resize ceiling.
+ */
+export const resourcesHandler = async (taskId: string, options?: Parameters<typeof customInstance>[1]): Promise<resourcesHandlerResponse> => {
+
+  return customInstance<resourcesHandlerResponse>(getResourcesHandlerUrl(taskId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getResourcesHandlerMutationKey = () => ['resourcesHandler'] as const;
+
+export const getResourcesHandlerMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resourcesHandler>>, TError,ResourcesHandlerMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof resourcesHandler>>, TError,ResourcesHandlerMutationVariables, TContext> => {
+
+const mutationKey = getResourcesHandlerMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof resourcesHandler>>, ResourcesHandlerMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  resourcesHandler(taskId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ResourcesHandlerMutationResult = NonNullable<Awaited<ReturnType<typeof resourcesHandler>>>
+
+    export type ResourcesHandlerMutationError = ErrorType<ErrorBody>
+    export type ResourcesHandlerMutationVariables = {taskId: string}
+
+    /**
+ * @summary A task sandbox's size, its Workspace default and its resize ceiling.
+ */
+export const useResourcesHandler = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof resourcesHandler>>, TError,ResourcesHandlerMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof resourcesHandler>>,
+        TError,
+        ResourcesHandlerMutationVariables,
+        TContext
+      > => {
+      return useMutation(getResourcesHandlerMutationOptions(options), queryClient);
+    }
+    export type restartHandlerResponse204 = {
   data: void
   status: 204
 }

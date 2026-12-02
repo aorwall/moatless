@@ -35,6 +35,7 @@ async fn intent_write_failure_yields_no_runtime_effect() {
         other_active_members: Mutex::new(false),
         fail_persist: true,
         fail_commit: false,
+        shape: Mutex::new(None),
     });
     let h = harness_with(store, FlakyLock::free());
     let res = h.lifecycle.start("t").await;
@@ -102,6 +103,13 @@ async fn load_failure_is_intent_load_not_write() {
             Ok(vec![])
         }
         async fn mark_storage_reclaimed(&self, _t: &str) -> Result<(), StoreError> {
+            Ok(())
+        }
+        async fn set_resource_override(
+            &self,
+            _sandbox_id: &str,
+            _resource_override: Option<&crate::sizing::ResourceOverride>,
+        ) -> Result<(), StoreError> {
             Ok(())
         }
         async fn record_service_account(

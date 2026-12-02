@@ -25,6 +25,7 @@ pub(crate) mod events;
 pub mod ingress;
 pub(crate) mod orchestrator;
 pub(crate) mod plan;
+pub(crate) mod resize;
 pub mod token_generation;
 
 // Infrastructure adapters implementing the ports, `pub(crate)` and constructed
@@ -53,6 +54,7 @@ pub(crate) mod test_support;
 pub use error::LifecycleError;
 pub use ingress::{SandboxIdentity, SandboxIngress};
 pub use orchestrator::{Lifecycle, OutstandingCommand, TaskIntent};
+pub use resize::{ResizeError, ResizeMethod, ResizeOutcome, ResizeRequest, SandboxResources};
 pub use token_generation::{DriverChange, TokenGenerationStore};
 
 // The desired-state reconciler and its gRPC notifier. `crate::compose` builds

@@ -6,6 +6,7 @@ mod harness;
 mod ordering;
 mod races;
 mod remove;
+mod resize;
 mod span;
 mod start;
 mod stop;

@@ -302,6 +302,7 @@ pub(super) async fn process_watcher_event(
                         disruption_reason: new_state.disruption_reason.clone(),
                         initiator,
                         pending_seconds,
+                        resource_cause: new_state.resource_cause(),
                     },
                     event_generation,
                 )
@@ -419,6 +420,7 @@ pub(super) async fn process_watcher_event(
                             terminated_reason,
                             node_name: new_state.node_name.clone(),
                             disruption_reason: new_state.disruption_reason.clone(),
+                            resource_cause: new_state.resource_cause(),
                             ..Default::default()
                         },
                     )

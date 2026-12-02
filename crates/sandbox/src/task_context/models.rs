@@ -45,9 +45,11 @@ pub struct TaskContext {
     /// parked `AskUserQuestion`/`ExitPlanMode`; kept in memory only, since a
     /// parked prompt dies with its pod.
     self_queued: Arc<Mutex<HashSet<String>>>,
-    /// A `<sandbox-restart-note>` the next dispatched turn leads with, set when
-    /// a queued message took precedence over replaying an interrupted turn.
-    restart_note: Arc<std::sync::Mutex<Option<String>>>,
+    /// Notes the next dispatched turn leads with, oldest first, at most one
+    /// per kind: a `<sandbox-restart-note>` set when a queued message took
+    /// precedence over replaying an interrupted turn, and one
+    /// `<sandbox-resource-note>` per cause.
+    system_notes: Arc<std::sync::Mutex<Vec<(&'static str, String)>>>,
     /// Tracks credential failures observed on this task's agent stderr.
     pub credential_failures: CredentialFailureDetector,
     /// The system prompt of this task's current agent session; see
@@ -82,26 +84,40 @@ impl TaskContext {
             commands,
             dispatch_lock: Default::default(),
             self_queued: Default::default(),
-            restart_note: Default::default(),
+            system_notes: Default::default(),
             credential_failures,
             system_prompt_cache,
         }
     }
 
-    /// Hold `note` for the next dispatched turn. See [`Self::restart_note`].
-    pub(crate) fn set_restart_note(&self, note: String) {
-        *self
-            .restart_note
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(note);
+    /// Hold `note` for the next dispatched turn, replacing a held note of the
+    /// same `kind`. See [`Self::system_notes`].
+    pub(crate) fn push_system_note(&self, kind: &'static str, note: String) {
+        let mut notes = self.notes();
+        notes.retain(|(held, _)| *held != kind);
+        notes.push((kind, note));
     }
 
-    /// Take the held note, leaving none for a later turn.
-    pub(crate) fn take_restart_note(&self) -> Option<String> {
-        self.restart_note
+    /// Hold the restart note for the next dispatched turn.
+    pub(crate) fn set_restart_note(&self, note: String) {
+        self.push_system_note("restart", note);
+    }
+
+    /// Take every held note as one text, leaving none for a later turn.
+    pub(crate) fn take_system_notes(&self) -> Option<String> {
+        let notes = std::mem::take(&mut *self.notes());
+        (!notes.is_empty()).then(|| notes.into_iter().map(|(_, note)| note).collect())
+    }
+
+    /// Put back notes a turn took but did not deliver, ahead of any held since.
+    pub(crate) fn return_system_notes(&self, notes: String) {
+        self.notes().insert(0, ("undelivered", notes));
+    }
+
+    fn notes(&self) -> std::sync::MutexGuard<'_, Vec<(&'static str, String)>> {
+        self.system_notes
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .take()
     }
 
     /// Record a row this pod queued for itself. See [`Self::self_queued`].
@@ -181,4 +197,52 @@ pub enum RegisterTaskContextError {
     UnsupportedAgentProfile(String),
     #[error("failed to materialize isolated checkout: {0}")]
     CheckoutMaterialization(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::state::test_support::state_for_test;
+
+    #[tokio::test]
+    async fn notes_a_turn_did_not_deliver_come_back_first() {
+        let state = state_for_test();
+        let context = state
+            .task_contexts_snapshot()
+            .await
+            .pop()
+            .expect("the initial context");
+        assert_eq!(context.take_system_notes(), None);
+
+        context.set_restart_note("restart. ".to_string());
+        context.push_system_note("workspace_volume", "disk. ".to_string());
+        let taken = context.take_system_notes().expect("notes");
+        assert_eq!(taken, "restart. disk. ");
+
+        context.push_system_note("memory", "memory. ".to_string());
+        context.return_system_notes(taken);
+        assert_eq!(
+            context.take_system_notes().as_deref(),
+            Some("restart. disk. memory. ")
+        );
+        assert_eq!(context.take_system_notes(), None);
+    }
+
+    #[tokio::test]
+    async fn a_repeated_note_replaces_the_one_held() {
+        let state = state_for_test();
+        let context = state
+            .task_contexts_snapshot()
+            .await
+            .pop()
+            .expect("the initial context");
+        context.set_restart_note("restart. ".to_string());
+        for _ in 0..1000 {
+            context.push_system_note("memory", "oom. ".to_string());
+        }
+        context.push_system_note("workspace_volume", "disk. ".to_string());
+        assert_eq!(
+            context.take_system_notes().as_deref(),
+            Some("restart. oom. disk. ")
+        );
+    }
 }

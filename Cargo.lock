@@ -3892,6 +3892,7 @@ dependencies = [
  "metrics-exporter-prometheus",
  "moatless-s3",
  "moatless-types",
+ "moatless-workspace-types",
  "reqwest",
  "serde",
  "serde_json",

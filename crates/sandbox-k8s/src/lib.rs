@@ -33,6 +33,7 @@ pub mod pod_watcher;
 pub mod provider;
 mod pvc;
 mod rescue_pod;
+mod resize;
 pub mod sandbox_resources;
 mod service;
 pub mod status_resolver;

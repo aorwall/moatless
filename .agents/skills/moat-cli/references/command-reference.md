@@ -104,7 +104,13 @@ moat events list <task-id> --errors
 moat messages list <task-id> --full
 moat tasks logs <task-id> --no-follow --tail 500
 moat tasks scripts list <task-id>
+moat tasks resources <task-id>
 ```
+
+`moat tasks resources` prints the sandbox's size, its Workspace default and its
+resize ceiling. `moat tasks resize <task-id> [--cpu N] [--memory SIZE]
+[--storage SIZE] [--docker] [--yes]` changes the size within that ceiling; see
+"Resizing your sandbox" in `SKILL.md`.
 
 `moat tasks logs` streams the sandbox container's own logs; Docker mode returns
 "not available". Use `--previous` for a prior crashed container instance when

@@ -41,6 +41,8 @@ async fn watch(limit: u64, cancel: CancellationToken) {
         else {
             continue;
         };
+        // Read each tick, so the bands follow an in-place resize.
+        let limit = crate::limits::memory_limit_bytes().unwrap_or(limit);
         if let Some(percent) = crossed(&mut reported, band(anon, limit)) {
             tracing::warn!(
                 percent,

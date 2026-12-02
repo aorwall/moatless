@@ -6,7 +6,7 @@
 pub use moatless_workspace_types::schemas::workspace::*;
 
 use moatless_workspace_types::workspace::{
-    Cpu, Memory, ResourceConfig as DomainResourceConfig,
+    Cpu, Memory, ResourceCeiling as DomainResourceCeiling, ResourceConfig as DomainResourceConfig,
     ResourceQuantities as DomainResourceQuantities,
 };
 
@@ -62,7 +62,26 @@ pub fn resource_config_from_wire(
         s3_enabled: config.s3_enabled,
         docker_storage: parse_quantity::<Memory>(config.docker_storage, "dockerStorage")?,
         docker_storage_mode: config.docker_storage_mode,
+        ceiling: config.ceiling.map(ceiling_from_wire).transpose()?,
     })
+}
+
+fn ceiling_from_wire(ceiling: ResourceCeiling) -> Result<DomainResourceCeiling, WorkspaceError> {
+    Ok(DomainResourceCeiling {
+        cpu: parse_quantity::<Cpu>(ceiling.cpu, "ceiling.cpu")?,
+        memory: parse_quantity::<Memory>(ceiling.memory, "ceiling.memory")?,
+        storage: parse_quantity::<Memory>(ceiling.storage, "ceiling.storage")?,
+        docker: ceiling.docker,
+    })
+}
+
+fn ceiling_to_wire(ceiling: DomainResourceCeiling) -> ResourceCeiling {
+    ResourceCeiling {
+        cpu: ceiling.cpu.map(|q| q.as_str().to_string()),
+        memory: ceiling.memory.map(|q| q.as_str().to_string()),
+        storage: ceiling.storage.map(|q| q.as_str().to_string()),
+        docker: ceiling.docker,
+    }
 }
 
 pub fn resource_config_to_wire(config: DomainResourceConfig) -> ResourceConfig {
@@ -74,6 +93,7 @@ pub fn resource_config_to_wire(config: DomainResourceConfig) -> ResourceConfig {
         s3_enabled: config.s3_enabled,
         docker_storage: config.docker_storage.map(|q| q.as_str().to_string()),
         docker_storage_mode: config.docker_storage_mode,
+        ceiling: config.ceiling.map(ceiling_to_wire),
     }
 }
 
@@ -165,6 +185,12 @@ mod tests {
             s3_enabled: Some(false),
             docker_storage: Some(quantity("50Gi")),
             docker_storage_mode: Some(StorageMedium::EmptyDir),
+            ceiling: Some(DomainResourceCeiling {
+                cpu: Some(quantity("8")),
+                memory: Some(quantity("32Gi")),
+                storage: Some(quantity("100Gi")),
+                docker: Some(true),
+            }),
         };
         let wire_resources = resource_config_to_wire(resources.clone());
         assert_eq!(

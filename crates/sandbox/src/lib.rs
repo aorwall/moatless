@@ -33,6 +33,7 @@ pub mod pod_processes;
 pub mod preview_proxy;
 #[cfg(unix)]
 pub mod reaper;
+mod resource_watch;
 pub mod shutdown;
 pub mod state;
 pub mod supervisor;

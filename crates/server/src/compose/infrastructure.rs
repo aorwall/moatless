@@ -277,6 +277,12 @@ pub fn grpc_service(
             task_forks: p.task_forks.clone(),
             secrets: p.secrets.clone(),
             sandboxes: p.sandbox_graph.sandbox_ingress(),
+            provision: p.sandbox_graph.provision_deps(
+                p.workspace_resolver.clone(),
+                p.user_directory.clone(),
+                config.sandbox.role_identities.clone(),
+                crate::sandbox::sizing::SandboxSizing::from_config(&config.sandbox),
+            ),
             workspace_credentials: p.workspace_credentials.clone(),
             git_host_tokens: p.git_host_tokens.clone(),
             files: p.files.clone(),

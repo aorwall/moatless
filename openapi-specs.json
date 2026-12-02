@@ -905,6 +905,141 @@
         }
       }
     },
+    "/api/sandbox/v1/tasks/{task_id}/resize": {
+      "post": {
+        "tags": [
+          "sandbox"
+        ],
+        "summary": "Resize a task's sandbox within its ceiling.",
+        "description": "Applies in place when the pod can take the change. Otherwise it rebuilds\nthe pod when `allowRebuild` is true, which ends the running turn, and\nrefuses with `in_place_unavailable` when it is false.",
+        "operationId": "resize_handler",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ResizeRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Sandbox resized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResizeResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Task is Closed, or a quantity does not parse",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "A value is above the ceiling",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResizeErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Storage is a PVC, the node cannot fit the size, the change needs a rebuild, the pod keeps a resize it cannot apply yet, or another operation runs",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResizeErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Resize failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/sandbox/v1/tasks/{task_id}/resources": {
+      "get": {
+        "tags": [
+          "sandbox"
+        ],
+        "summary": "A task sandbox's size, its Workspace default and its resize ceiling.",
+        "operationId": "resources_handler",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Sandbox resources",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResourcesResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/sandbox/v1/tasks/{task_id}/restart": {
       "post": {
         "tags": [
@@ -11797,6 +11932,14 @@
           }
         }
       },
+      "CeilingSource": {
+        "type": "string",
+        "description": "Who set a bound of an [`EffectiveCeiling`].",
+        "enum": [
+          "deployment",
+          "workspace"
+        ]
+      },
       "ChangePasswordRequest": {
         "type": "object",
         "description": "PUT /api/v1/auth/password request (change own password).\n\n`Debug` is hand-written to redact both passwords.",
@@ -17396,10 +17539,210 @@
           }
         }
       },
+      "ResizeCeiling": {
+        "type": "object",
+        "description": "The ceiling a sandbox is held to. A missing field is not resizable.",
+        "properties": {
+          "cpu": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResizeCeilingBound"
+              }
+            ]
+          },
+          "docker": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResizeCeilingBound",
+                "description": "`value` is `true` when a resize may turn on Docker access."
+              }
+            ]
+          },
+          "memory": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResizeCeilingBound"
+              }
+            ]
+          },
+          "storage": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResizeCeilingBound"
+              }
+            ]
+          }
+        }
+      },
+      "ResizeCeilingBound": {
+        "type": "object",
+        "description": "One bound of a resize ceiling and who set it.",
+        "required": [
+          "value",
+          "source"
+        ],
+        "properties": {
+          "source": {
+            "$ref": "#/components/schemas/CeilingSource"
+          },
+          "value": {
+            "type": "string"
+          }
+        }
+      },
+      "ResizeErrorBody": {
+        "type": "object",
+        "description": "Why a resize was refused.\n\n`code` is `ceiling_exceeded` (403), `storage_not_resizable`, `infeasible`\nor `in_place_unavailable` (409). `field`, `value`, `limit` and `source`\ndescribe a `ceiling_exceeded`.",
+        "required": [
+          "error",
+          "code"
+        ],
+        "properties": {
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "field": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "value": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ResizeRequest": {
+        "type": "object",
+        "description": "A resize of a task's sandbox, as Kubernetes quantity strings.\n\n`cpu` and `memory` are limits; the matching requests scale with them.",
+        "properties": {
+          "allowRebuild": {
+            "type": "boolean",
+            "description": "Whether the resize may replace the pod, which ends the running turn."
+          },
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "docker": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "memory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The `workspace-data` emptyDir size. Refused for a sandbox with a PVC."
+          }
+        }
+      },
+      "ResizeResponse": {
+        "type": "object",
+        "description": "A finished resize.",
+        "required": [
+          "method",
+          "current",
+          "ceiling"
+        ],
+        "properties": {
+          "ceiling": {
+            "$ref": "#/components/schemas/ResizeCeiling"
+          },
+          "current": {
+            "$ref": "#/components/schemas/SandboxSize"
+          },
+          "method": {
+            "type": "string",
+            "description": "`in_place`, `rebuild`, `next_start` or `none`."
+          }
+        }
+      },
+      "ResourceCeiling": {
+        "type": "object",
+        "description": "The largest size a resize may reach, as Kubernetes quantity strings.",
+        "properties": {
+          "cpu": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "docker": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "memory": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
       "ResourceConfig": {
         "type": "object",
         "description": "Per-repository K8s resource requests/limits configuration.",
         "properties": {
+          "ceiling": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/ResourceCeiling",
+                "description": "The most a resize may raise this Workspace's sandboxes to.\n\nOnly lowers the deployment cap (`kubernetes.sandboxResourceCeiling`)."
+              }
+            ]
+          },
           "dockerStorage": {
             "type": [
               "string",
@@ -17515,6 +17858,31 @@
         "properties": {
           "message": {
             "type": "string"
+          }
+        }
+      },
+      "ResourcesResponse": {
+        "type": "object",
+        "description": "A sandbox's size, its Workspace default and its ceiling.",
+        "required": [
+          "current",
+          "workspaceDefault",
+          "ceiling",
+          "usesPvc"
+        ],
+        "properties": {
+          "ceiling": {
+            "$ref": "#/components/schemas/ResizeCeiling"
+          },
+          "current": {
+            "$ref": "#/components/schemas/SandboxSize"
+          },
+          "usesPvc": {
+            "type": "boolean",
+            "description": "Whether a PVC backs the workspace, so `storage` is not resizable."
+          },
+          "workspaceDefault": {
+            "$ref": "#/components/schemas/SandboxSize"
           }
         }
       },
@@ -17811,12 +18179,61 @@
             "format": "int64",
             "description": "Seconds the pod spent `Pending` before it was scheduled onto a node.\nAttached to `pod_scheduled` events so slow scheduling is readable\ndirectly."
           },
+          "resourceCause": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Which limit an eviction or a pressure notice names: `workspace_volume`,\n`docker_volume`, `container_ephemeral` or `node_pressure`. Absent when\nthe cause is not a resource limit."
+          },
           "terminatedReason": {
             "type": [
               "string",
               "null"
             ],
             "description": "K8s termination reason of the sandbox container (e.g. \"`OOMKilled`\",\n\"Error\", \"Completed\"), when known."
+          }
+        }
+      },
+      "SandboxSize": {
+        "type": "object",
+        "description": "A sandbox container's size, as Kubernetes quantity strings.",
+        "required": [
+          "dockerAccess"
+        ],
+        "properties": {
+          "cpuLimit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "cpuRequest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "dockerAccess": {
+            "type": "boolean"
+          },
+          "memoryLimit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "memoryRequest": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "storage": {
+            "type": [
+              "string",
+              "null"
+            ]
           }
         }
       },

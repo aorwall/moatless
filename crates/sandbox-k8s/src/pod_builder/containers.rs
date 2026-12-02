@@ -259,6 +259,21 @@ pub(super) fn merge_resources(
     }
 }
 
+/// The sandbox container's CPU and memory for `plan`, with the deployment
+/// defaults filled in: what an in-place resize sets.
+pub(crate) fn sandbox_compute_resources(
+    config: &Config,
+    plan: &ProvisionPlan,
+) -> ResourceRequirements {
+    merge_resources(
+        plan.repo_config.resources.as_ref(),
+        &config.sandbox.sandbox_resources_cpu_request,
+        &config.sandbox.sandbox_resources_memory_request,
+        &config.sandbox.sandbox_resources_cpu_limit,
+        &config.sandbox.sandbox_resources_memory_limit,
+    )
+}
+
 pub(super) fn validate_fargate_resources(
     resources: &ResourceRequirements,
     container: &str,
@@ -593,13 +608,7 @@ pub(super) fn build_sandbox_container(
     // replaces the keys it names; the rest fall back to the global
     // `K8S_RESOURCE_*` config. Every sandbox container is bounded — a BestEffort
     // one is the first OOM/eviction target on spot nodes.
-    let resources = merge_resources(
-        plan.repo_config.resources.as_ref(),
-        &config.sandbox.sandbox_resources_cpu_request,
-        &config.sandbox.sandbox_resources_memory_request,
-        &config.sandbox.sandbox_resources_cpu_limit,
-        &config.sandbox.sandbox_resources_memory_limit,
-    );
+    let resources = sandbox_compute_resources(config, plan);
     if config.sandbox.compute_mode.is_fargate() {
         validate_fargate_resources(&resources, "sandbox")?;
     }

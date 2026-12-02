@@ -188,6 +188,14 @@ message StopCause {
   // Who stopped it, for `stopped`: `user`, `reaper`, `restart`, `system`.
   optional string initiator = 5;
   int64 occurred_at_unix_ms = 6;
+  // What the agent can do about a resource stop, such as the
+  // `moat tasks resize` command within the ceiling. Unset when nothing helps.
+  optional string resize_hint = 7;
+  // The limit the stop hit: `memory`, `storage`, `docker_volume`,
+  // `ephemeral_storage` or `node`.
+  optional string resource = 8;
+  // That limit in bytes, when the sandbox has one.
+  optional int64 limit_bytes = 9;
 }
 
 message EnqueueSandboxMessageRequest {

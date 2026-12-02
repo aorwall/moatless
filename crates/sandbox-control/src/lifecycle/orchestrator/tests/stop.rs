@@ -53,6 +53,7 @@ async fn completion_commit_failure_propagates_and_does_not_publish() {
         other_active_members: Mutex::new(false),
         fail_persist: false,
         fail_commit: true,
+        shape: Mutex::new(None),
     });
     let h = harness_with(store, FlakyLock::free());
     h.runtime

@@ -75,6 +75,7 @@ async fn remove_recovery_reuses_generation_and_persisted_retention() {
         other_active_members: Mutex::new(false),
         fail_persist: false,
         fail_commit: false,
+        shape: Mutex::new(None),
     });
     let h = harness_with(store, FlakyLock::free());
     h.runtime

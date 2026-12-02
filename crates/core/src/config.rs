@@ -15,6 +15,7 @@ use moatless_types::model::CodexModel;
 use moatless_types::sandbox::SandboxProviderType;
 use moatless_types::secret::SecretsConfig;
 use moatless_types::ui_rpc::T3UiRpcConfig;
+use moatless_workspace_types::workspace::ResourceCeiling;
 
 use crate::feature_flags::FeatureFlags;
 
@@ -174,6 +175,14 @@ fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, Co
         .map_err(|e| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}")))
 }
 
+/// Bad JSON fails the load: read as unset, it would refuse resizes silently.
+fn parse_resource_ceiling(raw: Option<String>) -> Result<Option<ResourceCeiling>, ConfigError> {
+    raw.filter(|r| !r.trim().is_empty())
+        .map(|r| serde_json::from_str(r.trim()))
+        .transpose()
+        .map_err(|e| ConfigError::Invalid(format!("K8S_SANDBOX_RESOURCE_CEILING: {e}")))
+}
+
 /// `SERVICE_PROXIES_JSON` and whether their secrets are kept from pods.
 #[derive(Debug, Clone, Default)]
 pub struct ServiceProxyConfig {
@@ -287,6 +296,8 @@ pub struct SandboxConfig {
     /// exceeds it. Unset means no ceiling. Ignored under Fargate, where the
     /// request doubles as the limit. Env `K8S_SANDBOX_EPHEMERAL_STORAGE_LIMIT`.
     pub ephemeral_storage_limit: Option<String>,
+    /// The deployment cap on a sandbox resize; unset allows none. See [`ResourceCeiling::lower`].
+    pub resource_ceiling: Option<ResourceCeiling>,
     /// Runs the sandbox and server containers as non-root via a pod
     /// securityContext (env `K8S_SANDBOX_RUN_AS_NON_ROOT`, default `false`).
     ///
@@ -874,6 +885,7 @@ impl Config {
                 sandbox_resources_memory_limit: env_str("K8S_RESOURCE_LIMIT_MEMORY", "16Gi"),
                 ephemeral_storage: env_opt("K8S_SANDBOX_EPHEMERAL_STORAGE"),
                 ephemeral_storage_limit: env_opt("K8S_SANDBOX_EPHEMERAL_STORAGE_LIMIT"),
+                resource_ceiling: parse_resource_ceiling(env_opt("K8S_SANDBOX_RESOURCE_CEILING"))?,
                 run_as_non_root: env_bool("K8S_SANDBOX_RUN_AS_NON_ROOT", false),
                 shared_data_size: env_str("K8S_SANDBOX_SHARED_DATA_SIZE", "2Gi"),
                 persist_toolchain: env_bool("K8S_SANDBOX_PERSIST_TOOLCHAIN", false),
@@ -1403,6 +1415,7 @@ impl Config {
                 sandbox_resources_memory_limit: "8Gi".into(),
                 ephemeral_storage: None,
                 ephemeral_storage_limit: None,
+                resource_ceiling: None,
                 run_as_non_root: false,
                 shared_data_size: "2Gi".into(),
                 persist_toolchain: false,

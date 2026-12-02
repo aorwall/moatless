@@ -60,6 +60,13 @@ export interface SandboxEventPayload {
      */
   pendingSeconds?: number | null;
   /**
+     * Which limit an eviction or a pressure notice names: `workspace_volume`,
+     * `docker_volume`, `container_ephemeral` or `node_pressure`. Absent when
+     * the cause is not a resource limit.
+     * @nullable
+     */
+  resourceCause?: string | null;
+  /**
      * K8s termination reason of the sandbox container (e.g. "`OOMKilled`",
      * "Error", "Completed"), when known.
      * @nullable

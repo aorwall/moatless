@@ -43,6 +43,8 @@ pub struct HandlerDbPorts {
     pub workspace_resolver: Arc<dyn moatless_workspace_ports::WorkspaceResolver>,
     /// Sandbox lifecycle store, read for the Sandbox a task belongs to.
     pub sandboxes: Arc<SandboxIngress>,
+    /// A Sandbox's size and resize ceiling, read for the restart note's hint.
+    pub provision: crate::sandbox::lifecycle::ProvisionDeps,
     /// Provider credentials pinned to a workspace, the highest-precedence
     /// source in the set a sandbox is handed.
     pub workspace_credentials: Arc<dyn moatless_workspace_ports::WorkspaceCredentialReader>,

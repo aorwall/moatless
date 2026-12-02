@@ -7,6 +7,7 @@ mod files;
 mod format;
 mod logs;
 mod metadata;
+mod resize;
 mod resolve;
 mod result;
 mod sandbox;

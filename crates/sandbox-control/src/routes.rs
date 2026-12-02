@@ -13,6 +13,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::file_handlers;
 use super::handlers;
+use super::resize_handlers;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -26,6 +27,8 @@ use super::handlers;
         handlers::stop_handler,
         handlers::restart_handler,
         handlers::redeploy_handler,
+        resize_handlers::resize_handler,
+        resize_handlers::resources_handler,
         handlers::remove_handler,
         handlers::sandbox_logs_handler,
         file_handlers::file_tree_handler,
@@ -46,6 +49,8 @@ pub fn api_router(state: SandboxApiState) -> (axum::Router, utoipa::openapi::Ope
         .routes(routes!(handlers::stop_handler))
         .routes(routes!(handlers::restart_handler))
         .routes(routes!(handlers::redeploy_handler))
+        .routes(routes!(resize_handlers::resize_handler))
+        .routes(routes!(resize_handlers::resources_handler))
         .routes(routes!(handlers::remove_handler))
         .routes(routes!(handlers::workspace_repository_access_handler))
         .routes(routes!(handlers::sandbox_logs_handler))

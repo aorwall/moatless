@@ -37,6 +37,7 @@ mod zone;
 #[cfg(test)]
 mod tests;
 
+pub(crate) use containers::sandbox_compute_resources;
 pub use placement::resolve_sandbox_image;
 pub(crate) use placement::{pin_pod_to_node, retained_node_affinity};
 pub use pod::{

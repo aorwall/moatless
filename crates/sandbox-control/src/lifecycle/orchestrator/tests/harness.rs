@@ -8,7 +8,7 @@ use crate::lifecycle::dao::{ReconcileCandidate, SandboxShape};
 use crate::lifecycle::reconciler::SandboxMember;
 
 use chrono::TimeZone;
-use moatless_sandbox_runtime::runtime::RuntimeError;
+use moatless_sandbox_runtime::runtime::{InPlaceOutcome, RuntimeError};
 
 pub(super) fn fixed_now() -> DateTime<Utc> {
     Utc.timestamp_opt(1_700_000_000, 0)
@@ -35,6 +35,8 @@ pub(super) struct InMemoryLifecycleDao {
     pub(super) other_active_members: Mutex<bool>,
     pub(super) fail_persist: bool,
     pub(super) fail_commit: bool,
+    /// What `sandbox_shape` answers; `set_resource_override` writes into it.
+    pub(super) shape: Mutex<Option<SandboxShape>>,
 }
 
 impl InMemoryLifecycleDao {
@@ -48,6 +50,7 @@ impl InMemoryLifecycleDao {
             other_active_members: Mutex::new(false),
             fail_persist: false,
             fail_commit: false,
+            shape: Mutex::new(None),
         })
     }
     pub(super) fn missing() -> Arc<Self> {
@@ -60,6 +63,7 @@ impl InMemoryLifecycleDao {
             other_active_members: Mutex::new(false),
             fail_persist: false,
             fail_commit: false,
+            shape: Mutex::new(None),
         })
     }
     pub(super) fn with_other_active_members(self: &Arc<Self>) -> Arc<Self> {
@@ -92,7 +96,7 @@ impl LifecycleDao for InMemoryLifecycleDao {
         Ok(vec![])
     }
     async fn sandbox_shape(&self, _sandbox_id: &str) -> Result<Option<SandboxShape>, StoreError> {
-        Ok(None)
+        Ok(self.shape.lock().expect("lock").clone())
     }
     async fn has_other_active_members(
         &self,
@@ -191,6 +195,16 @@ impl LifecycleDao for InMemoryLifecycleDao {
         _sandbox_id: &str,
         _account: Option<&str>,
     ) -> Result<(), StoreError> {
+        Ok(())
+    }
+    async fn set_resource_override(
+        &self,
+        _sandbox_id: &str,
+        resource_override: Option<&crate::sizing::ResourceOverride>,
+    ) -> Result<(), StoreError> {
+        if let Some(shape) = self.shape.lock().expect("lock").as_mut() {
+            shape.resource_override = resource_override.cloned().map(sqlx::types::Json);
+        }
         Ok(())
     }
     async fn record_running_commands(
@@ -320,12 +334,14 @@ pub(super) const RESCUE_URL: &str = "https://s3.invalid/t/workspace.tar?sig=1";
 pub(super) struct RecordingEvents {
     pub(super) published: Mutex<Vec<LifecycleEvent>>,
     pub(super) diagnostics: Mutex<Vec<moatless_sandbox_runtime::outcome::Diagnostics>>,
+    pub(super) payloads: Mutex<Vec<moatless_types::sandbox::SandboxEventPayload>>,
 }
 impl RecordingEvents {
     pub(super) fn new() -> Arc<Self> {
         Arc::new(Self {
             published: Mutex::new(vec![]),
             diagnostics: Mutex::new(vec![]),
+            payloads: Mutex::new(vec![]),
         })
     }
     pub(super) fn facts(&self) -> Vec<EventFact> {
@@ -363,6 +379,16 @@ impl LifecycleEventSink for RecordingEvents {
             .expect("lock")
             .push(diagnostics.clone());
     }
+
+    async fn publish_payload(
+        &self,
+        _task_id: &str,
+        _event_id: &str,
+        _status: moatless_types::sandbox::SandboxStatus,
+        payload: &moatless_types::sandbox::SandboxEventPayload,
+    ) {
+        self.payloads.lock().expect("lock").push(payload.clone());
+    }
 }
 
 /// Configurable recording runtime adapter.
@@ -379,6 +405,9 @@ pub(super) struct RecordingRuntime {
     /// one was handed over at all is in the log line, which is the fact the
     /// freshness proof is actually about.
     pub(super) last_rescue_url: Mutex<Option<String>>,
+    /// What `resize_in_place` answers; `Applied` when unset.
+    /// Outcomes of successive `resize_in_place` calls; `Applied` once empty.
+    pub(super) resize_res: Mutex<std::collections::VecDeque<Result<InPlaceOutcome, RuntimeError>>>,
 }
 impl RecordingRuntime {
     pub(super) fn new(log: Log) -> Self {
@@ -392,6 +421,7 @@ impl RecordingRuntime {
             reclaim_res: Mutex::new(None),
             last_ctx: Mutex::new(None),
             last_rescue_url: Mutex::new(None),
+            resize_res: Mutex::default(),
         }
     }
     pub(super) fn take(
@@ -475,6 +505,22 @@ impl SandboxRuntime for RecordingRuntime {
         *self.last_ctx.lock().expect("lock") = Some(ctx);
         *self.last_rescue_url.lock().expect("lock") = rescue_upload_url.map(str::to_string);
         Self::take(&self.reclaim_res)
+    }
+    async fn resize_in_place(
+        &self,
+        _t: &str,
+        ctx: RuntimeOperationContext,
+    ) -> Result<InPlaceOutcome, RuntimeError> {
+        self.log
+            .lock()
+            .expect("lock")
+            .push("runtime_resize_in_place".into());
+        *self.last_ctx.lock().expect("lock") = Some(ctx);
+        self.resize_res
+            .lock()
+            .expect("lock")
+            .pop_front()
+            .unwrap_or(Ok(InPlaceOutcome::Applied))
     }
 }
 

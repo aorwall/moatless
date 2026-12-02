@@ -237,6 +237,31 @@ pub enum TaskAction {
         #[arg(long)]
         yes: bool,
     },
+    /// Resize a task's sandbox within its ceiling. A CPU or memory increase
+    /// applies in place; `--storage`, `--docker` and a decrease rebuild the
+    /// sandbox and need `--yes`.
+    Resize {
+        task_id: String,
+        /// CPU limit, such as `4` or `2500m`
+        #[arg(long)]
+        cpu: Option<String>,
+        /// Memory limit, such as `16Gi`
+        #[arg(long)]
+        memory: Option<String>,
+        /// Size of the workspace volume, such as `50Gi`. Refused for a
+        /// persistent volume claim.
+        #[arg(long)]
+        storage: Option<String>,
+        /// Turn on Docker access
+        #[arg(long)]
+        docker: bool,
+        /// Allow a rebuild, which ends the current turn on your own sandbox
+        #[arg(long)]
+        yes: bool,
+    },
+    /// Show a task sandbox's size, its Workspace default and its resize
+    /// ceiling; inside your own sandbox, also what it uses now
+    Resources { task_id: String },
     /// Stream the sandbox container's logs
     Logs {
         task_id: String,
@@ -609,6 +634,28 @@ pub async fn run(
                 resp.status
             );
         }
+        TaskAction::Resize {
+            task_id,
+            cpu,
+            memory,
+            storage,
+            docker,
+            yes,
+        } => {
+            let task_id = resolve_task_id(client, &task_id).await?;
+            let args = super::resize::ResizeArgs {
+                cpu,
+                memory,
+                storage,
+                docker,
+                yes,
+            };
+            super::resize::resize(client, config, &task_id, args).await?;
+        }
+        TaskAction::Resources { task_id } => {
+            let task_id = resolve_task_id(client, &task_id).await?;
+            super::resize::resources(client, config, &task_id).await?;
+        }
         TaskAction::Logs {
             task_id,
             previous,
@@ -678,6 +725,46 @@ mod tests {
             ),
             _ => unreachable!("parse_create only builds Create"),
         }
+    }
+
+    #[test]
+    fn resize_takes_each_size_flag_and_yes() {
+        let argv = [
+            "moat",
+            "resize",
+            "t-1",
+            "--memory",
+            "16Gi",
+            "--cpu",
+            "6",
+            "--storage",
+            "50Gi",
+            "--docker",
+            "--yes",
+        ];
+        let Ok(TaskAction::Resize {
+            task_id,
+            cpu,
+            memory,
+            storage,
+            docker,
+            yes,
+        }) = <TestCli as clap::Parser>::try_parse_from(argv).map(|cli| cli.action)
+        else {
+            panic!("resize parses");
+        };
+        assert_eq!(task_id, "t-1");
+        assert_eq!(
+            (cpu.as_deref(), memory.as_deref(), storage.as_deref()),
+            (Some("6"), Some("16Gi"), Some("50Gi"))
+        );
+        assert!(docker && yes);
+        assert!(<TestCli as clap::Parser>::try_parse_from(["moat", "resize"]).is_err());
+        assert!(matches!(
+            <TestCli as clap::Parser>::try_parse_from(["moat", "resources", "t-1"])
+                .map(|cli| cli.action),
+            Ok(TaskAction::Resources { .. })
+        ));
     }
 
     #[test]

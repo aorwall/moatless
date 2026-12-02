@@ -289,25 +289,53 @@ pub async fn delete_deployment(k8s: &K8sClient, task_id: &str) -> Result<(), kub
     }
 }
 
-/// Restart a Deployment gracefully: scale to 0, wait for full pod termination,
-/// then scale back to 1.
+/// Restart a Deployment: scale to 0, wait for the pod to go, scale back to 1.
 ///
-/// Scaling to 0 first lets the `ReadWriteOnce` workspace PVC detach before the
-/// replacement pod is created.
+/// The `ReadWriteOnce` PVC detaches before the new pod starts. A stale template
+/// is rebuilt at 0 replicas: an in-place resize leaves it at the old size.
 pub async fn restart_deployment(
     k8s: &K8sClient,
+    config: &Config,
     task_id: &str,
+    request: &ProvisionRequest,
     ctx: RuntimeOperationContext,
     tokens: &pod_builder::SandboxAuthTokens<'_>,
+    retained_node: Option<&str>,
 ) -> Result<(), SandboxError> {
     scale_deployment(k8s, task_id, 0)
         .await
         .map_err(|e| SandboxError::KubeError(Box::new(e)))?;
     wait_for_pods_deleted(k8s, task_id).await?;
-    refresh_auth_tokens(k8s, task_id, tokens).await?;
-    stamp_operation_generation(k8s, task_id, ctx)
+    let existing = find_deployment(k8s, task_id)
         .await
         .map_err(|e| SandboxError::KubeError(Box::new(e)))?;
+    let rebuild = existing.as_ref().and_then(|dep| {
+        let claim = deployment_workspace_claim(dep);
+        let fresh = pod_builder::build_pod(config, task_id, &request.plan, claim.as_deref(), None)
+            .map(|pod| pod_builder::pod_spec_fingerprint(&pod));
+        restart_needs_rebuild(dep, fresh.as_deref().ok()).then_some(claim)
+    });
+    if let Some(claim) = rebuild {
+        info!(
+            task_id,
+            "Pod spec changed since the Deployment was built; rebuilding it before the restart"
+        );
+        redeploy_with_plan(
+            k8s,
+            config,
+            task_id,
+            request,
+            ctx,
+            retained_node,
+            claim.as_deref(),
+        )
+        .await?;
+    } else {
+        refresh_auth_tokens(k8s, task_id, tokens).await?;
+        stamp_operation_generation(k8s, task_id, ctx)
+            .await
+            .map_err(|e| SandboxError::KubeError(Box::new(e)))?;
+    }
     scale_deployment(k8s, task_id, 1)
         .await
         .map_err(|e| SandboxError::KubeError(Box::new(e)))?;
@@ -316,6 +344,12 @@ pub async fn restart_deployment(
         "Deployment restarted (scaled 0 -> 1 after termination)"
     );
     Ok(())
+}
+
+/// Whether a restart must rebuild `dep`'s template: a fresh build exists and
+/// its fingerprint differs. A plan that does not build keeps the template.
+fn restart_needs_rebuild(dep: &Deployment, fresh_fingerprint: Option<&str>) -> bool {
+    fresh_fingerprint.is_some_and(|fingerprint| !template_matches_spec(dep, fingerprint))
 }
 
 /// Replace the bootstrap token in every template container carrying one. `false` when none does, as in a deployment that mints no
@@ -733,6 +767,21 @@ mod tests {
 
         assert!(template_matches_spec(&dep, "abc123"));
         assert!(!template_matches_spec(&dep, "def456"));
+    }
+
+    #[test]
+    fn a_restart_rebuilds_a_template_whose_fingerprint_differs() {
+        let mut dep = deployment_with_containers(vec![container("sandbox", Some("sandbox:v2"))]);
+        dep.spec.as_mut().unwrap().template.metadata = Some(ObjectMeta {
+            annotations: Some(BTreeMap::from([(
+                pod_builder::POD_SPEC_HASH_ANNOTATION.to_string(),
+                "small".to_string(),
+            )])),
+            ..Default::default()
+        });
+        assert!(restart_needs_rebuild(&dep, Some("resized")));
+        assert!(!restart_needs_rebuild(&dep, Some("small")));
+        assert!(!restart_needs_rebuild(&dep, None));
     }
 
     /// Every Deployment created before this annotation existed runs a template

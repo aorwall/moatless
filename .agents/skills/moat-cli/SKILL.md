@@ -113,6 +113,25 @@ own gRPC server stops the restart rather than replacing the pod silently. The
 command prints the failure. Ask a person to restart the task from outside when
 you see it.
 
+## Resizing your sandbox
+
+When a build runs out of memory or disk, run `moat tasks resources $TASK_ID`.
+It prints the current size, the Workspace default and the ceiling, and inside
+your sandbox the memory and disk use now. Then raise what ran out:
+
+```bash
+moat tasks resize $TASK_ID --memory 16Gi
+moat tasks resize $TASK_ID --cpu 6
+```
+
+A CPU or memory increase applies in place: your turn and your processes keep
+running. `--storage`, `--docker` and a decrease rebuild the sandbox and need
+`--yes`, as a restart does. The command also asks for `--yes` when the cluster
+cannot apply an increase in place. A value above the ceiling is refused with
+the bound and who set it; ask a person to raise it. The new size lasts for the
+task. After an in-place increase, `/sys/fs/cgroup/memory.max` is the current
+cap; `$SANDBOX_MEMORY_LIMIT` keeps the old value.
+
 ## Asking for a cheap Decision
 
 `moat decide pick` sends one multiple-choice question to the backend's Decision

@@ -42,6 +42,7 @@ const REGISTRANTS: &[&str] = &[
     "language-server-sockets",
     "memory-watch",
     "preview-proxy",
+    "resource-watch",
     "service-relay",
     "shutdown-driver",
     "transcript-sync",

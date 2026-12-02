@@ -35,6 +35,21 @@ git state) or `isolated` (its own checkout inside the same pod, reusing the warm
 caches but nothing else). Chosen when the Task is created.
 _Avoid_: isolation level, workspace mode
 
+**Resize**:
+A change of a Sandbox's CPU, memory, workspace emptyDir size or Docker access
+that an agent asks for with `moat tasks resize`, within its Resource ceiling.
+It is stored on the Sandbox and lasts for the life of the Task; a new Task starts
+at its Workspace's sizing. CPU and memory increases apply in place; every other
+change rebuilds the pod.
+_Avoid_: scale, upgrade
+
+**Resource ceiling**:
+The largest size a Resize may reach. The deployment sets a cap
+(`kubernetes.sandboxResourceCeiling`) and a Workspace may lower it with
+`resources.ceiling`; per field the lower value holds. A field the cap leaves
+unset is not resizable.
+_Avoid_: quota, limit (a limit is the container's current size)
+
 ### Workspace & repositories
 
 **Repository**:

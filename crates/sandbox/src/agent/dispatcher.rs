@@ -328,12 +328,12 @@ async fn dispatch_pending_messages_for_context(
     }
     // A preamble ahead of `/compact` turns the command into plain text, so the
     // note waits for the next turn.
-    let restart_note = if is_slash_command(&text) {
+    let system_notes = if is_slash_command(&text) {
         None
     } else {
-        context.take_restart_note()
+        context.take_system_notes()
     };
-    if let Some(note) = &restart_note {
+    if let Some(note) = &system_notes {
         text.insert_str(0, note);
     }
 
@@ -410,8 +410,8 @@ async fn dispatch_pending_messages_for_context(
             let Ok(ack) = ack else {
                 warn!("Agent ack channel dropped — messages not acknowledged");
                 // The redispatch re-fetches the rows, not this text.
-                if let Some(note) = restart_note {
-                    redelivery_context.set_restart_note(note);
+                if let Some(note) = system_notes {
+                    redelivery_context.return_system_notes(note);
                 }
                 drop(permit);
                 drop(dispatch_guard);

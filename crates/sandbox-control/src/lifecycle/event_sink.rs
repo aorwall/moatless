@@ -9,7 +9,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_types::sandbox::SandboxEventPayload;
+use moatless_types::sandbox::{SandboxEventPayload, SandboxStatus};
 
 use moatless_core::events::EventPublisher;
 
@@ -109,12 +109,44 @@ impl LifecycleEventSink for OutboxEventSink {
             }
         }
     }
+
+    async fn publish_payload(
+        &self,
+        task_id: &str,
+        event_id: &str,
+        status: SandboxStatus,
+        payload: &SandboxEventPayload,
+    ) {
+        let Some(publisher) = &self.publisher else {
+            return;
+        };
+        let payload = match serde_json::to_value(payload) {
+            Ok(payload) => payload,
+            Err(e) => {
+                tracing::warn!(task_id, error = %e, "failed to serialize sandbox event payload");
+                return;
+            }
+        };
+        if let Err(e) = publisher
+            .publish_raw_event_with_id(
+                event_id,
+                task_id,
+                "sandbox",
+                status.as_str(),
+                None,
+                None,
+                payload,
+            )
+            .await
+        {
+            tracing::warn!(task_id, event_id, error = %e, "sandbox event did not reach the live transport");
+        }
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moatless_types::sandbox::SandboxStatus;
 
     #[test]
     fn degradation_status_tracks_the_runtime_observation() {

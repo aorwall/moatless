@@ -28,8 +28,10 @@ pub mod lifecycle;
 pub mod notify;
 pub mod observation;
 pub mod preflight;
+pub mod resize_handlers;
 pub mod routes;
 pub mod secrets;
+pub mod sizing;
 pub mod workspace_repository;
 pub mod workspace_snapshot;
 

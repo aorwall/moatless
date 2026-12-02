@@ -129,6 +129,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     if let Some(watch) = crate::memory_watch::spawn(state.lifecycle_cancel.clone()) {
         registrar.supervise("memory-watch", Criticality::Optional, watch);
     }
+    registrar.supervise(
+        "resource-watch",
+        Criticality::Optional,
+        crate::resource_watch::spawn(state.clone(), state.lifecycle_cancel.clone()),
+    );
 
     // Spawns init: credential fetch, git clone, workspace setup, then
     // `process_pending_messages()` for anything that arrived meanwhile.

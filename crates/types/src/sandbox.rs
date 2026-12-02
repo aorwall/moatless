@@ -256,6 +256,11 @@ pub struct SandboxEventPayload {
     /// directly.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pending_seconds: Option<i64>,
+    /// Which limit an eviction or a pressure notice names: `workspace_volume`,
+    /// `docker_volume`, `container_ephemeral` or `node_pressure`. Absent when
+    /// the cause is not a resource limit.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub resource_cause: Option<String>,
 }
 
 /// Resources event payload — typed shape for `EventType::Resources` events.

@@ -11,6 +11,7 @@ use crate::enums::SandboxDesiredState;
 pub use moatless_types::sandbox::{
     AgentStatus, CommandSummary, LiveStatus, ManagedCommandState, SandboxStatus,
 };
+pub use moatless_workspace_types::schemas::workspace::CeilingSource;
 
 /// Direct access to one task's workspace `restic` repository, for the `restic`
 /// CLI.
@@ -442,4 +443,111 @@ mod wire_contract_tests {
             serde_json::json!({"source": "sandbox"})
         );
     }
+}
+
+// =============================================================================
+// Resize
+// =============================================================================
+
+/// A resize of a task's sandbox, as Kubernetes quantity strings.
+///
+/// `cpu` and `memory` are limits; the matching requests scale with them.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    /// The `workspace-data` emptyDir size. Refused for a sandbox with a PVC.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<bool>,
+    /// Whether the resize may replace the pod, which ends the running turn.
+    #[serde(default)]
+    pub allow_rebuild: bool,
+}
+
+/// A sandbox container's size, as Kubernetes quantity strings.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct SandboxSize {
+    pub cpu_request: Option<String>,
+    pub cpu_limit: Option<String>,
+    pub memory_request: Option<String>,
+    pub memory_limit: Option<String>,
+    pub storage: Option<String>,
+    pub docker_access: bool,
+}
+
+/// One bound of a resize ceiling and who set it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeCeilingBound {
+    pub value: String,
+    pub source: CeilingSource,
+}
+
+/// The ceiling a sandbox is held to. A missing field is not resizable.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeCeiling {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<ResizeCeilingBound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<ResizeCeilingBound>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<ResizeCeilingBound>,
+    /// `value` is `true` when a resize may turn on Docker access.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<ResizeCeilingBound>,
+}
+
+/// A finished resize.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeResponse {
+    /// `in_place`, `rebuild`, `next_start` or `none`.
+    pub method: String,
+    pub current: SandboxSize,
+    pub ceiling: ResizeCeiling,
+}
+
+/// A sandbox's size, its Workspace default and its ceiling.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResourcesResponse {
+    pub current: SandboxSize,
+    pub workspace_default: SandboxSize,
+    pub ceiling: ResizeCeiling,
+    /// Whether a PVC backs the workspace, so `storage` is not resizable.
+    pub uses_pvc: bool,
+}
+
+/// Why a resize was refused.
+///
+/// `code` is `ceiling_exceeded` (403), `storage_not_resizable`, `infeasible`
+/// or `in_place_unavailable` (409). `field`, `value`, `limit` and `source`
+/// describe a `ceiling_exceeded`.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResizeErrorBody {
+    pub error: String,
+    pub code: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub field: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub value: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub limit: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
 }

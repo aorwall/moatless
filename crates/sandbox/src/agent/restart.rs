@@ -360,7 +360,7 @@ fn describe_stop_cause(cause: Option<&sandbox_proto::StopCause>) -> String {
     };
     let oom = cause.kind == "container_oom_killed"
         || cause.terminated_reason.as_deref() == Some("OOMKilled");
-    match cause.kind.as_str() {
+    let text = match cause.kind.as_str() {
         _ if oom => format!(
             "The previous container was OOMKilled{at}{facts}: the processes in this \
              sandbox together used more than its memory limit. Run fewer memory-heavy \
@@ -387,6 +387,10 @@ fn describe_stop_cause(cause: Option<&sandbox_proto::StopCause>) -> String {
              often after a failed liveness probe on a node short of memory or CPU."
         ),
         _ => format!("The previous container stopped{at}{facts}: {}.", cause.kind),
+    };
+    match cause.resize_hint.as_deref() {
+        Some(hint) => format!("{text} {hint}"),
+        None => text,
     }
 }
 
@@ -686,6 +690,7 @@ mod tests {
                 disruption_reason: Some("DeletionByPodGC".to_string()),
                 initiator: Some("reaper".to_string()),
                 occurred_at_unix_ms: 1_757_000_000_000,
+                ..Default::default()
             }))
         };
 
@@ -699,6 +704,21 @@ mod tests {
         let stopped = cause("stopped", None, None);
         assert!(stopped.contains("by reaper"), "{stopped}");
         assert!(describe_stop_cause(None).contains("not have been recorded yet"));
+    }
+
+    #[test]
+    fn the_resize_hint_follows_the_cause() {
+        let note = describe_stop_cause(Some(&sandbox_proto::StopCause {
+            kind: "container_oom_killed".to_string(),
+            terminated_reason: Some("OOMKilled".to_string()),
+            resize_hint: Some("Run `moat tasks resize t1 --memory 16Gi`.".to_string()),
+            ..Default::default()
+        }));
+        assert!(note.contains("OOMKilled"), "{note}");
+        assert!(
+            note.ends_with("Run `moat tasks resize t1 --memory 16Gi`."),
+            "{note}"
+        );
     }
 
     /// The reviewer's race: the kill's event lands after a kept volume's fast

@@ -373,6 +373,25 @@ impl ApiClient {
             .await
     }
 
+    /// POST `/api/sandbox/v1/tasks/{task_id}/resize`
+    pub async fn resize_sandbox(
+        &self,
+        task_id: &str,
+        request: &moatless_api_schemas::sandbox::ResizeRequest,
+    ) -> Result<moatless_api_schemas::sandbox::ResizeResponse, ApiError> {
+        self.post(&format!("/api/sandbox/v1/tasks/{task_id}/resize"), request)
+            .await
+    }
+
+    /// GET `/api/sandbox/v1/tasks/{task_id}/resources`
+    pub async fn sandbox_resources(
+        &self,
+        task_id: &str,
+    ) -> Result<moatless_api_schemas::sandbox::ResourcesResponse, ApiError> {
+        self.get(&format!("/api/sandbox/v1/tasks/{task_id}/resources"))
+            .await
+    }
+
     /// POST `/api/sandbox/v1/tasks/{task_id}/workspace-repository/access`
     ///
     /// Platform admins only. Every field of the answer is a credential.

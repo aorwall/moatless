@@ -16,6 +16,7 @@ use moatless_workspace_types::workspace::ResourceConfig;
 use crate::lifecycle::dao::{LifecycleDao, SandboxShape};
 use crate::preflight::preflight_validate_sandbox_control;
 use crate::secrets::{is_model_credential_key, is_platform_owned_key};
+use crate::sizing::SandboxSizing;
 use moatless_core::sandbox_identities::RoleIdentities;
 use moatless_ports::identity::CommitIdentity;
 use moatless_sandbox_runtime::error::SandboxError;
@@ -96,6 +97,7 @@ pub(crate) async fn build_provision_request(
     workspaces: &dyn WorkspaceResolver,
     users: &dyn CommitIdentity,
     roles: &RoleIdentities,
+    sizing: &SandboxSizing,
     sandbox_id: &str,
 ) -> Result<ProvisionRequest, SandboxError> {
     // 1. Read the Sandbox row — the whole pod shape, no member task involved.
@@ -206,6 +208,11 @@ pub(crate) async fn build_provision_request(
     if let Some(selector) = shape.node_selector.as_ref() {
         repo_config.node_selector = Some(selector.0.clone());
     }
+
+    sizing.apply(
+        &mut repo_config,
+        shape.resource_override.as_ref().map(|o| &o.0),
+    );
 
     apply_role_identity(&mut repo_config, roles, users, &shape, sandbox_id).await;
 
@@ -507,7 +514,7 @@ fn unique_mount_name(requested: String, used: &HashSet<String>) -> String {
 
 /// A run-config with only the repo name — used when a task unexpectedly has no
 /// workspace. Provisioning then falls back to global defaults.
-fn minimal_repo_config(name: &str) -> RepoConfig {
+pub(crate) fn minimal_repo_config(name: &str) -> RepoConfig {
     RepoConfig {
         name: name.to_string(),
         docker_image: None,
@@ -876,6 +883,7 @@ mod tests {
                 stop_when_done: false,
                 token_generation: 1,
                 service_account: None,
+                resource_override: None,
             }
         }
 

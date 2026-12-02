@@ -96,6 +96,8 @@ mod tests {
             (Method::DELETE, "/api/v1/tasks/t1"),
             (Method::POST, "/api/v1/messages/m1/reply"),
             (Method::GET, "/api/sandbox/v1/tasks/t1/files/read"),
+            (Method::POST, "/api/sandbox/v1/tasks/t1/resize"),
+            (Method::GET, "/api/sandbox/v1/tasks/t1/resources"),
             (Method::POST, "/api/orchestration/scripts/t1/s1/run"),
             (Method::GET, "/api/v1/users"),
             (Method::GET, "/api/v1/users/alice/provider-ids"),

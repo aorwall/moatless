@@ -26,6 +26,11 @@ pub use crate::workspace::LanguageServer;
 /// The domain enum itself — same type the provider reads, no wire conversion.
 pub use crate::workspace::StorageMedium;
 
+/// Who set a bound of a resize ceiling.
+///
+/// The domain enum itself — same strings the ceiling carries, no wire conversion.
+pub use crate::workspace::CeilingSource;
+
 /// A container's CPU and memory for one direction (requests or limits), as
 /// Kubernetes quantity strings (`"250m"`, `"4Gi"`); each field overrides the
 /// deployment default independently.
@@ -89,6 +94,26 @@ pub struct ResourceConfig {
     /// the same node. `"emptyDir"`: capped by `dockerStorage`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub docker_storage_mode: Option<StorageMedium>,
+    /// The most a resize may raise this Workspace's sandboxes to.
+    ///
+    /// Only lowers the deployment cap (`kubernetes.sandboxResourceCeiling`).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ceiling: Option<ResourceCeiling>,
+}
+
+/// The largest size a resize may reach, as Kubernetes quantity strings.
+#[derive(Debug, Clone, Serialize, Deserialize, Default)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct ResourceCeiling {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub cpu: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub memory: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub storage: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub docker: Option<bool>,
 }
 
 // =============================================================================

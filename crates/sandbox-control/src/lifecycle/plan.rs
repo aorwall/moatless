@@ -5,7 +5,10 @@
 
 use std::sync::Arc;
 
-use crate::auto_provision::build_provision_request;
+use crate::auto_provision::{
+    build_provision_request, build_repo_config_from_workspace, minimal_repo_config,
+};
+use crate::sizing::{ResizeView, ResourceOverride, SandboxSizing};
 use moatless_core::sandbox_identities::RoleIdentities;
 use moatless_ports::identity::CommitIdentity;
 use moatless_sandbox_runtime::provisioning::ProvisionRequest;
@@ -28,6 +31,7 @@ pub struct ProvisionDeps {
     workspaces: Arc<dyn WorkspaceResolver>,
     users: Arc<dyn CommitIdentity>,
     roles: Arc<RoleIdentities>,
+    sizing: Arc<SandboxSizing>,
 }
 
 impl ProvisionDeps {
@@ -36,12 +40,14 @@ impl ProvisionDeps {
         workspaces: Arc<dyn WorkspaceResolver>,
         users: Arc<dyn CommitIdentity>,
         roles: RoleIdentities,
+        sizing: SandboxSizing,
     ) -> Self {
         Self {
             sandboxes,
             workspaces,
             users,
             roles: Arc::new(roles),
+            sizing: Arc::new(sizing),
         }
     }
 
@@ -51,10 +57,49 @@ impl ProvisionDeps {
             self.workspaces.as_ref(),
             self.users.as_ref(),
             &self.roles,
+            &self.sizing,
             sandbox_id,
         )
         .await
         .map_err(map_sandbox_error)
+    }
+
+    /// The Sandbox's size inputs: its Workspace's run config, its stored
+    /// override, its ceiling and whether a PVC backs it.
+    pub async fn resize_view(&self, sandbox_id: &str) -> Result<ResizeView, RuntimeError> {
+        let shape = self
+            .sandboxes
+            .sandbox_shape(sandbox_id)
+            .await
+            .map_err(|e| RuntimeError::Infrastructure(format!("read sandbox shape: {e}")))?
+            .ok_or_else(|| RuntimeError::Rejected(format!("sandbox {sandbox_id} not found")))?;
+        let workspace = self
+            .workspaces
+            .resolve(&shape.workspace_id)
+            .await
+            .map_err(|e| RuntimeError::Infrastructure(format!("read workspace run config: {e}")))?;
+        let base = workspace.as_ref().map_or_else(
+            || minimal_repo_config(&shape.workspace_id),
+            build_repo_config_from_workspace,
+        );
+        Ok(ResizeView::new(
+            self.sizing.clone(),
+            base,
+            shape.resource_override.map(|o| o.0),
+        ))
+    }
+
+    /// Store the override every later plan applies. See
+    /// [`LifecycleDao::set_resource_override`].
+    pub async fn set_resource_override(
+        &self,
+        sandbox_id: &str,
+        resource_override: Option<&ResourceOverride>,
+    ) -> Result<(), RuntimeError> {
+        self.sandboxes
+            .set_resource_override(sandbox_id, resource_override)
+            .await
+            .map_err(|e| RuntimeError::Infrastructure(format!("record resource override: {e}")))
     }
 
     /// Record the service account `sandbox_id`'s pod is about to be built
@@ -118,6 +163,7 @@ mod db_tests {
             // control gate never reaches for the platform-admin flag.
             Arc::new(non_admin()),
             RoleIdentities::default(),
+            SandboxSizing::default(),
         )
     }
 

@@ -100,6 +100,14 @@ pub(crate) struct PodObservedState {
 }
 
 impl PodObservedState {
+    /// The resource limit the pod's status message names, if any.
+    pub(super) fn resource_cause(&self) -> Option<String> {
+        self.pod_status_message
+            .as_deref()
+            .and_then(classify_resource_cause)
+            .map(str::to_string)
+    }
+
     /// Best-known sandbox-container exit code: the current terminated state if
     /// present, otherwise the last terminated state (which survives a restart).
     pub(super) fn effective_exit_code(&self) -> Option<i32> {
@@ -277,6 +285,36 @@ pub(crate) fn extract_pod_observed_state(
     }
 }
 
+/// What each kubelet eviction message names, matched in order, case
+/// ignored. An emptyDir entry comes before the ephemeral-storage ones, since a
+/// kubelet message about a volume can also mention ephemeral storage.
+const RESOURCE_CAUSES: &[(&str, &str)] = &[
+    (
+        r#"usage of emptydir volume "workspace-data""#,
+        "workspace_volume",
+    ),
+    (r#"usage of emptydir volume "docker"#, "docker_volume"),
+    (
+        "exceeded its local ephemeral storage limit",
+        "container_ephemeral",
+    ),
+    (
+        "pod ephemeral local storage usage exceeds",
+        "container_ephemeral",
+    ),
+    ("the node was low on resource", "node_pressure"),
+];
+
+/// The resource limit a pod's `status.message` names, for
+/// [`SandboxEventPayload::resource_cause`](moatless_types::sandbox::SandboxEventPayload).
+pub(crate) fn classify_resource_cause(message: &str) -> Option<&'static str> {
+    let message = message.to_ascii_lowercase();
+    RESOURCE_CAUSES
+        .iter()
+        .find(|(needle, _)| message.contains(needle))
+        .map(|(_, cause)| *cause)
+}
+
 /// Generate a human-readable message for a sandbox lifecycle event.
 pub(super) fn format_sandbox_lifecycle_message(
     lifecycle_event: &str,
@@ -307,7 +345,44 @@ pub(super) fn format_sandbox_lifecycle_message(
 
 #[cfg(test)]
 mod tests {
-    use super::format_sandbox_lifecycle_message;
+
+    #[test]
+    fn each_eviction_message_maps_to_its_resource_cause() {
+        for (message, cause) in [
+            (
+                r#"Usage of EmptyDir volume "workspace-data" exceeds the limit "30Gi". "#,
+                Some("workspace_volume"),
+            ),
+            (
+                r#"Usage of EmptyDir volume "docker-storage" exceeds the limit "10Gi". "#,
+                Some("docker_volume"),
+            ),
+            (
+                r#"Pod ephemeral local storage usage exceeds the total limit of containers 6Gi. "#,
+                Some("container_ephemeral"),
+            ),
+            (
+                r#"Container sandbox exceeded its local ephemeral storage limit "6Gi". "#,
+                Some("container_ephemeral"),
+            ),
+            (
+                "The node was low on resource: ephemeral-storage. Threshold quantity: 4Gi.",
+                Some("node_pressure"),
+            ),
+            (
+                "The node was low on resource: memory.",
+                Some("node_pressure"),
+            ),
+            (
+                "Pod was terminated in response to imminent node shutdown.",
+                None,
+            ),
+            ("", None),
+        ] {
+            assert_eq!(classify_resource_cause(message), cause, "{message}");
+        }
+    }
+    use super::{classify_resource_cause, format_sandbox_lifecycle_message};
 
     /// The reason reaches the reader, and the message stays storage-neutral: this
     /// formatter cannot tell a PVC-backed replacement that keeps the live tree from an

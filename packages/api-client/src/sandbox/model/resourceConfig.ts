@@ -5,6 +5,7 @@
  * Sandbox orchestration and authentication for Moatless
  * OpenAPI spec version: 0.1.0
  */
+import type { ResourceCeiling } from './resourceCeiling';
 import type { ResourceQuantities } from './resourceQuantities';
 import type { StorageMedium } from './storageMedium';
 
@@ -12,6 +13,7 @@ import type { StorageMedium } from './storageMedium';
  * Per-repository K8s resource requests/limits configuration.
  */
 export interface ResourceConfig {
+  ceiling?: null | ResourceCeiling;
   /**
      * Per-repository size cap for the `dind` sidecar's `/var/lib/docker`
      * emptyDir.

@@ -753,6 +753,16 @@ kubernetes:
   # wanted; the workspace emptyDir keeps its own sizeLimit either way. Ignored on
   # Fargate.
   sandboxEphemeralStorageLimit: ""
+  # -- The most an agent may resize its own sandbox to with `moat tasks
+  # resize`. A Workspace's `resources.ceiling` can only lower it. A field left
+  # unset is not resizable, so the empty default refuses every resize.
+  # `storage` sizes the `workspace-data` emptyDir; a PVC is never resized.
+  # Example:
+  #   cpu: "8"
+  #   memory: 32Gi
+  #   storage: 100Gi
+  #   docker: true
+  sandboxResourceCeiling: {}
   # -- Resource limits for the one-shot rescue pod that uploads an orphaned
   #    workspace claim to S3 (`crates/sandbox-k8s/src/rescue_pod.rs`). The
   #    `server`-prefixed name is legacy; there is no longer a separate server
@@ -1433,6 +1443,11 @@ rbac:
     - apiGroups: [""]
       resources: ["pods/status"]
       verbs: ["get"]
+    # An in-place sandbox resize (Kubernetes 1.33+). Without it every resize
+    # rebuilds the pod.
+    - apiGroups: [""]
+      resources: ["pods/resize"]
+      verbs: ["patch"]
     - apiGroups: [""]
       resources: ["persistentvolumeclaims"]
       verbs: ["create", "delete", "get", "list"]

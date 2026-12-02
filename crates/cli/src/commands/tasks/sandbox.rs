@@ -41,6 +41,7 @@ pub(super) enum SandboxOperation {
     Stop,
     Restart,
     Redeploy,
+    Resize,
 }
 
 impl SandboxOperation {
@@ -49,6 +50,7 @@ impl SandboxOperation {
             Self::Stop => "moat tasks stop",
             Self::Restart => "moat tasks restart",
             Self::Redeploy => "moat tasks redeploy",
+            Self::Resize => "moat tasks resize",
         }
     }
 
@@ -60,6 +62,9 @@ impl SandboxOperation {
                  arrives for the task. The pod started then"
             }
             Self::Restart | Self::Redeploy => "replaces this pod. The new pod",
+            Self::Resize => {
+                "may replace this pod, when the change cannot apply in place. The new pod"
+            }
         }
     }
 
@@ -78,6 +83,10 @@ impl SandboxOperation {
             Self::Redeploy => {
                 "the pod was replaced. The sandbox came back with the current repository \
                  configuration."
+            }
+            Self::Resize => {
+                "the pod was replaced to apply the new size. `moat tasks resources` shows \
+                 it."
             }
         }
     }
@@ -170,7 +179,12 @@ async fn cancel_wake_note(grpc_port: &str, note: Option<&WakeNote>, error: &Clie
         error,
         ClientError::Api { .. } | ClientError::Unauthorized | ClientError::NotLoggedIn
     );
-    let Some(note) = note.filter(|_| refused) else {
+    withdraw_wake_note(grpc_port, note.filter(|_| refused)).await;
+}
+
+/// Take `note` back, warning when the sandbox keeps it.
+async fn withdraw_wake_note(grpc_port: &str, note: Option<&WakeNote>) {
+    let Some(note) = note else {
         return;
     };
     let outcome = async {
@@ -203,10 +217,34 @@ where
     F: FnOnce() -> Fut,
     Fut: std::future::Future<Output = Result<T, moatless_api_client::ApiError>>,
 {
+    take_pod_down_if(client, config, task_id, yes, op, run, |_| true).await
+}
+
+/// [`take_pod_down`] for an operation that may leave the pod up: when
+/// `went_down` is false for the answer, the wake note is taken back, since no
+/// replacement pod will read it.
+pub(super) async fn take_pod_down_if<T, F, Fut>(
+    client: &MoatClient,
+    config: &Config,
+    task_id: &str,
+    yes: bool,
+    op: SandboxOperation,
+    run: F,
+    went_down: impl FnOnce(&T) -> bool,
+) -> Result<T, ClientError>
+where
+    F: FnOnce() -> Fut,
+    Fut: std::future::Future<Output = Result<T, moatless_api_client::ApiError>>,
+{
     let note = self_restart_note(client, config, task_id, yes, op).await?;
     record_wake_note(&config.sandbox_grpc_port, note.as_ref()).await?;
     match run().await {
-        Ok(value) => Ok(value),
+        Ok(value) => {
+            if !went_down(&value) {
+                withdraw_wake_note(&config.sandbox_grpc_port, note.as_ref()).await;
+            }
+            Ok(value)
+        }
         Err(e) => {
             let e = ClientError::from(e);
             cancel_wake_note(&config.sandbox_grpc_port, note.as_ref(), &e).await;

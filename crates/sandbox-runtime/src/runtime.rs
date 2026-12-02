@@ -193,6 +193,46 @@ pub trait SandboxRuntime: Send + Sync {
         rescue_upload_url: Option<&str>,
         ctx: RuntimeOperationContext,
     ) -> Result<RuntimeOutcome, RuntimeError>;
+
+    /// Give the running sandbox container the CPU and memory of a fresh plan
+    /// without replacing the pod.
+    ///
+    /// Changes nothing else: storage and Docker access need a rebuild. The
+    /// default answers [`InPlaceOutcome::Unsupported`], so a runtime without
+    /// an in-place resize makes the caller rebuild or refuse.
+    async fn resize_in_place(
+        &self,
+        task_id: &str,
+        ctx: RuntimeOperationContext,
+    ) -> Result<InPlaceOutcome, RuntimeError> {
+        let _ = (task_id, ctx);
+        Ok(InPlaceOutcome::Unsupported)
+    }
+}
+
+/// What an in-place resize came to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum InPlaceOutcome {
+    /// The container runs with the new CPU and memory.
+    Applied,
+    /// The node cannot fit the new size now, but may later.
+    Deferred,
+    /// The node can never fit the new size.
+    Infeasible,
+    /// This runtime, cluster or pod cannot resize in place.
+    Unsupported,
+}
+
+impl InPlaceOutcome {
+    /// The metric and event label.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Applied => "applied",
+            Self::Deferred => "deferred",
+            Self::Infeasible => "infeasible",
+            Self::Unsupported => "unsupported",
+        }
+    }
 }
 
 /// Coarse error class driving retry policy.

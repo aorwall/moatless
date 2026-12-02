@@ -11,6 +11,7 @@ use tracing::warn;
 use moatless_core::config::Config;
 use moatless_ports::identity::UserResolver;
 use moatless_workspace_ports::WorkspaceResolver;
+use moatless_workspace_types::workspace::EffectiveCeiling;
 
 use crate::memory::operations::Memories;
 use crate::memory::preload::preload_index;
@@ -61,6 +62,9 @@ pub struct PromptInputs<'a> {
     /// The network secrets whose placeholders the pod holds, as
     /// `(key, allowed_hosts)`.
     pub network_secrets: &'a [(String, Vec<String>)],
+    /// The resize ceiling as the agent reads it (`memory 32Gi, cpu 8`), `None`
+    /// when nothing is resizable.
+    pub resize_ceiling: Option<&'a str>,
 }
 
 /// Steers the agent toward `moat pr` and `moat gh`, and away from the
@@ -381,6 +385,18 @@ pub async fn build_for_task(
         _ => None,
     };
 
+    let resize_ceiling = config
+        .and_then(|c| c.sandbox.resource_ceiling.as_ref())
+        .map(|cap| {
+            cap.lower(
+                workspace
+                    .as_ref()
+                    .and_then(|w| w.resources.as_ref())
+                    .and_then(|r| r.ceiling.as_ref()),
+            )
+        })
+        .and_then(|ceiling| describe_ceiling(&ceiling));
+
     build_append_system_prompt(&PromptInputs {
         task_id,
         task_name: task.and_then(|t| t.name.as_deref()),
@@ -394,7 +410,23 @@ pub async fn build_for_task(
         artifacts_enabled: config.is_some_and(|c| c.s3.bucket_name.is_some()),
         memory_index: memory_index.as_deref(),
         network_secrets,
+        resize_ceiling: resize_ceiling.as_deref(),
     })
+}
+
+/// `memory 32Gi, cpu 8, storage 100Gi`, or `None` when nothing is resizable.
+fn describe_ceiling(ceiling: &EffectiveCeiling) -> Option<String> {
+    let mut parts = Vec::new();
+    if let Some(memory) = &ceiling.memory {
+        parts.push(format!("memory {}", memory.value));
+    }
+    if let Some(cpu) = &ceiling.cpu {
+        parts.push(format!("cpu {}", cpu.value));
+    }
+    if let Some(storage) = &ceiling.storage {
+        parts.push(format!("storage {}", storage.value));
+    }
+    (!parts.is_empty()).then(|| parts.join(", "))
 }
 
 /// Build the full append-system-prompt for the given inputs.
@@ -450,6 +482,14 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
 
     if !inputs.network_secrets.is_empty() {
         sections.push(build_network_secrets_section(inputs.network_secrets));
+    }
+
+    if let Some(ceiling) = inputs.resize_ceiling {
+        sections.push(format!(
+            "# Sandbox Size\n\nIf a build runs out of memory or disk, run `moat tasks resources {task}` \
+             and `moat tasks resize {task} --memory <size>` (up to {ceiling}).",
+            task = inputs.task_id
+        ));
     }
 
     if let Some(sp) = inputs.repo_system_prompt {
@@ -568,7 +608,35 @@ mod tests {
             artifacts_enabled: false,
             memory_index: None,
             network_secrets: &[],
+            resize_ceiling: None,
         }
+    }
+
+    #[test]
+    fn the_sandbox_size_line_names_the_ceiling_only_when_one_exists() {
+        let bare = build_append_system_prompt(&base_inputs("t1"));
+        assert!(!bare.contains("# Sandbox Size"), "{bare}");
+        let sized = build_append_system_prompt(&PromptInputs {
+            resize_ceiling: Some("memory 32Gi, cpu 8"),
+            ..base_inputs("t1")
+        });
+        assert!(
+            sized.contains("`moat tasks resize t1 --memory <size>` (up to memory 32Gi, cpu 8)."),
+            "{sized}"
+        );
+    }
+
+    #[test]
+    fn a_ceiling_is_described_per_resizable_field() {
+        let cap: moatless_workspace_types::workspace::ResourceCeiling =
+            serde_json::from_str(r#"{"cpu":"8","memory":"32Gi"}"#).expect("ceiling");
+        assert_eq!(
+            describe_ceiling(&cap.lower(None)).as_deref(),
+            Some("memory 32Gi, cpu 8")
+        );
+        let nothing: moatless_workspace_types::workspace::ResourceCeiling =
+            serde_json::from_str(r#"{"docker":true}"#).expect("ceiling");
+        assert_eq!(describe_ceiling(&nothing.lower(None)), None);
     }
 
     #[test]

@@ -157,6 +157,20 @@ A sandbox requests 1 CPU and 2 GiB of memory, with limits of 4 CPU and 16 GiB. T
 
 Requests reserve capacity, and the scheduler packs nodes by them, so requests are what cost money. Limits only set where the kernel kills a process. Size a request from median memory use and a limit from peak use times about 1.5. The workspace-resource-tuning skill in the admin plugin walks through the measurements. A change to a workspace reaches only Deployments created after it, so redeploy existing ones to apply it.
 
+### Resizing a sandbox
+
+An agent can change the size of its own sandbox, within a ceiling. The deployment sets the cap with `kubernetes.sandboxResourceCeiling`. A workspace can lower it with `resources.ceiling`, which takes `cpu`, `memory`, `storage` and `docker`. Per field, the lower of the two values holds. A field the cap leaves unset is not resizable, so a deployment with no cap refuses every resize. The workspace's own `resources` are clamped to the cap.
+
+- `moat tasks resources <task>` shows the current size, the workspace default and the ceiling, with who set each bound. Inside the sandbox it also shows memory and disk use now.
+- `moat tasks resize <task> --memory 16Gi` raises a limit. The request scales with the limit, so the pod keeps its QoS class.
+- A CPU or memory increase applies in place: the pod and its processes keep running. This needs Kubernetes 1.33 or later and the `pods/resize` permission in the chart's role.
+- `--storage`, `--docker`, a decrease, or an increase that cannot apply in place rebuilds the pod. A rebuild needs `--yes`, because it ends the current turn. Files stay: a PVC keeps them, and an emptyDir comes back from the S3 snapshot.
+- `--storage` sizes the `workspace-data` emptyDir only. A sandbox with a PVC refuses it, because the claim is not expanded.
+
+A resize lasts for the task. It survives a stop, a start, a restart and a redeploy. A new task starts at the workspace's sizing. Each resize writes a "Resized" row to the task's timeline.
+
+When a sandbox stops for lack of memory or workspace disk, the restart note names the cause and, when the ceiling allows, the `moat tasks resize` command to run. The backend never resizes a sandbox by itself. A process killed for memory, or a workspace volume at 90% of its limit, sends the agent a note on its next turn without a restart.
+
 A deployment can run sandbox pods on a spot node pool. A spot reclaim mid-turn kills the agent's turn, so loops that run unattended can ask for an on-demand pool with `nodeSelector`, which is an admin-only field. The runbook `docs/runbooks/sandbox-node-pools.md` covers how the pool, its taint and the Helm tolerations fit together. A loop that sets `stopWhenDone` stops its sandbox when the agent finishes, so the node can be released.
 
 Docker is off unless a workspace sets `dockerAccess: true`. The sandbox then gets a Docker-in-Docker sidecar in a user-namespaced pod, so its root has no privilege on the node. A container it runs cannot use `--privileged`, and `-m` and `--cpus` have no effect on it: the sidecar's own limits cap them all. Its storage is `dockerStorage`, with `dockerStorageMode` choosing where it lives.

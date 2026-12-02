@@ -517,3 +517,29 @@ fn declared_plugins_unset_declare_none() {
 fn malformed_declared_plugins_fail_the_load() {
     assert!(parse_declared_plugins(Some(r#"[{"name":"x"}]"#.to_string())).is_err());
 }
+
+#[test]
+fn the_resource_ceiling_parses_from_the_helm_rendered_json() {
+    let ceiling = parse_resource_ceiling(Some(
+        r#"{"cpu":"8","memory":"32Gi","storage":"100Gi","docker":true}"#.to_string(),
+    ))
+    .expect("valid JSON")
+    .expect("set");
+    assert_eq!(
+        ceiling.memory.map(|m| m.as_str().to_string()).as_deref(),
+        Some("32Gi")
+    );
+    assert_eq!(ceiling.docker, Some(true));
+    assert!(parse_resource_ceiling(None).expect("unset").is_none());
+    assert!(
+        parse_resource_ceiling(Some(" ".to_string()))
+            .expect("blank")
+            .is_none()
+    );
+}
+
+#[test]
+fn a_malformed_resource_ceiling_fails_the_load() {
+    assert!(parse_resource_ceiling(Some(r#"{"memory":"lots"}"#.to_string())).is_err());
+    assert!(parse_resource_ceiling(Some("[".to_string())).is_err());
+}

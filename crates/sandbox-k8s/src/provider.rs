@@ -35,7 +35,7 @@ use moatless_sandbox_runtime::operation::{ObservedStatus, OperationGeneration, R
 use moatless_sandbox_runtime::outcome::{DegradationWarning, Diagnostics};
 use moatless_sandbox_runtime::provisioning::{ProvisionPlan, ProvisionRequest};
 use moatless_sandbox_runtime::runtime::{
-    RuntimeOperationContext, RuntimeOutcome, SandboxRuntime, map_sandbox_error,
+    InPlaceOutcome, RuntimeOperationContext, RuntimeOutcome, SandboxRuntime, map_sandbox_error,
 };
 use moatless_sandbox_runtime::schemas::*;
 use moatless_sandbox_runtime::status_reader::SandboxStatusReader;
@@ -133,6 +133,12 @@ impl K8sSandboxAdapter {
         match existing {
             ExistingPodResult::Ready => {
                 info!(task_id = %task_id, "Reusing existing healthy pod");
+                crate::resize::restore_lost_resize(
+                    &self.k8s,
+                    task_id,
+                    &pod_builder::sandbox_compute_resources(&self.config, plan),
+                )
+                .await;
                 return Ok(RuntimeOutcome {
                     observed: ObservedStatus::Ready,
                     effect: RuntimeEffect::NoOp,
@@ -459,13 +465,14 @@ impl SandboxRuntime for K8sSandboxAdapter {
         let existing_deployment = deployment::find_deployment(&self.k8s, task_id)
             .await
             .map_err(|error| map_sandbox_error(SandboxError::KubeError(Box::new(error))))?;
+        let mut retained_node = None;
         if self.config.sandbox.node_archive_enabled
             && existing_deployment
                 .as_ref()
                 .is_some_and(node_archive::deployment_uses_node_archives)
         {
             node_archive::record_current_pod_nodes(&self.k8s, task_id).await?;
-            let retained_node = node_archive::retained_node(&self.k8s, task_id).await?;
+            retained_node = node_archive::retained_node(&self.k8s, task_id).await?;
             deployment::set_node_placement(&self.k8s, task_id, retained_node.as_deref())
                 .await
                 .map_err(|error| map_sandbox_error(SandboxError::KubeError(Box::new(error))))?;
@@ -475,7 +482,16 @@ impl SandboxRuntime for K8sSandboxAdapter {
         // then scale back to 1. This also covers the "was stopped" case since
         // restart_deployment always ends at 1 replica.
         let tokens = pod_builder::SandboxAuthTokens::from_minted(&minted);
-        let outcome = deployment::restart_deployment(&self.k8s, task_id, ctx, &tokens).await;
+        let outcome = deployment::restart_deployment(
+            &self.k8s,
+            &self.config,
+            task_id,
+            &request,
+            ctx,
+            &tokens,
+            retained_node.as_deref(),
+        )
+        .await;
 
         moatless_sandbox_runtime::metrics::record_restart(backend, started.elapsed());
         outcome.map_err(map_sandbox_error)?;
@@ -766,6 +782,19 @@ impl SandboxRuntime for K8sSandboxAdapter {
             effect,
             diagnostics: Diagnostics::default(),
         })
+    }
+
+    #[tracing::instrument(skip_all, fields(task_id = %task_id))]
+    async fn resize_in_place(
+        &self,
+        task_id: &str,
+        _ctx: RuntimeOperationContext,
+    ) -> Result<InPlaceOutcome, moatless_sandbox_runtime::runtime::RuntimeError> {
+        let request = self.require_plan()?.build_request(task_id).await?;
+        let target = pod_builder::sandbox_compute_resources(&self.config, &request.plan);
+        crate::resize::resize_in_place(&self.k8s, task_id, &target)
+            .await
+            .map_err(map_sandbox_error)
     }
 
     #[tracing::instrument(skip_all, fields(task_id = %task_id))]

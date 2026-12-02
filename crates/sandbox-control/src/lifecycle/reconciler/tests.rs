@@ -88,6 +88,13 @@ impl LifecycleDao for MemberStore {
     async fn mark_storage_reclaimed(&self, _task_id: &str) -> Result<(), StoreError> {
         panic!("member registration test must not mark storage reclaimed")
     }
+    async fn set_resource_override(
+        &self,
+        _sandbox_id: &str,
+        _resource_override: Option<&crate::sizing::ResourceOverride>,
+    ) -> Result<(), StoreError> {
+        panic!("member registration test must not record a resource override")
+    }
     async fn record_service_account(
         &self,
         _sandbox_id: &str,
