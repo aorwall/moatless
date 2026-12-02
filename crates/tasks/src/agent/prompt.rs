@@ -487,7 +487,14 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
     if let Some(ceiling) = inputs.resize_ceiling {
         sections.push(format!(
             "# Sandbox Size\n\nIf a build runs out of memory or disk, run `moat tasks resources {task}` \
-             and `moat tasks resize {task} --memory <size>` (up to {ceiling}).",
+             and `moat tasks resize {task} --memory <size>` (up to {ceiling}).\n\
+             - Ask for about 1.5 times the memory peak that `moat tasks resources` shows, \
+             rounded up to whole Gi.\n\
+             - `--storage`, `--docker` and a decrease rebuild the sandbox and need `--yes`.\n\
+             - A resize lasts for this task. When the repository needs the size every time, \
+             set `resources` in its `.moatless/workspaces.json`: `requests.memory` near typical \
+             use (512Mi to 2Gi for most repositories), `limits.memory` at the peak times 1.5, \
+             and `storage` for the workspace volume.",
             task = inputs.task_id
         ));
     }
@@ -624,6 +631,7 @@ mod tests {
             sized.contains("`moat tasks resize t1 --memory <size>` (up to memory 32Gi, cpu 8)."),
             "{sized}"
         );
+        assert!(sized.contains("`.moatless/workspaces.json`"), "{sized}");
     }
 
     #[test]
