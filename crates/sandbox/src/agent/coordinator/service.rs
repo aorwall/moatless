@@ -977,12 +977,12 @@ impl CoordinatorService {
         fork: Option<ForkSource>,
         switch_harness: bool,
     ) -> Result<Input, String> {
-        // Resolve system prompt from backend, falling back to the cached prompt
-        // when a later fetch fails.
-        let system_prompt = fetch_system_prompt(
+        let continues_session = !start_fresh && fork.is_none() && !switch_harness;
+        let system_prompt = session_system_prompt(
             self.backend_client.as_ref(),
             &self.config.task_id,
             &self.system_prompt_cache,
+            continues_session,
         )
         .await;
 
@@ -1060,14 +1060,20 @@ impl CoordinatorService {
     }
 }
 
-/// Fetch the assembled append-system-prompt from the backend. On failure, fall
-/// back to whatever was last cached in this pod. Cache is purely a resilience
-/// layer: every successful fetch refreshes it.
-async fn fetch_system_prompt(
+/// The append-system-prompt for a Turn: the cached one when the Turn continues
+/// the session, else a fresh fetch that replaces the cache (falling back to it).
+///
+/// A `--resume` respawn that fetched again would send a changed `system`, which
+/// invalidates the prompt cache and the session's preserved thinking blocks.
+pub(super) async fn session_system_prompt(
     backend_client: &dyn BackendClient,
     task_id: &str,
     system_prompt_cache: &RwLock<Option<String>>,
+    continues_session: bool,
 ) -> Option<String> {
+    if continues_session && let Some(prompt) = system_prompt_cache.read().await.clone() {
+        return Some(prompt);
+    }
     match backend_client.get_system_prompt(task_id).await {
         Ok(prompt) => {
             *system_prompt_cache.write().await = Some(prompt.clone());

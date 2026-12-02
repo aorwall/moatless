@@ -50,8 +50,8 @@ pub struct TaskContext {
     restart_note: Arc<std::sync::Mutex<Option<String>>>,
     /// Tracks credential failures observed on this task's agent stderr.
     pub credential_failures: CredentialFailureDetector,
-    /// Last system prompt fetched for this task. Used as a fallback when
-    /// `BackendClient::get_system_prompt` fails on a subsequent run.
+    /// The system prompt of this task's current agent session; see
+    /// `agent::coordinator::service::session_system_prompt`.
     pub system_prompt_cache: Arc<RwLock<Option<String>>>,
 }
 

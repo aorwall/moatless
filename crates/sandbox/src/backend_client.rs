@@ -113,9 +113,9 @@ pub trait BackendClient: Send + Sync {
         Ok(GetCredentialsResponse::default())
     }
 
-    /// Fetch the assembled append-system-prompt for a task. Called once per
-    /// agent run; the result is cached locally as a fallback for transient gRPC
-    /// failures.
+    /// Fetch the assembled append-system-prompt for a task. Called when an
+    /// agent session starts; the sandbox keeps the result for the session's
+    /// later Turns.
     async fn get_system_prompt(&self, _task_id: &str) -> Result<String, tonic::Status> {
         Ok(String::new())
     }

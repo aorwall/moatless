@@ -73,8 +73,8 @@ queue length.
 ### Bound every duration someone else controls
 
 Clamp a `Retry-After`, cooldown, backoff, poll interval or lease that an
-upstream, a user or a stored row supplies: a hub's `Retry-After: 349693` once
-held six review Turns open for hours (#1443). A database call has a `statement_timeout`, and
+upstream, a user or a stored row supplies: an unclamped `Retry-After` from a hub
+holds a Turn open for hours. A database call has a `statement_timeout`, and
 a migration sets `lock_timeout` and finishes inside the backend's startup probe
 window, or a rollout stalls the replica still serving.
 

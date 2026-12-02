@@ -41,14 +41,14 @@ script's `ALWAYS`.
 
 ## Ordering layers in Dockerfile.sandbox-base
 
-**Order layers volatile-last. Keep the Claude and Codex CLI layers at the
-bottom, one CLI per layer, with nothing below them but the closing `WORKDIR`
+**Order layers volatile-last. Keep the agent CLI layers (Codex, Claude, Pi,
+agy) at the bottom, one CLI per layer, with nothing below them but the closing `WORKDIR`
 (see its comment). Add a new tool above them.**
 
-The two CLI pins in `cli-versions.env` are bumped daily and are the most
+The agent CLI pins in `cli-versions.env` are bumped daily and are the most
 frequent reason the 2 GB image rebuilds; a CLI layer in the middle invalidates
 1.23 GB below it — Playwright's 467 MB and Vite+'s 186 MB among them, and
-neither depends on either CLI.
+neither depends on any of the CLIs.
 
 `APT_SECURITY_REFRESH` is the opposite case. It sits near the top and
 invalidates everything, which is what it exists to do: force a full rebuild.
@@ -85,14 +85,14 @@ next run of the tool then fails with ELOOP, "Too many levels of symbolic links".
 Delete a pin when you delete its consumer: a pin nothing consumes still triggers
 a full rebuild when it is bumped.
 
-**The `agent-cli-upgrade` loop bumps `CLAUDE_CLI_VERSION` and
-`CODEX_CLI_VERSION`** (`.moatless/loops/agent-cli-upgrade/LOOP.md`). The
+**The `agent-cli-upgrade` loop bumps the Claude, Codex and Pi CLI pins**
+(`.moatless/loops/agent-cli-upgrade/LOOP.md`). The
 `# renovate:` annotations never run: Renovate is not onboarded here. Do not hand
-it the two pins: its Monday schedule and three-day `minimumReleaseAge` land a
+it these pins: its Monday schedule and three-day `minimumReleaseAge` land a
 CLI up to ten days late, and skip the loop's `agent_transport_e2e.rs` check.
 
-A hand bump moves every file the loop file lists, five for Claude and two for
-Codex: `crates/claude-agent-sdk`'s smoke test fails on a partial bump.
+A hand bump moves every copy the loop file's pin table lists:
+`crates/claude-agent-sdk`'s smoke test fails on a partial bump.
 
 ## Building a recipe
 

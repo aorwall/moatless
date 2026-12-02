@@ -390,8 +390,25 @@ pub async fn build_for_task(
 }
 
 /// Build the full append-system-prompt for the given inputs.
+///
+/// The sections every task shares come first and the per-task ones after, so
+/// the shared text stays one cacheable prefix across tasks.
 pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
-    let mut sections: Vec<String> = Vec::new();
+    let mut sections: Vec<String> = vec![
+        GITHUB_CLI_HINT.to_string(),
+        SANDBOX_TOOLS_PROMPT.to_string(),
+    ];
+    if inputs.decisions_enabled {
+        sections.push(DECISIONS_PROMPT.to_string());
+    }
+    if inputs.artifacts_enabled {
+        sections.push(ARTIFACTS_PROMPT.to_string());
+    }
+    sections.push(FEEDBACK_PROMPT.to_string());
+    match inputs.memory_index {
+        Some(index) => sections.push(format!("{MEMORY_PROMPT}\n\n{index}")),
+        None => sections.push(MEMORY_PROMPT.to_string()),
+    }
 
     let forked = matches!(inputs.parent, Some(ParentTask::ForkedFrom { .. }));
     sections.push(build_task_identity_section(inputs.task_name, forked));
@@ -411,14 +428,6 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
         ));
     }
 
-    if let Some(sp) = inputs.repo_system_prompt {
-        sections.push(sp.to_string());
-    }
-
-    if let Some(sp) = inputs.task_append_system_prompt {
-        sections.push(sp.to_string());
-    }
-
     if let Some(frontend_url) = inputs.frontend_url {
         sections.push(format!(
             "# Task URL\n\nThis task is available at: {}/tasks/{}",
@@ -431,22 +440,17 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
         sections.push(build_parent_task_section(parent));
     }
 
-    sections.push(GITHUB_CLI_HINT.to_string());
-    sections.push(SANDBOX_TOOLS_PROMPT.to_string());
     if !inputs.network_secrets.is_empty() {
         sections.push(build_network_secrets_section(inputs.network_secrets));
     }
-    if inputs.decisions_enabled {
-        sections.push(DECISIONS_PROMPT.to_string());
+
+    if let Some(sp) = inputs.repo_system_prompt {
+        sections.push(sp.to_string());
     }
-    if inputs.artifacts_enabled {
-        sections.push(ARTIFACTS_PROMPT.to_string());
+
+    if let Some(sp) = inputs.task_append_system_prompt {
+        sections.push(sp.to_string());
     }
-    match inputs.memory_index {
-        Some(index) => sections.push(format!("{MEMORY_PROMPT}\n\n{index}")),
-        None => sections.push(MEMORY_PROMPT.to_string()),
-    }
-    sections.push(FEEDBACK_PROMPT.to_string());
 
     sections.join("\n\n")
 }
@@ -736,6 +740,39 @@ mod tests {
         assert!(
             repo_idx < trigger_idx,
             "repo prompt must come before trigger prompt"
+        );
+    }
+
+    #[test]
+    fn per_task_sections_follow_every_shared_section() {
+        let shared = build_append_system_prompt(&PromptInputs {
+            decisions_enabled: true,
+            artifacts_enabled: true,
+            ..base_inputs("task-1")
+        });
+        let per_task = build_append_system_prompt(&PromptInputs {
+            task_name: Some("Named"),
+            task_user: Some("alice"),
+            frontend_url: Some("https://moatless.example.com"),
+            network_secrets: &[("KEY".to_string(), vec!["api.example.com".to_string()])],
+            repo_system_prompt: Some("REPO PROMPT TEXT"),
+            task_append_system_prompt: Some("TRIGGER PROMPT TEXT"),
+            decisions_enabled: true,
+            artifacts_enabled: true,
+            ..base_inputs("task-2")
+        });
+        let prefix = &shared[..shared.find("# Required First Actions").unwrap()];
+        for heading in [
+            "# GitHub Access",
+            "# Cheap Decisions",
+            "# Artifacts",
+            "# Memory",
+        ] {
+            assert!(prefix.contains(heading), "{heading} is per-task:\n{shared}");
+        }
+        assert!(
+            per_task.starts_with(prefix),
+            "the shared sections must be one prefix:\n{per_task}"
         );
     }
 

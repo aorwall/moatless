@@ -577,10 +577,10 @@ pub(super) async fn enqueue_sandbox_message(
 
 /// Build and return the assembled append-system-prompt for a task.
 ///
-/// Fetched for every turn, but a live harness session reads it only when it is
-/// spawned, so a resumed turn learns of memory changes from
+/// The sandbox fetches it when a session starts and keeps it for the session's
+/// later turns, so a resumed turn learns of memory changes from
 /// [`preload_changes`](moatless_tasks::memory::preload::preload_changes)
-/// instead. The sandbox caches the result as the fallback for a later failure.
+/// instead.
 pub(super) async fn get_system_prompt(
     service: &BackendSandboxServiceImpl,
     request: Request<GetSystemPromptRequest>,

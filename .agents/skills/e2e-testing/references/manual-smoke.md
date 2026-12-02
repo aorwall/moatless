@@ -18,7 +18,7 @@ change in the fixture application. Read `moat messages list <task-id> --full`,
 agent state, and actual output. Task status stays Open after agent completion;
 never poll for it to leave Open as a completion check.
 
-`moat tasks status` no longer lists servers or preview URLs. List the workspace's
+`moat tasks status` does not list servers or preview URLs. List the workspace's
 Scripts and start one with `moat tasks scripts list` / `moat tasks scripts run
 <name>`; its output is in its terminal in the T3 UI, not `moat tasks logs`. A
 Script with a `port` earns a preview tab in the T3 UI (Kubernetes only — Docker

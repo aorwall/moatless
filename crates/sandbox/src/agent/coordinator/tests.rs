@@ -36,7 +36,7 @@ use crate::events::GrpcEventPublisher;
 use crate::outbox::EventOutbox;
 
 use super::seam::context_recovery_prompt;
-use super::service::build_resume;
+use super::service::{build_resume, session_system_prompt};
 use super::{Coordinator, CoordinatorService};
 
 mod acks;
@@ -50,4 +50,5 @@ mod service_retry;
 mod service_stop;
 mod service_turns;
 mod service_wakeup;
+mod system_prompt;
 mod turn_events;
