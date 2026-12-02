@@ -97,8 +97,8 @@ jobs:
     name: Detect changes
     runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
     # Only workflow_dispatch bypasses change detection. On a PR paths-filter
-    # diffs against the base ref, so a docs-only PR runs no clippy and no
-    # TypeScript type-check.
+    # diffs against the base ref, so a docs-only PR runs no clippy, no Rust
+    # tests and no TypeScript type-check.
     # A PR that a bot outside `vars.TRUSTED_AGENT_BOTS` (a JSON array of logins,
     # the agent identities) triggered, such as Renovate, builds and
     # tests nothing: skipping this job skips every
@@ -118,6 +118,7 @@ jobs:
       actions: read
     outputs:
       rust: ${{ steps.filter.outputs.rust }}
+      rust-checks: ${{ steps.filter.outputs.rust-checks }}
       typescript: ${{ steps.filter.outputs.typescript }}
       skill-scripts: ${{ steps.filter.outputs.skill-scripts }}
       docker-backend: ${{ steps.filter.outputs.docker-backend }}
@@ -190,6 +191,28 @@ jobs:
               - '.cargo/config.toml'
               - '.sqlx/**'
               - 'scripts/sqlx-prepare.sh'
+            # Gates `rust-clippy` and `rust-test` on a PR: `rust` plus what those
+            # jobs read but no image contains. Kept apart from `rust` rather
+            # than widening it, because `rust` also publishes the backend image.
+            rust-checks:
+              - 'crates/**'
+              - 'tooling/**'
+              - 'Cargo.toml'
+              - 'Cargo.lock'
+              - '.cargo/config.toml'
+              - '.sqlx/**'
+              - 'rust-toolchain.toml'
+              - 'clippy.toml'
+              - 'rustfmt.toml'
+              - '.config/nextest.toml'
+              - 'scripts/sqlx-prepare.sh'
+              - 'scripts/clippy-db-tests.sh'
+              - '.github/scripts/**'
+              - '.github/workflows/ci.yml'
+              # Read by Rust tests; `TEST_INPUT_DIR` in rust-changed-packages.sh
+              # maps each to its crate.
+              - '.moatless/loops/**'
+              - 'docker/git-remote-github.sh'
             skill-scripts:
               - '.agents/skills/**'
               - 'scripts/**'
@@ -467,10 +490,11 @@ jobs:
         run: ./.github/scripts/check-playwright-pins.sh
 
   # ── Rust lint + tests ──
-  # The review gate, and the whole workspace every time: clippy and the test
-  # suites are not a publish gate — nothing downstream consumes them. The build
-  # jobs only compile, so this stays the one place `-D warnings` and `cargo
-  # test` run, matching the lines CLAUDE.md mandates locally.
+  # The review gate, and the whole workspace whenever `rust-checks` matches a
+  # PR: clippy and the test suites are not a publish gate — nothing downstream
+  # consumes them. The build jobs only compile, so this stays the one place
+  # `-D warnings` and `cargo test` run, matching the lines CLAUDE.md mandates
+  # locally.
   #
   # Cache: seeded from `main` (`save-if` below) and restore-only on PRs, so many
   # concurrent PRs share one entry instead of each writing a multi-GB copy into
@@ -491,7 +515,7 @@ jobs:
     if: >-
       !cancelled() &&
       (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor)) &&
-      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'pull_request' && needs.detect-changes.outputs.rust-checks == 'true') ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     container:
@@ -658,7 +682,7 @@ jobs:
     if: >-
       !cancelled() &&
       (github.event_name != 'pull_request' || !endsWith(github.triggering_actor, '[bot]') || contains(fromJSON(vars.TRUSTED_AGENT_BOTS || '[]'), github.triggering_actor)) &&
-      (github.event_name == 'pull_request' ||
+      ((github.event_name == 'pull_request' && needs.detect-changes.outputs.rust-checks == 'true') ||
        (github.event_name == 'push' && github.ref == 'refs/heads/main'))
     runs-on: ${{ vars.CI_DOCKER_RUNNER_LARGE || 'ubuntu-latest' }}
     container:
@@ -869,8 +893,8 @@ jobs:
   # compile per architecture against one warm `target/`.
   # Which binaries get built is the closure the changed files actually publish.
   #
-  # Off on PRs: nothing a PR gates on consumes these binaries. `rust-checks`
-  # already compiles the workspace under clippy and tests, and the TS client
+  # Off on PRs: nothing a PR gates on consumes these binaries. `rust-clippy`
+  # and `rust-test` already compile the workspace, and the TS client
   # generated from `--dump-openapi` is committed, so the TypeScript type-check
   # runs without it. The cost is that a PR changing API types without re-running
   # `cd packages/api-client && bun run generate:client` fails on main, not on

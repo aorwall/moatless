@@ -69,10 +69,24 @@ if grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|clippy\.toml|\.cargo
     emit_all "workspace manifest, toolchain or CI tooling changed"
 fi
 
+# Repo files outside any crate that a crate's tests read, mapped to that crate.
+# Keep in step with the `rust-checks` filter in ci.yml.
+declare -A TEST_INPUT_DIR=(
+    [".moatless/loops/"]="crates/loops"
+    ["docker/git-remote-github.sh"]="crates/sandbox"
+)
+
 # Map each changed path to the member directory that contains it.
 changed_pkgs=()
 while IFS= read -r file; do
     [ -n "$file" ] || continue
+    for input in "${!TEST_INPUT_DIR[@]}"; do
+        case "$file" in
+            "$input"*)
+                changed_pkgs+=("${DIR_NAME[${TEST_INPUT_DIR[$input]}]}")
+                ;;
+        esac
+    done
     for dir in "${MEMBER_DIRS[@]}"; do
         case "$file" in
             "$dir"/*)
