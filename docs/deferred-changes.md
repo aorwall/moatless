@@ -422,6 +422,15 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | A container in the `dind` sidecar has no memory or CPU limit of its own | `crates/sandbox-k8s/src/pod_builder/containers.rs::DIND_START` runs crun with `--cgroup-manager=disabled`, because the pod's user namespace does not own its cgroup tree; the sidecar's own limits cap every container together | When a test relies on `docker run -m` or `--cpus`, or one container starves the others. Kubernetes would need to delegate the pod's cgroup to its user namespace |
 | The sandbox image ships a root-owned `/tmp/node-compile-cache` | A build step in `docker/Dockerfile.sandbox-base` runs Node as root; a non-root Docker sandbox cannot clear it, so `crates/sandbox/src/init/dirs.rs::reset_tmp` warns on every start and Node skips its compile cache. A Kubernetes pod mounts a fresh `/tmp` and never sees it | When `Dockerfile.sandbox-base` next rebuilds for another reason. Then remove it in the layer that creates it |
 
+## Sandbox isolation
+
+`docs/claude-code-self-hosted-requirements.md` lists these as open.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A sandbox pod shares the node kernel | `crates/sandbox-k8s/src/pod_builder/pod.rs::build_pod` sets no `runtimeClassName`, so a kernel escape from one sandbox reaches the others on its node | When sandboxes run content from people outside the organization, or a node pool can offer gVisor or Kata. Then add a runtime class setting, and measure a large build first: gVisor slows file I/O |
+| The sandbox container has a writable root filesystem | `crates/sandbox-k8s/src/pod_builder/security.rs::app_security_context` sets no `readOnlyRootFilesystem`, so the agent can change the image's files for the life of the pod | When a sandbox needs its image files fixed for the whole task. A read-only root needs writable home, `/tmp` and workspace volumes, and a test that a large build still runs |
+
 ## Role identities
 
 `crates/sandbox-control/src/auto_provision.rs::apply_role_identity` picks a Sandbox's service account from its people's role when its Workspace names none.
