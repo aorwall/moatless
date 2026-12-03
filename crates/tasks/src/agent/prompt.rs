@@ -529,8 +529,9 @@ fn build_network_secrets_section(secrets: &[(String, Vec<String>)]) -> String {
          These environment variables hold a placeholder, not the secret's value. \
          The egress gateway puts the value in place of the placeholder in a request \
          header to the hosts listed:\n\n{list}\n\n\
-         Send a placeholder only in a header, for example \
-         `Authorization: Bearer $KEY`. A placeholder in a URL, a query string or a \
+         Send a placeholder only in a credential header: `Authorization` (for example \
+         `Authorization: Bearer $KEY`), `X-Api-Key`, `Api-Key`, `Private-Token` or \
+         `X-Goog-Api-Key`. A placeholder in any other header, a URL, a query string or a \
          request body is refused, and so is a request that sends it to another host. \
          Outside an egress zone the placeholder does not work. You cannot read these \
          values, and you cannot bind a secret to a host: ask a person to do that, with \
@@ -665,7 +666,7 @@ mod tests {
             prompt.contains("- `LINEAR_API_KEY`: `api.linear.app`, `x.example:8443`"),
             "{prompt}"
         );
-        assert!(prompt.contains("only in a header"), "{prompt}");
+        assert!(prompt.contains("only in a credential header"), "{prompt}");
     }
 
     #[test]

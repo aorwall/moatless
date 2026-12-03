@@ -352,7 +352,8 @@ fn notice_text(
         SecretRequestOutcome::Saved if !hosts.is_empty() => format!(
             "{login} saved the secret `{key}` to the {scope} secrets as a network secret \
              bound to {hosts}. From the next turn, `{key}` holds a placeholder, which \
-             the egress gateway replaces in a request header to those hosts; \
+             the egress gateway replaces in a credential header, such as `Authorization`, \
+             to those hosts; \
              in this turn, `moat secret placeholder {key}` prints it. \
              The value was never shown in the conversation.",
             scope = asked.scope,

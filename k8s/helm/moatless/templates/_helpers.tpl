@@ -959,11 +959,18 @@ resources:
       watched_directory: {path: /etc/envoy-tls}
 {{- end -}}
 
+{{/*
+No request header but the authority: any pod with `pods/log` reads this log,
+and a header carrying a swapped network secret would print its value.
+*/}}
 {{- define "moatless.zoneGatewayAccessLog" -}}
 access_log:
   - name: envoy.access_loggers.stdout
     typed_config:
       "@type": type.googleapis.com/envoy.extensions.access_loggers.stream.v3.StdoutAccessLog
+      log_format:
+        text_format_source:
+          inline_string: "[%START_TIME%] \"%REQ(:METHOD)% %REQ(X-ENVOY-ORIGINAL-PATH?:PATH)% %PROTOCOL%\" %RESPONSE_CODE% %RESPONSE_FLAGS% %BYTES_RECEIVED% %BYTES_SENT% %DURATION% %DOWNSTREAM_REMOTE_ADDRESS_WITHOUT_PORT% \"%REQ(:AUTHORITY)%\" \"%UPSTREAM_HOST%\"\n"
 {{- end -}}
 
 {{- define "moatless.zoneGatewayAuthzPerRoute" -}}

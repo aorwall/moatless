@@ -1,6 +1,7 @@
-//! Network secrets in a zone request: each placeholder in a header, or in the
-//! decoded credentials of `Authorization: Basic`, becomes its secret's value,
-//! for a host the secret is bound to.
+//! Network secrets in a zone request: each placeholder in a
+//! [`CREDENTIAL_HEADERS`] header, or in the decoded credentials of
+//! `Authorization: Basic`, becomes its secret's value, for a host the secret is
+//! bound to.
 
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
@@ -28,6 +29,17 @@ const SECRET_CACHE_TTL: Duration = Duration::from_secs(30);
 /// Entries held before the cache is emptied.
 const SECRET_CACHE_CAPACITY: usize = 4096;
 
+/// The only headers a placeholder is swapped in. Deliberately not any header:
+/// the gateway access log prints `user-agent` and `x-forwarded-for`, and an
+/// upstream may echo a header back, either of which hands the agent the value.
+pub(crate) const CREDENTIAL_HEADERS: &[&str] = &[
+    "authorization",
+    "x-api-key",
+    "api-key",
+    "private-token",
+    "x-goog-api-key",
+];
+
 /// Why a request's placeholders cannot be swapped.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SwapError {
@@ -36,6 +48,11 @@ pub(crate) enum SwapError {
          in a request header"
     )]
     OutsideHeaders,
+    #[error(
+        "A network secret placeholder is in the {0} header; the gateway replaces it only in \
+         Authorization, X-Api-Key, Api-Key, Private-Token or X-Goog-Api-Key"
+    )]
+    NotCredentialHeader(String),
     #[error("{0} is not a network secret placeholder this sandbox was given")]
     Unknown(String),
     #[error("The network secret {key} is not bound to {host}")]
@@ -49,6 +66,7 @@ impl SwapError {
     pub(crate) fn outcome(&self) -> &'static str {
         match self {
             Self::OutsideHeaders => "secret_outside_headers",
+            Self::NotCredentialHeader(_) => "secret_not_credential_header",
             Self::Unknown(_) => "secret_unknown",
             Self::HostNotAllowed { .. } => "secret_host_not_allowed",
             Self::Lookup(_) => "lookup_failed",
@@ -264,15 +282,23 @@ fn basic_credentials(name: &str, value: &str) -> Option<String> {
     String::from_utf8(BASIC_DECODER.decode(encoded.trim()).ok()?).ok()
 }
 
-/// Refuses a placeholder in the path, query string included, or the body:
-/// the gateway would send it on unchanged.
+/// Refuses a placeholder in the path, query string included, or the body,
+/// which the gateway would send on unchanged, and one in a header outside
+/// [`CREDENTIAL_HEADERS`].
 fn outside_headers(request: &ZoneRequest) -> Result<(), SwapError> {
     if placeholders(request.path.as_bytes()).next().is_some()
         || placeholders(&request.body).next().is_some()
     {
         return Err(SwapError::OutsideHeaders);
     }
-    Ok(())
+    match request.headers.iter().find(|(name, value)| {
+        !name.starts_with(':')
+            && !CREDENTIAL_HEADERS.contains(&name.as_str())
+            && placeholders(value.as_bytes()).next().is_some()
+    }) {
+        Some((name, _)) => Err(SwapError::NotCredentialHeader(name.clone())),
+        None => Ok(()),
+    }
 }
 
 /// Each run of `[A-Za-z0-9_]` in `bytes` that starts with `msk_` and has a

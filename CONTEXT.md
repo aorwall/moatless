@@ -147,8 +147,9 @@ request against the caller pod's own zone, which must name that gateway.
 **Network secret**:
 A user or global secret bound to hosts (`allowedHosts`). A pod holds a
 placeholder, `msk_<KEY>_<mac>`, valid only for its own Sandbox. The **Zone
-gateway**'s check puts the value in place of the placeholder in a request
-header, or in the decoded credentials of `Authorization: Basic`, to a bound
+gateway**'s check puts the value in place of the placeholder in a credential
+header (`CREDENTIAL_HEADERS`), or in the decoded credentials of
+`Authorization: Basic`, to a bound
 host that the zone routes, and refuses it anywhere else. Only a person binds
 hosts; a sandbox token cannot bind them, change such a secret, or write a
 global secret. No secret is bound to a GitHub or model API host, and none
