@@ -122,9 +122,6 @@
   "wildcard-projection::moatless_tasks::task_listing::listed_dao::statement uses SELECT * x2",
   "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::find_by_id uses SELECT * x1",
   "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::repository::dao::impl RepositoryDao for PgRepositoryDao::find_by_id uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::repository::dao::impl RepositoryDao for PgRepositoryDao::find_by_normalized_remote_url uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::repository::dao::impl RepositoryDao for PgRepositoryDao::list_all uses SELECT * x1",
   "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_primary_repo uses SELECT * x1",
   "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_repos uses SELECT * x1",
   "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_repos_for_workspaces uses SELECT * x1"

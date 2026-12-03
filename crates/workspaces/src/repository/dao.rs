@@ -70,7 +70,7 @@ impl RepositoryDao for PgRepositoryDao {
         let access =
             moatless_core::db::access_control::access_filter(ScopedEntity::Repository, "", 2);
         let sql = format!(
-            "SELECT * FROM repositories \
+            "SELECT {REPOSITORY_COLUMNS} FROM repositories \
              WHERE id = $1 \
              AND (deleted IS NULL OR deleted = false) \
              AND {}",
@@ -89,7 +89,7 @@ impl RepositoryDao for PgRepositoryDao {
         let access =
             moatless_core::db::access_control::access_filter(ScopedEntity::Repository, "", 1);
         let sql = format!(
-            "SELECT * FROM repositories \
+            "SELECT {REPOSITORY_COLUMNS} FROM repositories \
              WHERE (deleted IS NULL OR deleted = false) \
              AND {} \
              ORDER BY name ASC",
@@ -237,8 +237,8 @@ impl RepositoryDao for PgRepositoryDao {
         // Normalize the stored URL the same way `normalize_remote_url` does:
         // trim, strip trailing slashes, drop a trailing `.git`, strip trailing
         // slashes again, then lowercase. Scope the lookup to one access owner.
-        let row: Option<RepositoryRow> = sqlx::query_as(
-            r#"SELECT * FROM repositories
+        let sql = format!(
+            r#"SELECT {REPOSITORY_COLUMNS} FROM repositories
                WHERE (deleted IS NULL OR deleted = false)
                  AND lower(
                        regexp_replace(
@@ -250,13 +250,14 @@ impl RepositoryDao for PgRepositoryDao {
                  AND scope = $2
                  AND owner_user_id IS NOT DISTINCT FROM $3
                ORDER BY created_at ASC NULLS LAST
-               LIMIT 1"#,
-        )
-        .bind(url_key)
-        .bind(scope.as_str())
-        .bind(owner_user_id)
-        .fetch_optional(&self.0)
-        .await?;
+               LIMIT 1"#
+        );
+        let row: Option<RepositoryRow> = sqlx::query_as(AssertSqlSafe(sql))
+            .bind(url_key)
+            .bind(scope.as_str())
+            .bind(owner_user_id)
+            .fetch_optional(&self.0)
+            .await?;
         Ok(row.map(Repository::from))
     }
 

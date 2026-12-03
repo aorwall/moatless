@@ -34,8 +34,8 @@ pub struct RepositoryPatch {
 
 /// Row from the `repositories` table.
 ///
-/// Physical run-config columns remain on this table for database compatibility
-/// and are excluded from this model (`SELECT *` + `FromRow` ignore them).
+/// Physical run-config columns remain on this table for database compatibility;
+/// `REPOSITORY_COLUMNS` in `repository::dao` selects only the mapped ones.
 #[derive(sqlx::FromRow, Debug, Clone)]
 pub struct RepositoryRow {
     pub id: String,

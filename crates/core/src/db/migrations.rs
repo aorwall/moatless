@@ -450,14 +450,14 @@ mod tests {
     /// Pods of the previous release keep serving after a migration, so it must
     /// keep every table and column they read or write: 0202's rename failed
     /// each old task read. Add the new name; drop the old one in a later
-    /// migration marked `-- contract:` naming the release that stopped using it.
+    /// migration marked `-- contract-after: #<PR>` (crates/core/AGENTS.md).
     #[test]
     fn no_migration_breaks_the_previous_release() {
         let migrations = sqlx::migrate!();
 
         for migration in migrations.iter() {
             let sql = migration.sql.as_str();
-            if migration.version <= BASELINE || sql.contains("-- contract:") {
+            if migration.version <= BASELINE || sql.contains("-- contract-after:") {
                 continue;
             }
             let breaking = breaking_statements(sql);
