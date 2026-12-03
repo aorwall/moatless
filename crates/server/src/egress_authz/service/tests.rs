@@ -22,22 +22,27 @@ impl SandboxPods for Pods {
     async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
         Ok(match ip.to_string().as_str() {
             SANDBOX_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-1".into(),
                 network_profile: Some("smoke".into()),
             }),
             "10.0.1.6" => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-2".into(),
                 network_profile: Some("sealed-egress".into()),
             }),
             USER_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-3".into(),
                 network_profile: Some("user".into()),
             }),
             AUDIT_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-4".into(),
                 network_profile: Some("audit".into()),
             }),
             TEAM_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-5".into(),
                 network_profile: Some("team".into()),
             }),
@@ -116,7 +121,7 @@ fn authz(profile: Option<&'static str>) -> EgressAuthz {
 fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
     EgressAuthz::new(
         zones(),
-        CachedPods::new(Arc::new(Pods)),
+        Arc::new(CachedPods::new(Arc::new(Pods))),
         Arc::new(Callers),
         Arc::new(Grants(grant)),
         None,
@@ -318,7 +323,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
     let authz = |grant: WorkspaceIdentityGrant| {
         EgressAuthz::new(
             zones(),
-            CachedPods::new(Arc::new(Pods)),
+            Arc::new(CachedPods::new(Arc::new(Pods))),
             Arc::new(Callers),
             Arc::new(Grants(Some(grant))),
             Some(Arc::clone(&services)),
@@ -579,7 +584,7 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
     workspaces.expect_resolve().returning(|_| Ok(None));
     EgressAuthz::new(
         zones(),
-        CachedPods::new(Arc::new(Pods)),
+        Arc::new(CachedPods::new(Arc::new(Pods))),
         Arc::new(Callers),
         Arc::new(Grants(Some(WorkspaceIdentityGrant {
             profile: Some("smoke".into()),

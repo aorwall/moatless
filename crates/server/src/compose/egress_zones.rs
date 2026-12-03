@@ -9,15 +9,25 @@ use super::Ports;
 use crate::egress_authz::{CachedPods, EgressAuthz, K8sSandboxPods, NetworkSecrets};
 use crate::service_proxy::ServiceProxyGateway;
 
-/// The service and the port and token it is served with, or `None` when the
-/// deployment defines no zone or runs sandboxes outside Kubernetes.
+/// The zones' `ext_authz` service, with what serves it.
+pub(crate) struct ZoneAuthz {
+    pub port: u16,
+    pub token: String,
+    pub authz: Arc<EgressAuthz>,
+    /// The service's pod cache, for `spawn_pod_departures` to evict from.
+    pub pods: Arc<CachedPods>,
+    pub k8s: K8sClient,
+}
+
+/// The service, or `None` when the deployment defines no zone or runs
+/// sandboxes outside Kubernetes.
 pub(crate) fn egress_authz(
     config: &Config,
     ports: &Ports,
     k8s: Option<&K8sClient>,
     services: Arc<ServiceProxyGateway>,
     network_secrets: Arc<NetworkSecrets>,
-) -> Option<(u16, String, Arc<EgressAuthz>)> {
+) -> Option<ZoneAuthz> {
     let authz = config.sandbox.profiles.authz()?;
     let Some(k8s) = k8s else {
         tracing::warn!(
@@ -31,9 +41,10 @@ pub(crate) fn egress_authz(
         ports.sandbox_graph.token_generations(),
         config.sandbox.task_token_keys.clone(),
     ));
+    let pods = Arc::new(CachedPods::new(Arc::new(K8sSandboxPods(k8s.clone()))));
     let service = EgressAuthz::new(
         config.sandbox.profiles.clone(),
-        CachedPods::new(Arc::new(K8sSandboxPods(k8s.clone()))),
+        pods.clone(),
         callers,
         moatless_workspaces::compose::workspace_grants(
             ports.pool.clone(),
@@ -43,5 +54,11 @@ pub(crate) fn egress_authz(
         Some(network_secrets),
     )
     .with_storage_host(config.s3.bucket_host());
-    Some((authz.port, authz.token.clone(), Arc::new(service)))
+    Some(ZoneAuthz {
+        port: authz.port,
+        token: authz.token.clone(),
+        authz: Arc::new(service),
+        pods,
+        k8s: k8s.clone(),
+    })
 }

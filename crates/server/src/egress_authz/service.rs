@@ -171,7 +171,7 @@ impl ZoneCallers for SandboxCallers {
 /// Answers each zone gateway's checks.
 pub(crate) struct EgressAuthz {
     profiles: SandboxProfiles,
-    pods: CachedPods,
+    pods: Arc<CachedPods>,
     callers: Arc<dyn ZoneCallers>,
     grants: Arc<dyn GrantReader>,
     /// `None` refuses every `/proxy/{service}` route.
@@ -198,7 +198,7 @@ struct Seen {
 impl EgressAuthz {
     pub(crate) fn new(
         profiles: SandboxProfiles,
-        pods: CachedPods,
+        pods: Arc<CachedPods>,
         callers: Arc<dyn ZoneCallers>,
         grants: Arc<dyn GrantReader>,
         services: Option<Arc<ServiceProxyGateway>>,
