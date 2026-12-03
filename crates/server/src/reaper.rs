@@ -19,9 +19,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::reaper_decisions::{
-    CloseDecision, ReapDecision, decide_close, decide_cold, decide_reap, decide_settle,
-    fold_latest_activity, fold_reap_floor, fold_ttl_minutes, preview_holds_the_sandbox,
-    silent_since,
+    CloseDecision, OpenTurnCheck, ReapDecision, agent_turn_is_over, check_open_turn, decide_close,
+    decide_cold, decide_reap, decide_settle, fold_latest_activity, fold_reap_floor,
+    fold_ttl_minutes, preview_holds_the_sandbox, silent_since,
 };
 
 use crate::event_handler::agent_handlers::AgentErrorPorts;
@@ -53,6 +53,8 @@ use sandbox_proto::client::SandboxConnector;
 /// Set above normal turn latency, so only a turn whose terminal event was
 /// genuinely lost (e.g. dropped during a database outage) gets force-closed.
 const RECONCILE_STUCK_TURN_THRESHOLD_SECS: i64 = 5 * 60;
+
+const UNRESPONSIVE_TURNS: &str = "moatless_sandbox_unresponsive_turns";
 
 /// How long an orphaned turn stays `interrupted`, resumable by a replacement
 /// pod's `recover_interrupted_run`, before the reaper closes it as `error`.
@@ -219,6 +221,10 @@ impl TaskReaper {
             "inbox_stranded_rewakes_total",
             "Open tasks re-woken because a pending message had no turn to take it"
         );
+        metrics::describe_gauge!(
+            UNRESPONSIVE_TURNS,
+            "Turns open past the stuck floor whose running sandbox's agent did not answer, as of the last reap cycle"
+        );
         metrics::describe_counter!(
             "task_turns_disagreed_total",
             "Heartbeats reporting a run the turn row says already ended — a coordinator defect, not a lost event"
@@ -259,6 +265,8 @@ impl TaskReaper {
                         }
                     }
                     Ok(false) => {
+                        // Only the leader's value is current; a former leader's would linger.
+                        metrics::gauge!(UNRESPONSIVE_TURNS).set(0.0);
                         debug!(identity = %identity, "Task reaper not leader, skipping cycle");
                     }
                     Err(e) => {
@@ -297,18 +305,22 @@ impl TaskReaper {
 
         // Tasks whose latest turn is stuck `active` past the floor.
         let cutoff = Utc::now() - chrono::Duration::seconds(RECONCILE_STUCK_TURN_THRESHOLD_SECS);
-        let stuck_turns = match self.task_turns.list_unclosed_active_turns(cutoff).await {
-            Ok(v) => v,
-            Err(e) => {
-                warn!(error = %e, "reconcile: failed to list unclosed active turns");
-                Vec::new()
-            }
-        };
+        let stuck_turns = self
+            .task_turns
+            .list_unclosed_active_turns(cutoff)
+            .await
+            .inspect_err(|e| warn!(error = %e, "reconcile: failed to list unclosed active turns"))
+            .ok();
 
         // Close turns left stuck `active` by a lost terminal event.
         // Independent of the idle/close passes below and best-effort, so a
-        // failure here never blocks them.
-        self.reconcile_orphaned_turns(&live_ids, &stuck_turns).await;
+        // failure here never blocks them. A cycle that measured nothing, here
+        // or in the LISTs above, leaves the gauge at its last count deliberately:
+        // a 0 would clear the alert on no evidence.
+        if let Some(stuck) = &stuck_turns {
+            let unresponsive = self.reconcile_orphaned_turns(&live_ids, stuck).await;
+            metrics::gauge!(UNRESPONSIVE_TURNS).set(unresponsive as f64);
+        }
 
         // The converse: turns closed while their run kept going. Same
         // best-effort contract.
@@ -694,7 +706,7 @@ impl TaskReaper {
             };
             // The live status rules out a turn parked on a question, which
             // also emits nothing while it waits.
-            let Some(status) = agent_status_snapshot(self.connector.as_ref(), task_id).await else {
+            let Ok(status) = agent_status_snapshot(self.connector.as_ref(), task_id).await else {
                 continue;
             };
             if status.status != "running" {
@@ -888,7 +900,7 @@ impl TaskReaper {
         // working keeps it, since the pod hosts every Member's process; an
         // unreadable status falls through.
         for member in &sandbox.members {
-            let Some(status) = agent_status_snapshot(self.connector.as_ref(), member).await else {
+            let Ok(status) = agent_status_snapshot(self.connector.as_ref(), member).await else {
                 continue;
             };
             if agent_holds_the_sandbox(&status.status) {
@@ -986,10 +998,14 @@ fn log_reaper_stats(stats: ReaperStats) {
 /// a `running` or undetermined agent is left alone. An unanswered orphan is
 /// interrupted first; see [`orphaned_turn_action`].
 impl TaskReaper {
-    async fn reconcile_orphaned_turns(&self, live_task_ids: &[String], stuck: &[UnclosedTurn]) {
-        if stuck.is_empty() {
-            return;
-        }
+    /// Returns how many `stuck` turns run in a live sandbox whose agent did not
+    /// answer.
+    async fn reconcile_orphaned_turns(
+        &self,
+        live_task_ids: &[String],
+        stuck: &[UnclosedTurn],
+    ) -> usize {
+        let mut unresponsive = 0;
 
         let running: HashSet<&str> = live_task_ids.iter().map(String::as_str).collect();
 
@@ -1003,12 +1019,18 @@ impl TaskReaper {
             }
             let in_live_sandbox = running.contains(turn.task_id.as_str());
             let agent_status = if in_live_sandbox {
-                // Sandbox is up — only orphaned if the agent has gone terminal.
-                // Unknown status ⇒ conservative skip (treat as possibly live).
-                match agent_status_snapshot(self.connector.as_ref(), &turn.task_id).await {
-                    Some(resp) if agent_turn_is_over(&resp.status) => Some(resp.status),
-                    _ => {
+                let snapshot = agent_status_snapshot(self.connector.as_ref(), &turn.task_id).await;
+                let status = snapshot.as_ref().ok().map(|resp| resp.status.clone());
+                match check_open_turn(status.as_deref()) {
+                    OpenTurnCheck::Over => status,
+                    OpenTurnCheck::Live => {
                         debug!(task_id = %turn.task_id, "reconcile: turn still live, skipping");
+                        continue;
+                    }
+                    OpenTurnCheck::Unresponsive => {
+                        let error = snapshot.err().unwrap_or_default();
+                        warn!(task_id = %turn.task_id, %error, "reconcile: sandbox agent did not answer");
+                        unresponsive += 1;
                         continue;
                     }
                 }
@@ -1020,6 +1042,7 @@ impl TaskReaper {
             self.close_orphaned_turn(turn, in_live_sandbox, agent_status.as_deref())
                 .await;
         }
+        unresponsive
     }
 
     /// Reconcile turns closed while a new run, whose ack and `taskTurn.active`
@@ -1044,7 +1067,7 @@ impl TaskReaper {
                 continue;
             }
 
-            let Some(status) = agent_status_snapshot(self.connector.as_ref(), &turn.task_id).await
+            let Ok(status) = agent_status_snapshot(self.connector.as_ref(), &turn.task_id).await
             else {
                 // Unreachable is not evidence of anything. Same conservative
                 // reading as the orphaned-turn pass.
@@ -1236,35 +1259,20 @@ fn orphaned_turn_action(turn: &UnclosedTurn, now: DateTime<Utc>) -> OrphanedTurn
     }
 }
 
-/// Whether a live agent status means the turn it was running has ended.
-///
-/// `waiting` does not: the run is parked mid-turn and resumes when the answer
-/// lands. The sandbox under it may still be reclaimed — see
-/// [`agent_holds_the_sandbox`].
-fn agent_turn_is_over(status: &str) -> bool {
-    matches!(status, "idle" | "stopped")
-}
-
-/// Live agent status straight from the sandbox, `None` when unreachable (no
-/// client, gRPC error).
+/// Live agent status straight from the sandbox, or why it could not be read
+/// (no client, gRPC error).
 async fn agent_status_snapshot(
     connector: &dyn SandboxConnector,
     task_id: &str,
-) -> Option<sandbox_proto::GetAgentStatusResponse> {
-    let client = match connector.sandbox_client(task_id).await {
-        Ok(c) => c,
-        Err(e) => {
-            debug!(task_id, error = %e, "reconcile: no sandbox client for status check");
-            return None;
-        }
-    };
-    match client.get_agent_status_for_task(Some(task_id)).await {
-        Ok(resp) => Some(resp),
-        Err(e) => {
-            debug!(task_id, error = %e, "reconcile: get_agent_status failed");
-            None
-        }
-    }
+) -> Result<sandbox_proto::GetAgentStatusResponse, String> {
+    let client = connector
+        .sandbox_client(task_id)
+        .await
+        .map_err(|e| format!("no sandbox client: {e}"))?;
+    client
+        .get_agent_status_for_task(Some(task_id))
+        .await
+        .map_err(|e| format!("get_agent_status failed: {e}"))
 }
 
 /// Outcome of evaluating a labeled sandbox resource for orphan GC.

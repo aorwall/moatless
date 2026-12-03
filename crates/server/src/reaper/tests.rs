@@ -267,6 +267,17 @@ fn a_waiting_agents_turn_is_not_over() {
     assert!(!agent_turn_is_over("running"));
 }
 
+/// Only a sandbox that does not answer counts toward
+/// `moatless_sandbox_unresponsive_turns`; a long turn is live, not stuck.
+#[test]
+fn an_open_turn_is_unresponsive_only_when_the_agent_does_not_answer() {
+    assert_eq!(check_open_turn(None), OpenTurnCheck::Unresponsive);
+    assert_eq!(check_open_turn(Some("running")), OpenTurnCheck::Live);
+    assert_eq!(check_open_turn(Some("waiting")), OpenTurnCheck::Live);
+    assert_eq!(check_open_turn(Some("idle")), OpenTurnCheck::Over);
+    assert_eq!(check_open_turn(Some("stopped")), OpenTurnCheck::Over);
+}
+
 fn ts(seconds_ago: i64) -> DateTime<Utc> {
     Utc::now() - chrono::Duration::seconds(seconds_ago)
 }

@@ -25,6 +25,36 @@ pub(crate) fn is_terminal_agent_sub_type(sub_type: &str) -> bool {
     matches!(sub_type, "completed" | "stopped" | "error")
 }
 
+/// Whether a live agent status means the turn it was running has ended.
+///
+/// `waiting` does not: the run is parked mid-turn and resumes when the answer
+/// lands. The sandbox under it may still be reclaimed: see `reaper`'s
+/// `agent_holds_the_sandbox`.
+pub(crate) fn agent_turn_is_over(status: &str) -> bool {
+    matches!(status, "idle" | "stopped")
+}
+
+/// What a running sandbox's agent says about a turn left open past the floor.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum OpenTurnCheck {
+    /// The run ended, so the turn is an orphan to close.
+    Over,
+    /// The run goes on: a long turn, or one parked in `waiting`.
+    Live,
+    /// The agent did not answer, so neither close it nor call it live.
+    Unresponsive,
+}
+
+/// Read a running sandbox's agent status (`None`: no client or a gRPC error)
+/// for the orphaned-turn pass.
+pub(crate) fn check_open_turn(status: Option<&str>) -> OpenTurnCheck {
+    match status {
+        None => OpenTurnCheck::Unresponsive,
+        Some(status) if agent_turn_is_over(status) => OpenTurnCheck::Over,
+        Some(_) => OpenTurnCheck::Live,
+    }
+}
+
 /// Compute the idle-stop floor for a sandbox task, folding the latest agent
 /// run-state into the raw activity floor.
 ///
