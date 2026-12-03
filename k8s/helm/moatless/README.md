@@ -1026,7 +1026,8 @@ Each `gateway.routes` entry is one host, which the zone's pods reach by
 `hostAliases`. Envoy does these steps for a request to it:
 
 1. Terminates TLS with `gateway.tlsSecret`, chosen by SNI. A host with no route
-   fails the handshake.
+   fails the handshake. A request whose `Host` is not that route's host gets
+   404 from Envoy, and the backend refuses it as `host_not_route`.
 2. Asks the backend's ext_authz service, sending the body unless the route
    sets `sendBody: false`. It answers 503 when the backend is unreachable.
 3. Sets the route's `credential.header` from

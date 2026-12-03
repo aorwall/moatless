@@ -29,6 +29,9 @@ pub(crate) struct ZoneRequest {
     /// The gateway passes the connection on as it came: the shared zone
     /// gateway, or a zone gateway's pass-through listener.
     pub pass_through: bool,
+    /// The gateway's `route` context extension: the host whose SNI chose the
+    /// filter chain. `None` on the relay listener and on pass-through.
+    pub route: Option<String>,
     pub source: IpAddr,
     /// `:authority`, with or without a port, or a TLS `ClientHello`'s SNI.
     pub host: String,
@@ -87,6 +90,8 @@ enum Refusal {
     NotGranted(String),
     #[error("The `{zone}` zone does not reach {host}")]
     HostNotAllowed { zone: String, host: String },
+    #[error("This connection's TLS server name is {route}, but its request names {host}")]
+    HostNotRoute { route: String, host: String },
     #[error("The `{zone}` zone opens no tunnel to port {port}")]
     PortNotAllowed { zone: String, port: String },
     #[error(
@@ -114,6 +119,7 @@ impl Refusal {
             Self::Caller(_) => "sandbox_gone",
             Self::NotGranted(_) => "not_granted",
             Self::HostNotAllowed { .. } => "host_not_allowed",
+            Self::HostNotRoute { .. } => "host_not_route",
             Self::PortNotAllowed { .. } => "port_not_allowed",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
@@ -330,11 +336,27 @@ impl EgressAuthz {
                 }
                 seen.observed = Some(refusal.reason());
             }
+        } else if let Some(route) = &request.route {
+            // Deliberately checked before the swap: `NetworkSecrets::swap`
+            // binds on Host, so a mismatch would send Host's secret to the
+            // route's upstream.
+            if !host.eq_ignore_ascii_case(route) {
+                return Err(Refusal::HostNotRoute {
+                    route: route.clone(),
+                    host: host.to_string(),
+                });
+            }
+            if !reaches(zone, host) {
+                return Err(Refusal::HostNotAllowed {
+                    zone: name,
+                    host: host.to_string(),
+                });
+            }
         } else if host.eq_ignore_ascii_case(&zone.gateway_host)
             && request.path.starts_with(PROXY_PREFIX)
         {
             return self.service_route(&name, scope, request).await;
-        } else if !reaches(zone, host) {
+        } else {
             return Err(Refusal::HostNotAllowed {
                 zone: name,
                 host: host.to_string(),

@@ -121,10 +121,12 @@ fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
     )
 }
 
+/// A request on the `smoke` gateway's route chain for its own host.
 fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     ZoneRequest {
         zone: Some("smoke".into()),
         pass_through: false,
+        route: Some(host_only(host).to_ascii_lowercase()),
         source: source.parse().unwrap(),
         host: host.into(),
         port: None,
@@ -136,11 +138,20 @@ fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     }
 }
 
+/// A request on the `smoke` gateway's relay listener, which names no route.
+fn relay(source: &str, host: &str, path: &str) -> ZoneRequest {
+    ZoneRequest {
+        route: None,
+        ..request(source, host, path)
+    }
+}
+
 /// A `CONNECT` from the shared zone gateway, which names no zone.
 fn connect(source: &str, authority: &str) -> ZoneRequest {
     ZoneRequest {
         zone: None,
         pass_through: true,
+        route: None,
         source: source.parse().unwrap(),
         host: authority.into(),
         port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
@@ -195,6 +206,33 @@ async fn a_granted_sandbox_reaches_a_zone_host_and_nothing_else() {
 }
 
 #[tokio::test]
+async fn a_host_other_than_the_route_is_refused() {
+    let mut crossed = request(SANDBOX_IP, "other.example.com", "/v1");
+    crossed.route = Some("api.example.com".into());
+
+    let (status, message) = denied(authz(Some("smoke")).check(&crossed).await);
+
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("server name is api.example.com, but its request names other.example.com"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn the_relay_reaches_only_its_service_routes() {
+    let (_, message) = denied(
+        authz(Some("smoke"))
+            .check(&relay(SANDBOX_IP, "api.example.com", "/v1"))
+            .await,
+    );
+    assert!(
+        message.contains("does not reach api.example.com"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
 async fn an_unknown_ip_or_another_profile_is_refused() {
     let authz = authz(Some("smoke"));
     let (_, message) = denied(
@@ -232,7 +270,7 @@ async fn a_grant_naming_no_profile_leaves_a_sealed_pod_refused() {
 async fn a_service_route_without_service_proxies_is_refused() {
     let (_, message) = denied(
         authz(Some("smoke"))
-            .check(&request(
+            .check(&relay(
                 SANDBOX_IP,
                 "smoke-gateway",
                 "/proxy/grafana/api/health",
@@ -265,7 +303,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
         ..Default::default()
     });
     let verdict = smoke
-        .check(&request(
+        .check(&relay(
             SANDBOX_IP,
             "smoke-gateway",
             "/proxy/zoned/api/health",
@@ -278,7 +316,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
     );
 
     let user = authz(WorkspaceIdentityGrant::default());
-    let mut through_user = request(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
+    let mut through_user = relay(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
     through_user.zone = Some("user".into());
     let (status, message) = denied(user.check(&through_user).await);
     assert_eq!(status, 403);
@@ -287,7 +325,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
 
 #[tokio::test]
 async fn a_service_route_with_an_incomplete_body_is_refused() {
-    let mut partial = request(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
+    let mut partial = relay(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
     partial.body_complete = false;
     let (status, message) = denied(authz(Some("smoke")).check(&partial).await);
     assert_eq!(status, 400);
@@ -684,6 +722,26 @@ async fn an_unbound_zone_host_is_refused() {
     assert_eq!(status, 403);
     assert!(
         message.contains("not bound to other.example.com"),
+        "{message}"
+    );
+}
+
+/// `LINEAR_API_KEY` is bound to `api.example.com`; the connection's SNI chose
+/// `other.example.com`'s upstream.
+#[tokio::test]
+async fn a_secret_for_another_host_is_not_swapped_on_a_route() {
+    let mut crossed = with_bearer(
+        "api.example.com",
+        "/graphql",
+        &placeholder("task-1", "LINEAR_API_KEY"),
+    );
+    crossed.route = Some("other.example.com".into());
+
+    let (status, message) = denied(authz_with_secrets(0).check(&crossed).await);
+
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("server name is other.example.com"),
         "{message}"
     );
 }

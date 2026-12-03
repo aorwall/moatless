@@ -673,7 +673,9 @@ static_resources:
                 route_config:
                   virtual_hosts:
                     - name: route_{{ $i }}
-                      domains: ["*"]
+                      # A Host other than the SNI's route gets 404: a network
+                      # secret swaps by Host, so it would go to this upstream.
+                      domains: [{{ $route.host | quote }}, {{ printf "%s:443" $route.host | quote }}]
                       {{- with $route.removeResponseHeaders }}
                       response_headers_to_remove: {{ toJson . }}
                       {{- end }}
@@ -687,7 +689,7 @@ static_resources:
                                 string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "route" $route.host "sendBody" $route.sendBody) | nindent 28 }}
                             envoy.filters.http.aws_request_signing:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigningPerRoute
                               stat_prefix: {{ printf "account_%s" .keyId | quote }}
@@ -698,7 +700,7 @@ static_resources:
                         - match: {prefix: "/"}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "route" $route.host "sendBody" $route.sendBody) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -819,7 +821,11 @@ access_log:
 envoy.filters.http.ext_authz:
   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
   check_settings:
-    context_extensions: {zone: {{ .profile | quote }}}
+    context_extensions:
+      zone: {{ .profile | quote }}
+      {{- with .route }}
+      route: {{ . | quote }}
+      {{- end }}
     {{- if and (kindIs "bool" .sendBody) (not .sendBody) }}
     disable_request_body_buffering: true
     {{- end }}

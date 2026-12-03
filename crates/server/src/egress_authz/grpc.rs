@@ -22,6 +22,9 @@ use super::service::{EgressAuthz, Verdict, ZoneRequest};
 /// zone. The shared zone gateway sets none.
 const ZONE_EXTENSION: &str = "zone";
 
+/// The context extension a dedicated gateway's route chain sets to its host.
+const ROUTE_EXTENSION: &str = "route";
+
 /// The gRPC metadata a zone gateway's pass-through listeners send their zone
 /// in: a network `ext_authz` filter has no context extensions. As trusted as
 /// [`ZONE_EXTENSION`], since both come with the gateway's bearer token.
@@ -76,6 +79,10 @@ fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<Zo
         .ok_or("The check carries no attributes")?;
     let terminated = attributes.context_extensions.get(ZONE_EXTENSION).cloned();
     let pass_through = terminated.is_none();
+    let route = attributes
+        .context_extensions
+        .get(ROUTE_EXTENSION)
+        .map(|host| host.to_ascii_lowercase());
     let zone = terminated.or(forward_zone);
     let source: IpAddr = check
         .get_client_address()
@@ -101,6 +108,7 @@ fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<Zo
         return Ok(ZoneRequest {
             zone,
             pass_through,
+            route,
             source,
             host: attributes
                 .tls_session
@@ -134,6 +142,7 @@ fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<Zo
     Ok(ZoneRequest {
         zone,
         pass_through,
+        route,
         source,
         host: http.host.clone(),
         port,
@@ -291,6 +300,21 @@ mod tests {
 
         assert!(request.body_complete, "no length and no transfer-encoding");
         assert!(zone_request(&check("not-an-ip", Some("smoke")), None).is_err());
+    }
+
+    #[test]
+    fn a_route_chain_check_names_its_route() {
+        let mut routed = check("10.0.1.5", Some("smoke"));
+        let extensions = &mut routed.attributes.as_mut().unwrap().context_extensions;
+        extensions.insert(ROUTE_EXTENSION.to_string(), "API.example.com".to_string());
+        let request = zone_request(&routed, None).unwrap();
+        assert_eq!(request.route.as_deref(), Some("api.example.com"));
+        assert_eq!(
+            zone_request(&check("10.0.1.5", Some("smoke")), None)
+                .unwrap()
+                .route,
+            None
+        );
     }
 
     #[test]
