@@ -189,6 +189,7 @@ jobs:
         run: docker/generate-recipe.sh dockerfile "${{ matrix.file }}" /tmp/recipe.Dockerfile
 
       - name: Build and push ${{ matrix.alias }}
+        id: build
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -200,3 +201,17 @@ jobs:
             ${{ env.SANDBOX_RECIPE_IMAGE }}:${{ matrix.alias }}
           cache-from: type=registry,ref=${{ env.SANDBOX_RECIPE_IMAGE }}:buildcache
           cache-to: type=registry,ref=${{ env.SANDBOX_RECIPE_IMAGE }}:buildcache,mode=min,image-manifest=true,oci-mediatypes=true
+
+      # Keyless, so the signature names this workflow on `main`: the identity
+      # the cluster's `verify-platform-image-signatures` policy trusts.
+      - name: Install cosign
+        if: env.PRERELEASE == 'true'
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.1
+
+      - name: Sign pushed image
+        if: env.PRERELEASE == 'true'
+        env:
+          DIGEST: ${{ steps.build.outputs.digest }}
+        run: cosign sign --yes "${SANDBOX_RECIPE_IMAGE}@${DIGEST}"

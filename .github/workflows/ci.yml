@@ -1859,6 +1859,11 @@ jobs:
       - name: Log in to ECR
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.1
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -1871,6 +1876,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push sandbox-base
+        id: base
         if: steps.select.outputs.base == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -1898,6 +1904,7 @@ jobs:
           cache-to: ${{ steps.tags.outputs.export-cache == 'true' && format('type=registry,ref={0}/moatless-sandbox-base:buildcache,mode=max,image-manifest=true,oci-mediatypes=true', env.PRERELEASE_REGISTRY) || '' }}
 
       - name: Build and push sandbox-tools
+        id: tools
         if: steps.select.outputs.tools == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -1917,6 +1924,7 @@ jobs:
 
       # An unchanged base is the newest one `main` published, as `latest`.
       - name: Build and push sandbox
+        id: sandbox
         if: steps.select.outputs.sandbox == 'true'
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
@@ -1935,6 +1943,21 @@ jobs:
             type=registry,ref=${{ env.PRERELEASE_REGISTRY }}/moatless-sandbox:buildcache
             type=registry,ref=${{ env.SANDBOX_IMAGE }}:buildcache
           cache-to: ${{ steps.tags.outputs.export-cache == 'true' && format('type=registry,ref={0}/moatless-sandbox:buildcache,mode=max,image-manifest=true,oci-mediatypes=true', env.PRERELEASE_REGISTRY) || '' }}
+
+      # Keyless: the certificate names this workflow and the ref it ran from.
+      # Only a `main` run carries the identity `verify-platform-image-signatures`
+      # trusts; a branch dispatch's images are signed but fail that check.
+      - name: Sign pushed images
+        env:
+          BASE: ${{ steps.base.outputs.digest }}
+          TOOLS: ${{ steps.tools.outputs.digest }}
+          SANDBOX: ${{ steps.sandbox.outputs.digest }}
+        run: |
+          set -euo pipefail
+          for pair in "moatless-sandbox-base=$BASE" "moatless-sandbox-tools=$TOOLS" "moatless-sandbox=$SANDBOX"; do
+            [ -n "${pair#*=}" ] || continue
+            cosign sign --yes "${PRERELEASE_REGISTRY}/${pair%%=*}@${pair#*=}"
+          done
 
       - name: Summarize
         env:
@@ -2022,6 +2045,11 @@ jobs:
       - name: Log in to ECR
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
+      - name: Install cosign
+        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
+        with:
+          cosign-release: v2.6.1
+
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
 
@@ -2034,6 +2062,7 @@ jobs:
           password: ${{ secrets.DOCKERHUB_TOKEN }}
 
       - name: Build and push backend
+        id: backend
         uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7
         with:
           context: .
@@ -2050,6 +2079,12 @@ jobs:
             type=registry,ref=${{ env.PRERELEASE_REGISTRY }}/moatless-backend:buildcache
             type=registry,ref=${{ env.BACKEND_IMAGE_NAME }}:buildcache
           cache-to: ${{ steps.tags.outputs.export-cache == 'true' && format('type=registry,ref={0}/moatless-backend:buildcache,mode=max,image-manifest=true,oci-mediatypes=true', env.PRERELEASE_REGISTRY) || '' }}
+
+      # Signs as `publish-prerelease` does, with the same `main`-only trust.
+      - name: Sign pushed image
+        env:
+          DIGEST: ${{ steps.backend.outputs.digest }}
+        run: cosign sign --yes "${PRERELEASE_REGISTRY}/moatless-backend@${DIGEST}"
 
       - name: Summarize
         run: |
