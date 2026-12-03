@@ -59,6 +59,7 @@ async fn installation_registers_capabilities_deliveries_and_handler_access(pool:
             "linear.notification",
             "linear.session_prompt",
             "linear.session_provision",
+            "pull_request.driver_webhook",
             "room.open",
             "slack.inbound_message",
         ]

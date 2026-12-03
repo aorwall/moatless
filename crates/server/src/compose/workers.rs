@@ -85,3 +85,36 @@ pub(crate) fn schedule_runner(
         worker_id: app_state.config.server.worker_identity.clone(),
     })
 }
+
+/// Run `reconciler` every [`RECONCILE_INTERVAL`] while `leader` holds.
+///
+/// [`RECONCILE_INTERVAL`]: moatless_adapter_pull_request::reconcile::RECONCILE_INTERVAL
+pub(crate) fn spawn_pull_request_reconcile(
+    reconciler: moatless_adapter_pull_request::reconcile::PullRequestReconciler,
+    leader: Option<Arc<dyn LeaderGuard>>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        info!("Pull request reconciliation started");
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = tokio::time::sleep(moatless_adapter_pull_request::reconcile::RECONCILE_INTERVAL) => {}
+            }
+            if let Some(guard) = &leader {
+                match guard.try_acquire_or_renew().await {
+                    Ok(true) => {}
+                    Ok(false) => continue,
+                    Err(error) => {
+                        tracing::warn!(%error, "Pull request reconciliation leader election failed");
+                        continue;
+                    }
+                }
+            }
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = reconciler.tick() => {}
+            }
+        }
+    })
+}

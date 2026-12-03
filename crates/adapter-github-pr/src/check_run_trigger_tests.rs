@@ -1,3 +1,5 @@
+use std::sync::Arc;
+
 use chrono::Utc;
 use moatless_ports::identity::ProviderIdentityLink;
 use moatless_types::access_control::Scope;
@@ -642,4 +644,103 @@ fn a_closed_tasks_binding_is_passed_over() {
         "tr_gate",
     );
     assert_eq!(found.map(|b| b.task_id).as_deref(), Some("reopened"));
+}
+
+/// Never woken: a skipped trigger opens no Task to wake.
+struct UnusedWaker;
+
+#[async_trait::async_trait]
+impl moatless_ports::sandbox::SandboxWaker for UnusedWaker {
+    async fn wake(&self, _task_id: &str) -> Result<(), String> {
+        panic!("a skipped trigger wakes no sandbox")
+    }
+}
+
+/// A router whose Task ports are expectation-free mocks, so any Task it
+/// opened or messaged fails the test. The pool never connects.
+fn trigger_router(workspaces: MockTriggerWorkspaces) -> GithubPrInboundRouter {
+    use moatless_ports::identity::MockProviderIdentityLink;
+    use moatless_ports::task::{
+        MockMessageAcceptor, MockRelationRecorder, MockTaskFinisher, MockTaskOpener,
+        MockTaskReader, MockTranscriptAppend,
+    };
+
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(100))
+        .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/postgres")
+        .expect("lazy connect never dials out");
+    let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
+    let loop_graph = moatless_loops::compose::loop_graph(pool);
+    let mut users = MockProviderIdentityLink::new();
+    users.expect_user_with_login().returning(|_, _| Ok(None));
+    let routing = loop_graph.routing(moatless_loops::compose::RoutingInputs {
+        adapter_connections: connections.routing(),
+        own_events: Arc::new(moatless_loops::bindings::own_events::OwnEvents::new(
+            Arc::new(MockTranscriptAppend::new()),
+            None,
+        )),
+        tasks: Arc::new(MockTaskReader::new()),
+        task_creation: Arc::new(MockTaskOpener::new()),
+        message_send: Arc::new(MockMessageAcceptor::new()),
+        sandbox_waker: Arc::new(UnusedWaker),
+        adapters: None,
+        message_buffer: moatless_types::adapter::MessageBufferConfig::default(),
+    });
+    let shared = moatless_adapter_pull_request::router::PullRequestRouter::new(
+        connections.routing(),
+        loop_graph.loop_reader(),
+        loop_graph.bindings(),
+        Arc::new(users),
+        routing,
+        Arc::new(MockRelationRecorder::new()),
+        Arc::new(MockTaskReader::new()),
+        Arc::new(MockTaskOpener::new()),
+        Arc::new(MockMessageAcceptor::new()),
+        Arc::new(MockTaskFinisher::new()),
+        None,
+    );
+    GithubPrInboundRouter::new(Arc::new(shared), Arc::new(workspaces), None)
+}
+
+/// A repository with no Workspace to run in drops the trigger before any Task
+/// is opened, and the request names the loop's Workspace and creator.
+#[tokio::test]
+async fn a_trigger_without_a_workspace_opens_no_task() {
+    let rule = review_loop(gate_config());
+    let mut workspaces = MockTriggerWorkspaces::new();
+    workspaces
+        .expect_workspace_for()
+        .withf(|request| {
+            request.owner == "soaplabs"
+                && request.repo == "repo"
+                && request.loop_workspace_id == "ws-1"
+                && request.acting_user_id == "alice"
+        })
+        .times(1)
+        .returning(|_| Ok(TriggerWorkspace::Skipped("no template".to_string())));
+    let router = trigger_router(workspaces);
+    let request = execution_with(None, Vec::new());
+    let message = router
+        .trigger_message(&rule, &request, "octocat", "review".to_string(), None)
+        .await;
+    let now = Utc::now();
+    let connection = AdapterConnection {
+        id: "pc_test".to_string(),
+        adapter_kind: AdapterKind::Github,
+        connection_kind: "org_webhook".to_string(),
+        scope_value: "soaplabs".to_string(),
+        credential_ref: None,
+        webhook_secret: None,
+        transport_config: serde_json::json!({}),
+        created_by: "alice".to_string(),
+        scope: Scope::Global,
+        owner_user_id: None,
+        created_at: now,
+        updated_at: now,
+    };
+
+    router
+        .open_trigger_task(&connection, &rule, &request, message)
+        .await
+        .expect("a skipped trigger is not an error");
 }

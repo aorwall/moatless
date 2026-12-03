@@ -21,6 +21,9 @@ use crate::compose::Ports;
 use crate::state::AppState;
 use moatless_adapter_model::delivery::AdapterDeliveryHandlers;
 use moatless_adapter_model::registry::Adapters;
+use moatless_adapter_pull_request::reconcile::PullRequestReconciler;
+use moatless_adapter_pull_request::router::PullRequestRouter;
+use moatless_adapter_pull_request::webhook::{DriverWebhookHandler, DriverWebhookIngress};
 use moatless_core::config::Config;
 use moatless_loops::adapters::events::TaskEventSubscribers;
 use moatless_types::store::StoreError;
@@ -106,6 +109,20 @@ impl AdapterInstallations {
         self.github_pr.adapter.clone()
     }
 
+    /// The webhook ingress of every provider whose driver reads its webhooks.
+    pub fn driver_webhooks(&self) -> Arc<DriverWebhookIngress> {
+        self.github_pr.driver_webhooks.clone()
+    }
+
+    /// The reconciliation poll over every watched pull request binding.
+    pub fn pull_request_reconciler(&self, state: &AppState) -> PullRequestReconciler {
+        PullRequestReconciler::new(
+            self.github_pr.shared_router(state),
+            self.github_pr.drivers.clone(),
+            state.auth_config.frontend_url.clone(),
+        )
+    }
+
     /// Concrete Linear Adapter for Linear-specific handlers.
     pub fn linear(&self) -> Arc<LinearAdapter> {
         self.linear.adapter.clone()
@@ -145,6 +162,8 @@ impl SlackInstallation {
 struct GithubPrInstallation {
     adapter: Arc<GithubPrAdapter>,
     connector: Arc<moatless_loops::loops::firing::listen::Connector>,
+    drivers: Arc<moatless_source_control::SourceControlDrivers>,
+    driver_webhooks: Arc<DriverWebhookIngress>,
 }
 
 impl GithubPrInstallation {
@@ -165,29 +184,49 @@ impl GithubPrInstallation {
                 ports.adapter_delivery.clone(),
             ),
         );
-        adapter.clone().register_into(adapters);
-        tracing::info!("GitHub PR Adapter installed");
+        adapter
+            .clone()
+            .register_into(ports.source_control.clone(), adapters);
+        tracing::info!("Pull request Adapter installed");
         let connector = Arc::new(
             ports
                 .loop_graph
                 .connector(Some(adapter.clone()), ports.connection_routing.clone()),
         );
-        Self { adapter, connector }
+        let driver_webhooks = Arc::new(DriverWebhookIngress::new(
+            ports.connection_routing.clone(),
+            ports.source_control.clone(),
+            ports.adapter_delivery.clone(),
+        ));
+        Self {
+            adapter,
+            connector,
+            drivers: ports.source_control.clone(),
+            driver_webhooks,
+        }
+    }
+
+    fn shared_router(&self, state: &AppState) -> Arc<PullRequestRouter> {
+        Arc::new(PullRequestRouter::new(
+            state.connection_routing.clone(),
+            state.loop_reader.clone(),
+            state.task_bindings.clone(),
+            state.user_directory.clone(),
+            state.routing.clone(),
+            state.relation_recorder.clone(),
+            state.task_reader.clone(),
+            state.loop_task_opener.clone(),
+            state.loop_turns.clone(),
+            state.task_closer.clone(),
+            Some(self.adapter.clone()),
+        ))
     }
 
     fn register_delivery(&self, handlers: &mut AdapterDeliveryHandlers, state: &AppState) {
+        let shared = self.shared_router(state);
         let router = Arc::new(
             crate::adapters::providers::github_pr::router::GithubPrInboundRouter::new(
-                state.connection_routing.clone(),
-                state.loop_reader.clone(),
-                state.task_bindings.clone(),
-                state.user_directory.clone(),
-                state.routing.clone(),
-                state.relation_recorder.clone(),
-                state.task_reader.clone(),
-                state.loop_task_opener.clone(),
-                state.loop_turns.clone(),
-                state.task_closer.clone(),
+                shared.clone(),
                 Arc::new(ProvisionedWorkspaces {
                     workspaces: state.workspaces.clone(),
                     repositories: state.repositories.clone(),
@@ -198,6 +237,14 @@ impl GithubPrInstallation {
             ),
         );
         crate::adapters::providers::github_pr::delivery::register(handlers, router);
+        handlers.register(
+            moatless_adapter_pull_request::webhook::DRIVER_WEBHOOK,
+            Arc::new(DriverWebhookHandler::new(
+                shared,
+                self.drivers.clone(),
+                state.auth_config.frontend_url.clone(),
+            )),
+        );
     }
 }
 

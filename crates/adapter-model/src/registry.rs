@@ -232,7 +232,7 @@ impl Adapters {
             return Some(kind);
         }
         self.providers.iter().find_map(|(kind, provider)| {
-            (provider.provider_key() == name || provider.connection_provider_key() == name)
+            (provider.provider_key() == name || provider.connection_provider_keys().contains(&name))
                 .then_some(*kind)
         })
     }

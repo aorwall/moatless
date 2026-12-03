@@ -1,21 +1,21 @@
 //! GitHub webhook HMAC-SHA256 signature verification.
 
-use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
-use moatless_adapter_model::signature::verify_hmac_sha256;
+use moatless_ports::source_control::WebhookRejection;
+use moatless_source_control::webhook::verify_hmac_sha256;
 
 /// Verify the GitHub webhook signature.
 ///
 /// GitHub signs the payload with `HMAC-SHA256(secret, body)` and sends the
 /// result in the `X-Hub-Signature-256` header as `sha256=<hex>`.
-pub(super) fn verify_signature(
+pub fn verify_signature(
     secret: &str,
     body: &[u8],
     signature_header: &str,
-) -> Result<(), AdapterError> {
+) -> Result<(), WebhookRejection> {
     let expected_hex = signature_header
         .strip_prefix("sha256=")
-        .ok_or(SharedAdapterError::SignatureInvalid)?;
-    verify_hmac_sha256(secret, body, expected_hex).map_err(Into::into)
+        .ok_or(WebhookRejection::BadSignature)?;
+    verify_hmac_sha256(secret, body, expected_hex)
 }
 
 #[cfg(test)]

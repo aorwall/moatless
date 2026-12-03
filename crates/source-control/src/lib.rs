@@ -11,5 +11,6 @@
 pub mod pulls;
 mod registry;
 pub mod rest;
+pub mod webhook;
 
 pub use registry::SourceControlDrivers;

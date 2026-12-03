@@ -11,7 +11,6 @@ use moatless_adapter_model::binding::CONNECTED_THREAD_BINDING_ORIGIN;
 use moatless_adapter_model::binding::{
     BindReason, BindScope, closes_on_subject_close, hears_only_replies,
 };
-use moatless_adapter_model::capabilities::AdapterInboundPresentation;
 use moatless_adapter_model::error::AdapterError;
 use moatless_adapter_model::loops::delivery_only_subscription;
 use moatless_adapter_model::metrics::{inbound_reason, record_inbound};
@@ -26,29 +25,50 @@ use moatless_types::task::TaskStatus;
 use moatless_types::task::Visibility;
 
 use super::config::{FilterKey, GithubPrRuleConfig};
-use super::pickup::Pickup;
-use super::router::GithubPrInboundRouter;
-use super::subject::GithubPrSubject;
-use super::webhook::PrCloseInfo;
+use super::router::PullRequestRouter;
+use super::subject::PullRequestSubject;
 
-/// Adapter value used in adapter connections, trigger sources, and bindings.
-pub(super) const ADAPTER: &str = AdapterKind::Github.as_str();
-pub(super) use super::subject::SUBJECT_KIND;
+pub use super::subject::SUBJECT_KIND;
 /// Label written to `task_inbox.external_adapter`. Matches the
 /// `AdapterKind::PullRequest.as_str()` value so existing UI treats new rows the
 /// same as the legacy ones.
-pub(super) const ADAPTER_LABEL: &str = AdapterKind::PullRequest.as_str();
+pub const ADAPTER_LABEL: &str = AdapterKind::PullRequest.as_str();
 
-pub(super) const ORIGIN_ADAPTER_EVENT: &str = ADAPTER_EVENT_BINDING_ORIGIN;
+pub const ORIGIN_ADAPTER_EVENT: &str = ADAPTER_EVENT_BINDING_ORIGIN;
 const ORIGIN_CONNECTED_THREAD: &str = CONNECTED_THREAD_BINDING_ORIGIN;
 
 /// Always prepended to the `append_system_prompt` of tasks created from a
 /// GitHub PR event, so loop/trigger prompts don't have to restate the origin.
-pub(super) const PR_ORIGIN_CONTEXT: &str = "This task was created from a GitHub Pull Request.";
+pub const PR_ORIGIN_CONTEXT: &str = "This task was created from a GitHub Pull Request.";
+
+/// Metadata about a closed PR, carried by a close delivery.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+pub struct PrCloseInfo {
+    pub pr_number: u64,
+    pub merged: bool,
+    pub title: String,
+    pub html_url: String,
+    pub sender_login: String,
+    #[serde(default)]
+    pub pr_author_login: Option<String>,
+    /// Absent on a GitHub close, whose loop's `owner/repo` names it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<moatless_types::source_control::PullRequestRef>,
+}
+
+/// How a loop's attempt to start a Task on a pull request ended, for the
+/// provider to show on it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Pickup {
+    Started,
+    /// No Task was opened; the reason is posted on the pull request, so it
+    /// must be one a reader of the PR may see.
+    Failed(String),
+}
 
 /// This adapter's [`delivery_only_subscription`]: the Subscription a PR event
 /// delivers under when the connection has no matching trigger.
-pub(super) fn delivery_only_rule(
+pub fn delivery_only_rule(
     connection: &AdapterConnection,
     repo_full_name: &str,
 ) -> SubscriptionMatch {
@@ -57,17 +77,15 @@ pub(super) fn delivery_only_rule(
 
 /// The source matcher of an org's check-run trigger loop, which matches every
 /// repository of `org` that has no loop of its own.
-pub(super) fn org_wildcard(org: &str) -> String {
+pub fn org_wildcard(org: &str) -> String {
     format!("{org}/*")
 }
 
-/// `rule` as it applies to `repo_full_name`. An org wildcard loop's matcher is
-/// replaced by the repository: everything downstream reads `source_matcher`
+/// `rule` as it applies to `repo_full_name`.
+///
+/// An org wildcard loop's matcher is replaced by the repository: everything downstream reads `source_matcher`
 /// as the event's `owner/repo`, and would otherwise fail to parse `owner/*`.
-pub(super) fn for_repository(
-    mut rule: SubscriptionMatch,
-    repo_full_name: &str,
-) -> SubscriptionMatch {
+pub fn for_repository(mut rule: SubscriptionMatch, repo_full_name: &str) -> SubscriptionMatch {
     if rule.source_matcher.ends_with("/*") {
         rule.source_matcher = repo_full_name.to_string();
     }
@@ -77,7 +95,7 @@ pub(super) fn for_repository(
 /// Whether a closing pull request closes `binding`'s Task: one `rule` created,
 /// or one whose active Binding opted in. A Task `moat gh pr create` connected
 /// existed before the PR and must not close by default.
-pub(super) fn closes_with_pr(
+pub fn closes_with_pr(
     rule: &SubscriptionMatch,
     trigger_closes: bool,
     binding: &TaskBinding,
@@ -105,10 +123,7 @@ const BOUND_TASK_EVENTS: &[&str] = &[
 ///
 /// A Task `rule` opened hears what its loop's filters keep; a Task closing with
 /// the pull request hears nothing after the merge.
-pub(super) fn notified_events(
-    rule: Option<&SubscriptionMatch>,
-    binding: &TaskBinding,
-) -> Vec<String> {
+pub fn notified_events(rule: Option<&SubscriptionMatch>, binding: &TaskBinding) -> Vec<String> {
     if !binding.active {
         return Vec::new();
     }
@@ -136,7 +151,7 @@ pub(super) fn notified_events(
         .collect()
 }
 
-/// The `metadata` key [`GithubPrInboundRouter::close_subject`] sets on every
+/// The `metadata` key [`PullRequestRouter::close_subject`] sets on every
 /// Binding of a closed pull request, and a `reopened` event clears.
 const PR_CLOSED_KEY: &str = "pr_closed";
 
@@ -161,7 +176,7 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
     let open_prs = rows.iter().filter(|row| {
         row.id != binding.id
             && row.active
-            && row.adapter_kind.as_str() == ADAPTER
+            && row.adapter_kind == binding.adapter_kind
             && moatless_types::pull_request_key::is_pull_request_subject_kind(&row.subject_kind)
             && !pr_is_closed(row)
     });
@@ -177,7 +192,7 @@ fn opening_creates_task(rule: &SubscriptionMatch) -> bool {
 /// Whether the event `external_event_id` names opens a Task under `rule`: a
 /// pull request opening or reopening the loop neither defers to a check run
 /// nor mutes. With no `rule`, whether it is an opening at all.
-pub(super) fn opens_task(
+pub fn opens_task(
     external_event_id: Option<&str>,
     rule: Option<&SubscriptionMatch>,
     filter: &FilterKey,
@@ -217,20 +232,20 @@ fn origin_scope(msg: &InboundMessage) -> BindScope {
     }
 }
 
-impl GithubPrInboundRouter {
+impl PullRequestRouter {
     /// Route an inbound GitHub PR message to tasks bound to its pull request.
     ///
     /// Assembles the bindings — attaching the author's task, spawning the
     /// review task a fresh open PR calls for — but
     /// [`moatless_loops::bindings::runtime::fan_out`] decides who receives it,
     /// by audience.
-    pub(super) async fn route_event(
+    pub async fn route_event(
         &self,
         connection: &AdapterConnection,
         rule: Option<&SubscriptionMatch>,
         filter: &FilterKey,
         mut msg: InboundMessage,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<Option<Pickup>, AdapterError> {
         if let Some(rule) = rule
             && !rule.active
         {
@@ -246,11 +261,13 @@ impl GithubPrInboundRouter {
                 &rule.id,
                 &connection.id,
             );
-            return Ok(());
+            return Ok(None);
         }
 
-        let subject = GithubPrSubject::from_thread_properties(&msg.thread_properties)?;
+        let subject = PullRequestSubject::from_thread_properties(&msg.thread_properties)?;
         let subject_key = subject.key();
+        let binding_provider = subject.binding_provider();
+        let mut pickup = None;
         // The repository this event happened in, spelled the way the outbound
         // recorder spells it (`api_routes::note_external_event`), so a task's
         // own claim is found under the same name it was filed under. Read off
@@ -258,17 +275,23 @@ impl GithubPrInboundRouter {
         let source_name = format!("{}/{}", subject.owner(), subject.repo());
         let binding_repo = self.task_bindings.clone();
 
-        let origin_task_id = self
-            .routing
-            .made_by(
-                &msg,
-                EventSubject {
-                    adapter: ADAPTER_LABEL,
-                    source_name: &source_name,
-                    subject_key: &subject_key,
-                },
-            )
-            .await?;
+        let event_subject = EventSubject {
+            adapter: ADAPTER_LABEL,
+            source_name: &source_name,
+            subject_key: &subject_key,
+        };
+        let mut origin_task_id = self.routing.made_by(&msg, event_subject).await?;
+        // A review written through the proxy is recorded by its id alone,
+        // while its inline comments arrive one by one; without this each one
+        // echoes back to the Task that wrote the review.
+        if origin_task_id.is_none()
+            && let Some(review_id) = msg.thread_properties["review_id"].as_u64()
+        {
+            let mut by_review = msg.clone();
+            by_review.external_event_id =
+                Some(super::external_id::review(subject.provider(), review_id));
+            origin_task_id = self.routing.made_by(&by_review, event_subject).await?;
+        }
 
         // Tasks post as their owner, so a sender match on a task's own
         // comment would make every task of that owner answer a commenter
@@ -279,7 +302,7 @@ impl GithubPrInboundRouter {
         }
 
         let mut bindings = binding_repo
-            .for_subject(ADAPTER, SUBJECT_KIND, &subject_key)
+            .for_subject(binding_provider, SUBJECT_KIND, &subject_key)
             .await?;
 
         // Skip bindings whose task has closed — a closed task is terminal and must
@@ -354,7 +377,7 @@ impl GithubPrInboundRouter {
         // existing bindings above — we just don't create a new task.
         if is_pr_open_event {
             let has_provider_event_task = binding_repo
-                .adapter_event_binding(ADAPTER, SUBJECT_KIND, &subject_key)
+                .adapter_event_binding(binding_provider, SUBJECT_KIND, &subject_key)
                 .await?
                 .is_some();
             if let (false, Some(rule)) = (has_provider_event_task, rule) {
@@ -369,7 +392,7 @@ impl GithubPrInboundRouter {
                         related_task_id: task_id.clone(),
                         context: serde_json::json!({
                             "via": "github_pr_webhook",
-                            "adapter": ADAPTER,
+                            "adapter": binding_provider,
                             "subject_kind": SUBJECT_KIND,
                             "subject_key": subject_key,
                             "origin_binding_id": binding_id,
@@ -402,7 +425,7 @@ impl GithubPrInboundRouter {
 
                         new_task_binding_id = Some(binding.id.clone());
                         bindings.insert(0, binding);
-                        self.announce_pickup(rule, &subject, Pickup::Started).await;
+                        pickup = Some(Pickup::Started);
                     }
                     // Preflight is permanent: no redelivery fixes a bad token,
                     // and retrying only accumulates errored rows. The service
@@ -416,8 +439,7 @@ impl GithubPrInboundRouter {
                             error = %reason,
                             "GitHub PR review task failed preflight; skipping new-task delivery"
                         );
-                        self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
-                            .await;
+                        pickup = Some(Pickup::Failed(reason.to_string()));
                     }
                     // Transient failures (DB blip, short-id exhaustion) must surface
                     // so the webhook 5xx's and GitHub redelivers, rather than
@@ -451,7 +473,7 @@ impl GithubPrInboundRouter {
                 muted = bound,
                 "Every binding on this pull request has its watch off or withholds this event; nothing to deliver"
             );
-            return Ok(());
+            return Ok(None);
         }
 
         // Nothing bound to this PR means nothing is owed: every task working
@@ -462,7 +484,7 @@ impl GithubPrInboundRouter {
                 subject_key = %subject_key,
                 "No active bindings on this pull request; nothing to deliver"
             );
-            return Ok(());
+            return Ok(None);
         }
 
         // Metering and message labelling need a route; a repo with no trigger of
@@ -480,7 +502,7 @@ impl GithubPrInboundRouter {
             &msg,
             moatless_loops::adapters::subject_events::SubjectEvent {
                 adapter_label: ADAPTER_LABEL,
-                binding_provider: ADAPTER,
+                binding_provider,
                 subject_kind: SUBJECT_KIND,
                 subject_key: &subject_key,
                 bindings,
@@ -489,14 +511,14 @@ impl GithubPrInboundRouter {
             },
         )
         .await?;
-        Ok(())
+        Ok(pickup)
     }
 
     /// `bindings` less those of Tasks a loop opened whose own loop filters
     /// `filter` out, and those of every other Task when
     /// [`FilterKey::mutes_unlooped_task`]. No loop's filters reach a Task it
     /// did not open; see [`super::config::GithubPrRuleConfig::mutes`].
-    pub(super) async fn unmuted(
+    pub async fn unmuted(
         &self,
         rule: Option<&SubscriptionMatch>,
         filter: &FilterKey,
@@ -566,21 +588,22 @@ impl GithubPrInboundRouter {
     }
 
     /// Close the Tasks [`closes_with_pr`] picks for this pull request.
-    pub(super) async fn close_subject(
+    pub async fn close_subject(
         &self,
         rule: &SubscriptionMatch,
         info: &PrCloseInfo,
         trigger_closes: bool,
     ) -> Result<(), AdapterError> {
         let pr_number = info.pr_number;
-        let subject = GithubPrSubject::from_source_and_number(&rule.source_matcher, pr_number)?;
-        let owner = subject.owner();
-        let repo = subject.repo();
+        let subject = match &info.pull_request {
+            Some(pull_request) => PullRequestSubject::from_ref(pull_request.clone()),
+            None => PullRequestSubject::from_source_and_number(&rule.source_matcher, pr_number)?,
+        };
         let subject_key = subject.key();
 
         let bindings_repo = self.task_bindings.clone();
         let all = bindings_repo
-            .for_subject(ADAPTER, SUBJECT_KIND, &subject_key)
+            .for_subject(subject.binding_provider(), SUBJECT_KIND, &subject_key)
             .await?;
         // Every Binding is marked, opted in or not, and before any Task's
         // siblings are read: an unmarked closed PR would hold an opted-in Task
@@ -628,7 +651,7 @@ impl GithubPrInboundRouter {
                 }
             };
 
-            self.notify_and_maybe_close_for_pr(rule, info, owner, repo, &binding, siblings_count)
+            self.notify_and_maybe_close_for_pr(rule, info, &subject, &binding, siblings_count)
                 .await;
         }
 
@@ -656,8 +679,7 @@ impl GithubPrInboundRouter {
         &self,
         rule: &SubscriptionMatch,
         info: &PrCloseInfo,
-        owner: &str,
-        repo: &str,
+        subject: &PullRequestSubject,
         binding: &TaskBinding,
         siblings_count: usize,
     ) {
@@ -666,7 +688,7 @@ impl GithubPrInboundRouter {
 
         let closing = siblings_count <= 1;
         let close_msg = self
-            .build_close_inbound_message(owner, repo, rule, info, closing)
+            .build_close_inbound_message(subject, rule, info, closing)
             .await;
         let resume = !closing && closes_on_subject_close(binding);
         if let Err(e) = self
@@ -718,8 +740,7 @@ impl GithubPrInboundRouter {
     /// renders it identically.
     async fn build_close_inbound_message(
         &self,
-        owner: &str,
-        repo: &str,
+        subject: &PullRequestSubject,
         rule: &SubscriptionMatch,
         info: &PrCloseInfo,
         closing: bool,
@@ -733,12 +754,15 @@ impl GithubPrInboundRouter {
         let mut text = format!(
             "## Pull Request Closed: #{pr_number}\n\n\
              **Title:** {title}\n\
-             **Status:** {status}\n\
-             **Closed by:** @{login}\n",
+             **Status:** {status}\n",
             pr_number = info.pr_number,
             title = info.title,
-            login = info.sender_login,
         );
+        // Empty for a close the reconciliation poll recovered: a read of the
+        // pull request does not name who closed it.
+        if !info.sender_login.is_empty() {
+            let _ = writeln!(text, "**Closed by:** @{}", info.sender_login);
+        }
         if !info.html_url.is_empty() {
             let _ = writeln!(text, "**Link:** {}", info.html_url);
         }
@@ -748,7 +772,8 @@ impl GithubPrInboundRouter {
             "\n_Task left open: it has other connected bindings._"
         });
 
-        let user_id = super::auth::resolve_sender_user(
+        let user_id = super::sender::resolve_sender_user(
+            &subject.identity_key(),
             &info.sender_login,
             info.pr_author_login.as_deref(),
             rule,
@@ -768,17 +793,9 @@ impl GithubPrInboundRouter {
             text,
             file_ids: vec![],
             attachments: Vec::new(),
-            thread_properties: serde_json::json!({
-                "owner": owner,
-                "repo": repo,
-                "pr_number": info.pr_number,
-            }),
+            thread_properties: subject.destination_config(None),
             adapter_context: serde_json::json!({}),
-            external_event_id: Some(super::external_id::pr_event(
-                "closed",
-                &GithubPrSubject::new(owner, repo, info.pr_number),
-                None,
-            )),
+            external_event_id: Some(super::external_id::pr_event("closed", subject, None)),
             source_task_id: None,
             audience: Audience::Everyone,
             replies_to: Vec::new(),
@@ -786,7 +803,7 @@ impl GithubPrInboundRouter {
         }
     }
 
-    /// Upsert a `github_pr` binding through the shared spine.
+    /// Upsert a pull request binding through the shared spine.
     ///
     /// Parses PR coordinates from `thread_properties` into the destination
     /// config; PR bindings never seed a cursor, so `last_external_event_id` is
@@ -800,7 +817,7 @@ impl GithubPrInboundRouter {
         origin: &str,
         scope: &BindScope,
     ) -> Result<TaskBinding, AdapterError> {
-        let subject = GithubPrSubject::from_thread_properties(thread_properties)?;
+        let subject = PullRequestSubject::from_thread_properties(thread_properties)?;
         let subject_key = subject.key();
         let destination_config = subject.destination_config(None);
 
@@ -809,7 +826,7 @@ impl GithubPrInboundRouter {
                 connection,
                 rule,
                 task_id,
-                ADAPTER,
+                subject.binding_provider(),
                 SUBJECT_KIND,
                 &subject_key,
                 destination_config,
@@ -840,8 +857,8 @@ impl GithubPrInboundRouter {
         // Self-resolve: github_pr's reply instructions are its own constant, so
         // read them off this adapter rather than the registry of all providers,
         // and pass them to the firing entry point as a value.
-        let reply_instructions = match self.adapter.as_ref() {
-            Some(adapter) => adapter.reply_instructions().await,
+        let reply_instructions = match self.presentation.as_ref() {
+            Some(presentation) => presentation.reply_instructions().await,
             None => None,
         };
         let outcome = moatless_loops::loops::firing::inbound::create_task_from_loop(
@@ -999,7 +1016,7 @@ pub(crate) mod tests {
         }
     }
 
-    /// Builds a full `GithubPrInboundRouter` for the method below, the one
+    /// Builds a full `PullRequestRouter` for the method below, the one
     /// that reads every field. Every port it skips is wired to a lazily
     /// connected pool or an unused mock — no live Postgres needed.
     pub(crate) mod notify_and_maybe_close_tests {
@@ -1121,6 +1138,7 @@ pub(crate) mod tests {
                 html_url: "https://github.com/soaplabs/repo/pull/42".into(),
                 sender_login: "octocat".into(),
                 pr_author_login: None,
+                pull_request: None,
             }
         }
 
@@ -1130,7 +1148,7 @@ pub(crate) mod tests {
         fn router(
             message_send: MockMessageAcceptor,
             task_closer: MockTaskFinisher,
-        ) -> GithubPrInboundRouter {
+        ) -> PullRequestRouter {
             let pool = unconnected_pool();
             let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
             let loop_graph = moatless_loops::compose::loop_graph(pool);
@@ -1152,7 +1170,7 @@ pub(crate) mod tests {
                 message_buffer: MessageBufferConfig::default(),
             });
 
-            GithubPrInboundRouter::new(
+            PullRequestRouter::new(
                 connections.routing(),
                 loop_graph.loop_reader(),
                 loop_graph.bindings(),
@@ -1163,7 +1181,6 @@ pub(crate) mod tests {
                 Arc::new(MockTaskOpener::new()),
                 Arc::new(message_send),
                 Arc::new(task_closer),
-                Arc::new(crate::check_run_trigger::MockTriggerWorkspaces::new()),
                 None,
             )
         }
@@ -1327,8 +1344,7 @@ pub(crate) mod tests {
                 .notify_and_maybe_close_for_pr(
                     &rule(true),
                     &close_info(),
-                    "soaplabs",
-                    "repo",
+                    &PullRequestSubject::github("soaplabs", "repo", 7),
                     &binding(),
                     2, // a sibling Binding survives the close
                 )
@@ -1402,8 +1418,7 @@ pub(crate) mod tests {
                     .notify_and_maybe_close_for_pr(
                         &rule(true),
                         &close_info(),
-                        "soaplabs",
-                        "repo",
+                        &PullRequestSubject::github("soaplabs", "repo", 7),
                         &bound,
                         2,
                     )
@@ -1433,8 +1448,7 @@ pub(crate) mod tests {
                 .notify_and_maybe_close_for_pr(
                     &rule(true),
                     &close_info(),
-                    "soaplabs",
-                    "repo",
+                    &PullRequestSubject::github("soaplabs", "repo", 7),
                     &binding(),
                     1, // no sibling — the only Binding on this subject
                 )

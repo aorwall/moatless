@@ -43,7 +43,7 @@ The body of the file is the prompt. It points at the `pr-review` skill and adds 
 
 ### Skipping noise
 
-Three `adapterConfig` keys keep events out of the review task. The adapter reads them in `crates/adapter-github-pr/src/config.rs`.
+Three `adapterConfig` keys keep events out of the review task. The adapter reads them in `crates/adapter-pull-request/src/config.rs`.
 
 | Key | What it does |
 |---|---|

@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use moatless_core::proxy_rules::NormalPath;
+use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_sandbox_control::secrets::resolve_task_actor;
 use moatless_types::http::HttpStreamTimeouts;
@@ -40,6 +41,7 @@ pub struct ForgejoProxy {
     /// Replaces `https://{host}` in tests, which serve plain HTTP on loopback.
     base_override: Option<String>,
     pub(crate) http: reqwest::Client,
+    pub(crate) own_events: Option<Arc<OwnEvents>>,
 }
 
 /// Idle, not total: an archive download streams for as long as it is big.
@@ -74,7 +76,14 @@ impl ForgejoProxy {
             git_host_tokens,
             base_override: None,
             http: http_client(timeouts),
+            own_events: None,
         }
+    }
+
+    /// Record what each comment or review write made through `own_events`.
+    pub(crate) fn with_own_events(mut self, own_events: Arc<OwnEvents>) -> Self {
+        self.own_events = Some(own_events);
+        self
     }
 
     #[cfg(test)]

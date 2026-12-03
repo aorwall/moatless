@@ -296,6 +296,7 @@ mod tests {
                 host: host.to_string(),
                 source_control: Arc::new(NoReads),
                 pull_requests: None,
+                events: None,
                 credentials: Arc::new(MockProviderCredentials::new()),
             })
         }

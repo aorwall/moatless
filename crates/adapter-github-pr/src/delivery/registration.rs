@@ -25,7 +25,7 @@ use moatless_types::loops::SubscriptionMatch;
 
 use crate::pickup::Pickup;
 use crate::router::GithubPrInboundRouter;
-use crate::subject::GithubPrSubject;
+use crate::subject::PullRequestSubject;
 use crate::webhook::PrCloseInfo;
 
 /// Adapter name on every record this module admits. Matches the value used for
@@ -245,7 +245,8 @@ async fn execute_pr_message(
         trigger.as_ref(),
         &payload.context.filter,
     );
-    let subject = GithubPrSubject::from_thread_properties(&payload.message.thread_properties).ok();
+    let subject =
+        PullRequestSubject::from_thread_properties(&payload.message.thread_properties).ok();
     let routed = router
         .route_event(
             &connection,
@@ -282,7 +283,7 @@ async fn announce_if_terminal(
     delivery: &moatless_adapter_model::delivery::AdapterDelivery,
     failure: &AdapterDeliveryFailure,
     rule: &SubscriptionMatch,
-    subject: &GithubPrSubject,
+    subject: &PullRequestSubject,
 ) {
     if !ends(delivery, failure) {
         return;
@@ -291,11 +292,7 @@ async fn announce_if_terminal(
     let subject_key = subject.key();
     match router
         .task_bindings
-        .for_subject(
-            crate::routing::ADAPTER,
-            crate::routing::SUBJECT_KIND,
-            &subject_key,
-        )
+        .for_subject(ADAPTER, crate::routing::SUBJECT_KIND, &subject_key)
         .await
     {
         Ok(bindings) => {
@@ -313,7 +310,7 @@ async fn announce_if_terminal(
         delivery.attempts, delivery.id
     );
     router
-        .announce_pickup(rule, subject, Pickup::Failed(&reason))
+        .announce_pickup(rule, subject, &Pickup::Failed(reason.to_string()))
         .await;
 }
 
@@ -434,7 +431,8 @@ async fn execute_check_run_trigger(
         .map_err(AdapterDeliveryFailure::from);
     if let (Err(failure), Some(rule)) = (&run, trigger.as_ref()) {
         let execution = &payload.execution;
-        let subject = GithubPrSubject::new(&execution.owner, &execution.repo, execution.pr_number);
+        let subject =
+            PullRequestSubject::github(&execution.owner, &execution.repo, execution.pr_number);
         announce_if_terminal(&router, &delivery, failure, rule, &subject).await;
     }
     run

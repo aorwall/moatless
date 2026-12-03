@@ -1,11 +1,12 @@
-//! What a Task made on GitHub, as the record [`OwnEvents`] files it under.
+//! What a Task made on a provider, as the record [`OwnEvents`] files it under.
 //!
-//! The one place outside this crate's routing that names a `github:` id: the
-//! git proxy and the GitHub API proxy describe what passed through them here.
+//! The one place outside this crate's routing that builds an event id: the git
+//! proxy and the API proxies describe what passed through them here.
 //!
 //! [`OwnEvents`]: moatless_loops::bindings::own_events::OwnEvents
 
 use moatless_ports::task::ExternalEvent;
+use moatless_types::source_control::SourceControlProviderKind;
 
 use super::external_id;
 use super::routing::ADAPTER_LABEL;
@@ -39,13 +40,18 @@ impl Made {
     }
 }
 
-/// The record `made` on `owner/repo` is filed under.
-pub fn event(owner: &str, repo: &str, made: &Made) -> ExternalEvent {
+/// The record `made` on `provider`'s `owner/repo` is filed under.
+pub fn event(
+    provider: SourceControlProviderKind,
+    owner: &str,
+    repo: &str,
+    made: &Made,
+) -> ExternalEvent {
     let external_id = match made {
         Made::Push(sha) => external_id::push(owner, repo, sha),
-        Made::IssueComment(id) => external_id::issue_comment(*id),
-        Made::ReviewComment(id) => external_id::review_comment(*id),
-        Made::Review(id) => external_id::review(*id),
+        Made::IssueComment(id) => external_id::issue_comment(provider, *id),
+        Made::ReviewComment(id) => external_id::review_comment(provider, *id),
+        Made::Review(id) => external_id::review(provider, *id),
         Made::PullRequestEdit(digest) => external_id::pr_edit(owner, repo, digest),
         Made::IssueCommentEdit(digest) => external_id::issue_comment_edit(owner, repo, digest),
     };
@@ -53,7 +59,7 @@ pub fn event(owner: &str, repo: &str, made: &Made) -> ExternalEvent {
 }
 
 /// An already-encoded `external_id` on `owner/repo`.
-pub(crate) fn on_repo(external_id: String, owner: &str, repo: &str) -> ExternalEvent {
+pub fn on_repo(external_id: String, owner: &str, repo: &str) -> ExternalEvent {
     ExternalEvent {
         external_id,
         provider: ADAPTER_LABEL.to_string(),
@@ -67,7 +73,12 @@ mod tests {
 
     #[test]
     fn a_push_is_filed_where_its_synchronize_looks_for_the_maker() {
-        let pushed = event("acme", "widgets", &Made::Push("be1d882".into()));
+        let pushed = event(
+            SourceControlProviderKind::Github,
+            "acme",
+            "widgets",
+            &Made::Push("be1d882".into()),
+        );
 
         assert_eq!(pushed.source_name.as_deref(), Some("acme/widgets"));
         assert!(
@@ -79,7 +90,7 @@ mod tests {
     #[test]
     fn an_edit_is_filed_where_its_edited_looks_for_the_maker() {
         let made = Made::pull_request_edit("title", "feat: x");
-        let edited = event("acme", "widgets", &made);
+        let edited = event(SourceControlProviderKind::Github, "acme", "widgets", &made);
         let Made::PullRequestEdit(digest) = made else {
             unreachable!()
         };
@@ -93,7 +104,7 @@ mod tests {
     #[test]
     fn a_comment_edit_is_filed_where_its_edited_comment_looks_for_the_maker() {
         let made = Made::issue_comment_edit("Plan: 1 to add");
-        let filed = event("acme", "widgets", &made);
+        let filed = event(SourceControlProviderKind::Github, "acme", "widgets", &made);
         let Made::IssueCommentEdit(digest) = made else {
             unreachable!()
         };

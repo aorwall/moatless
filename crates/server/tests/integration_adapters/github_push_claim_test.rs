@@ -70,7 +70,12 @@ async fn a_pushed_sha_names_its_task_when_the_synchronize_event_arrives(pool: Pg
     transcript
         .record_external_event(
             "task-1",
-            &own_event::event("soaplabs", "soap-knowledge", &Made::Push(SHA.to_string())),
+            &own_event::event(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                "soaplabs",
+                "soap-knowledge",
+                &Made::Push(SHA.to_string()),
+            ),
         )
         .await
         .unwrap();
@@ -133,7 +138,12 @@ async fn a_claim_answers_only_for_the_repository_it_was_filed_in(pool: PgPool) {
     transcript
         .record_external_event(
             "task-1",
-            &own_event::event("soaplabs", "soap-knowledge", &Made::Push(SHA.to_string())),
+            &own_event::event(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                "soaplabs",
+                "soap-knowledge",
+                &Made::Push(SHA.to_string()),
+            ),
         )
         .await
         .unwrap();

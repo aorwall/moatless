@@ -15,9 +15,9 @@ crate::string_enum!(
         Slack => "slack",
         Github => "github",
         /// A pull request on any source control provider; the subject key
-        /// names which. Written as `github_pr`, the only name a replica on the
-        /// previous release decodes, until the switch in `docs/deferred-changes.md`.
-        PullRequest => "github_pr" | "pull_request",
+        /// names which. `github_pr` is still read, until the row rewrite in
+        /// `docs/deferred-changes.md`.
+        PullRequest => "pull_request" | "github_pr",
         Linear => "linear",
         /// A Forgejo instance's pull requests, under one connection per host.
         Forgejo => "forgejo",

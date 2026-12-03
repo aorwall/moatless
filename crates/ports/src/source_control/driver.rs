@@ -5,7 +5,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use moatless_types::source_control::Definition;
 
-use super::{ProviderCredentials, PullRequests, SourceControl, SourceControlError};
+use super::{
+    ProviderCredentials, PullRequestEvents, PullRequests, SourceControl, SourceControlError,
+};
 
 /// One host's driver. A facet the provider cannot serve is absent here; an
 /// operation one cannot serve answers [`SourceControlError::Unsupported`].
@@ -18,6 +20,8 @@ pub struct SourceControlDriver {
     pub source_control: Arc<dyn SourceControl>,
     /// `None` where the provider's pull requests are not served yet.
     pub pull_requests: Option<Arc<dyn PullRequests>>,
+    /// `None` where the provider's webhooks are not read.
+    pub events: Option<Arc<dyn PullRequestEvents>>,
     pub credentials: Arc<dyn ProviderCredentials>,
 }
 

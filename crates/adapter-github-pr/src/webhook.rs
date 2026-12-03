@@ -15,7 +15,7 @@ use moatless_types::loops::SubscriptionMatch;
 use super::config::GithubPrRuleConfig;
 use super::signals::ReviewDecision;
 use super::status::{PullRequestFields, WebhookStatusObservation, github_external_status};
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 use super::text::{
     CheckRunFailedText, PrEdit, PrOpenedText, ReviewCommentText, check_run_failed_text,
     issue_comment_edited_text, issue_comment_text, pr_edited_text, pr_opened_text,
@@ -83,17 +83,7 @@ impl IgnoredWebhook {
     }
 }
 
-/// Metadata about a closed PR, carried by a `github.close` delivery.
-#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
-pub(super) struct PrCloseInfo {
-    pub(super) pr_number: u64,
-    pub(super) merged: bool,
-    pub(super) title: String,
-    pub(super) html_url: String,
-    pub(super) sender_login: String,
-    #[serde(default)]
-    pub(super) pr_author_login: Option<String>,
-}
+pub(super) use moatless_adapter_pull_request::routing::PrCloseInfo;
 
 /// Facts already validated by ingress and configuration needed to normalize.
 pub(super) struct NormalizeContext<'a> {
@@ -167,8 +157,8 @@ impl NormalizeContext<'_> {
     /// The pull request an event in this delivery happened on. Every id and
     /// subject key built here names the repository, so a number is never on its
     /// own.
-    fn subject(&self, pr_number: u64) -> GithubPrSubject {
-        GithubPrSubject::new(self.owner, self.repo, pr_number)
+    fn subject(&self, pr_number: u64) -> PullRequestSubject {
+        PullRequestSubject::github(self.owner, self.repo, pr_number)
     }
 }
 
@@ -313,6 +303,7 @@ fn closed_candidate(
         html_url: string_at("/pull_request/html_url"),
         sender_login: context.sender_login.to_string(),
         pr_author_login: context.pr_author_login.map(str::to_string),
+        pull_request: None,
     })
 }
 
@@ -614,7 +605,10 @@ async fn normalize_issue_comment(
     } else {
         (
             issue_comment_text(context.sender_login, pr_number, comment_id, body),
-            super::external_id::issue_comment(comment_id),
+            super::external_id::issue_comment(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                comment_id,
+            ),
         )
     };
     let mut message = inbound_message(
@@ -628,11 +622,17 @@ async fn normalize_issue_comment(
     .await;
     message.thread_properties["comment_id"] = serde_json::json!(comment_id);
     message.source_task_id = source_task_id;
-    message.replies_to =
-        super::reply_keys::answered_by_conversation_comment(body, context.sender_login);
-    message.adapter_context[super::reply_keys::OPENS_KEY] = serde_json::json!(
-        super::reply_keys::opened_by_conversation_comment(comment_id, body)
+    message.replies_to = super::reply_keys::answered_by_conversation_comment(
+        moatless_types::source_control::SourceControlProviderKind::Github,
+        body,
+        context.sender_login,
     );
+    message.adapter_context[super::reply_keys::OPENS_KEY] =
+        serde_json::json!(super::reply_keys::opened_by_conversation_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            comment_id,
+            body
+        ));
     Ok(PrimaryWebhook::Message(Box::new(message)))
 }
 
@@ -685,17 +685,31 @@ async fn normalize_review_comment(
         Some(pr_number.to_string()),
         text,
         Audience::ParentAuthor {
-            parent_external_event_id: in_reply_to_id.map(super::external_id::review_comment),
+            parent_external_event_id: in_reply_to_id.map(|id| {
+                super::external_id::review_comment(
+                    moatless_types::source_control::SourceControlProviderKind::Github,
+                    id,
+                )
+            }),
         },
-        super::external_id::review_comment(comment_id),
+        super::external_id::review_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            comment_id,
+        ),
     )
     .await;
     message.thread_properties["comment_id"] = serde_json::json!(comment_id);
     message.thread_properties["in_reply_to_id"] = serde_json::json!(in_reply_to_id);
-    message.replies_to = super::reply_keys::answered_by_review_comment(in_reply_to_id);
-    message.adapter_context[super::reply_keys::OPENS_KEY] = serde_json::json!(
-        super::reply_keys::opened_by_review_comment(comment_id, in_reply_to_id)
+    message.replies_to = super::reply_keys::answered_by_review_comment(
+        moatless_types::source_control::SourceControlProviderKind::Github,
+        in_reply_to_id,
     );
+    message.adapter_context[super::reply_keys::OPENS_KEY] =
+        serde_json::json!(super::reply_keys::opened_by_review_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            comment_id,
+            in_reply_to_id
+        ));
     message.source_task_id =
         moatless_adapter_model::footer::parse_task_id_from_body(context.frontend_url, body);
     Ok(PrimaryWebhook::Message(Box::new(message)))
@@ -764,7 +778,10 @@ async fn normalize_review(
             Some(pr_number.to_string()),
             text,
             Audience::Everyone,
-            super::external_id::review(review_id),
+            super::external_id::review(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                review_id,
+            ),
         )
         .await,
     )))
@@ -939,7 +956,8 @@ async fn inbound_message(
     audience: Audience,
     external_event_id: String,
 ) -> InboundMessage {
-    let user_id = super::auth::resolve_sender_user(
+    let user_id = moatless_adapter_pull_request::sender::resolve_sender_user(
+        super::delivery::ADAPTER,
         context.sender_login,
         context.pr_author_login,
         context.rule,

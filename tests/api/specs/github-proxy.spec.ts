@@ -148,7 +148,7 @@ test.describe('Standalone: GitHub proxy binds the task', () => {
 
       const afterPr = await api.listTaskBindings(task.taskId)
       expect(afterPr).toHaveLength(1)
-      expect(afterPr[0]?.subjectKind).toBe('github_pr')
+      expect(afterPr[0]?.subjectKind).toBe('pull_request')
       expect(afterPr[0]?.destinationConfig?.pr_number).toBe(MOCK_PR_NUMBER)
       expect(afterPr[0]?.destinationConfig?.owner).toBe(owner)
 

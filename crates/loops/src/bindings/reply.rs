@@ -399,13 +399,12 @@ impl ExternalReplyService {
         if let Some(providers) = self.adapters.as_ref()
             && let Some(provider) = providers.identity_by_name(adapter_key)
         {
-            let provider_key = provider.provider_key().to_string();
-            let connection_key = provider.connection_provider_key().to_string();
-            if !candidates.contains(&provider_key) {
-                candidates.push(provider_key);
-            }
-            if !candidates.contains(&connection_key) {
-                candidates.push(connection_key);
+            let keys =
+                std::iter::once(provider.provider_key()).chain(provider.connection_provider_keys());
+            for key in keys {
+                if !candidates.iter().any(|c| c == key) {
+                    candidates.push(key.to_string());
+                }
             }
         }
 

@@ -5,13 +5,20 @@
 //! `moatless-source-control` hands out one cached instance per kind and host.
 
 mod driver;
+mod events;
 mod facets;
 
 pub use driver::{DriverFactory, SourceControlDriver};
+pub use events::{
+    ConversationComment, HookTarget, InlineComment, InstalledHook, PullRequestEvent,
+    PullRequestEventKind, PullRequestEvents, Review, ReviewState, VerifiedDelivery,
+    WebhookRejection, WebhookRequest,
+};
 #[cfg(feature = "test-support")]
 pub use facets::MockProviderCredentials;
 pub use facets::{
-    BranchList, DirectoryEntry, DirectoryEntryKind, NewPullRequest, OrganizationListing,
-    OrganizationRepository, PostedComment, ProviderCredentials, PullRequest, PullRequestEdit,
-    PullRequestState, PullRequests, SourceControl, SourceControlError,
+    BranchList, DirectoryEntry, DirectoryEntryKind, NewInlineComment, NewPullRequest,
+    OrganizationListing, OrganizationRepository, PostedComment, PostedInlineComment,
+    ProviderCredentials, PullRequest, PullRequestEdit, PullRequestState, PullRequests,
+    ReactionTarget, SourceControl, SourceControlError, WatchFingerprint,
 };

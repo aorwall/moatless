@@ -98,6 +98,14 @@ body. As the password of HTTP Basic auth it works too, for example
 `curl -u "$CLIENT_ID:$PLACEHOLDER"`. Run `moat secret placeholder` for a key
 saved during the current turn.
 
+A Forgejo instance's pull request events need its bot user's token and a
+webhook, set by an admin; see `docs/runbooks/forgejo-pull-request-events.md`:
+
+```bash
+printf '%s' "$TOKEN" | moat user set-token '<bot>' --provider forgejo --host <host>
+moat user install-hook '<bot>' --provider forgejo --host <host> --org <org>
+```
+
 ## Diagnostics
 
 ```bash

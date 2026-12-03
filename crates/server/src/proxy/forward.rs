@@ -1,8 +1,9 @@
 //! Header filtering and response streaming every sandbox-facing proxy uses.
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use futures::StreamExt;
 use tracing::warn;
 
 /// Whether a header crosses a proxy. Hop-by-hop headers describe one
@@ -70,6 +71,47 @@ pub fn respond(
         warn!(%error, proxy, "Failed to build a proxied response");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
     })
+}
+
+/// Above any answer a forge gives a write; past it nothing is recorded.
+const WRITE_ANSWER_LIMIT: usize = 16 * 1024 * 1024;
+
+pub enum Answer {
+    Whole(Bytes),
+    /// The bytes read so far, then the rest of the stream, which an error or
+    /// [`WRITE_ANSWER_LIMIT`] stopped reading.
+    Partial(Body),
+}
+
+/// An upstream's answer whole, or handed on as read. Never an error response of
+/// its own: the write already landed, so one would invite a duplicating retry.
+pub async fn read_answer(body: Body) -> Answer {
+    let mut stream = body.into_data_stream();
+    let mut read = Vec::new();
+    let mut size = 0;
+    while let Some(chunk) = stream.next().await {
+        match chunk {
+            Ok(chunk) => {
+                size += chunk.len();
+                read.push(Ok::<_, axum::Error>(chunk));
+                if size > WRITE_ANSWER_LIMIT {
+                    break;
+                }
+            }
+            Err(error) => {
+                read.push(Err(error));
+                break;
+            }
+        }
+    }
+    if size <= WRITE_ANSWER_LIMIT && read.iter().all(Result::is_ok) {
+        let mut whole = Vec::with_capacity(size);
+        for chunk in read.into_iter().flatten() {
+            whole.extend_from_slice(&chunk);
+        }
+        return Answer::Whole(Bytes::from(whole));
+    }
+    Answer::Partial(Body::from_stream(futures::stream::iter(read).chain(stream)))
 }
 
 #[cfg(test)]

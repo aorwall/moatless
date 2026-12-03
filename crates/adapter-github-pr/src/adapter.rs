@@ -44,16 +44,24 @@ fn missing_port(name: &str) -> AdapterError {
 }
 
 impl GithubPrAdapter {
-    /// Register `GithubPrAdapter`'s capabilities into `adapters`. See
-    /// [`moatless_loops::adapters::Adapters`].
-    pub fn register_into(self: Arc<Self>, adapters: &mut Adapters) {
-        let kind = AdapterKind::PullRequest;
-        adapters.register_trait_object(self.clone());
-        adapters.register_binding_reply(self.clone());
-        adapters.register_message_reply(self.clone());
-        adapters.register_reactions(self.clone());
-        adapters.register_inbound_presentation(kind, self.clone());
-        adapters.register_binding_status(kind, self);
+    /// Register the pull request Adapter, with GitHub served by this one and
+    /// every other provider by its source control driver.
+    pub fn register_into(
+        self: Arc<Self>,
+        drivers: Arc<moatless_source_control::SourceControlDrivers>,
+        adapters: &mut Adapters,
+    ) {
+        use moatless_adapter_pull_request::adapter::{ProviderPullRequests, PullRequestAdapter};
+        use moatless_adapter_pull_request::driver::DriverPullRequestAdapter;
+        let others = ProviderPullRequests::of(Arc::new(DriverPullRequestAdapter::new(drivers)));
+        Arc::new(PullRequestAdapter::new(
+            ProviderPullRequests::of(self),
+            [(
+                moatless_types::source_control::SourceControlProviderKind::Forgejo,
+                others,
+            )],
+        ))
+        .register_into(adapters);
     }
 
     pub fn new(
@@ -253,7 +261,7 @@ mod tests {
     #[tokio::test]
     async fn provider_keys_separate_channel_and_integration_storage() {
         let provider = provider();
-        assert_eq!(provider.provider_key(), "github_pr");
+        assert_eq!(provider.provider_key(), "pull_request");
         assert_eq!(provider.connection_provider_key(), "github");
         assert!(!provider.allow_default_connection_fallback());
         assert!(!provider.allow_wildcard_trigger_fallback());

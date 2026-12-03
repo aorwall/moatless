@@ -26,6 +26,7 @@ members = [
     "crates/adapter-slack",
     "crates/adapter-linear",
     "crates/adapter-github-pr",
+    "crates/adapter-pull-request",
     "crates/decisions",
     "crates/t3code",
     "crates/source-control",
@@ -67,6 +68,7 @@ http-body-util = { version = "0.1" }
 jsonwebtoken = { version = "10" }
 metrics = { version = "0.24" }
 moatless-adapter-github-pr = { path = "crates/adapter-github-pr" }
+moatless-adapter-pull-request = { path = "crates/adapter-pull-request" }
 moatless-adapter-linear = { path = "crates/adapter-linear" }
 moatless-adapter-model = { path = "crates/adapter-model" }
 moatless-adapter-slack = { path = "crates/adapter-slack" }

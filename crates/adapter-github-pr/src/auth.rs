@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use tracing::{debug, warn};
+use tracing::warn;
 
 use moatless_adapter_model::binding::BindingContext;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
@@ -18,6 +18,7 @@ use moatless_workspace_types::repository::SourceControlRepo;
 use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
 use super::text::PullRequestCredits;
+use moatless_adapter_pull_request::sender::resolve_sender_user;
 
 pub(super) struct GithubPrAuth {
     /// The one way to a git-host token. This Adapter holds no credential of its
@@ -95,7 +96,8 @@ impl GithubPrAuth {
         users: &dyn ProviderIdentityLink,
         repo: &SourceControlRepo,
     ) -> Result<AuthenticatedGithub, AdapterError> {
-        let user_id = resolve_sender_user(github_login, None, rule, users).await;
+        let user_id =
+            resolve_sender_user(crate::delivery::ADAPTER, github_login, None, rule, users).await;
         let api = self.client_for(&Actor::of(&user_id), repo).await?;
         Ok(AuthenticatedGithub { user_id, api })
     }
@@ -287,37 +289,6 @@ fn outbound_actor(
 fn reaction_actor(binding: &BindingContext, acting_user_id: &str) -> Actor {
     binding_filter_user_id(&binding.destination_config, &binding.metadata)
         .map_or_else(|| Actor::of(acting_user_id), Actor::of)
-}
-
-/// The moatless user an inbound event is attributed to, from the first login
-/// that has connected GitHub.
-///
-/// The pull request's author stands in for a sender that has not: nobody can
-/// link `github-actions[bot]`, and `sent_by` would otherwise credit the rule's
-/// run-as user, who had nothing to do with the event.
-pub(super) async fn resolve_sender_user(
-    github_login: &str,
-    pr_author_login: Option<&str>,
-    rule: &SubscriptionMatch,
-    users: &dyn ProviderIdentityLink,
-) -> String {
-    for login in [Some(github_login), pr_author_login]
-        .into_iter()
-        .flatten()
-        .filter(|login| !login.is_empty())
-    {
-        if let Ok(Some(user_id)) = users.user_with_login(super::delivery::ADAPTER, login).await {
-            return user_id;
-        }
-    }
-
-    debug!(
-        github_login,
-        pr_author_login,
-        fallback = %rule.effective_user_id(),
-        "Neither the sender nor the PR author is mapped, using rule owner"
-    );
-    rule.effective_user_id().to_string()
 }
 
 fn outbound_user_id(
@@ -633,21 +604,42 @@ mod tests {
         let bot = "github-actions[bot]";
 
         assert_eq!(
-            resolve_sender_user(bot, Some("aorwall"), &rule, &users).await,
+            resolve_sender_user(
+                crate::delivery::ADAPTER,
+                bot,
+                Some("aorwall"),
+                &rule,
+                &users
+            )
+            .await,
             "user:aorwall"
         );
         assert_eq!(
-            resolve_sender_user("jacobrask", Some("aorwall"), &rule, &users).await,
+            resolve_sender_user(
+                crate::delivery::ADAPTER,
+                "jacobrask",
+                Some("aorwall"),
+                &rule,
+                &users
+            )
+            .await,
             "user:jacobrask",
             "a sender that has connected outranks the author"
         );
         assert_eq!(
-            resolve_sender_user(bot, None, &rule, &users).await,
+            resolve_sender_user(crate::delivery::ADAPTER, bot, None, &rule, &users).await,
             "run-as-user",
             "a check run carries no pull request author"
         );
         assert_eq!(
-            resolve_sender_user(bot, Some("dependabot[bot]"), &rule, &users).await,
+            resolve_sender_user(
+                crate::delivery::ADAPTER,
+                bot,
+                Some("dependabot[bot]"),
+                &rule,
+                &users
+            )
+            .await,
             "run-as-user",
             "an author that has not connected is no better than the sender"
         );

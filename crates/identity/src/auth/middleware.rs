@@ -88,6 +88,11 @@ fn is_exempt(path: &str) -> bool {
         if segments.len() >= 2 && (segments[1] == "webhook" || segments[1] == "slash") {
             return true;
         }
+        // A per-instance webhook, `/adapters/forgejo/{host}/webhook`, signed
+        // with that host's connection secret.
+        if let ["forgejo", _host, "webhook"] = segments.as_slice() {
+            return true;
+        }
     }
 
     // Legacy webhook callback aliases. These are the only `/channels/*` routes.
@@ -657,6 +662,10 @@ mod tests {
         assert!(is_exempt("/api/v1/adapters/slack/webhook/"));
         assert!(is_exempt("/api/v1/adapters/github/webhook"));
         assert!(is_exempt("/api/v1/adapters/linear/webhook"));
+        assert!(is_exempt(
+            "/api/v1/adapters/forgejo/git.example.com:3000/webhook"
+        ));
+        assert!(!is_exempt("/api/v1/adapters/forgejo/git.example.com/hooks"));
         assert!(is_exempt("/api/v1/adapters/slack/slash"));
         assert!(is_exempt("/api/v1/channels/slack/webhook"));
         assert!(!is_exempt("/api/v1/adapters/webhook/trigger-123"));

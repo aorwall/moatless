@@ -917,6 +917,9 @@ jobs:
       - name: Test the driver against it
         run: cargo test -p moatless-source-control-forgejo --locked --test driver
 
+      - name: Test pull request events against it
+        run: cargo test -p moatless-adapter-pull-request --locked --test forgejo_events
+
       - name: Stop Forgejo
         if: always()
         run: scripts/forgejo-test-instance.sh stop

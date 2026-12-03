@@ -16,19 +16,95 @@ use tracing::info;
 
 use crate::access_settings::error::AccessSettingsError;
 use crate::access_settings::schemas::{
-    BotCredentialProvider, BotProviderTokenStatusResponse, SaveBotProviderTokenRequest,
+    BotCredentialProvider, BotProviderTokenStatusResponse, InstallBotHookRequest,
+    InstallBotHookResponse, SaveBotProviderTokenRequest,
 };
+use moatless_adapter_pull_request::hooks::HookProvisioning;
+use moatless_ports::source_control::HookTarget;
+use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 
 /// Reads and writes a bot user's provider credentials.
 #[derive(Clone)]
 pub struct BotCredentials {
     users: Arc<dyn UserResolver>,
     forgejo: Arc<ForgejoAccess>,
+    hooks: Arc<HookProvisioning>,
+    frontend_url: String,
 }
 
 impl BotCredentials {
-    pub(crate) fn new(users: Arc<dyn UserResolver>, forgejo: Arc<ForgejoAccess>) -> Self {
-        Self { users, forgejo }
+    pub(crate) fn new(
+        users: Arc<dyn UserResolver>,
+        forgejo: Arc<ForgejoAccess>,
+        hooks: Arc<HookProvisioning>,
+        frontend_url: String,
+    ) -> Self {
+        Self {
+            users,
+            forgejo,
+            hooks,
+            frontend_url,
+        }
+    }
+
+    /// Install the webhook `request` names as the bot, which becomes its
+    /// instance's bot: the one whose token reads what a webhook leaves out.
+    pub async fn install_hook(
+        &self,
+        auth: &AuthUser,
+        user: &str,
+        provider: BotCredentialProvider,
+        request: InstallBotHookRequest,
+    ) -> Result<InstallBotHookResponse, AccessSettingsError> {
+        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
+        let kind = match provider {
+            BotCredentialProvider::Forgejo => SourceControlProviderKind::Forgejo,
+        };
+        let host = moatless_identity::forgejo::instances::normalize_host(&request.host);
+        let target = match (request.organization, request.repository) {
+            (Some(org), None) => HookTarget::Organization(org),
+            (None, Some(full_name)) => {
+                let (owner, name) = full_name.split_once('/').ok_or_else(|| {
+                    AccessSettingsError::BadRequest(format!("`{full_name}` is not owner/name"))
+                })?;
+                HookTarget::Repository(SourceControlRepo::new(kind, &host, owner, name))
+            }
+            _ => {
+                return Err(AccessSettingsError::BadRequest(
+                    "name exactly one of an organization and a repository".into(),
+                ));
+            }
+        };
+        let base_url = request
+            .base_url
+            .unwrap_or_else(|| self.frontend_url.clone());
+        let installed = self
+            .hooks
+            .install(
+                kind,
+                &host,
+                &bot.user_id,
+                &target,
+                &base_url,
+                &auth.user_id.to_string(),
+            )
+            .await?;
+        info!(
+            admin_id = %auth.user_id,
+            bot_user_id = %bot.user_id,
+            provider = provider.as_str(),
+            %host,
+            hook_id = installed.hook.id,
+            created = installed.created,
+            "Installed a bot's webhook"
+        );
+        Ok(InstallBotHookResponse {
+            hook_id: installed.hook.id,
+            url: installed.hook.url,
+            active: installed.hook.active,
+            created: installed.created,
+            connection_id: installed.connection_id,
+        })
     }
 
     pub async fn status(

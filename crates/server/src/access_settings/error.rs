@@ -2,7 +2,7 @@
 
 use axum::http::StatusCode;
 use axum::response::{IntoResponse, Response};
-use tracing::error;
+use tracing::{error, warn};
 
 use moatless_core::error::{error_response, internal_error};
 use moatless_identity::adapter_apps::administration::AppAdministrationError;
@@ -49,6 +49,25 @@ pub enum AccessSettingsError {
     /// unopenable secret, which is an operator's business, not a caller's.
     #[error("Internal error: {0}")]
     Internal(#[source] moatless_identity::auth::error::AuthError),
+    /// The provider or the Adapter failed a request the caller made correctly.
+    #[error("Provider error: {0}")]
+    Adapter(#[source] moatless_adapter_model::error::AdapterError),
+}
+
+impl From<moatless_adapter_model::error::AdapterError> for AccessSettingsError {
+    fn from(error: moatless_adapter_model::error::AdapterError) -> Self {
+        use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+        match error {
+            AdapterError::Shared(SharedAdapterError::BadRequest(message)) => {
+                Self::BadRequest(message)
+            }
+            AdapterError::Shared(SharedAdapterError::NotFound(message)) => Self::NotFound(message),
+            AdapterError::Shared(SharedAdapterError::Conflict(message)) => Self::Conflict(message),
+            AdapterError::Shared(SharedAdapterError::Store(source))
+            | AdapterError::Store(source) => Self::Store(source),
+            other => Self::Adapter(other),
+        }
+    }
 }
 
 impl From<moatless_identity::git_host_access::GitHostAccessError> for AccessSettingsError {
@@ -121,6 +140,10 @@ impl IntoResponse for AccessSettingsError {
             Self::Internal(source) => {
                 error!(%source, "Access settings internal error");
                 internal_error()
+            }
+            Self::Adapter(source) => {
+                warn!(%source, "Access settings provider error");
+                (StatusCode::BAD_GATEWAY, self.to_string())
             }
         };
         error_response(status, message)

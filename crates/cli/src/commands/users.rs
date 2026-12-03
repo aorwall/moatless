@@ -81,6 +81,27 @@ pub enum UserAction {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Install a webhook on an organization or repository as the bot, which
+    /// becomes the instance's bot (admin-only). Run `set-token` first.
+    InstallHook {
+        /// The bot's login or user id
+        user: String,
+        /// The provider to install it on (e.g. `forgejo`)
+        #[arg(long)]
+        provider: String,
+        /// The instance
+        #[arg(long)]
+        host: String,
+        /// The organization whose repositories it covers
+        #[arg(long, conflicts_with = "repo", required_unless_present = "repo")]
+        org: Option<String>,
+        /// One repository, as `owner/name`
+        #[arg(long)]
+        repo: Option<String>,
+        /// Where the instance reaches this backend, when not its frontend URL
+        #[arg(long)]
+        base_url: Option<String>,
+    },
     /// Remove the provider token a bot user acts with (admin-only)
     RemoveToken {
         /// The bot's login or user id
@@ -214,6 +235,46 @@ pub async fn run(moat: &MoatClient, action: UserAction, json: bool) -> Result<()
                     "'{user}' now acts on {} with the token.",
                     target(&resp, &provider)
                 );
+            });
+        }
+
+        UserAction::InstallHook {
+            user,
+            provider,
+            host,
+            org,
+            repo,
+            base_url,
+        } => {
+            let body = serde_json::json!({
+                "host": host,
+                "organization": org,
+                "repository": repo,
+                "baseUrl": base_url,
+            });
+            let path = format!(
+                "/api/v1/admin/users/{}/provider-hooks/{}",
+                urlencoding::encode(&user),
+                urlencoding::encode(&provider)
+            );
+            let resp = moat.raw_post(&path, &body).await?;
+            output::emit(json, &resp, || {
+                let verb = if resp["created"].as_bool() == Some(true) {
+                    "Installed"
+                } else {
+                    "Kept the existing"
+                };
+                println!(
+                    "{verb} webhook {} delivering to {}",
+                    resp["hookId"],
+                    resp["url"].as_str().unwrap_or("")
+                );
+                if resp["active"].as_bool() == Some(false) {
+                    println!(
+                        "The webhook is disabled on the instance and delivers nothing: \
+                         enable it there."
+                    );
+                }
             });
         }
 

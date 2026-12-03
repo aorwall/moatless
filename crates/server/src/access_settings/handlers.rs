@@ -277,6 +277,35 @@ pub async fn admin_save_bot_provider_token(
 }
 
 #[utoipa::path(
+    post,
+    path = "/api/v1/admin/users/{user_id}/provider-hooks/{provider}",
+    tag = "git-host-access",
+    params(
+        ("user_id" = String, Path, description = "The bot user's id or login"),
+        ("provider" = BotCredentialProvider, Path, description = "The provider to install the webhook on")
+    ),
+    request_body = InstallBotHookRequest,
+    responses(
+        (status = 200, description = "The webhook, installed or already there", body = InstallBotHookResponse),
+        (status = 400, description = "The user is not a bot, has no token for the instance, or the target is malformed", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
+        (status = 404, description = "No such user", body = moatless_api_schemas::error::ErrorBody)
+    )
+)]
+pub async fn admin_install_bot_hook(
+    State(credentials): State<BotCredentials>,
+    auth: AuthUser,
+    Path((user, provider)): Path<(String, BotCredentialProvider)>,
+    Json(request): Json<InstallBotHookRequest>,
+) -> Result<Json<InstallBotHookResponse>, AccessSettingsError> {
+    Ok(Json(
+        credentials
+            .install_hook(&auth, &user, provider, request)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
     delete,
     path = "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
     tag = "git-host-access",

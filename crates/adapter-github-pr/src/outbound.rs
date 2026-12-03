@@ -12,7 +12,7 @@ use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
 use super::external_id::{self, CommentTarget};
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 use super::text::credit_driver;
 
 #[async_trait::async_trait]
@@ -40,7 +40,7 @@ impl AdapterBindingReply for GithubPrAdapter {
         rule: Option<&SubscriptionMatch>,
         message: &OutboundReply,
     ) -> Result<Option<String>, AdapterError> {
-        let subject = GithubPrSubject::from_binding(binding)?;
+        let subject = PullRequestSubject::from_binding(binding)?;
         let writer = self
             .auth()
             .client_for_outbound_reply(
@@ -62,7 +62,10 @@ impl AdapterBindingReply for GithubPrAdapter {
             .api
             .post_comment(subject.owner(), subject.repo(), subject.pr_number(), &body)
             .await?;
-        Ok(Some(external_id::issue_comment(comment_id)))
+        Ok(Some(external_id::issue_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            comment_id,
+        )))
     }
 }
 
@@ -81,7 +84,7 @@ impl AdapterMessageReply for GithubPrAdapter {
         // PR comment).
         match external_id::comment_target_from_id(target_external_id) {
             Some(CommentTarget::Review(comment_id)) => {
-                let subject = GithubPrSubject::from_binding(binding)?;
+                let subject = PullRequestSubject::from_binding(binding)?;
                 let writer = self
                     .auth()
                     .client_for_outbound_reply(
@@ -108,7 +111,10 @@ impl AdapterMessageReply for GithubPrAdapter {
                         &body,
                     )
                     .await?;
-                Ok(Some(external_id::review_comment(new_id)))
+                Ok(Some(external_id::review_comment(
+                    moatless_types::source_control::SourceControlProviderKind::Github,
+                    new_id,
+                )))
             }
             _ => {
                 self.send_reply_for_binding(binding, connection, rule, message)

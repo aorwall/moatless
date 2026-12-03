@@ -6,7 +6,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 use axum::{Router, routing::post};
 
 use super::handlers;
-use super::providers::{github_pr, linear, slack};
+use super::providers::{forgejo, github_pr, linear, slack};
 use crate::state::AppState;
 use moatless_loops::bindings;
 
@@ -35,6 +35,7 @@ use moatless_loops::bindings;
         bindings::handlers::remove_message_reaction,
         slack::handlers::slack_webhook,
         github_pr::handlers::github_webhook,
+        forgejo::forgejo_webhook,
         github_pr::api_routes::create_pr,
         github_pr::api_routes::post_comment,
         github_pr::api_routes::reply_to_review_comment,
@@ -76,6 +77,7 @@ pub fn adapter_router(state: AppState) -> (axum::Router, utoipa::openapi::OpenAp
         .routes(routes!(bindings::handlers::remove_message_reaction))
         .routes(routes!(slack::handlers::slack_webhook))
         .routes(routes!(github_pr::handlers::github_webhook))
+        .routes(routes!(forgejo::forgejo_webhook))
         .routes(routes!(github_pr::api_routes::create_pr))
         .routes(routes!(github_pr::api_routes::post_comment))
         .routes(routes!(github_pr::api_routes::reply_to_review_comment))

@@ -7,9 +7,13 @@
 #![cfg_attr(test, expect(clippy::unwrap_used, reason = "tests fail by panicking"))]
 
 mod driver;
+mod events;
 mod pull_requests;
+mod signature;
 mod source_control;
 
 pub use driver::{GithubDriverFactory, definition};
+pub use events::{GithubEvents, delivery_event_id};
 pub use pull_requests::GithubPullRequests;
+pub use signature::verify_signature;
 pub use source_control::GithubSourceControl;

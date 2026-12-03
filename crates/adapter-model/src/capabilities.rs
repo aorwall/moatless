@@ -38,6 +38,13 @@ pub trait Adapter: Send + Sync {
     fn connection_provider_key(&self) -> &'static str {
         self.provider_key()
     }
+
+    /// Every connection key this Adapter answers to, its
+    /// [`connection_provider_key`](Self::connection_provider_key) first. The
+    /// pull request adapter serves one connection kind per provider.
+    fn connection_provider_keys(&self) -> Vec<&'static str> {
+        vec![self.connection_provider_key()]
+    }
 }
 
 /// Build persisted binding destinations from Adapter thread data.

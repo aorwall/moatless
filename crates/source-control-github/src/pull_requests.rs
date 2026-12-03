@@ -1,6 +1,8 @@
 use async_trait::async_trait;
 use moatless_ports::source_control::{
-    NewPullRequest, PostedComment, PullRequest, PullRequestEdit, PullRequests, SourceControlError,
+    InlineComment, NewInlineComment, NewPullRequest, PostedComment, PostedInlineComment,
+    PullRequest, PullRequestEdit, PullRequests, ReactionTarget, SourceControlError,
+    WatchFingerprint,
 };
 use moatless_source_control::pulls::{WireComment, WirePullRequest, edit_body};
 use moatless_source_control::rest::{Method, Rest, http_client};
@@ -26,7 +28,11 @@ impl GithubPullRequests {
         })
     }
 
-    fn pulls(&self, repo: &SourceControlRepo) -> String {
+    pub(crate) fn rest(&self) -> &Rest {
+        &self.rest
+    }
+
+    pub(crate) fn pulls(&self, repo: &SourceControlRepo) -> String {
         format!(
             "{}/repos/{}/{}/pulls",
             self.api_base,
@@ -150,6 +156,183 @@ impl PullRequests for GithubPullRequests {
             .write_json(Method::POST, &url, JSON, token, &json!({ "body": body }))
             .await?;
         posted.map(Into::into).ok_or_else(|| unseen(repo))
+    }
+
+    async fn review_comment(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        comment: &NewInlineComment,
+        token: &str,
+    ) -> Result<PostedInlineComment, SourceControlError> {
+        let pull: WirePullFingerprint = self
+            .rest
+            .get_json(&format!("{}/{number}", self.pulls(repo)), JSON, Some(token))
+            .await?
+            .ok_or_else(|| unseen(repo))?;
+        let posted: Option<WireReviewComment> = self
+            .rest
+            .write_json(
+                Method::POST,
+                &format!("{}/{number}/comments", self.pulls(repo)),
+                JSON,
+                token,
+                &json!({
+                    "body": comment.body,
+                    "commit_id": pull.head.sha,
+                    "path": comment.path,
+                    "line": comment.line,
+                    "side": "RIGHT",
+                }),
+            )
+            .await?;
+        let posted = posted.ok_or_else(|| unseen(repo))?;
+        Ok(PostedInlineComment {
+            id: posted.id,
+            review_id: posted.pull_request_review_id,
+        })
+    }
+
+    async fn inline_comment(
+        &self,
+        repo: &SourceControlRepo,
+        _number: u64,
+        _review_id: Option<u64>,
+        comment_id: u64,
+        token: &str,
+    ) -> Result<Option<InlineComment>, SourceControlError> {
+        let found: Option<WireReviewComment> = self
+            .rest
+            .get_json(
+                &format!("{}/comments/{comment_id}", self.pulls(repo)),
+                JSON,
+                Some(token),
+            )
+            .await?;
+        Ok(found.map(Into::into))
+    }
+
+    async fn react(
+        &self,
+        repo: &SourceControlRepo,
+        target: ReactionTarget,
+        content: &str,
+        token: &str,
+    ) -> Result<(), SourceControlError> {
+        let repo_api = format!("{}/repos/{}/{}", self.api_base, repo.owner(), repo.name());
+        let url = match target {
+            ReactionTarget::PullRequest(number) => format!("{repo_api}/issues/{number}/reactions"),
+            ReactionTarget::Comment(id) => format!("{repo_api}/issues/comments/{id}/reactions"),
+            ReactionTarget::InlineComment(id) => {
+                format!("{repo_api}/pulls/comments/{id}/reactions")
+            }
+        };
+        let reacted: Option<serde_json::Value> = self
+            .rest
+            .write_json(
+                Method::POST,
+                &url,
+                JSON,
+                token,
+                &json!({ "content": content }),
+            )
+            .await?;
+        reacted.map(|_| ()).ok_or_else(|| unseen(repo))
+    }
+
+    async fn watch_fingerprint(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        token: &str,
+    ) -> Result<Option<WatchFingerprint>, SourceControlError> {
+        let pull: Option<WirePullFingerprint> = self
+            .rest
+            .get_json(&format!("{}/{number}", self.pulls(repo)), JSON, Some(token))
+            .await?;
+        Ok(pull.map(WirePullFingerprint::fingerprint))
+    }
+}
+
+/// The parts of a single pull request read that change when a watcher should
+/// hear about it.
+#[derive(serde::Deserialize)]
+pub(crate) struct WirePullFingerprint {
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    merged: bool,
+    #[serde(default)]
+    mergeable: Option<bool>,
+    head: WireHead,
+    #[serde(default)]
+    comments: u64,
+    #[serde(default)]
+    review_comments: u64,
+    #[serde(default)]
+    updated_at: Option<String>,
+}
+
+#[derive(serde::Deserialize)]
+struct WireHead {
+    #[serde(default)]
+    sha: String,
+}
+
+impl WirePullFingerprint {
+    fn fingerprint(self) -> WatchFingerprint {
+        WatchFingerprint {
+            status: format!(
+                "{} {} {:?} {}",
+                self.state, self.merged, self.mergeable, self.head.sha
+            ),
+            remarks: format!(
+                "{} {} {}",
+                self.comments,
+                self.review_comments,
+                self.updated_at.unwrap_or_default()
+            ),
+        }
+    }
+}
+
+/// A review comment as `/pulls/comments` answers it.
+#[derive(serde::Deserialize)]
+pub(crate) struct WireReviewComment {
+    pub id: u64,
+    #[serde(default)]
+    pub pull_request_review_id: Option<u64>,
+    #[serde(default)]
+    pub path: String,
+    #[serde(default)]
+    pub line: Option<u64>,
+    #[serde(default)]
+    pub start_line: Option<u64>,
+    #[serde(default)]
+    pub body: String,
+    #[serde(default)]
+    pub html_url: String,
+    #[serde(default)]
+    pub in_reply_to_id: Option<u64>,
+    #[serde(default)]
+    pub created_at: Option<chrono::DateTime<chrono::Utc>>,
+    #[serde(default)]
+    pub user: Option<crate::events::WireUser>,
+}
+
+impl From<WireReviewComment> for InlineComment {
+    fn from(comment: WireReviewComment) -> Self {
+        Self {
+            id: comment.id,
+            review_id: comment.pull_request_review_id,
+            path: comment.path,
+            line: comment.line,
+            start_line: comment.start_line,
+            body: comment.body,
+            html_url: comment.html_url,
+            in_reply_to: comment.in_reply_to_id,
+            created_at: comment.created_at,
+        }
     }
 }
 

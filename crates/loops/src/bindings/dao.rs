@@ -171,6 +171,20 @@ impl PgTaskBindingDao {
         Ok(rows.into_iter().map(TaskBinding::from).collect())
     }
 
+    pub(crate) async fn find_watched(
+        &self,
+        subject_kinds: &[&str],
+    ) -> Result<Vec<TaskBinding>, sqlx::Error> {
+        let kinds: Vec<String> = subject_kinds.iter().map(|k| (*k).to_string()).collect();
+        let rows = sqlx::query_as::<_, TaskBindingRow>(AssertSqlSafe(format!(
+            "{TASK_BINDING_SELECT} WHERE active AND watching AND subject_kind = ANY($1) ORDER BY created_at ASC"
+        )))
+        .bind(&kinds)
+        .fetch_all(&self.0)
+        .await?;
+        Ok(rows.into_iter().map(TaskBinding::from).collect())
+    }
+
     pub(crate) async fn find_by_task_id(
         &self,
         task_id: &str,

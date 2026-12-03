@@ -6,6 +6,7 @@
 //! sent. `moat api` reaches it as it reaches any backend route.
 
 mod handlers;
+mod made;
 mod routes;
 mod service;
 

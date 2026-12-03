@@ -520,6 +520,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .as_ref()
         .map(|k8s| crate::compose::workers::leader(k8s, &config, "moatless-loop-sync", 300));
 
+    let pull_request_reconcile_leader = reaper_k8s.as_ref().map(|k8s| {
+        crate::compose::workers::leader(k8s, &config, "moatless-pull-request-reconcile", 900)
+    });
+
     // The desired-state reconciler runs in both modes: lease-elected on K8s,
     // lease-free single-replica on Docker (a `None` guard always reconciles).
     let reconciler_leader = reaper_k8s.as_ref().map(|k8s| {
@@ -600,6 +604,20 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                     cancel.clone(),
                 ),
             );
+            if let Some(installations) = &app_state.adapter_installations {
+                supervisor.supervise(
+                    "pull-request-reconcile",
+                    // Optional: webhooks still deliver; only an event a
+                    // provider dropped goes unheard. Gated with the
+                    // scheduler, as above.
+                    Criticality::Optional,
+                    crate::compose::workers::spawn_pull_request_reconcile(
+                        installations.pull_request_reconciler(&app_state),
+                        pull_request_reconcile_leader,
+                        cancel.clone(),
+                    ),
+                );
+            }
             if let Some(org_sync) = moatless_workspaces::compose::org_sync(
                 app_state.db.clone(),
                 app_state.repositories.clone(),

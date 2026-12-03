@@ -1242,7 +1242,10 @@ mod tests {
             }
         ]))
         .expect("the wire shape the CLI reads");
-        assert_eq!(binding_cell(&items[0]), "github_pr:soaplabs/moatless#959");
+        assert_eq!(
+            binding_cell(&items[0]),
+            "pull_request:soaplabs/moatless#959"
+        );
         assert_eq!(binding_cell(&items[1]), "-");
     }
 

@@ -35,7 +35,10 @@ fn registry_with_all_current_adapters() -> Adapters {
             moatless_core::config::HttpConfig::default().github,
         ),
     )
-    .register_into(&mut providers);
+    .register_into(
+        Arc::new(moatless_source_control::SourceControlDrivers::new([])),
+        &mut providers,
+    );
     Arc::new(
         crate::adapters::providers::linear::adapter::LinearAdapter::new(
             &moatless_core::config::Config::test_minimal().linear,
@@ -224,26 +227,33 @@ async fn capability_lookup_by_name_preserves_provider_aliases() {
 /// Name resolution reads the `Adapter` map, not a separate identity map.
 ///
 /// Resolves a canonical key, a provider alias, and an unknown name exactly as
-/// before — `github` resolving to `github_pr` is the regression case.
+/// before — `github` resolving to `pull_request` is the regression case.
 #[tokio::test]
 async fn name_resolution_resolves_against_the_adapter_map() {
     let providers = registry_with_all_current_adapters();
 
     assert_eq!(providers.provider_key_for_name("slack"), Some("slack"));
     assert_eq!(
-        providers.provider_key_for_name("github_pr"),
-        Some("github_pr")
+        providers.provider_key_for_name("pull_request"),
+        Some("pull_request")
     );
-    // `github` is GitHub PR's connection alias; the provider key it maps to is
-    // the adapter target key `github_pr`.
-    assert_eq!(providers.provider_key_for_name("github"), Some("github_pr"));
+    // Rows written before the switch still name `github_pr`.
+    assert_eq!(
+        providers.provider_key_for_name("github_pr"),
+        Some("pull_request")
+    );
+    // `github` is the connection alias of the adapter keyed `pull_request`.
+    assert_eq!(
+        providers.provider_key_for_name("github"),
+        Some("pull_request")
+    );
     assert_eq!(providers.provider_key_for_name("nope"), None);
 
     let github = providers
         .get_by_name("github")
         .expect("github alias resolves to an adapter");
     assert_eq!(github.adapter_kind(), AdapterKind::PullRequest);
-    assert_eq!(github.provider_key(), "github_pr");
+    assert_eq!(github.provider_key(), "pull_request");
     assert_eq!(github.connection_provider_key(), "github");
 
     assert!(providers.get_by_name("nope").is_none());

@@ -20,7 +20,7 @@ use crate::github_proxy::made;
 use crate::github_proxy::service::{GitHubProxy, GitHubProxyError, GitHubUpstream};
 use crate::github_proxy::target;
 use crate::proxy::caller::SandboxScope;
-use crate::proxy::forward::{bearer_token, forwards, respond, stream_back};
+use crate::proxy::forward::{Answer, bearer_token, forwards, read_answer, respond, stream_back};
 
 /// `ANY /github/{upstream}/{path}` — one `gh` request, forwarded to
 /// `upstream` with the sandbox's GitHub token in place of the task token.
@@ -163,47 +163,6 @@ pub(super) async fn forward(
     }
 }
 
-/// Above any answer GitHub gives a write; past it nothing is recorded.
-const WRITE_ANSWER_LIMIT: usize = 16 * 1024 * 1024;
-
-enum Answer {
-    Whole(Bytes),
-    /// The bytes read so far, then the rest of the stream, which an error or
-    /// [`WRITE_ANSWER_LIMIT`] stopped reading.
-    Partial(Body),
-}
-
-/// GitHub's answer whole, or handed on as read. Never an error response of
-/// its own: the write already landed, so one would invite a duplicating retry.
-async fn read_answer(body: Body) -> Answer {
-    let mut stream = body.into_data_stream();
-    let mut read = Vec::new();
-    let mut size = 0;
-    while let Some(chunk) = stream.next().await {
-        match chunk {
-            Ok(chunk) => {
-                size += chunk.len();
-                read.push(Ok::<_, axum::Error>(chunk));
-                if size > WRITE_ANSWER_LIMIT {
-                    break;
-                }
-            }
-            Err(error) => {
-                read.push(Err(error));
-                break;
-            }
-        }
-    }
-    if size <= WRITE_ANSWER_LIMIT && read.iter().all(Result::is_ok) {
-        let mut whole = Vec::with_capacity(size);
-        for chunk in read.into_iter().flatten() {
-            whole.extend_from_slice(&chunk);
-        }
-        return Answer::Whole(Bytes::from(whole));
-    }
-    Answer::Partial(Body::from_stream(futures::stream::iter(read).chain(stream)))
-}
-
 /// Record what a successful write made as the Sandbox's Task's own, then hand
 /// GitHub's answer back unchanged.
 ///
@@ -243,7 +202,12 @@ async fn record_made(
         own_events
             .record_best_effort(
                 task_id,
-                own_event::event(repository.owner(), repository.name(), made),
+                own_event::event(
+                    moatless_types::source_control::SourceControlProviderKind::Github,
+                    repository.owner(),
+                    repository.name(),
+                    made,
+                ),
             )
             .await;
     }

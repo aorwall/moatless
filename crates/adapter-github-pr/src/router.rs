@@ -1,96 +1,67 @@
-//! The GitHub PR inbound-routing service.
-//!
-//! Everything a GitHub PR webhook does after admission reads a wide set of
-//! task, routing, message, and binding ports — not adapter infrastructure,
-//! so they don't belong on [`GithubPrAdapter`] or threaded through delivery
-//! closures.
-//!
-//! Built once at compose from the composition root's ports and captured by
-//! [`super::delivery::register`]; every port here is a downward edge, not
-//! the upward reach into `AppState`.
+//! The GitHub PR inbound-routing service: the shared pull request router, and
+//! the GitHub-only ports its check-run and merge workflows read.
 
+use std::ops::Deref;
 use std::sync::Arc;
 
-use moatless_adapter_model::connections::ConnectionLookup;
-use moatless_adapter_model::loops::LoopReader;
-use moatless_loops::bindings::operations::Bindings;
-use moatless_loops::bindings::runtime::RoutingService;
-use moatless_ports::identity::ProviderIdentityLink;
-use moatless_ports::task::MessageAcceptor;
-use moatless_ports::task::RelationRecorder;
-use moatless_ports::task::TaskFinisher;
-use moatless_ports::task::TaskOpener;
-use moatless_ports::task::TaskReader;
+use moatless_adapter_model::error::AdapterError;
+use moatless_adapter_pull_request::config::FilterKey;
+use moatless_adapter_pull_request::router::PullRequestRouter;
+use moatless_adapter_pull_request::subject::PullRequestSubject;
+use moatless_types::adapter::{AdapterConnection, InboundMessage};
+use moatless_types::loops::SubscriptionMatch;
 
 use super::adapter::GithubPrAdapter;
 use super::check_run_trigger::TriggerWorkspaces;
 
-/// Constructed-once inbound-routing service for the GitHub PR adapter. Holds
-/// the downward ports the delivery handlers read; see the module doc.
+/// Constructed-once inbound-routing service for the GitHub PR adapter.
 pub struct GithubPrInboundRouter {
-    /// Per-provider connection records — resolves a delivery to its connection.
-    pub(super) adapter_connections: Arc<dyn ConnectionLookup>,
-    /// Subscription/trigger lookup — resolves a delivery to its trigger.
-    pub(super) loops: Arc<dyn LoopReader>,
-    /// Task↔subject bindings — selection, upsert, sibling guard, cursor bumps.
-    pub(super) task_bindings: Arc<Bindings>,
-    /// Resolves an inbound GitHub handle to the system user it belongs to.
-    pub(super) users: Arc<dyn ProviderIdentityLink>,
-    /// Generic fan-out + external-id aliasing.
-    pub(super) routing: Arc<RoutingService>,
-    /// Records the related-to relation on review-task spawn.
-    pub(super) task_relations: Arc<dyn RelationRecorder>,
-    /// Task rows — the close pre-check (already-closed / not-found skip).
-    pub(super) tasks: Arc<dyn TaskReader>,
-    /// The shared task-creation spine (review-task spawn).
-    pub(super) task_creation: Arc<dyn TaskOpener>,
-    /// Delivers the PR-close notice into a bound task's chat.
-    pub(super) message_send: Arc<dyn MessageAcceptor>,
-    /// Terminal close (update Closed → remove sandbox → deactivate → publish),
-    /// which [`close_subject`](Self::close_subject) delegates to with an
-    /// enriched close event.
-    pub(super) task_closer: Arc<dyn TaskFinisher>,
+    shared: Arc<PullRequestRouter>,
     /// Finds or creates the Workspace a check-run trigger's Task runs in.
     pub(super) trigger_workspaces: Arc<dyn TriggerWorkspaces>,
     /// The concrete adapter — `Some` when GitHub PR is configured. Source of
-    /// the self-resolved reply instructions and the merge / post-merge
-    /// credential.
+    /// the merge / post-merge credential and the pickup reaction.
     pub(super) adapter: Option<Arc<GithubPrAdapter>>,
 }
 
 impl GithubPrInboundRouter {
-    /// Wire the router from the composition root's ports.
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the inbound-routing substrate is genuinely wide — twelve downward ports the delivery handlers read. Bundling them into a sub-struct would only shuffle the same fields behind a one-use type; the width is paid once here at construction rather than threaded through register, every delivery closure, and every handler, which is the whole point of a constructed-once service."
-    )]
     pub fn new(
-        adapter_connections: Arc<dyn ConnectionLookup>,
-        loops: Arc<dyn LoopReader>,
-        task_bindings: Arc<Bindings>,
-        users: Arc<dyn ProviderIdentityLink>,
-        routing: Arc<RoutingService>,
-        task_relations: Arc<dyn RelationRecorder>,
-        tasks: Arc<dyn TaskReader>,
-        task_creation: Arc<dyn TaskOpener>,
-        message_send: Arc<dyn MessageAcceptor>,
-        task_closer: Arc<dyn TaskFinisher>,
+        shared: Arc<PullRequestRouter>,
         trigger_workspaces: Arc<dyn TriggerWorkspaces>,
         adapter: Option<Arc<GithubPrAdapter>>,
     ) -> Self {
         Self {
-            adapter_connections,
-            loops,
-            task_bindings,
-            users,
-            routing,
-            task_relations,
-            tasks,
-            task_creation,
-            message_send,
-            task_closer,
+            shared,
             trigger_workspaces,
             adapter,
         }
+    }
+
+    /// [`PullRequestRouter::route_event`], then the pickup it reports shown
+    /// on the pull request.
+    pub(super) async fn route_event(
+        &self,
+        connection: &AdapterConnection,
+        rule: Option<&SubscriptionMatch>,
+        filter: &FilterKey,
+        msg: InboundMessage,
+    ) -> Result<(), AdapterError> {
+        let subject = PullRequestSubject::from_thread_properties(&msg.thread_properties)?;
+        let pickup = self
+            .shared
+            .route_event(connection, rule, filter, msg)
+            .await?;
+        if let (Some(pickup), Some(rule)) = (pickup, rule) {
+            self.announce_pickup(rule, &subject, &pickup).await;
+        }
+        Ok(())
+    }
+}
+
+impl Deref for GithubPrInboundRouter {
+    type Target = PullRequestRouter;
+
+    fn deref(&self) -> &PullRequestRouter {
+        &self.shared
     }
 }

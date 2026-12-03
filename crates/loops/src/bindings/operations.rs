@@ -57,6 +57,12 @@ impl Bindings {
             .find(|b| b.active && b.task_id != task_id))
     }
 
+    /// Every active, watching Binding on a subject of `subject_kinds`, oldest
+    /// first.
+    pub async fn watched(&self, subject_kinds: &[&str]) -> Result<Vec<TaskBinding>, sqlx::Error> {
+        self.store.find_watched(subject_kinds).await
+    }
+
     /// Every Binding a Task carries, oldest first.
     pub async fn for_task(&self, task_id: &str) -> Result<Vec<TaskBinding>, sqlx::Error> {
         self.store.find_by_task_id(task_id).await

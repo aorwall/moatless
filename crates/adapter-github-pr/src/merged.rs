@@ -21,9 +21,10 @@ use moatless_types::adapter::TaskBinding;
 use moatless_types::adapter::{Audience, InboundMessage};
 use moatless_types::loops::SubscriptionMatch;
 
+use super::delivery::ADAPTER;
 use super::router::GithubPrInboundRouter;
-use super::routing::{ADAPTER, ADAPTER_LABEL, SUBJECT_KIND};
-use super::subject::GithubPrSubject;
+use super::routing::{ADAPTER_LABEL, SUBJECT_KIND};
+use super::subject::PullRequestSubject;
 
 /// The merged pull request, as parsed from the webhook that announced it.
 ///
@@ -171,7 +172,7 @@ impl GithubPrInboundRouter {
     ) -> Result<(), AdapterError> {
         let merged = &execution.merged;
         let subject_key =
-            GithubPrSubject::new(&execution.owner, &execution.repo, merged.pr_number).key();
+            PullRequestSubject::github(&execution.owner, &execution.repo, merged.pr_number).key();
 
         let recipients: Vec<TaskBinding> = self
             .task_bindings
@@ -189,7 +190,8 @@ impl GithubPrInboundRouter {
             return Ok(());
         }
 
-        let user_id = super::auth::resolve_sender_user(
+        let user_id = moatless_adapter_pull_request::sender::resolve_sender_user(
+            super::delivery::ADAPTER,
             &merged.merged_by,
             merged.pr_author_login.as_deref(),
             rule,
@@ -226,11 +228,13 @@ impl GithubPrInboundRouter {
                     "pr_number": merged.pr_number,
                 }),
                 adapter_context: serde_json::json!({}),
-                external_event_id: Some(super::external_id::pr_merged(&GithubPrSubject::new(
-                    &execution.owner,
-                    &execution.repo,
-                    merged.pr_number,
-                ))),
+                external_event_id: Some(super::external_id::pr_merged(
+                    &PullRequestSubject::github(
+                        &execution.owner,
+                        &execution.repo,
+                        merged.pr_number,
+                    ),
+                )),
                 source_task_id: None,
                 audience: Audience::Everyone,
                 replies_to: Vec::new(),

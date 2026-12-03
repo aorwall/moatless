@@ -1,4 +1,4 @@
-//! Reply keys: how a GitHub event names the writing it answers, matched
+//! Reply keys: how a pull request event names the writing it answers, matched
 //! against the keys a task's own writing recorded on its Binding.
 //!
 //! A review comment answers its thread, keyed by the thread's root comment.
@@ -6,66 +6,91 @@
 //! task's comment when it links to it (`#issuecomment-<id>`), or when its
 //! sender is someone that task @mentioned in a conversation comment on the PR.
 
+use moatless_types::source_control::SourceControlProviderKind;
+
 /// The `InboundMessage::adapter_context` key listing the reply keys a reply
 /// to this event would carry, read when a task is named as its author.
-pub(super) const OPENS_KEY: &str = "opens_reply_keys";
+pub const OPENS_KEY: &str = "opens_reply_keys";
 
 /// The review thread whose root comment is `root_comment_id`.
-pub(super) fn review_thread(root_comment_id: u64) -> String {
-    format!("github:review_thread:{root_comment_id}")
+pub fn review_thread(provider: SourceControlProviderKind, root_comment_id: u64) -> String {
+    format!("{provider}:review_thread:{root_comment_id}")
 }
 
 /// The conversation comment `comment_id`.
-pub(super) fn conversation_comment(comment_id: u64) -> String {
-    super::external_id::issue_comment(comment_id)
+pub fn conversation_comment(provider: SourceControlProviderKind, comment_id: u64) -> String {
+    super::external_id::issue_comment(provider, comment_id)
 }
 
-/// The prefix every [`addressed`] key starts with.
-const ADDRESSED_PREFIX: &str = "github:addressed:";
+/// What every [`addressed`] key holds after its provider's name.
+const ADDRESSED_INFIX: &str = ":addressed:";
 
-/// A person a task addressed by login. GitHub logins are case-insensitive,
-/// and an App is mentioned as `@name` but sends as `name[bot]`.
-pub(super) fn addressed(login: &str) -> String {
+/// A person a task addressed by login. Logins are case-insensitive, and a
+/// GitHub App is mentioned as `@name` but sends as `name[bot]`.
+pub fn addressed(provider: SourceControlProviderKind, login: &str) -> String {
     let login = login.strip_suffix("[bot]").unwrap_or(login);
-    format!("{ADDRESSED_PREFIX}{}", login.to_ascii_lowercase())
+    format!("{provider}{ADDRESSED_INFIX}{}", login.to_ascii_lowercase())
 }
 
 /// Whether `key` matches by sender rather than by the comment answered.
-pub(super) fn is_addressed(key: &str) -> bool {
-    key.starts_with(ADDRESSED_PREFIX)
+pub fn is_addressed(key: &str) -> bool {
+    key.split_once(':')
+        .is_some_and(|(_, rest)| rest.starts_with(&ADDRESSED_INFIX[1..]))
 }
 
 /// What a review comment answers: its thread, when it replies in one.
-pub(super) fn answered_by_review_comment(in_reply_to_id: Option<u64>) -> Vec<String> {
-    in_reply_to_id.map(review_thread).into_iter().collect()
+pub fn answered_by_review_comment(
+    provider: SourceControlProviderKind,
+    in_reply_to_id: Option<u64>,
+) -> Vec<String> {
+    in_reply_to_id
+        .map(|root| review_thread(provider, root))
+        .into_iter()
+        .collect()
 }
 
 /// What a review comment lets others answer: the thread it starts or joins.
-pub(super) fn opened_by_review_comment(
+pub fn opened_by_review_comment(
+    provider: SourceControlProviderKind,
     comment_id: u64,
     in_reply_to_id: Option<u64>,
 ) -> Vec<String> {
-    vec![review_thread(in_reply_to_id.unwrap_or(comment_id))]
+    vec![review_thread(
+        provider,
+        in_reply_to_id.unwrap_or(comment_id),
+    )]
 }
 
 /// What a conversation comment answers: each comment it links to, and every
 /// conversation comment its sender was addressed in.
-pub(super) fn answered_by_conversation_comment(body: &str, sender_login: &str) -> Vec<String> {
+pub fn answered_by_conversation_comment(
+    provider: SourceControlProviderKind,
+    body: &str,
+    sender_login: &str,
+) -> Vec<String> {
     let mut keys: Vec<String> = linked_comment_ids(body)
         .into_iter()
-        .map(conversation_comment)
+        .map(|id| conversation_comment(provider, id))
         .collect();
     if !sender_login.is_empty() {
-        keys.push(addressed(sender_login));
+        keys.push(addressed(provider, sender_login));
     }
     keys
 }
 
 /// What a conversation comment lets others answer: the comment itself, and a
 /// reply from each login it @mentions.
-pub(super) fn opened_by_conversation_comment(comment_id: u64, body: &str) -> Vec<String> {
-    let mut keys = vec![conversation_comment(comment_id)];
-    keys.extend(mentions(body).iter().map(|login| addressed(login)));
+pub fn opened_by_conversation_comment(
+    provider: SourceControlProviderKind,
+    comment_id: u64,
+    body: &str,
+) -> Vec<String> {
+    let mut keys = vec![conversation_comment(provider, comment_id)];
+    keys.extend(
+        mentions(body)
+            .iter()
+            .map(|login| addressed(provider, login)),
+    );
     keys
 }
 
@@ -117,19 +142,22 @@ fn mentions(body: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    const GH: SourceControlProviderKind = SourceControlProviderKind::Github;
+
     #[test]
     fn a_reply_in_a_thread_answers_the_key_its_root_opened() {
-        let opened = opened_by_review_comment(10, None);
-        let joined = opened_by_review_comment(11, Some(10));
+        let opened = opened_by_review_comment(GH, 10, None);
+        let joined = opened_by_review_comment(GH, 11, Some(10));
         assert_eq!(opened, joined);
-        assert_eq!(answered_by_review_comment(Some(10)), opened);
-        assert!(answered_by_review_comment(None).is_empty());
+        assert_eq!(answered_by_review_comment(GH, Some(10)), opened);
+        assert!(answered_by_review_comment(GH, None).is_empty());
     }
 
     #[test]
     fn a_conversation_comment_answers_a_comment_it_links_to() {
-        let opened = opened_by_conversation_comment(42, "Rebased, CI is green.");
+        let opened = opened_by_conversation_comment(GH, 42, "Rebased, CI is green.");
         let answered = answered_by_conversation_comment(
+            GH,
             "Re https://github.com/acme/widgets/pull/7#issuecomment-42: why?",
             "alice",
         );
@@ -138,19 +166,19 @@ mod tests {
 
     #[test]
     fn a_conversation_comment_answers_when_its_sender_was_mentioned() {
-        let opened = opened_by_conversation_comment(42, "@Alice can you confirm?");
+        let opened = opened_by_conversation_comment(GH, 42, "@Alice can you confirm?");
         assert!(
-            answered_by_conversation_comment("Confirmed.", "alice")
+            answered_by_conversation_comment(GH, "Confirmed.", "alice")
                 .iter()
                 .any(|key| opened.contains(key))
         );
         assert!(
-            !answered_by_conversation_comment("Confirmed.", "bob")
+            !answered_by_conversation_comment(GH, "Confirmed.", "bob")
                 .iter()
                 .any(|key| opened.contains(key))
         );
         assert!(
-            answered_by_conversation_comment("Confirmed.", "alice[bot]")
+            answered_by_conversation_comment(GH, "Confirmed.", "alice[bot]")
                 .iter()
                 .any(|key| opened.contains(key)),
             "an App mentioned as @alice sends as alice[bot]"

@@ -1,6 +1,7 @@
 //! The Forgejo definition, its factory and its credentials facet.
 
 use crate::client::{ForgejoClient, ForgejoVersion};
+use crate::events::ForgejoEvents;
 use crate::pull_requests::ForgejoPullRequests;
 use crate::source_control::ForgejoSourceControl;
 use std::future::Future;
@@ -173,7 +174,8 @@ impl DriverFactory for ForgejoDriverFactory {
                 client.clone(),
                 self.archive_timeout,
             )),
-            pull_requests: Some(Arc::new(ForgejoPullRequests::new(client))),
+            pull_requests: Some(Arc::new(ForgejoPullRequests::new(client.clone()))),
+            events: Some(Arc::new(ForgejoEvents::new(client))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),
             }),

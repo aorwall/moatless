@@ -15,7 +15,7 @@ use super::api::GithubPrApi;
 use super::pull_request_conversation::pull_request_data;
 use super::pull_request_search::Nodes;
 use super::signals::ReviewDecision;
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 
 /// One idempotent status projection derived during webhook normalization.
 pub(super) enum WebhookStatusObservation {
@@ -29,7 +29,7 @@ pub(super) enum WebhookStatusObservation {
     },
     /// A check suite finished on the pull request's head, which no payload
     /// field reports the rollup of: it is read live.
-    ChecksCompleted { subject: GithubPrSubject },
+    ChecksCompleted { subject: PullRequestSubject },
 }
 
 impl WebhookStatusObservation {
@@ -134,7 +134,10 @@ pub(super) fn apply_webhook_observation(
 }
 
 /// `subject`'s status read live, or `None` (logged) when it cannot be.
-async fn read_live_status(api: &GithubPrApi, subject: &GithubPrSubject) -> Option<ExternalStatus> {
+async fn read_live_status(
+    api: &GithubPrApi,
+    subject: &PullRequestSubject,
+) -> Option<ExternalStatus> {
     let variables = serde_json::json!({
         "owner": subject.owner(),
         "name": subject.repo(),
@@ -148,10 +151,6 @@ async fn read_live_status(api: &GithubPrApi, subject: &GithubPrSubject) -> Optio
         }
     }
 }
-
-/// Normalized state kinds a PR can no longer move away from on its own. A
-/// reopened PR leaves this set, but only a webhook can tell us so.
-const TERMINAL_STATE_KINDS: [&str; 2] = ["merged", "closed"];
 
 /// A GitHub PR's raw fields, as a webhook payload or a live read carries them.
 #[derive(Default)]
@@ -297,13 +296,13 @@ pub(super) fn status_base_head(binding: &TaskBinding) -> Option<(String, String)
 /// bound to the same PR share one cache entry and one API call. `None` when the
 /// binding does not carry a resolvable PR.
 fn binding_status_key(binding: &TaskBinding) -> Option<String> {
-    GithubPrSubject::from_destination_config(&binding.destination_config)
+    PullRequestSubject::from_destination_config(&binding.destination_config)
         .map(|subject| subject.status_key())
 }
 
 /// Whether a normalized state kind means the PR is finished.
 fn is_terminal_state_kind(state_kind: &str) -> bool {
-    TERMINAL_STATE_KINDS.contains(&state_kind)
+    moatless_adapter_pull_request::subject::TERMINAL_STATE_KINDS.contains(&state_kind)
 }
 
 /// Human label and web URL for the pull request a binding points at.
@@ -322,7 +321,7 @@ fn binding_label_and_url(binding: &TaskBinding) -> (String, Option<String>) {
 }
 
 fn pull_request_url(binding: &TaskBinding) -> Option<String> {
-    GithubPrSubject::from_destination_config(&binding.destination_config)
+    PullRequestSubject::from_destination_config(&binding.destination_config)
         .map(|subject| subject.pull_request_url())
 }
 
@@ -361,7 +360,7 @@ impl AdapterBindingStatus for GithubPrAdapter {
         binding: &TaskBinding,
         acting_user: &str,
     ) -> Option<ExternalStatus> {
-        let subject = GithubPrSubject::from_destination_config(&binding.destination_config)?;
+        let subject = PullRequestSubject::from_destination_config(&binding.destination_config)?;
 
         let api = match self
             .auth()

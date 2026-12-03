@@ -29,6 +29,9 @@ moatless-adapter-model = { workspace = true, features = ["http"] }
 moatless-ports = { workspace = true }
 moatless-loops = { workspace = true }
 moatless-types = { workspace = true }
+moatless-source-control = { workspace = true }
+moatless-source-control-github = { workspace = true }
+moatless-adapter-pull-request = { workspace = true }
 
 [lints]
 workspace = true

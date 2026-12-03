@@ -22,10 +22,11 @@ use moatless_types::task::Visibility;
 
 use super::api::PrInfo;
 use super::config::{CHECK_RUN_TRIGGER, CreateOn, GithubPrRuleConfig};
+use super::delivery::ADAPTER;
 use super::pickup::Pickup;
 use super::router::GithubPrInboundRouter;
-use super::routing::{ADAPTER, ADAPTER_LABEL, SUBJECT_KIND};
-use super::subject::GithubPrSubject;
+use super::routing::{ADAPTER_LABEL, SUBJECT_KIND};
+use super::subject::PullRequestSubject;
 use super::text::{CheckRunTriggerText, PrOpenedText, check_run_trigger_text, pr_opened_text};
 use super::webhook::{IgnoredWebhook, NormalizeContext, PrimaryWebhook};
 
@@ -413,7 +414,7 @@ impl GithubPrInboundRouter {
         trigger: Option<&SubscriptionMatch>,
         request: &Execution,
     ) -> Result<(), AdapterError> {
-        let subject = GithubPrSubject::new(&request.owner, &request.repo, request.pr_number);
+        let subject = PullRequestSubject::github(&request.owner, &request.repo, request.pr_number);
         let subject_key = subject.key();
         // Re-checked: the loop may have been stopped or edited since admission.
         let Some(rule) = trigger.filter(|rule| {
@@ -460,7 +461,7 @@ impl GithubPrInboundRouter {
         request: &Execution,
     ) -> Result<Option<PrInfo>, AdapterError> {
         let subject_key =
-            GithubPrSubject::new(&request.owner, &request.repo, request.pr_number).key();
+            PullRequestSubject::github(&request.owner, &request.repo, request.pr_number).key();
         let Some(adapter) = self.adapter.as_ref() else {
             warn!(subject_key = %subject_key, "Check-run trigger dropped: GitHub is not configured");
             return Ok(None);
@@ -499,7 +500,7 @@ impl GithubPrInboundRouter {
         request: &Execution,
         message: InboundMessage,
     ) -> Result<(), AdapterError> {
-        let subject = GithubPrSubject::new(&request.owner, &request.repo, request.pr_number);
+        let subject = PullRequestSubject::github(&request.owner, &request.repo, request.pr_number);
         let subject_key = subject.key();
         let config = GithubPrRuleConfig::from_rule(rule);
         let workspace = self
@@ -519,7 +520,7 @@ impl GithubPrInboundRouter {
             TriggerWorkspace::Found(id) => id,
             TriggerWorkspace::Skipped(reason) => {
                 warn!(subject_key = %subject_key, loop_id = %rule.id, reason, "Check-run trigger dropped: no workspace");
-                self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
+                self.announce_pickup(rule, &subject, &Pickup::Failed(reason.to_string()))
                     .await;
                 return Ok(());
             }
@@ -577,7 +578,7 @@ impl GithubPrInboundRouter {
                     .release_task_creation(&rule.id, SUBJECT_KIND, &subject_key)
                     .await?;
                 warn!(subject_key = %subject_key, loop_id = %rule.id, error = %reason, "Triggered Task failed preflight");
-                self.announce_pickup(rule, &subject, Pickup::Failed(&reason))
+                self.announce_pickup(rule, &subject, &Pickup::Failed(reason.to_string()))
                     .await;
                 return Ok(());
             }
@@ -601,7 +602,7 @@ impl GithubPrInboundRouter {
                 ADAPTER,
                 SUBJECT_KIND,
                 &subject_key,
-                GithubPrSubject::from_thread_properties(&message.thread_properties)?
+                PullRequestSubject::from_thread_properties(&message.thread_properties)?
                     .destination_config(None),
                 super::routing::ORIGIN_ADAPTER_EVENT,
                 None,
@@ -627,7 +628,7 @@ impl GithubPrInboundRouter {
             skills = ?context.skills,
             "Opened a Task for a check-run trigger"
         );
-        self.announce_pickup(rule, &subject, Pickup::Started).await;
+        self.announce_pickup(rule, &subject, &Pickup::Started).await;
 
         let binding_id = binding.id.clone();
         moatless_loops::adapters::subject_events::route_subject_event(
@@ -702,13 +703,19 @@ impl GithubPrInboundRouter {
         text: String,
         added: Option<&[String]>,
     ) -> InboundMessage {
-        let subject = GithubPrSubject::new(&request.owner, &request.repo, request.pr_number);
+        let subject = PullRequestSubject::github(&request.owner, &request.repo, request.pr_number);
         let event_sha = match added {
             Some(skills) => format!("{}:{}", request.head_sha, skills.join(",")),
             None => request.head_sha.clone(),
         };
-        let user_id =
-            super::auth::resolve_sender_user(author, None, rule, self.users.as_ref()).await;
+        let user_id = moatless_adapter_pull_request::sender::resolve_sender_user(
+            super::delivery::ADAPTER,
+            author,
+            None,
+            rule,
+            self.users.as_ref(),
+        )
+        .await;
         InboundMessage {
             adapter_kind: AdapterKind::PullRequest,
             source_id: rule.source_matcher.clone(),

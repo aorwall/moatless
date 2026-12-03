@@ -11,7 +11,7 @@ use moatless_types::loops::SubscriptionMatch;
 
 use super::router::GithubPrInboundRouter;
 use super::signals::MergeableState;
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 use super::text::merge_conflict_text;
 
 /// A PR-bearing event that should schedule a durable conflict check.
@@ -80,7 +80,8 @@ impl GithubPrInboundRouter {
         filter: &crate::config::FilterKey,
         execution: &Execution,
     ) -> Result<(), AdapterError> {
-        let subject = GithubPrSubject::new(&execution.owner, &execution.repo, execution.pr_number);
+        let subject =
+            PullRequestSubject::github(&execution.owner, &execution.repo, execution.pr_number);
         let subject_key = subject.key();
 
         if !self
@@ -154,7 +155,7 @@ impl GithubPrInboundRouter {
             }),
             adapter_context: serde_json::json!({}),
             external_event_id: Some(super::external_id::merge_conflict(
-                &GithubPrSubject::new(&execution.owner, &execution.repo, execution.pr_number),
+                &PullRequestSubject::github(&execution.owner, &execution.repo, execution.pr_number),
                 &pr.head.sha,
             )),
             source_task_id: None,

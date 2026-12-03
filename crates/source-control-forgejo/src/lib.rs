@@ -1,8 +1,11 @@
 //! The Forgejo source control driver: one instance per registered host, built
 //! from its `forgejo_instances` row and narrowed to the version it reports.
 
+#![cfg_attr(test, expect(clippy::unwrap_used, reason = "tests fail by panicking"))]
+
 pub mod client;
 mod driver;
+mod events;
 mod pull_requests;
 mod source_control;
 
@@ -10,5 +13,6 @@ pub use client::{ForgejoClient, ForgejoUser, ForgejoVersion, base_url, repo_api}
 pub use driver::{
     ForgejoDriverFactory, ForgejoHostConfig, HostConfigs, MINIMUM_VERSION, definition,
 };
+pub use events::ForgejoEvents;
 pub use pull_requests::ForgejoPullRequests;
 pub use source_control::ForgejoSourceControl;

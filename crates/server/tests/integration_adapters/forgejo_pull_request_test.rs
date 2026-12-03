@@ -12,9 +12,10 @@ use async_trait::async_trait;
 use moatless_api_schemas::pull_requests::CreatePullRequestRequest;
 use moatless_backend::pull_requests::PullRequestService;
 use moatless_ports::source_control::{
-    BranchList, DirectoryEntry, DriverFactory, MockProviderCredentials, NewPullRequest,
-    OrganizationListing, OrganizationRepository, PostedComment, PullRequest, PullRequestEdit,
-    PullRequestState, PullRequests, SourceControl, SourceControlDriver, SourceControlError,
+    BranchList, DirectoryEntry, DriverFactory, InlineComment, MockProviderCredentials,
+    NewInlineComment, NewPullRequest, OrganizationListing, OrganizationRepository, PostedComment,
+    PostedInlineComment, PullRequest, PullRequestEdit, PullRequestState, PullRequests,
+    ReactionTarget, SourceControl, SourceControlDriver, SourceControlError, WatchFingerprint,
 };
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::ScopeContext;
@@ -47,6 +48,7 @@ impl DriverFactory for FakeForgejo {
             host: host.to_string(),
             source_control: Arc::new(MainBranch),
             pull_requests: Some(Arc::new(OpensSeven)),
+            events: None,
             credentials: Arc::new(credentials),
         })
     }
@@ -109,6 +111,42 @@ impl PullRequests for OpensSeven {
         _: &str,
         _: &str,
     ) -> Result<PostedComment, SourceControlError> {
+        unreachable!("only create is called")
+    }
+    async fn review_comment(
+        &self,
+        _: &SourceControlRepo,
+        _: u64,
+        _: &NewInlineComment,
+        _: &str,
+    ) -> Result<PostedInlineComment, SourceControlError> {
+        unreachable!("only create is called")
+    }
+    async fn inline_comment(
+        &self,
+        _: &SourceControlRepo,
+        _: u64,
+        _: Option<u64>,
+        _: u64,
+        _: &str,
+    ) -> Result<Option<InlineComment>, SourceControlError> {
+        unreachable!("only create is called")
+    }
+    async fn react(
+        &self,
+        _: &SourceControlRepo,
+        _: ReactionTarget,
+        _: &str,
+        _: &str,
+    ) -> Result<(), SourceControlError> {
+        unreachable!("only create is called")
+    }
+    async fn watch_fingerprint(
+        &self,
+        _: &SourceControlRepo,
+        _: u64,
+        _: &str,
+    ) -> Result<Option<WatchFingerprint>, SourceControlError> {
         unreachable!("only create is called")
     }
 }

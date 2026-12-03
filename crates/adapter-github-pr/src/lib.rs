@@ -21,32 +21,30 @@ pub mod api_routes;
 mod auth;
 mod check_run;
 pub mod check_run_trigger;
-mod config;
 pub mod delivery;
-mod external_id;
+mod destination;
 pub mod handlers;
 mod ingress;
 mod merge_conflict;
 mod merged;
 mod outbound;
-pub mod own_event;
 mod pickup;
 mod post_merge;
 mod reaction_api;
 mod reactions;
 mod read_guard;
 mod rejection;
-mod reply_keys;
 pub mod router;
-mod routing;
 mod signals;
-mod signature;
 mod status;
-mod subject;
 #[cfg(test)]
 mod test_support;
 mod text;
 mod webhook;
+
+// The moved provider-neutral modules, at the paths this crate's modules name.
+pub use moatless_adapter_pull_request::own_event;
+use moatless_adapter_pull_request::{config, external_id, reply_keys, routing, subject};
 
 pub use auth::pull_request_credits;
 pub use ingress::{DEFAULT_BRANCH_PUSH, REPOSITORY_CHANGE};

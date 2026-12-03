@@ -47,6 +47,18 @@ impl SourceControlAccount {
     }
 }
 
+impl SourceControlAccount {
+    /// The `provider_tokens.provider` a person's connection to this account is
+    /// stored under, which an inbound login is looked up by.
+    pub fn identity_key(&self) -> String {
+        match self {
+            Self::Github { .. } => SourceControlProviderKind::Github.as_str().to_string(),
+            Self::Forgejo { host } => format!("forgejo:{host}"),
+            Self::Gitlab => SourceControlProviderKind::Gitlab.as_str().to_string(),
+        }
+    }
+}
+
 impl std::fmt::Display for SourceControlAccount {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -133,7 +145,7 @@ impl std::fmt::Display for SourceControlRepo {
 ///
 /// arch-allow(floor-type-admission): t3code and the GitHub PR adapter read it
 /// unnamed, as what `parse_pull_request_key` returns.
-#[derive(Debug, Clone, PartialEq, Eq, Hash)]
+#[derive(Debug, Clone, PartialEq, Eq, Hash, serde::Serialize, serde::Deserialize)]
 pub struct PullRequestRef {
     pub provider: SourceControlProviderKind,
     /// Lower case, with a non-default port.
@@ -147,6 +159,11 @@ impl PullRequestRef {
     /// `owner/repo`.
     pub fn repository(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
+    }
+
+    /// The repository it was opened in.
+    pub fn source_control_repo(&self) -> SourceControlRepo {
+        SourceControlRepo::new(self.provider, &self.host, &self.owner, &self.repo)
     }
 }
 

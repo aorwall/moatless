@@ -340,7 +340,12 @@ impl PushWatch {
             own_events
                 .record_best_effort(
                     task_id,
-                    own_event::event(&self.owner, &self.repo, &Made::Push(sha.to_string())),
+                    own_event::event(
+                        moatless_types::source_control::SourceControlProviderKind::Github,
+                        &self.owner,
+                        &self.repo,
+                        &Made::Push(sha.to_string()),
+                    ),
                 )
                 .await;
         }

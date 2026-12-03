@@ -8,7 +8,6 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use sha2::{Digest, Sha256};
 use tracing::{debug, warn};
 
 use moatless_adapter_model::connections::ConnectionLookup;
@@ -132,7 +131,8 @@ pub(crate) async fn receive(
         .or(github_provider.global_webhook_secret());
 
     if let Some(secret) = secret {
-        super::signature::verify_signature(secret, body, signature).map_err(ingress)?;
+        moatless_source_control_github::verify_signature(secret, body, signature)
+            .map_err(|_| ingress(SharedAdapterError::SignatureInvalid.into()))?;
     } else if !signature.is_empty() {
         warn!(
             repo = repo_full_name,
@@ -283,7 +283,7 @@ pub(crate) async fn receive(
         filter: FilterKey::new(event, sender_login),
         ..delivery_context.clone()
     };
-    let event_id = delivery_event_id(delivery_id, body);
+    let event_id = moatless_source_control_github::delivery_event_id(delivery_id, body);
     let mut plan = Vec::with_capacity(4);
     let mut trigger_close = None;
 
@@ -590,14 +590,6 @@ fn panic_message(payload: &(dyn std::any::Any + Send)) -> &str {
     } else {
         "unknown panic payload"
     }
-}
-
-/// Use GitHub's delivery id, or a body digest when that header is absent.
-fn delivery_event_id(delivery_id: &str, body: &[u8]) -> String {
-    if !delivery_id.is_empty() {
-        return delivery_id.to_string();
-    }
-    format!("sha256:{}", hex::encode(Sha256::digest(body)))
 }
 
 /// Admit every planned kind in order, stopping at the first failure.
@@ -1062,22 +1054,6 @@ mod tests {
         assert_eq!(requests.len(), 1);
         assert_eq!(requests[0].payload["loop_id"], "tr_org");
         assert_eq!(requests[0].payload["pr_number"], 42);
-    }
-
-    #[test]
-    fn the_delivery_header_is_the_idempotency_key() {
-        assert_eq!(delivery_event_id("d-1", b"{}"), "d-1");
-    }
-
-    #[test]
-    fn a_missing_delivery_header_falls_back_to_the_body_digest() {
-        let a = delivery_event_id("", br#"{"action":"opened"}"#);
-        let b = delivery_event_id("", br#"{"action":"closed"}"#);
-        let a_again = delivery_event_id("", br#"{"action":"opened"}"#);
-
-        assert!(a.starts_with("sha256:"), "{a}");
-        assert_ne!(a, b, "different deliveries must not share a record");
-        assert_eq!(a, a_again, "an identical retry must collapse");
     }
 
     fn push(git_ref: &str, after: &str, deleted: bool) -> serde_json::Value {

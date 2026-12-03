@@ -518,6 +518,7 @@ impl axum::extract::FromRef<AppState> for crate::pull_requests::PullRequestServi
             tasks: state.task_reader.clone(),
             bindings: state.task_bindings.clone(),
             connections: state.connection_routing.clone(),
+            own_events: state.own_events.clone(),
             github: state
                 .adapter_installations
                 .as_ref()
@@ -571,7 +572,15 @@ impl axum::extract::FromRef<AppState> for Arc<ForgejoAccess> {
 
 impl axum::extract::FromRef<AppState> for crate::access_settings::bot_credentials::BotCredentials {
     fn from_ref(state: &AppState) -> Self {
-        Self::new(state.user_directory.clone(), state.forgejo_access.clone())
+        Self::new(
+            state.user_directory.clone(),
+            state.forgejo_access.clone(),
+            Arc::new(moatless_adapter_pull_request::hooks::HookProvisioning::new(
+                state.connection_routing.clone(),
+                state.source_control.clone(),
+            )),
+            state.auth_config.frontend_url.clone(),
+        )
     }
 }
 
@@ -877,6 +886,17 @@ impl axum::extract::FromRef<AppState>
 {
     fn from_ref(state: &AppState) -> Self {
         state.adapter_installations.as_ref().map(|i| i.github_pr())
+    }
+}
+
+impl axum::extract::FromRef<AppState>
+    for Option<Arc<moatless_adapter_pull_request::webhook::DriverWebhookIngress>>
+{
+    fn from_ref(state: &AppState) -> Self {
+        state
+            .adapter_installations
+            .as_ref()
+            .map(|i| i.driver_webhooks())
     }
 }
 

@@ -12,6 +12,7 @@ moatless-ports = { workspace = true }
 moatless-source-control = { workspace = true }
 moatless-types = { workspace = true }
 async-trait = { workspace = true }
+chrono = { workspace = true, features = ["serde"] }
 reqwest = { workspace = true, features = ["json", "rustls"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
@@ -19,6 +20,9 @@ tracing = { workspace = true }
 urlencoding = { workspace = true }
 
 [dev-dependencies]
+hex = { workspace = true }
+hmac = { workspace = true }
+sha2 = { workspace = true }
 axum = { workspace = true }
 moatless-ports = { workspace = true, features = ["test-support"] }
 # The fake serves HTTPS, as `base_url` always dials it.

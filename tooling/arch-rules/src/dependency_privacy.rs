@@ -88,6 +88,12 @@ const FORBIDDEN: &[Forbidden] = &[
         why: "a provider owns no table",
     },
     Forbidden {
+        source: "moatless-adapter-pull-request",
+        target: "sqlx",
+        transitive: false,
+        why: "a provider owns no table",
+    },
+    Forbidden {
         source: "moatless-adapter-github-pr",
         target: "sqlx",
         transitive: false,

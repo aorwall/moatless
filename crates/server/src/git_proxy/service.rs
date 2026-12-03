@@ -279,7 +279,12 @@ impl GitProxy {
             own_events
                 .record_best_effort(
                     task_id,
-                    own_event::event(owner, repo, &Made::Push(sha.clone())),
+                    own_event::event(
+                        moatless_types::source_control::SourceControlProviderKind::Github,
+                        owner,
+                        repo,
+                        &Made::Push(sha.clone()),
+                    ),
                 )
                 .await;
         }

@@ -1,5 +1,6 @@
 //! The GitHub definition, its factory and its credentials facet.
 
+use crate::events::GithubEvents;
 use crate::pull_requests::GithubPullRequests;
 use crate::source_control::GithubSourceControl;
 use std::sync::Arc;
@@ -91,18 +92,20 @@ impl DriverFactory for GithubDriverFactory {
                     source: Box::new(source),
                 },
             )?;
-        let pull_requests =
+        let pull_requests = || {
             GithubPullRequests::new(self.timeouts, &self.api_base).map_err(|source| {
                 SourceControlError::Transport {
                     label: "GitHub",
                     source: Box::new(source),
                 }
-            })?;
+            })
+        };
         Ok(SourceControlDriver {
             definition: self.definition.clone(),
             host: host.to_string(),
             source_control: Arc::new(source_control),
-            pull_requests: Some(Arc::new(pull_requests)),
+            pull_requests: Some(Arc::new(pull_requests()?)),
+            events: Some(Arc::new(GithubEvents::new(pull_requests()?))),
             credentials: Arc::new(GithubCredentials {
                 tokens: self.tokens.clone(),
             }),

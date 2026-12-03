@@ -6,6 +6,8 @@ use moatless_types::source_control::{
 
 use crate::identity::GitHostTokenError;
 
+use super::events::InlineComment;
+
 /// Why a facet call failed. Classify by variant, never by the message.
 #[derive(Debug, thiserror::Error)]
 pub enum SourceControlError {
@@ -337,6 +339,81 @@ pub trait PullRequests: Send + Sync {
         body: &str,
         token: &str,
     ) -> Result<PostedComment, SourceControlError>;
+
+    /// Comment on one line of the pull request's diff, as a review of its own.
+    async fn review_comment(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        comment: &NewInlineComment,
+        token: &str,
+    ) -> Result<PostedInlineComment, SourceControlError>;
+
+    /// The inline comment `comment_id`, of review `review_id` where the
+    /// provider groups them so; `None` when the host answers 404.
+    async fn inline_comment(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        review_id: Option<u64>,
+        comment_id: u64,
+        token: &str,
+    ) -> Result<Option<InlineComment>, SourceControlError>;
+
+    /// Add the reaction `content` (`eyes`, `+1`, …) to `target`.
+    async fn react(
+        &self,
+        repo: &SourceControlRepo,
+        target: ReactionTarget,
+        content: &str,
+        token: &str,
+    ) -> Result<(), SourceControlError>;
+
+    /// What the pull request looks like to a watcher, cheaply enough to read
+    /// on a cadence; `None` when the host answers 404.
+    async fn watch_fingerprint(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        token: &str,
+    ) -> Result<Option<WatchFingerprint>, SourceControlError>;
+}
+
+/// An inline comment to post.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewInlineComment {
+    pub path: String,
+    /// The line in the new file.
+    pub line: u64,
+    pub body: String,
+}
+
+/// An inline comment a provider stored.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PostedInlineComment {
+    pub id: u64,
+    /// The review the provider filed it under, where it groups them so.
+    pub review_id: Option<u64>,
+}
+
+/// What a reaction is added to.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ReactionTarget {
+    PullRequest(u64),
+    /// A top-level conversation comment.
+    Comment(u64),
+    InlineComment(u64),
+}
+
+/// A pull request's watch fingerprint, after T3's
+/// `ProviderChangeRequestWatchFingerprint`: when either half changes, something
+/// a watcher hears about has happened.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct WatchFingerprint {
+    /// State, mergeability and head.
+    pub status: String,
+    /// Comment and review counts and their newest edit.
+    pub remarks: String,
 }
 
 /// The `credentials` facet: which credential a repository is read and written

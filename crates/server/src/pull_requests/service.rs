@@ -6,6 +6,8 @@ use std::sync::Arc;
 use moatless_adapter_model::binding::{BindReason, BindScope};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::footer::FOOTER_MARKER;
+use moatless_adapter_pull_request::hooks::INSTANCE_CONNECTION;
+use moatless_adapter_pull_request::own_event;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
     PullRequestCommentRequest, PullRequestCommentResponse, PullRequestResponse,
@@ -29,9 +31,6 @@ use moatless_workspaces::repository::Repositories;
 use serde_json::json;
 use tracing::{info, warn};
 
-/// The `connection_kind` of the connection a host's bindings hang off.
-const INSTANCE_CONNECTION: &str = "instance";
-
 /// What every pull request operation reads.
 pub struct PullRequestService {
     pub(crate) repositories: Arc<Repositories>,
@@ -39,6 +38,7 @@ pub struct PullRequestService {
     pub(crate) tasks: Arc<dyn TaskReader>,
     pub(crate) bindings: Arc<Bindings>,
     pub(crate) connections: Arc<moatless_adapter_model::connections::ConnectionRouting>,
+    pub(crate) own_events: Arc<moatless_loops::bindings::own_events::OwnEvents>,
     pub(crate) github: Option<Arc<Connector>>,
     pub(crate) frontend_url: String,
 }
@@ -210,6 +210,19 @@ impl PullRequestService {
             .comment(&target.repo, number, &body, &target.token)
             .await
             .map_err(source_control_error)?;
+        if let Some(task) = &target.task {
+            self.own_events
+                .record_best_effort(
+                    &task.task_id,
+                    own_event::event(
+                        target.repo.provider(),
+                        target.repo.owner(),
+                        target.repo.name(),
+                        &own_event::Made::IssueComment(posted.id),
+                    ),
+                )
+                .await;
+        }
         Ok(PullRequestCommentResponse {
             id: posted.id,
             html_url: posted.html_url,

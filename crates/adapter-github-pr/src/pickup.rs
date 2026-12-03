@@ -10,29 +10,22 @@ use tracing::{info, warn};
 use moatless_adapter_model::error::AdapterError;
 use moatless_types::loops::SubscriptionMatch;
 
+pub(super) use moatless_adapter_pull_request::routing::Pickup;
+
 use super::api::GithubPrApi;
 use super::router::GithubPrInboundRouter;
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 
 /// The reaction a pull request gets once a Task has started on it.
 const STARTED_REACTION: &str = "eyes";
-
-/// How a loop's attempt to start a Task on a pull request ended.
-#[derive(Debug, Clone, Copy)]
-pub(super) enum Pickup<'a> {
-    Started,
-    /// No Task was opened; the reason is posted on the pull request, so it
-    /// must be one a reader of the PR may see.
-    Failed(&'a str),
-}
 
 impl GithubPrInboundRouter {
     /// Show `pickup` on `subject` as `rule`'s run-as identity.
     pub(super) async fn announce_pickup(
         &self,
         rule: &SubscriptionMatch,
-        subject: &GithubPrSubject,
-        pickup: Pickup<'_>,
+        subject: &PullRequestSubject,
+        pickup: &Pickup,
     ) {
         let Some(adapter) = self.adapter.as_ref() else {
             return;
@@ -70,8 +63,8 @@ impl GithubPrInboundRouter {
 async fn announce(
     api: &GithubPrApi,
     loop_name: &str,
-    subject: &GithubPrSubject,
-    pickup: Pickup<'_>,
+    subject: &PullRequestSubject,
+    pickup: &Pickup,
 ) -> Result<(), AdapterError> {
     match pickup {
         Pickup::Started => {
@@ -133,8 +126,8 @@ mod tests {
         announce(
             &api(stub.base_url()),
             "pr-review",
-            &GithubPrSubject::new("acme", "widgets", 7),
-            Pickup::Started,
+            &PullRequestSubject::github("acme", "widgets", 7),
+            &Pickup::Started,
         )
         .await
         .expect("reaction posted");
@@ -157,8 +150,8 @@ mod tests {
         announce(
             &api(stub.base_url()),
             "pr-review",
-            &GithubPrSubject::new("acme", "widgets", 7),
-            Pickup::Failed("no GitHub access\nto acme/widgets"),
+            &PullRequestSubject::github("acme", "widgets", 7),
+            &Pickup::Failed("no GitHub access\nto acme/widgets".to_string()),
         )
         .await
         .expect("comment posted");

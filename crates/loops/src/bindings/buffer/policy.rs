@@ -82,15 +82,15 @@ fn deployment_default(adapter: AdapterKind, deployment: &MessageBufferConfig) ->
 }
 
 /// The deployment's `{KIND}[_{EVENT}]` setting. A pull request reads
-/// `PULL_REQUEST` first, then the `GITHUB_PR` name its kind is written as, so a
-/// deployment configured under either keeps its windows.
+/// `PULL_REQUEST` first, then its legacy `GITHUB_PR` name, so a deployment
+/// configured under either keeps its windows.
 fn per_kind_seconds(
     deployment: &MessageBufferConfig,
     adapter: AdapterKind,
     event: &str,
 ) -> Option<i32> {
-    let renamed = (adapter == AdapterKind::PullRequest).then_some("pull_request");
-    [renamed, Some(adapter.as_str())]
+    let legacy = (adapter == AdapterKind::PullRequest).then_some("github_pr");
+    [Some(adapter.as_str()), legacy]
         .into_iter()
         .flatten()
         .find_map(|kind| {

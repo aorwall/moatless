@@ -13,7 +13,7 @@ use moatless_types::loops::SubscriptionMatch;
 
 use super::api::WorkflowRunSummary;
 use super::router::GithubPrInboundRouter;
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 
 /// Parsed fields of a base-branch `workflow_run.completed` event.
 ///
@@ -235,7 +235,8 @@ impl GithubPrInboundRouter {
             return Ok(());
         };
         let pr_number = pr.number;
-        let subject_key = GithubPrSubject::new(&execution.owner, &execution.repo, pr_number).key();
+        let subject_key =
+            PullRequestSubject::github(&execution.owner, &execution.repo, pr_number).key();
 
         if !self
             .task_bindings

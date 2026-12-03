@@ -250,7 +250,11 @@ async fn a_reply_names_the_writing_it_answers() {
             .await
             .primary,
     );
-    let task_joined_thread = crate::reply_keys::opened_by_review_comment(999, Some(555));
+    let task_joined_thread = crate::reply_keys::opened_by_review_comment(
+        moatless_types::source_control::SourceControlProviderKind::Github,
+        999,
+        Some(555),
+    );
     assert!(
         review_reply
             .replies_to
@@ -269,8 +273,11 @@ async fn a_reply_names_the_writing_it_answers() {
             .await
             .primary,
     );
-    let task_asked_alice =
-        crate::reply_keys::opened_by_conversation_comment(124, "@alice please rebase");
+    let task_asked_alice = crate::reply_keys::opened_by_conversation_comment(
+        moatless_types::source_control::SourceControlProviderKind::Github,
+        124,
+        "@alice please rebase",
+    );
     assert!(
         conversation
             .replies_to
@@ -280,6 +287,7 @@ async fn a_reply_names_the_writing_it_answers() {
     assert_eq!(
         conversation.adapter_context[crate::reply_keys::OPENS_KEY],
         serde_json::json!(crate::reply_keys::opened_by_conversation_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
             125,
             "Done, rebased."
         ))
@@ -310,7 +318,7 @@ async fn close_metadata_and_pr_status_are_normalized_together() {
             subject_key,
             status,
         } => {
-            assert_eq!(subject_key, "soaplabs/repo#42");
+            assert_eq!(subject_key, "github:github.com/soaplabs/repo#42");
             assert_eq!(status.state_kind.as_deref(), Some("merged"));
             assert_eq!(status.raw["title"], "feat: done");
         }
@@ -391,7 +399,7 @@ async fn an_edited_description_is_a_message_keyed_on_the_new_description() {
         message.external_event_id.as_deref(),
         Some(
             crate::external_id::pr_edited(
-                &crate::subject::GithubPrSubject::new("soaplabs", "repo", 42),
+                &crate::subject::PullRequestSubject::github("soaplabs", "repo", 42),
                 &crate::external_id::edit_digest("body", "Plan: 1 to add"),
             )
             .as_str()
@@ -448,7 +456,7 @@ async fn an_edited_comment_is_a_message_keyed_on_its_new_body() {
         message.external_event_id.as_deref(),
         Some(
             crate::external_id::issue_comment_edited(
-                &crate::subject::GithubPrSubject::new("soaplabs", "repo", 42),
+                &crate::subject::PullRequestSubject::github("soaplabs", "repo", 42),
                 123,
                 &crate::external_id::edit_digest("comment", "Plan: 1 to add, 1 to change"),
             )
@@ -670,7 +678,7 @@ async fn review_verdict_preserves_observation_message_and_audience() {
             subject_key,
             decision,
         } => {
-            assert_eq!(subject_key, "soaplabs/repo#42");
+            assert_eq!(subject_key, "github:github.com/soaplabs/repo#42");
             assert_eq!(decision.as_str(), "changes_requested");
         }
         _ => panic!("expected review decision"),
@@ -1146,7 +1154,13 @@ async fn a_completed_check_suite_rereads_each_of_its_pull_requests() {
             _ => panic!("expected a checks reread"),
         })
         .collect();
-    assert_eq!(subjects, ["soaplabs/repo#42", "soaplabs/repo#43"]);
+    assert_eq!(
+        subjects,
+        [
+            "github:github.com/soaplabs/repo#42",
+            "github:github.com/soaplabs/repo#43"
+        ]
+    );
 }
 
 #[tokio::test]

@@ -15,7 +15,7 @@ export type AdapterKind = typeof AdapterKind[keyof typeof AdapterKind];
 export const AdapterKind = {
   slack: 'slack',
   github: 'github',
-  github_pr: 'github_pr',
+  pull_request: 'pull_request',
   linear: 'linear',
   forgejo: 'forgejo',
   webhook: 'webhook',

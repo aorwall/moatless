@@ -6,31 +6,8 @@ use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::adapter::GithubPrAdapter;
+use super::destination::GithubRepository;
 use super::external_id::{self, CommentTarget};
-use super::subject::GithubRepository;
-
-/// Map a user-supplied emoji name to GitHub's reaction content enum.
-///
-/// Accepts GitHub's canonical values plus a few common aliases.
-fn to_github_content(emoji: &str) -> Result<&'static str, AdapterError> {
-    let normalized = emoji.trim().trim_matches(':').to_ascii_lowercase();
-    let mapped = match normalized.as_str() {
-        "+1" | "thumbsup" | "thumbs_up" => "+1",
-        "-1" | "thumbsdown" | "thumbs_down" => "-1",
-        "laugh" | "laughing" | "smile" => "laugh",
-        "confused" | "thinking" | "thinking_face" => "confused",
-        "heart" | "love" | "red_heart" => "heart",
-        "hooray" | "tada" | "party" => "hooray",
-        "rocket" => "rocket",
-        "eyes" | "looking" => "eyes",
-        other => {
-            return Err(SharedAdapterError::BadRequest(format!(
-                "GitHub does not accept emoji `{other}` (allowed: +1, -1, laugh, confused, heart, hooray, rocket, eyes)"
-            )).into());
-        }
-    };
-    Ok(mapped)
-}
 
 #[async_trait::async_trait]
 impl AdapterReactions for GithubPrAdapter {
@@ -46,7 +23,7 @@ impl AdapterReactions for GithubPrAdapter {
                 "GitHub reaction target `{target_external_id}` must be a github:ic:<id> or github:rc:<id> id"
             ))
         })?;
-        let content = to_github_content(emoji)?;
+        let content = moatless_adapter_pull_request::reactions::reaction_content(emoji)?;
         let repository = GithubRepository::from_binding_context(binding)?;
         let api = self
             .auth()
@@ -91,7 +68,7 @@ impl AdapterReactions for GithubPrAdapter {
                 "GitHub reaction target `{target_external_id}` must be a github:ic:<id> or github:rc:<id> id"
             ))
         })?;
-        let content = to_github_content(emoji)?;
+        let content = moatless_adapter_pull_request::reactions::reaction_content(emoji)?;
         let repository = GithubRepository::from_binding_context(binding)?;
         let api = self
             .auth()
@@ -161,26 +138,6 @@ mod tests {
     use super::*;
     use moatless_adapter_model::binding::BindingContext;
     use moatless_identity::auth::test_support::{StubProviderTokens, github_row};
-
-    #[test]
-    fn github_content_accepts_canonical_and_aliases() {
-        assert_eq!(to_github_content("+1").unwrap(), "+1");
-        assert_eq!(to_github_content("thumbsup").unwrap(), "+1");
-        assert_eq!(to_github_content(":thumbsup:").unwrap(), "+1");
-        assert_eq!(to_github_content("THUMBSDOWN").unwrap(), "-1");
-        assert_eq!(to_github_content("rocket").unwrap(), "rocket");
-        assert_eq!(to_github_content("tada").unwrap(), "hooray");
-        assert_eq!(to_github_content("eyes").unwrap(), "eyes");
-    }
-
-    #[test]
-    fn github_content_rejects_unknown_names() {
-        let err = to_github_content("celebration").unwrap_err();
-        assert!(matches!(
-            err,
-            AdapterError::Shared(SharedAdapterError::BadRequest(_))
-        ));
-    }
 
     #[tokio::test]
     async fn reaction_capabilities_keep_exact_github_request_budgets() {

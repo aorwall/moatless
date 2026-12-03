@@ -9,9 +9,12 @@ use axum::response::{IntoResponse, Response};
 use futures::TryStreamExt;
 use tracing::{info, warn};
 
+use crate::forgejo_proxy::made;
 use crate::forgejo_proxy::service::{self, ForgejoProxy, ForgejoProxyError};
 use crate::proxy::caller::SandboxScope;
-use crate::proxy::forward::{bearer_token, forwards, stream_back};
+use crate::proxy::forward::{Answer, bearer_token, forwards, read_answer, stream_back};
+use moatless_adapter_pull_request::own_event;
+use moatless_types::source_control::SourceControlProviderKind;
 
 /// `ANY /forgejo/{host}/api/v1/{path}` — one API request, forwarded to `host`
 /// with the run-as identity's Forgejo token in place of the task token.
@@ -111,7 +114,51 @@ pub(super) async fn forward(
         status = response.status().as_u16(),
         "Proxied a Forgejo request"
     );
-    stream_back(response, "forgejo")
+    let response = stream_back(response, "forgejo");
+    match made::Write::of(&method, path_and_query) {
+        Some(write) => record_made(proxy, scope, &write, response).await,
+        None => response,
+    }
+}
+
+/// Record the comment or review a successful write made as the Sandbox's
+/// Task's own, then hand Forgejo's answer back unchanged. After the answer,
+/// since the id exists only in it.
+async fn record_made(
+    proxy: &ForgejoProxy,
+    scope: &SandboxScope,
+    write: &made::Write,
+    response: Response,
+) -> Response {
+    let (Some(own_events), Some(task_id)) = (proxy.own_events.as_ref(), scope.task.as_deref())
+    else {
+        return response;
+    };
+    if !response.status().is_success() {
+        return response;
+    }
+    let (parts, body) = response.into_parts();
+    let bytes = match read_answer(body).await {
+        Answer::Whole(bytes) => bytes,
+        Answer::Partial(body) => {
+            warn!("Forgejo's answer to a proxied write was not read whole; recording nothing");
+            return Response::from_parts(parts, body);
+        }
+    };
+    if let Some(made) = write.made(&bytes) {
+        own_events
+            .record_best_effort(
+                task_id,
+                own_event::event(
+                    SourceControlProviderKind::Forgejo,
+                    &write.owner,
+                    &write.name,
+                    &made,
+                ),
+            )
+            .await;
+    }
+    Response::from_parts(parts, Body::from(bytes))
 }
 
 /// Headers the pod sends that never reach Forgejo: either task token, a cookie

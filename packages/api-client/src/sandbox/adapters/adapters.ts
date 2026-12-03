@@ -474,6 +474,160 @@ export const prefetchDeleteAdapterConnectionQuery = async <TData = Awaited<Retur
 
 
 
+export type forgejoWebhookResponse200 = {
+  data: void
+  status: 200
+}
+
+export type forgejoWebhookResponseSuccess = (forgejoWebhookResponse200) & {
+  headers: Headers;
+};
+;
+
+export type forgejoWebhookResponse = (forgejoWebhookResponseSuccess)
+
+export const getForgejoWebhookUrl = (host: string,) => {
+
+
+
+
+  return `/api/v1/adapters/forgejo/${host}/webhook`
+}
+
+/**
+ * @summary Answers a refused delivery with its error rather than `200`, deliberately:
+Forgejo shows the status in the hook's delivery log, where an operator
+finds a wrong secret.
+ */
+export const forgejoWebhook = async (host: string,
+    forgejoWebhookBody: string, options?: Parameters<typeof customInstance>[1]): Promise<forgejoWebhookResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<forgejoWebhookResponse>(getForgejoWebhookUrl(host),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'text/plain', ...getHeaders(options?.headers) },
+    body: forgejoWebhookBody
+  }
+);}
+
+
+
+
+
+export const getForgejoWebhookQueryKey = (host: string,
+    forgejoWebhookBody?: string,) => {
+    return [
+    'POST', `/api/v1/adapters/forgejo/${host}/webhook`, forgejoWebhookBody
+    ] as const;
+    }
+
+
+export const getForgejoWebhookQueryOptions = <TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(host: string,
+    forgejoWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getForgejoWebhookQueryKey(host,forgejoWebhookBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof forgejoWebhook>>> = ({ signal }) => forgejoWebhook(host,forgejoWebhookBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: host !== null && host !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type ForgejoWebhookQueryResult = NonNullable<Awaited<ReturnType<typeof forgejoWebhook>>>
+export type ForgejoWebhookQueryError = ErrorType<unknown>
+
+
+export function useForgejoWebhook<TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(
+ host: string,
+    forgejoWebhookBody: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof forgejoWebhook>>,
+          TError,
+          Awaited<ReturnType<typeof forgejoWebhook>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useForgejoWebhook<TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(
+ host: string,
+    forgejoWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof forgejoWebhook>>,
+          TError,
+          Awaited<ReturnType<typeof forgejoWebhook>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useForgejoWebhook<TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(
+ host: string,
+    forgejoWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Answers a refused delivery with its error rather than `200`, deliberately:
+Forgejo shows the status in the hook's delivery log, where an operator
+finds a wrong secret.
+ */
+
+export function useForgejoWebhook<TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(
+ host: string,
+    forgejoWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getForgejoWebhookQueryOptions(host,forgejoWebhookBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary Answers a refused delivery with its error rather than `200`, deliberately:
+Forgejo shows the status in the hook's delivery log, where an operator
+finds a wrong secret.
+ */
+export const prefetchForgejoWebhookQuery = async <TData = Awaited<ReturnType<typeof forgejoWebhook>>, TError = ErrorType<unknown>>(
+ queryClient: QueryClient, host: string,
+    forgejoWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof forgejoWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getForgejoWebhookQueryOptions(host,forgejoWebhookBody,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
 export type githubWebhookResponse200 = {
   data: void
   status: 200

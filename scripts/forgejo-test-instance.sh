@@ -59,7 +59,8 @@ start() {
   stop
   certificates
   # Copied in rather than mounted: a remote Docker daemon sees none of our paths.
-  docker create --name "$NAME" -p "$PORT:3000" \
+  # `host-gateway` lets the instance deliver webhooks to a test on this host.
+  docker create --name "$NAME" -p "$PORT:3000" --add-host=host.docker.internal:host-gateway \
     -e FORGEJO__database__DB_TYPE=sqlite3 \
     -e FORGEJO__security__INSTALL_LOCK=true \
     -e FORGEJO__server__PROTOCOL=https \

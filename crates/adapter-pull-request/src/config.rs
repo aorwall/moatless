@@ -8,33 +8,33 @@ use moatless_types::loops::SubscriptionMatch;
 ///
 /// GitHub has no such webhook event; this adapter derives it from a change in
 /// the PR's mergeable state on any PR-bearing event.
-pub(super) const MERGE_CONFLICT: &str = "merge_conflict";
+pub const MERGE_CONFLICT: &str = "merge_conflict";
 
 /// A base-branch CI run carries no PR reference, so the post-merge notification
 /// is likewise derived rather than received. Named for the same reason.
-pub(super) const POST_MERGE: &str = "post_merge";
+pub const POST_MERGE: &str = "post_merge";
 
 /// Derived event name for a merged PR, so a loop can include or ignore it like
 /// any other event.
 ///
 /// GitHub has no `merged` action: a merge arrives as `pull_request` `closed`
 /// carrying `merged: true`.
-pub(super) const PR_MERGED: &str = "pr_merged";
+pub const PR_MERGED: &str = "pr_merged";
 
 /// Derived event name for a `check_run` matching a `create_on: check_run`
 /// loop's trigger, so a loop can ignore it without dropping failed-check
 /// notices.
-pub(super) const CHECK_RUN_TRIGGER: &str = "check_run_trigger";
+pub const CHECK_RUN_TRIGGER: &str = "check_run_trigger";
 
 /// Derived event name for a body-less `pull_request_review` verdict. Only
 /// `ignored_events` reads it, deliberately: a loop whose include list names
 /// `pull_request_review` keeps receiving verdicts.
-pub(super) const REVIEW_VERDICT: &str = "review_verdict";
+pub const REVIEW_VERDICT: &str = "review_verdict";
 
 /// Derived event name for an `issue_comment` whose body was edited, such as a
 /// bot's sticky comment. `ignored_events` drops it alone, while a filter that
 /// drops `issue_comment` drops it too: see [`parent_event`].
-pub(super) const ISSUE_COMMENT_EDITED: &str = "issue_comment_edited";
+pub const ISSUE_COMMENT_EDITED: &str = "issue_comment_edited";
 
 /// The webhook event a derived event refines, so a filter naming that webhook
 /// event also covers it; any other name is its own parent.
@@ -51,7 +51,7 @@ fn parent_event(event: &str) -> &str {
 ///
 /// `workflow_run` produces no message of its own — it is only ever the carrier
 /// for [`POST_MERGE`] — but naming it here is not a typo.
-pub(super) const KNOWN_EVENTS: &[&str] = &[
+pub const KNOWN_EVENTS: &[&str] = &[
     "pull_request",
     "issue_comment",
     "pull_request_review_comment",
@@ -72,7 +72,7 @@ pub(super) const KNOWN_EVENTS: &[&str] = &[
 /// Only comments and reviews arrive in bursts: one review posts a webhook per
 /// comment within seconds. Every other event is one notice, held only to join
 /// a burst already waiting on its Binding.
-pub(super) fn inbound_event(name: &str) -> InboundEvent {
+pub fn inbound_event(name: &str) -> InboundEvent {
     InboundEvent {
         name: name.to_string(),
         arrives_in_bursts: matches!(
@@ -92,7 +92,7 @@ pub(super) fn inbound_event(name: &str) -> InboundEvent {
 /// A scoped entry drops only the named events' own messages, so a CI bot's
 /// comments can be ignored while its pushes still wake a review.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(super) struct IgnoredSender {
+pub struct IgnoredSender {
     pub login: String,
     /// Empty drops every event, derived signals included.
     pub events: Vec<String>,
@@ -100,7 +100,7 @@ pub(super) struct IgnoredSender {
 
 /// What creates a Task under a loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
-pub(super) enum CreateOn {
+pub enum CreateOn {
     /// A pull request opening or reopening.
     #[default]
     PrOpened,
@@ -112,7 +112,7 @@ pub(super) enum CreateOn {
 /// `adapter_config.check_run`: which completed check runs trigger the loop.
 /// A check run must match all three lists.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub(super) struct CheckRunTriggerConfig {
+pub struct CheckRunTriggerConfig {
     /// Check run names. Empty matches none.
     pub names: Vec<String>,
     /// GitHub App ids whose check runs are trusted. Empty trusts none, so a
@@ -124,7 +124,7 @@ pub(super) struct CheckRunTriggerConfig {
 
 impl CheckRunTriggerConfig {
     /// Whether a completed check run with these facts triggers the loop.
-    pub(super) fn matches(&self, name: &str, app_id: Option<u64>, conclusion: &str) -> bool {
+    pub fn matches(&self, name: &str, app_id: Option<u64>, conclusion: &str) -> bool {
         self.names.iter().any(|n| n == name)
             && app_id.is_some_and(|id| self.app_ids.contains(&id))
             && self
@@ -136,7 +136,7 @@ impl CheckRunTriggerConfig {
 
 /// Extracted GitHub-specific knobs from an `SubscriptionMatch`.
 #[derive(Debug, Clone)]
-pub(super) struct GithubPrRuleConfig {
+pub struct GithubPrRuleConfig {
     /// Events the loop's own Tasks receive, named from [`KNOWN_EVENTS`]. Empty
     /// means all of them; see [`Self::mutes`].
     pub events_filter: Vec<String>,
@@ -172,7 +172,7 @@ pub(super) struct GithubPrRuleConfig {
 impl GithubPrRuleConfig {
     /// Parse from an `SubscriptionMatch`'s `event_filter` and `adapter_config`
     /// JSONB columns plus scalar boolean columns.
-    pub(super) fn from_rule(rule: &SubscriptionMatch) -> Self {
+    pub fn from_rule(rule: &SubscriptionMatch) -> Self {
         let events_filter = rule.event_filter.as_array().map_or_default(|arr| {
             arr.iter()
                 .filter_map(|v| v.as_str().map(String::from))
@@ -199,7 +199,7 @@ impl GithubPrRuleConfig {
     /// Names in either list that are not in [`KNOWN_EVENTS`]. Such a name is
     /// silently inert — it neither includes nor ignores anything — so callers
     /// surface it rather than let a typo read as a working filter.
-    pub(super) fn unknown_event_names(&self) -> Vec<&str> {
+    pub fn unknown_event_names(&self) -> Vec<&str> {
         self.events_filter
             .iter()
             .chain(&self.ignored_events)
@@ -216,7 +216,7 @@ impl GithubPrRuleConfig {
     /// True when `event` is in `ignored_events`, or when `events_filter` is set
     /// and does not name it. An empty `events_filter` means "all events". Both
     /// lists are compared case-insensitively.
-    pub(super) fn event_filtered_out(&self, event: &str) -> bool {
+    pub fn event_filtered_out(&self, event: &str) -> bool {
         if self.explicitly_ignores(event) {
             return true;
         }
@@ -229,7 +229,7 @@ impl GithubPrRuleConfig {
 
     /// True when `event` is in `ignored_events`, whatever `events_filter`
     /// holds. For a derived event that refines one the include list names.
-    pub(super) fn explicitly_ignores(&self, event: &str) -> bool {
+    pub fn explicitly_ignores(&self, event: &str) -> bool {
         self.ignored_events
             .iter()
             .any(|e| e.eq_ignore_ascii_case(event))
@@ -238,13 +238,13 @@ impl GithubPrRuleConfig {
     /// True when an unscoped `ignored_senders` entry names `sender` (a
     /// `sender.login`), so the whole delivery is dropped. An empty sender
     /// never matches.
-    pub(super) fn is_ignored_sender(&self, sender: &str) -> bool {
+    pub fn is_ignored_sender(&self, sender: &str) -> bool {
         self.sender_entries(sender).any(|s| s.events.is_empty())
     }
 
     /// True when an `ignored_senders` entry for `sender` drops `event`'s own
     /// message: an unscoped entry, or a scoped one that names `event`.
-    pub(super) fn ignores_sender_event(&self, sender: &str, event: &str) -> bool {
+    pub fn ignores_sender_event(&self, sender: &str, event: &str) -> bool {
         self.sender_entries(sender)
             .any(|s| s.events.is_empty() || s.events.iter().any(|e| e.eq_ignore_ascii_case(event)))
     }
@@ -260,7 +260,7 @@ impl GithubPrRuleConfig {
     /// Never asked for any other Task: a loop's filters shape its own Tasks'
     /// inbox, so applying them to a Task `moat gh pr create` bound would hide
     /// that Task's CI failures from it.
-    pub(super) fn mutes(&self, event: &FilterKey) -> bool {
+    pub fn mutes(&self, event: &FilterKey) -> bool {
         let parent = parent_event(&event.event);
         let event_muted = if event.event.is_empty() {
             false
@@ -276,21 +276,21 @@ impl GithubPrRuleConfig {
 /// What a loop's event and sender filters are matched against, carried with a
 /// delivery so routing can apply each bound Task's own loop's filters.
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
-pub(crate) struct FilterKey {
+pub struct FilterKey {
     /// A [`KNOWN_EVENTS`] name; empty for a delivery admitted before this
     /// field existed, which no loop's filter mutes.
     #[serde(default)]
-    pub(crate) event: String,
+    pub event: String,
     /// The webhook's `sender.login`.
     #[serde(default)]
-    pub(crate) sender: String,
+    pub sender: String,
     /// A submitted review in state `approved`, with a body or without.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub(crate) approval: bool,
+    pub approval: bool,
 }
 
 impl FilterKey {
-    pub(crate) fn new(event: &str, sender: &str) -> Self {
+    pub fn new(event: &str, sender: &str) -> Self {
         Self {
             event: event.to_string(),
             sender: sender.to_string(),
@@ -300,12 +300,12 @@ impl FilterKey {
 
     /// Whether a Task no loop opened is spared this event: an approval or a
     /// passing `check_suite` asks nothing of the Task that wrote the change.
-    pub(super) fn mutes_unlooped_task(&self) -> bool {
+    pub fn mutes_unlooped_task(&self) -> bool {
         self.approval || self.event == "check_suite"
     }
 
     /// Whether this key is the one a record admitted without it reads as.
-    pub(crate) fn is_unset(&self) -> bool {
+    pub fn is_unset(&self) -> bool {
         *self == Self::default()
     }
 }
@@ -315,9 +315,7 @@ impl FilterKey {
 ///
 /// Each one filters nothing, so the caller warns rather than let it read as a
 /// working filter.
-pub(super) fn inert_filter_entries(
-    adapter_config: Option<&serde_json::Value>,
-) -> Vec<&serde_json::Value> {
+pub fn inert_filter_entries(adapter_config: Option<&serde_json::Value>) -> Vec<&serde_json::Value> {
     let entries = |key: &str| {
         adapter_config
             .and_then(|config| config.get(key))
@@ -382,7 +380,7 @@ fn string_array(adapter_config: Option<&serde_json::Value>, key: &str) -> Vec<St
 ///
 /// Unlike `ignored_senders`, this is opt-in: absent key, null config, or
 /// non-array value all yield an empty list (no filtering).
-pub(super) fn ignored_title_patterns(adapter_config: Option<&serde_json::Value>) -> Vec<String> {
+pub fn ignored_title_patterns(adapter_config: Option<&serde_json::Value>) -> Vec<String> {
     string_array(adapter_config, "ignored_title_patterns")
 }
 

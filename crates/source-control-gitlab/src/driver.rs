@@ -88,6 +88,7 @@ impl DriverFactory for GitlabDriverFactory {
                 rest: Rest::new(client, "GitLab", "Bearer"),
             }),
             pull_requests: None,
+            events: None,
             credentials: Arc::new(GitlabCredentials {
                 tokens: self.tokens.clone(),
             }),

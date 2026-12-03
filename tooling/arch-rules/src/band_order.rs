@@ -75,6 +75,10 @@ pub const BANDS: &[(&[&str], &str)] = &[
         "orchestration and projections",
     ),
     (
+        &["moatless-adapter-pull-request"],
+        "the provider-neutral pull request adapter",
+    ),
+    (
         &[
             "moatless-adapter-slack",
             "moatless-adapter-linear",

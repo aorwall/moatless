@@ -30,7 +30,7 @@ use super::auth::{
 };
 use super::external_id;
 use super::reply_keys;
-use super::subject::GithubPrSubject;
+use super::subject::PullRequestSubject;
 use super::text::{credit_driver, credit_pull_request, truncate_on_char_boundary};
 
 /// Provider label recorded on an external event, and the `external_adapter` an
@@ -122,7 +122,7 @@ pub(crate) async fn create_pr(
         note_external_event(
             own_events.as_ref(),
             task_id,
-            &external_id::pr_opened(&GithubPrSubject::new(&owner, &repo, created.number)),
+            &external_id::pr_opened(&PullRequestSubject::github(&owner, &repo, created.number)),
             &owner,
             &repo,
         )
@@ -277,7 +277,10 @@ pub(crate) async fn post_comment(
         note_external_event(
             own_events.as_ref(),
             task_id,
-            &external_id::issue_comment(comment_id),
+            &external_id::issue_comment(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                comment_id,
+            ),
             &owner,
             &repo,
         )
@@ -291,7 +294,11 @@ pub(crate) async fn post_comment(
             &ctx.user_id,
             &BindScope {
                 reason: Some(BindReason::Commenter),
-                reply_keys: reply_keys::opened_by_conversation_comment(comment_id, &req.body),
+                reply_keys: reply_keys::opened_by_conversation_comment(
+                    moatless_types::source_control::SourceControlProviderKind::Github,
+                    comment_id,
+                    &req.body,
+                ),
                 close_on_subject_close: false,
             },
         )
@@ -343,7 +350,10 @@ pub(crate) async fn reply_to_review_comment(
         note_external_event(
             own_events.as_ref(),
             task_id,
-            &external_id::review_comment(new_id),
+            &external_id::review_comment(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                new_id,
+            ),
             &owner,
             &repo,
         )
@@ -357,7 +367,11 @@ pub(crate) async fn reply_to_review_comment(
             &ctx.user_id,
             &BindScope {
                 reason: Some(BindReason::Commenter),
-                reply_keys: reply_keys::opened_by_review_comment(new_id, Some(comment_id)),
+                reply_keys: reply_keys::opened_by_review_comment(
+                    moatless_types::source_control::SourceControlProviderKind::Github,
+                    new_id,
+                    Some(comment_id),
+                ),
                 close_on_subject_close: false,
             },
         )
@@ -446,9 +460,18 @@ pub(crate) async fn record_external_event(
 /// The id a recorded subject is filed under.
 fn subject_external_id(subject: &GithubExternalEventSubject) -> String {
     match subject {
-        GithubExternalEventSubject::ReviewComment(id) => external_id::review_comment(*id),
-        GithubExternalEventSubject::Review(id) => external_id::review(*id),
-        GithubExternalEventSubject::IssueComment(id) => external_id::issue_comment(*id),
+        GithubExternalEventSubject::ReviewComment(id) => external_id::review_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            *id,
+        ),
+        GithubExternalEventSubject::Review(id) => external_id::review(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            *id,
+        ),
+        GithubExternalEventSubject::IssueComment(id) => external_id::issue_comment(
+            moatless_types::source_control::SourceControlProviderKind::Github,
+            *id,
+        ),
     }
 }
 

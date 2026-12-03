@@ -1,18 +1,22 @@
-//! The external event ids GitHub events are recorded under.
+//! The external event ids pull request events are recorded under, each led by
+//! the provider's name.
 //!
-//! GitHub numbers comment/review/check/run ids globally, but pull requests only
-//! per repository, so a PR-level id carries the whole subject
-//! (`owner/repo#number`, via [`GithubPrSubject::key`]): a bare number would
-//! collide across repositories in `task_inbox` and `task_outbound_events`.
+//! Providers number comment/review/check/run ids per host but pull requests
+//! per repository, so a PR-level id carries `owner/repo#number`
+//! ([`PullRequestSubject::legacy_key`]): a bare number would collide across
+//! repositories in `task_inbox` and `task_outbound_events`.
 //!
 //! Migration `0148` rewrote the old `github:pr:<action>:<number>` ids in place.
 //! Never alias the two shapes: readers match on the id alone.
 
-use super::subject::GithubPrSubject;
+use moatless_types::source_control::SourceControlProviderKind;
 
-/// `github:ic:<id>` - issue comment, also used for PR conversation comments.
-pub(super) fn issue_comment(id: u64) -> String {
-    format!("github:ic:{id}")
+use super::subject::PullRequestSubject;
+
+/// `<provider>:ic:<id>` - issue comment, also used for PR conversation
+/// comments.
+pub fn issue_comment(provider: SourceControlProviderKind, id: u64) -> String {
+    format!("{provider}:ic:{id}")
 }
 
 /// The prefix [`aliases`] and [`comment_target_from_id`] recognise an
@@ -21,7 +25,7 @@ const COMMENT_EDITED_PREFIX: &str = "github:ic-edited:";
 
 /// `github:ic-edited:<owner>/<repo>#<number>:<id>:<digest>` - conversation
 /// comment `id` edited to the body [`edit_digest`] digests as `comment`.
-pub(super) fn issue_comment_edited(subject: &GithubPrSubject, id: u64, digest: &str) -> String {
+pub fn issue_comment_edited(subject: &PullRequestSubject, id: u64, digest: &str) -> String {
     format!(
         "{COMMENT_EDITED_PREFIX}{}:{id}:{digest}",
         subject.legacy_key()
@@ -29,9 +33,10 @@ pub(super) fn issue_comment_edited(subject: &GithubPrSubject, id: u64, digest: &
 }
 
 /// `github:ic-edit:<owner>/<repo>:<digest>` - a conversation comment body the
-/// Task wrote. No comment id: a GraphQL edit names the comment by node id
-/// only, so [`aliases`] reattaches it to the edited event instead.
-pub(super) fn issue_comment_edit(owner: &str, repo: &str, digest: &str) -> String {
+/// Task wrote.
+///
+/// No comment id: a GraphQL edit names the comment by node id only, so [`aliases`] reattaches it to the edited event instead.
+pub fn issue_comment_edit(owner: &str, repo: &str, digest: &str) -> String {
     issue_comment_edit_on(&format!("{owner}/{repo}"), digest)
 }
 
@@ -39,40 +44,52 @@ fn issue_comment_edit_on(repo_full_name: &str, digest: &str) -> String {
     format!("github:ic-edit:{repo_full_name}:{digest}")
 }
 
-/// `github:rc:<id>` - pull request review comment.
-pub(super) fn review_comment(id: u64) -> String {
-    format!("github:rc:{id}")
+/// `<provider>:rc:<id>` - pull request review (inline) comment.
+pub fn review_comment(provider: SourceControlProviderKind, id: u64) -> String {
+    format!("{provider}:rc:{id}")
 }
 
-/// `github:rv:<id>` - pull request review submission.
-pub(super) fn review(id: u64) -> String {
-    format!("github:rv:{id}")
+/// `<provider>:rv:<id>` - pull request review submission.
+pub fn review(provider: SourceControlProviderKind, id: u64) -> String {
+    format!("{provider}:rv:{id}")
 }
 
-/// `github:pr:<action>:<owner>/<repo>#<number>[:<sha>]` - PR-level event.
-pub(super) fn pr_event(action: &str, subject: &GithubPrSubject, sha: Option<&str>) -> String {
+/// `<provider>:rv-delivery:<delivery>` - a review submission whose id the
+/// driver could not find, keyed by the webhook delivery that reported it.
+pub fn review_delivery(provider: SourceControlProviderKind, delivery_id: &str) -> String {
+    format!("{provider}:rv-delivery:{delivery_id}")
+}
+
+/// `<provider>:pr:<action>:<owner>/<repo>#<number>[:<sha>]` - PR-level event.
+pub fn pr_event(action: &str, subject: &PullRequestSubject, sha: Option<&str>) -> String {
     let key = subject.legacy_key();
+    let provider = subject.provider();
     match sha {
-        Some(s) if !s.is_empty() => format!("github:pr:{action}:{key}:{s}"),
-        _ => format!("github:pr:{action}:{key}"),
+        Some(s) if !s.is_empty() => format!("{provider}:pr:{action}:{key}:{s}"),
+        _ => format!("{provider}:pr:{action}:{key}"),
     }
+}
+
+/// The action of a PR-level id from [`pr_event`], whatever its provider.
+fn pr_action(external_id: &str) -> Option<&str> {
+    let (_provider, rest) = external_id.split_once(':')?;
+    rest.strip_prefix("pr:")?.split(':').next()
 }
 
 /// `github:pr:check_run_trigger:<owner>/<repo>#<number>:<sha>` - a check-run
 /// trigger on head `sha`. A trigger that adds skills appends them to `sha`.
-pub(super) fn check_run_trigger(subject: &GithubPrSubject, sha: &str) -> String {
+pub fn check_run_trigger(subject: &PullRequestSubject, sha: &str) -> String {
     pr_event("check_run_trigger", subject, Some(sha))
 }
 
 /// `github:pr:opened:<owner>/<repo>#<number>`.
-pub(super) fn pr_opened(subject: &GithubPrSubject) -> String {
+pub fn pr_opened(subject: &PullRequestSubject) -> String {
     pr_event("opened", subject, None)
 }
 
-/// `github:pr:synchronize:<owner>/<repo>#<number>:<sha>`. Test-only: the
+/// `github:pr:synchronize:<owner>/<repo>#<number>:<sha>`, for tests: the
 /// webhook mints it through [`pr_event`] because its sha may be absent.
-#[cfg(test)]
-pub(super) fn pr_synchronize(subject: &GithubPrSubject, sha: &str) -> String {
+pub fn pr_synchronize(subject: &PullRequestSubject, sha: &str) -> String {
     pr_event("synchronize", subject, Some(sha))
 }
 
@@ -84,14 +101,14 @@ const EDITED_PREFIX: &str = "github:pr:edited:";
 
 /// `github:pr:edited:<owner>/<repo>#<number>:<digest>`, where `digest` is
 /// [`edit_digest`] of the field the edit changed.
-pub(super) fn pr_edited(subject: &GithubPrSubject, digest: &str) -> String {
+pub fn pr_edited(subject: &PullRequestSubject, digest: &str) -> String {
     pr_event("edited", subject, Some(digest))
 }
 
 /// `github:pr-edit:<owner>/<repo>:<digest>` - a pull request field the Task
 /// wrote. No PR number: a GraphQL edit names the PR by node id only, so
 /// [`aliases`] reattaches it to the `edited` event instead.
-pub(super) fn pr_edit(owner: &str, repo: &str, digest: &str) -> String {
+pub fn pr_edit(owner: &str, repo: &str, digest: &str) -> String {
     pr_edit_on(&format!("{owner}/{repo}"), digest)
 }
 
@@ -102,7 +119,7 @@ fn pr_edit_on(repo_full_name: &str, digest: &str) -> String {
 /// A pull request `field` (`title`, `body` or `base`) holding `value`, the same
 /// whether read off the proxied write or the webhook. `\r` is dropped: the web
 /// editor saves CRLF where an API client sends LF.
-pub(super) fn edit_digest(field: &str, value: &str) -> String {
+pub fn edit_digest(field: &str, value: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(field.as_bytes());
@@ -113,23 +130,23 @@ pub(super) fn edit_digest(field: &str, value: &str) -> String {
 
 /// Whether `external_id` names a pull request's title, description or base
 /// being edited.
-pub(super) fn is_edited(external_id: &str) -> bool {
-    external_id.starts_with(EDITED_PREFIX)
+pub fn is_edited(external_id: &str) -> bool {
+    pr_action(external_id) == Some("edited")
 }
 
 /// Whether `external_id` names a pull request being opened.
-pub(super) fn is_opened(external_id: &str) -> bool {
-    external_id.starts_with("github:pr:opened:")
+pub fn is_opened(external_id: &str) -> bool {
+    pr_action(external_id) == Some("opened")
 }
 
 /// Whether `external_id` names a pull request being reopened.
-pub(super) fn is_reopened(external_id: &str) -> bool {
-    external_id.starts_with("github:pr:reopened:")
+pub fn is_reopened(external_id: &str) -> bool {
+    pr_action(external_id) == Some("reopened")
 }
 
 /// Whether `external_id` names a push to a pull request's branch.
-pub(super) fn is_synchronize(external_id: &str) -> bool {
-    external_id.starts_with(SYNCHRONIZE_PREFIX)
+pub fn is_synchronize(external_id: &str) -> bool {
+    pr_action(external_id) == Some("synchronize")
 }
 
 /// `github:push:<owner>/<repo>:<sha>` - a sha the Task pushed.
@@ -137,7 +154,7 @@ pub(super) fn is_synchronize(external_id: &str) -> bool {
 /// Carries no PR number, since the sandbox files the claim before the PR exists
 /// on the first push; [`aliases`] reattaches it to the `synchronize` event
 /// instead.
-pub(super) fn push(owner: &str, repo: &str, sha: &str) -> String {
+pub fn push(owner: &str, repo: &str, sha: &str) -> String {
     push_on(&format!("{owner}/{repo}"), sha)
 }
 
@@ -149,12 +166,12 @@ fn push_on(repo_full_name: &str, sha: &str) -> String {
 ///
 /// Distinct from `github:pr:closed:...` (the auto-close notice's namespace):
 /// sharing an id would let whichever ran first suppress the other's receipt.
-pub(super) fn pr_merged(subject: &GithubPrSubject) -> String {
+pub fn pr_merged(subject: &PullRequestSubject) -> String {
     pr_event("merged", subject, None)
 }
 
 /// A failed `check_run`: the check its run belongs to, on one commit.
-pub(super) struct CheckRunKey<'a> {
+pub struct CheckRunKey<'a> {
     pub owner: &'a str,
     pub repo: &'a str,
     pub head_sha: &'a str,
@@ -171,7 +188,7 @@ pub(super) struct CheckRunKey<'a> {
 /// same head collapses in `task_inbox` while a new commit's failure notifies.
 /// Without a sha it falls back to `github:cr:<run_id>`. The name goes last
 /// because it may itself contain `:`.
-pub(super) fn check_run(key: &CheckRunKey<'_>) -> String {
+pub fn check_run(key: &CheckRunKey<'_>) -> String {
     let CheckRunKey {
         owner,
         repo,
@@ -188,25 +205,25 @@ pub(super) fn check_run(key: &CheckRunKey<'_>) -> String {
 }
 
 /// Whether `external_id` names a `check_run`, which no Task ever authors.
-pub(super) fn is_check_run(external_id: &str) -> bool {
+pub fn is_check_run(external_id: &str) -> bool {
     external_id.starts_with("github:cr:")
 }
 
 /// `github:cs:<id>` - `check_suite` completion.
-pub(super) fn check_suite(id: u64) -> String {
+pub fn check_suite(id: u64) -> String {
     format!("github:cs:{id}")
 }
 
 /// `github:wfrun:<id>` - post-merge `workflow_run` completion on the base
 /// branch. Keyed by the run id so each workflow run notifies at most once.
-pub(super) fn workflow_run(id: u64) -> String {
+pub fn workflow_run(id: u64) -> String {
     format!("github:wfrun:{id}")
 }
 
 /// `github:wfpass:<owner>/<repo>:<sha>` - every push workflow on a base-branch
 /// commit passed. Keyed by the commit, so the two runs finishing last
 /// together notify a task once.
-pub(super) fn pipeline_passed(owner: &str, repo: &str, sha: &str) -> String {
+pub fn pipeline_passed(owner: &str, repo: &str, sha: &str) -> String {
     format!("github:wfpass:{owner}/{repo}:{sha}")
 }
 
@@ -215,26 +232,28 @@ pub(super) fn pipeline_passed(owner: &str, repo: &str, sha: &str) -> String {
 ///
 /// Keyed by the PR head sha: re-checking the same head is deduped, but a new
 /// push that is still conflicted re-notifies.
-pub(super) fn merge_conflict(subject: &GithubPrSubject, sha: &str) -> String {
+pub fn merge_conflict(subject: &PullRequestSubject, sha: &str) -> String {
     let key = subject.legacy_key();
+    let provider = subject.provider();
     if sha.is_empty() {
-        format!("github:conflict:{key}")
+        format!("{provider}:conflict:{key}")
     } else {
-        format!("github:conflict:{key}:{sha}")
+        format!("{provider}:conflict:{key}:{sha}")
     }
 }
 
-/// Kind + numeric id of a GitHub comment reaction target.
-pub(super) enum CommentTarget {
+/// Kind + numeric id of a comment reaction target.
+pub enum CommentTarget {
     Issue(u64),
     Review(u64),
 }
 
 /// Parse an external id into a comment kind + id usable by the reactions API.
-/// Only `github:ic:<id>`, an edited conversation comment's id, and
-/// `github:rc:<id>` are valid reaction targets.
-pub(super) fn comment_target_from_id(external_id: &str) -> Option<CommentTarget> {
-    if let Some(rest) = external_id.strip_prefix("github:ic:") {
+/// Only `<provider>:ic:<id>`, an edited conversation comment's id, and
+/// `<provider>:rc:<id>` are valid reaction targets.
+pub fn comment_target_from_id(external_id: &str) -> Option<CommentTarget> {
+    let (_provider, rest) = external_id.split_once(':')?;
+    if let Some(rest) = rest.strip_prefix("ic:") {
         return rest.parse::<u64>().ok().map(CommentTarget::Issue);
     }
     if let Some((_, id)) = external_id
@@ -244,7 +263,7 @@ pub(super) fn comment_target_from_id(external_id: &str) -> Option<CommentTarget>
     {
         return id.parse::<u64>().ok().map(CommentTarget::Issue);
     }
-    if let Some(rest) = external_id.strip_prefix("github:rc:") {
+    if let Some(rest) = rest.strip_prefix("rc:") {
         return rest.parse::<u64>().ok().map(CommentTarget::Review);
     }
     None
@@ -256,7 +275,7 @@ pub(super) fn comment_target_from_id(external_id: &str) -> Option<CommentTarget>
 /// pushed, and an edit onto its [`pr_edit`] or [`issue_comment_edit`] claim. A
 /// PR-level id never aliases its old number-only shape: migration `0148`
 /// rewrote those rows instead.
-pub(super) fn aliases(external_id: &str) -> Vec<String> {
+pub fn aliases(external_id: &str) -> Vec<String> {
     // Ahead of the digit test below: a sha is hex, so a `synchronize` id would
     // fall out of it with no alias.
     if let Some(rest) = external_id.strip_prefix(SYNCHRONIZE_PREFIX) {
@@ -314,13 +333,21 @@ mod tests {
 
     #[test]
     fn comment_formats() {
-        assert_eq!(issue_comment(12345), "github:ic:12345");
-        assert_eq!(review_comment(99), "github:rc:99");
-        assert_eq!(review(7), "github:rv:7");
+        let github = SourceControlProviderKind::Github;
+        assert_eq!(issue_comment(github, 12345), "github:ic:12345");
+        assert_eq!(review_comment(github, 99), "github:rc:99");
+        assert_eq!(review(github, 7), "github:rv:7");
+        let forgejo = SourceControlProviderKind::Forgejo;
+        assert_eq!(review_comment(forgejo, 99), "forgejo:rc:99");
+        assert_eq!(aliases("forgejo:rc:99"), vec!["forgejo:rc:99".to_string()]);
+        assert!(matches!(
+            comment_target_from_id("forgejo:rc:99"),
+            Some(CommentTarget::Review(99))
+        ));
     }
 
-    fn subject(repo: &str, number: u64) -> GithubPrSubject {
-        GithubPrSubject::new("acme", repo, number)
+    fn subject(repo: &str, number: u64) -> PullRequestSubject {
+        PullRequestSubject::github("acme", repo, number)
     }
 
     #[test]
