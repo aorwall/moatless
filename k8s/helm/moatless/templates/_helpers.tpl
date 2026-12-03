@@ -181,6 +181,17 @@ traffic. They coexist without conflict in production.
 {{- end -}}
 
 {{/*
+GitHub App sign-in admits every GitHub account that completes it unless
+`auth.githubApp.requiredOrg` narrows it to one org.
+*/}}
+{{- define "moatless.validateGitHubAppSignIn" -}}
+{{- $provider := .Values.auth.provider | default "" | lower | replace "-" "_" }}
+{{- if and (eq $provider "github_app") (not .Values.auth.githubApp.requiredOrg) (not .Values.auth.githubApp.allowAnyGitHubUser) }}
+{{- fail "auth.provider is github_app but auth.githubApp.requiredOrg is empty, so any GitHub account could sign in and read every public task. Set auth.githubApp.requiredOrg to your GitHub organization, or set auth.githubApp.allowAnyGitHubUser=true to accept that." }}
+{{- end }}
+{{- end -}}
+
+{{/*
 Sandbox external egress CIDR allowlists per category.
 Used by sandbox-networkpolicy.yaml when networkPolicy.sandbox.broadEgress=false.
 

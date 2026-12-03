@@ -139,6 +139,10 @@ pub struct InitArgs {
     #[arg(long)]
     pub auth: Option<String>,
 
+    /// GitHub organization whose members may sign in under `github_app` auth
+    #[arg(long)]
+    pub github_org: Option<String>,
+
     /// Overwrite an existing output file without prompting
     #[arg(long)]
     pub force: bool,

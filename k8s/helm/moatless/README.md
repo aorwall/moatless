@@ -184,6 +184,17 @@ helm install moatless ./k8s/helm/moatless -n moatless -f k8s/local/values-local.
 | `sandboxImage.pullPolicy` | Sandbox image pull policy | `Always` |
 | `plugins.repositories` | Plugins (`{name, gitUrl}`) reconciled on every backend start: created, updated, or disabled (keeping their activations) when removed. Read-only to the admin API while declared; activations are not set | `[]` |
 
+### Sign-in
+
+Only `auth.provider` signs a person in. With `oidc` or `local`, the GitHub App
+login route answers 404, while the App still serves the bot and the GitHub
+account-connect flow.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `auth.githubApp.requiredOrg` | GitHub organization whose members may sign in through the GitHub App. Required when `auth.provider` is `github_app`: the chart refuses to render without it | `""` |
+| `auth.githubApp.allowAnyGitHubUser` | Render `github_app` sign-in without `requiredOrg`, so any GitHub account can sign in and read every public task | `false` |
+
 ### Workspace sync
 
 A Workspace is declared only in git, in a repository's

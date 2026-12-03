@@ -1,5 +1,6 @@
 {{- include "moatless.normalizeProfiles" . }}
 {{- include "moatless.validateIngressMode" . }}
+{{- include "moatless.validateGitHubAppSignIn" . }}
 apiVersion: apps/v1
 kind: Deployment
 metadata:

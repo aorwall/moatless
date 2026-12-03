@@ -631,7 +631,13 @@ auth:
     enabled: false
     callbackUrl: ""
     # -- Required GitHub organization. When set, only members of this org can log in.
+    # Required when `auth.provider` is `github_app`, unless `allowAnyGitHubUser`.
     requiredOrg: ""
+    # -- Let any GitHub account sign in when `auth.provider` is `github_app`
+    # and `requiredOrg` is empty. Each such login creates an account that can
+    # read every public task, so set it only on a deployment nobody outside
+    # the team can reach.
+    allowAnyGitHubUser: false
     # -- Refuse GitHub personal access tokens, so every GitHub call goes through the App.
     patsDisabled: false
     # -- GitHub App numeric ID (from App settings page)

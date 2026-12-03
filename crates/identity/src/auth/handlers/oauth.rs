@@ -17,11 +17,27 @@ pub(super) fn generate_csrf_state() -> String {
     hex::encode(bytes)
 }
 
-/// Initiate OAuth flow for a given provider.
+/// Refuse a sign-in through any provider but `auth.provider`, as a 404.
+///
+/// The GitHub App stays registered under OIDC or local auth for the bot and
+/// the connect flow, so without this its login route would admit any GitHub
+/// account the deployment never meant to sign in.
+fn require_sign_in_provider(state: &AuthState, provider_id: AuthProvider) -> Result<(), AuthError> {
+    if state.config.auth.provider == provider_id {
+        Ok(())
+    } else {
+        Err(AuthError::NotFound(format!(
+            "{provider_id} is not this deployment's sign-in provider"
+        )))
+    }
+}
+
+/// Initiate a sign-in through `provider_id`; see [`require_sign_in_provider`].
 pub(super) async fn initiate_oauth(
     state: &AuthState,
     provider_id: AuthProvider,
 ) -> Result<Response, AuthError> {
+    require_sign_in_provider(state, provider_id)?;
     let provider = state
         .providers
         .get(provider_id)
@@ -88,6 +104,8 @@ pub(super) async fn handle_oauth_callback(
             github_connect::finish(state, provider.as_ref(), viewer, code, &connect_state).await,
         );
     }
+
+    require_sign_in_provider(state, provider_id)?;
 
     // Check if this is a CLI login flow (state contains ":cli:{port}")
     let cli_port = query_state.and_then(|qs| {

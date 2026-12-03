@@ -25,7 +25,9 @@ The [CLI parser](../../../crates/cli/src/commands/k8s/mod.rs) owns flags and def
    ```
 
    Supply the requested values for automation; omitted choices may prompt.
-   An existing output file requires `--force` to overwrite. For provisioned
+   `--auth github_app` also needs `--github-org <org>`, the only GitHub
+   organization whose members may sign in. An existing output file requires
+   `--force` to overwrite. For provisioned
    Fargate infrastructure, use `--infrastructure-handoff <file>` and omit
    `--tag` to inherit the handoff's image tag. Retain its context, namespace,
    and compute/storage constraints.

@@ -109,6 +109,10 @@ pub(super) async fn run(args: InitArgs, json_out: bool) -> Result<(), ClientErro
             .map_or("latest", |value| value.image_tag.as_str()),
     )?;
     let auth_choice = resolve_auth(args.auth)?;
+    let github_org = match auth_choice {
+        AuthChoice::GithubApp => Some(resolve_github_org(args.github_org)?),
+        AuthChoice::LocalPassword | AuthChoice::Auth0 => None,
+    };
 
     let values = build_values(&ValuesInput {
         provider,
@@ -118,6 +122,7 @@ pub(super) async fn run(args: InitArgs, json_out: bool) -> Result<(), ClientErro
         proxy_domain: &proxy_domain,
         tag: &tag,
         auth: auth_choice,
+        github_org: github_org.as_deref(),
         handoff: handoff.as_ref(),
     });
 
@@ -244,6 +249,9 @@ struct ValuesInput<'a> {
     proxy_domain: &'a str,
     tag: &'a str,
     auth: AuthChoice,
+    /// Rendered as `auth.githubApp.requiredOrg`; set whenever `auth` is
+    /// [`AuthChoice::GithubApp`].
+    github_org: Option<&'a str>,
     handoff: Option<&'a InfrastructureHandoff>,
 }
 
@@ -284,6 +292,26 @@ fn resolve_auth(explicit: Option<String>) -> Result<AuthChoice, ClientError> {
         .interact()
         .map_err(|e| ClientError::Other(format!("Prompt failed: {e}")))?;
     AuthChoice::from_str(choices[idx])
+}
+
+/// The chart refuses `github_app` sign-in without an org, so an empty answer
+/// fails here rather than at `helm install`.
+fn resolve_github_org(explicit: Option<String>) -> Result<String, ClientError> {
+    let org = match explicit {
+        Some(org) => org,
+        None => Input::<String>::with_theme(&ColorfulTheme::default())
+            .with_prompt("GitHub organization whose members may sign in")
+            .interact_text()
+            .map_err(|e| ClientError::Other(format!("Prompt failed: {e}")))?,
+    };
+    let org = org.trim();
+    if org.is_empty() {
+        return Err(ClientError::Other(
+            "GitHub App sign-in needs --github-org: without it any GitHub account could sign in"
+                .to_string(),
+        ));
+    }
+    Ok(org.to_string())
 }
 
 async fn resolve_provider(
@@ -379,6 +407,7 @@ fn build_values(input: &ValuesInput<'_>) -> serde_json::Value {
             auth_block["githubApp"] = json!({
                 "enabled": true,
                 "callbackUrl": format!("https://{}/api/v1/auth/github-app/callback", input.domain),
+                "requiredOrg": input.github_org,
             });
         }
         AuthChoice::Auth0 => {
@@ -566,6 +595,7 @@ mod tests {
             proxy_domain: "preview.example.com",
             tag: &handoff.image_tag,
             auth: AuthChoice::LocalPassword,
+            github_org: None,
             handoff: Some(&handoff),
         });
 
@@ -610,6 +640,35 @@ mod tests {
         assert_eq!(
             values.pointer("/proxyIngress/annotations/alb.ingress.kubernetes.io~1healthcheck-path"),
             Some(&json!("/ping"))
+        );
+    }
+
+    #[test]
+    fn github_app_sign_in_renders_the_required_org() {
+        let values = build_values(&ValuesInput {
+            provider: Provider::Generic,
+            namespace: "moatless",
+            sandbox_namespace: "moatless-sandboxes",
+            domain: "moatless.example.com",
+            proxy_domain: "preview.example.com",
+            tag: "latest",
+            auth: AuthChoice::GithubApp,
+            github_org: Some("acme"),
+            handoff: None,
+        });
+
+        assert_eq!(
+            values.pointer("/auth/githubApp/requiredOrg"),
+            Some(&json!("acme"))
+        );
+    }
+
+    #[test]
+    fn github_app_sign_in_refuses_an_empty_org() {
+        assert!(resolve_github_org(Some("  ".to_string())).is_err());
+        assert_eq!(
+            resolve_github_org(Some(" acme ".to_string())).unwrap(),
+            "acme"
         );
     }
 }
