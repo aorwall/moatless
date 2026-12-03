@@ -3,13 +3,18 @@ use moatless_types::access_control::ScopeContext;
 use moatless_types::store::StoreError;
 use std::collections::HashMap;
 
-/// One secret's value and the hosts it is bound to.
+/// One secret's value and the requests it is bound to.
 #[derive(Clone, PartialEq, Eq)]
 pub struct SecretValue {
     pub value: String,
     /// Non-empty for a network secret, whose value only the zone gateway and
     /// the service proxies may present.
     pub allowed_hosts: Vec<String>,
+    /// Uppercase methods a network secret is sent with; empty is any.
+    pub allowed_methods: Vec<String>,
+    /// Path prefixes a network secret is sent to, each matched at a `/`
+    /// boundary; empty is any.
+    pub allowed_paths: Vec<String>,
 }
 
 impl std::fmt::Debug for SecretValue {
@@ -17,6 +22,8 @@ impl std::fmt::Debug for SecretValue {
         f.debug_struct("SecretValue")
             .field("value", &"[REDACTED]")
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_methods", &self.allowed_methods)
+            .field("allowed_paths", &self.allowed_paths)
             .finish()
     }
 }

@@ -8,6 +8,10 @@ use aes_gcm::{Aes256Gcm, KeyInit, Nonce};
 use base64::Engine;
 
 use super::audit::SecretAudit;
+use super::binding::{
+    normalize_allowed_hosts, normalize_allowed_methods, normalize_allowed_paths, validate_binding,
+    validate_hosts_for_kind,
+};
 use super::dao::{SecretDao, SecretInsert, SecretReplace};
 use super::error::SecretError;
 use super::models::{EncryptedSecretValue, SecretRecord};
@@ -297,6 +301,16 @@ impl SecretService {
             .map(normalize_allowed_hosts)
             .transpose()?;
         refuse_proxied_hosts(requested_hosts.as_deref())?;
+        let requested_methods = req
+            .allowed_methods
+            .as_deref()
+            .map(normalize_allowed_methods)
+            .transpose()?;
+        let requested_paths = req
+            .allowed_paths
+            .as_deref()
+            .map(normalize_allowed_paths)
+            .transpose()?;
 
         let existing = self
             .secrets
@@ -315,13 +329,21 @@ impl SecretService {
             .clone()
             .or_else(|| existing.as_ref().map(|e| e.allowed_hosts.clone()))
             .unwrap_or_default();
+        let allowed_methods = requested_methods
+            .clone()
+            .or_else(|| existing.as_ref().map(|e| e.allowed_methods.clone()))
+            .unwrap_or_default();
+        let allowed_paths = requested_paths
+            .clone()
+            .or_else(|| existing.as_ref().map(|e| e.allowed_paths.clone()))
+            .unwrap_or_default();
         validate_hosts_for_kind(req.kind, &allowed_hosts)?;
-        if let Some(reason) = agent_write_refusal(
-            writer,
-            resolved.scope.as_str(),
-            requested_hosts.as_deref(),
-            existing.as_ref(),
-        ) {
+        let binds = [&requested_hosts, &requested_methods, &requested_paths]
+            .into_iter()
+            .any(|requested| requested.as_ref().is_some_and(|r| !r.is_empty()));
+        if let Some(reason) =
+            agent_write_refusal(writer, resolved.scope.as_str(), binds, existing.as_ref())
+        {
             self.audits
                 .record_secret_key(
                     existing.as_ref().map(|e| e.id.as_str()),
@@ -335,6 +357,7 @@ impl SecretService {
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
         }
+        validate_binding(&allowed_hosts, &allowed_methods, &allowed_paths)?;
 
         let storage =
             self.prepare_storage(&id, req.value.as_deref(), req.external_ref.as_deref())?;
@@ -355,6 +378,8 @@ impl SecretService {
                         // Setting a fresh value re-enables a disabled secret.
                         enabled: Some(true),
                         allowed_hosts: &allowed_hosts,
+                        allowed_methods: &allowed_methods,
+                        allowed_paths: &allowed_paths,
                         actor_id,
                     },
                     ctx,
@@ -377,6 +402,8 @@ impl SecretService {
                     kms_key_id: storage.kms_key_id.as_deref(),
                     encryption_version: storage.encryption_version,
                     allowed_hosts: &allowed_hosts,
+                    allowed_methods: &allowed_methods,
+                    allowed_paths: &allowed_paths,
                     actor_id,
                 })
                 .await?
@@ -418,22 +445,37 @@ impl SecretService {
         let allowed_hosts = requested_hosts
             .clone()
             .unwrap_or_else(|| existing.allowed_hosts.clone());
+        let requested_methods = req
+            .allowed_methods
+            .as_deref()
+            .map(normalize_allowed_methods)
+            .transpose()?;
+        let requested_paths = req
+            .allowed_paths
+            .as_deref()
+            .map(normalize_allowed_paths)
+            .transpose()?;
+        let allowed_methods = requested_methods
+            .clone()
+            .unwrap_or_else(|| existing.allowed_methods.clone());
+        let allowed_paths = requested_paths
+            .clone()
+            .unwrap_or_else(|| existing.allowed_paths.clone());
         validate_hosts_for_kind(kind, &allowed_hosts)?;
+        let binds = [&requested_hosts, &requested_methods, &requested_paths]
+            .into_iter()
+            .any(|requested| requested.as_ref().is_some_and(|r| !r.is_empty()));
         let action = match req.enabled {
             Some(true) => "enable",
             Some(false) => "disable",
             None => "update",
         };
-        if let Some(reason) = agent_write_refusal(
-            writer,
-            &existing.scope,
-            requested_hosts.as_deref(),
-            Some(&existing),
-        ) {
+        if let Some(reason) = agent_write_refusal(writer, &existing.scope, binds, Some(&existing)) {
             self.audit(Some(&existing.id), actor_id, action, &existing, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
         }
+        validate_binding(&allowed_hosts, &allowed_methods, &allowed_paths)?;
 
         let storage = if req.value.is_some() || req.external_ref.is_some() {
             self.prepare_storage(
@@ -460,6 +502,8 @@ impl SecretService {
                     encryption_version: storage.encryption_version,
                     enabled: req.enabled,
                     allowed_hosts: &allowed_hosts,
+                    allowed_methods: &allowed_methods,
+                    allowed_paths: &allowed_paths,
                     actor_id,
                 },
                 ctx,
@@ -485,7 +529,7 @@ impl SecretService {
             .find_by_id(id, ctx)
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
-        if let Some(reason) = agent_write_refusal(writer, &record.scope, None, Some(&record)) {
+        if let Some(reason) = agent_write_refusal(writer, &record.scope, false, Some(&record)) {
             self.audit(Some(id), actor_id, "delete", &record, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
@@ -704,6 +748,8 @@ impl SecretService {
             return Ok(Some(SecretValue {
                 value,
                 allowed_hosts: record.allowed_hosts,
+                allowed_methods: record.allowed_methods,
+                allowed_paths: record.allowed_paths,
             }));
         }
         Ok(None)
@@ -786,11 +832,12 @@ fn map_access_control_error(e: AccessControlError) -> SecretError {
 
 /// Why `writer` may not make this write to a secret in `scope`, if it may
 /// not. An agent may not write a global secret, which every user's sandboxes
-/// read, nor bind hosts, nor change or delete a secret that has them.
+/// read, nor bind hosts, methods or paths (`binds`), nor change or delete a
+/// secret that has hosts.
 fn agent_write_refusal(
     writer: SecretWriter,
     scope: &str,
-    requested_hosts: Option<&[String]>,
+    binds: bool,
     existing: Option<&SecretRecord>,
 ) -> Option<&'static str> {
     if writer != SecretWriter::Agent {
@@ -799,77 +846,13 @@ fn agent_write_refusal(
     if scope == Scope::Global.as_str() {
         return Some("a sandbox token cannot write a global secret; ask a person to set it");
     }
-    if requested_hosts.is_some_and(|hosts| !hosts.is_empty()) {
+    if binds {
         return Some("a sandbox token cannot bind a secret to hosts; ask a person to set it");
     }
     if existing.is_some_and(SecretRecord::is_network) {
         return Some("a sandbox token cannot change a network secret; ask a person to change it");
     }
     None
-}
-
-const MAX_ALLOWED_HOSTS: usize = 16;
-
-/// Lowercases, sorts and de-duplicates `hosts`, refusing any that is not a
-/// DNS name with an optional `:port`.
-pub fn normalize_allowed_hosts(hosts: &[String]) -> Result<Vec<String>, SecretError> {
-    if hosts.len() > MAX_ALLOWED_HOSTS {
-        return Err(SecretError::BadRequest(format!(
-            "a secret may name at most {MAX_ALLOWED_HOSTS} hosts"
-        )));
-    }
-    let mut normalized = hosts
-        .iter()
-        .map(|host| {
-            let host = host.trim().to_ascii_lowercase();
-            if is_valid_allowed_host(&host) {
-                Ok(host)
-            } else {
-                Err(SecretError::BadRequest(format!(
-                    "allowed host must be a DNS name with an optional :port, \
-                     with no scheme, path or wildcard: {host}"
-                )))
-            }
-        })
-        .collect::<Result<Vec<_>, _>>()?;
-    normalized.sort();
-    normalized.dedup();
-    Ok(normalized)
-}
-
-fn is_valid_allowed_host(host: &str) -> bool {
-    let (name, port) = match host.split_once(':') {
-        Some((name, port)) => (name, Some(port)),
-        None => (host, None),
-    };
-    if let Some(port) = port
-        && !(port.bytes().all(|b| b.is_ascii_digit())
-            && port.parse::<u16>().is_ok_and(|port| port != 0))
-    {
-        return false;
-    }
-    if name.is_empty() || name.len() > 253 || !name.contains('.') {
-        return false;
-    }
-    name.split('.').all(|label| {
-        !label.is_empty()
-            && label.len() <= 63
-            && !label.starts_with('-')
-            && !label.ends_with('-')
-            && label
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-    })
-}
-
-fn validate_hosts_for_kind(kind: SecretKind, hosts: &[String]) -> Result<(), SecretError> {
-    if hosts.is_empty() || matches!(kind, SecretKind::Env | SecretKind::RuntimeFile) {
-        return Ok(());
-    }
-    Err(SecretError::BadRequest(format!(
-        "only env and runtime_file secrets can be bound to hosts, not {}",
-        kind.as_str()
-    )))
 }
 
 struct ExistingStorage {
@@ -951,6 +934,8 @@ mod tests {
             version: 1,
             enabled: true,
             allowed_hosts: Vec::new(),
+            allowed_methods: Vec::new(),
+            allowed_paths: Vec::new(),
         };
         assert_eq!(cipher.decrypt(&record).unwrap(), "super-secret");
     }
@@ -1185,6 +1170,8 @@ mod tests {
             value: Some("v2".to_string()),
             external_ref: None,
             allowed_hosts: hosts.map(|hosts| hosts.iter().map(|h| (*h).to_string()).collect()),
+            allowed_methods: None,
+            allowed_paths: None,
         }
     }
 
@@ -1196,6 +1183,8 @@ mod tests {
             external_ref: None,
             enabled: None,
             allowed_hosts: hosts.map(|hosts| hosts.iter().map(|h| (*h).to_string()).collect()),
+            allowed_methods: None,
+            allowed_paths: None,
         }
     }
 
@@ -1290,6 +1279,73 @@ mod tests {
             f.denied(),
             vec![("create".to_string(), "LINEAR_API_KEY".to_string())]
         );
+    }
+
+    #[tokio::test]
+    async fn methods_and_paths_bind_beside_hosts_and_are_kept_when_absent() {
+        let f = fixture(Vec::new());
+        let ctx = ScopeContext::user("u1");
+        let mut req = put("LINEAR_API_KEY", Some(&["api.linear.app"]));
+        req.allowed_methods = Some(vec!["post".to_string(), "POST".to_string()]);
+        req.allowed_paths = Some(vec!["/graphql/".to_string()]);
+        let saved = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Person, req)
+            .await
+            .unwrap();
+        assert_eq!(saved.allowed_methods, vec!["POST".to_string()]);
+        assert_eq!(saved.allowed_paths, vec!["/graphql".to_string()]);
+
+        let kept = f
+            .svc
+            .put_secret(
+                &ctx,
+                "u1",
+                SecretWriter::Person,
+                put("LINEAR_API_KEY", None),
+            )
+            .await
+            .unwrap();
+        assert_eq!(kept.allowed_methods, vec!["POST".to_string()]);
+        assert_eq!(kept.allowed_paths, vec!["/graphql".to_string()]);
+
+        // Clearing the hosts alone would leave methods nothing to narrow.
+        let err = f
+            .svc
+            .patch_secret(
+                &ctx,
+                "u1",
+                SecretWriter::Person,
+                &saved.id,
+                patch(Some(&[])),
+            )
+            .await
+            .unwrap_err();
+        assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
+        let mut clear = patch(Some(&[]));
+        clear.allowed_methods = Some(Vec::new());
+        clear.allowed_paths = Some(Vec::new());
+        let cleared = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Person, &saved.id, clear)
+            .await
+            .unwrap();
+        assert!(cleared.allowed_methods.is_empty() && cleared.allowed_paths.is_empty());
+    }
+
+    #[tokio::test]
+    async fn an_agent_cannot_bind_methods_or_paths() {
+        let f = fixture(Vec::new());
+        let mut req = put("PLAIN_TOKEN", None);
+        req.allowed_paths = Some(vec!["/v1".to_string()]);
+
+        let err = f
+            .svc
+            .put_secret(&ScopeContext::user("u1"), "u1", SecretWriter::Agent, req)
+            .await
+            .unwrap_err();
+
+        assert!(matches!(err, SecretError::Forbidden(_)), "{err:?}");
     }
 
     #[tokio::test]
@@ -1495,29 +1551,5 @@ mod tests {
             .unwrap_err();
 
         assert!(matches!(err, SecretError::BadRequest(_)), "{err:?}");
-    }
-
-    #[test]
-    fn allowed_hosts_are_dns_names_with_an_optional_port() {
-        for good in ["api.linear.app", "a-b.example.com:443", "x.example:65535"] {
-            assert!(is_valid_allowed_host(good), "{good}");
-        }
-        for bad in [
-            "",
-            "localhost",
-            "https://api.linear.app",
-            "api.linear.app/graphql",
-            "*.linear.app",
-            "API.linear.app",
-            "-a.example",
-            "a..example",
-            "x.example:0",
-            "x.example:+80",
-            "x.example:99999",
-            "x.example:",
-            "user@x.example",
-        ] {
-            assert!(!is_valid_allowed_host(bad), "{bad}");
-        }
     }
 }

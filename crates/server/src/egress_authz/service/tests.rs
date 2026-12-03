@@ -22,22 +22,27 @@ impl SandboxPods for Pods {
     async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
         Ok(match ip.to_string().as_str() {
             SANDBOX_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-1".into(),
                 network_profile: Some("smoke".into()),
             }),
             "10.0.1.6" => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-2".into(),
                 network_profile: Some("sealed-egress".into()),
             }),
             USER_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-3".into(),
                 network_profile: Some("user".into()),
             }),
             AUDIT_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-4".into(),
                 network_profile: Some("audit".into()),
             }),
             TEAM_IP => Some(SandboxPod {
+                uid: ip.to_string(),
                 sandbox_id: "task-5".into(),
                 network_profile: Some("team".into()),
             }),
@@ -116,7 +121,7 @@ fn authz(profile: Option<&'static str>) -> EgressAuthz {
 fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
     EgressAuthz::new(
         zones(),
-        CachedPods::new(Arc::new(Pods)),
+        Arc::new(CachedPods::new(Arc::new(Pods))),
         Arc::new(Callers),
         Arc::new(Grants(grant)),
         None,
@@ -318,7 +323,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
     let authz = |grant: WorkspaceIdentityGrant| {
         EgressAuthz::new(
             zones(),
-            CachedPods::new(Arc::new(Pods)),
+            Arc::new(CachedPods::new(Arc::new(Pods))),
             Arc::new(Callers),
             Arc::new(Grants(Some(grant))),
             Some(Arc::clone(&services)),
@@ -562,26 +567,32 @@ const TOKEN_SECRET: &str = "task-token-secret";
 /// In `TASK_TOKEN_PREVIOUS_SECRETS`: it verifies but no longer signs.
 const PREVIOUS_TOKEN_SECRET: &str = "previous-task-token-secret";
 
-/// `user-1` holds `LINEAR_API_KEY`, bound to `api.example.com`; the resolver
-/// may be read at most `reads` times.
+/// `user-1` holds `LINEAR_API_KEY`, bound to `api.example.com`, and
+/// `GRAPHQL_KEY`, bound to `POST /graphql` there; the resolver may be read at
+/// most `reads` times.
 fn authz_with_secrets(reads: usize) -> EgressAuthz {
     let mut secrets = MockSecretResolver::new();
     secrets
         .expect_plaintext_one()
         .times(..=reads)
         .returning(|user, key| {
-            Ok(
-                (user == "user-1" && key == "LINEAR_API_KEY").then(|| SecretValue {
-                    value: "lin_api_real".to_string(),
-                    allowed_hosts: vec!["api.example.com".to_string()],
-                }),
-            )
+            let bound = |value: &str, methods: &[&str], paths: &[&str]| SecretValue {
+                value: value.to_string(),
+                allowed_hosts: vec!["api.example.com".to_string()],
+                allowed_methods: methods.iter().map(|m| (*m).to_string()).collect(),
+                allowed_paths: paths.iter().map(|p| (*p).to_string()).collect(),
+            };
+            Ok(match (user, key) {
+                ("user-1", "LINEAR_API_KEY") => Some(bound("lin_api_real", &[], &[])),
+                ("user-1", "GRAPHQL_KEY") => Some(bound("gql_real", &["POST"], &["/graphql"])),
+                _ => None,
+            })
         });
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces.expect_resolve().returning(|_| Ok(None));
     EgressAuthz::new(
         zones(),
-        CachedPods::new(Arc::new(Pods)),
+        Arc::new(CachedPods::new(Arc::new(Pods))),
         Arc::new(Callers),
         Arc::new(Grants(Some(WorkspaceIdentityGrant {
             profile: Some("smoke".into()),
@@ -806,6 +817,108 @@ async fn another_sandboxs_placeholder_or_an_unknown_key_is_refused() {
             "{message}"
         );
     }
+}
+
+fn graphql(method: &str, path: &str) -> ZoneRequest {
+    let mut request = with_bearer(
+        "api.example.com",
+        path,
+        &placeholder("task-1", "GRAPHQL_KEY"),
+    );
+    request.method = method.into();
+    request
+}
+
+#[tokio::test]
+async fn a_secret_bound_to_a_method_and_path_is_swapped_there_only() {
+    let allowed = authz_with_secrets(1)
+        .check(&graphql("POST", "/graphql/v2?x=1"))
+        .await;
+    assert_eq!(
+        allowed,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer gql_real".into())],
+            remove: vec![],
+        }
+    );
+
+    for (method, path, refused) in [
+        ("GET", "/graphql", "not bound to the method GET"),
+        ("POST", "/graphqlx", "not bound to the path /graphqlx"),
+        ("POST", "/admin", "not bound to the path /admin"),
+    ] {
+        let authz = authz_with_secrets(1);
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        let refusal = authz
+            .decide(&graphql(method, path), &mut seen)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.reason(), "network_secret_misuse", "{method} {path}");
+        assert_eq!(refusal.secret_key(), Some("GRAPHQL_KEY"));
+        assert_eq!(refusal.status(), 403);
+        assert!(refusal.to_string().contains(refused), "{refusal}");
+    }
+}
+
+#[tokio::test]
+async fn an_ambiguous_path_is_refused_for_a_path_bound_secret() {
+    for path in [
+        "/graphql/../admin",
+        "/graphql/%2e%2e/admin",
+        "/graphql%2Fadmin",
+        "/graphql\\admin",
+    ] {
+        let (status, message) = denied(authz_with_secrets(1).check(&graphql("POST", path)).await);
+        assert_eq!(status, 400, "{path}");
+        assert!(message.contains("encoded separator"), "{message}");
+    }
+    // A secret bound to no path does not judge the path.
+    let request = with_bearer(
+        "api.example.com",
+        "/v1/../x",
+        &placeholder("task-1", "LINEAR_API_KEY"),
+    );
+    let verdict = authz_with_secrets(1).check(&request).await;
+    assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+}
+
+#[tokio::test]
+async fn a_placeholder_is_never_swapped_on_trace_or_options() {
+    for method in ["TRACE", "OPTIONS"] {
+        let mut request = with_bearer(
+            "api.example.com",
+            "/",
+            &placeholder("task-1", "LINEAR_API_KEY"),
+        );
+        request.method = method.into();
+        let (status, message) = denied(authz_with_secrets(0).check(&request).await);
+        assert_eq!(status, 403, "{method}");
+        assert!(
+            message.contains(&format!("not bound to {method}")),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_placeholder_on_a_service_route_is_refused_as_misuse() {
+    let mut request = relay(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
+    request.headers = vec![("x-api-key".into(), placeholder("task-1", "LINEAR_API_KEY"))];
+    let authz = authz_with_secrets(0);
+    let mut seen = Seen {
+        zone: None,
+        sandbox: None,
+        observed: None,
+    };
+
+    let refusal = authz.decide(&request, &mut seen).await.unwrap_err();
+
+    assert_eq!(refusal.reason(), "network_secret_misuse");
+    assert_eq!(refusal.status(), 403);
 }
 
 #[tokio::test]

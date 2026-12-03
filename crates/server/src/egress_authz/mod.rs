@@ -12,5 +12,5 @@ mod service;
 
 pub(crate) use grpc::spawn_egress_authz_server;
 pub(crate) use network_secrets::NetworkSecrets;
-pub(crate) use pods::{CachedPods, K8sSandboxPods};
+pub(crate) use pods::{CachedPods, K8sSandboxPods, spawn_pod_departures};
 pub(crate) use service::EgressAuthz;

@@ -139,12 +139,25 @@ impl Refusal {
         }
     }
 
+    /// The network secret's key, never its value, when its placeholder was
+    /// misused.
+    fn secret_key(&self) -> Option<&str> {
+        match self {
+            Self::Secret(error) => error.key(),
+            _ => None,
+        }
+    }
+
     fn status(&self) -> u16 {
         match self {
             Self::Lookup(_)
             | Self::Caller(CallerError::Upstream(_))
             | Self::Secret(SwapError::Lookup(_)) => 503,
-            Self::Secret(SwapError::OutsideHeaders | SwapError::NotCredentialHeader(_)) => 400,
+            Self::Secret(
+                SwapError::OutsideHeaders
+                | SwapError::NotCredentialHeader(_)
+                | SwapError::AmbiguousPath { .. },
+            ) => 400,
             Self::Service(ServiceProxyError::NoCredential(_)) => 424,
             Self::Service(ServiceProxyError::UnknownService(_)) => 404,
             Self::Service(ServiceProxyError::TooLarge(_)) => 413,
@@ -171,7 +184,7 @@ impl ZoneCallers for SandboxCallers {
 /// Answers each zone gateway's checks.
 pub(crate) struct EgressAuthz {
     profiles: SandboxProfiles,
-    pods: CachedPods,
+    pods: Arc<CachedPods>,
     callers: Arc<dyn ZoneCallers>,
     grants: Arc<dyn GrantReader>,
     /// `None` refuses every `/proxy/{service}` route.
@@ -198,7 +211,7 @@ struct Seen {
 impl EgressAuthz {
     pub(crate) fn new(
         profiles: SandboxProfiles,
-        pods: CachedPods,
+        pods: Arc<CachedPods>,
         callers: Arc<dyn ZoneCallers>,
         grants: Arc<dyn GrantReader>,
         services: Option<Arc<ServiceProxyGateway>>,
@@ -258,6 +271,7 @@ impl EgressAuthz {
                     sandbox_id,
                     workspace_id,
                     reason = refusal.reason(),
+                    network_secret = refusal.secret_key(),
                     "Refused an egress zone request"
                 );
                 metrics::counter!(
@@ -368,6 +382,7 @@ impl EgressAuthz {
         } else if host.eq_ignore_ascii_case(&zone.gateway_host)
             && request.path.starts_with(PROXY_PREFIX)
         {
+            self.refuse_service_route_secrets(&name, scope, request)?;
             return self.service_route(&name, scope, request).await;
         } else {
             return Err(Refusal::HostNotAllowed {
@@ -450,15 +465,28 @@ impl EgressAuthz {
             Ok(Some(_)) => "swapped",
             Err(error) => error.outcome(),
         };
-        metrics::counter!(
-            "moatless_network_secret_total",
-            "zone" => zone.to_string(),
-            "outcome" => label
-        )
-        .increment(1);
+        count_network_secret(zone, label);
         outcome
             .map(Option::unwrap_or_default)
             .map_err(Refusal::Secret)
+    }
+
+    /// Refuses a placeholder on a `/proxy/{service}` request, counted as
+    /// [`Self::swap_secrets`] counts one.
+    fn refuse_service_route_secrets(
+        &self,
+        zone: &str,
+        scope: &SandboxScope,
+        request: &ZoneRequest,
+    ) -> Result<(), Refusal> {
+        let outcome = match &self.network_secrets {
+            Some(secrets) => secrets.refuse_on_service_route(scope, request),
+            None => NetworkSecrets::refuse_any(request).map(drop),
+        };
+        if let Err(error) = &outcome {
+            count_network_secret(zone, error.outcome());
+        }
+        outcome.map_err(Refusal::Secret)
     }
 
     /// A `/proxy/{service}/…` request, checked by the service proxy's own
@@ -504,6 +532,15 @@ impl EgressAuthz {
         let headers = injected_headers(service, &decision.secret).map_err(Refusal::Service)?;
         Ok((headers.clone(), dropped(&headers)))
     }
+}
+
+fn count_network_secret(zone: &str, outcome: &'static str) {
+    metrics::counter!(
+        "moatless_network_secret_total",
+        "zone" => zone.to_string(),
+        "outcome" => outcome
+    )
+    .increment(1);
 }
 
 /// The relay's task token and the pod's cookies, unless a credential header

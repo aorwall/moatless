@@ -9,10 +9,12 @@
 
 use std::collections::HashSet;
 
+use futures::{Stream, StreamExt};
 use k8s_openapi::api::apps::v1::Deployment;
 use k8s_openapi::api::core::v1::{PersistentVolumeClaim, Pod, Service};
 use k8s_openapi::apimachinery::pkg::apis::meta::v1::ObjectMeta;
 use kube::api::{Api, ListParams};
+use kube::runtime::watcher;
 use tracing::warn;
 
 use super::client::{K8sClient, K8sError};
@@ -37,6 +39,8 @@ pub async fn list_running_sandbox_ids(k8s: &K8sClient) -> Result<Vec<String>, K8
 /// A Running sandbox pod, reduced to what an egress check needs.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SandboxPod {
+    /// `metadata.uid`, which a pod recreated at the same IP does not share.
+    pub uid: String,
     /// The `moatless.io/sandbox-id` label.
     pub sandbox_id: String,
     /// The `moatless.io/network-profile` label, if any.
@@ -45,15 +49,17 @@ pub struct SandboxPod {
 
 /// The Running sandbox pod whose IP is `ip`, if any.
 ///
-/// Only phase `Running` counts: a pod that finished or has not started may
-/// have released its IP to another pod that the kubelet then reports.
+/// Only phase `Running` without a `deletionTimestamp` counts: a pod that
+/// finished, has not started or is terminating may have released its IP to
+/// another pod that the kubelet then reports.
 pub async fn running_sandbox_pod_at(
     k8s: &K8sClient,
     ip: std::net::IpAddr,
 ) -> Result<Option<SandboxPod>, K8sError> {
     let pods: Api<Pod> = Api::namespaced(k8s.client.clone(), k8s.namespace());
+    // A field selector cannot test `deletionTimestamp`; `sandbox_pod` does.
     let lp = ListParams::default()
-        .labels("app.kubernetes.io/name=moatless-sandbox")
+        .labels(SANDBOX_POD_LABEL)
         .fields(&format!("status.podIP={ip},status.phase=Running"));
     let list = pods
         .list(&lp)
@@ -62,14 +68,18 @@ pub async fn running_sandbox_pod_at(
     Ok(sandbox_pod(&list.items, ip))
 }
 
+const SANDBOX_POD_LABEL: &str = "app.kubernetes.io/name=moatless-sandbox";
+
 /// The one pod in `pods` that is Running at `ip`. Two answers is no answer:
 /// the IP names no single sandbox.
 fn sandbox_pod(pods: &[Pod], ip: std::net::IpAddr) -> Option<SandboxPod> {
     let ip = ip.to_string();
     let mut matching = pods.iter().filter(|pod| {
-        pod.status.as_ref().is_some_and(|status| {
-            status.phase.as_deref() == Some("Running") && status.pod_ip.as_deref() == Some(&ip)
-        })
+        is_live(pod)
+            && pod
+                .status
+                .as_ref()
+                .is_some_and(|status| status.pod_ip.as_deref() == Some(&ip))
     });
     let pod = matching.next()?;
     if matching.next().is_some() {
@@ -77,9 +87,59 @@ fn sandbox_pod(pods: &[Pod], ip: std::net::IpAddr) -> Option<SandboxPod> {
     }
     let labels = pod.metadata.labels.as_ref()?;
     Some(SandboxPod {
+        uid: pod.metadata.uid.clone()?,
         sandbox_id: labels.get("moatless.io/sandbox-id")?.clone(),
         network_profile: labels.get("moatless.io/network-profile").cloned(),
     })
+}
+
+/// Running and not terminating: the only state in which a pod's IP is its own.
+fn is_live(pod: &Pod) -> bool {
+    pod.metadata.deletion_timestamp.is_none()
+        && pod
+            .status
+            .as_ref()
+            .is_some_and(|status| status.phase.as_deref() == Some("Running"))
+}
+
+/// What a watch of sandbox pods says about which IPs still name their pod.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SandboxPodChange {
+    /// The watch is listing anew; events before it may have been missed.
+    Relisting,
+    /// The list is complete; from here every departure is reported.
+    Listed,
+    /// The pod with this `metadata.uid` stopped being live (see
+    /// [`running_sandbox_pod_at`]) or was deleted.
+    Departed(String),
+}
+
+/// The watch of sandbox pods failed, and may have missed a departure.
+#[derive(Debug, thiserror::Error)]
+#[error("watching sandbox pods: {0}")]
+pub struct PodWatchError(#[source] watcher::Error);
+
+/// Every sandbox pod's departure, from one watch. After an error the caller
+/// drops the stream and starts another, which begins with
+/// [`SandboxPodChange::Relisting`].
+pub fn sandbox_pod_changes(
+    k8s: &K8sClient,
+) -> impl Stream<Item = Result<SandboxPodChange, PodWatchError>> + Send + use<> {
+    let pods: Api<Pod> = Api::namespaced(k8s.client.clone(), k8s.namespace());
+    watcher::watcher(pods, watcher::Config::default().labels(SANDBOX_POD_LABEL)).filter_map(
+        |event| std::future::ready(event.map(pod_change).map_err(PodWatchError).transpose()),
+    )
+}
+
+fn pod_change(event: watcher::Event<Pod>) -> Option<SandboxPodChange> {
+    match event {
+        watcher::Event::Init => Some(SandboxPodChange::Relisting),
+        watcher::Event::InitDone => Some(SandboxPodChange::Listed),
+        watcher::Event::Apply(pod) | watcher::Event::InitApply(pod) if is_live(&pod) => None,
+        watcher::Event::Apply(pod)
+        | watcher::Event::InitApply(pod)
+        | watcher::Event::Delete(pod) => pod.metadata.uid.map(SandboxPodChange::Departed),
+    }
 }
 
 /// A managed sandbox Deployment, reduced to what the reaper cycle needs.
@@ -209,6 +269,7 @@ mod tests {
         );
         Pod {
             metadata: ObjectMeta {
+                uid: Some(format!("uid-{ip}-{phase}")),
                 labels: Some(labels),
                 ..Default::default()
             },
@@ -228,6 +289,7 @@ mod tests {
         assert_eq!(
             sandbox_pod(std::slice::from_ref(&running), ip),
             Some(SandboxPod {
+                uid: "uid-10.0.1.5-Running".to_string(),
                 sandbox_id: "task-1".to_string(),
                 network_profile: Some("smoke".to_string()),
             })
@@ -243,6 +305,56 @@ mod tests {
         assert_eq!(sandbox_pod(&[pod("10.0.1.5", "Running", None)], ip), None);
         let other = pod("10.0.1.5", "Running", Some("task-2"));
         assert_eq!(sandbox_pod(&[running, other], ip), None);
+    }
+
+    fn terminating(mut pod: Pod) -> Pod {
+        pod.metadata.deletion_timestamp = Some(
+            k8s_openapi::apimachinery::pkg::apis::meta::v1::Time(Default::default()),
+        );
+        pod
+    }
+
+    #[test]
+    fn a_terminating_pod_does_not_answer_for_its_ip() {
+        let ip: std::net::IpAddr = "10.0.1.5".parse().unwrap();
+        let old = terminating(pod("10.0.1.5", "Running", Some("task-1")));
+        assert_eq!(sandbox_pod(std::slice::from_ref(&old), ip), None);
+        // The pod that took the IP over is the answer, not an ambiguity.
+        let new = pod("10.0.1.5", "Running", Some("task-2"));
+        assert_eq!(
+            sandbox_pod(&[old, new], ip).map(|p| p.sandbox_id),
+            Some("task-2".to_string())
+        );
+    }
+
+    #[test]
+    fn a_pod_departs_when_it_stops_running_starts_terminating_or_is_deleted() {
+        let running = pod("10.0.1.5", "Running", Some("t"));
+        let uid = running.metadata.uid.clone().unwrap();
+        assert_eq!(pod_change(watcher::Event::Apply(running.clone())), None);
+        assert_eq!(pod_change(watcher::Event::InitApply(running.clone())), None);
+        assert_eq!(
+            pod_change(watcher::Event::Apply(terminating(running.clone()))),
+            Some(SandboxPodChange::Departed(uid.clone()))
+        );
+        assert_eq!(
+            pod_change(watcher::Event::Delete(running)),
+            Some(SandboxPodChange::Departed(uid))
+        );
+        let finished = pod("10.0.1.5", "Succeeded", Some("t"));
+        let finished_uid = finished.metadata.uid.clone().unwrap();
+        assert_eq!(
+            pod_change(watcher::Event::InitApply(finished)),
+            Some(SandboxPodChange::Departed(finished_uid))
+        );
+        assert_eq!(
+            pod_change(watcher::Event::Init),
+            Some(SandboxPodChange::Relisting)
+        );
+        assert_eq!(
+            pod_change(watcher::Event::InitDone),
+            Some(SandboxPodChange::Listed)
+        );
     }
 
     #[test]

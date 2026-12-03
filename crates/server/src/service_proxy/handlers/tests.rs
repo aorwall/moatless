@@ -166,6 +166,8 @@ pub(crate) fn gateway(
         Ok(scoped.get(key).map(|value| SecretValue {
             value: value.clone(),
             allowed_hosts: Vec::new(),
+            allowed_methods: Vec::new(),
+            allowed_paths: Vec::new(),
         }))
     });
     ServiceProxyGateway::new(

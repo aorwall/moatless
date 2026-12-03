@@ -256,7 +256,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         s3_client,
     );
 
-    if let Some((port, token, authz)) = crate::compose::egress_zones::egress_authz(
+    if let Some(zones) = crate::compose::egress_zones::egress_authz(
         &config,
         &ports,
         reaper_k8s.as_ref(),
@@ -272,7 +272,18 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             // Readiness: every zone gateway refuses all traffic without it,
             // which fails closed but stops each zone's Tasks.
             Criticality::Readiness,
-            crate::egress_authz::spawn_egress_authz_server(port, &token, authz, cancel.clone()),
+            crate::egress_authz::spawn_egress_authz_server(
+                zones.port,
+                &zones.token,
+                zones.authz,
+                cancel.clone(),
+            ),
+        );
+        supervisor.supervise(
+            "egress-authz-pod-departures",
+            // Optional: without it each check looks its pod up uncached.
+            Criticality::Optional,
+            crate::egress_authz::spawn_pod_departures(zones.k8s, zones.pods, cancel.clone()),
         );
     }
 

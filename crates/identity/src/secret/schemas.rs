@@ -24,6 +24,10 @@ pub struct SecretMetadataResponse {
     pub last_used_at: Option<String>,
     /// Hosts the zone gateway may send the value to; empty for a plain secret.
     pub allowed_hosts: Vec<String>,
+    /// Methods the zone gateway may send the value with; empty is any.
+    pub allowed_methods: Vec<String>,
+    /// Path prefixes the zone gateway may send the value to; empty is any.
+    pub allowed_paths: Vec<String>,
 }
 
 impl TryFrom<SecretRecord> for SecretMetadataResponse {
@@ -44,6 +48,8 @@ impl TryFrom<SecretRecord> for SecretMetadataResponse {
             updated_at: record.updated_at.to_rfc3339(),
             last_used_at: record.last_used_at.map(|dt| dt.to_rfc3339()),
             allowed_hosts: record.allowed_hosts,
+            allowed_methods: record.allowed_methods,
+            allowed_paths: record.allowed_paths,
         })
     }
 }
@@ -68,6 +74,16 @@ pub struct PutSecretRequest {
     /// keeps the hosts of an existing secret; empty clears them.
     #[serde(default)]
     pub allowed_hosts: Option<Vec<String>>,
+    /// Limits a network secret to these methods (`GET`, `HEAD`, `POST`,
+    /// `PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is
+    /// any method.
+    #[serde(default)]
+    pub allowed_methods: Option<Vec<String>>,
+    /// Limits a network secret to these path prefixes, each matched at a `/`
+    /// boundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not
+    /// `/v1/issuesx`. Absent keeps the existing ones; empty is any path.
+    #[serde(default)]
+    pub allowed_paths: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for PutSecretRequest {
@@ -80,6 +96,8 @@ impl std::fmt::Debug for PutSecretRequest {
             .field("value", &self.value.as_ref().map(|_| "[REDACTED]"))
             .field("external_ref", &self.external_ref)
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_methods", &self.allowed_methods)
+            .field("allowed_paths", &self.allowed_paths)
             .finish()
     }
 }
@@ -96,6 +114,12 @@ pub struct PatchSecretRequest {
     /// Same contract as [`PutSecretRequest::allowed_hosts`].
     #[serde(default)]
     pub allowed_hosts: Option<Vec<String>>,
+    /// Same contract as [`PutSecretRequest::allowed_methods`].
+    #[serde(default)]
+    pub allowed_methods: Option<Vec<String>>,
+    /// Same contract as [`PutSecretRequest::allowed_paths`].
+    #[serde(default)]
+    pub allowed_paths: Option<Vec<String>>,
 }
 
 impl std::fmt::Debug for PatchSecretRequest {
@@ -107,6 +131,8 @@ impl std::fmt::Debug for PatchSecretRequest {
             .field("external_ref", &self.external_ref)
             .field("enabled", &self.enabled)
             .field("allowed_hosts", &self.allowed_hosts)
+            .field("allowed_methods", &self.allowed_methods)
+            .field("allowed_paths", &self.allowed_paths)
             .finish()
     }
 }
@@ -131,6 +157,8 @@ mod tests {
             value: Some("sk_live_secret".to_string()),
             external_ref: None,
             allowed_hosts: None,
+            allowed_methods: None,
+            allowed_paths: None,
         };
 
         let debug = format!("{req:?}");
@@ -154,6 +182,8 @@ mod tests {
             updated_at: Utc::now().to_rfc3339(),
             last_used_at: None,
             allowed_hosts: Vec::new(),
+            allowed_methods: Vec::new(),
+            allowed_paths: Vec::new(),
         };
 
         let json = serde_json::to_value(resp).unwrap();

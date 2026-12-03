@@ -15,6 +15,20 @@ export interface PutSecretRequest {
      * @nullable
      */
   allowedHosts?: string[] | null;
+  /**
+     * Limits a network secret to these methods (`GET`, `HEAD`, `POST`,
+     * `PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is
+     * any method.
+     * @nullable
+     */
+  allowedMethods?: string[] | null;
+  /**
+     * Limits a network secret to these path prefixes, each matched at a `/`
+     * boundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not
+     * `/v1/issuesx`. Absent keeps the existing ones; empty is any path.
+     * @nullable
+     */
+  allowedPaths?: string[] | null;
   /** @nullable */
   externalRef?: string | null;
   key: string;

@@ -188,6 +188,8 @@ impl ForgejoAccess {
                     value: Some(token),
                     external_ref: None,
                     allowed_hosts: None,
+                    allowed_methods: None,
+                    allowed_paths: None,
                 },
             )
             .await?;

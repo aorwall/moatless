@@ -28,6 +28,10 @@ pub struct SecretRecord {
     /// Hosts the zone gateway may send the value to. Non-empty makes this a
     /// network secret, whose value never reaches a pod.
     pub allowed_hosts: Vec<String>,
+    /// Methods the value is sent with; empty is any.
+    pub allowed_methods: Vec<String>,
+    /// Path prefixes the value is sent to; empty is any.
+    pub allowed_paths: Vec<String>,
 }
 
 impl SecretRecord {

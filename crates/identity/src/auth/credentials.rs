@@ -86,6 +86,8 @@ pub async fn stash_oauth_credential(
                 value: Some(value),
                 external_ref: None,
                 allowed_hosts: None,
+                allowed_methods: None,
+                allowed_paths: None,
             },
         )
         .await

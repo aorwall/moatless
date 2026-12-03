@@ -957,8 +957,11 @@ relay use `with_request_body` with `allow_partial_message: false` and a
 `max_request_bytes` at least the largest service body limit. The backend
 refuses a `/proxy/{service}` request whose body arrives incomplete.
 
-The backend identifies the caller as the Running sandbox pod at the source IP,
-and takes the zone from that pod's network profile. A pod whose profile is no
+The backend identifies the caller as the Running sandbox pod at the source IP
+that is not terminating, and takes the zone from that pod's network profile.
+Each replica caches the answer only while its watch of sandbox pods is
+listed, and drops a pod when the watch reports it terminating or gone, so a
+recycled IP never speaks for the pod that held it. A pod whose profile is no
 zone is refused as `not_zoned`, and one whose zone names another gateway as
 `wrong_gateway`. Then:
 
@@ -1098,9 +1101,14 @@ A key ID with no account gets 404.
 Give the gateway egress to STS and to the Pod Identity agent.
 
 A route with neither `credential` nor `awsSigning` carries a user's network
-secret, a secret bound to hosts with `moat secret set --host`. The sandbox
-holds a placeholder, and the backend's ext_authz answer replaces it in a
-request header to a bound host. Such a route sets only `host` and `upstream`,
+secret, a secret bound to hosts with `moat secret set --host`, and optionally
+to methods with `--method` and path prefixes with `--path`. The sandbox holds
+a placeholder, and the backend's ext_authz answer replaces it in a request
+header to a bound host, method and path. A request that carries a valid
+placeholder anywhere else is refused as `network_secret_misuse` and logged
+with the secret's key, as is one on `TRACE`, `OPTIONS` or a service relay
+route. A secret bound to paths refuses a path with a dot segment, a
+backslash or `%2e`, `%2f` or `%5c` as `secret_ambiguous_path`. Such a route sets only `host` and `upstream`,
 and the gateway needs egress to the upstream in the gateway's `egress`, for example
 443 to `0.0.0.0/0` except RFC 1918. The gateway needs no Pod Identity for such
 a route; without the gateway's `serviceAccount.name` its ServiceAccount takes the

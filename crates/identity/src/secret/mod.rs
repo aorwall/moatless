@@ -1,6 +1,7 @@
 //! Scoped secret storage and resolution feature.
 
 pub mod audit;
+pub mod binding;
 pub(crate) mod dao;
 pub mod error;
 pub mod handlers;

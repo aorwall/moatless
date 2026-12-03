@@ -80,12 +80,17 @@ when a GitHub default branch moves; `moat repos sync-config` runs it at once.
 
 Secrets use the singular `moat secret` group. Automation uses `moat loops`.
 
-A network secret is bound to hosts: the sandbox holds a placeholder, and an
-egress zone's gateway puts the value in place of it in a request header to a
-bound host.
+A network secret is bound to hosts, and optionally to methods (`--method`)
+and path prefixes (`--path`): the sandbox holds a placeholder, and an egress
+zone's gateway puts the value in place of it in a request header to a bound
+host, method and path. A placeholder sent anywhere else, on `TRACE` or
+`OPTIONS`, or on a `/proxy/{service}` route is refused with 403
+`network_secret_misuse`; a path-bound secret refuses a path with `..`, `\` or
+an encoded separator with 400 `secret_ambiguous_path`.
 
 ```bash
 moat secret set LINEAR_API_KEY --value - --host api.linear.app   # a person only
+moat secret set LINEAR_API_KEY --value - --host api.linear.app --method POST --path /graphql
 moat secret request LINEAR_API_KEY -r "<why>" --host api.linear.app
 moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
 ```

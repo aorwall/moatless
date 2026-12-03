@@ -8,9 +8,10 @@ use moatless_core::secret_keys::{
     CODEX_AUTH_JSON, GITHUB_TOKEN, GITLAB_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL,
     is_forgejo_credential_key, is_reserved_key, is_valid_secret_key,
 };
+use moatless_identity::secret::binding::normalize_allowed_hosts;
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
-use moatless_identity::secret::service::{SecretService, SecretWriter, normalize_allowed_hosts};
+use moatless_identity::secret::service::{SecretService, SecretWriter};
 use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::credential_key::{GH_TOKEN, GIT_TOKEN};
@@ -182,6 +183,8 @@ impl SecretRequests {
             value: Some(value),
             external_ref: None,
             allowed_hosts: hosts,
+            allowed_methods: None,
+            allowed_paths: None,
         };
         // The answer comes from a person's card, never a sandbox token.
         match self

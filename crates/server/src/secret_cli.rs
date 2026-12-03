@@ -235,6 +235,8 @@ async fn put(service: &SecretService, args: PutArgs) -> Result<(), Box<dyn std::
         value: Some(value),
         external_ref: None,
         allowed_hosts: None,
+        allowed_methods: None,
+        allowed_paths: None,
     };
     let row = service
         .put_secret(
