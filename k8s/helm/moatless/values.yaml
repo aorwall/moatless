@@ -24,7 +24,8 @@ serviceAccount:
   create: true
   # -- Service account name (auto-generated if empty)
   name: ""
-  # -- Annotations for the service account
+  # -- Annotations for the backend's service account. T3 and cliproxy each get
+  # their own, `<fullname>-t3` and `<fullname>-cliproxy`, with no token mounted.
   annotations: {}
 
 # -- Pod annotations

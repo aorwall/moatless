@@ -30,7 +30,8 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "moatless.serviceAccountName" . }}
+      serviceAccountName: {{ include "moatless.componentServiceAccountName" (list . "t3") }}
+      automountServiceAccountToken: false
       {{- with .Values.t3.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}

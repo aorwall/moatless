@@ -49,6 +49,19 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 {{- end }}
 
 {{/*
+A component's own service account: it reads no Kubernetes API and assumes no
+AWS role, so it must not share the backend's. Call with (list $ "t3").
+*/}}
+{{- define "moatless.componentServiceAccountName" -}}
+{{- $ := index . 0 -}}
+{{- if $.Values.serviceAccount.create -}}
+{{ include "moatless.fullname" $ }}-{{ index . 1 }}
+{{- else -}}
+default
+{{- end -}}
+{{- end }}
+
+{{/*
 Create the name of the service account to use
 */}}
 {{- define "moatless.serviceAccountName" -}}

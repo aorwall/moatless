@@ -55,7 +55,8 @@ spec:
       imagePullSecrets:
         {{- toYaml . | nindent 8 }}
       {{- end }}
-      serviceAccountName: {{ include "moatless.serviceAccountName" . }}
+      serviceAccountName: {{ include "moatless.componentServiceAccountName" (list . "cliproxy") }}
+      automountServiceAccountToken: false
       {{- with .Values.cliproxy.podSecurityContext }}
       securityContext:
         {{- toYaml . | nindent 8 }}
