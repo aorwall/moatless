@@ -896,6 +896,7 @@ impl Transport for SubprocessTransport {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::api::options::SettingSource;
     use crate::api::permissions::PermissionMode;
     use std::collections::HashMap;
 
@@ -941,6 +942,18 @@ mod tests {
         assert!(args.contains(&"--input-format".to_string()));
         assert!(args.contains(&"--verbose".to_string()));
         assert!(args.contains(&"--print".to_string()));
+    }
+
+    #[test]
+    fn build_args_with_setting_sources() {
+        let options = ClaudeOptions {
+            setting_sources: Some(vec![SettingSource::User]),
+            ..Default::default()
+        };
+        let args = build_cli_args(&options);
+
+        let idx = args.iter().position(|a| a == "--setting-sources").unwrap();
+        assert_eq!(args[idx + 1], "user");
     }
 
     #[test]

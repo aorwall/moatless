@@ -4,7 +4,7 @@ use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use claude_agent_sdk::api::options::{PluginConfig, SystemPrompt};
+use claude_agent_sdk::api::options::{PluginConfig, SettingSource, SystemPrompt};
 use claude_agent_sdk::{ClaudeOptions, PermissionMode};
 use moatless_types::agent::CLAUDE_ENV_DEFAULTS;
 use moatless_types::model::{CLAUDE_EFFORT_LEVELS, claude_model_id};
@@ -135,10 +135,13 @@ pub fn build_options(
         } else {
             config.permission_mode.clone()
         }),
-        // Above every checkout, so the CLI reads no repository's
-        // `.claude/settings.json`, hooks or `.mcp.json`: it takes project
-        // settings from its cwd alone. Do not start it in `repo_dir`.
+        // Above every checkout, so no repository's `CLAUDE.md` or `.mcp.json`
+        // loads from the cwd. Do not start it in `repo_dir`.
         cwd: Some(config.workspace_dir.clone()),
+        // No project or local settings, hooks, commands or agents, even from a
+        // `.claude/` that workspace sync leaves in `workspace_dir`. Skills,
+        // plugins and repository instructions arrive by other paths.
+        setting_sources: Some(vec![SettingSource::User]),
         config_dir: Some(config.claude_config_dir.clone()),
         cli_path: Some(config.claude_cli_path.clone()),
         plugins: if plugins.is_empty() {
@@ -776,6 +779,14 @@ mod tests {
         assert_eq!(
             cwd.as_deref(),
             Some(test_config(false).workspace_dir.as_str())
+        );
+    }
+
+    #[test]
+    fn the_cli_loads_user_settings_only() {
+        assert_eq!(
+            build_test_options(false).setting_sources,
+            Some(vec![SettingSource::User])
         );
     }
 
