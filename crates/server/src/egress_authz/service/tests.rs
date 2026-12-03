@@ -77,19 +77,22 @@ impl GrantReader for Grants {
 fn zones() -> SandboxProfiles {
     let shared = |extra: &str| {
         format!(
-            r#"{{"gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
-            "proxyUrl":"http://shared-gateway:3128","sharedGateway":true{extra}}}"#
+            r#"{{"gateway":"shared","gatewayHost":"shared-gateway","clusterIp":"172.20.0.51",
+            "proxyUrl":"http://shared-gateway:3128"{extra}}}"#
         )
     };
     let profiles = format!(
-        r#"{{"smoke":{{"serviceAccount":"s","zone":{{"gatewayHost":"smoke-gateway",
+        r#"{{"smoke":{{"serviceAccount":"s","zone":{{"gateway":"smoke","gatewayHost":"smoke-gateway",
             "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com"],
             "caConfigMap":"ca","sealed":true}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
         "team":{{"serviceAccount":"t","zone":{}}}}}"#,
         shared(r#","dns":"cluster","allowedHosts":[".github.com","pypi.org"]"#),
-        shared(r#","observe":true,"allowedHosts":["pypi.org"]"#),
+        shared(
+            r#","observe":true,"allowedHosts":["pypi.org","registry.example.com"],
+            "hostAliases":["registry.example.com"],"caConfigMap":"ca""#
+        ),
         shared(r#","allowedHosts":["pypi.org"]"#),
     );
     SandboxProfiles::from_env(|key| match key {
@@ -124,9 +127,10 @@ fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
 /// A request on the `smoke` gateway's route chain for its own host.
 fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     ZoneRequest {
-        zone: Some("smoke".into()),
+        gateway: "smoke".into(),
         pass_through: false,
         route: Some(host_only(host).to_ascii_lowercase()),
+        route_methods: None,
         source: source.parse().unwrap(),
         host: host.into(),
         port: None,
@@ -146,12 +150,13 @@ fn relay(source: &str, host: &str, path: &str) -> ZoneRequest {
     }
 }
 
-/// A `CONNECT` from the shared zone gateway, which names no zone.
+/// A `CONNECT` through the `shared` gateway.
 fn connect(source: &str, authority: &str) -> ZoneRequest {
     ZoneRequest {
-        zone: None,
+        gateway: "shared".into(),
         pass_through: true,
         route: None,
+        route_methods: None,
         source: source.parse().unwrap(),
         host: authority.into(),
         port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
@@ -163,7 +168,7 @@ fn connect(source: &str, authority: &str) -> ZoneRequest {
     }
 }
 
-/// A TLS `ClientHello` the shared zone gateway's 443 listener read.
+/// A TLS `ClientHello` the `shared` gateway's 443 listener read.
 fn sni(source: &str, server_name: &str) -> ZoneRequest {
     ZoneRequest {
         method: String::new(),
@@ -220,6 +225,25 @@ async fn a_host_other_than_the_route_is_refused() {
 }
 
 #[tokio::test]
+async fn a_route_refuses_a_method_outside_its_methods() {
+    let authz = authz(Some("smoke"));
+    let mut read = request(SANDBOX_IP, "api.example.com", "/v1");
+    read.route_methods = Some(vec!["GET".into(), "HEAD".into()]);
+    assert!(allowed(authz.check(&read).await));
+
+    let write = ZoneRequest {
+        method: "PUT".into(),
+        ..read
+    };
+    let (status, message) = denied(authz.check(&write).await);
+    assert_eq!(status, 405);
+    assert!(
+        message.contains("api.example.com admits only GET, HEAD, not PUT"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
 async fn the_relay_reaches_only_its_service_routes() {
     let (_, message) = denied(
         authz(Some("smoke"))
@@ -233,7 +257,7 @@ async fn the_relay_reaches_only_its_service_routes() {
 }
 
 #[tokio::test]
-async fn an_unknown_ip_or_another_profile_is_refused() {
+async fn an_unknown_ip_an_unzoned_pod_or_another_gateway_is_refused() {
     let authz = authz(Some("smoke"));
     let (_, message) = denied(
         authz
@@ -246,11 +270,14 @@ async fn an_unknown_ip_or_another_profile_is_refused() {
             .check(&request("10.0.1.6", "api.example.com", "/"))
             .await,
     );
-    assert!(message.contains("not the `smoke` zone"), "{message}");
-    let mut other_zone = request(SANDBOX_IP, "api.example.com", "/");
-    other_zone.zone = Some("prod".into());
-    let (_, message) = denied(authz.check(&other_zone).await);
-    assert!(message.contains("does not define"), "{message}");
+    assert!(message.contains("is no egress zone"), "{message}");
+    let mut other_gateway = request(SANDBOX_IP, "api.example.com", "/");
+    other_gateway.gateway = "shared".into();
+    let (_, message) = denied(authz.check(&other_gateway).await);
+    assert!(
+        message.contains("served by the `smoke` gateway, not `shared`"),
+        "{message}"
+    );
 }
 
 #[tokio::test]
@@ -317,7 +344,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
 
     let user = authz(WorkspaceIdentityGrant::default());
     let mut through_user = relay(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
-    through_user.zone = Some("user".into());
+    through_user.gateway = "shared".into();
     let (status, message) = denied(user.check(&through_user).await);
     assert_eq!(status, 403);
     assert!(message.contains("allows no GET /api/health"), "{message}");
@@ -438,18 +465,21 @@ async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
 }
 
 #[tokio::test]
-async fn the_shared_gateway_refuses_a_sealed_or_unzoned_pod() {
+async fn a_gateway_refuses_another_gateways_or_an_unzoned_pod() {
     let authz = authz(Some("smoke"));
     let (_, message) = denied(authz.check(&connect(SANDBOX_IP, "pypi.org:443")).await);
-    assert!(message.contains("shared zone gateway"), "{message}");
+    assert!(
+        message.contains("served by the `smoke` gateway"),
+        "{message}"
+    );
     let (_, message) = denied(authz.check(&connect("10.0.1.6", "pypi.org:443")).await);
-    assert!(message.contains("shared zone gateway"), "{message}");
+    assert!(message.contains("is no egress zone"), "{message}");
 }
 
 #[tokio::test]
 async fn a_sealed_profile_without_a_grant_is_refused_a_tunnel() {
     let mut tunnel = connect(SANDBOX_IP, "api.example.com:443");
-    tunnel.zone = Some("smoke".into());
+    tunnel.gateway = "smoke".into();
     let (_, message) = denied(authz_with(None).check(&tunnel).await);
     assert!(
         message.contains("gives this Workspace the `smoke` profile"),
@@ -462,7 +492,6 @@ async fn a_sealed_profile_without_a_grant_is_refused_a_tunnel() {
 #[tokio::test]
 async fn a_role_default_profile_needs_no_grant() {
     let mut pass_through = sni(USER_IP, "pypi.org");
-    pass_through.zone = Some("user".into());
     assert!(allowed(authz_with(None).check(&pass_through).await));
 
     pass_through.host = "example.com".into();
@@ -803,6 +832,24 @@ async fn a_shared_zone_judges_a_server_name_as_it_judges_a_tunnel() {
     let (status, message) = denied(authz.check(&sni(USER_IP, "example.com")).await);
     assert_eq!(status, 403);
     assert!(message.contains("does not reach example.com"), "{message}");
+}
+
+/// A route's `methods` would not hold on a tunnel or a pass-through to its host.
+#[tokio::test]
+async fn a_route_host_is_refused_a_tunnel_even_by_an_observing_zone() {
+    let authz = authz_with(None);
+    for request in [
+        connect(AUDIT_IP, "registry.example.com:443"),
+        sni(AUDIT_IP, "registry.example.com"),
+    ] {
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        let refusal = authz.decide(&request, &mut seen).await.unwrap_err();
+        assert_eq!(refusal.reason(), "route_host_forwarded", "{}", request.host);
+    }
 }
 
 #[tokio::test]

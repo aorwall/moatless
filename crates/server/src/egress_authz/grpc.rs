@@ -16,24 +16,42 @@ use tokio_util::sync::CancellationToken;
 use tonic::{Request, Response, Status};
 use tracing::info;
 
+use moatless_core::egress_zones::gateway_token;
+
 use super::service::{EgressAuthz, Verdict, ZoneRequest};
 
-/// The context extension a dedicated gateway's `ext_authz` filter sets to its
-/// zone. The shared zone gateway sets none.
-const ZONE_EXTENSION: &str = "zone";
-
-/// The context extension a dedicated gateway's route chain sets to its host.
+/// The context extension a gateway's route chain sets to its host.
 const ROUTE_EXTENSION: &str = "route";
 
-/// The gRPC metadata a zone gateway's pass-through listeners send their zone
-/// in: a network `ext_authz` filter has no context extensions. As trusted as
-/// [`ZONE_EXTENSION`], since both come with the gateway's bearer token.
-pub(super) const FORWARD_ZONE_METADATA: &str = "x-moatless-forward-zone";
+/// The context extension a route chain sets to the route's `methods`, joined
+/// by commas, when the route limits them.
+const METHODS_EXTENSION: &str = "methods";
+
+/// The context extension a gateway's relay listener sets. A check with
+/// neither extension is a pass-through: a `CONNECT`, an SNI or plain HTTP.
+const RELAY_EXTENSION: &str = "relay";
+
+/// The gRPC metadata each gateway sends its name in, with
+/// `Bearer <`[`gateway_token`]`>` as `authorization`.
+const GATEWAY_METADATA: &str = "x-moatless-gateway";
+
+/// The chart's gateway name rule. Deliberately strict: a SHA-256 length
+/// extension of one token yields a name with padding bytes, which this
+/// refuses, rather than a valid gateway's token.
+fn is_gateway_name(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 63
+        && name
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.starts_with('-')
+        && !name.ends_with('-')
+}
 
 struct AuthzService {
     authz: Arc<EgressAuthz>,
-    /// `Bearer <EGRESS_AUTHZ_TOKEN>`, compared with the call's metadata.
-    expected: String,
+    /// `EGRESS_AUTHZ_TOKEN`, from which each gateway's token is derived.
+    secret: String,
 }
 
 #[tonic::async_trait]
@@ -42,22 +60,23 @@ impl Authorization for AuthzService {
         &self,
         request: Request<CheckRequest>,
     ) -> Result<Response<CheckResponse>, Status> {
-        let presented = request
-            .metadata()
-            .get("authorization")
-            .and_then(|value| value.to_str().ok())
-            .unwrap_or_default();
-        if !constant_time_eq(presented.as_bytes(), self.expected.as_bytes()) {
+        let metadata = |key: &str| {
+            request
+                .metadata()
+                .get(key)
+                .and_then(|value| value.to_str().ok())
+                .unwrap_or_default()
+        };
+        let gateway = metadata(GATEWAY_METADATA);
+        let expected = format!("Bearer {}", gateway_token(&self.secret, gateway));
+        if !is_gateway_name(gateway)
+            || !constant_time_eq(metadata("authorization").as_bytes(), expected.as_bytes())
+        {
             return Err(Status::unauthenticated(
-                "This listener answers zone gateways only",
+                "This listener answers zone gateways only, each with its own token",
             ));
         }
-        let forward_zone = request
-            .metadata()
-            .get(FORWARD_ZONE_METADATA)
-            .and_then(|value| value.to_str().ok())
-            .map(str::to_string);
-        let response = match zone_request(request.get_ref(), forward_zone) {
+        let response = match zone_request(request.get_ref(), gateway.to_string()) {
             Ok(zone_request) => respond(self.authz.check(&zone_request).await),
             Err(message) => respond(Verdict::Deny {
                 status: 400,
@@ -70,20 +89,23 @@ impl Authorization for AuthzService {
 
 /// The [`ZoneRequest`] a `CheckRequest` describes, or why it describes none.
 /// A network filter's check carries no HTTP request: a pass-through listener
-/// sends one per TLS connection, named by its SNI. `forward_zone` is the
-/// [`FORWARD_ZONE_METADATA`] value.
-fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<ZoneRequest, String> {
+/// sends one per TLS connection, named by its SNI. `gateway` is the
+/// authenticated [`GATEWAY_METADATA`] value.
+fn zone_request(check: &CheckRequest, gateway: String) -> Result<ZoneRequest, String> {
     let attributes = check
         .attributes
         .as_ref()
         .ok_or("The check carries no attributes")?;
-    let terminated = attributes.context_extensions.get(ZONE_EXTENSION).cloned();
-    let pass_through = terminated.is_none();
     let route = attributes
         .context_extensions
         .get(ROUTE_EXTENSION)
         .map(|host| host.to_ascii_lowercase());
-    let zone = terminated.or(forward_zone);
+    let pass_through =
+        route.is_none() && !attributes.context_extensions.contains_key(RELAY_EXTENSION);
+    let route_methods = attributes
+        .context_extensions
+        .get(METHODS_EXTENSION)
+        .map(|methods| methods.split(',').map(str::to_string).collect());
     let source: IpAddr = check
         .get_client_address()
         .ok_or("The check carries no source address")?
@@ -106,9 +128,10 @@ fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<Zo
         .and_then(|request| request.http.as_ref())
     else {
         return Ok(ZoneRequest {
-            zone,
+            gateway: gateway.clone(),
             pass_through,
             route,
+            route_methods,
             source,
             host: attributes
                 .tls_session
@@ -140,9 +163,10 @@ fn zone_request(check: &CheckRequest, forward_zone: Option<String>) -> Result<Zo
         .and_then(|(_, port)| port.parse().ok())
         .or(listener_port);
     Ok(ZoneRequest {
-        zone,
+        gateway,
         pass_through,
         route,
+        route_methods,
         source,
         host: http.host.clone(),
         port,
@@ -219,7 +243,7 @@ pub(crate) fn spawn_egress_authz_server(
 ) -> JoinHandle<()> {
     let service = AuthzService {
         authz,
-        expected: format!("Bearer {token}"),
+        secret: token.to_string(),
     };
     tokio::spawn(async move {
         let addr = SocketAddr::from(([0, 0, 0, 0], port));
@@ -257,7 +281,8 @@ mod tests {
         }
     }
 
-    fn check(ip: &str, zone: Option<&str>) -> CheckRequest {
+    /// An HTTP check carrying `extension` (`(name, value)`) when given.
+    fn check(ip: &str, extension: Option<(&str, &str)>) -> CheckRequest {
         CheckRequest {
             attributes: Some(AttributeContext {
                 source: Some(Peer {
@@ -279,17 +304,17 @@ mod tests {
                     }),
                     ..Default::default()
                 }),
-                context_extensions: zone
-                    .map_or_default(|z| [(ZONE_EXTENSION.to_string(), z.to_string())].into()),
+                context_extensions: extension
+                    .map_or_default(|(k, v)| [(k.to_string(), v.to_string())].into()),
                 ..Default::default()
             }),
         }
     }
 
     #[test]
-    fn a_check_names_the_zone_source_and_request() {
-        let request = zone_request(&check("10.0.1.5", Some("smoke")), None).unwrap();
-        assert_eq!(request.zone.as_deref(), Some("smoke"));
+    fn a_check_names_the_gateway_source_and_request() {
+        let request = zone_request(&check("10.0.1.5", ROUTED), "smoke".into()).unwrap();
+        assert_eq!(request.gateway, "smoke");
         assert_eq!(request.source.to_string(), "10.0.1.5");
         assert_eq!(request.host, "api.example.com:443");
         assert_eq!(request.method, "POST");
@@ -299,26 +324,45 @@ mod tests {
         assert_eq!(request.port, Some(443));
 
         assert!(request.body_complete, "no length and no transfer-encoding");
-        assert!(zone_request(&check("not-an-ip", Some("smoke")), None).is_err());
+        assert!(zone_request(&check("not-an-ip", ROUTED), "smoke".into()).is_err());
+    }
+
+    const ROUTED: Option<(&str, &str)> = Some((ROUTE_EXTENSION, "API.example.com"));
+
+    #[test]
+    fn a_route_or_relay_check_is_terminated_and_any_other_passes_through() {
+        let routed = zone_request(&check("10.0.1.5", ROUTED), "g".into()).unwrap();
+        assert_eq!(routed.route.as_deref(), Some("api.example.com"));
+        assert!(!routed.forwarded());
+
+        let relay = zone_request(
+            &check("10.0.1.5", Some((RELAY_EXTENSION, "true"))),
+            "g".into(),
+        )
+        .unwrap();
+        assert_eq!(relay.route, None);
+        assert!(!relay.forwarded());
+
+        let plain = zone_request(&check("10.0.1.5", None), "g".into()).unwrap();
+        assert!(plain.pass_through);
     }
 
     #[test]
-    fn a_route_chain_check_names_its_route() {
-        let mut routed = check("10.0.1.5", Some("smoke"));
-        let extensions = &mut routed.attributes.as_mut().unwrap().context_extensions;
-        extensions.insert(ROUTE_EXTENSION.to_string(), "API.example.com".to_string());
-        let request = zone_request(&routed, None).unwrap();
-        assert_eq!(request.route.as_deref(), Some("api.example.com"));
+    fn a_route_names_the_methods_it_admits() {
+        let mut limited = check("10.0.1.5", ROUTED);
+        let extensions = &mut limited.attributes.as_mut().unwrap().context_extensions;
+        extensions.insert(METHODS_EXTENSION.to_string(), "GET,HEAD".to_string());
+        let request = zone_request(&limited, "g".into()).unwrap();
         assert_eq!(
-            zone_request(&check("10.0.1.5", Some("smoke")), None)
-                .unwrap()
-                .route,
-            None
+            request.route_methods,
+            Some(vec!["GET".into(), "HEAD".into()])
         );
+        let open = zone_request(&check("10.0.1.5", ROUTED), "g".into()).unwrap();
+        assert_eq!(open.route_methods, None);
     }
 
     #[test]
-    fn a_shared_gateway_connect_names_no_zone_and_keeps_the_port() {
+    fn a_connect_keeps_its_port() {
         let mut connect = check("10.0.1.5", None);
         let http = connect
             .attributes
@@ -330,8 +374,7 @@ mod tests {
         http.host = "pypi.org:443".to_string();
         http.path = String::new();
         http.body = String::new();
-        let request = zone_request(&connect, None).unwrap();
-        assert_eq!(request.zone, None);
+        let request = zone_request(&connect, "g".into()).unwrap();
         assert_eq!(request.method, "CONNECT");
         assert_eq!(request.host, "pypi.org:443");
         assert_eq!(request.port, Some(443));
@@ -347,8 +390,7 @@ mod tests {
             sni: "PyPI.org".to_string(),
         });
         attributes.destination = Some(peer("172.20.0.51", 443));
-        let request = zone_request(&tls, None).unwrap();
-        assert_eq!(request.zone, None);
+        let request = zone_request(&tls, "g".into()).unwrap();
         assert_eq!(request.host, "pypi.org");
         assert_eq!(request.port, Some(443));
         assert!(request.method.is_empty());
@@ -356,30 +398,28 @@ mod tests {
 
         tls.attributes.as_mut().unwrap().tls_session = None;
         assert_eq!(
-            zone_request(&tls, None).unwrap().host,
+            zone_request(&tls, "g".into()).unwrap().host,
             "",
             "a ClientHello without SNI"
         );
     }
 
-    /// A zone gateway's pass-through listener names its zone in metadata, and
-    /// a context extension still marks a terminated route.
     #[test]
-    fn a_pass_through_check_takes_its_zone_from_the_metadata() {
-        let mut tls = check("10.0.1.5", None);
-        let attributes = tls.attributes.as_mut().unwrap();
-        attributes.request = None;
-        attributes.tls_session = Some(TlsSession {
-            sni: "pypi.org".to_string(),
-        });
-        let request = zone_request(&tls, Some("nonprod".to_string())).unwrap();
-        assert_eq!(request.zone.as_deref(), Some("nonprod"));
-        assert!(request.pass_through);
-        assert!(request.forwarded());
-
-        let terminated = zone_request(&check("10.0.1.5", Some("smoke")), Some("x".into())).unwrap();
-        assert_eq!(terminated.zone.as_deref(), Some("smoke"));
-        assert!(!terminated.forwarded());
+    fn a_gateway_name_is_a_dns_label() {
+        for good in ["shared", "prod-observability", "a1"] {
+            assert!(is_gateway_name(good), "{good}");
+        }
+        for bad in [
+            "",
+            "-a",
+            "a-",
+            "Shared",
+            "a.b",
+            "a\u{80}\0b",
+            &"a".repeat(64),
+        ] {
+            assert!(!is_gateway_name(bad), "{bad:?}");
+        }
     }
 
     #[test]
@@ -390,7 +430,7 @@ mod tests {
         let http = attributes.request.as_mut().unwrap().http.as_mut().unwrap();
         http.method = "GET".to_string();
         http.host = "deb.debian.org".to_string();
-        let request = zone_request(&plain, None).unwrap();
+        let request = zone_request(&plain, "g".into()).unwrap();
         assert_eq!(request.port, Some(80));
         assert!(request.forwarded());
     }
@@ -398,7 +438,7 @@ mod tests {
     #[test]
     fn a_body_shorter_than_its_length_or_marked_partial_is_incomplete() {
         let with = |headers: &[(&str, &str)]| {
-            let mut check = check("10.0.1.5", Some("smoke"));
+            let mut check = check("10.0.1.5", ROUTED);
             let http = check
                 .attributes
                 .as_mut()
@@ -409,7 +449,7 @@ mod tests {
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
                 .collect();
-            zone_request(&check, None).unwrap().body_complete
+            zone_request(&check, "g".into()).unwrap().body_complete
         };
         assert!(with(&[("content-length", "2")]));
         assert!(!with(&[("content-length", "4096")]));

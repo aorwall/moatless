@@ -1182,6 +1182,24 @@ egressZones:
   networkPolicyGuard:
     enabled: true
     validationActions: [Deny]
+  # -- The addresses no gateway forwards a pass-through connection to, even
+  # for an allowed name: a name that resolves only into these fails. Add the
+  # pod and Service CIDRs when they lie outside these ranges. A pass-through
+  # host on a private address, such as a VPC endpoint, needs its range left
+  # out: setting this replaces the whole list.
+  forwardRefusedCidrs:
+    - 0.0.0.0/8
+    - 10.0.0.0/8
+    - 100.64.0.0/10
+    - 127.0.0.0/8
+    - 169.254.0.0/16
+    - 172.16.0.0/12
+    - 192.168.0.0/16
+    - ::/128
+    - ::1/128
+    - ::ffff:0:0/96
+    - fc00::/7
+    - fe80::/10
   # -- The zone CA every gateway route's certificate chains to.
   ca:
     # -- The ConfigMap in the sandbox namespace holding `ca.crt`, mounted into
@@ -1192,36 +1210,6 @@ egressZones:
     # chart-deployed gateway's Certificate, named `gateway.tlsSecret`, for its
     # host and route hosts. Unset, create those Secrets yourself.
     issuer: {}
-  # -- The shared zone gateway: a credential-free Envoy CONNECT proxy on
-  # 3128 for every profile with `egress.gateway: shared`. The backend reads the
-  # zone from the caller pod's profile, so a sealed zone cannot use it.
-  sharedGateway:
-    enabled: false
-    name: zone-gateway
-    # -- The Service's fixed `clusterIP`, aliased in each zone pod.
-    clusterIp: ""
-    replicas: 2
-    dnsLookupFamily: V4_ONLY
-    # -- How long a tunnel may carry no bytes before Envoy closes it.
-    idleTimeout: 900s
-    # -- NetworkPolicy egress rules beyond the backend and DNS: the
-    # destinations tunnels may reach, such as 0.0.0.0/0 on 443 without
-    # RFC 1918.
-    egress: []
-    resources: {}
-    # -- The CoreDNS sidecar that serves zones with `dns: gateway`. It
-    # answers every name with `clusterIp`, except the cluster domain and
-    # `passthroughDomains`, which it resolves through the cluster DNS. List
-    # the domains a zone reaches by name without HTTP, such as an RDS host.
-    resolver:
-      image:
-        repository: coredns/coredns
-        tag: "1.12.1"
-        pullPolicy: IfNotPresent
-      passthroughDomains: []
-      resources:
-        requests: {cpu: 10m, memory: 32Mi}
-        limits: {cpu: 500m, memory: 128Mi}
   # -- The DNS rule a zone with `dns: cluster` adds to its sandboxes' policy. On
   # EKS Auto Mode, grant the cluster DNS IP by ipBlock instead.
   sandboxDnsEgress:
@@ -1235,8 +1223,9 @@ egressZones:
       ports:
         - {protocol: UDP, port: 53}
         - {protocol: TCP, port: 53}
-  # -- What every chart-deployed zone gateway shares.
-  gateways:
+  # -- What every chart-deployed zone gateway takes unless its own entry in
+  # `gateways` sets it.
+  gatewayDefaults:
     # -- Where the gateways run. Keep it apart from the backend's namespace:
     # an identity bound to the gateway's ServiceAccount must not be reachable
     # through the backend's RBAC.
@@ -1246,9 +1235,26 @@ egressZones:
       repository: envoyproxy/envoy
       tag: v1.40.2
       pullPolicy: IfNotPresent
+    replicas: 2
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: 500m, memory: 256Mi}
+    dnsLookupFamily: V4_ONLY
+    # -- How long a tunnel may carry no bytes before Envoy closes it.
+    idleTimeout: 900s
+    # -- The CoreDNS sidecar that serves zones with `dns: gateway`. It
+    # answers every name with `clusterIp`, except the cluster domain and
+    # `passthroughDomains`, which it resolves through the cluster DNS. List
+    # the domains a zone reaches by name without HTTP, such as an RDS host.
+    resolver:
+      image:
+        repository: coredns/coredns
+        tag: "1.12.1"
+        pullPolicy: IfNotPresent
+      passthroughDomains: []
+      resources:
+        requests: {cpu: 10m, memory: 32Mi}
+        limits: {cpu: 500m, memory: 128Mi}
     # -- The gateway's DNS rule. On EKS Auto Mode, grant the cluster DNS IP
     # by ipBlock instead: no kube-dns pod backs it there.
     dnsEgress:
@@ -1262,9 +1268,31 @@ egressZones:
         ports:
           - {protocol: UDP, port: 53}
           - {protocol: TCP, port: 53}
+  # -- The zone gateways, by name. A profile names one with `egress.gateway`;
+  # one gateway serves every zone that names it, and the backend checks each
+  # request against the caller pod's own zone. A sealed zone needs a gateway
+  # no unsealed zone names. Each entry:
+  #   clusterIp: the Service's fixed `clusterIP`, aliased in each zone pod.
+  #   egress: NetworkPolicy egress rules beyond the backend and DNS: the
+  #     upstreams of its zones' routes and services, and where tunnels and
+  #     pass-through go, such as 0.0.0.0/0 on 443 without RFC 1918.
+  #   awsAccounts: the default `awsSigning.accounts` of its zones' routes.
+  #   name, replicas, resources, idleTimeout, dnsLookupFamily, resolver,
+  #     maxRequestBytes, tlsSecret, serviceAccount, extraContainers,
+  #     extraVolumes: optional.
+  #   enabled: false for a gateway outside this chart, with `host` and
+  #     `networkPolicy: {gatewayNamespace, gatewayPodLabels, ports}`.
+  # The gateway's ext_authz token is SHA-256 of the authz token, a newline and
+  # its name, so a name is lowercase letters, digits and dashes.
+  gateways: {}
+  #   shared:
+  #     clusterIp: 172.20.0.51
+  #     egress:
+  #       - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16]}}]
+  #         ports: [{protocol: TCP, port: 443}]
   # -- The `ext_authz` listener the zone gateways call, on its own port: no
-  # sandbox policy admits it. Each gateway sends `Bearer <token>` as gRPC
-  # metadata, with the token read from `tokenSecret`.
+  # sandbox policy admits it. Each gateway sends its name and its own token,
+  # derived from the one in `tokenSecret`, as gRPC metadata.
   authz:
     port: 50053
     tokenSecret:
@@ -1362,21 +1390,22 @@ sandboxProfiles:
   #   egress                     the profile's egress zone. Without it the
   #                              profile's pods keep the base sandbox policy.
   #
-  # `egress.gateway: shared` uses the shared zone gateway. A map is the zone's
-  # own gateway: `enabled` (default true) deploys it, `clusterIp` is required,
-  # `tlsSecret` defaults to `<gateway>-tls`, and `awsAccounts` is the default
-  # `awsSigning.accounts` of each route. The chart derives `gatewayHost`
-  # (`<name>-gateway.<gateways.namespace>.svc.cluster.local`), `relayUpstream`
-  # (with `services`), and `hostAliases` and `caConfigMap` (with `routes`).
+  # `egress.gateway` names the `egressZones.gateways` entry that serves the
+  # zone. `egress.routes` are hosts the gateway terminates TLS for, and
+  # `egress.services` service proxies its relay serves. The chart derives
+  # `gatewayHost`, `clusterIp`, `proxyUrl` (without `dns: gateway`, unless
+  # sealed), `relayUpstream` (with `services`), and `hostAliases` and
+  # `caConfigMap` (with `routes`). Two zones on one gateway that name one
+  # route host must define it alike.
   #
   # `egress.dns`: `none` (default) resolves nothing; `cluster` uses the
   # cluster DNS; `gateway` answers every outside name with the gateway's IP,
-  # so a tool that ignores `HTTPS_PROXY` still reaches it. A shared zone gets
-  # `HTTPS_PROXY` unless it sets `gateway`.
+  # so a tool that ignores `HTTPS_PROXY` still reaches it.
   #
   # `egress.sealed: true` is for a zone whose gateway holds credentials: it
-  # takes no `defaults`, needs `dns: none`, `kubernetes.access: none` and its
-  # own gateway, refuses `observe` and `dockerAccess`, and only a grant gives
+  # takes no `defaults`, needs `dns: none`, `kubernetes.access: none` and a
+  # gateway no unsealed zone names, refuses `observe` and `dockerAccess`, gets
+  # no `proxyUrl`, and only a grant gives
   # it. `egress.observeUntil: YYYY-MM-DD` ends `observe` on that date (UTC)
   # with no redeploy. Every other `egress` key goes to the backend.
   profiles: {}
@@ -1416,81 +1445,78 @@ sandboxProfiles:
     #           - apiGroups: [metrics.k8s.io]
     #             resources: [pods]
     #             verbs: [get, list]
-    # A sealed zone with its own gateway, every key written out:
+    # A sealed zone with its own gateway, every key written out. The gateway
+    # is `egressZones.gateways.prod-observability`:
+    #   clusterIp: 172.20.200.10
+    #   replicas: 2
+    #   # Pod Identity or IRSA binds to this account; the backend holds no
+    #   # Role in the gateway namespace. Optional: the name defaults to the
+    #   # gateway's.
+    #   serviceAccount: {name: prod-observability-gateway, annotations: {}}
+    #   # A kubernetes.io/tls Secret in the gateway namespace whose certificate
+    #   # covers every route host of its zones, signed by the zone CA.
+    #   # egressZones.ca.issuer renders it. Default `<gateway name>-tls`.
+    #   tlsSecret: prod-observability-gateway-tls
+    #   maxRequestBytes: 1048576
+    #   # The upstream clusters' DNS lookup family. IPv4 by default, since
+    #   # Envoy otherwise prefers AAAA records.
+    #   dnsLookupFamily: V4_ONLY
+    #   # The sandbox signs with placeholder profiles whose key ID picks the
+    #   # account; an account with `assumeRole` signs as that role, the rest as
+    #   # the gateway's own.
+    #   awsAccounts:
+    #     - {keyId: nonprod}
+    #     - {keyId: prod, assumeRole: "arn:aws:iam::<account>:role/<reader>"}
+    #   # Sidecars that open the upstream tunnel and write the credential
+    #   # files; mount the `credentials` volume to write them.
+    #   extraContainers: []
+    #   extraVolumes: []
+    #   # NetworkPolicy egress rules: the routes' upstreams, and what the
+    #   # sidecars need, such as the AWS endpoints.
+    #   egress: []
+    #   resources: {}
     # prod-observability:
     #   egress:
     #     sealed: true
+    #     gateway: prod-observability
     #     # Sandbox env; AWS_* keys only.
     #     env:
     #       AWS_SHARED_CREDENTIALS_FILE: /etc/moatless/zone-ca/aws-credentials
-    #     gateway:
-    #       enabled: true
-    #       clusterIp: 172.20.200.10
-    #       replicas: 2
-    #       # Pod Identity or IRSA binds to this account; the backend holds no
-    #       # Role in the gateway namespace. Optional: the name defaults to the
-    #       # gateway's.
-    #       serviceAccount:
-    #         name: prod-observability-gateway
-    #         annotations: {}
-    #       # A kubernetes.io/tls Secret in the gateway namespace whose
-    #       # certificate covers every route host, signed by the zone CA.
-    #       # egressZones.ca.issuer renders it. Default `<gateway name>-tls`.
-    #       tlsSecret: prod-observability-gateway-tls
-    #       maxRequestBytes: 1048576
-    #       # -- The upstream clusters' DNS lookup family. IPv4 by default,
-    #       # since Envoy otherwise prefers AAAA records.
-    #       dnsLookupFamily: V4_ONLY
-    #       # With `dns: gateway`: the CoreDNS sidecar (default
-    #       # sharedGateway.resolver) and how long a pass-through connection may
-    #       # idle (default sharedGateway.idleTimeout).
-    #       # resolver: {}
-    #       # idleTimeout: 900s
-    #       # The sandbox signs with placeholder profiles whose key ID picks the
-    #       # account; an account with `assumeRole` signs as that role, the rest
-    #       # as the gateway's own.
-    #       awsAccounts:
-    #         - {keyId: nonprod}
-    #         - {keyId: prod, assumeRole: "arn:aws:iam::<account>:role/<reader>"}
-    #       routes:
-    #         - host: api.example.com
-    #           upstream: {address: 127.0.0.1, port: 9443}
-    #           # Envoy sets `header` to the secret in
-    #           # /var/run/zone-credentials/<file>.yaml, an SDS file a sidecar
-    #           # writes and replaces before the credential expires.
-    #           credential: {header: Authorization, file: api-token}
-    #         - host: app.example.com
-    #           upstream: {address: 127.0.0.1, port: 9443}
-    #           credential: {header: Cookie, file: ui-session}
-    #           removeResponseHeaders: [set-cookie]
-    #         # No credential: the backend puts a network secret's value in place
-    #         # of its placeholder. Needs gateway.egress to the upstream.
-    #         - host: api.linear.app
-    #           upstream: {address: api.linear.app, port: 443}
-    #         # Workspace snapshots for a zone with no DNS. `sendBody: false` keeps
-    #         # the body out of the ext_authz check, so a pack above
-    #         # maxRequestBytes is not refused.
-    #         - host: <bucket>.s3.eu-north-1.amazonaws.com
-    #           upstream: {address: <bucket>.s3.eu-north-1.amazonaws.com, port: 443}
-    #           sendBody: false
-    #           timeout: 300s
-    #         # An AWS API host: Envoy re-signs each request as `awsAccounts`.
-    #         - host: logs.eu-north-1.amazonaws.com
-    #           upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
-    #           awsSigning: {service: logs, region: eu-north-1}
-    #       # Service proxies the sandbox's relay reaches through the gateway on
-    #       # 8080; the backend adds each credential.
-    #       services:
-    #         - name: grafana
-    #           upstream: {host: grafana.example.com}
-    #       # Sidecars that open the upstream tunnel and write the credential
-    #       # files; mount the `credentials` volume to write them.
-    #       extraContainers: []
-    #       extraVolumes: []
-    #       # NetworkPolicy egress rules the sidecars need, such as the AWS
-    #       # endpoints.
-    #       egress: []
-    #       resources: {}
+    #     routes:
+    #       - host: api.example.com
+    #         upstream: {address: 127.0.0.1, port: 9443}
+    #         # Envoy sets `header` to the secret in
+    #         # /var/run/zone-credentials/<file>.yaml, an SDS file a sidecar
+    #         # writes and replaces before the credential expires.
+    #         credential: {header: Authorization, file: api-token}
+    #       - host: app.example.com
+    #         upstream: {address: 127.0.0.1, port: 9443}
+    #         credential: {header: Cookie, file: ui-session}
+    #         removeResponseHeaders: [set-cookie]
+    #       # No credential: the backend puts a network secret's value in place
+    #       # of its placeholder. Needs the gateway's egress to the upstream.
+    #       - host: api.linear.app
+    #         upstream: {address: api.linear.app, port: 443}
+    #       # Reads only: the backend refuses any other method with 405.
+    #       - host: registry.npmjs.org
+    #         upstream: {address: registry.npmjs.org, port: 443}
+    #         methods: [GET, HEAD]
+    #       # Workspace snapshots for a zone with no DNS. `sendBody: false`
+    #       # keeps the body out of the ext_authz check, so a pack above
+    #       # maxRequestBytes is not refused.
+    #       - host: <bucket>.s3.eu-north-1.amazonaws.com
+    #         upstream: {address: <bucket>.s3.eu-north-1.amazonaws.com, port: 443}
+    #         sendBody: false
+    #         timeout: 300s
+    #       # An AWS API host: Envoy re-signs each request as `awsAccounts`.
+    #       - host: logs.eu-north-1.amazonaws.com
+    #         upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
+    #         awsSigning: {service: logs, region: eu-north-1}
+    #     # Service proxies the sandbox's relay reaches through the gateway on
+    #     # 8080; the backend adds each credential.
+    #     services:
+    #       - name: grafana
+    #         upstream: {host: grafana.example.com}
     #   # NetworkPolicy egress rules the zone's sandboxes get besides the
     #   # backend and the gateway, such as a database.
     #   extraEgress: []

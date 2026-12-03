@@ -1,0 +1,8 @@
+# A broad block that excepts only the IMDS address, not the range.
+# fail: sandboxProfiles.profiles.open.extraEgress has an ipBlock 0.0.0.0/0 that reaches 169.254.0.0/16
+sandboxProfiles:
+  profiles:
+    open:
+      extraEgress:
+        - to: [{ipBlock: {cidr: 0.0.0.0/0, except: [169.254.169.254/32]}}]
+          ports: [{protocol: TCP, port: 443}]

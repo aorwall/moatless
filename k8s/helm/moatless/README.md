@@ -814,10 +814,17 @@ API server.
 | `sandboxProfiles.profiles.<key>.kubernetes.access` | `none`, `cluster-read` or `namespace-admin` | `none` |
 | `sandboxProfiles.profiles.<key>.kubernetes.extraRules` | Extra rules appended verbatim to the profile's ClusterRole (environment CRDs) | `[]` |
 | `sandboxProfiles.profiles.<key>.kubernetes.extraRoles` | `[{name, namespaces, rules}]`: a Role and RoleBinding per namespace; `name` defaults to `<serviceAccount>-<index>` | `[]` |
-| `sandboxProfiles.profiles.<key>.extraEgress` | Extra NetworkPolicy egress (databases, other in-VPC destinations): the zone's with `egress`, else added to the base policy | `[]` |
+| `sandboxProfiles.profiles.<key>.extraEgress` | Extra NetworkPolicy egress (databases, other in-VPC destinations): the zone's with `egress`, else added to the base policy. The render fails when an ipBlock reaches `169.254.0.0/16` without excepting it; `169.254.170.23/32`, the EKS Pod Identity agent, may stand alone | `[]` |
 | `sandboxProfiles.profiles.<key>.egress` | The profile's egress zone | — |
 
 ```yaml
+egressZones:
+  gateways:
+    shared:
+      clusterIp: 172.20.0.51
+      egress:
+        - to: [{ ipBlock: { cidr: 0.0.0.0/0, except: [10.0.0.0/8, 172.16.0.0/12, 192.168.0.0/16, 169.254.0.0/16] } }]
+          ports: [{ protocol: TCP, port: 443 }]
 # apiServerCidrs from: kubectl -n default get svc kubernetes -o jsonpath='{.spec.clusterIP}'
 sandboxProfiles:
   apiServerCidrs: ["172.20.0.1/32"]
@@ -875,21 +882,25 @@ this feature exists to remove.
 ### Egress zones
 
 A profile's `egress` makes it an egress zone: its sandboxes reach the outside
-only through one zone gateway, an Envoy Deployment. The gateway asks the
-backend's ext_authz service about every request. Choose the gateway with one of
-these settings:
+only through the zone gateway that `egress.gateway` names, an Envoy Deployment
+in `egressZones.gateways`. One gateway serves every zone that names it. The
+gateway asks the backend's ext_authz service about every request, and the
+backend checks the request against the caller pod's own zone. For each zone the
+chart sets these from its gateway:
 
-- `gateway: shared` uses the shared zone gateway. The chart sets
-  `sharedGateway`, `gatewayHost` and `clusterIp`, and `proxyUrl` unless the
-  zone sets `dns: gateway`.
-- `gateway: {clusterIp, ...}` is the zone's own gateway, which this chart
-  deploys unless `gateway.enabled` is false. The chart sets `gatewayHost`
-  (`<key>-gateway.<gateways.namespace>.svc.cluster.local`),
-  `gateway.tlsSecret` (`<gateway>-tls`), `relayUpstream` when it has
-  `services`, and `hostAliases` (the route hosts) and `caConfigMap`
-  (`egressZones.ca.configMap`) when it has `routes`.
-- `gateway: {enabled: false, clusterIp, ...}` with `networkPolicy` selects a
-  gateway you run elsewhere.
+- `gatewayHost` and `clusterIp`;
+- `proxyUrl` (`http://<gateway>:3128`), unless the zone sets `dns: gateway` or
+  is sealed;
+- `relayUpstream`, when the zone has `services`;
+- `hostAliases` (the route hosts) and `caConfigMap` (`egressZones.ca.configMap`),
+  when the zone has `routes`.
+
+A gateway with `enabled: false` is one you run elsewhere: give it `host`,
+`clusterIp` and `networkPolicy` (`gatewayNamespace`, `gatewayPodLabels`,
+`ports`). Its `ext_authz` calls must send its entry name as
+`x-moatless-gateway`, and as `authorization` `Bearer` with the hex SHA-256 of
+the `egressZones.authz.tokenSecret` value, a newline and the name. Otherwise
+the backend refuses every check as unauthenticated.
 
 A NetworkPolicy is additive, so any other policy that selects zone pods and
 allows egress gives them a route around the gateway. With zones defined,
@@ -911,7 +922,7 @@ later. The guard checks `networking.k8s.io` NetworkPolicies only: on Cilium, a
 |-------|------------|
 | `none` (default) | Nothing resolves. The backend adds `hostAliases` for what the pod needs. |
 | `cluster` | The cluster DNS, through `egressZones.sandboxDnsEgress`. |
-| `gateway` | The gateway's resolver answers every outside name with the gateway's IP, so a tool that ignores `HTTPS_PROXY` still reaches it. Needs the shared gateway or a gateway this chart deploys. |
+| `gateway` | The gateway's resolver answers every outside name with the gateway's IP, so a tool that ignores `HTTPS_PROXY` still reaches it. Needs a gateway this chart deploys. |
 
 `egress.hostSets` adds named `sandboxProfiles.hostSets` lists to
 `allowedHosts`. `sandboxProfiles.defaults` applies to every zone that is not
@@ -932,32 +943,38 @@ leave them all out with `DoesNotExist` on that key. It gives a zone pod
 
 The backend serves the `ext_authz` service on `egressZones.authz.port`
 (default 50053) and does not use the sandbox gRPC port for it. No sandbox
-policy admits this port. Each gateway sets these in its `ext_authz` filter:
+policy admits this port. Each gateway sends this gRPC metadata with every check:
 
-- `initial_metadata` `authorization: Bearer <token>`, where the token is the
-  Secret key that `egressZones.authz.tokenSecret` names;
-- on a zone's own gateway, the context extension `zone: <profile>`, and
-  `with_request_body` with `allow_partial_message: false` and a
-  `max_request_bytes` at least the largest service body limit. The backend
-  refuses a `/proxy/{service}` request whose body arrives incomplete.
+- `x-moatless-gateway: <name>`, its key in `egressZones.gateways`;
+- `authorization: Bearer <token>`, where the token is the hex SHA-256 of the
+  `egressZones.authz.tokenSecret` value, a newline and the gateway's name. The
+  `render-config` init container derives it, so a gateway holds only its own
+  token and cannot pass for another gateway.
 
-The backend identifies the caller as the Running sandbox pod at the source IP.
-A request without the `zone` extension takes the zone from that pod's network
-profile, and that zone must set `sharedGateway`. Then:
+A route chain also sets the context extension `route: <host>`, and the relay
+sets `relay: "true"`; a check with neither is a pass-through. A route and the
+relay use `with_request_body` with `allow_partial_message: false` and a
+`max_request_bytes` at least the largest service body limit. The backend
+refuses a `/proxy/{service}` request whose body arrives incomplete.
+
+The backend identifies the caller as the Running sandbox pod at the source IP,
+and takes the zone from that pod's network profile. A pod whose profile is no
+zone is refused as `not_zoned`, and one whose zone names another gateway as
+`wrong_gateway`. Then:
 
 - Every gateway admits a pod whose profile its Workspace's grant names, or,
   when the Workspace has no grant naming a profile, one of the
   `roleDefaults` profiles. Anything else is refused as `not_granted`, so a
   revoked grant takes effect at the next request.
-- A shared zone refuses `relayUpstream`: its gateway serves no relay.
 - A `sealed` zone is for a gateway that holds credentials. It takes no
-  `defaults`, needs `dns: none` and its own gateway, and refuses `observe`,
+  `defaults`, needs `dns: none` and a gateway no unsealed zone names, gets no
+  `proxyUrl`, and refuses `observe`,
   `dockerAccess` and Kubernetes access. Its sandboxes get no user secrets and
   no `K8S_SANDBOX_EXTRA_ENV`, and no role default may name it.
 - A `CONNECT` tunnel opens only to a port in `allowedPorts` (default `[443]`)
   and a host in `allowedHosts` or the grant's `egressHosts`. An entry is an
-  exact host, or `.domain` for the domain and its subdomains. Every shared
-  zone also reaches the workspace bucket's virtual-hosted name, so workspace
+  exact host, or `.domain` for the domain and its subdomains. Every zone
+  also reaches the workspace bucket's virtual-hosted name, so workspace
   sync needs no entry; another bucket stays refused. A bucket name with a dot
   has no such name, so its zones cannot sync. A refusal is
   logged and counted in `moatless_egress_authz_total` with the outcome
@@ -973,26 +990,40 @@ A zone with `proxyUrl` sets `HTTPS_PROXY`, `NO_PROXY` (`noProxy`, or the
 backend's default), the JVM's `JAVA_TOOL_OPTIONS` proxy flags, and the same
 proxy env on the `dind` sidecar.
 
-#### The shared zone gateway
+#### The chart's zone gateways
 
-With `egressZones.sharedGateway.enabled`, the chart renders these in
-`egressZones.gateways.namespace`: a ServiceAccount with no token, the Envoy
-ConfigMap, a Deployment, a Service at `sharedGateway.clusterIp` on port 3128, a
-PodDisruptionBudget and a NetworkPolicy. The gateway holds no credential. It
-answers 403 on port 3128 to any request other than `CONNECT`, and 503 when
-the backend is unreachable. It resolves a host only after the backend allows the tunnel.
+For each `egressZones.gateways` entry a zone names, unless it sets
+`enabled: false`, the chart renders these in `egressZones.gatewayDefaults.namespace`
+(default `moatless-gateways`): a ServiceAccount, the Envoy ConfigMap, a
+Deployment, a Service at its `clusterIp`, a PodDisruptionBudget and a
+NetworkPolicy that admits its zones' pods. Its settings default to
+`egressZones.gatewayDefaults`. Envoy listens on what its zones need:
 
-`sharedGateway.egress` holds the destinations tunnels may reach, for example
-`0.0.0.0/0` on 443 except RFC 1918. Scale the Deployment to 0 to stop all
-outbound HTTPS from the shared zones; in-cluster traffic keeps working.
+| Port | Listener | When |
+|------|----------|------|
+| 3128 | `CONNECT` tunnels | a zone without `dns: gateway` that is not sealed |
+| 443, or 8443 without `dns: gateway` | TLS: each zone's routes, then pass-through by SNI with `dns: gateway` | a zone with `routes` or `dns: gateway` |
+| 8080 | the `services` relay | a zone with `services` |
+| 80 and 53 | plain HTTP by `Host`, and the resolver | a zone with `dns: gateway` |
+
+The Service maps 443 to the TLS listener. Two zones on one gateway that name one
+route host must define that route alike, or the render fails. A sealed zone
+needs a gateway that no unsealed zone names. On 3128 the gateway answers 403 to
+any request other than `CONNECT`, and resolves a host only after the backend
+allows the tunnel. It answers 503 when the backend is unreachable.
+
+The gateway's `egress` holds the destinations its tunnels, pass-through hosts,
+routes and services reach, for example `0.0.0.0/0` on 443 except RFC 1918.
+Scale its Deployment to 0 to stop all outbound traffic of its zones; in-cluster
+traffic keeps working.
 
 With `dns: gateway`, on either gateway:
 
 - The zone's pods use their gateway's IP as their only nameserver. A CoreDNS
   sidecar resolves the cluster domain and the resolver's `passthroughDomains`
   through the cluster DNS, and answers every other name with the gateway's IP.
-  The resolver is `sharedGateway.resolver`, or `gateway.resolver` on a zone's
-  own gateway.
+  The resolver is the gateway's `resolver`, by default
+  `egressZones.gatewayDefaults.resolver`.
   It returns no AAAA or HTTPS records. No other query leaves the cluster.
 - Envoy also listens on 443 and 80. On 443 the backend checks the TLS SNI and
   the connection passes through untouched. On 80 it checks the `Host`. Both
@@ -1000,12 +1031,17 @@ With `dns: gateway`, on either gateway:
   tool works without a proxy setting. Plain HTTP
   also needs port 80 in the zone's `allowedPorts` and in the gateway's egress,
   or it passes the check and then times out at the gateway's NetworkPolicy.
-- On a zone's own gateway, the TLS listener moves from 8443 to 443. A host
-  with a route is terminated there as before; any other SNI passes through.
-  Each pass-through check names the zone in the gRPC metadata
-  `x-moatless-forward-zone`. `gateway.egress` must allow what the pass-through
-  hosts need, and `gateway.idleTimeout` defaults to `sharedGateway.idleTimeout`.
+- The TLS listener moves from 8443 to 443. A host with a route is terminated
+  there as before; any other SNI passes through. The gateway's `egress` must
+  allow what the pass-through hosts need.
 - A ClientHello without SNI is refused as `no_host_name`, even when observing.
+- A pass-through name that resolves only into `egressZones.forwardRefusedCidrs`
+  fails to resolve, so an allowed name cannot reach `169.254.169.254` or a
+  cluster address. The default refuses RFC 1918, `100.64.0.0/10`, loopback,
+  link-local and their IPv6 forms. Add the pod and Service CIDRs when they lie
+  outside these ranges. A pass-through host on a private address, such as an
+  AWS interface VPC endpoint with private DNS, needs its range left out:
+  setting `forwardRefusedCidrs` replaces the whole list.
 - The gateway pod sets the safe sysctl `net.ipv4.ip_unprivileged_port_start=0`
   to bind 443, 80 and 53 without root.
 - List in `passthroughDomains` every domain a zone reaches by name without
@@ -1013,23 +1049,27 @@ With `dns: gateway`, on either gateway:
   addresses, so the zone's NetworkPolicy must allow those.
 - Scaling the gateway to 0 also stops the zone's DNS, including cluster names.
 
-#### The chart's zone gateway
+#### Routes
 
-With `gateway.enabled`, the chart renders these in `egressZones.gateways.namespace`
-(default `moatless-gateways`): a ServiceAccount, the Envoy ConfigMap, a
-Deployment, a Service at `gateway.clusterIp`, a PodDisruptionBudget and a
-NetworkPolicy. With `egressZones.ca.issuer` it also renders the gateway's
-cert-manager Certificate, named `gateway.tlsSecret`, for the gateway's host
-and its route hosts.
+With `egressZones.ca.issuer` the chart also renders each gateway's cert-manager
+Certificate, named its `tlsSecret` (default `<gateway name>-tls`), for the
+gateway's host and every route host of its zones.
 
-Each `gateway.routes` entry is one host, which the zone's pods reach by
+Each `egress.routes` entry is one host, which the zone's pods reach by
 `hostAliases`. Envoy does these steps for a request to it:
 
-1. Terminates TLS with `gateway.tlsSecret`, chosen by SNI. A host with no route
+1. Terminates TLS with the gateway's `tlsSecret`, chosen by SNI. A host with no route
    fails the handshake. A request whose `Host` is not that route's host gets
    404 from Envoy, and the backend refuses it as `host_not_route`.
 2. Asks the backend's ext_authz service, sending the body unless the route
    sets `sendBody: false`. It answers 503 when the backend is unreachable.
+   A route with `methods`, such as `[GET, HEAD]`, gets 405 for any other
+   method, refused as `method_not_allowed`. A pass-through host shows the
+   gateway no method, so make a host that accepts writes, such as a package
+   registry, a route with `methods` to keep the zone from publishing to it.
+   A `CONNECT` tunnel or a pass-through to a route host is refused as
+   `route_host_forwarded`, even when the zone observes, so a tool that ignores
+   `NO_PROXY` cannot go around the route.
 3. Sets the route's `credential.header` from
    `/var/run/zone-credentials/<file>.yaml`, replacing the sandbox's own value.
 4. Forwards to `upstream` over TLS, checking the certificate for the host.
@@ -1038,7 +1078,7 @@ Each `gateway.routes` entry is one host, which the zone's pods reach by
 
 A route with `awsSigning` replaces step 3: Envoy signs the request with SigV4
 as the account its key ID names. `awsSigning.accounts` defaults to
-`gateway.awsAccounts`. The sandbox signs with placeholder profiles, for
+the gateway's `awsAccounts`. The sandbox signs with placeholder profiles, for
 example a credentials file in the `egressZones.ca.configMap` that `env` names:
 
 ```ini
@@ -1061,9 +1101,9 @@ A route with neither `credential` nor `awsSigning` carries a user's network
 secret, a secret bound to hosts with `moat secret set --host`. The sandbox
 holds a placeholder, and the backend's ext_authz answer replaces it in a
 request header to a bound host. Such a route sets only `host` and `upstream`,
-and the gateway needs egress to the upstream in `gateway.egress`, for example
+and the gateway needs egress to the upstream in the gateway's `egress`, for example
 443 to `0.0.0.0/0` except RFC 1918. The gateway needs no Pod Identity for such
-a route; without `gateway.serviceAccount.name` its ServiceAccount takes the
+a route; without the gateway's `serviceAccount.name` its ServiceAccount takes the
 gateway's name.
 
 The same kind of route carries the workspace snapshots of a zone with no DNS.
@@ -1079,11 +1119,11 @@ longer `timeout`, for the bucket's virtual-hosted name:
 ```
 
 `sendBody: false` sends the backend's `ext_authz` check no body for that route,
-so a restic pack larger than `gateway.maxRequestBytes` is not refused. The
+so a restic pack larger than the gateway's `maxRequestBytes` is not refused. The
 backend still checks the caller and the `Host`. It cannot see a network
 secret placeholder in that route's body.
 
-`gateway.services` adds a plain-HTTP listener on 8080 for the sandbox's service
+A zone's `services` add a plain-HTTP listener on 8080 for the sandbox's service
 relay, at the derived `relayUpstream`. Envoy strips `/proxy/<name>`, and the
 backend's ext_authz answer adds the credential, as the backend's own service
 proxy would. A service whose credential goes in the query string is refused.
@@ -1092,14 +1132,14 @@ Create these before you enable a gateway:
 
 - The zone CA: the `egressZones.ca.configMap` ConfigMap holding `ca.crt` in
   the sandbox namespace, and the `egressZones.ca.issuer` that signs with it in
-  the gateway namespace. Without an issuer, create `gateway.tlsSecret`, a
+  the gateway namespace. Without an issuer, create the gateway's `tlsSecret`, a
   `kubernetes.io/tls` Secret whose certificate covers the gateway's host and
   every route host.
 - The `egressZones.authz.tokenSecret` Secret in the gateway namespace too. The
   token must be URL-safe: `openssl rand -hex 32`.
-- The namespace, or set `egressZones.gateways.createNamespace`.
+- The namespace, or set `egressZones.gatewayDefaults.createNamespace`.
 
-A credential file is an Envoy SDS file that a sidecar in `gateway.extraContainers`
+A credential file is an Envoy SDS file that a sidecar in the gateway's `extraContainers`
 writes to the `credentials` volume. Envoy reloads it when the file is moved
 into place, so write a temporary file and rename it:
 
@@ -1111,8 +1151,8 @@ resources:
 ```
 
 Envoy serves no route until every credential file exists.
-`gateway.egress` adds the NetworkPolicy rules the sidecars need, and
-`egressZones.gateways.dnsEgress` holds the DNS rule.
+the gateway's `egress` adds the NetworkPolicy rules the sidecars need, and
+`egressZones.gatewayDefaults.dnsEgress` holds the DNS rule.
 
 ### Ingress Parameters
 

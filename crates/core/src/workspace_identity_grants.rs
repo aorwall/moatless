@@ -369,7 +369,7 @@ mod tests {
             match key {
                 "SANDBOX_PROFILES" => Some(
                     r#"{"smoke":{"serviceAccount":"moatless-smoke",
-                        "zone":{"gatewayHost":"g","clusterIp":"172.20.200.10"}},
+                        "zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"172.20.200.10"}},
                         "cluster-reader":{"serviceAccount":"moatless-cluster-reader"}}"#,
                 ),
                 "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20"),

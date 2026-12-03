@@ -1,0 +1,31 @@
+# Two zones on one gateway, one steered by DNS: CONNECT for the other, TLS
+# pass-through and a resolver for the steered one.
+# expect: {"address_prefix":"10.0.0.0","prefix_len":8}
+# expect: {"address_prefix":"100.120.0.0","prefix_len":14}
+# expect: name: forward
+# expect: name: tls_checked
+# expect: {key: x-moatless-gateway, value: "shared"}
+# expect: values: ["team","user"]
+# expect: \"proxyUrl\":\"http://shared-gateway.moatless-gateways.svc.cluster.local:3128\"
+# reject: x-moatless-forward-zone
+# reject: context_extensions
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    shared:
+      clusterIp: 172.20.0.51
+  forwardRefusedCidrs: [10.0.0.0/8, 100.120.0.0/14]
+sandboxProfiles:
+  profiles:
+    user:
+      egress:
+        gateway: shared
+        dns: gateway
+        allowedHosts: [pypi.org]
+    team:
+      egress:
+        gateway: shared
+        allowedHosts: [pypi.org]

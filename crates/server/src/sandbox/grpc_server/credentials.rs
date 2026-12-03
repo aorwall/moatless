@@ -358,8 +358,8 @@ mod tests {
     fn zones() -> SandboxProfiles {
         SandboxProfiles::from_env(|key| match key {
             "SANDBOX_PROFILES" => Some(
-                r#"{"obs":{"serviceAccount":"o","zone":{"gatewayHost":"g","clusterIp":"172.20.0.50","sealed":true}},
-                    "user":{"serviceAccount":"u","zone":{"gatewayHost":"g","clusterIp":"172.20.0.51"}},
+                r#"{"obs":{"serviceAccount":"o","zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"172.20.0.50","sealed":true}},
+                    "user":{"serviceAccount":"u","zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"172.20.0.51"}},
                     "cluster-reader":{"serviceAccount":"r"}}"#
                     .to_string(),
             ),

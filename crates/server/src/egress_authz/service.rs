@@ -21,17 +21,16 @@ use crate::service_proxy::{ServiceProxyError, ServiceProxyGateway, injected_head
 /// One request as the gateway's `CheckRequest` describes it.
 #[derive(Debug, Clone)]
 pub(crate) struct ZoneRequest {
-    /// The gateway's `zone` context extension or [`FORWARD_ZONE_METADATA`];
-    /// `None` from the shared zone gateway.
-    ///
-    /// [`FORWARD_ZONE_METADATA`]: super::grpc::FORWARD_ZONE_METADATA
-    pub zone: Option<String>,
-    /// The gateway passes the connection on as it came: the shared zone
-    /// gateway, or a zone gateway's pass-through listener.
+    /// The authenticated name of the gateway that asks.
+    pub gateway: String,
+    /// The gateway passes the connection on as it came: a `CONNECT`, a TLS
+    /// connection by its SNI, or plain HTTP by its Host.
     pub pass_through: bool,
     /// The gateway's `route` context extension: the host whose SNI chose the
     /// filter chain. `None` on the relay listener and on pass-through.
     pub route: Option<String>,
+    /// The methods [`Self::route`] admits; `None` admits every method.
+    pub route_methods: Option<Vec<String>>,
     pub source: IpAddr,
     /// `:authority`, with or without a port, or a TLS `ClientHello`'s SNI.
     pub host: String,
@@ -72,14 +71,16 @@ pub(crate) enum Verdict {
 /// `moatless_egress_authz_total` names it.
 #[derive(Debug, thiserror::Error)]
 enum Refusal {
-    #[error("The gateway names zone `{0}`, which SANDBOX_PROFILES does not define")]
-    UnknownZone(String),
     #[error("No Running sandbox pod has this request's source address")]
     UnknownCaller,
-    #[error("This sandbox's network profile is not the `{0}` zone")]
-    WrongProfile(String),
-    #[error("This sandbox's network profile names no zone the shared zone gateway serves")]
-    NotShared,
+    #[error("This sandbox's network profile is no egress zone")]
+    NotZoned,
+    #[error("The `{zone}` zone is served by the `{expected}` gateway, not `{gateway}`")]
+    WrongGateway {
+        zone: String,
+        expected: String,
+        gateway: String,
+    },
     #[error("The request names no host: a TLS ClientHello without SNI, or HTTP without Host")]
     NoHostName,
     #[error("{0}")]
@@ -92,6 +93,16 @@ enum Refusal {
     HostNotAllowed { zone: String, host: String },
     #[error("This connection's TLS server name is {route}, but its request names {host}")]
     HostNotRoute { route: String, host: String },
+    #[error("Route {route} admits only {allowed}, not {method}")]
+    MethodNotAllowed {
+        route: String,
+        method: String,
+        allowed: String,
+    },
+    #[error(
+        "{host} is a route of this zone, so it is reached only through the route, not a tunnel"
+    )]
+    RouteHostForwarded { host: String },
     #[error("The `{zone}` zone opens no tunnel to port {port}")]
     PortNotAllowed { zone: String, port: String },
     #[error(
@@ -110,16 +121,17 @@ enum Refusal {
 impl Refusal {
     fn reason(&self) -> &'static str {
         match self {
-            Self::UnknownZone(_) => "unknown_zone",
             Self::UnknownCaller => "unknown_caller",
-            Self::WrongProfile(_) => "wrong_profile",
-            Self::NotShared => "not_shared",
+            Self::NotZoned => "not_zoned",
+            Self::WrongGateway { .. } => "wrong_gateway",
             Self::NoHostName => "no_host_name",
             Self::Caller(CallerError::Upstream(_)) | Self::Lookup(_) => "lookup_failed",
             Self::Caller(_) => "sandbox_gone",
             Self::NotGranted(_) => "not_granted",
             Self::HostNotAllowed { .. } => "host_not_allowed",
             Self::HostNotRoute { .. } => "host_not_route",
+            Self::MethodNotAllowed { .. } => "method_not_allowed",
+            Self::RouteHostForwarded { .. } => "route_host_forwarded",
             Self::PortNotAllowed { .. } => "port_not_allowed",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
@@ -137,6 +149,7 @@ impl Refusal {
             Self::Service(ServiceProxyError::UnknownService(_)) => 404,
             Self::Service(ServiceProxyError::TooLarge(_)) => 413,
             Self::Service(ServiceProxyError::BadPath(_)) | Self::IncompleteBody => 400,
+            Self::MethodNotAllowed { .. } => 405,
             _ => 403,
         }
     }
@@ -165,16 +178,13 @@ pub(crate) struct EgressAuthz {
     services: Option<Arc<ServiceProxyGateway>>,
     /// `None` refuses every request that carries a network secret placeholder.
     network_secrets: Option<Arc<NetworkSecrets>>,
-    /// The workspace bucket's host, which every shared zone tunnels to: the
+    /// The workspace bucket's host, which every zone may tunnel to: the
     /// sandbox's workspace sync calls it with credentials scoped to its task.
     storage_host: Option<String>,
 }
 
 /// The path prefix a zone gateway serves service proxies under.
 const PROXY_PREFIX: &str = "/proxy/";
-
-/// The `zone` metric label of a shared-gateway request whose zone is unknown.
-const SHARED_LABEL: &str = "shared";
 
 /// What a request turned out to be, filled as [`EgressAuthz::decide`] learns
 /// it, for the log and the metric.
@@ -205,7 +215,7 @@ impl EgressAuthz {
         }
     }
 
-    /// Lets every shared zone tunnel to `host` (see [`Self::storage_host`]).
+    /// Lets every zone tunnel to `host` (see [`Self::storage_host`]).
     pub(crate) fn with_storage_host(mut self, host: Option<String>) -> Self {
         self.storage_host = host;
         self
@@ -214,12 +224,13 @@ impl EgressAuthz {
     /// Decides `request`, logging and counting a refusal once.
     pub(crate) async fn check(&self, request: &ZoneRequest) -> Verdict {
         let mut seen = Seen {
-            zone: request.zone.clone(),
+            zone: None,
             sandbox: None,
             observed: None,
         };
         let outcome = self.decide(request, &mut seen).await;
-        let zone = seen.zone.unwrap_or_else(|| SHARED_LABEL.to_string());
+        // Before the caller is known, the gateway stands in for its zone.
+        let zone = seen.zone.unwrap_or_else(|| request.gateway.clone());
         let host = host_only(&request.host).to_string();
         match outcome {
             Ok((headers, remove)) => {
@@ -271,38 +282,24 @@ impl EgressAuthz {
         request: &ZoneRequest,
         seen: &mut Seen,
     ) -> Result<(Vec<(String, String)>, Vec<String>), Refusal> {
-        let named = match &request.zone {
-            Some(name) => Some((
-                name,
-                self.profiles
-                    .zone(name)
-                    .ok_or_else(|| Refusal::UnknownZone(name.clone()))?,
-            )),
-            None => None,
-        };
         let pod = self
             .pods
             .running_at(request.source)
             .await
             .map_err(Refusal::Lookup)?
             .ok_or(Refusal::UnknownCaller)?;
-        let (name, zone) = if let Some((name, zone)) = named {
-            if pod.network_profile.as_deref() != Some(name.as_str()) {
-                return Err(Refusal::WrongProfile(name.clone()));
-            }
-            (name.clone(), zone)
-        } else {
-            // Deliberately the pod's own profile rather than a gateway setting:
-            // one gateway serves every shared zone.
-            let profile = pod.network_profile.clone().ok_or(Refusal::NotShared)?;
-            let zone = self
-                .profiles
-                .zone(&profile)
-                .filter(|zone| zone.shared_gateway)
-                .ok_or(Refusal::NotShared)?;
-            (profile, zone)
-        };
+        // Deliberately the pod's own profile rather than anything the gateway
+        // says: one gateway serves several zones.
+        let name = pod.network_profile.clone().ok_or(Refusal::NotZoned)?;
+        let zone = self.profiles.zone(&name).ok_or(Refusal::NotZoned)?;
         seen.zone = Some(name.clone());
+        if zone.gateway != request.gateway {
+            return Err(Refusal::WrongGateway {
+                zone: name,
+                expected: zone.gateway.clone(),
+                gateway: request.gateway.clone(),
+            });
+        }
         let scope = seen.sandbox.insert(
             self.callers
                 .sandbox(&pod.sandbox_id)
@@ -330,6 +327,13 @@ impl EgressAuthz {
             if host.is_empty() {
                 return Err(Refusal::NoHostName);
             }
+            // Also refused when observing: a route's `methods` and credentials
+            // hold only on its route chain, which a tunnel would bypass.
+            if reaches(zone, host) {
+                return Err(Refusal::RouteHostForwarded {
+                    host: host.to_string(),
+                });
+            }
             if let Some(refusal) = self.tunnel_refusal(zone, &name, request, host, grant.as_ref()) {
                 if !zone.observes(chrono::Utc::now().date_naive()) {
                     return Err(refusal);
@@ -350,6 +354,15 @@ impl EgressAuthz {
                 return Err(Refusal::HostNotAllowed {
                     zone: name,
                     host: host.to_string(),
+                });
+            }
+            if let Some(allowed) = &request.route_methods
+                && !allowed.contains(&request.method)
+            {
+                return Err(Refusal::MethodNotAllowed {
+                    route: route.clone(),
+                    method: request.method.clone(),
+                    allowed: allowed.join(", "),
                 });
             }
         } else if host.eq_ignore_ascii_case(&zone.gateway_host)

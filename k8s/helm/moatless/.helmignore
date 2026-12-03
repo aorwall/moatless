@@ -16,3 +16,5 @@
 .idea/
 *.tmproj
 .vscode/
+# Render fixtures and their script.
+tests/

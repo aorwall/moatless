@@ -120,26 +120,29 @@ _Avoid_: integration (that is an **Adapter**)
 
 **Egress zone**:
 A **Sandbox profile**'s `egress`, whose Sandboxes reach the outside only
-through that zone's **Zone gateway**. `/etc/hosts` maps the
+through the **Zone gateway** it names. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
 `CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
 unless a zone that is not `sealed` sets `observe`: it then opens and is logged
 as one the zone would refuse, until the zone's `observeUntil` date.
 Every zone admits a pod only when its profile is its Workspace's granted one,
 or a **Role default** when the grant names none. A `sealed` zone's gateway
-holds credentials, so its pods have no DNS, no `dockerAccess` and no user
-secrets, and only a grant names it. Any other zone sets `dns`: `cluster`
+holds credentials, so its pods have no DNS, no `CONNECT` tunnel, no
+`dockerAccess` and no user secrets, it shares its gateway with no unsealed
+zone, and only a grant names it. Any other zone sets `dns`: `cluster`
 resolves through the cluster DNS, and `gateway` resolves every outside name to
 the zone's gateway, which forwards TLS by its SNI and plain HTTP by its
 `Host`, so a tool needs no proxy setting.
 _Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
 
 **Zone gateway**:
-The Envoy Deployment in front of one **Egress zone**, which the chart deploys
-when the zone sets `gateway.enabled`. It asks the backend's ext_authz service
-about each request, and adds the zone's credentials itself, so the Sandbox
-holds none. With `dns: gateway` it terminates TLS only for its routes and passes
-every other allowed host through by SNI.
+A named Envoy Deployment (`egressZones.gateways.<name>`) in front of every
+**Egress zone** that names it. It opens `CONNECT` tunnels, terminates TLS for
+its zones' routes, serves their **Service proxy** relay, and with
+`dns: gateway` passes every other allowed host through by SNI. It asks the
+backend's ext_authz service about each request with its own token, and adds
+route credentials itself, so the Sandbox holds none. The backend checks each
+request against the caller pod's own zone, which must name that gateway.
 
 **Network secret**:
 A user or global secret bound to hosts (`allowedHosts`). A pod holds a
@@ -151,13 +154,6 @@ hosts; a sandbox token cannot bind them, change such a secret, or write a
 global secret. No secret is bound to a GitHub or model API host, and none
 holds a GitHub token or Anthropic key under a key the backend does not strip.
 _Avoid_: proxied secret (that is a **Service proxy**'s credential)
-
-**Shared zone gateway**:
-One credential-free Envoy `CONNECT` proxy that serves every **Egress zone**
-with `gateway: shared`, which cannot be `sealed`. It names no zone in its check,
-so the backend takes the zone from the caller pod's profile. For a
-`dns: gateway` zone it also resolves names and forwards TLS and plain HTTP
-without terminating them.
 
 **Org sync**:
 The backend job that registers every repository of a configured GitHub

@@ -1,0 +1,28 @@
+# Two unsealed zones share a route host on a steered gateway: one chain, and
+# the pass-through filter keeps the address filter.
+# expect: "resolved_address_filter":{"ranges":[{"address_prefix":"0.0.0.0","prefix_len":8}
+# expect: {"address_prefix":"169.254.0.0","prefix_len":16}
+# expect: {"address_prefix":"fe80::","prefix_len":10}
+# expect: port_value: 443}
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: nonprod
+        dns: gateway
+        routes:
+          - {host: registry.example.com, upstream: {address: registry.example.com, port: 443}}
+    b:
+      egress:
+        gateway: nonprod
+        dns: cluster
+        routes:
+          - {host: registry.example.com, upstream: {address: registry.example.com, port: 443}}

@@ -1,0 +1,3 @@
+# fail: egressZones.sharedGateway is now egressZones.gateways.shared
+egressZones:
+  sharedGateway: {enabled: true, clusterIp: 172.20.0.51}

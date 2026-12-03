@@ -1,0 +1,4 @@
+# fail: egressZones.gateways.namespace is now egressZones.gatewayDefaults.namespace
+egressZones:
+  gateways:
+    namespace: moatless-gateways

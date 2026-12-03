@@ -1,24 +1,23 @@
 {{- include "moatless.normalizeProfiles" . }}
 {{- /*
-The zone gateway: one Envoy Deployment per zone whose `gateway.enabled` is
-true. It terminates TLS for each route host, asks the backend's ext_authz
-service about every request, adds a route's credential from a file a sidecar
-writes, and forwards to the route's upstream. When the zone sets `dns: gateway`,
-a CoreDNS sidecar answers the zone's lookups with the gateway's IP, and every
-other host passes through after a check, by SNI on 443 or by Host on 80.
+One Envoy Deployment per egressZones.gateways entry a zone names, unless the
+entry sets `enabled: false`. It serves every zone that names it: CONNECT
+tunnels, TLS terminated for each zone's routes, the zones' `services` relay,
+and pass-through by SNI and Host for zones with `dns: gateway`, whose lookups
+a CoreDNS sidecar answers with the gateway's IP. The backend checks every
+request against the caller pod's own zone.
 */}}
 {{- if .Values.kubernetes.enabled }}
-{{- $gateways := .Values.egressZones.gateways }}
-{{- $ns := $gateways.namespace | default .Release.Namespace }}
+{{- $defaults := .Values.egressZones.gatewayDefaults }}
+{{- $ns := $defaults.namespace | default .Release.Namespace }}
 {{- $sandboxNs := include "moatless.sandboxNamespace" . }}
 {{- $fullname := include "moatless.fullname" . }}
 {{- $authz := .Values.egressZones.authz }}
-{{- $shared := .Values.egressZones.sharedGateway }}
-{{- $enabled := list }}
-{{- range $profile, $zone := .Values.egressZones.zones }}
-{{- if and $zone.gateway $zone.gateway.enabled }}{{ $enabled = append $enabled $profile }}{{ end }}
+{{- $deployed := list }}
+{{- range $gwName, $gw := .Values.egressZones.servedGateways }}
+{{- if $gw.enabled }}{{ $deployed = append $deployed $gwName }}{{ end }}
 {{- end }}
-{{- if and (or $enabled .Values.egressZones.sharedGateway.enabled) $gateways.createNamespace }}
+{{- if and $deployed $defaults.createNamespace }}
 ---
 apiVersion: v1
 kind: Namespace
@@ -28,26 +27,21 @@ metadata:
     {{- include "moatless.labels" . | nindent 4 }}
     pod-security.kubernetes.io/enforce: restricted
 {{- end }}
-{{- range $profile, $zone := .Values.egressZones.zones }}
-{{- $gw := $zone.gateway | default dict }}
+{{- range $gwName, $gw := .Values.egressZones.servedGateways }}
 {{- if $gw.enabled }}
-{{- $name := include "moatless.zoneGatewayName" (list $profile $zone) }}
+{{- $name := $gw.name }}
 {{- $fqdn := printf "%s.%s.svc.cluster.local" $name $ns }}
-{{- if ne $zone.gatewayHost $fqdn }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.gatewayHost must be %s, the Service this chart creates" $profile $fqdn) }}
+{{- if ne $gw.host $fqdn }}
+{{- fail (printf "egressZones.gateways.%s.host must be %s, the Service this chart creates, or set enabled: false" $gwName $fqdn) }}
 {{- end }}
-{{- $tlsSecret := required (printf "sandboxProfiles.profiles.%s.egress.gateway.tlsSecret is required: the certificate for every route host" $profile) $gw.tlsSecret }}
-{{- $routes := $gw.routes | default list }}
-{{- $steer := eq $zone.dns "gateway" }}
-{{- if not (or $routes $gw.services $steer) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway needs routes, services or dns: gateway" $profile) }}
-{{- end }}
-{{- $resolver := $gw.resolver | default $shared.resolver }}
-{{- $envoyArgs := dict "profile" $profile "gateway" $gw "routes" $routes "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "steer" $steer "idleTimeout" ($gw.idleTimeout | default $shared.idleTimeout) }}
-{{- if and $gw.services (ne ($zone.relayUpstream | default "") (printf "http://%s:8080" $fqdn)) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.relayUpstream must be http://%s:8080 for gateway.services" $profile $fqdn) }}
-{{- end }}
-{{- $selector := dict "moatless.io/zone-gateway" $profile }}
+{{- $routes := $gw.routes }}
+{{- $steer := not (empty $gw.steer) }}
+{{- $connect := not (empty $gw.connect) }}
+{{- $https := or $routes $steer }}
+{{- $resolver := $gw.resolver | default $defaults.resolver }}
+{{- $idleTimeout := $gw.idleTimeout | default $defaults.idleTimeout }}
+{{- $envoyArgs := dict "gatewayName" $gwName "gateway" (merge (deepCopy $gw) (dict "dnsLookupFamily" $defaults.dnsLookupFamily)) "routes" $routes "services" $gw.services "steer" $steer "connect" $connect "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "idleTimeout" $idleTimeout "forwardRefusedCidrs" $.Values.egressZones.forwardRefusedCidrs }}
+{{- $selector := dict "moatless.io/zone-gateway" $gwName }}
 ---
 apiVersion: v1
 kind: ServiceAccount
@@ -72,11 +66,13 @@ metadata:
 data:
   envoy.yaml: |
     {{- include "moatless.zoneGatewayEnvoy" $envoyArgs | nindent 4 }}
+  {{- if $routes }}
   tls-sds.yaml: |
     {{- include "moatless.zoneGatewayTlsSds" . | nindent 4 }}
+  {{- end }}
   {{- if $steer }}
   Corefile: |
-    {{- include "moatless.zoneResolverCorefile" (dict "clusterIp" $zone.clusterIp "passthrough" ($resolver.passthroughDomains | default list)) | nindent 4 }}
+    {{- include "moatless.zoneResolverCorefile" (dict "clusterIp" $gw.clusterIp "passthrough" ($resolver.passthroughDomains | default list)) | nindent 4 }}
   {{- end }}
 ---
 apiVersion: apps/v1
@@ -88,7 +84,7 @@ metadata:
     {{- include "moatless.labels" $ | nindent 4 }}
     {{- toYaml $selector | nindent 4 }}
 spec:
-  replicas: {{ $gw.replicas | default 2 }}
+  replicas: {{ $gw.replicas | default $defaults.replicas | default 2 }}
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
@@ -98,7 +94,10 @@ spec:
         {{- include "moatless.labels" $ | nindent 8 }}
         {{- toYaml $selector | nindent 8 }}
       annotations:
-        checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" (merge (dict "authzHost" "" "authzPort" 0) $envoyArgs) | sha256sum }}
+        checksum/envoy: {{ include "moatless.zoneGatewayEnvoy" $envoyArgs | sha256sum }}
+        {{- if $steer }}
+        checksum/corefile: {{ include "moatless.zoneResolverCorefile" (dict "clusterIp" $gw.clusterIp "passthrough" ($resolver.passthroughDomains | default list)) | sha256sum }}
+        {{- end }}
     spec:
       serviceAccountName: {{ ($gw.serviceAccount).name | default $name }}
       # One node going away must not take every replica with it.
@@ -130,12 +129,14 @@ spec:
           - {name: net.ipv4.ip_unprivileged_port_start, value: "0"}
         {{- end }}
       initContainers:
-        # Envoy reads no env, so the authz token is written into its config
-        # here rather than kept in the ConfigMap. It lands in a YAML string,
-        # so only URL-safe characters are accepted: `openssl rand -hex 32`.
+        # Envoy reads no env, so the gateway's token is written into its config
+        # here rather than kept in the ConfigMap: SHA-256 of the authz token, a
+        # newline and the gateway's name, as the backend's `gateway_token`
+        # derives it. Deliberately not HMAC: the Envoy image has `sha256sum`
+        # and no `openssl`, and a name admits no byte a length extension adds.
         - name: render-config
-          image: "{{ $gateways.image.repository }}:{{ $gateways.image.tag }}"
-          imagePullPolicy: {{ $gateways.image.pullPolicy }}
+          image: "{{ $defaults.image.repository }}:{{ $defaults.image.tag }}"
+          imagePullPolicy: {{ $defaults.image.pullPolicy }}
           command:
             - sh
             - -c
@@ -146,9 +147,14 @@ spec:
                   echo "EGRESS_AUTHZ_TOKEN must be non-empty and URL-safe" >&2
                   exit 1 ;;
               esac
-              sed "s|@@EGRESS_AUTHZ_TOKEN@@|$EGRESS_AUTHZ_TOKEN|" /etc/envoy-template/envoy.yaml > /etc/envoy/envoy.yaml
+              token=$(printf '%s\n%s' "$EGRESS_AUTHZ_TOKEN" "$GATEWAY_NAME" | sha256sum | cut -d' ' -f1)
+              sed "s|@@EGRESS_AUTHZ_TOKEN@@|$token|" /etc/envoy-template/envoy.yaml > /etc/envoy/envoy.yaml
+              {{- if $routes }}
               cp /etc/envoy-template/tls-sds.yaml /etc/envoy/tls-sds.yaml
+              {{- end }}
           env:
+            - name: GATEWAY_NAME
+              value: {{ $gwName | quote }}
             - name: EGRESS_AUTHZ_TOKEN
               valueFrom:
                 secretKeyRef:
@@ -167,11 +173,16 @@ spec:
             - {name: envoy-config, mountPath: /etc/envoy}
       containers:
         - name: envoy
-          image: "{{ $gateways.image.repository }}:{{ $gateways.image.tag }}"
-          imagePullPolicy: {{ $gateways.image.pullPolicy }}
+          image: "{{ $defaults.image.repository }}:{{ $defaults.image.tag }}"
+          imagePullPolicy: {{ $defaults.image.pullPolicy }}
           command: [envoy, -c, /etc/envoy/envoy.yaml, --log-level, info]
           ports:
+            {{- if $connect }}
+            - {name: proxy, containerPort: 3128, protocol: TCP}
+            {{- end }}
+            {{- if $https }}
             - {name: https, containerPort: {{ ternary 443 8443 $steer }}, protocol: TCP}
+            {{- end }}
             {{- if $steer }}
             - {name: http, containerPort: 80, protocol: TCP}
             {{- end }}
@@ -192,10 +203,12 @@ spec:
             capabilities:
               drop: [ALL]
           resources:
-            {{- toYaml ($gw.resources | default $gateways.resources) | nindent 12 }}
+            {{- toYaml ($gw.resources | default $defaults.resources) | nindent 12 }}
           volumeMounts:
             - {name: envoy-config, mountPath: /etc/envoy, readOnly: true}
+            {{- if $routes }}
             - {name: tls, mountPath: /etc/envoy-tls, readOnly: true}
+            {{- end }}
             - {name: credentials, mountPath: /var/run/zone-credentials, readOnly: true}
         {{- if $steer }}
         {{- include "moatless.zoneResolverContainer" $resolver | nindent 8 }}
@@ -209,9 +222,11 @@ spec:
             name: {{ $name }}-envoy
         - name: envoy-config
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
+        {{- if $routes }}
         - name: tls
           secret:
-            secretName: {{ $tlsSecret }}
+            secretName: {{ $gw.tlsSecret }}
+        {{- end }}
         - name: credentials
           emptyDir: {medium: Memory, sizeLimit: 1Mi}
         {{- with $gw.extraVolumes }}
@@ -227,11 +242,16 @@ metadata:
     {{- include "moatless.labels" $ | nindent 4 }}
 spec:
   type: ClusterIP
-  clusterIP: {{ $zone.clusterIp }}
+  clusterIP: {{ $gw.clusterIp }}
   selector:
     {{- toYaml $selector | nindent 4 }}
   ports:
+    {{- if $connect }}
+    - {name: proxy, port: 3128, targetPort: proxy, protocol: TCP}
+    {{- end }}
+    {{- if $https }}
     - {name: https, port: 443, targetPort: https, protocol: TCP}
+    {{- end }}
     {{- if $gw.services }}
     - {name: relay, port: 8080, targetPort: relay, protocol: TCP}
     {{- end }}
@@ -253,21 +273,24 @@ spec:
   selector:
     matchLabels:
       {{- toYaml $selector | nindent 6 }}
+{{- if $routes }}
 {{- with $.Values.egressZones.ca.issuer }}
 ---
 # Signed by the zone CA; Envoy loads a renewal through SDS.
 apiVersion: cert-manager.io/v1
 kind: Certificate
 metadata:
-  name: {{ $tlsSecret }}
+  name: {{ $gw.tlsSecret }}
   namespace: {{ $ns }}
   labels:
     {{- include "moatless.labels" $ | nindent 4 }}
   annotations:
     argocd.argoproj.io/sync-options: SkipDryRunOnMissingResource=true
 spec:
-  secretName: {{ $tlsSecret }}
-  dnsNames: {{ prepend ($zone.hostAliases | default list) $zone.gatewayHost | toJson }}
+  secretName: {{ $gw.tlsSecret }}
+  {{- $dnsNames := list $gw.host }}
+  {{- range $routes }}{{ $dnsNames = append $dnsNames .host }}{{ end }}
+  dnsNames: {{ $dnsNames | uniq | toJson }}
   duration: 2160h
   renewBefore: 720h
   privateKey:
@@ -279,10 +302,11 @@ spec:
     kind: {{ .kind | default "Issuer" }}
     name: {{ required "egressZones.ca.issuer.name is required with egressZones.ca.issuer" .name }}
 {{- end }}
+{{- end }}
 ---
-# Only the zone's sandboxes reach the gateway; the gateway reaches the
-# backend's ext_authz port, DNS, and what `gateway.egress` adds, which for a
-# `dns: gateway` zone includes what its pass-through hosts need.
+# Only its zones' sandboxes reach the gateway; the gateway reaches the
+# backend's ext_authz port, DNS, and what `egress` adds: the upstreams of its
+# routes and services, and what its tunnels and pass-through hosts need.
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
 metadata:
@@ -301,10 +325,17 @@ spec:
             matchLabels:
               kubernetes.io/metadata.name: {{ $sandboxNs }}
           podSelector:
-            matchLabels:
-              moatless.io/network-profile: {{ $profile }}
+            matchExpressions:
+              - key: moatless.io/network-profile
+                operator: In
+                values: {{ $gw.zones | toJson }}
       ports:
+        {{- if $connect }}
+        - {protocol: TCP, port: 3128}
+        {{- end }}
+        {{- if $https }}
         - {protocol: TCP, port: {{ ternary 443 8443 $steer }}}
+        {{- end }}
         {{- if $gw.services }}
         - {protocol: TCP, port: 8080}
         {{- end }}
@@ -324,7 +355,7 @@ spec:
               app.kubernetes.io/component: backend
       ports:
         - {protocol: TCP, port: {{ $authz.port }}}
-    {{- with $gateways.dnsEgress }}
+    {{- with $defaults.dnsEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}
     {{- with $gw.egress }}

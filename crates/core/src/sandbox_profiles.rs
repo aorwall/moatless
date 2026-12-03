@@ -219,10 +219,10 @@ mod tests {
 
     const PROFILES: &str = r#"{
         "nonprod":{"serviceAccount":"moatless-nonprod","zone":{
-            "gatewayHost":"nonprod-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.52",
+            "gateway":"gw","gatewayHost":"nonprod-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.52",
             "dns":"gateway"}},
         "obs":{"serviceAccount":"moatless-obs","zone":{
-            "gatewayHost":"obs-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.50",
+            "gateway":"gw","gatewayHost":"obs-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.50",
             "hostAliases":["logs.eu-north-1.amazonaws.com"],"caConfigMap":"moatless-zone-ca",
             "sealed":true}},
         "reader":{"serviceAccount":"moatless-cluster-reader"}}"#;
@@ -302,7 +302,7 @@ mod tests {
     #[test]
     fn a_bad_zone_or_profile_is_refused_with_its_name() {
         let err = with(
-            r#"{"z":{"serviceAccount":"sa","zone":{"gatewayHost":"g","clusterIp":"10.0.0.1",
+            r#"{"z":{"serviceAccount":"sa","zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"10.0.0.1",
                 "sealed":true,"dns":"cluster"}}}"#,
             "",
         )

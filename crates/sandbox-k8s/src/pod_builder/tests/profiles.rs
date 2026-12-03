@@ -156,7 +156,7 @@ fn zone_config(sealed: bool, proxy_url: Option<&str>) -> Config {
         test_config(),
         &format!(
             r#"{{"smoke":{{"serviceAccount":"moatless-smoke","zone":{{
-            "gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
+            "gateway":"gw","gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
             "clusterIp":"172.20.200.10","relayUpstream":"http://smoke-gateway.moatless-gateways.svc.cluster.local:8080",
             "hostAliases":["api.example.com"],"caConfigMap":"zone-ca","env":{{"AWS_REGION":"eu-north-1"}},
             "sealed":{sealed}{proxy}}}}}}}"#
@@ -306,8 +306,8 @@ fn shared_zone_config_with(dns: &str) -> Config {
         test_config(),
         &format!(
             r#"{{"user":{{"serviceAccount":"moatless-user","zone":{{
-            "gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
-            "clusterIp":"172.20.0.51","sharedGateway":true,"dns":"{dns}",
+            "gateway":"gw","gatewayHost":"zone-gateway.moatless-gateways.svc.cluster.local",
+            "clusterIp":"172.20.0.51","dns":"{dns}",
             "proxyUrl":"http://zone-gateway.moatless-gateways.svc.cluster.local:3128",
             "noProxy":"localhost,.svc.cluster.local,10.0.0.0/8","allowedHosts":["pypi.org"]}}}}}}"#
         ),

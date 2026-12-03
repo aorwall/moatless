@@ -12,14 +12,17 @@ gRPC server.
 {{- $ns := include "moatless.sandboxNamespace" . }}
 {{- $fullname := include "moatless.fullname" . }}
 {{- range $profile, $zone := .Values.egressZones.zones }}
-{{- $policy := $zone.networkPolicy }}
-{{- if $zone.sharedGateway }}
-{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/shared-zone-gateway" "true") "ports" (list 3128) }}
-{{- else if and $zone.gateway $zone.gateway.enabled }}
-{{- $https := ternary 443 8443 (eq $zone.dns "gateway") }}
-{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gateways.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $profile) "ports" (ternary (list $https 8080) (list $https) (not (empty $zone.gateway.services))) }}
+{{- $gw := index $.Values.egressZones.servedGateways $zone.gateway }}
+{{- $policy := dict }}
+{{- if $gw.enabled }}
+{{- $ports := list }}
+{{- if $zone.proxyUrl }}{{ $ports = append $ports 3128 }}{{ end }}
+{{- if $zone.hostAliases }}{{ $ports = append $ports (ternary 443 8443 (not (empty $gw.steer))) }}{{ end }}
+{{- if $zone.relayUpstream }}{{ $ports = append $ports 8080 }}{{ end }}
+{{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gatewayDefaults.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $zone.gateway) "ports" $ports }}
+{{- else }}
+{{- $policy = required (printf "egressZones.gateways.%s sets enabled: false, so it needs networkPolicy: gatewayNamespace, gatewayPodLabels and ports" $zone.gateway) $gw.networkPolicy }}
 {{- end }}
-{{- $policy = required (printf "sandboxProfiles.profiles.%s.egress needs sharedGateway, gateway.enabled or networkPolicy" $profile) $policy }}
 ---
 apiVersion: networking.k8s.io/v1
 kind: NetworkPolicy
@@ -52,18 +55,21 @@ spec:
           port: {{ $.Values.backend.grpcPort }}
         - protocol: TCP
           port: 8080
+    {{- /* An empty ports list would admit every port. */}}
+    {{- if $policy.ports }}
     - to:
         - namespaceSelector:
             matchLabels:
-              kubernetes.io/metadata.name: {{ required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.gatewayNamespace is required" $profile) $policy.gatewayNamespace }}
+              kubernetes.io/metadata.name: {{ required (printf "egressZones.gateways.%s.networkPolicy.gatewayNamespace is required" $zone.gateway) $policy.gatewayNamespace }}
           podSelector:
             matchLabels:
-              {{- toYaml (required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.gatewayPodLabels is required" $profile) $policy.gatewayPodLabels) | nindent 14 }}
+              {{- toYaml (required (printf "egressZones.gateways.%s.networkPolicy.gatewayPodLabels is required" $zone.gateway) $policy.gatewayPodLabels) | nindent 14 }}
       ports:
-        {{- range (required (printf "sandboxProfiles.profiles.%s.egress.networkPolicy.ports is required" $profile) $policy.ports) }}
+        {{- range $policy.ports }}
         - protocol: TCP
           port: {{ . }}
         {{- end }}
+    {{- end }}
     {{- if eq $zone.dns "gateway" }}
     - to:
         - namespaceSelector:

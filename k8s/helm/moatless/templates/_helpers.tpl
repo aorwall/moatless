@@ -335,6 +335,15 @@ Fails on a values key this chart no longer reads, naming its replacement.
 {{- if or (hasKey .Values "sandboxAccess") (hasKey (.Values.egressZones | default dict) "zones") -}}
 {{- fail "sandboxAccess and egressZones.zones are now sandboxProfiles.profiles: one entry per profile, with `kubernetes` for its RBAC and `egress` for its zone (see the chart README)" -}}
 {{- end -}}
+{{- $ez := .Values.egressZones | default dict -}}
+{{- if hasKey $ez "sharedGateway" -}}
+{{- fail "egressZones.sharedGateway is now egressZones.gateways.shared, and a profile names it with egress.gateway: shared (see the chart README)" -}}
+{{- end -}}
+{{- range $key := list "namespace" "createNamespace" "image" "resources" "dnsEgress" -}}
+{{- if hasKey ($ez.gateways | default dict) $key -}}
+{{- fail (printf "egressZones.gateways.%s is now egressZones.gatewayDefaults.%s: egressZones.gateways holds one entry per named gateway" $key $key) -}}
+{{- end -}}
+{{- end -}}
 {{- if hasKey .Values "shadowDev" -}}
 {{- fail "shadowDev is now a sandboxProfiles profile: give it kubernetes.extraRoles (see the `dev` profile in the chart README)" -}}
 {{- end -}}
@@ -362,6 +371,52 @@ Fails on a values key this chart no longer reads, naming its replacement.
 {{- end -}}
 
 {{/*
+An IPv4 CIDR's first and last address as integers, in JSON; `{}` for IPv6.
+*/}}
+{{- define "moatless.ipv4Range" -}}
+{{- $parts := splitList "/" . -}}
+{{- $octets := splitList "." (index $parts 0) -}}
+{{- if eq (len $octets) 4 -}}
+{{- $ip := 0 -}}
+{{- range $octets }}{{ $ip = add (mul $ip 256) (int .) }}{{ end -}}
+{{- $size := 1 -}}
+{{- range until (sub 32 (ternary (index $parts 1 | int) 32 (eq (len $parts) 2)) | int) }}{{ $size = mul $size 2 }}{{ end -}}
+{{- $start := sub $ip (mod $ip $size) -}}
+{{- toJson (dict "start" $start "end" (sub (add $start $size) 1)) -}}
+{{- else -}}
+{}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Fails when an egress rule's ipBlock reaches 169.254.0.0/16, where the
+instance metadata service hands out the node's credentials, without
+excepting it. The EKS Pod Identity agent, 169.254.170.23/32, is allowed on
+its own. Takes a dict: rules, where.
+*/}}
+{{- define "moatless.refuseLinkLocalEgress" -}}
+{{- $where := .where -}}
+{{- $link := include "moatless.ipv4Range" "169.254.0.0/16" | fromJson -}}
+{{- range .rules }}
+{{- range .to | default list }}
+{{- with .ipBlock }}
+{{- $block := include "moatless.ipv4Range" .cidr | fromJson }}
+{{- if and $block (ne .cidr "169.254.170.23/32") (le $block.start $link.end) (ge $block.end $link.start) }}
+{{- $excepted := false }}
+{{- range .except | default list }}
+{{- $e := include "moatless.ipv4Range" . | fromJson }}
+{{- if and $e (le $e.start $link.start) (ge $e.end $link.end) }}{{ $excepted = true }}{{ end }}
+{{- end }}
+{{- if not $excepted }}
+{{- fail (printf "%s has an ipBlock %s that reaches 169.254.0.0/16, the instance metadata range: add it to except. Allow 169.254.170.23/32, the EKS Pod Identity agent, in its own ipBlock" $where .cidr) }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
 Fills `.Values.sandboxAccess` and `.Values.egressZones.zones`, which the
 templates read, from `sandboxProfiles`. Every template and helper that reads
 either calls this first; it runs once per render. It sets values in place
@@ -376,12 +431,20 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $hostSets := $sp.hostSets | default dict -}}
 {{- $defaults := $sp.defaults | default dict -}}
 {{- $defEgress := $defaults.egress | default dict -}}
-{{- $gwNs := (.Values.egressZones.gateways | default dict).namespace | default .Release.Namespace -}}
+{{- $gwDefaults := .Values.egressZones.gatewayDefaults | default dict -}}
+{{- $gwNs := $gwDefaults.namespace | default .Release.Namespace -}}
+{{- $gatewayValues := .Values.egressZones.gateways | default dict -}}
+{{- $gateways := dict -}}
 {{- $caConfigMap := (.Values.egressZones.ca | default dict).configMap | default "moatless-zone-ca" -}}
-{{- $removedZoneKeys := dict "privileged" "is now egress.sealed" "steerDns" "is now egress.dns: gateway" "hostAliases" "is derived from egress.gateway.routes" "clusterIp" "is now egress.gateway.clusterIp, or egressZones.sharedGateway.clusterIp with gateway: shared" "caConfigMap" "is now egressZones.ca.configMap" -}}
+{{- $removedZoneKeys := dict "privileged" "is now egress.sealed" "steerDns" "is now egress.dns: gateway" "hostAliases" "is derived from egress.routes" "clusterIp" "is now egressZones.gateways.<name>.clusterIp" "caConfigMap" "is now egressZones.ca.configMap" "sharedGateway" "is now gateway: <name>" "gatewayHost" "is now egressZones.gateways.<name>.host" "networkPolicy" "is now egressZones.gateways.<name>.networkPolicy" -}}
 {{- $access := dict -}}
 {{- $zones := dict -}}
+{{- include "moatless.refuseLinkLocalEgress" (dict "rules" ($defaults.extraEgress | default list) "where" "sandboxProfiles.defaults.extraEgress") -}}
+{{- $cidrs := list -}}
+{{- range ((.Values.networkPolicy | default dict).sandbox | default dict).extraAllowedCidrs | default list }}{{ $cidrs = append $cidrs (dict "ipBlock" (dict "cidr" .)) }}{{ end -}}
+{{- include "moatless.refuseLinkLocalEgress" (dict "rules" (list (dict "to" $cidrs)) "where" "networkPolicy.sandbox.extraAllowedCidrs") -}}
 {{- range $name, $p := $sp.profiles | default dict }}
+{{- include "moatless.refuseLinkLocalEgress" (dict "rules" ($p.extraEgress | default list) "where" (printf "sandboxProfiles.profiles.%s.extraEgress" $name)) }}
 {{- $k := $p.kubernetes | default dict }}
 {{- $sa := $p.serviceAccount | default (ternary $name (printf "moatless-%s" $name) (hasPrefix "moatless-" $name)) }}
 {{- $entry := dict "enabled" (ternary $p.enabled true (hasKey $p "enabled")) "access" ($k.access | default "none") "serviceAccount" $sa "serviceAccountAnnotations" ($p.serviceAccountAnnotations | default dict) "extraRules" ($k.extraRules | default list) "extraRoles" ($k.extraRoles | default list) "extraEgress" ($p.extraEgress | default list) }}
@@ -428,44 +491,89 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- if and $sealed (ne $dns "none") }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so its dns must be none: a lookup is a channel out around the gateway" $name) }}
 {{- end }}
-{{- $gw := $e.gateway }}
-{{- if eq (toString $gw) "shared" }}
-{{- if $sealed }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so it cannot use gateway: shared, whose gateway holds no credentials of its own" $name) }}
+{{- if kindIs "map" $e.gateway }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway is now a gateway name: move its settings to egressZones.gateways.<name>, and its routes and services to sandboxProfiles.profiles.%s.egress" $name $name) }}
 {{- end }}
-{{- $shared := $.Values.egressZones.sharedGateway | default dict }}
-{{- $fqdn := include "moatless.sharedZoneGatewayFqdn" $ }}
-{{- $_ := unset $e "gateway" }}
-{{- $_ := set $e "sharedGateway" true }}
-{{- $_ := set $e "gatewayHost" $fqdn }}
-{{- $_ := set $e "clusterIp" (required "egressZones.sharedGateway.clusterIp is required by a profile with gateway: shared" $shared.clusterIp) }}
-{{- /* With dns: gateway every name resolves to the gateway, so no tool needs HTTPS_PROXY. */}}
-{{- if ne $dns "gateway" }}{{ $_ := set $e "proxyUrl" (printf "http://%s:3128" $fqdn) }}{{ end }}
-{{- else if kindIs "map" $gw }}
-{{- $_ := set $gw "enabled" (ternary $gw.enabled true (hasKey $gw "enabled")) }}
-{{- $gwName := $gw.name | default (printf "%s-gateway" $name) | trunc 63 | trimSuffix "-" }}
-{{- $host := $e.gatewayHost | default (printf "%s.%s.svc.cluster.local" $gwName $gwNs) }}
-{{- $_ := set $e "gatewayHost" $host }}
-{{- $_ := set $e "clusterIp" (required (printf "sandboxProfiles.profiles.%s.egress.gateway.clusterIp is required: zone pods alias the gateway to it" $name) $gw.clusterIp) }}
-{{- if not $gw.tlsSecret }}{{ $_ := set $gw "tlsSecret" (printf "%s-tls" $gwName) }}{{ end }}
-{{- if and $gw.services (not $e.relayUpstream) }}{{ $_ := set $e "relayUpstream" (printf "http://%s:8080" $host) }}{{ end }}
+{{- $gwName := required (printf "sandboxProfiles.profiles.%s.egress.gateway is required: the egressZones.gateways entry that serves the zone" $name) $e.gateway | toString }}
+{{- if not (hasKey $gatewayValues $gwName) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway names %q, which egressZones.gateways does not define" $name $gwName) }}
+{{- end }}
+{{- $g := index $gateways $gwName | default dict }}
+{{- if not $g }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?$" $gwName) }}
+{{- fail (printf "egressZones.gateways.%s: a gateway name is lowercase letters, digits and dashes, since its token is derived from it" $gwName) }}
+{{- end }}
+{{- $g = deepCopy (index $gatewayValues $gwName | default dict) }}
+{{- $_ := set $g "gatewayName" $gwName }}
+{{- $_ := set $g "enabled" (ternary $g.enabled true (hasKey $g "enabled")) }}
+{{- $_ := set $g "name" ($g.name | default (printf "%s-gateway" $gwName) | trunc 63 | trimSuffix "-") }}
+{{- $_ := set $g "host" ($g.host | default (printf "%s.%s.svc.cluster.local" $g.name $gwNs)) }}
+{{- $_ := set $g "clusterIp" (required (printf "egressZones.gateways.%s.clusterIp is required: zone pods alias the gateway to it" $gwName) $g.clusterIp) }}
+{{- if not $g.tlsSecret }}{{ $_ := set $g "tlsSecret" (printf "%s-tls" $g.name) }}{{ end }}
+{{- $_ := set $g "zones" list }}
+{{- $_ := set $g "routes" list }}
+{{- $_ := set $g "services" list }}
+{{- end }}
+{{- $zoneRoutes := $e.routes | default list }}
+{{- $services := $e.services | default list }}
+{{- $_ := unset $e "routes" }}
+{{- $_ := unset $e "services" }}
+{{- $_ := set $e "gateway" $gwName }}
+{{- $_ := set $e "gatewayHost" $g.host }}
+{{- $_ := set $e "clusterIp" $g.clusterIp }}
+{{- if $services }}{{ $_ := set $e "relayUpstream" (printf "http://%s:8080" $g.host) }}{{ end }}
+{{- range $services }}
+{{- $s := . }}
+{{- range $g.services }}
+{{- if and (eq .name $s.name) (ne (toJson .) (toJson $s)) }}
+{{- fail (printf "egressZones.gateways.%s serves service %q for two zones with different settings: give one of them another name" $gwName $s.name) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $g "services" (append $g.services $s | uniq) }}
+{{- end }}
 {{- $aliases := list }}
-{{- range $gw.routes | default list }}
-{{- $aliases = append $aliases .host }}
-{{- if and .awsSigning (not .awsSigning.accounts) }}
-{{- $_ := set .awsSigning "accounts" (required (printf "sandboxProfiles.profiles.%s.egress.gateway route %s signs AWS requests but names no awsSigning.accounts and the gateway no awsAccounts" $name .host) $gw.awsAccounts) }}
+{{- range $zoneRoutes }}
+{{- $r := deepCopy . }}
+{{- $aliases = append $aliases $r.host }}
+{{- range $r.methods | default list }}
+{{- if not (regexMatch "^[A-Z]+$" (toString .)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: methods entry %q is not an upper-case HTTP method" $name $r.host (toString .)) }}
 {{- end }}
+{{- end }}
+{{- if and $r.awsSigning (not $r.awsSigning.accounts) }}
+{{- $_ := set $r.awsSigning "accounts" (required (printf "sandboxProfiles.profiles.%s.egress route %s signs AWS requests but names no awsSigning.accounts and egressZones.gateways.%s no awsAccounts" $name $r.host $gwName) $g.awsAccounts) }}
+{{- end }}
+{{- $same := false }}
+{{- range $g.routes }}
+{{- if eq .host $r.host }}
+{{- if ne (toJson .) (toJson $r) }}
+{{- fail (printf "egressZones.gateways.%s: two zones name route host %s with different settings; one gateway forwards a host one way" $gwName $r.host) }}
+{{- end }}
+{{- $same = true }}
+{{- end }}
+{{- end }}
+{{- if not $same }}{{ $_ := set $g "routes" (append $g.routes $r) }}{{ end }}
 {{- end }}
 {{- if $aliases }}
 {{- $_ := set $e "hostAliases" ($aliases | uniq) }}
 {{- $_ := set $e "caConfigMap" $caConfigMap }}
 {{- end }}
-{{- else }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress needs gateway: shared or a gateway map (enabled: false for a gateway outside this chart)" $name) }}
+{{- /* With dns: gateway every name resolves to the gateway, so no tool needs HTTPS_PROXY. A sealed zone tunnels nowhere. */}}
+{{- $connect := and (ne $dns "gateway") (not $sealed) }}
+{{- if $connect }}{{ $_ := set $e "proxyUrl" (printf "http://%s:3128" $g.host) }}{{ end }}
+{{- if and (eq $dns "gateway") (not $g.enabled) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress sets dns: gateway, which needs a gateway this chart deploys" $name) }}
 {{- end }}
-{{- if and (eq $dns "gateway") (not (or $e.sharedGateway $gw.enabled)) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress sets dns: gateway, which needs gateway: shared or a gateway this chart deploys" $name) }}
+{{- range $other := $g.zones }}
+{{- if ne $sealed (index $zones $other).sealed }}
+{{- fail (printf "egressZones.gateways.%s serves the sealed and the unsealed zones %s and %s: give a sealed zone a gateway of its own" $gwName $name $other) }}
 {{- end }}
+{{- end }}
+{{- $_ := set $e "sealed" $sealed }}
+{{- $_ := set $g "zones" (append $g.zones $name) }}
+{{- if eq $dns "gateway" }}{{ $_ := set $g "steer" true }}{{ end }}
+{{- if $connect }}{{ $_ := set $g "connect" true }}{{ end }}
+{{- $_ := set $gateways $gwName $g }}
 {{- if and $sealed (ne $entry.access "none") }}
 {{- fail (printf "sandboxProfiles.profiles.%s has a sealed zone and kubernetes.access %q: its policy to the API server would be a route around the gateway" $name $entry.access) }}
 {{- end }}
@@ -475,6 +583,7 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- end }}
 {{- $_ := set .Values "sandboxAccess" (dict "apiServerCidrs" ($sp.apiServerCidrs | default list) "apiServerPort" ($sp.apiServerPort | default 443) "roleDefaults" ($sp.roleDefaults | default dict) "profiles" $access) -}}
 {{- $_ := set .Values.egressZones "zones" $zones -}}
+{{- $_ := set .Values.egressZones "servedGateways" $gateways -}}
 {{- end -}}
 {{- end -}}
 
@@ -497,7 +606,7 @@ grant whose `profile` is not an enabled profile.
 
 {{/*
 SANDBOX_PROFILES: each enabled profile's ServiceAccount and, with `egress`, its
-zone without the chart-only `networkPolicy`, `gateway` and `extraEgress`. Every
+zone without the chart-only `extraEgress`. Every
 other zone key goes to the backend. Empty when no profile is enabled. Fails on
 a zone without backend.serviceClusterIP, since its pods could not reach the
 backend.
@@ -509,7 +618,7 @@ backend.
 {{- if $p.enabled }}
 {{- $entry := dict "serviceAccount" $p.serviceAccount }}
 {{- with index $.Values.egressZones.zones $name }}
-{{- $_ := set $entry "zone" (omit . "networkPolicy" "gateway" "extraEgress") }}
+{{- $_ := set $entry "zone" (omit . "extraEgress") }}
 {{- end }}
 {{- $_ := set $out $name $entry }}
 {{- end }}
@@ -600,33 +709,27 @@ Network profiles the base sandbox policies leave out, as a YAML list under
 {{- end -}}
 
 {{/*
-A zone gateway's Deployment and Service name. Takes (list profile zone).
-*/}}
-{{- define "moatless.zoneGatewayName" -}}
-{{- $profile := index . 0 -}}
-{{- $gw := (index . 1).gateway | default dict -}}
-{{- $gw.name | default (printf "%s-gateway" $profile) | trunc 63 | trimSuffix "-" -}}
-{{- end -}}
-
-{{/*
-A zone gateway's Envoy config. One filter chain per route host, chosen by SNI,
-and a plain-HTTP relay listener for `services`. In each, ext_authz runs first,
-so the backend never sees an injected credential or signature. A route with
-`awsSigning` picks its signing role from the placeholder key ID in the
+A zone gateway's Envoy config, for every zone that names the gateway. It has
+these listeners, each only when one of its zones needs it:
+- `forward` on 3128: `CONNECT` tunnels, for a zone without `dns: gateway`.
+- `zone` on 443 with `steer`, else 8443: one TLS-terminating chain per route,
+  chosen by SNI, then pass-through for every other SNI with `steer`.
+- `relay` on 8080: the zones' `services`.
+- `plain` on 80 with `steer`: plain HTTP forwarded by Host.
+ext_authz runs first everywhere, so the backend never sees an injected
+credential or signature, and it names the caller's zone from its pod. A route
+with `awsSigning` picks its signing role from the placeholder key ID in the
 sandbox's own signature. `@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
-With `steer`, the TLS listener moves to 443, every SNI without a route
-passes through after a check, and plain HTTP on 80 is forwarded by Host; each
-check names the zone in `x-moatless-forward-zone`.
-Takes a dict: profile, gateway, routes, authzHost, authzPort, steer,
-idleTimeout.
+Takes a dict: gatewayName, gateway, routes, services, steer, connect,
+authzHost, authzPort, idleTimeout, forwardRefusedCidrs.
 */}}
 {{- define "moatless.zoneGatewayEnvoy" -}}
 {{- $gw := .gateway -}}
-{{- $authzFilter := dict "maxRequestBytes" ($gw.maxRequestBytes | default 1048576 | int) -}}
-{{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" ($gw.dnsLookupFamily | default "V4_ONLY") -}}
-{{- $passThrough := dict "forwardZone" .profile "idleTimeout" .idleTimeout "dnsCache" $dnsCache "plainPort" 80 -}}
+{{- $authzFilter := dict "maxRequestBytes" ($gw.maxRequestBytes | default 1048576 | int) "gatewayName" .gatewayName -}}
+{{- $dnsCache := include "moatless.zoneDnsCache" (dict "family" ($gw.dnsLookupFamily | default "V4_ONLY") "refused" .forwardRefusedCidrs) | fromJson -}}
+{{- $passThrough := dict "gatewayName" .gatewayName "idleTimeout" .idleTimeout "dnsCache" $dnsCache "plainPort" 80 -}}
 # File-based SDS needs a node identity.
-node: {id: {{ printf "zone-%s" .profile | quote }}, cluster: {{ printf "zone-%s" .profile | quote }}}
+node: {id: {{ printf "zone-%s" .gatewayName | quote }}, cluster: {{ printf "zone-%s" .gatewayName | quote }}}
 {{- if .steer }}
 {{ include "moatless.zoneInternalListenerBootstrap" . }}
 {{- end }}
@@ -635,6 +738,49 @@ admin:
     socket_address: {address: 0.0.0.0, port_value: 9901}
 static_resources:
   listeners:
+    {{- if .connect }}
+    - name: forward
+      address:
+        socket_address: {address: 0.0.0.0, port_value: 3128}
+      filter_chains:
+        - filters:
+            - name: envoy.filters.network.http_connection_manager
+              typed_config:
+                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
+                stat_prefix: forward
+                upgrade_configs: [{upgrade_type: CONNECT}]
+                stream_idle_timeout: {{ .idleTimeout }}
+                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
+                route_config:
+                  virtual_hosts:
+                    - name: forward
+                      domains: ["*"]
+                      routes:
+                        - match: {connect_matcher: {}}
+                          route:
+                            cluster: zone_forward
+                            # A tunnel lives as long as its client keeps it.
+                            timeout: 0s
+                            idle_timeout: {{ .idleTimeout }}
+                            upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]
+                        - match: {prefix: "/"}
+                          direct_response: {status: 403}
+                          typed_per_filter_config:
+                            envoy.filters.http.ext_authz:
+                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
+                              disabled: true
+                http_filters:
+                  {{- /* A tunnel has no body to wait for. */}}
+                  {{- include "moatless.zoneGatewayAuthz" (dict "gatewayName" .gatewayName) | nindent 18 }}
+                  - name: envoy.filters.http.dynamic_forward_proxy
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
+                      dns_cache_config: {{ toJson $dnsCache }}
+                  - name: envoy.filters.http.router
+                    typed_config:
+                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
+    {{- end }}
+    {{- if or .routes .steer }}
     - name: zone
       address:
         socket_address: {address: 0.0.0.0, port_value: {{ ternary 443 8443 (not (empty .steer)) }}}
@@ -689,7 +835,7 @@ static_resources:
                                 string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "route" $route.host "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody) | nindent 28 }}
                             envoy.filters.http.aws_request_signing:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigningPerRoute
                               stat_prefix: {{ printf "account_%s" .keyId | quote }}
@@ -700,7 +846,7 @@ static_resources:
                         - match: {prefix: "/"}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile "route" $route.host "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -732,7 +878,8 @@ static_resources:
                     typed_config:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
         {{- end }}
-    {{- with $gw.services }}
+    {{- end }}
+    {{- with .services }}
     - name: relay
       address:
         socket_address: {address: 0.0.0.0, port_value: 8080}
@@ -758,7 +905,7 @@ static_resources:
                               substitution: /
                             timeout: {{ .timeout | default "60s" }}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "profile" $.profile) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "relay" true) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -772,6 +919,8 @@ static_resources:
   clusters:
     {{- if .steer }}
     {{- include "moatless.zoneTlsCheckedCluster" . | nindent 4 }}
+    {{- end }}
+    {{- if or .steer .connect }}
     {{- include "moatless.zoneForwardCluster" $dnsCache | nindent 4 }}
     {{- end }}
     - name: moatless_authz
@@ -791,7 +940,7 @@ static_resources:
     {{- range $i, $route := .routes }}
     {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host) "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
-    {{- range $gw.services }}
+    {{- range .services }}
     {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
 {{- end -}}
@@ -822,9 +971,13 @@ envoy.filters.http.ext_authz:
   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
   check_settings:
     context_extensions:
-      zone: {{ .profile | quote }}
-      {{- with .route }}
-      route: {{ . | quote }}
+      {{- if .route }}
+      route: {{ .route | quote }}
+      {{- with .methods }}
+      methods: {{ join "," . | quote }}
+      {{- end }}
+      {{- else }}
+      relay: "true"
       {{- end }}
     {{- if and (kindIs "bool" .sendBody) (not .sendBody) }}
     disable_request_body_buffering: true
@@ -832,10 +985,8 @@ envoy.filters.http.ext_authz:
 {{- end -}}
 
 {{/*
-The ext_authz filter. Takes a dict: maxRequestBytes, which sends the body
-when set, and forwardZone, which a zone gateway's pass-through listener sets
-to its zone. A CONNECT tunnel has no body to wait for, so the shared gateway
-leaves it out.
+The ext_authz filter. Takes a dict: gatewayName, and maxRequestBytes, which
+sends the body when set.
 */}}
 {{- define "moatless.zoneGatewayAuthz" -}}
 - name: envoy.filters.http.ext_authz
@@ -858,125 +1009,19 @@ leaves it out.
 {{- end -}}
 
 {{/*
-The gRPC metadata every ext_authz call sends: the gateway's bearer, and the
-zone of a pass-through listener as `x-moatless-forward-zone` (the backend's
-`FORWARD_ZONE_METADATA`). Takes a dict: forwardZone.
+The gRPC metadata every ext_authz call sends: the gateway's own token, which
+`render-config` derives, and its name as `x-moatless-gateway` (the backend's
+`GATEWAY_METADATA`). Takes a dict: gatewayName.
 */}}
 {{- define "moatless.zoneGatewayAuthzMetadata" -}}
 - {key: authorization, value: "Bearer @@EGRESS_AUTHZ_TOKEN@@"}
-{{- with .forwardZone }}
-- {key: x-moatless-forward-zone, value: {{ . | quote }}}
-{{- end }}
+- {key: x-moatless-gateway, value: {{ required "zoneGatewayAuthzMetadata needs gatewayName" .gatewayName | quote }}}
 {{- end -}}
 
-{{/*
-The shared zone gateway's Service FQDN, which every `sharedGateway` zone's
-`gatewayHost` names.
-*/}}
-{{- define "moatless.sharedZoneGatewayFqdn" -}}
-{{- $shared := .Values.egressZones.sharedGateway -}}
-{{- printf "%s.%s.svc.cluster.local" $shared.name (.Values.egressZones.gateways.namespace | default .Release.Namespace) -}}
-{{- end -}}
-
-{{/*
-The shared zone gateway's Envoy config: a credential-free CONNECT proxy on
-3128. ext_authz runs before the forward proxy resolves the host, so a refused
-host is never looked up. Any other request gets 403 without a check. With
-`steer`, it also forwards TLS by SNI on 443 and plain HTTP by Host on 80.
-`@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
-Takes a dict: authzHost, authzPort, dnsLookupFamily, idleTimeout, steer.
-*/}}
-{{- define "moatless.zoneSharedGatewayEnvoy" -}}
-{{- $dnsCache := dict "name" "zone_forward" "dns_lookup_family" .dnsLookupFamily -}}
-node: {id: zone-shared, cluster: zone-shared}
-{{- if .steer }}
-{{ include "moatless.zoneInternalListenerBootstrap" . }}
-{{- end }}
-admin:
-  address:
-    socket_address: {address: 0.0.0.0, port_value: 9901}
-static_resources:
-  listeners:
-    - name: forward
-      address:
-        socket_address: {address: 0.0.0.0, port_value: 3128}
-      filter_chains:
-        - filters:
-            - name: envoy.filters.network.http_connection_manager
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-                stat_prefix: forward
-                upgrade_configs: [{upgrade_type: CONNECT}]
-                stream_idle_timeout: {{ .idleTimeout }}
-                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
-                route_config:
-                  virtual_hosts:
-                    - name: forward
-                      domains: ["*"]
-                      routes:
-                        - match: {connect_matcher: {}}
-                          route:
-                            cluster: zone_forward
-                            # A tunnel lives as long as its client keeps it.
-                            timeout: 0s
-                            idle_timeout: {{ .idleTimeout }}
-                            upgrade_configs: [{upgrade_type: CONNECT, connect_config: {}}]
-                        - match: {prefix: "/"}
-                          direct_response: {status: 403}
-                          typed_per_filter_config:
-                            envoy.filters.http.ext_authz:
-                              "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
-                              disabled: true
-                http_filters:
-                  {{- include "moatless.zoneGatewayAuthz" (dict) | nindent 18 }}
-                  - name: envoy.filters.http.dynamic_forward_proxy
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
-                      dns_cache_config: {{ toJson $dnsCache }}
-                  - name: envoy.filters.http.router
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
-    {{- if .steer }}
-    {{- /* Deliberately two listeners: `sni_dynamic_forward_proxy` resolves the
-    SNI when a connection opens, before any check, so in one chain every
-    refused name would still reach public DNS. `tls` checks and waits for the
-    ClientHello; only then does `tls_checked` see the connection. */}}
-    - name: tls
-      address:
-        socket_address: {address: 0.0.0.0, port_value: 443}
-      listener_filters:
-        - name: envoy.filters.listener.tls_inspector
-          typed_config:
-            "@type": type.googleapis.com/envoy.extensions.filters.listener.tls_inspector.v3.TlsInspector
-      filter_chains:
-        - filters:
-            {{- include "moatless.zonePassThroughFilters" . | nindent 12 }}
-    {{- include "moatless.zonePassThroughListeners" (merge (dict "plainPort" 80 "dnsCache" $dnsCache) .) | nindent 4 }}
-    {{- end }}
-  clusters:
-    {{- if .steer }}
-    {{- include "moatless.zoneTlsCheckedCluster" . | nindent 4 }}
-    {{- end }}
-    - name: moatless_authz
-      type: STRICT_DNS
-      connect_timeout: 2s
-      typed_extension_protocol_options:
-        envoy.extensions.upstreams.http.v3.HttpProtocolOptions:
-          "@type": type.googleapis.com/envoy.extensions.upstreams.http.v3.HttpProtocolOptions
-          explicit_http_config: {http2_protocol_options: {}}
-      load_assignment:
-        cluster_name: moatless_authz
-        endpoints:
-          - lb_endpoints:
-              - endpoint:
-                  address:
-                    socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
-    {{- include "moatless.zoneForwardCluster" $dnsCache | nindent 4 }}
-{{- end -}}
 
 {{/*
 The filters of a pass-through TLS chain: ext_authz checks the SNI, then the
-connection goes on to `tls_checked`. Takes a dict: idleTimeout, forwardZone.
+connection goes on to `tls_checked`. Takes a dict: idleTimeout, gatewayName.
 */}}
 {{- define "moatless.zonePassThroughFilters" -}}
 - name: envoy.filters.network.ext_authz
@@ -1005,7 +1050,7 @@ connection goes on to `tls_checked`. Takes a dict: idleTimeout, forwardZone.
 {{/*
 The listeners behind a pass-through chain: `tls_checked`, which forwards a
 checked TLS connection by its SNI, and `plain`, which forwards HTTP by Host.
-Takes a dict: plainPort, dnsCache, idleTimeout, forwardZone.
+Takes a dict: plainPort, dnsCache, idleTimeout, gatewayName.
 */}}
 {{- define "moatless.zonePassThroughListeners" -}}
 {{- /* Deliberately its own listener: `sni_dynamic_forward_proxy` resolves the
@@ -1053,7 +1098,7 @@ refused name would still reach public DNS. */ -}}
                         timeout: 0s
                         idle_timeout: {{ .idleTimeout }}
             http_filters:
-              {{- include "moatless.zoneGatewayAuthz" (dict "forwardZone" .forwardZone) | nindent 14 }}
+              {{- include "moatless.zoneGatewayAuthz" (dict "gatewayName" .gatewayName) | nindent 14 }}
               - name: envoy.filters.http.dynamic_forward_proxy
                 typed_config:
                   "@type": type.googleapis.com/envoy.extensions.filters.http.dynamic_forward_proxy.v3.FilterConfig
@@ -1072,6 +1117,24 @@ refused name would still reach public DNS. */ -}}
           - endpoint:
               address:
                 envoy_internal_address: {server_listener_name: tls_checked}
+{{- end -}}
+
+{{/*
+The `zone_forward` DNS cache config, as JSON. Every filter and cluster that
+names the cache must carry the same config, or Envoy refuses it. A name that
+resolves only into `refused` fails to resolve, so a check that allowed the
+name cannot reach a private or metadata address. Takes a dict: family, refused.
+*/}}
+{{- define "moatless.zoneDnsCache" -}}
+{{- $ranges := list -}}
+{{- range .refused -}}
+{{- $parts := splitList "/" . -}}
+{{- if ne (len $parts) 2 }}{{ fail (printf "egressZones.forwardRefusedCidrs entry %q is not a CIDR" .) }}{{ end -}}
+{{- $ranges = append $ranges (dict "address_prefix" (index $parts 0) "prefix_len" (index $parts 1 | int)) -}}
+{{- end -}}
+{{- $cache := dict "name" "zone_forward" "dns_lookup_family" .family -}}
+{{- if $ranges }}{{ $_ := set $cache "resolved_address_filter" (dict "ranges" $ranges) }}{{ end -}}
+{{- toJson $cache -}}
 {{- end -}}
 
 {{/*

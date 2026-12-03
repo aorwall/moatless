@@ -6,10 +6,30 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 
+/// The token the gateway `name` presents to the backend.
+///
+/// Hex SHA-256 of `EGRESS_AUTHZ_TOKEN`, a newline and `name`, as the chart's
+/// `render-config` derives it. A gateway holds its own token only, so it cannot
+/// pass for another gateway.
+pub fn gateway_token(secret: &str, name: &str) -> String {
+    use sha2::Digest as _;
+    use std::fmt::Write as _;
+    sha2::Sha256::digest(format!("{secret}\n{name}").as_bytes())
+        .iter()
+        .fold(String::with_capacity(64), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
+}
+
 /// One sandbox profile's zone (see [`crate::sandbox_profiles::SandboxProfile`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct EgressZone {
+    /// The name of the gateway that serves the zone, which it sends with each
+    /// check. One gateway may serve several zones; the backend admits a pod
+    /// only through its own zone's gateway.
+    pub gateway: String,
     /// The zone gateway's Service name, aliased to [`Self::cluster_ip`] in the
     /// pod's `/etc/hosts`, so a pod without DNS reaches it.
     pub gateway_host: String,
@@ -48,11 +68,6 @@ pub struct EgressZone {
     pub allowed_ports: Vec<u16>,
     /// `NO_PROXY` for [`Self::proxy_url`]; [`DEFAULT_NO_PROXY`] when unset.
     pub no_proxy: Option<String>,
-    /// The zone's pods use the shared zone gateway, which sends no `zone`
-    /// context extension: the backend takes the zone from the caller pod's
-    /// profile. Refused in a sealed zone, whose gateway holds credentials.
-    #[serde(default)]
-    pub shared_gateway: bool,
     /// A forwarded connection outside [`Self::allowed_hosts`] or
     /// [`Self::allowed_ports`] is allowed and logged with the reason it would
     /// be refused, to learn the zone's allowlist. Refused in a sealed zone.
@@ -194,19 +209,9 @@ impl EgressZone {
                     .to_string(),
             );
         }
-        if self.sealed && self.shared_gateway {
+        if self.sealed && self.proxy_url.is_some() {
             return Err(
-                "is sealed, so it refuses sharedGateway: its gateway holds credentials".to_string(),
-            );
-        }
-        if self.shared_gateway
-            && (!self.host_aliases.is_empty()
-                || self.relay_upstream.is_some()
-                || self.ca_config_map.is_some())
-        {
-            return Err(
-                "sets sharedGateway, whose gateway terminates no TLS and serves no \
-                        relay, so it refuses hostAliases, relayUpstream and caConfigMap"
+                "is sealed, so it refuses proxyUrl: a tunnel is a channel out around its routes"
                     .to_string(),
             );
         }
@@ -235,10 +240,10 @@ mod tests {
         Ok(zone)
     }
 
-    /// `{"gatewayHost":"g","clusterIp":"10.0.0.1"` plus `extra`.
+    /// `{"gateway":"g","gatewayHost":"g","clusterIp":"10.0.0.1"` plus `extra`.
     fn with(extra: &str) -> Result<EgressZone, String> {
         zone(&format!(
-            r#"{{"gatewayHost":"g","clusterIp":"10.0.0.1"{extra}}}"#
+            r#"{{"gateway":"g","gatewayHost":"g","clusterIp":"10.0.0.1"{extra}}}"#
         ))
     }
 
@@ -281,7 +286,7 @@ mod tests {
     fn a_gateway_url_must_name_the_gateway() {
         let url = |key: &str, url: &str| {
             zone(&format!(
-                r#"{{"gatewayHost":"gw.ns.svc.cluster.local","clusterIp":"10.0.0.1","{key}":"{url}"}}"#
+                r#"{{"gateway":"gw","gatewayHost":"gw.ns.svc.cluster.local","clusterIp":"10.0.0.1","{key}":"{url}"}}"#
             ))
         };
         assert!(url("relayUpstream", "http://gw.ns.svc.cluster.local:8080").is_ok());
@@ -318,11 +323,11 @@ mod tests {
     #[test]
     fn a_shared_zone_reads_its_allowlist_and_defaults() {
         let zone = zone(
-            r#"{"gatewayHost":"gw","clusterIp":"10.0.0.1","proxyUrl":"http://gw:3128",
-                "sharedGateway":true,"dns":"cluster","allowedHosts":[".github.com"]}"#,
+            r#"{"gateway":"shared","gatewayHost":"gw","clusterIp":"10.0.0.1",
+                "proxyUrl":"http://gw:3128","dns":"cluster","allowedHosts":[".github.com"]}"#,
         )
         .unwrap();
-        assert!(zone.shared_gateway);
+        assert_eq!(zone.gateway, "shared");
         assert_eq!(zone.dns, DnsMode::Cluster);
         assert_eq!(zone.allowed_ports, [443]);
         assert_eq!(zone.no_proxy(), DEFAULT_NO_PROXY);
@@ -332,14 +337,14 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_zone_refuses_dns_the_shared_gateway_and_observe() {
+    fn a_sealed_zone_refuses_dns_a_proxy_and_observe() {
         let sealed = |extra: &str| with(&format!(r#","sealed":true{extra}"#));
         assert!(sealed("").is_ok());
         assert!(sealed(r#","dns":"none""#).is_ok());
         for (extra, word) in [
             (r#","dns":"cluster""#, "dns"),
             (r#","dns":"gateway""#, "dns"),
-            (r#","sharedGateway":true"#, "sharedGateway"),
+            (r#","proxyUrl":"http://g:3128""#, "proxyUrl"),
             (r#","observe":true"#, "observe"),
             (r#","allowedHosts":["Example.com"]"#, "Example.com"),
         ] {
@@ -349,16 +354,30 @@ mod tests {
     }
 
     #[test]
-    fn a_shared_zone_refuses_what_only_its_own_gateway_serves() {
-        for extra in [
-            r#","hostAliases":["api.example.com"],"caConfigMap":"ca""#,
-            r#","relayUpstream":"http://g:8080""#,
-            r#","caConfigMap":"ca""#,
-        ] {
-            let err = with(&format!(r#","sharedGateway":true{extra}"#)).unwrap_err();
-            assert!(err.contains("sharedGateway"), "{extra}: {err}");
-        }
-        assert!(with(r#","sharedGateway":true,"dns":"gateway""#).is_ok());
+    fn a_zone_with_a_tunnel_may_also_have_routes_and_a_relay() {
+        assert!(
+            with(
+                r#","proxyUrl":"http://g:3128","hostAliases":["api.example.com"],
+                "caConfigMap":"ca","relayUpstream":"http://g:8080""#
+            )
+            .is_ok()
+        );
+        let err = zone(r#"{"gatewayHost":"g","clusterIp":"10.0.0.1"}"#).unwrap_err();
+        assert!(err.contains("gateway"), "{err}");
+    }
+
+    /// The chart's `render-config` runs `printf '%s\n%s' "$EGRESS_AUTHZ_TOKEN"
+    /// "$GATEWAY_NAME" | sha256sum`; this is its output for `s3cret` and `shared`.
+    #[test]
+    fn a_gateway_token_is_the_chart_derivation() {
+        assert_eq!(
+            super::gateway_token("s3cret", "shared"),
+            "a773760a52108f29ba8224f597e635867a9f4c5cbc680e25a5308a374e7ccb0e"
+        );
+        assert_ne!(
+            super::gateway_token("s3cret", "smoke"),
+            super::gateway_token("s3cret", "shared")
+        );
     }
 
     #[test]

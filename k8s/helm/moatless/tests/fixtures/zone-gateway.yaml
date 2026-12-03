@@ -1,0 +1,36 @@
+# A sealed zone on its own gateway, with routes and a relay service: no
+# CONNECT listener and no proxy for its pods. One route admits reads only.
+# expect: domains: ["api.example.com", "api.example.com:443"]
+# expect: route: "logs.eu-north-1.amazonaws.com"
+# expect: relay: "true"
+# expect: methods: "GET,HEAD"
+# expect: dnsNames: ["smoke-gateway.moatless-gateways.svc.cluster.local","api.example.com","logs.eu-north-1.amazonaws.com"]
+# reject: name: forward
+# reject: proxyUrl
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    smoke:
+      clusterIp: 172.20.200.10
+      awsAccounts: [{keyId: nonprod}]
+sandboxProfiles:
+  profiles:
+    smoke:
+      egress:
+        sealed: true
+        gateway: smoke
+        routes:
+          - host: api.example.com
+            upstream: {address: api.example.com, port: 443}
+            methods: [GET, HEAD]
+          - host: logs.eu-north-1.amazonaws.com
+            upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
+            awsSigning: {service: logs, region: eu-north-1}
+        services:
+          - name: grafana
+            upstream: {host: grafana.example.com}

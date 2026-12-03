@@ -1,0 +1,19 @@
+# fail: give a sealed zone a gateway of its own
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    open:
+      egress: {gateway: nonprod, allowedHosts: [pypi.org]}
+    vault:
+      egress:
+        sealed: true
+        gateway: nonprod
+        routes:
+          - {host: api.example.com, upstream: {address: api.example.com, port: 443}}

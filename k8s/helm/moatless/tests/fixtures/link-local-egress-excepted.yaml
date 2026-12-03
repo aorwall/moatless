@@ -1,0 +1,10 @@
+# The instance metadata range excepted, and the Pod Identity agent on its own.
+# expect: 169.254.170.23/32
+sandboxProfiles:
+  profiles:
+    open:
+      extraEgress:
+        - to:
+            - {ipBlock: {cidr: 0.0.0.0/0, except: [169.254.0.0/16]}}
+            - {ipBlock: {cidr: 169.254.170.23/32}}
+          ports: [{protocol: TCP, port: 443}, {protocol: TCP, port: 80}]

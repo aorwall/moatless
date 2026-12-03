@@ -1,0 +1,21 @@
+# fail: egressZones.gateways.nonprod: two zones name route host registry.example.com with different settings
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: nonprod
+        routes:
+          - {host: registry.example.com, upstream: {address: registry.example.com, port: 443}}
+    b:
+      egress:
+        gateway: nonprod
+        routes:
+          - {host: registry.example.com, upstream: {address: 10.0.0.9, port: 443}}

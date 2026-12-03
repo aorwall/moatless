@@ -1,0 +1,8 @@
+# fail: sandboxProfiles.profiles.smoke.egress.gateway is now a gateway name
+backend:
+  serviceClusterIP: 172.20.0.20
+sandboxProfiles:
+  profiles:
+    smoke:
+      egress:
+        gateway: {clusterIp: 172.20.200.10}

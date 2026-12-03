@@ -1,0 +1,19 @@
+# fail: sandboxProfiles.profiles.a.egress route registry.example.com: methods entry "get" is not an upper-case HTTP method
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: nonprod
+        dns: gateway
+        routes:
+          - host: registry.example.com
+            upstream: {address: registry.example.com, port: 443}
+            methods: [get]
