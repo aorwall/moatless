@@ -156,7 +156,7 @@ async fn list(moat: &MoatClient, json: bool) -> Result<(), ClientError> {
                 app["botLogin"].as_str().unwrap_or("")
             ),
             None => println!(
-                "  bot      none — `moat bot create --app-key {key}` creates {}",
+                "  bot      none — declare `bot: {{appKey: {key}}}` in auth.users to create {}",
                 app["botLogin"].as_str().unwrap_or("one")
             ),
         }
@@ -227,7 +227,7 @@ fn print_registration(resp: &serde_json::Value, json: bool, verb: &str) {
         resp["keyFingerprint"].as_str().unwrap_or(""),
     );
     println!(
-        "Its bot identity would be {}. Create it with `moat bot create --app-key {key}`.",
+        "Its bot identity would be {}. Declare `bot: {{appKey: {key}}}` in auth.users to create it.",
         resp["botLogin"].as_str().unwrap_or(""),
     );
 }

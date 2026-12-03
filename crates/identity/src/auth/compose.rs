@@ -41,8 +41,13 @@ impl Authentication {
             .oidc
             .clone()
             .map(|oidc| {
-                oidc::OidcService::new(oidc, db.clone(), config.http.identity_provider)
-                    .map(Arc::new)
+                oidc::OidcService::new(
+                    oidc,
+                    db.clone(),
+                    config.http.identity_provider,
+                    ports.user_access.clone(),
+                )
+                .map(Arc::new)
             })
             .transpose()?;
         let cache = cache::AuthCache::new(config.auth.cache_ttl_secs);
@@ -50,13 +55,13 @@ impl Authentication {
         let layer = middleware::AuthMiddlewareState {
             api_keys: api_keys.clone(),
             users: users.clone(),
+            access: ports.user_access.clone(),
             sessions: sessions.clone(),
             token_verifier: ports.token_verifier,
             cache: cache.clone(),
             config: config.clone(),
         };
         let routes = state::AuthState {
-            db,
             config,
             providers: Arc::new(providers),
             oidc,
@@ -65,12 +70,12 @@ impl Authentication {
             api_keys,
             pairing,
             users,
+            access: ports.user_access,
             credentials,
             login_throttle,
             provider_tokens,
             provider_tokens_dao,
             github_app_service: ports.github_app_service,
-            github_apps: ports.github_apps,
             git_host_tokens: ports.git_host_tokens,
             forgejo_access: ports.forgejo_access,
             secrets: ports.secrets,

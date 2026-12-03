@@ -33,16 +33,12 @@ Each example below lists the page, the records it saves and the commands the age
 
 ### Users
 
-The page lists each account with its role, status and last sign-in, and highlights accounts not seen for a long time. You change a role, deactivate or reactivate an account, or edit a name or email. The `moatless-admin` skill ships a finished version of this page.
+The page lists each account with its role, status and last sign-in, and highlights accounts not seen for a long time. You pick a role, deactivate or reactivate an account, or add a Slack or Linear id. Every one of those is an `auth.users` entry in the deployment's Helm values, so the agent applies a change as a pull request to those values, which takes effect at the next deploy.
 
-| Change | Command |
+| Change | Where |
 |---|---|
 | Read the directory | `moat user list --include-disabled --json` |
-| Name or email | `moat user set-name <user> "<name>"`, `moat user set-email <user> <email>` |
-| Deactivate or reactivate | `moat user deactivate <user>`, `moat user activate <user>` |
-| Role (`admin` or `user`) | `moat api PATCH /api/v1/admin/users/<id> --body '{"role":"admin"}'` |
-
-Pass the user id, not the login, when a login appears twice in the list. `moat api` exits 0 on every HTTP status, so the agent reads the `status` it prints before it reports a change as done.
+| Role, status or provider ids | `role`, `status` or `providerIds` on the person's `auth.users` entry |
 
 ### Workspaces
 
@@ -129,10 +125,9 @@ On Notify the agent, the page appends `notify` with `{"decisions": [{"key": "dec
 ```bash
 moat artifact data list user-admin --prefix decisions/ --json   # every decision, not only the listed ones
 moat user list --include-disabled --json                        # live state, and the sender's role
-moat api PATCH /api/v1/admin/users/<id> --body '{"role":"admin"}'
-moat user deactivate <id>
-moat artifact data save user-admin outcomes/<user-id> '{"key": "...", "updatedAt": "...", "status": "applied"}'
-moat messages reply --message <message-id> --text "1 role changed, 1 account deactivated"
+moat gh pr create ...                                           # the auth.users change, in the deployment's values repository
+moat artifact data save user-admin outcomes/<user-id> '{"key": "...", "updatedAt": "...", "status": "proposed", "pr": "<url>"}'
+moat messages reply --message <message-id> --text "1 role change and 1 deactivation are in <pr url>"
 moat memory append admin:changes --scope global --text "<who>: <what> <from> -> <to>"
 ```
 

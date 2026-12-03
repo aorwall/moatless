@@ -59,7 +59,7 @@ pub(in crate::auth) async fn complete_login(
     };
     let user_id = match state
         .users
-        .find_user_by_provider_id(provider_key, &user_info.id)
+        .find_user_by_sign_in_key(provider_key, &user_info.id)
         .await
         .map_err(AuthError::Database)?
     {
@@ -72,6 +72,7 @@ pub(in crate::auth) async fn complete_login(
         session::revoke_session(state.sessions.as_ref(), token).await?;
     }
     let issued = session::create_session(
+        &state.access,
         state.users.as_ref(),
         state.sessions.as_ref(),
         state.provider_tokens.as_ref(),
@@ -82,14 +83,6 @@ pub(in crate::auth) async fn complete_login(
         &user_info,
         state.config.auth.session_max_age_secs,
         state.config.auth.session_absolute_age_secs,
-    )
-    .await?;
-    crate::auth::admin_grant::grant_listed_admin(
-        state.users.as_ref(),
-        &state.config.auth.admin_user_ids,
-        &user_id,
-        provider_key,
-        &user_info.id,
     )
     .await?;
 

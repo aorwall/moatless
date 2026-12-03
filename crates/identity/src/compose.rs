@@ -33,11 +33,18 @@ use crate::secret::dao::PgSecretDao;
 use crate::secret::service::{SecretCipher, SecretService};
 
 /// The `users` and `provider_tokens` tables behind the identity ports peers
-/// read.
-pub fn user_directory(db: DbPool) -> Arc<UserDirectory> {
+/// read, with `auth`'s declared users deciding each account's access.
+pub fn user_directory(db: DbPool, auth: &AuthConfig) -> Arc<UserDirectory> {
+    let users = Arc::new(PgUserDao(db.clone()));
+    let access = Arc::new(crate::auth::access::UserAccess::new(
+        Arc::new(crate::auth::declared::DeclaredUsers::new(auth)),
+        users.clone(),
+        auth.cache_ttl_secs,
+    ));
     Arc::new(UserDirectory::new(
-        Arc::new(PgUserDao(db.clone())),
+        users,
         Arc::new(PgProviderTokenDao(db)),
+        access,
     ))
 }
 
@@ -210,6 +217,16 @@ pub async fn ensure_local_admin(db: DbPool, config: &AuthConfig) -> Result<(), B
     .await
 }
 
+/// Create the accounts `auth.users` declares that do not exist yet; see
+/// [`crate::auth::declared_accounts`].
+pub async fn ensure_declared_accounts(
+    db: DbPool,
+    auth: &AuthConfig,
+    github_apps: &crate::auth::github::registry::GitHubAppRegistry,
+) {
+    crate::auth::declared_accounts::ensure(&db, &PgUserDao(db.clone()), auth, github_apps).await;
+}
+
 /// Seed the programmatic test user that owns `raw_key`.
 pub async fn ensure_test_user(db: DbPool, raw_key: &str) {
     crate::auth::test_user::ensure_test_user(&PgUserDao(db.clone()), &PgApiKeyDao(db), raw_key)
@@ -218,18 +235,15 @@ pub async fn ensure_test_user(db: DbPool, raw_key: &str) {
 
 /// A local password account that can log in, for a consumer's PostgreSQL tests.
 ///
-/// The account holds `password` and its email is `<login>@example.com`.
+/// The account holds `password`, its email is `<login>@example.com`, and its
+/// sign-in key, which an `auth.users` entry must name, is
+/// `local|local:<login>@example.com`.
 #[cfg(any(test, feature = "test-support"))]
 #[expect(
     clippy::expect_used,
     reason = "a database fixture fails the test loudly"
 )]
-pub async fn seed_local_account(
-    db: DbPool,
-    login: &str,
-    role: moatless_types::user::UserRole,
-    password: &str,
-) -> uuid::Uuid {
+pub async fn seed_local_account(db: DbPool, login: &str, password: &str) -> uuid::Uuid {
     use crate::auth::password::dao::UserCredentialDao;
     use crate::auth::users_dao::UserDao;
 
@@ -243,13 +257,11 @@ pub async fn seed_local_account(
             name: None,
             avatar_url: None,
             provider: "local".to_string(),
-            provider_user_id: None,
-            role,
+            provider_user_id: Some(format!("local:{login}@example.com")),
             created_at: now,
             last_login_at: now,
             settings: serde_json::json!({}),
             is_bot: false,
-            status: moatless_types::user::UserStatus::Active,
         })
         .await
         .expect("the test account is written");

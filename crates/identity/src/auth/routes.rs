@@ -20,7 +20,6 @@ use utoipa_axum::{router::OpenApiRouter, routes};
         handlers::password::change_password_handler,
         handlers::password::admin_reset_password_handler,
         handlers::users::me_handler,
-        handlers::users::update_me_handler,
         handlers::logout::logout_handler,
         handlers::logout::logout_all_handler,
         handlers::exchange::exchange_api_key_handler,
@@ -29,14 +28,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
         handlers::api_keys::revoke_api_key_handler,
         handlers::api_keys::create_pairing_code_handler,
         handlers::users::list_users_handler,
-        handlers::users::create_user_handler,
-        handlers::users::update_user_handler,
-        handlers::users::admin_update_user_handler,
-        handlers::users::set_user_provider_id_handler,
-        handlers::users::delete_user_provider_id_handler,
         handlers::users::list_user_provider_ids_handler,
-        handlers::users::set_user_provider_id_by_id_handler,
-        handlers::users::delete_user_provider_id_by_id_handler,
         handlers::users::list_user_provider_ids_by_id_handler,
     )
 )]
@@ -109,10 +101,7 @@ fn documented_auth_routes() -> OpenApiRouter<AuthState> {
         .routes(routes!(handlers::password::password_login_handler))
         .routes(routes!(handlers::password::change_password_handler))
         .routes(routes!(handlers::password::admin_reset_password_handler))
-        .routes(routes!(
-            handlers::users::me_handler,
-            handlers::users::update_me_handler
-        ))
+        .routes(routes!(handlers::users::me_handler))
         .routes(routes!(handlers::logout::logout_handler))
         .routes(routes!(handlers::logout::logout_all_handler))
         .routes(routes!(handlers::exchange::exchange_api_key_handler))
@@ -122,21 +111,8 @@ fn documented_auth_routes() -> OpenApiRouter<AuthState> {
         ))
         .routes(routes!(handlers::api_keys::revoke_api_key_handler))
         .routes(routes!(handlers::api_keys::create_pairing_code_handler))
-        .routes(routes!(
-            handlers::users::list_users_handler,
-            handlers::users::create_user_handler
-        ))
-        .routes(routes!(handlers::users::update_user_handler))
-        .routes(routes!(handlers::users::admin_update_user_handler))
-        .routes(routes!(
-            handlers::users::set_user_provider_id_handler,
-            handlers::users::delete_user_provider_id_handler
-        ))
+        .routes(routes!(handlers::users::list_users_handler))
         .routes(routes!(handlers::users::list_user_provider_ids_handler))
-        .routes(routes!(
-            handlers::users::set_user_provider_id_by_id_handler,
-            handlers::users::delete_user_provider_id_by_id_handler
-        ))
         .routes(routes!(
             handlers::users::list_user_provider_ids_by_id_handler
         ))

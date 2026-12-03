@@ -10,7 +10,6 @@
 use std::sync::Arc;
 
 use chrono::{Duration, Utc};
-use moatless_types::user::{UserRole, UserStatus};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -49,12 +48,10 @@ async fn seed_user(pool: &PgPool) -> Uuid {
             avatar_url: None,
             provider: "local".into(),
             provider_user_id: Some("local:pairing-user".into()),
-            role: UserRole::User,
             created_at: Utc::now(),
             last_login_at: Utc::now(),
             settings: serde_json::json!({}),
             is_bot: false,
-            status: UserStatus::Active,
         })
         .await
         .unwrap();
@@ -82,7 +79,11 @@ async fn a_redeemed_code_leaves_the_device_holding_a_working_key(pool: PgPool) {
 
     let api_keys: Arc<dyn ApiKeyDao> = Arc::new(PgApiKeyDao(pool.clone()));
     let users = PgUserDao(pool.clone());
-    let payload = validate_key(api_keys, &users, &device.token)
+    let access = crate::auth::access::granting(crate::auth::declared::Access {
+        role: moatless_types::user::UserRole::User,
+        status: moatless_types::user::UserStatus::Active,
+    });
+    let payload = validate_key(api_keys, &users, &access, &device.token)
         .await
         .unwrap()
         .expect("the token a paired device holds authenticates it");

@@ -168,33 +168,6 @@ pub(super) async fn user_by_email(
     }
 }
 
-/// Cache the Slack user ID for future provider-ID lookups. Best-effort: a
-/// failure is logged and the delivery continues.
-pub(super) async fn cache_provider_id(
-    users: &dyn ProviderIdentityLink,
-    user_id: Uuid,
-    slack_user_id: &str,
-) {
-    match users.link(&user_id, PROVIDER, slack_user_id).await {
-        Ok(true) => {
-            tracing::info!(
-                user_id = %user_id,
-                slack_user = %slack_user_id,
-                "Cached Slack user ID in user_provider_ids"
-            );
-        }
-        Ok(false) => {}
-        Err(e) => {
-            warn!(
-                error = %e,
-                user_id = %user_id,
-                slack_user = %slack_user_id,
-                "Failed to cache Slack provider ID in user_provider_ids"
-            );
-        }
-    }
-}
-
 /// Prefer the explicitly configured value; when absent, ask `auth.test`.
 ///
 /// Never derive this from a Loop's `run_as_user_id`: that's a Moatless
@@ -278,15 +251,6 @@ impl ProviderIdentityLink for UnreachableUsers {
         _provider_user_id: &str,
     ) -> Result<Option<String>, moatless_types::store::StoreError> {
         panic!("this path must resolve no sender")
-    }
-
-    async fn link(
-        &self,
-        _user_id: &Uuid,
-        _provider: &str,
-        _provider_user_id: &str,
-    ) -> Result<bool, moatless_types::store::StoreError> {
-        panic!("this path must link no sender")
     }
 }
 
@@ -450,36 +414,31 @@ mod db_tests {
     use moatless_identity::ports::UserDirectory;
     use sqlx::PgPool;
 
-    use super::{cache_provider_id, user_by_email, user_by_slack_id};
+    use super::{user_by_email, user_by_slack_id};
 
-    /// The identity seam over a real pool — what the composition root hands the
-    /// Slack ingress.
+    /// The identity seam over a real pool, with alice declared and her Slack
+    /// id linked in `auth.users`.
     fn users(pool: &PgPool) -> Arc<UserDirectory> {
-        moatless_identity::compose::user_directory(pool.clone())
+        let mut auth = moatless_core::config::Config::test_minimal().auth;
+        auth.declared_users = serde_json::from_str(
+            r#"[{"identity":"local|local:alice@example.com","providerIds":{"slack":"U1"}}]"#,
+        )
+        .unwrap();
+        moatless_identity::compose::user_directory(pool.clone(), &auth)
     }
 
-    async fn seed_user(pool: &PgPool, email: &str, slack_user_id: Option<&str>) -> uuid::Uuid {
+    async fn seed_user(pool: &PgPool, login: &str, email: &str) -> uuid::Uuid {
         let id = uuid::Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO users (id, login, email, provider, created_at, last_login_at)
-             VALUES ($1, 'alice', $2, 'local', now(), now())",
+            "INSERT INTO users (id, login, email, provider, provider_user_id, created_at, \
+             last_login_at) VALUES ($1, $2, $3, 'local', 'local:' || $3, now(), now())",
         )
         .bind(id)
+        .bind(login)
         .bind(email)
         .execute(pool)
         .await
         .unwrap();
-        if let Some(slack_user_id) = slack_user_id {
-            sqlx::query(
-                "INSERT INTO user_provider_ids (user_id, provider, provider_user_id)
-                 VALUES ($1, 'slack', $2)",
-            )
-            .bind(id)
-            .bind(slack_user_id)
-            .execute(pool)
-            .await
-            .unwrap();
-        }
         id
     }
 
@@ -500,8 +459,8 @@ mod db_tests {
     /// Both lookups read `users.id` as the `uuid` the column is, so a sender
     /// that is mapped resolves instead of failing to decode.
     #[sqlx::test]
-    async fn a_found_row_resolves_to_the_user_id(pool: PgPool) {
-        let user_id = seed_user(&pool, "alice@example.com", Some("U1")).await;
+    async fn a_declared_sender_resolves_to_the_user_id(pool: PgPool) {
+        let user_id = seed_user(&pool, "alice", "alice@example.com").await;
 
         assert_eq!(
             user_by_slack_id(users(&pool).as_ref(), "U1").await.unwrap(),
@@ -515,42 +474,17 @@ mod db_tests {
         );
     }
 
-    /// The cache write binds the same `uuid`, so the row it has always claimed
-    /// to write actually appears — and the next delivery from this sender is
-    /// answered by the provider-id lookup with no email query behind it.
+    /// An account `auth.users` does not list is refused everywhere, so its
+    /// address names nobody.
     #[sqlx::test]
-    async fn the_cache_write_lands_a_row(pool: PgPool) {
-        let user_id = seed_user(&pool, "alice@example.com", None).await;
+    async fn an_unlisted_account_is_not_found_by_email(pool: PgPool) {
+        seed_user(&pool, "mallory", "mallory@example.com").await;
 
-        cache_provider_id(users(&pool).as_ref(), user_id, "U1").await;
-
-        let cached: Option<(uuid::Uuid, String)> = sqlx::query_as(
-            "SELECT user_id, provider_user_id FROM user_provider_ids WHERE provider = 'slack'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(cached, Some((user_id, "U1".to_string())));
         assert_eq!(
-            user_by_slack_id(users(&pool).as_ref(), "U1").await.unwrap(),
-            Some(user_id)
-        );
-    }
-
-    /// Best-effort, and it stays that way: a second write of the same pair is a
-    /// no-op rather than a failed delivery.
-    #[sqlx::test]
-    async fn a_repeated_cache_write_is_a_no_op(pool: PgPool) {
-        let user_id = seed_user(&pool, "alice@example.com", None).await;
-
-        cache_provider_id(users(&pool).as_ref(), user_id, "U1").await;
-        cache_provider_id(users(&pool).as_ref(), user_id, "U1").await;
-
-        let rows: i64 =
-            sqlx::query_scalar("SELECT COUNT(*) FROM user_provider_ids WHERE provider = 'slack'")
-                .fetch_one(&pool)
+            user_by_email(users(&pool).as_ref(), "U9", "mallory@example.com")
                 .await
-                .unwrap();
-        assert_eq!(rows, 1);
+                .unwrap(),
+            None
+        );
     }
 }

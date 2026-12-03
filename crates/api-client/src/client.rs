@@ -154,14 +154,6 @@ impl ApiClient {
         self.get("/api/v1/auth/me").await
     }
 
-    /// POST /api/v1/users
-    pub async fn create_user(
-        &self,
-        req: &moatless_api_schemas::auth::CreateUserRequest,
-    ) -> Result<moatless_api_schemas::auth::CreateUserResponse, ApiError> {
-        self.post("/api/v1/users", req).await
-    }
-
     /// POST /api/v1/auth/api-keys
     pub async fn create_api_key(
         &self,

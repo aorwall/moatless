@@ -3,6 +3,7 @@
 //! Handles login flows (local email/password, GitHub App, Auth0, OIDC), session
 //! management, API key management, and Traefik `ForwardAuth` verification.
 
+pub mod access;
 pub mod api_key;
 pub mod api_keys;
 pub mod cache;
@@ -11,6 +12,7 @@ pub(crate) mod codex_blob;
 mod connect_return;
 pub mod cookie;
 pub mod credentials;
+pub mod declared;
 pub mod error;
 mod forgejo_connect;
 pub mod github;
@@ -49,7 +51,7 @@ pub use authentication::{Authentication, AuthenticationPorts};
 mod account_dao;
 mod account_status;
 mod accounts;
-mod admin_grant;
+pub(crate) mod declared_accounts;
 mod password_operations;
 
 pub(crate) mod api_keys_dao;

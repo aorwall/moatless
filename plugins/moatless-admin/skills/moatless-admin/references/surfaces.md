@@ -21,8 +21,7 @@ takes `user` or `global`.
 
 | Area | Controls | Changing commands | Who |
 |---|---|---|---|
-| Users | Accounts, roles, provider id mappings | `user set-name`, `set-email`, `activate`, `deactivate`, `set-provider-id`, `delete-provider-id`; role through `moat api` | Admin for anyone else; see `users.md` |
-| Bots | User accounts backed by a registered GitHub App | `bot create --app-key <key>` | Admin |
+| Users | Reading accounts and their provider ids; every change is `auth.users` in the deployment's values | None: `user list`, `get-provider-ids` read | See `users.md` |
 | Repositories | The repository registry | `repos create`, `update`, `import --org <org> [--dry-run]`, `sync-config <repo>`, `delete <id> --yes` | Admin for global repositories and `sync-config` |
 | Workspaces | Listing and removing legacy manual rows only; configured in git | `workspaces delete <id> --yes` | Admin for global workspaces |
 | Workspace credentials | A provider token pinned to a workspace, used instead of the run-as user's | `workspaces credentials set <ws> <provider> --value-file <file>`, `credentials remove` | Whoever may write the workspace; every attempt is audited |
@@ -50,8 +49,6 @@ Call these with `moat api <METHOD> <path> --body '<json>'` and read the
 
 | Route | Does |
 |---|---|
-| `PATCH /api/v1/admin/users/{id}` with `role` | Promotes or demotes a user |
-| `POST /api/v1/users` | Creates a local password user |
 | `PUT /api/v1/users/{login}/password` | Resets a password, local sign-in only |
 | `POST`, `DELETE /api/v1/admin/settings/codex/config` | Sets or clears the deployment-wide Codex auth |
 | `POST /api/v1/admin/users/{id}/provider-tokens/codex` | Seeds a Codex token for another user |
@@ -89,7 +86,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 
 | Concern | Chart values | Env vars |
 |---|---|---|
-| Sign-in and admins | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `adminUserIds` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_*`, `ADMIN_USER_IDS` |
+| Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_*`, `DECLARED_USERS_JSON` |
 | Sandboxes | `kubernetes.sandboxResources`, `sandboxStorage`, `inactivityTimeoutMinutes`, `sandboxNodeSelector`, `sandboxEnv`, `allowedSandboxServiceAccounts` | `K8S_*`, `SANDBOX_*` |
 | Network | `networkPolicy.sandbox`, `sandboxProfiles` (profiles with `kubernetes` and an `egress` zone, `roleDefaults`), `egressZones` (shared gateway, gateways, CA, authz) | `SANDBOX_PROFILES`, `SANDBOX_ROLE_DEFAULTS` |
 | Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |

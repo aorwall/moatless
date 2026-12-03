@@ -19,6 +19,7 @@ use openidconnect::{
 };
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::sync::Arc;
 use tokio::sync::RwLock;
 
 use moatless_core::db::DbPool;
@@ -98,10 +99,16 @@ pub struct OidcService {
     db: DbPool,
     http: super::oidc_http::OidcHttp,
     metadata: RwLock<Option<CoreProviderMetadata>>,
+    access: Arc<super::access::UserAccess>,
 }
 
 impl OidcService {
-    pub fn new(config: OidcConfig, db: DbPool, timeouts: HttpTimeouts) -> Result<Self, AuthError> {
+    pub fn new(
+        config: OidcConfig,
+        db: DbPool,
+        timeouts: HttpTimeouts,
+        access: Arc<super::access::UserAccess>,
+    ) -> Result<Self, AuthError> {
         let http = super::oidc_http::OidcHttp::new(timeouts)
             .map_err(|error| AuthError::Config(format!("OIDC HTTP client: {error}")))?;
         Ok(Self {
@@ -109,6 +116,7 @@ impl OidcService {
             db,
             http,
             metadata: RwLock::new(None),
+            access,
         })
     }
 
@@ -262,10 +270,15 @@ impl OidcService {
         email_verified: bool,
         hosted_domain: Option<&str>,
     ) -> Result<User, AuthError> {
-        if let Some((user_id, status, is_bot)) =
+        let key = format!("{}|{subject}", self.config.provider_id);
+        if !self.access.declared().admits(&key) {
+            tracing::warn!(%key, "Refused an OIDC login auth.users does not list as active");
+            return Err(AuthError::Forbidden);
+        }
+        if let Some((user_id, is_bot)) =
             super::oidc_dao::find_identity(&self.db, issuer, subject).await?
         {
-            if status != "active" || is_bot {
+            if is_bot {
                 return Err(AuthError::Forbidden);
             }
             return super::oidc_dao::record_login(&self.db, issuer, subject, user_id).await;
@@ -276,7 +289,7 @@ impl OidcService {
             .ok_or_else(|| AuthError::Forbidden)?;
         self.require_first_login_domain(issuer, email, hosted_domain)?;
 
-        super::oidc_dao::link_first_login(
+        let user = super::oidc_dao::link_first_login(
             &self.db,
             &self.config.provider_id,
             issuer,
@@ -285,7 +298,9 @@ impl OidcService {
             self.config.auto_link_verified_email,
             self.config.auto_provision,
         )
-        .await
+        .await?;
+        self.access.forget(&user.id).await;
+        Ok(user)
     }
 
     fn require_google_hosted_domain(&self, identity: &OidcIdentity) -> Result<(), AuthError> {

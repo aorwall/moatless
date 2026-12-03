@@ -31,6 +31,12 @@ first boot and logged **once** at WARN. Change your own with
 On OAuth deployments the password endpoints answer 404 and `/api/v1/auth/login`
 redirects to the configured provider instead.
 
+Who may sign in is the deployment's `auth.users` list (`DECLARED_USERS_JSON`),
+which also holds each person's role, status and Adapter provider ids. A
+sign-in, session or API key of an account it does not list is refused, and no
+API route changes it; the bootstrap admin and the `TEST_API_KEY` user are
+admitted without an entry.
+
 ## Creating an API key
 
 API keys have the format `mvk_<random_string>`. The simplest way to get one is

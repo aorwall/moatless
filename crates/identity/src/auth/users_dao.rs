@@ -1,19 +1,10 @@
 //! User table queries.
-//!
-//! `mockall::automock` mirrors every trait signature below into a mock whose
-//! matcher parameters trip lints on argument shapes we chose deliberately. The
-//! generated item lands in this module, so this is the only scope that can
-//! carry the suppression.
-#![expect(
-    clippy::option_option,
-    reason = "`update_user_profile_and_role` takes the PATCH body's tri-state \
-              (absent, null, value); mockall mirrors it into the mock"
-)]
 
-use super::users::{User, UserProviderAccount};
+use super::users::{USER_COLUMNS, User};
 use async_trait::async_trait;
 use moatless_core::db::DbPool;
-use moatless_types::user::{UserRole, UserStatus};
+use sqlx::AssertSqlSafe;
+
 use std::collections::HashMap;
 use uuid::Uuid;
 
@@ -26,10 +17,6 @@ pub trait UserDao: Send + Sync {
     async fn find_user_by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error>;
     async fn get_users_by_ids(&self, user_ids: &[Uuid]) -> Result<Vec<User>, sqlx::Error>;
     /// Inserts the user, or refreshes an existing row from a login.
-    ///
-    /// [`User::status`] applies to the insert only — never add `status =
-    /// EXCLUDED.status` to the `DO UPDATE SET`, or a login would re-enable a
-    /// disabled account.
     async fn upsert_user(&self, user: &User) -> Result<(), sqlx::Error>;
     /// One top-level entry of `users.settings`; `None` when the user or the
     /// entry is absent.
@@ -47,53 +34,15 @@ pub trait UserDao: Send + Sync {
         key: &str,
         patch: &serde_json::Value,
     ) -> Result<Option<serde_json::Value>, sqlx::Error>;
-    /// List the directory, `Disabled` rows included only when asked.
-    async fn list_users(&self, include_disabled: bool) -> Result<Vec<User>, sqlx::Error>;
+    /// Every account, by login.
+    async fn list_users(&self) -> Result<Vec<User>, sqlx::Error>;
     async fn list_bot_users_by_app_key(&self) -> Result<HashMap<String, String>, sqlx::Error>;
-    async fn update_user_profile(
-        &self,
-        user_id: &Uuid,
-        name: Option<String>,
-        email: Option<String>,
-    ) -> Result<Option<User>, sqlx::Error>;
-    /// `Option<Option<_>>` is the tri-state the PATCH body carries, not an
-    /// accident: absent leaves the column alone, `null` clears it, a value sets
-    /// it — the impl binds `is_some()` and `flatten()` separately for exactly
-    /// that reason.
-    async fn update_user_profile_and_role(
-        &self,
-        user_id: &Uuid,
-        name: Option<Option<String>>,
-        email: Option<Option<String>>,
-        role: Option<UserRole>,
-        status: Option<UserStatus>,
-    ) -> Result<Option<User>, sqlx::Error>;
-
     async fn upsert_provider_id(
         &self,
         user_id: &Uuid,
         provider: &str,
         provider_user_id: &str,
     ) -> Result<(), sqlx::Error>;
-    /// Record `provider_user_id` only when the user holds no id at `provider`
-    /// yet. For a caller caching what it just resolved: a link already there
-    /// was established deliberately and outranks a fresh sighting.
-    async fn insert_provider_id_if_absent(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-        provider_user_id: &str,
-    ) -> Result<bool, sqlx::Error>;
-    async fn get_provider_id(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-    ) -> Result<Option<String>, sqlx::Error>;
-    async fn find_user_by_provider_id(
-        &self,
-        provider: &str,
-        provider_user_id: &str,
-    ) -> Result<Option<User>, sqlx::Error>;
     /// Resolves a legacy provider id (the old `users.id`, preserved in
     /// `user_provider_ids.provider_user_id`) to a user, regardless of provider
     /// — keeps pre-migration references (e.g. committed `runAsUserId`)
@@ -102,12 +51,20 @@ pub trait UserDao: Send + Sync {
         &self,
         provider_user_id: &str,
     ) -> Result<Option<User>, sqlx::Error>;
-    async fn delete_provider_id(&self, user_id: &Uuid, provider: &str)
-    -> Result<bool, sqlx::Error>;
-    async fn list_provider_ids(
+    /// The `provider|subject` keys `user_id` signs in by, from its own row,
+    /// `user_provider_ids` and `oidc_identities`; empty for no such user.
+    async fn sign_in_keys(&self, user_id: &Uuid) -> Result<Vec<String>, sqlx::Error>;
+    /// [`Self::sign_in_keys`] for each of `user_ids`, in one query.
+    async fn sign_in_keys_of(
         &self,
-        user_id: &Uuid,
-    ) -> Result<Vec<UserProviderAccount>, sqlx::Error>;
+        user_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error>;
+    /// The account that signs in as `provider|subject`.
+    async fn find_user_by_sign_in_key(
+        &self,
+        provider: &str,
+        subject: &str,
+    ) -> Result<Option<User>, sqlx::Error>;
 }
 
 /// PostgreSQL implementation of [`UserDao`].
@@ -116,26 +73,31 @@ pub struct PgUserDao(pub DbPool);
 #[async_trait]
 impl UserDao for PgUserDao {
     async fn get_user(&self, user_id: &Uuid) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
-            .bind(user_id)
-            .fetch_optional(&self.0)
-            .await
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            "SELECT {USER_COLUMNS} FROM users WHERE id = $1"
+        )))
+        .bind(user_id)
+        .fetch_optional(&self.0)
+        .await
     }
 
     async fn get_users_by_ids(&self, user_ids: &[Uuid]) -> Result<Vec<User>, sqlx::Error> {
         if user_ids.is_empty() {
             return Ok(Vec::new());
         }
-        sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = ANY($1)")
-            .bind(user_ids)
-            .fetch_all(&self.0)
-            .await
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            "SELECT {USER_COLUMNS} FROM users WHERE id = ANY($1)"
+        )))
+        .bind(user_ids)
+        .fetch_all(&self.0)
+        .await
     }
 
     async fn find_user_by_email(&self, email: &str) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as::<_, User>(
-            "SELECT * FROM users WHERE email_normalized = lower(btrim($1)) AND NOT is_bot",
-        )
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            "SELECT {USER_COLUMNS} FROM users \
+                 WHERE email_normalized = lower(btrim($1)) AND NOT is_bot"
+        )))
         .bind(email)
         .fetch_optional(&self.0)
         .await
@@ -144,8 +106,8 @@ impl UserDao for PgUserDao {
     async fn upsert_user(&self, user: &User) -> Result<(), sqlx::Error> {
         sqlx::query(
             r#"
-            INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, role, created_at, last_login_at, is_bot, status)
-            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+            INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, created_at, last_login_at, is_bot)
+            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
             ON CONFLICT (id) DO UPDATE SET
                 login = EXCLUDED.login,
                 email = COALESCE(users.email, EXCLUDED.email),
@@ -163,11 +125,9 @@ impl UserDao for PgUserDao {
         .bind(&user.avatar_url)
         .bind(&user.provider)
         .bind(&user.provider_user_id)
-        .bind(user.role.as_str())
         .bind(user.created_at)
         .bind(user.last_login_at)
         .bind(user.is_bot)
-        .bind(user.status.as_str())
         .execute(&self.0)
         .await?;
         Ok(())
@@ -214,11 +174,10 @@ impl UserDao for PgUserDao {
         .await
     }
 
-    async fn list_users(&self, include_disabled: bool) -> Result<Vec<User>, sqlx::Error> {
-        sqlx::query_as::<_, User>(
-            "SELECT * FROM users WHERE ($1 OR status = 'active') ORDER BY login ASC",
-        )
-        .bind(include_disabled)
+    async fn list_users(&self) -> Result<Vec<User>, sqlx::Error> {
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            "SELECT {USER_COLUMNS} FROM users ORDER BY login ASC"
+        )))
         .fetch_all(&self.0)
         .await
     }
@@ -240,57 +199,11 @@ impl UserDao for PgUserDao {
             .collect())
     }
 
-    async fn update_user_profile(
-        &self,
-        user_id: &Uuid,
-        name: Option<String>,
-        email: Option<String>,
-    ) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as::<_, User>(
-            "UPDATE users SET name = COALESCE($2, name), email = COALESCE($3, email) WHERE id = $1 RETURNING *",
-        )
-        .bind(user_id)
-        .bind(name)
-        .bind(email)
-        .fetch_optional(&self.0)
-        .await
-    }
-
-    async fn update_user_profile_and_role(
-        &self,
-        user_id: &Uuid,
-        name: Option<Option<String>>,
-        email: Option<Option<String>>,
-        role: Option<UserRole>,
-        status: Option<UserStatus>,
-    ) -> Result<Option<User>, sqlx::Error> {
-        let should_update_name = name.is_some();
-        let should_update_email = email.is_some();
-        sqlx::query_as::<_, User>(
-            r#"UPDATE users
-               SET name = CASE WHEN $2 THEN $3 ELSE name END,
-                   email = CASE WHEN $4 THEN $5 ELSE email END,
-                   role = COALESCE($6, role),
-                   status = COALESCE($7, status)
-               WHERE id = $1
-               RETURNING *"#,
-        )
-        .bind(user_id)
-        .bind(should_update_name)
-        .bind(name.flatten())
-        .bind(should_update_email)
-        .bind(email.flatten())
-        .bind(role.map(UserRole::as_str))
-        .bind(status.map(UserStatus::as_str))
-        .fetch_optional(&self.0)
-        .await
-    }
-
     async fn get_user_by_login(&self, login: &str) -> Result<Option<User>, sqlx::Error> {
         // `login` is not unique — the same handle can exist per provider.
-        sqlx::query_as::<_, User>(
-            "SELECT * FROM users WHERE login = $1 ORDER BY created_at ASC LIMIT 1",
-        )
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            "SELECT {USER_COLUMNS} FROM users WHERE login = $1 ORDER BY created_at ASC LIMIT 1"
+        )))
         .bind(login)
         .fetch_optional(&self.0)
         .await
@@ -316,57 +229,6 @@ impl UserDao for PgUserDao {
         Ok(())
     }
 
-    async fn insert_provider_id_if_absent(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-        provider_user_id: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query(
-            r#"INSERT INTO user_provider_ids (user_id, provider, provider_user_id)
-               VALUES ($1, $2, $3)
-               ON CONFLICT (user_id, provider) DO NOTHING"#,
-        )
-        .bind(user_id)
-        .bind(provider)
-        .bind(provider_user_id)
-        .execute(&self.0)
-        .await?;
-        Ok(result.rows_affected() > 0)
-    }
-
-    async fn get_provider_id(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-    ) -> Result<Option<String>, sqlx::Error> {
-        let row: Option<(String,)> = sqlx::query_as(
-            "SELECT provider_user_id FROM user_provider_ids WHERE user_id = $1 AND provider = $2",
-        )
-        .bind(user_id)
-        .bind(provider)
-        .fetch_optional(&self.0)
-        .await?;
-        Ok(row.map(|(id,)| id))
-    }
-
-    async fn find_user_by_provider_id(
-        &self,
-        provider: &str,
-        provider_user_id: &str,
-    ) -> Result<Option<User>, sqlx::Error> {
-        sqlx::query_as::<_, User>(
-            r#"SELECT u.* FROM users u
-               JOIN user_provider_ids p ON u.id = p.user_id
-               WHERE p.provider = $1 AND p.provider_user_id = $2
-               LIMIT 1"#,
-        )
-        .bind(provider)
-        .bind(provider_user_id)
-        .fetch_optional(&self.0)
-        .await
-    }
-
     async fn find_user_by_legacy_id(
         &self,
         provider_user_id: &str,
@@ -383,29 +245,56 @@ impl UserDao for PgUserDao {
         .await
     }
 
-    async fn delete_provider_id(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-    ) -> Result<bool, sqlx::Error> {
-        let result =
-            sqlx::query("DELETE FROM user_provider_ids WHERE user_id = $1 AND provider = $2")
-                .bind(user_id)
-                .bind(provider)
-                .execute(&self.0)
-                .await?;
-        Ok(result.rows_affected() > 0)
+    async fn sign_in_keys(&self, user_id: &Uuid) -> Result<Vec<String>, sqlx::Error> {
+        Ok(self
+            .sign_in_keys_of(std::slice::from_ref(user_id))
+            .await?
+            .remove(user_id)
+            .unwrap_or_default())
     }
 
-    async fn list_provider_ids(
+    async fn sign_in_keys_of(
         &self,
-        user_id: &Uuid,
-    ) -> Result<Vec<UserProviderAccount>, sqlx::Error> {
-        sqlx::query_as::<_, UserProviderAccount>(
-            "SELECT * FROM user_provider_ids WHERE user_id = $1 ORDER BY provider ASC",
+        user_ids: &[Uuid],
+    ) -> Result<HashMap<Uuid, Vec<String>>, sqlx::Error> {
+        let rows: Vec<(Uuid, String)> = sqlx::query_as(
+            r#"SELECT id, provider || '|' || provider_user_id FROM users
+                WHERE id = ANY($1) AND provider_user_id IS NOT NULL
+               UNION
+               SELECT user_id, provider || '|' || provider_user_id FROM user_provider_ids
+                WHERE user_id = ANY($1)
+               UNION
+               SELECT user_id, provider_id || '|' || subject FROM oidc_identities
+                WHERE user_id = ANY($1)"#,
         )
-        .bind(user_id)
+        .bind(user_ids)
         .fetch_all(&self.0)
+        .await?;
+        let mut keys: HashMap<Uuid, Vec<String>> = HashMap::new();
+        for (id, key) in rows {
+            keys.entry(id).or_default().push(key);
+        }
+        Ok(keys)
+    }
+
+    async fn find_user_by_sign_in_key(
+        &self,
+        provider: &str,
+        subject: &str,
+    ) -> Result<Option<User>, sqlx::Error> {
+        sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+            r#"SELECT {USER_COLUMNS} FROM users WHERE id = (
+                   SELECT user_id FROM user_provider_ids
+                    WHERE provider = $1 AND provider_user_id = $2
+                   UNION ALL
+                   SELECT user_id FROM oidc_identities WHERE provider_id = $1 AND subject = $2
+                   UNION ALL
+                   SELECT id FROM users WHERE provider = $1 AND provider_user_id = $2
+                   LIMIT 1)"#
+        )))
+        .bind(provider)
+        .bind(subject)
+        .fetch_optional(&self.0)
         .await
     }
 }

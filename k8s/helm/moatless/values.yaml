@@ -649,13 +649,19 @@ auth:
     enabled: false
     callbackUrl: ""
     audience: ""
-  # -- Sign-in identities granted the admin role (rendered as ADMIN_USER_IDS).
-  # Each entry is `provider|subject`: `github|<numeric GitHub user id>`,
-  # `auth0|<Auth0 sub>` (e.g. `auth0|auth0|abc123`), or
-  # `<oidc.providerId>|<OIDC sub>`. A listed user becomes admin at sign-in;
-  # removing an entry never demotes anyone.
-  # Example: ["github|12345", "company|00u1abcd"]
-  adminUserIds: []
+  # -- The only people who may sign in, rendered as DECLARED_USERS_JSON. Each
+  # entry's role, status and Adapter ids are read from here on every request
+  # and are stored nowhere else; no API or CLI command changes them. An entry
+  # sets `identity` (`github|<numeric id>`, `<oidc.providerId>|<sub>`,
+  # `auth0|<sub>` or `local|local:<email>`) or `bot: {appKey}`, plus optional
+  # `role` (admin|user), `status` (active|disabled), `email`, `login` and
+  # `name` (an entry with an email gets its account before first sign-in),
+  # `providerIds` ({slack, linear, github}) and, for a `local|…` identity,
+  # `passwordSecretRef: {name, key}` holding its first password. The bootstrap
+  # admin (`local.adminEmail`) is admitted without an entry under local
+  # sign-in or break-glass.
+  # Example: [{identity: "github|12345", role: admin, providerIds: {slack: U012AB}}]
+  users: []
 
 # Database configuration (PostgreSQL required)
 database:

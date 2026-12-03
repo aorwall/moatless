@@ -55,7 +55,7 @@ test.describe('Standalone: Setup requirements', () => {
 
   test("AUTH-40: A fresh user's GitHub requirement reports missing", async ({ driver }) => {
     clearGithubTokens()
-    const user = await loginAs(driver, scopedSlug('setup-fresh'))
+    const user = await loginAs(driver, 'setup-fresh')
 
     const session = await user.me()
     expect(session.setup?.complete).toBe(false)
@@ -72,7 +72,7 @@ test.describe('Standalone: Setup requirements', () => {
     // administrator at the org page would not fix their own missing one.
     for (const role of ['user', 'admin'] as const) {
       clearGithubTokens()
-      const user = await loginAs(driver, scopedSlug(`setup-${role}-actions`), role)
+      const user = await loginAs(driver, `setup-${role}-actions`)
 
       const actions = githubRequirement(await user.me()).actions ?? []
       expect(actions.length, role).toBe(1)
@@ -92,7 +92,7 @@ test.describe('Standalone: Setup requirements', () => {
 
     test("AUTH-43: A user's own PAT satisfies the requirement", async ({ driver }) => {
       clearGithubTokens()
-      const user = await loginAs(driver, scopedSlug('setup-own-pat'))
+      const user = await loginAs(driver, 'setup-own-pat')
 
       const saved = await savePat(user, 'ghp_setup_own')
       expect(saved).toBe(200)
@@ -108,7 +108,7 @@ test.describe('Standalone: Setup requirements', () => {
       driver,
     }) => {
       clearGithubTokens()
-      const user = await loginAs(driver, scopedSlug('preflight-pat'))
+      const user = await loginAs(driver, 'preflight-pat')
 
       expect(await savePat(user, 'ghp_preflight')).toBe(200)
 
@@ -153,7 +153,7 @@ test.describe('Standalone: Setup requirements', () => {
     // credential of their own there is nothing to fall through to, so the
     // refusal happens at task creation rather than inside the Sandbox.
     clearGithubTokens()
-    const user = await loginAs(driver, scopedSlug('preflight-no-credential'))
+    const user = await loginAs(driver, 'preflight-no-credential')
 
     const repository = await user.createRepository({
       name: 'preflight-no-credential-repo',

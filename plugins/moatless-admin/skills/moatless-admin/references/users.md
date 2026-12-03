@@ -1,48 +1,33 @@
 # Users
 
-## Direct changes
+Who may sign in, their role and status, and their ids at Slack, Linear and
+GitHub are the deployment's `auth.users` list in its Helm values. No API or CLI
+command changes any of them; a change is a PR to the deployment's values, then
+a redeploy.
 
-| Change | Command |
+| Change | Where |
 |---|---|
 | Read the directory | `moat user list --include-disabled --json` |
-| Display name | `moat user set-name <user> "<name>"` |
-| Email | `moat user set-email <user> <email>` |
-| Deactivate, reactivate | `moat user deactivate <user>`, `moat user activate <user>` |
-| Role (`admin` or `user`) | `moat api PATCH /api/v1/admin/users/<id> --body '{"role":"admin"}'` |
+| A user's provider ids | `moat user get-provider-ids <login>` |
+| Add a person, a bot, or an Adapter id | An `auth.users` entry |
+| Role (`admin` or `user`), deactivate | `role` or `status: disabled` on the entry |
+| Reset a local password | `PUT /api/v1/users/{login}/password`, local sign-in only |
 
-`<user>` takes a login or an id. One login can belong to two accounts from
-different providers, and `deactivate <login>` then acts on the older one. Pass
-the id whenever `user list` shows the login twice.
+An entry looks like this:
 
-Refuse a change that leaves no active admin, or that changes the requester's
-own role or status. Either can lock everyone out of the admin API.
-
-A deactivated account cannot sign in, and its sessions and API keys stop
-working.
-
-## The user admin page
-
-`scripts/user_admin.py` and `assets/user-admin.html` are a finished page for
-users. It shows a summary of counts, then the directory with each account's
-last sign-in, with accounts not seen in 90 days highlighted. A reader edits
-names, emails, roles and statuses and submits them as one request.
-
-```bash
-python3 <skill>/scripts/user_admin.py publish            # snapshot the directory, publish
-python3 <skill>/scripts/user_admin.py plan <request-id>  # on a requests/<id> notification
-python3 <skill>/scripts/user_admin.py apply <request-id> # on an approvals/<id> notification
+```yaml
+auth:
+  users:
+    - identity: "github|12345"   # or <oidc.providerId>|<sub>, auth0|<sub>, local|local:<email>
+      role: admin
+      email: ada@example.com     # creates the account before the first sign-in
+      providerIds: {slack: U012AB, linear: 7c1e…}
+    - bot: {appKey: dev-bot}
 ```
 
-`plan` and `apply` reject a request whose submitter or approver is not an
-active admin, a change whose `from` no longer matches the directory, and the
-lock-out changes above. `apply` applies only changes the approved plan
-marked ok, even if a change it rejected would pass now. Any active admin may
-approve, the submitter included; when the person wants a second admin to
-approve, run `apply --distinct-approver`. `apply` republishes the page and
-logs each change to `admin:changes`. `publish` writes `admin:pages:user-admin`
-and prints the previous page's open requests. `--out <dir>` sets where the rendered
-page is written; it defaults to `scratchpad/user-admin`.
+A person `auth.users` does not list cannot sign in, and an account removed
+from it is refused on its next request, within `AUTH_CACHE_TTL_SECS`.
 
-To show more numbers, such as each user's task count, fetch them in `publish`,
-add them to the snapshot and render them in the template, under
-`artifact-design`.
+Refuse a change that leaves no active admin. With local sign-in and
+break-glass both off, the backend refuses to start rather than run without
+one.

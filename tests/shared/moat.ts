@@ -322,7 +322,7 @@ export async function createDriver(p: Profile = profile()): Promise<Moat> {
   return new Moat(p).withApiKey(apiKey)
 }
 
-/** The email `MoatApi.ensureUser` registers `login` under, which password login takes. */
+/** The email a `local|local:<login>@e2e.invalid` user in `declared-users.json` signs in with. */
 export function seededUserEmail(login: string): string {
   return `${login}@e2e.invalid`
 }

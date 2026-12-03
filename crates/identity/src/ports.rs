@@ -19,9 +19,9 @@ use moatless_ports::identity::{
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::CodexScope;
 use moatless_types::store::StoreError;
-use moatless_types::user::UserRole;
 use uuid::Uuid;
 
+use crate::auth::access::UserAccess;
 use crate::auth::provider_token_dao::ProviderTokenDao;
 use crate::auth::users::User;
 use crate::auth::users_dao::UserDao;
@@ -35,6 +35,7 @@ use crate::secret::service::SecretService;
 pub struct UserDirectory {
     users: Arc<dyn UserDao>,
     tokens: Arc<dyn ProviderTokenDao>,
+    access: Arc<UserAccess>,
 }
 
 /// Where a login stops on the way to its account at a provider.
@@ -49,8 +50,21 @@ pub enum ProviderAccount {
 }
 
 impl UserDirectory {
-    pub(crate) fn new(users: Arc<dyn UserDao>, tokens: Arc<dyn ProviderTokenDao>) -> Self {
-        Self { users, tokens }
+    pub(crate) fn new(
+        users: Arc<dyn UserDao>,
+        tokens: Arc<dyn ProviderTokenDao>,
+        access: Arc<UserAccess>,
+    ) -> Self {
+        Self {
+            users,
+            tokens,
+            access,
+        }
+    }
+
+    /// The one [`UserAccess`] of this process; authentication shares it.
+    pub fn access(&self) -> Arc<UserAccess> {
+        self.access.clone()
     }
 
     /// Every bot user's id, keyed by the GitHub App key its `bot:` provider id
@@ -75,16 +89,12 @@ impl UserDirectory {
         else {
             return Ok(ProviderAccount::NoUser);
         };
-        let id = self
-            .users
-            .get_provider_id(&user.id, provider)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(
-                    format!("read the {provider} id for user with login {login}"),
-                    e,
-                )
-            })?;
+        let id = self.access.id_at(&user.id, provider).await.map_err(|e| {
+            StoreError::with_source(
+                format!("read the {provider} id for user with login {login}"),
+                e,
+            )
+        })?;
         Ok(match id {
             Some(id) => ProviderAccount::Linked(id),
             None => ProviderAccount::Unlinked,
@@ -140,9 +150,16 @@ pub fn user_directory_over_bot_users(bot_users: HashMap<String, String>) -> Arc<
     users
         .expect_list_bot_users_by_app_key()
         .returning(move || Ok(bot_users.clone()));
+    let users: Arc<dyn UserDao> = Arc::new(users);
+    let access = Arc::new(UserAccess::new(
+        Arc::new(crate::auth::declared::DeclaredUsers::default()),
+        users.clone(),
+        1,
+    ));
     Arc::new(UserDirectory::new(
-        Arc::new(users),
+        users,
         Arc::new(crate::auth::test_support::StubProviderTokens::default()),
+        access,
     ))
 }
 
@@ -222,7 +239,15 @@ impl CommitIdentity for UserDirectory {
     }
 
     async fn is_platform_admin(&self, user_id: &str) -> Result<bool, StoreError> {
-        Ok(matches!(self.actor(user_id).await?, Some(u) if u.role == UserRole::Admin))
+        let Some(user) = self.actor(user_id).await? else {
+            return Ok(false);
+        };
+        let access = self
+            .access
+            .of(&user.id)
+            .await
+            .map_err(|e| StoreError::with_source(format!("read the access of {user_id}"), e))?;
+        Ok(access.is_active() && access.is_admin())
     }
 }
 
@@ -272,9 +297,13 @@ impl ProviderIdentityLink for UserDirectory {
         provider: &str,
         provider_user_id: &str,
     ) -> Result<Option<LinkedUser>, StoreError> {
+        let Some(key) = self.access.declared().key_at(provider, provider_user_id) else {
+            return Ok(None);
+        };
+        let (sign_in_provider, subject) = key.split_once('|').unwrap_or_default();
         let user = self
             .users
-            .find_user_by_provider_id(provider, provider_user_id)
+            .find_user_by_sign_in_key(sign_in_provider, subject)
             .await
             .map_err(|e| {
                 StoreError::with_source(
@@ -294,7 +323,13 @@ impl ProviderIdentityLink for UserDirectory {
             .find_user_by_email(email)
             .await
             .map_err(|e| StoreError::with_source("read the user at an email address", e))?;
-        Ok(user.map(|user| LinkedUser {
+        let Some(user) = user else {
+            return Ok(None);
+        };
+        let access = self.access.of(&user.id).await.map_err(|e| {
+            StoreError::with_source(format!("read the access of user {}", user.id), e)
+        })?;
+        Ok(access.is_active().then_some(LinkedUser {
             id: user.id,
             login: user.login,
         }))
@@ -312,15 +347,12 @@ impl ProviderIdentityLink for UserDirectory {
         else {
             return Ok(None);
         };
-        self.users
-            .get_provider_id(&user.id, provider)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(
-                    format!("read the {provider} id for user with login {login}"),
-                    e,
-                )
-            })
+        self.access.id_at(&user.id, provider).await.map_err(|e| {
+            StoreError::with_source(
+                format!("read the {provider} id for user with login {login}"),
+                e,
+            )
+        })
     }
 
     async fn provider_id_for_user(
@@ -328,12 +360,9 @@ impl ProviderIdentityLink for UserDirectory {
         provider: &str,
         user_id: &Uuid,
     ) -> Result<Option<String>, StoreError> {
-        self.users
-            .get_provider_id(user_id, provider)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(format!("read the {provider} id for user {user_id}"), e)
-            })
+        self.access.id_at(user_id, provider).await.map_err(|e| {
+            StoreError::with_source(format!("read the {provider} id for user {user_id}"), e)
+        })
     }
 
     async fn user_who_connected(
@@ -363,23 +392,6 @@ impl ProviderIdentityLink for UserDirectory {
             .map_err(|e| {
                 StoreError::with_source(
                     format!("read the user who connected as {provider}:{login}"),
-                    e,
-                )
-            })
-    }
-
-    async fn link(
-        &self,
-        user_id: &Uuid,
-        provider: &str,
-        provider_user_id: &str,
-    ) -> Result<bool, StoreError> {
-        self.users
-            .insert_provider_id_if_absent(user_id, provider, provider_user_id)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(
-                    format!("link user {user_id} to {provider}:{provider_user_id}"),
                     e,
                 )
             })

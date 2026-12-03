@@ -3,7 +3,6 @@ use crate::auth::users::User;
 use crate::auth::users_dao::PgUserDao;
 use crate::auth::users_dao::UserDao;
 use chrono::{Duration, Utc};
-use moatless_types::user::{UserRole, UserStatus};
 use sqlx::PgPool;
 use uuid::Uuid;
 async fn seed_user(pool: &PgPool) -> Uuid {
@@ -26,7 +25,7 @@ async fn active_count(pool: &PgPool, user_id: Uuid) -> i64 {
 }
 
 #[sqlx::test]
-async fn unknown_expired_and_disabled_account_sessions_do_not_resolve(pool: PgPool) {
+async fn unknown_and_expired_sessions_do_not_resolve(pool: PgPool) {
     let user_id = seed_user(&pool).await;
     let sessions = PgSessionDao(pool.clone());
     let now = Utc::now();
@@ -59,20 +58,6 @@ async fn unknown_expired_and_disabled_account_sessions_do_not_resolve(pool: PgPo
     assert!(
         sessions
             .find_active_by_token_hash(b"absolute", now)
-            .await
-            .unwrap()
-            .is_none()
-    );
-
-    seed_session(&sessions, user_id, b"disabled").await;
-    sqlx::query("UPDATE users SET status = 'disabled' WHERE id = $1")
-        .bind(user_id)
-        .execute(&pool)
-        .await
-        .unwrap();
-    assert!(
-        sessions
-            .find_active_by_token_hash(b"disabled", now)
             .await
             .unwrap()
             .is_none()
@@ -265,12 +250,10 @@ fn make_user(id: Uuid, login: &str, is_bot: bool) -> User {
         avatar_url: None,
         provider: "github_app".to_string(),
         provider_user_id: Some(format!("bot:{login}")),
-        role: UserRole::User,
         created_at: now,
         last_login_at: now,
         settings: serde_json::json!({}),
         is_bot,
-        status: UserStatus::Active,
     }
 }
 

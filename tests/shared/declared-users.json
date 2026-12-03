@@ -1,0 +1,59 @@
+[
+  {
+    "identity": "local|local:alice@e2e.invalid",
+    "login": "alice",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:bob@e2e.invalid",
+    "login": "bob",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:carol@e2e.invalid",
+    "login": "carol",
+    "passwordEnv": "E2E_USER_PASSWORD",
+    "role": "admin"
+  },
+  {
+    "identity": "local|local:codex-user@e2e.invalid",
+    "login": "codex-user",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:github-pat@e2e.invalid",
+    "login": "github-pat",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:setup-fresh@e2e.invalid",
+    "login": "setup-fresh",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:setup-user-actions@e2e.invalid",
+    "login": "setup-user-actions",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:setup-admin-actions@e2e.invalid",
+    "login": "setup-admin-actions",
+    "passwordEnv": "E2E_USER_PASSWORD",
+    "role": "admin"
+  },
+  {
+    "identity": "local|local:setup-own-pat@e2e.invalid",
+    "login": "setup-own-pat",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:preflight-pat@e2e.invalid",
+    "login": "preflight-pat",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  },
+  {
+    "identity": "local|local:preflight-no-credential@e2e.invalid",
+    "login": "preflight-no-credential",
+    "passwordEnv": "E2E_USER_PASSWORD"
+  }
+]

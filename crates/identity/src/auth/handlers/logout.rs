@@ -17,6 +17,7 @@ async fn do_logout(state: &AuthState, headers: &HeaderMap) -> Result<Response, A
     let mut session_provider: Option<AuthProvider> = None;
     if let Some(token) = cookie::get_cookie_value(headers, &state.config.auth.session_cookie_name) {
         if let Some(auth_session) = session::validate_session(
+            &state.access,
             state.sessions.as_ref(),
             &token,
             state.config.auth.session_max_age_secs,

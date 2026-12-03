@@ -80,7 +80,9 @@ pub(super) async fn login(
     if let Some(token) = present_token {
         session::revoke_session(state.sessions.as_ref(), token).await?;
     }
+    let role = state.access.of(&user.id).await?.role;
     let issued = session::create_session_from_user_with_provider(
+        &state.access,
         state.sessions.as_ref(),
         &user,
         state.config.auth.session_max_age_secs,
@@ -113,7 +115,7 @@ pub(super) async fn login(
                 name: user.name,
                 avatar_url: user.avatar_url,
                 provider: "local".to_string(),
-                role: user.role,
+                role,
             }),
             expires_at: Some(format_datetime(expires_at)),
             providers: Vec::new(),

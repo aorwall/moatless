@@ -1284,3 +1284,20 @@ The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
   volumeMounts:
     - {name: envoy-template, mountPath: /etc/coredns, readOnly: true}
 {{- end -}}
+
+
+{{/*
+auth.users as DECLARED_USERS_JSON: a `passwordSecretRef` becomes the name of
+the env var backend-deployment.yaml fills from that Secret.
+*/}}
+{{- define "moatless.declaredUsersJson" -}}
+{{- $users := list -}}
+{{- range $i, $user := .Values.auth.users -}}
+{{- $entry := omit $user "passwordSecretRef" -}}
+{{- if $user.passwordSecretRef -}}
+{{- $_ := set $entry "passwordEnv" (printf "DECLARED_USER_PASSWORD_%d" $i) -}}
+{{- end -}}
+{{- $users = append $users $entry -}}
+{{- end -}}
+{{- toJson $users -}}
+{{- end -}}

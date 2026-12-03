@@ -27,7 +27,6 @@ use moatless_api_schemas::error::ErrorBody;
 use moatless_core::config::Config;
 use moatless_core::http_auth::UserTokenVerifier;
 use moatless_types::auth::{AuthIdentity, AuthMethod};
-use moatless_types::user::UserStatus;
 
 /// The `authenticated_via` of a session exchanged for a sandbox token, which
 /// would carry the driver past [`super::sandbox_scope`]. Such a session is
@@ -46,10 +45,21 @@ const WEBSOCKET_TICKET_PARAM: &str = "wsTicket";
 pub struct AuthMiddlewareState {
     pub(crate) api_keys: Arc<dyn ApiKeyDao>,
     pub(crate) users: Arc<dyn UserDao>,
+    pub(crate) access: Arc<super::access::UserAccess>,
     pub(super) sessions: Arc<dyn SessionDao>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
     pub cache: AuthCache,
     pub config: Arc<Config>,
+}
+
+async fn user_and_access(
+    state: &AuthMiddlewareState,
+    user_id: &Uuid,
+) -> Result<Option<(super::users::User, super::declared::Access)>, sqlx::Error> {
+    let Some(user) = state.users.get_user(user_id).await? else {
+        return Ok(None);
+    };
+    Ok(Some((user, state.access.of(user_id).await?)))
 }
 
 /// Paths exempt from auth middleware validation.
@@ -273,6 +283,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
         match validate_key_cached(
             state.api_keys.clone(),
             state.users.as_ref(),
+            &state.access,
             key,
             &state.cache,
         )
@@ -322,8 +333,8 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
         && let Ok(verified) = state.token_verifier.verify_user_token(token).await
     {
         match verified.user_id.parse::<Uuid>() {
-            Ok(user_id) => match state.users.get_user(&user_id).await {
-                Ok(Some(user)) if user.status == UserStatus::Active => {
+            Ok(user_id) => match user_and_access(&state, &user_id).await {
+                Ok(Some((user, access))) if access.is_active() => {
                     debug!(user_id = %user_id, path = %path, "Auth middleware: user token valid");
                     tracing::Span::current().record("user_id", user_id.to_string().as_str());
                     if super::sandbox_scope::refused(req.method(), &path) {
@@ -340,7 +351,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         AuthIdentity {
                             user_id,
                             login: user.login,
-                            role: user.role,
+                            role: access.role,
                             provider: "user-token".to_string(),
                         },
                         AuthMethod::UserToken,
@@ -348,7 +359,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                     return next.run(req).await;
                 }
                 Ok(Some(_)) => {
-                    warn!(user_id = %user_id, path = %path, "Auth middleware: user token names a disabled account");
+                    warn!(user_id = %user_id, path = %path, "Auth middleware: user token names an account auth.users disables or does not list");
                 }
                 Ok(None) => {
                     warn!(user_id = %user_id, path = %path, "Auth middleware: user token names an unknown user");
@@ -369,6 +380,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
 
     for token in &tokens {
         match session::validate_session(
+            &state.access,
             state.sessions.as_ref(),
             token,
             state.config.auth.session_max_age_secs,
@@ -396,7 +408,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                     AuthIdentity {
                         user_id: auth_session.user_id,
                         login: auth_session.login,
-                        role: auth_session.role,
+                        role: auth_session.access.role,
                         provider: auth_session.authenticated_via,
                     },
                     AuthMethod::SessionCookie,

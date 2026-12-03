@@ -32,12 +32,8 @@ fn v1_refused(read: bool, method: &Method, rest: &[&str]) -> bool {
         | ["admin", "users", _, "provider-tokens", ..] => true,
         // App credentials: adapter signing and OAuth secrets, GitHub App keys.
         ["admin", "settings", ..] => !read,
-        // A new account, or an identity a login or an adapter resolves by:
-        // a password, an email or a provider id.
-        ["users"] => *method == Method::POST,
+        // A password a login resolves by.
         ["users", _, "password"] => true,
-        ["users", _] | ["admin", "users", _] => !read,
-        ["users", .., "provider-ids"] | ["users", .., "provider-ids", _] => !read,
         _ => false,
     }
 }
@@ -55,7 +51,6 @@ mod tests {
             (Method::POST, "/api/v1/auth/pairing-codes"),
             (Method::POST, "/api/v1/auth/logout-all"),
             (Method::PUT, "/api/v1/auth/password"),
-            (Method::PATCH, "/api/v1/auth/me"),
             (Method::PUT, "/api/v1/settings/github/pat"),
             (Method::POST, "/api/v1/settings/forgejo/instances"),
             (Method::PUT, "/api/v1/settings/forgejo/pat"),
@@ -74,13 +69,7 @@ mod tests {
             (Method::PUT, "/api/v1/admin/settings/github/apps/k1/key"),
             (Method::POST, "/api/v1/admin/settings/github/apps"),
             (Method::POST, "/api/v1/admin/settings/codex/config"),
-            (Method::POST, "/api/v1/users"),
             (Method::PUT, "/api/v1/users/alice/password"),
-            (Method::PATCH, "/api/v1/users/alice"),
-            (Method::PATCH, "/api/v1/admin/users/u1"),
-            (Method::PUT, "/api/v1/users/alice/provider-ids/slack"),
-            (Method::DELETE, "/api/v1/users/by-id/u1/provider-ids/slack"),
-            (Method::POST, "/api/v1/users/by-id/u1/provider-ids"),
             (Method::POST, "/api/auth/websocket-ticket"),
             (Method::GET, "/ws"),
         ] {

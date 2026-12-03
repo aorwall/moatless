@@ -36,9 +36,14 @@ pub(in crate::auth) async fn exchange_api_key_handler(
     }
 
     let key = &auth_header[7..]; // strip "Bearer "
-    let payload = api_key::validate_key(state.api_keys.clone(), state.users.as_ref(), key)
-        .await?
-        .ok_or(AuthError::InvalidApiKey)?;
+    let payload = api_key::validate_key(
+        state.api_keys.clone(),
+        state.users.as_ref(),
+        &state.access,
+        key,
+    )
+    .await?
+    .ok_or(AuthError::InvalidApiKey)?;
 
     let user_id = payload
         .user_id
@@ -52,6 +57,7 @@ pub(in crate::auth) async fn exchange_api_key_handler(
 
     revoke_present_session(&state, &headers).await?;
     let issued = session::create_session_from_user(
+        &state.access,
         state.sessions.as_ref(),
         &user,
         state.config.auth.session_max_age_secs,
@@ -67,7 +73,7 @@ pub(in crate::auth) async fn exchange_api_key_handler(
             name: user.name,
             avatar_url: user.avatar_url,
             provider: "api-key".to_string(),
-            role: user.role,
+            role: payload.role,
         }),
         expires_at: None,
         providers: Vec::new(),

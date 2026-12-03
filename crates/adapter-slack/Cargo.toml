@@ -43,3 +43,6 @@ hex = { workspace = true }
 hmac = { workspace = true }
 sha2 = { workspace = true }
 moatless-adapter-model = { workspace = true, features = ["test-support"] }
+# Test-only: `Config::test_minimal` gives the seam tests an `AuthConfig` to
+# declare their users in.
+moatless-core = { workspace = true, features = ["test-support"] }

@@ -41,7 +41,7 @@ The CLI reads the PEM from `--key-file`, proves it, and prints only registration
 
 Require the global binding response to contain `configured: true`, the expected `githubAppKey`, installation id, and account login. If the installation is missing, use the App's surfaced `installUrl`, install it on the intended account, then refresh the App list before binding. Do not bind a different account or silently broaden the installation.
 
-Creating a Moatless bot user with `moat bot create --app-key <app-key>` is optional. It can provide an attribution identity, but it is not part of repository-access completion and must not block this workflow.
+Declaring a Moatless bot user, an `auth.users` entry `{bot: {appKey: <app-key>}}`, is optional. It can provide an attribution identity, but it is not part of repository-access completion and must not block this workflow.
 
 ## Verify one global repository
 

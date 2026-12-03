@@ -6,13 +6,14 @@ use sha2::{Digest, Sha256};
 use tracing::{info, warn};
 use uuid::Uuid;
 
+use super::super::access::UserAccess;
+use super::super::declared::Access;
 use super::super::github::user_credential;
 use super::super::models::{OAuthTokens, ProviderUserInfo};
 use super::super::provider_token_auth_dao::ProviderTokenAuthDao;
 use super::super::users::User;
 use super::super::users_dao::UserDao;
 use super::dao::{AuthenticatedSession, NewAuthSession, SessionDao};
-use moatless_types::user::{UserRole, UserStatus};
 
 /// Generate a cryptographically secure session ID (64 hex chars).
 fn generate_token() -> String {
@@ -30,13 +31,14 @@ pub(in crate::auth) fn hash_token(token: &str) -> Vec<u8> {
     Sha256::digest(token.as_bytes()).to_vec()
 }
 
-/// Refuse a `Disabled` account before it gets a session.
+/// Refuse an account `auth.users` disables or does not list before it gets a
+/// session.
 ///
-/// [`validate_session`] re-reads the column on each request, so a disable also
-/// ends sessions already out.
-fn reject_disabled(user: &User) -> Result<(), crate::auth::error::AuthError> {
-    if user.status == UserStatus::Disabled {
-        warn!(user_id = %user.id, login = %user.login, "Refused a login for a disabled account");
+/// [`validate_session`] re-reads the access on each request, so dropping a
+/// user from `auth.users` also ends sessions already out.
+fn reject_inactive(access: Access, login: &str) -> Result<(), crate::auth::error::AuthError> {
+    if !access.is_active() {
+        warn!(%login, "Refused a login for an account auth.users disables or does not list");
         return Err(crate::auth::error::AuthError::Forbidden);
     }
     Ok(())
@@ -76,6 +78,7 @@ async fn issue_auth_session(
 /// persistence), and returns an opaque token for the auth-session cookie.
 #[expect(clippy::too_many_arguments, reason = "one argument per session column")]
 pub(in crate::auth) async fn create_session(
+    access: &UserAccess,
     users: &dyn UserDao,
     sessions: &dyn SessionDao,
     provider_tokens: &dyn ProviderTokenAuthDao,
@@ -98,11 +101,11 @@ pub(in crate::auth) async fn create_session(
         provider_id
     };
 
+    let key = format!("{provider_key}|{}", user_info.id);
+    reject_inactive(access.declared().access([key.as_str()]), &user_info.login)?;
+
     // Upsert user (keyed on the internal uuid).
     let existing_user = users.get_user(&user_id).await?;
-    if let Some(user) = &existing_user {
-        reject_disabled(user)?;
-    }
     if existing_user.is_none()
         && !user_info
             .email
@@ -113,7 +116,6 @@ pub(in crate::auth) async fn create_session(
             "provider did not supply the email required for a human account".into(),
         ));
     }
-    let role = existing_user.as_ref().map_or(UserRole::User, |u| u.role);
 
     let user_row = User {
         id: user_id,
@@ -123,16 +125,12 @@ pub(in crate::auth) async fn create_session(
         avatar_url: user_info.avatar_url.clone(),
         provider: provider_id.to_string(),
         provider_user_id: Some(user_info.id.clone()),
-        role,
         created_at: existing_user.as_ref().map_or(now, |u| u.created_at),
         last_login_at: now,
         settings: existing_user
             .as_ref()
             .map_or_else(|| serde_json::json!({}), |u| u.settings.clone()),
         is_bot: existing_user.as_ref().is_some_and(|u| u.is_bot),
-        status: existing_user
-            .as_ref()
-            .map_or(UserStatus::Active, |u| u.status),
     };
     users.upsert_user(&user_row).await?;
 
@@ -144,6 +142,7 @@ pub(in crate::auth) async fn create_session(
     {
         warn!(error = %e, user_id = %user_id, "Failed to record provider identity");
     }
+    access.forget(&user_id).await;
 
     let action = if existing_user.is_some() {
         "Updated"
@@ -198,12 +197,14 @@ pub(in crate::auth) async fn create_session(
 /// session with `provider = "api-key"` and no token fields, returning an opaque
 /// token for the cookie.
 pub(in crate::auth) async fn create_session_from_user(
+    access: &UserAccess,
     sessions: &dyn SessionDao,
     user: &User,
     idle_timeout_secs: u64,
     absolute_lifetime_secs: u64,
 ) -> Result<IssuedAuthSession, crate::auth::error::AuthError> {
     create_session_from_user_with_provider(
+        access,
         sessions,
         user,
         idle_timeout_secs,
@@ -218,13 +219,14 @@ pub(in crate::auth) async fn create_session_from_user(
 /// `provider` records how this auth session was established and flows through
 /// to `AuthUser.provider`; it is not an application identity key.
 pub(in crate::auth) async fn create_session_from_user_with_provider(
+    access: &UserAccess,
     sessions: &dyn SessionDao,
     user: &User,
     idle_timeout_secs: u64,
     absolute_lifetime_secs: u64,
     provider: &str,
 ) -> Result<IssuedAuthSession, crate::auth::error::AuthError> {
-    reject_disabled(user)?;
+    reject_inactive(access.of(&user.id).await?, &user.login)?;
     let token = issue_auth_session(
         sessions,
         user.id,
@@ -244,9 +246,10 @@ pub(in crate::auth) async fn create_session_from_user_with_provider(
     Ok(token)
 }
 
-/// Resolve an opaque auth-session token. Revoked, expired, disabled-account,
+/// Resolve an opaque auth-session token. Revoked, expired, inactive-account,
 /// and unknown tokens all produce `None`.
 pub(in crate::auth) async fn validate_session(
+    access: &UserAccess,
     sessions: &dyn SessionDao,
     token: &str,
     idle_timeout_secs: u64,
@@ -258,6 +261,10 @@ pub(in crate::auth) async fn validate_session(
     let Some(mut session) = session else {
         return Ok(None);
     };
+    session.access = access.of(&session.user_id).await?;
+    if !session.access.is_active() {
+        return Ok(None);
+    }
 
     if now - session.last_seen_at >= chrono::Duration::minutes(5) {
         let idle_expires_at = now + chrono::Duration::seconds(idle_timeout_secs as i64);
@@ -293,7 +300,7 @@ mod tests {
             id: Uuid::new_v4(),
             user_id: Uuid::new_v4(),
             login: "alice".into(),
-            role: UserRole::User,
+            access: Access::UNLISTED,
             authenticated_via: "local".into(),
             csrf_token_hash: hash_token("csrf"),
             last_seen_at,
@@ -302,29 +309,38 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_disabled_account_is_refused_before_a_session_is_issued() {
-        let user = |status| User {
-            id: Uuid::new_v4(),
-            login: "alice".into(),
-            email: None,
-            name: None,
-            avatar_url: None,
-            provider: "local".into(),
-            provider_user_id: None,
-            role: UserRole::User,
-            created_at: Utc::now(),
-            last_login_at: Utc::now(),
-            settings: serde_json::json!({}),
-            is_bot: false,
-            status,
-        };
+    fn active() -> std::sync::Arc<UserAccess> {
+        crate::auth::access::granting(Access::BUILT_IN_ADMIN)
+    }
 
-        assert!(reject_disabled(&user(UserStatus::Active)).is_ok());
+    #[test]
+    fn an_inactive_account_is_refused_before_a_session_is_issued() {
+        assert!(reject_inactive(Access::BUILT_IN_ADMIN, "alice").is_ok());
         assert!(matches!(
-            reject_disabled(&user(UserStatus::Disabled)),
+            reject_inactive(Access::UNLISTED, "alice"),
             Err(crate::auth::error::AuthError::Forbidden)
         ));
+    }
+
+    #[tokio::test]
+    async fn a_session_of_an_unlisted_account_does_not_resolve() {
+        let row = authenticated_session(Utc::now());
+        let mut sessions = MockSessionDao::new();
+        sessions
+            .expect_find_active_by_token_hash()
+            .returning(move |_, _| Ok(Some(row.clone())));
+        let unlisted = crate::auth::access::granting(Access::UNLISTED);
+        assert!(
+            validate_session(&unlisted, &sessions, "cookie", 3600)
+                .await
+                .unwrap()
+                .is_none()
+        );
+        let session = validate_session(&active(), &sessions, "cookie", 3600)
+            .await
+            .unwrap()
+            .unwrap();
+        assert!(session.access.is_admin());
     }
 
     #[tokio::test]
@@ -384,7 +400,7 @@ mod tests {
             } else {
                 sessions.expect_touch().never();
             }
-            let actual = validate_session(&sessions, "cookie", 3600)
+            let actual = validate_session(&active(), &sessions, "cookie", 3600)
                 .await
                 .unwrap()
                 .unwrap();
@@ -407,7 +423,7 @@ mod tests {
             .returning(|_, _| Ok(None));
         sessions.expect_touch().never();
         assert!(
-            validate_session(&sessions, "unknown", 3600)
+            validate_session(&active(), &sessions, "unknown", 3600)
                 .await
                 .unwrap()
                 .is_none()
@@ -435,7 +451,7 @@ mod tests {
             Err(AuthError::Database(sqlx::Error::PoolClosed))
         ));
         assert!(matches!(
-            validate_session(&sessions, "cookie", 60).await,
+            validate_session(&active(), &sessions, "cookie", 60).await,
             Err(AuthError::Database(sqlx::Error::PoolClosed))
         ));
         assert!(matches!(
@@ -457,7 +473,7 @@ mod tests {
             .once()
             .returning(|_, _, _| Err(sqlx::Error::PoolClosed));
         assert!(matches!(
-            validate_session(&sessions, "cookie", 60).await,
+            validate_session(&active(), &sessions, "cookie", 60).await,
             Err(crate::auth::error::AuthError::Database(
                 sqlx::Error::PoolClosed
             ))
@@ -484,7 +500,7 @@ mod tests {
                         id: session_id,
                         user_id,
                         login: "alice".into(),
-                        role: UserRole::User,
+                        access: Access::UNLISTED,
                         authenticated_via: "oidc:company".into(),
                         csrf_token_hash: hash_token("csrf"),
                         last_seen_at: now,
@@ -504,14 +520,14 @@ mod tests {
             });
 
         assert!(
-            validate_session(&sessions, "browser-cookie", 3600)
+            validate_session(&active(), &sessions, "browser-cookie", 3600)
                 .await
                 .unwrap()
                 .is_some()
         );
         assert!(revoke_session(&sessions, "browser-cookie").await.unwrap());
         assert!(
-            validate_session(&sessions, "browser-cookie", 3600)
+            validate_session(&active(), &sessions, "browser-cookie", 3600)
                 .await
                 .unwrap()
                 .is_none()

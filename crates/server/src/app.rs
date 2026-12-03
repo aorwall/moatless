@@ -369,6 +369,17 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         moatless_identity::compose::ensure_test_user(ports.pool.clone(), key).await;
     }
 
+    // Behind the same gate as the plugin reconcile above: a shadow backend
+    // shares the deployment's database and must not create accounts in it.
+    if config.database.run_migrations {
+        moatless_identity::compose::ensure_declared_accounts(
+            ports.pool.clone(),
+            &config.auth,
+            &ports.github_apps,
+        )
+        .await;
+    }
+
     // Background workers
     // The Adapters that mirror a task's own events back to their provider.
     // Built here for the same reason as the delivery handlers: the

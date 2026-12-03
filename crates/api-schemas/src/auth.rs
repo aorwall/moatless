@@ -4,7 +4,6 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::enums::{UserRole, UserStatus};
-use crate::patch::deserialize_optional_nullable_field;
 use crate::setup::SetupStatus;
 
 // ============================================================================
@@ -29,32 +28,6 @@ pub struct OAuthCallbackQuery {
 #[derive(Debug, Serialize, Deserialize)]
 pub struct CliLoginQuery {
     pub port: u16,
-}
-
-/// Body for PATCH /api/v1/auth/me.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateUserRequest {
-    pub name: Option<String>,
-    pub email: Option<String>,
-}
-
-/// Body for PATCH /api/v1/users/{login}.
-///
-/// `None` leaves the field unchanged; `Some(None)` is an explicit `null` that
-/// clears the column.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct AdminUpdateUserRequest {
-    #[serde(default, deserialize_with = "deserialize_optional_nullable_field")]
-    pub name: Option<Option<String>>,
-    #[serde(default, deserialize_with = "deserialize_optional_nullable_field")]
-    pub email: Option<Option<String>>,
-    pub role: Option<UserRole>,
-    /// Admin-only, like `role`.
-    pub status: Option<UserStatus>,
 }
 
 /// Query params for GET /api/v1/users.
@@ -208,50 +181,6 @@ pub struct UserListResponse {
     pub users: Vec<UserListItem>,
 }
 
-/// POST /api/v1/users request.
-///
-/// `Debug` is hand-written to redact `password`.
-#[derive(Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreateUserRequest {
-    /// `true` for a GitHub App bot, `false` for a local password user.
-    pub is_bot: bool,
-    /// Registry key of a configured GitHub App (e.g. `"dev-bot"`). Required
-    /// when `isBot` is `true`.
-    #[serde(default)]
-    pub github_app_key: Option<String>,
-    /// Login handle for a local user. Required when `isBot` is `false`.
-    #[serde(default)]
-    pub login: Option<String>,
-    /// Email address for a human user. Required when `isBot` is `false`.
-    #[serde(default)]
-    pub email: Option<String>,
-    /// Initial password for a local user. Required when `isBot` is `false`.
-    #[serde(default)]
-    pub password: Option<String>,
-    /// Role to assign. Defaults to `user`.
-    #[serde(default)]
-    pub role: Option<UserRole>,
-    /// Force a password change on first login. Defaults to `false`.
-    #[serde(default)]
-    pub must_change_password: Option<bool>,
-}
-
-impl std::fmt::Debug for CreateUserRequest {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.debug_struct("CreateUserRequest")
-            .field("is_bot", &self.is_bot)
-            .field("github_app_key", &self.github_app_key)
-            .field("login", &self.login)
-            .field("email", &self.email)
-            .field("password", &self.password.as_ref().map(|_| "[REDACTED]"))
-            .field("role", &self.role)
-            .field("must_change_password", &self.must_change_password)
-            .finish()
-    }
-}
-
 /// POST /api/v1/auth/password/login request.
 ///
 /// `Debug` is hand-written to redact `password`.
@@ -346,19 +275,6 @@ pub struct AuthModeResponse {
     pub login_url: Option<String>,
 }
 
-/// POST /api/v1/users response.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreateUserResponse {
-    pub id: Uuid,
-    pub login: String,
-    pub email: Option<String>,
-    pub is_bot: bool,
-    pub provider: String,
-    pub role: String,
-}
-
 /// Generic message response (logout, revoke, etc.).
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -384,24 +300,7 @@ pub fn format_datetime_opt(dt: Option<chrono::DateTime<chrono::Utc>>) -> Option<
 mod tests {
     use serde_json::json;
 
-    use super::{AdminUpdateUserRequest, PasswordLoginRequest};
-
-    #[test]
-    fn admin_update_user_distinguishes_omitted_null_and_value() {
-        let omitted: AdminUpdateUserRequest = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(omitted.name, None);
-        assert_eq!(omitted.email, None);
-
-        let cleared: AdminUpdateUserRequest =
-            serde_json::from_value(json!({ "name": null, "email": null })).unwrap();
-        assert_eq!(cleared.name, Some(None));
-        assert_eq!(cleared.email, Some(None));
-
-        let updated: AdminUpdateUserRequest =
-            serde_json::from_value(json!({ "name": "Ada", "email": "ada@example.com" })).unwrap();
-        assert_eq!(updated.name, Some(Some("Ada".to_string())));
-        assert_eq!(updated.email, Some(Some("ada@example.com".to_string())));
-    }
+    use super::PasswordLoginRequest;
 
     #[test]
     fn password_login_writes_email_and_accepts_the_username_alias() {

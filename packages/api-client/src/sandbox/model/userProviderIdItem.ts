@@ -7,10 +7,9 @@
  */
 
 /**
- * A single provider ID mapping entry.
+ * One id a user is known by at a provider, as `auth.users` declares it.
  */
 export interface UserProviderIdItem {
-  created_at: string;
   provider: string;
   provider_user_id: string;
 }

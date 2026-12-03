@@ -5,7 +5,7 @@ use chrono::{DateTime, Utc};
 use moatless_core::db::DbPool;
 use uuid::Uuid;
 
-use moatless_types::user::UserRole;
+use crate::auth::declared::Access;
 
 /// A newly issued auth session. The browser receives the raw token; this row
 /// contains only its SHA-256 digest.
@@ -28,8 +28,9 @@ pub(in crate::auth) struct AuthenticatedSession {
     pub id: Uuid,
     pub user_id: Uuid,
     pub login: String,
-    #[sqlx(try_from = "String")]
-    pub role: UserRole,
+    /// [`Access::UNLISTED`] as read; [`super::validate_session`] sets it.
+    #[sqlx(skip)]
+    pub access: Access,
     pub authenticated_via: String,
     pub csrf_token_hash: Vec<u8>,
     pub last_seen_at: DateTime<Utc>,
@@ -106,7 +107,7 @@ impl SessionDao for PgSessionDao {
     ) -> Result<Option<AuthenticatedSession>, sqlx::Error> {
         sqlx::query_as::<_, AuthenticatedSession>(
             r#"
-            SELECT s.id, s.user_id, u.login, u.role, s.authenticated_via,
+            SELECT s.id, s.user_id, u.login, s.authenticated_via,
                    s.csrf_token_hash, s.last_seen_at, s.idle_expires_at,
                    s.absolute_expires_at
             FROM auth_sessions s
@@ -115,7 +116,6 @@ impl SessionDao for PgSessionDao {
               AND s.revoked_at IS NULL
               AND s.idle_expires_at > $2
               AND s.absolute_expires_at > $2
-              AND u.status = 'active'
             "#,
         )
         .bind(token_hash)

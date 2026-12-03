@@ -17,3 +17,67 @@ crate::string_enum!(
         Disabled => "disabled",
     }
 );
+
+/// One user the deployment declares in `auth.users`, read from
+/// `DECLARED_USERS_JSON`.
+///
+/// Exactly one of `identity` and `bot` is set; `moatless_core::config` refuses
+/// the list otherwise.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredUser {
+    /// The sign-in key, `provider|subject`: `github|<numeric id>`,
+    /// `<oidc providerId>|<sub>`, or `local|local:<email>`.
+    #[serde(default)]
+    pub identity: Option<String>,
+    #[serde(default)]
+    pub bot: Option<DeclaredBot>,
+    #[serde(default)]
+    pub role: Option<UserRole>,
+    #[serde(default)]
+    pub status: Option<UserStatus>,
+    /// Lets the account exist before its first sign-in.
+    #[serde(default)]
+    pub email: Option<String>,
+    #[serde(default)]
+    pub login: Option<String>,
+    #[serde(default)]
+    pub name: Option<String>,
+    /// The user's id at each Adapter provider (`slack`, `linear`, `github`),
+    /// the only source of those links.
+    #[serde(default)]
+    pub provider_ids: std::collections::BTreeMap<String, String>,
+    /// The environment variable holding a local user's first password.
+    #[serde(default)]
+    pub password_env: Option<String>,
+}
+
+/// A bot user backed by a registered GitHub App.
+///
+/// arch-allow(floor-type-admission): consumers reach it only through
+/// `DeclaredUser::bot`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredBot {
+    pub app_key: String,
+}
+
+impl DeclaredUser {
+    /// The sign-in key this entry is matched on; a bot's is the
+    /// `github_app|bot:<appKey>` id its account is created under.
+    pub fn sign_in_key(&self) -> Option<String> {
+        match (&self.identity, &self.bot) {
+            (Some(identity), None) => Some(identity.clone()),
+            (None, Some(bot)) => Some(format!("github_app|bot:{}", bot.app_key)),
+            _ => None,
+        }
+    }
+
+    pub fn effective_role(&self) -> UserRole {
+        self.role.unwrap_or(UserRole::User)
+    }
+
+    pub fn effective_status(&self) -> UserStatus {
+        self.status.unwrap_or(UserStatus::Active)
+    }
+}

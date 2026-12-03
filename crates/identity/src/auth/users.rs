@@ -1,9 +1,15 @@
 //! User rows, as every consumer of the directory reads them.
+//!
+//! A row carries no role or status: `auth.users` decides both, through
+//! [`super::access::UserAccess`].
 
 use chrono::{DateTime, Utc};
 use uuid::Uuid;
 
-use moatless_types::user::{UserRole, UserStatus};
+/// The `users` columns [`User`] reads, named so a dropped column cannot change
+/// what a query returns.
+pub(crate) const USER_COLUMNS: &str = "id, login, email, name, avatar_url, provider, \
+     provider_user_id, created_at, last_login_at, settings, is_bot";
 
 #[derive(sqlx::FromRow, Debug)]
 pub struct User {
@@ -17,8 +23,6 @@ pub struct User {
     /// `bot:<appkey>`, or an Auth0 `sub`). Preserved so login can resolve
     /// `(provider, provider_user_id)` to this internal uuid.
     pub provider_user_id: Option<String>,
-    #[sqlx(try_from = "String")]
-    pub role: UserRole,
     pub created_at: DateTime<Utc>,
     pub last_login_at: DateTime<Utc>,
     pub settings: serde_json::Value,
@@ -27,15 +31,4 @@ pub struct User {
     /// `provider_tokens` row (`auth_method = 'github_app_installation'`,
     /// `provider_user_id = <app_key>`).
     pub is_bot: bool,
-    #[sqlx(try_from = "String")]
-    pub status: UserStatus,
-}
-
-/// A provider-specific identity linked to a moatless user.
-#[derive(sqlx::FromRow, Debug, Clone)]
-pub struct UserProviderAccount {
-    pub user_id: Uuid,
-    pub provider: String,
-    pub provider_user_id: String,
-    pub created_at: DateTime<Utc>,
 }

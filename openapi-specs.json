@@ -2003,90 +2003,6 @@
         }
       }
     },
-    "/api/v1/admin/users/{user_id}": {
-      "patch": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Update the user an internal id names. Admin only.",
-        "description": "A login isn't unique — `PATCH /api/v1/users/{login}` resolves only the\noldest row of a shared login. Reach any other row here, keyed on the `id`\n`GET /api/v1/users` reports; takes the same body.",
-        "operationId": "admin_update_user_handler",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "Target user id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminUpdateUserRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "User updated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserInfo"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "An admin cannot disable their own account",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/users/{user_id}/provider-bots/{provider}": {
       "put": {
         "tags": [
@@ -3214,55 +3130,6 @@
           },
           "401": {
             "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "patch": {
-        "tags": [
-          "auth"
-        ],
-        "summary": "Update current user's profile (name, email).",
-        "operationId": "update_me_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdateUserRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Profile updated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/SessionResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -10175,86 +10042,6 @@
             }
           }
         }
-      },
-      "post": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Create a user. Admin only.",
-        "description": "`isBot: true` mints a `{slug}[bot]` identity plus a `provider_tokens` row so\ncredential resolution issues installation tokens for it; `isBot: false`\ncreates a local-password human user (local auth only).",
-        "operationId": "create_user_handler",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateUserRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "201": {
-            "description": "User created",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/CreateUserResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "Unknown app key, or missing login/password",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Unauthorized",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Login already taken",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/users/by-id/{user_id}/provider-ids": {
@@ -10262,8 +10049,7 @@
         "tags": [
           "users"
         ],
-        "summary": "List all provider ID mappings, keyed on the internal user id.",
-        "description": "See [`set_user_provider_id_by_id_handler`] for why a login is not enough.",
+        "summary": "List the provider ids `auth.users` declares for the user an internal id\nnames: the only handle on a row whose login another row shares.",
         "operationId": "list_user_provider_ids_by_id_handler",
         "parameters": [
           {
@@ -10293,233 +10079,6 @@
           },
           "401": {
             "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/users/by-id/{user_id}/provider-ids/{provider}": {
-      "put": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Set (upsert) a provider-specific user ID, keyed on the internal user id.",
-        "description": "A login isn't unique — `PUT /api/v1/users/{login}/provider-ids/{provider}`\nresolves only the oldest row of a shared login. Reach any other row here,\nkeyed on the `id` `GET /api/v1/users` reports; same body, same policy.",
-        "operationId": "set_user_provider_id_by_id_handler",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "Target user id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "Provider name, e.g. 'slack'",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetProviderIdRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Provider ID set",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Access denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Delete a provider ID mapping, keyed on the internal user id.",
-        "description": "See [`set_user_provider_id_by_id_handler`] for why a login is not enough.",
-        "operationId": "delete_user_provider_id_by_id_handler",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "Target user id",
-            "required": true,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "Provider name, e.g. 'slack'",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Provider ID deleted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Access denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User or mapping not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/users/{login}": {
-      "patch": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Update a user's profile (name and/or email). Only the fields present in the\nbody are changed.",
-        "description": "A user may update their own profile; updating another user requires the\nadmin role.",
-        "operationId": "update_user_handler",
-        "parameters": [
-          {
-            "name": "login",
-            "in": "path",
-            "description": "Moatless username",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/AdminUpdateUserRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "User updated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/UserInfo"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Access denied",
             "content": {
               "application/json": {
                 "schema": {
@@ -10689,8 +10248,8 @@
         "tags": [
           "users"
         ],
-        "summary": "List all provider ID mappings for a moatless user.",
-        "description": "Any authenticated caller may read these; writing one is still self-or-admin.",
+        "summary": "List the provider ids `auth.users` declares for a moatless user.",
+        "description": "Any authenticated caller may read these.",
         "operationId": "list_user_provider_ids_handler",
         "parameters": [
           {
@@ -10729,158 +10288,6 @@
           },
           "404": {
             "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/users/{login}/provider-ids/{provider}": {
-      "put": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Set (upsert) a provider-specific user ID for a moatless user.",
-        "description": "Only the user themselves or an admin may call this.",
-        "operationId": "set_user_provider_id_handler",
-        "parameters": [
-          {
-            "name": "login",
-            "in": "path",
-            "description": "Moatless username",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "Provider name, e.g. 'slack'",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetProviderIdRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Provider ID set",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Access denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "users"
-        ],
-        "summary": "Delete a provider ID mapping for a moatless user.",
-        "description": "Only the user themselves or an admin may call this.",
-        "operationId": "delete_user_provider_id_handler",
-        "parameters": [
-          {
-            "name": "login",
-            "in": "path",
-            "description": "Moatless username",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "Provider name, e.g. 'slack'",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "Provider ID deleted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/MessageResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Access denied",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "User or mapping not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -11456,45 +10863,6 @@
           },
           "newPassword": {
             "type": "string"
-          }
-        }
-      },
-      "AdminUpdateUserRequest": {
-        "type": "object",
-        "description": "Body for PATCH /api/v1/users/{login}.\n\n`None` leaves the field unchanged; `Some(None)` is an explicit `null` that\nclears the column.",
-        "properties": {
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "role": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/UserRole"
-              }
-            ]
-          },
-          "status": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/UserStatus",
-                "description": "Admin-only, like `role`."
-              }
-            ]
           }
         }
       },
@@ -13565,100 +12933,6 @@
             "$ref": "#/components/schemas/TaskResponse"
           },
           "taskId": {
-            "type": "string"
-          }
-        }
-      },
-      "CreateUserRequest": {
-        "type": "object",
-        "description": "POST /api/v1/users request.\n\n`Debug` is hand-written to redact `password`.",
-        "required": [
-          "isBot"
-        ],
-        "properties": {
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Email address for a human user. Required when `isBot` is `false`."
-          },
-          "githubAppKey": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Registry key of a configured GitHub App (e.g. `\"dev-bot\"`). Required\nwhen `isBot` is `true`."
-          },
-          "isBot": {
-            "type": "boolean",
-            "description": "`true` for a GitHub App bot, `false` for a local password user."
-          },
-          "login": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Login handle for a local user. Required when `isBot` is `false`."
-          },
-          "mustChangePassword": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Force a password change on first login. Defaults to `false`."
-          },
-          "password": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Initial password for a local user. Required when `isBot` is `false`."
-          },
-          "role": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/UserRole",
-                "description": "Role to assign. Defaults to `user`."
-              }
-            ]
-          }
-        }
-      },
-      "CreateUserResponse": {
-        "type": "object",
-        "description": "POST /api/v1/users response.",
-        "required": [
-          "id",
-          "login",
-          "isBot",
-          "provider",
-          "role"
-        ],
-        "properties": {
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "id": {
-            "type": "string",
-            "format": "uuid"
-          },
-          "isBot": {
-            "type": "boolean"
-          },
-          "login": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "role": {
             "type": "string"
           }
         }
@@ -19490,19 +18764,6 @@
           }
         }
       },
-      "SetProviderIdRequest": {
-        "type": "object",
-        "description": "Set or replace the provider-specific user ID for a moatless user.",
-        "required": [
-          "provider_user_id"
-        ],
-        "properties": {
-          "provider_user_id": {
-            "type": "string",
-            "description": "Provider-specific user ID (e.g. Slack user ID \"U0000000002\")."
-          }
-        }
-      },
       "SetTagsRequest": {
         "type": "object",
         "required": [
@@ -21686,24 +20947,6 @@
           }
         }
       },
-      "UpdateUserRequest": {
-        "type": "object",
-        "description": "Body for PATCH /api/v1/auth/me.",
-        "properties": {
-          "email": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "name": {
-            "type": [
-              "string",
-              "null"
-            ]
-          }
-        }
-      },
       "UpdateVisibilityRequest": {
         "type": "object",
         "required": [
@@ -21925,16 +21168,12 @@
       },
       "UserProviderIdItem": {
         "type": "object",
-        "description": "A single provider ID mapping entry.",
+        "description": "One id a user is known by at a provider, as `auth.users` declares it.",
         "required": [
           "provider",
-          "provider_user_id",
-          "created_at"
+          "provider_user_id"
         ],
         "properties": {
-          "created_at": {
-            "type": "string"
-          },
           "provider": {
             "type": "string"
           },
