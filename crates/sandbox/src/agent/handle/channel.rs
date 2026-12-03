@@ -40,6 +40,8 @@ pub(crate) enum AgentCommand {
         agent_profile: Option<String>,
         /// Open the Task's switch session into the profile's harness.
         switch_harness: bool,
+        /// What the Task may still spend this turn, in USD.
+        max_budget_usd: Option<f64>,
         ack: oneshot::Sender<RunAck>,
     },
     /// Replay an interrupted run on startup, behaving like `Send` but forcing
@@ -112,6 +114,7 @@ impl AgentHandle {
         start_fresh: bool,
         fork: Option<crate::agent::types::ForkSource>,
         switch_harness: bool,
+        max_budget_usd: Option<f64>,
     ) -> oneshot::Receiver<RunAck> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.submit(AgentCommand::Send {
@@ -124,6 +127,7 @@ impl AgentHandle {
             fork,
             agent_profile,
             switch_harness,
+            max_budget_usd,
             ack: ack_tx,
         });
         ack_rx

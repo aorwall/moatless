@@ -655,6 +655,10 @@ impl Config {
                 orphan_gc_enabled: env_bool("SANDBOX_ORPHAN_GC_ENABLED", true),
                 codex_refresher_interval_secs: env_or("CODEX_REFRESHER_INTERVAL_SECS", 3600),
                 max_crash_restart_count: env_or("SANDBOX_MAX_CRASH_RESTART_COUNT", 5),
+                turn_time_limit_minutes: env_or("SANDBOX_TURN_TIME_LIMIT_MINUTES", 0),
+                task_spend_limit_usd: env_opt("TASK_SPEND_LIMIT_USD")
+                    .and_then(|usd| usd.trim().parse::<f64>().ok())
+                    .filter(|usd| *usd > 0.0),
                 tolerations_json: env_opt("K8S_SANDBOX_TOLERATIONS"),
                 runtime_class_name: env_opt("K8S_SANDBOX_RUNTIME_CLASS"),
                 node_selector_json: env_opt("K8S_SANDBOX_NODE_SELECTOR"),
@@ -1192,6 +1196,8 @@ impl Config {
                 max_crash_restart_count: 5,
                 node_selector_json: None,
                 pod_annotations_json: None,
+                turn_time_limit_minutes: 0,
+                task_spend_limit_usd: None,
                 tolerations_json: None,
                 runtime_class_name: None,
                 service_account_name: None,

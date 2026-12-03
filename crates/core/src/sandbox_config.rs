@@ -221,6 +221,12 @@ pub struct SandboxConfig {
     /// Maximum container restart count before auto-stopping a crash-looping
     /// sandbox (default: 5). Set to 0 to disable crash-loop auto-stop.
     pub max_crash_restart_count: i32,
+    /// How long one turn may run before the sandbox stops it, env
+    /// `SANDBOX_TURN_TIME_LIMIT_MINUTES`; `0` sets no limit.
+    pub turn_time_limit_minutes: u64,
+    /// What one Task may spend over all its turns, in USD, env
+    /// `TASK_SPEND_LIMIT_USD`; `None` when unset or `0`.
+    pub task_spend_limit_usd: Option<f64>,
     /// JSON tolerations array for sandbox pods, env `K8S_SANDBOX_TOLERATIONS`.
     pub tolerations_json: Option<String>,
     /// The `RuntimeClass` sandbox pods run under, such as gVisor's `runsc`,

@@ -419,6 +419,28 @@ pub async fn handle_agent_stopped(state: &AppState, event: &AgentEvent) {
             )
             .await;
     }
+
+    if let Some(notice) = time_limit_notice(&event.payload, &state.config) {
+        state
+            .message_send
+            .persist_error_result(&event.task_id, &notice)
+            .await;
+    }
+}
+
+/// What the person reads when the sandbox stopped a turn at
+/// `SANDBOX_TURN_TIME_LIMIT_MINUTES`; `None` for any other stop.
+fn time_limit_notice(
+    payload: &serde_json::Value,
+    config: &moatless_core::config::Config,
+) -> Option<String> {
+    (payload.get("source").and_then(serde_json::Value::as_str) == Some("time_limit")).then(|| {
+        format!(
+            "The agent was stopped after {} minutes, the turn time limit \
+             (SANDBOX_TURN_TIME_LIMIT_MINUTES). Send a message to continue.",
+            config.sandbox.turn_time_limit_minutes
+        )
+    })
 }
 
 /// The ports an errored run is closed over, and a child's notice to its parent
@@ -829,5 +851,23 @@ async fn resolve_turn_number(
             tracing::warn!(task_id, error = %e, "Failed to read current turn number");
             None
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_a_time_limit_stop_names_the_limit() {
+        let mut config = moatless_core::config::Config::test_minimal();
+        config.sandbox.turn_time_limit_minutes = 90;
+
+        let notice = time_limit_notice(&serde_json::json!({"source": "time_limit"}), &config);
+        assert!(notice.is_some_and(|text| text.contains("after 90 minutes")));
+        assert_eq!(
+            time_limit_notice(&serde_json::json!({"source": "user"}), &config),
+            None
+        );
     }
 }

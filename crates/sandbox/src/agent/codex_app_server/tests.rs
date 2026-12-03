@@ -643,6 +643,7 @@ fn parity_request() -> AgentRunRequest {
         agent_profile: None,
         agent_mode: None,
         effort: None,
+        max_budget_usd: None,
     }
 }
 

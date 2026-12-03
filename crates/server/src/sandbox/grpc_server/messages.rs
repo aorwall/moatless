@@ -48,6 +48,21 @@ async fn drive_turn(
     }
 }
 
+/// What the Task may still spend under `TASK_SPEND_LIMIT_USD`, sent with each
+/// delivery so a Claude turn stops at it. `None` without a limit or when the
+/// read fails; that turn then runs without a budget.
+async fn remaining_budget_usd(service: &BackendSandboxServiceImpl, task_id: &str) -> Option<f64> {
+    let limit = service.backend_config.sandbox.task_spend_limit_usd?;
+    let turns = &service.ingress.as_ref()?.task_turns;
+    match turns.spent_usd(task_id).await {
+        Ok(spent) => Some((limit - spent).max(0.0)),
+        Err(error) => {
+            warn!(%error, task_id, "Failed to read the task's spend for its turn budget");
+            None
+        }
+    }
+}
+
 /// Return pending messages for a task, which the sandbox polls for.
 #[tracing::instrument(
     skip_all,
@@ -332,6 +347,7 @@ pub(super) async fn get_pending_messages(
         let staged = memory_read.read_at.filter(|_| delivery.memory_current);
         moatless_tasks::memory::preload::stage_seen(memories, &req.task_id, staged).await;
     }
+    let max_budget_usd = remaining_budget_usd(service, &req.task_id).await;
     let deliveries = deliveries
         .into_iter()
         .map(|delivery| sandbox_proto::PendingAgentDelivery {
@@ -369,6 +385,7 @@ pub(super) async fn get_pending_messages(
                     feedback: response.feedback,
                 }
             }),
+            max_budget_usd,
         })
         .collect();
 

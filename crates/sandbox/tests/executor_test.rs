@@ -179,6 +179,7 @@ fn test_config() -> Config {
         workspace_restore_if_empty: false,
         headless: false,
         claude_disallowed_tools: None,
+        turn_time_limit: None,
         credential_refresh_interval: std::time::Duration::from_mins(15),
         transcript_sync_interval: None,
         workspace_sync_interval: None,
@@ -638,6 +639,7 @@ async fn agent_handle_send_triggers_actor() {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
 
     // Give the coordinator service time to process
@@ -689,6 +691,7 @@ async fn agent_handle_rapid_fire_send_no_panic() {
             false,
             None,  // fork
             false, // switch_harness
+            None,  // max_budget_usd
         );
     }
 
@@ -734,6 +737,7 @@ async fn agent_handle_send_after_stop_does_not_panic() {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let ack2 = test_task_context(&state).await.agent_handle.send(
         "also ignored".to_string(),
@@ -745,6 +749,7 @@ async fn agent_handle_send_after_stop_does_not_panic() {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
 
     // Ack receivers should resolve with error (sender dropped when startup fails).
@@ -777,6 +782,7 @@ async fn agent_handle_concurrent_send_from_multiple_tasks() {
                 false,
                 None,  // fork
                 false, // switch_harness
+                None,  // max_budget_usd
             );
         }));
     }

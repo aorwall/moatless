@@ -359,6 +359,7 @@ impl AgentProcess for ClaudeProcess {
             agent_profile: self.cfg.agent_profile.clone(),
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
+            max_budget_usd: input.max_budget_usd,
         };
         let options = build_options(
             &self.cfg.config,

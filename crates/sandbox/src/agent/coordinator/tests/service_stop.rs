@@ -225,3 +225,49 @@ async fn coordinator_service_cancel_token_publishes_turn_interrupted_not_stopped
 
     cancel.cancel();
 }
+
+/// A turn past `turn_time_limit` is stopped once, as `time_limit`, and the pod
+/// stays up for the next turn.
+#[tokio::test]
+async fn a_turn_past_its_time_limit_is_stopped_as_time_limit() {
+    use crate::agent::types::AgentStatus;
+
+    let cancel = CancellationToken::new();
+    let config = {
+        let mut c = minimal_config();
+        c.agent_profile = Some("claude-code".to_string());
+        c.turn_time_limit = Some(std::time::Duration::from_millis(50));
+        Arc::new(c)
+    };
+    let agent_state = Arc::new(AgentState::new());
+    let script = Script::new(vec![
+        Step::SessionReady(SessionId("sess-1".to_string())),
+        Step::AcceptInput,
+        Step::WaitForCancel,
+    ]);
+    let (tx, received, events) = service_with_script(
+        script,
+        Arc::clone(&config),
+        Arc::clone(&agent_state),
+        cancel.clone(),
+    );
+
+    start_turn_and_wait_running(&tx, &received, &events).await;
+    tokio::time::timeout(std::time::Duration::from_secs(5), async {
+        while count_sub_type(&received, "stopped") == 0 {
+            flush(&events).await;
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the time limit stops the turn");
+
+    let stopped = only(&received, "stopped");
+    let payload: serde_json::Value =
+        serde_json::from_str(&stopped.payload_json).expect("valid payload");
+    assert_eq!(payload["source"], "time_limit");
+    assert_eq!(agent_state.status().await, AgentStatus::Stopped);
+    assert!(!tx.is_closed(), "the service keeps serving turns");
+
+    cancel.cancel();
+}

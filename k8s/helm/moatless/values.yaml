@@ -950,6 +950,13 @@ kubernetes:
   # class whose handler is `runsc`. The class and a node pool with its handler
   # must exist first; Fargate refuses it. Maps to K8S_SANDBOX_RUNTIME_CLASS.
   sandboxRuntimeClassName: ""
+  # -- Minutes one agent turn may run before the sandbox stops it and tells
+  # the person. `0` sets no limit. Maps to SANDBOX_TURN_TIME_LIMIT_MINUTES.
+  sandboxTurnTimeLimitMinutes: 0
+  # -- USD one task may spend over all its turns, summed from what each turn
+  # reported. At the limit a send is refused, and a Claude turn in subprocess
+  # mode stops at what is left. Empty sets no limit. Maps to TASK_SPEND_LIMIT_USD.
+  taskSpendLimitUsd: ""
   # -- Tolerations for sandbox pods (overrides top-level tolerations)
   # If empty, falls back to top-level tolerations
   sandboxTolerations: []

@@ -12,6 +12,7 @@ fn params() -> ThreadResumeParams {
         agent_profile: None,
         agent_mode: None,
         effort: None,
+        max_budget_usd: None,
     };
     thread_resume_params(&config, &request, "gpt-test", "thread-1")
 }

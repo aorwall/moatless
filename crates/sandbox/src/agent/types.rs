@@ -110,6 +110,9 @@ pub struct AgentRunRequest {
     /// on its own default.
     #[serde(default)]
     pub effort: Option<String>,
+    /// What the Task may still spend this turn, in USD.
+    #[serde(default)]
+    pub max_budget_usd: Option<f64>,
 }
 
 impl AgentRunRequest {
@@ -156,6 +159,8 @@ pub enum StopSource {
     Cleanup,
     System,
     Error,
+    /// The turn ran past `SANDBOX_TURN_TIME_LIMIT_MINUTES`.
+    TimeLimit,
 }
 
 impl StopSource {
@@ -166,6 +171,7 @@ impl StopSource {
             Self::Cleanup => "cleanup",
             Self::System => "system",
             Self::Error => "error",
+            Self::TimeLimit => "time_limit",
         }
     }
 }
@@ -288,6 +294,7 @@ mod tests {
             agent_profile: None,
             agent_mode: None,
             effort: None,
+            max_budget_usd: None,
         };
         assert_eq!(req.extract_text(), "line one\nline two");
     }
@@ -302,6 +309,7 @@ mod tests {
             agent_profile: None,
             agent_mode: None,
             effort: None,
+            max_budget_usd: None,
         };
         assert_eq!(req.extract_text(), "");
     }

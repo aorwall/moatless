@@ -33,6 +33,10 @@ const GITLAB_PROVIDER: &str =
 /// Deadline a `moat cmd` command takes when it declares none.
 pub const DEFAULT_COMMAND_TIMEOUT_SECS: u64 = 4 * 60 * 60;
 
+/// The longest `SANDBOX_TURN_TIME_LIMIT_MINUTES` takes, one week. A larger value
+/// would overflow the turn's deadline `Instant`.
+pub const MAX_TURN_TIME_LIMIT_MINUTES: u64 = 7 * 24 * 60;
+
 /// Agent-specific configuration parsed from `REPO_CONFIG`.
 #[derive(Debug, Clone, Default)]
 pub struct AgentConfig {
@@ -202,6 +206,10 @@ pub struct Config {
     /// `SANDBOX_CLAUDE_DISALLOWED_TOOLS`, comma-separated). `None` when unset
     /// keeps `agent::options::DEFAULT_DISALLOWED_TOOLS`; empty removes none.
     pub claude_disallowed_tools: Option<Vec<String>>,
+    /// How long one turn may run before the sandbox stops it (env:
+    /// `SANDBOX_TURN_TIME_LIMIT_MINUTES`), at most
+    /// [`MAX_TURN_TIME_LIMIT_MINUTES`]. `None` when unset or `0`.
+    pub turn_time_limit: Option<Duration>,
     /// Credential refresh period (env: `CREDENTIAL_REFRESH_INTERVAL_SECS`,
     /// default 900s; `0` or garbage keeps the default).
     pub credential_refresh_interval: Duration,
@@ -678,6 +686,11 @@ impl Config {
             claude_disallowed_tools: tool_list(
                 env::var("SANDBOX_CLAUDE_DISALLOWED_TOOLS").ok().as_deref(),
             ),
+            turn_time_limit: env::var("SANDBOX_TURN_TIME_LIMIT_MINUTES")
+                .ok()
+                .and_then(|minutes| minutes.trim().parse::<u64>().ok())
+                .filter(|minutes| *minutes > 0)
+                .map(|minutes| Duration::from_mins(minutes.min(MAX_TURN_TIME_LIMIT_MINUTES))),
             credential_refresh_interval: refresh_interval(
                 env::var("CREDENTIAL_REFRESH_INTERVAL_SECS").ok().as_deref(),
             ),
@@ -818,6 +831,7 @@ pub(crate) mod test_support {
             workspace_restore_if_empty: false,
             headless: false,
             claude_disallowed_tools: None,
+            turn_time_limit: None,
             credential_refresh_interval: Duration::from_secs(DEFAULT_REFRESH_INTERVAL_SECS),
             transcript_sync_interval: Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)),
             workspace_sync_interval: Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)),

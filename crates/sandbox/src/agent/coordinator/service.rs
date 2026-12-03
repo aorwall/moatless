@@ -78,6 +78,8 @@ pub(crate) struct CoordinatorService {
     /// The `switch_harness` flag from the most recent `AgentCommand::Send`,
     /// kept for the same reason as `last_fork`.
     last_switch_harness: bool,
+    /// The `max_budget_usd` from the most recent `AgentCommand::Send`.
+    last_max_budget_usd: Option<f64>,
     /// Builds the harness for another Agent profile; `None` keeps the one
     /// the service was built with.
     harness_factory: Option<HarnessFactory>,
@@ -130,6 +132,9 @@ pub(crate) struct CoordinatorService {
     /// closes the Turn as `turn_interrupted`, not `stopped` — the only
     /// writer, so `None` at `Cancelled` is the shutdown signature.
     pending_stop_source: Option<StopSource>,
+    /// When the open turn reaches `Config::turn_time_limit` and is stopped
+    /// as [`StopSource::TimeLimit`]. Kept across a retry of the same turn.
+    turn_deadline: Option<tokio::time::Instant>,
     // ── Workspace sync ───────────────────────────────────────────────────────
     /// The pod-wide upload baseline. Turn boundaries are the primary
     /// durability point on the PVC tier; sharing this keeps a turn that
@@ -150,6 +155,7 @@ struct SendCommand {
     fork: Option<ForkSource>,
     agent_profile: Option<String>,
     switch_harness: bool,
+    max_budget_usd: Option<f64>,
     ack: oneshot::Sender<RunAck>,
 }
 
@@ -200,6 +206,7 @@ impl CoordinatorService {
             last_start_fresh: false,
             last_fork: None,
             last_switch_harness: false,
+            last_max_budget_usd: None,
             harness_factory: None,
             retry_attempt: 0,
             retry_at: None,
@@ -213,6 +220,7 @@ impl CoordinatorService {
             stopping: false,
             pending_stop_ack: None,
             pending_stop_source: None,
+            turn_deadline: None,
             workspace_sync,
         }
     }
@@ -358,11 +366,18 @@ impl CoordinatorService {
                         // breaker, scheduled jobs, workspace sync.
                         if let Some(opened) = self.coordinator.handle_signal(signal).await {
                             turn_cancel = opened;
+                            if self.turn_deadline.is_none() {
+                                self.turn_deadline = self
+                                    .config
+                                    .turn_time_limit
+                                    .map(|limit| tokio::time::Instant::now() + limit);
+                            }
                         }
 
                         if let Some(outcome) = outcome_ref {
                             match outcome {
                                 Outcome::Completed { .. } => {
+                                    self.turn_deadline = None;
                                     self.retry_attempt = 0;
                                     self.retry_at = None;
                                     self.consecutive_errors = 0;
@@ -375,6 +390,7 @@ impl CoordinatorService {
                                     );
                                 }
                                 Outcome::Cancelled => {
+                                    self.turn_deadline = None;
                                     self.retry_attempt = 0;
                                     self.retry_at = None;
                                     self.consecutive_errors = 0;
@@ -460,6 +476,7 @@ impl CoordinatorService {
                                         // Non-retryable or retries exhausted: terminal error.
                                         // The status and the breaker count were
                                         // settled before the publish, above.
+                                        self.turn_deadline = None;
                                         self.retry_at = None;
                                         self.retry_attempt = 0;
                                         workspace_sync::spawn_after_turn(
@@ -506,6 +523,20 @@ impl CoordinatorService {
                     turn_cancel = self.run_cancel.child_token();
                 }
 
+                () = tokio::time::sleep_until(self.turn_deadline.unwrap_or(far_future)) => {
+                    if self.turn_deadline.take().is_some()
+                        && self.coordinator.turn_active()
+                        && !self.stopping
+                    {
+                        info!(task_id = %task_id, "CoordinatorService: turn time limit reached");
+                        self.stopping = true;
+                        self.pending_stop_source = Some(StopSource::TimeLimit);
+                        self.pending_wakeup = None;
+                        self.scheduled_jobs.cancel_all().await;
+                        self.coordinator.cancel();
+                    }
+                }
+
                 // Retry timer: fires when a scheduled retry is due, never fires
                 // when no retry is pending (sleep_until(far_future)).
                 () = tokio::time::sleep_until(self.retry_at.unwrap_or(far_future)) => {
@@ -526,7 +557,8 @@ impl CoordinatorService {
                         let switch_harness = self.last_switch_harness;
 
                         match self.build_input(text, model, agent_mode, effort, resume_session_id, start_fresh, fork, switch_harness).await {
-                            Ok(input) => {
+                            Ok(mut input) => {
+                                input.max_budget_usd = self.last_max_budget_usd;
                                 let (throwaway_tx, _throwaway_rx) = oneshot::channel();
                                 if self.coordinator.submit(input, throwaway_tx).await.is_err() {
                                     // HarnessClosed — signal loop will see None next.
@@ -552,6 +584,7 @@ impl CoordinatorService {
                             fork,
                             agent_profile,
                             switch_harness,
+                            max_budget_usd,
                             ack,
                         }) => {
                             let send = SendCommand {
@@ -564,6 +597,7 @@ impl CoordinatorService {
                                 fork,
                                 agent_profile,
                                 switch_harness,
+                                max_budget_usd,
                                 ack,
                             };
                             self.handle_send_command(&task_id, send).await;
@@ -787,6 +821,7 @@ impl CoordinatorService {
         self.last_start_fresh = send.start_fresh;
         self.last_fork = send.fork.clone();
         self.last_switch_harness = send.switch_harness;
+        self.last_max_budget_usd = send.max_budget_usd;
 
         let input = match self
             .build_input(
@@ -801,7 +836,10 @@ impl CoordinatorService {
             )
             .await
         {
-            Ok(input) => input,
+            Ok(input) => Input {
+                max_budget_usd: send.max_budget_usd,
+                ..input
+            },
             Err(err) => {
                 warn!(error = %err, "Failed to build input; dropping ack");
                 drop(send.ack);
@@ -1054,6 +1092,7 @@ impl CoordinatorService {
             start_fresh,
             fork,
             switch_harness,
+            max_budget_usd: None,
             env,
             system_prompt,
         })

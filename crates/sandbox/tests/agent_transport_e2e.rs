@@ -219,6 +219,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         workspace_restore_if_empty: false,
         headless: false,
         claude_disallowed_tools: None,
+        turn_time_limit: None,
         credential_refresh_interval: std::time::Duration::from_mins(15),
         transcript_sync_interval: None,
         workspace_sync_interval: None,
@@ -402,6 +403,7 @@ async fn run_agent_roundtrip(use_tmux: bool) {
         false, // start_fresh
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let ack = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -447,6 +449,7 @@ async fn run_codex_roundtrip() {
         false, // start_fresh
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -491,6 +494,7 @@ async fn run_agent_resume(use_tmux: bool) {
         false, // start_fresh
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -518,6 +522,7 @@ async fn run_agent_resume(use_tmux: bool) {
         false,                    // start_fresh
         None,                     // fork
         false,                    // switch_harness
+        None,                     // max_budget_usd
     );
     let resumed_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -561,6 +566,7 @@ async fn run_agent_multi_turn(use_tmux: bool) {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -584,6 +590,7 @@ async fn run_agent_multi_turn(use_tmux: bool) {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let second_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -634,6 +641,7 @@ async fn run_agent_internal_wakeup(use_tmux: bool) {
         false,
         None,  // fork
         false, // switch_harness
+        None,  // max_budget_usd
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await

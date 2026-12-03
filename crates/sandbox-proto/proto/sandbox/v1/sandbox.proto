@@ -467,6 +467,9 @@ message PendingAgentDelivery {
   // `resume_session_id` is unset and `start_fresh` set alongside, for the
   // reason `fork` gives.
   bool switch_harness = 14;
+  // What the Task may still spend, in USD, when `TASK_SPEND_LIMIT_USD` is
+  // set. A Claude turn in subprocess mode stops at it; absent means no cap.
+  optional double max_budget_usd = 15;
 }
 
 // Where a fork's first turn branches from.

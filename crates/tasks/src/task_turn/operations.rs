@@ -102,6 +102,12 @@ impl TaskTurns {
         self.store.list_turn_metrics(task_id).await
     }
 
+    /// What every Turn of the Task cost, in USD (see [`super::usage::turn_cost_usd`]).
+    pub async fn spent_usd(&self, task_id: &str) -> Result<f64, sqlx::Error> {
+        let metrics = self.store.list_turn_metrics(task_id).await?;
+        Ok(metrics.iter().map(super::usage::turn_cost_usd).sum())
+    }
+
     /// See [`TaskTurnDao::set_turn_metrics`].
     pub async fn set_turn_metrics(
         &self,

@@ -159,6 +159,7 @@ pub fn build_options(
         api_key_helper,
         // See `disallowed_tools` for what's removed and why.
         disallowed_tools: Some(disallowed_tools(config, is_plan_mode)),
+        max_budget_usd: request.max_budget_usd,
         ..ClaudeOptions::default()
     }
 }
@@ -747,7 +748,25 @@ mod tests {
             agent_profile: None,
             agent_mode: None,
             effort: None,
+            max_budget_usd: None,
         }
+    }
+
+    #[test]
+    fn the_remaining_budget_reaches_the_cli() {
+        assert_eq!(build_test_options(false).max_budget_usd, None);
+        let request = AgentRunRequest {
+            max_budget_usd: Some(2.5),
+            ..test_request()
+        };
+        let options = build_options(
+            &test_config(false),
+            &request,
+            CancellationToken::new(),
+            Arc::new(AgentState::new()),
+            None,
+        );
+        assert_eq!(options.max_budget_usd, Some(2.5));
     }
 
     /// Every checkout is a subdirectory (`repo_dirs_lists_every_checkout_under_the_workspace`).

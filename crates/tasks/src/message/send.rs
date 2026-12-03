@@ -52,6 +52,8 @@ pub struct MessageSendService {
     files: Arc<Files>,
     self_echo: Arc<dyn SelfEchoGuard>,
     inbox: InboxService,
+    /// `TASK_SPEND_LIMIT_USD`; `None` lets every send start a turn.
+    spend_limit_usd: Option<f64>,
 }
 
 impl MessageSendService {
@@ -62,6 +64,7 @@ impl MessageSendService {
         files: Arc<Files>,
         self_echo: Arc<dyn SelfEchoGuard>,
         inbox: InboxService,
+        spend_limit_usd: Option<f64>,
     ) -> Self {
         Self {
             messages,
@@ -70,7 +73,25 @@ impl MessageSendService {
             files,
             self_echo,
             inbox,
+            spend_limit_usd,
         }
+    }
+
+    /// Refuses a person's direct send once the Task has spent its limit, so no
+    /// turn starts (see [`checks_spend`]).
+    async fn check_spend(
+        &self,
+        task_id: &str,
+        origin: &ExternalOrigin<'_>,
+    ) -> Result<(), MessageError> {
+        let Some(limit) = self.spend_limit_usd else {
+            return Ok(());
+        };
+        if !checks_spend(origin) {
+            return Ok(());
+        }
+        let turns = crate::task_turn::operations::TaskTurns::new(Arc::clone(&self.task_turns));
+        spend_check(limit, turns.spent_usd(task_id).await?)
     }
 
     /// Whether the task exists and is in `Closed` status. Fail-open on DB
@@ -461,6 +482,7 @@ impl MessageSendService {
             }
             return Err(MessageError::TaskClosed(task_id.to_string()));
         }
+        self.check_spend(task_id, &origin).await?;
 
         // Agent→task sends (e.g. a child reporting to its parent) carry
         // `source_task_id`; derive a uuid from (source, destination, text) so
@@ -679,6 +701,22 @@ impl MessageSendService {
     }
 }
 
+/// Refuses a turn once `spent` reaches `limit`.
+/// Whether a send is a person's direct one, which the spend limit refuses. A
+/// send with an adapter, a source task or an event id is deliberately not
+/// refused: its caller logs or retries the error rather than telling a person,
+/// so the message would be lost.
+fn checks_spend(origin: &ExternalOrigin<'_>) -> bool {
+    origin.adapter.is_none() && origin.source_task_id.is_none() && origin.event_id.is_none()
+}
+
+fn spend_check(limit: f64, spent: f64) -> Result<(), MessageError> {
+    if spent >= limit {
+        return Err(MessageError::SpendLimit { spent, limit });
+    }
+    Ok(())
+}
+
 /// The question and the answer, as one thing to say to an agent that has
 /// forgotten asking.
 ///
@@ -887,6 +925,39 @@ pub async fn settle_answered_prompt(
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn a_task_at_its_spend_limit_starts_no_turn() {
+        assert!(spend_check(5.0, 4.99).is_ok());
+        let refusal = spend_check(5.0, 7.25).unwrap_err();
+        assert!(matches!(refusal, MessageError::SpendLimit { .. }));
+        assert_eq!(
+            refusal.to_string(),
+            "This task has spent $7.25 of its $5.00 limit (TASK_SPEND_LIMIT_USD)"
+        );
+        assert!(spend_check(5.0, 5.0).is_err());
+    }
+
+    #[test]
+    fn only_a_persons_direct_send_is_refused_at_the_spend_limit() {
+        assert!(checks_spend(&ExternalOrigin::none()));
+        for origin in [
+            ExternalOrigin {
+                source_task_id: Some("child"),
+                ..ExternalOrigin::none()
+            },
+            ExternalOrigin {
+                adapter: Some("slack"),
+                ..ExternalOrigin::none()
+            },
+            ExternalOrigin {
+                event_id: Some("secret_request:1"),
+                ..ExternalOrigin::none()
+            },
+        ] {
+            assert!(!checks_spend(&origin), "{origin:?}");
+        }
+    }
 
     #[test]
     fn idempotency_uuid_is_stable_for_identical_agent_send() {

@@ -56,6 +56,9 @@ pub struct Input {
     /// Trajectory, and fail the Turn when it cannot be written. Tested after
     /// `fork` and before `start_fresh`, which is set alongside it.
     pub switch_harness: bool,
+    /// What the Task may still spend this Turn, in USD. Only Claude in
+    /// subprocess mode enforces it.
+    pub max_budget_usd: Option<f64>,
     /// Resolved subprocess environment for this Turn (credentials the
     /// coordinator refreshed before submit).
     pub env: Option<HashMap<String, String>>,
@@ -76,6 +79,7 @@ impl Input {
             start_fresh: false,
             fork: None,
             switch_harness: false,
+            max_budget_usd: None,
             env: None,
             system_prompt: None,
         }

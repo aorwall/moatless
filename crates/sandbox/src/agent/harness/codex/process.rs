@@ -186,6 +186,7 @@ impl CodexProcess {
             agent_profile: Some(moatless_types::agent::AgentProfile::Codex.to_string()),
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
+            max_budget_usd: None,
         };
         let config = Arc::clone(&self.cfg.config);
         let model = codex_app_server::require_codex_model(&request)

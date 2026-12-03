@@ -221,6 +221,12 @@ spec:
             # `default` would also read as empty and replace.
             - name: SANDBOX_COLD_AFTER_HOURS
               value: {{ .Values.kubernetes.sandboxStorage.coldAfterHours | quote }}
+            - name: SANDBOX_TURN_TIME_LIMIT_MINUTES
+              value: {{ .Values.kubernetes.sandboxTurnTimeLimitMinutes | default 0 | quote }}
+            {{- with .Values.kubernetes.taskSpendLimitUsd }}
+            - name: TASK_SPEND_LIMIT_USD
+              value: {{ . | quote }}
+            {{- end }}
             - name: SANDBOX_RETAIN_STORAGE_ON_CLOSE
               value: {{ .Values.kubernetes.sandboxStorage.retainOnClose | quote }}
             - name: K8S_SANDBOX_NODE_ARCHIVE_ENABLED

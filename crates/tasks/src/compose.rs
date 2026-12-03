@@ -304,6 +304,7 @@ impl TaskGraph {
                 files,
                 self_echo,
                 crate::inbox::InboxService::new(self.db.clone()),
+                config.sandbox.task_spend_limit_usd,
             )),
             task_closer: Arc::new(TaskCloser::new(
                 self.tasks.clone(),

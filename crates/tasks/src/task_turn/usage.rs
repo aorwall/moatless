@@ -46,6 +46,22 @@ pub struct UsageBucket {
     pub sessions: i64,
 }
 
+/// What one Turn's stored metrics say it cost, in USD: the per-model costs
+/// when `modelUsage` has them, else `totalCostUsd`. The same rule as
+/// `usage_dao::buckets`; an unpriced Turn costs 0.
+pub fn turn_cost_usd(metrics: &serde_json::Value) -> f64 {
+    if let Some(models) = metrics.get("modelUsage").and_then(|m| m.as_object()) {
+        return models
+            .values()
+            .filter_map(|model| model.get("costUSD").and_then(serde_json::Value::as_f64))
+            .sum();
+    }
+    metrics
+        .get("totalCostUsd")
+        .and_then(serde_json::Value::as_f64)
+        .unwrap_or(0.0)
+}
+
 /// Per-model usage over the Turns a viewer may read.
 ///
 /// The agent runs in a Sandbox pod that gets deleted, so the totals it
@@ -66,5 +82,23 @@ impl TurnUsage {
         window: &UsageWindow,
     ) -> Result<Vec<UsageBucket>, sqlx::Error> {
         super::usage_dao::buckets(&self.pool, viewer, window).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::turn_cost_usd;
+
+    #[test]
+    fn a_turn_costs_its_models_else_its_total() {
+        let per_model = json!({
+            "totalCostUsd": 9.0,
+            "modelUsage": {"opus": {"costUSD": 1.5}, "haiku": {"costUSD": 0.25}, "unpriced": {}}
+        });
+        assert!((turn_cost_usd(&per_model) - 1.75).abs() < f64::EPSILON);
+        assert!((turn_cost_usd(&json!({"totalCostUsd": 0.5})) - 0.5).abs() < f64::EPSILON);
+        assert!(turn_cost_usd(&json!({"usage": {}})).abs() < f64::EPSILON);
     }
 }

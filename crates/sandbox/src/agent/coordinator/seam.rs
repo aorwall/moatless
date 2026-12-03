@@ -593,6 +593,7 @@ fn recovery_input(original: &Input, task_id: &str) -> Input {
         model: original.model.clone(),
         mode: original.mode.clone(),
         effort: original.effort.clone(),
+        max_budget_usd: original.max_budget_usd,
         resume: None,
         start_fresh: true,
         // A recovery prompt opens a new Session outright; there is no cut to

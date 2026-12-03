@@ -16,6 +16,10 @@ pub enum MessageError {
     #[error("Task is closed: {0}")]
     TaskClosed(String),
 
+    /// The Task has spent `TASK_SPEND_LIMIT_USD`, so no turn starts.
+    #[error("This task has spent ${spent:.2} of its ${limit:.2} limit (TASK_SPEND_LIMIT_USD)")]
+    SpendLimit { spent: f64, limit: f64 },
+
     #[error("Database error: {0}")]
     Db(#[from] sqlx::Error),
 
@@ -61,6 +65,7 @@ impl MessageError {
             MessageError::NotFound(_)
             | MessageError::BadRequest(_)
             | MessageError::TaskClosed(_)
+            | MessageError::SpendLimit { .. }
             | MessageError::DedupCheck(_)
             | MessageError::AttachmentMetadata(_)
             | MessageError::PersistMessage(_)
@@ -79,7 +84,9 @@ impl IntoResponse for MessageError {
         let (status, message) = match &self {
             MessageError::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             MessageError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
-            MessageError::TaskClosed(_) => (StatusCode::CONFLICT, self.to_string()),
+            MessageError::TaskClosed(_) | MessageError::SpendLimit { .. } => {
+                (StatusCode::CONFLICT, self.to_string())
+            }
             MessageError::Db(_)
             | MessageError::DedupCheck(_)
             | MessageError::PersistMessage(_)

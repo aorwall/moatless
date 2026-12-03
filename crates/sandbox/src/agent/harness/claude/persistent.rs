@@ -167,6 +167,7 @@ impl ClaudePersistentProcess {
             agent_profile: self.cfg.agent_profile.clone(),
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
+            max_budget_usd: None,
         };
         self.cancel_token = CancellationToken::new();
         let options = build_options(

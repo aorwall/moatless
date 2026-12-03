@@ -132,7 +132,7 @@ async fn send_directly(state: &SandboxState, task_id: &str, text: String) {
     let ack_rx = admitted
         .context
         .agent_handle
-        .send(text, None, None, None, None, None, false, None, false);
+        .send(text, None, None, None, None, None, false, None, false, None);
     hold_until_accepted(state.clone(), admitted.permit, ack_rx);
 }
 
@@ -258,6 +258,7 @@ async fn dispatch_pending_messages_for_context(
     let agent_profile = delivery.agent_profile;
     let agent_mode = delivery.agent_mode;
     let effort = delivery.effort;
+    let max_budget_usd = delivery.max_budget_usd;
     let resume_session_id = delivery.resume_session_id;
     let start_fresh = delivery.start_fresh;
     let switch_harness = delivery.switch_harness;
@@ -380,6 +381,7 @@ async fn dispatch_pending_messages_for_context(
         start_fresh,
         fork,
         switch_harness,
+        max_budget_usd,
     );
 
     if uuids.is_empty() {

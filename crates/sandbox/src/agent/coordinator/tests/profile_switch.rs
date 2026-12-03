@@ -298,6 +298,7 @@ fn send_on(
         fork: None,
         agent_profile: agent_profile.map(str::to_string),
         switch_harness: false,
+        max_budget_usd: None,
         ack,
     }
 }

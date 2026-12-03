@@ -894,6 +894,18 @@ of its own.
 | A Claude run through Antigravity prices its cache writes at the input rate | `crates/sandbox/src/agent/harness/acp/process.rs::on_response` reads agy's usage, which carries no cache-write count on the OpenAI wire, so the creation tokens arrive inside `inputTokens` | When Claude-through-Antigravity costs are compared against Claude Code's to the cent. Read the hub's Anthropic usage instead |
 | Mini-SWE runs are missing from T3's usage page | `crates/t3code/src/providers.rs::presentation` gives `Harness::MiniSwe` no `usage_kind`, since T3's `UsageProviderKind` has none for it, so its turns are left out | When Mini-SWE runs often enough for their cost to matter. Add a kind to T3's contract first, then set it here |
 
+## Turn and spend limits
+
+`SANDBOX_TURN_TIME_LIMIT_MINUTES` stops a turn in the sandbox; `TASK_SPEND_LIMIT_USD` refuses a person's direct send and caps a Claude turn.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Codex turn has no in-turn spend cap | `crates/sandbox/src/agent/harness/codex/process.rs` builds no budget from `Input::max_budget_usd`: Codex has no budget flag. Only the send check in `crates/tasks/src/message/send.rs::MessageSendService::check_spend` stops it, after the turn that crossed the limit | When Codex offers a spend or token cap, or a Codex task is seen far past its limit. Then pass the remaining budget to it |
+| A tmux-mode Claude turn has no in-turn spend cap | `crates/claude-agent-sdk/src/tmux/args.rs` drops `max_budget_usd`, which the CLI honours only with `--print` | When tmux mode runs under a spend limit. Then stop the turn from the sandbox when a result's cost passes the budget |
+| A turn the sandbox starts itself passes no spend check | `crates/sandbox/src/agent/scheduled_job.rs` (`JobInjector for AgentHandle`) and `crates/sandbox/src/agent/dispatcher.rs::send_directly` send with no `max_budget_usd`, and no backend send check precedes them, so a `ScheduleWakeup` loop runs past the limit | When a task under a spend limit uses `ScheduleWakeup` or background watches. Then fetch the remaining budget from the backend before such a turn |
+| A message from an adapter, a child task or a notice still starts a turn at the spend limit | `crates/tasks/src/message/send.rs::checks_spend` refuses only a person's direct send, because those callers log or retry a refusal and the message would be lost. A Claude turn it starts still stops at the remaining budget | When a Task overspends through such messages. Then persist the message without a wake at the limit, and tell the person on its channel |
+| The turn time limit counts time spent waiting on a person | `crates/sandbox/src/agent/coordinator/service.rs::CoordinatorService::turn_deadline` runs on wall time from the turn's start, including an open `AskUserQuestion` | When a watched task is stopped while its person was answering. Then pause the deadline while the agent state is `Waiting` |
+
 ## Startup migrations
 
 | Deferred | Anchor | Entry condition |
