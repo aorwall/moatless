@@ -18,6 +18,8 @@ use tokio_rustls::server::TlsStream;
 pub const TOKEN: &str = "fake-forgejo-token";
 pub const OWNER: &str = "moatless-e2e";
 pub const REPO: &str = "skills";
+/// The account [`TOKEN`] signs in as.
+const USER: &str = "moatless-admin";
 pub const BRANCHES: usize = 61;
 /// Forgejo's default `MAX_RESPONSE_ITEMS`.
 const MAX_RESPONSE_ITEMS: usize = 50;
@@ -91,6 +93,10 @@ pub async fn start(version: Version) -> FakeForgejo {
         .route(
             "/api/v1/repos/{owner}/{repo}/pulls/{number}",
             get(read_pull).patch(edit_pull),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/pulls/{number}/merge",
+            post(merge_pull),
         )
         .route(
             "/api/v1/repos/{owner}/{repo}/issues/{number}/comments",
@@ -195,7 +201,7 @@ async fn forgejo_version(State(fake): State<Fake>) -> Response {
 
 async fn user(headers: HeaderMap) -> Response {
     match signed_in(&headers) {
-        Some(true) => axum::Json(json!({"id": 1, "login": "moatless-admin"})).into_response(),
+        Some(true) => axum::Json(json!({"id": 1, "login": USER})).into_response(),
         _ => unauthorized(),
     }
 }
@@ -214,14 +220,16 @@ async fn repository(headers: HeaderMap, Path((owner, repo)): Path<(String, Strin
     axum::Json(json!({
         "id": 1, "name": REPO, "full_name": format!("{OWNER}/{REPO}"),
         "private": true, "default_branch": "main",
+        "default_delete_branch_after_merge": true,
     }))
     .into_response()
 }
 
 #[derive(serde::Deserialize)]
-struct Page {
+struct Listing {
     limit: Option<usize>,
     page: Option<usize>,
+    poster: Option<String>,
 }
 
 /// `main` then `feature-1..=60`, paged as Forgejo pages them: clamped to
@@ -230,7 +238,7 @@ async fn branches(
     State(fake): State<Fake>,
     headers: HeaderMap,
     Path((owner, repo)): Path<(String, String)>,
-    Query(page): Query<Page>,
+    Query(page): Query<Listing>,
 ) -> Response {
     if let Some(refused) = gate(&headers, &owner, &repo) {
         return refused;
@@ -398,32 +406,70 @@ async fn create_pull(
         "html_url": format!("{}/{OWNER}/{REPO}/pulls/{number}", fake.base),
         "head": {"ref": head, "repo": {"full_name": format!("{OWNER}/{REPO}")}},
         "base": {"ref": base, "repo": {"full_name": format!("{OWNER}/{REPO}")}},
-        "user": {"login": "moatless-admin"},
+        "user": {"login": USER},
     });
     pulls.push(pr.clone());
     (StatusCode::CREATED, axum::Json(pr)).into_response()
 }
 
-/// Open pull requests, newest first, all on the first page.
+/// Open pull requests, newest first, paged as Forgejo pages them. A `poster`
+/// naming no account is answered 400, as Forgejo answers it.
 async fn list_pulls(
     State(fake): State<Fake>,
     headers: HeaderMap,
     Path((owner, repo)): Path<(String, String)>,
-    Query(page): Query<Page>,
+    Query(page): Query<Listing>,
 ) -> Response {
     if let Some(refused) = gate(&headers, &owner, &repo) {
         return refused;
     }
-    if page.page.unwrap_or(1) > 1 {
-        return axum::Json(json!([])).into_response();
+    if page.poster.as_deref().is_some_and(|poster| poster != USER) {
+        return (
+            StatusCode::BAD_REQUEST,
+            axum::Json(json!({"message": "user does not exist"})),
+        )
+            .into_response();
     }
+    let limit = page
+        .limit
+        .unwrap_or(MAX_RESPONSE_ITEMS)
+        .min(MAX_RESPONSE_ITEMS);
     let pulls = fake.pulls.lock().unwrap();
     let open: Vec<&Value> = pulls
         .iter()
         .rev()
         .filter(|pr| pr["state"] == "open")
+        .skip((page.page.unwrap_or(1).max(1) - 1) * limit)
+        .take(limit)
         .collect();
     axum::Json(open).into_response()
+}
+
+/// Merges, then fails the branch deletion the body asks for, as a protected
+/// head branch does.
+async fn merge_pull(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo, number)): Path<(String, String, usize)>,
+    axum::Json(body): axum::Json<Value>,
+) -> Response {
+    if let Some(refused) = gate(&headers, &owner, &repo) {
+        return refused;
+    }
+    let mut pulls = fake.pulls.lock().unwrap();
+    let Some(pr) = number.checked_sub(1).and_then(|i| pulls.get_mut(i)) else {
+        return not_found();
+    };
+    pr["state"] = json!("closed");
+    pr["merged"] = json!(true);
+    if body["delete_branch_after_merge"] == true {
+        return (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            axum::Json(json!({"message": "branch is protected"})),
+        )
+            .into_response();
+    }
+    StatusCode::OK.into_response()
 }
 
 async fn read_pull(

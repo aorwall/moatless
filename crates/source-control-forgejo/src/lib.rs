@@ -3,11 +3,14 @@
 
 #![cfg_attr(test, expect(clippy::unwrap_used, reason = "tests fail by panicking"))]
 
+mod checks;
 pub mod client;
 mod driver;
 mod events;
 mod pull_requests;
+mod reviews;
 mod source_control;
+mod wire;
 
 pub use client::{ForgejoClient, ForgejoUser, ForgejoVersion, base_url, repo_api};
 pub use driver::{
@@ -15,4 +18,5 @@ pub use driver::{
 };
 pub use events::ForgejoEvents;
 pub use pull_requests::ForgejoPullRequests;
+pub use reviews::ForgejoPullRequestReviews;
 pub use source_control::ForgejoSourceControl;

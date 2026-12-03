@@ -3,6 +3,7 @@
 use crate::client::{ForgejoClient, ForgejoVersion};
 use crate::events::ForgejoEvents;
 use crate::pull_requests::ForgejoPullRequests;
+use crate::reviews::ForgejoPullRequestReviews;
 use crate::source_control::ForgejoSourceControl;
 use std::future::Future;
 use std::pin::Pin;
@@ -57,6 +58,9 @@ pub fn definition() -> Definition {
             auto_merge: true,
             review_summary_required_on_request_changes: true,
             actions_api: true,
+            delete_branch: false,
+            range_comments: false,
+            reviewer_search: false,
         },
         remote: RemoteShape::AnyHost,
     }
@@ -175,6 +179,7 @@ impl DriverFactory for ForgejoDriverFactory {
                 self.archive_timeout,
             )),
             pull_requests: Some(Arc::new(ForgejoPullRequests::new(client.clone()))),
+            pull_request_reviews: Some(Arc::new(ForgejoPullRequestReviews::new(client.clone()))),
             events: Some(Arc::new(ForgejoEvents::new(client))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),

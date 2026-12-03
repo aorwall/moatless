@@ -1,20 +1,25 @@
 //! [`BoundPullRequestSource`], and the binding a thread reaches a pull request
 //! through.
 
+use super::pull_request_reviews::review_error;
 use crate::state::AppState;
 use async_trait::async_trait;
+use moatless_ports::source_control::PullRequest;
 use moatless_ports::task::TaskReader;
 use moatless_t3code::ports::{
-    BoundPullRequest, BoundPullRequestSource, CommandRefusal, PullRequestError,
+    BoundPullRequest, BoundPullRequestSource, BoundTasks, CommandRefusal, PullRequestError,
     ResolvedPullRequest, ThreadPullRequestRef,
 };
+use moatless_types::access_control::Actor;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::TaskBinding;
 use moatless_types::pull_request_key::{
     PULL_REQUEST_SUBJECT_KIND, is_pull_request_subject_kind, parse_pull_request_key,
     pull_request_key,
 };
-use moatless_types::source_control::{GITHUB_HOST, PullRequestRef};
+use moatless_types::source_control::{
+    Definition, GITHUB_HOST, PullRequestRef, SourceControlProviderKind, SourceControlRepo,
+};
 
 pub struct AppStateBoundPullRequests(pub AppState);
 
@@ -25,12 +30,11 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
             return Vec::new();
         };
         let mut bound = Vec::new();
-        for binding in bindings.into_iter().filter(|binding| {
-            binding.active
-                && binding.adapter_kind == moatless_types::adapter::AdapterKind::Github
-                && is_pull_request_subject_kind(&binding.subject_kind)
-        }) {
-            if let Some(pr) = bound_pull_request_from_binding(&binding) {
+        for binding in bindings
+            .into_iter()
+            .filter(|binding| binding.active && is_pull_request_subject_kind(&binding.subject_kind))
+        {
+            if let Some(pr) = self.bound_pull_request_from_binding(&binding) {
                 bound.push(pr);
                 continue;
             }
@@ -43,7 +47,7 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
                 .refresh_incomplete_binding(task_id, &binding)
                 .await
                 .as_ref()
-                .and_then(bound_pull_request_from_binding)
+                .and_then(|binding| self.bound_pull_request_from_binding(binding))
             {
                 bound.push(pr);
             }
@@ -51,35 +55,52 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         bound
     }
 
-    async fn tasks_bound_to(&self, repository: &str, number: u64) -> Vec<String> {
-        let Some((owner, repo)) = repository.split_once('/') else {
-            return Vec::new();
-        };
-        let subject_key = pull_request_key(&PullRequestRef {
-            provider: moatless_types::source_control::SourceControlProviderKind::Github,
-            host: GITHUB_HOST.to_string(),
-            owner: owner.to_string(),
-            repo: repo.to_string(),
-            number,
-        });
-        let Ok(bindings) = self
-            .0
-            .task_bindings
-            .for_subject("github", PULL_REQUEST_SUBJECT_KIND, &subject_key)
-            .await
-        else {
-            return Vec::new();
-        };
-        // Task ids only, and no status refresh: the refresh spends the Task
-        // creator's GitHub token, so it must not run before the caller has
-        // authorized the viewer against these Tasks. The caller resolves the
-        // pull request through `bound_pull_requests`, which does refresh, once
-        // it has narrowed to a Task the viewer may read.
-        bindings
-            .into_iter()
-            .filter(|binding| binding.active)
-            .map(|binding| binding.task_id)
-            .collect()
+    async fn tasks_bound_to(
+        &self,
+        host: Option<String>,
+        repository: &str,
+        number: u64,
+    ) -> Option<BoundTasks> {
+        let (owner, repo) = repository.split_once('/')?;
+        let host = host.as_deref().unwrap_or(GITHUB_HOST).to_ascii_lowercase();
+        // Every kind's key is tried: the host alone does not say which
+        // provider it runs.
+        for &provider in SourceControlProviderKind::ALL {
+            let pull_request = PullRequestRef {
+                provider,
+                host: host.clone(),
+                owner: owner.to_string(),
+                repo: repo.to_string(),
+                number,
+            };
+            let Ok(bindings) = self
+                .0
+                .task_bindings
+                .for_subject(
+                    provider.as_str(),
+                    PULL_REQUEST_SUBJECT_KIND,
+                    &pull_request_key(&pull_request),
+                )
+                .await
+            else {
+                continue;
+            };
+            // Task ids only, and no status refresh: the refresh spends the
+            // Task creator's token, so it must not run before the caller has
+            // authorized the viewer against these Tasks.
+            let task_ids: Vec<String> = bindings
+                .into_iter()
+                .filter(|binding| binding.active)
+                .map(|binding| binding.task_id)
+                .collect();
+            if !task_ids.is_empty() {
+                return Some(BoundTasks {
+                    repo: pull_request.source_control_repo(),
+                    task_ids,
+                });
+            }
+        }
+        None
     }
 
     async fn resolve_pull_request(
@@ -88,28 +109,30 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         repository_id: &str,
         reference: &str,
     ) -> Result<ResolvedPullRequest, PullRequestError> {
-        let (owner, repo) = self.github_owner_repo(viewer, repository_id).await?;
-        let adapter = self
+        let repo = self.remote(viewer, repository_id).await?;
+        let definition = self
             .0
-            .adapter_installations
-            .as_ref()
-            .map(|installations| installations.github_pr())
-            .ok_or(PullRequestError::NotFound)?;
-        // The dialog resolves a reference against a Repository the viewer
-        // names, with no Task and so no Workspace whose credential could stand
-        // in for the viewer's own.
-        moatless_adapter_github_pr::pull_request_lookup::resolve_reference_for_dialog(
-            &adapter,
-            &viewer.user_id,
-            None,
-            &owner,
-            &repo,
-            reference,
-        )
-        .await
-        .map_err(pull_request_error)?
-        .map(resolved_pull_request)
-        .ok_or(PullRequestError::NotFound)
+            .source_control
+            .for_repo(&repo)
+            .await
+            .map_err(review_error)?
+            .definition
+            .clone();
+        let (repo, number) =
+            parse_reference(&definition, &repo, reference).ok_or(PullRequestError::NotFound)?;
+        let (reviews, token) = self.reviews(viewer, &repo).await?;
+        let pr = reviews
+            .overview(&repo, number, &token)
+            .await
+            .map_err(review_error)?;
+        Ok(ResolvedPullRequest {
+            number: pr.number,
+            title: pr.title,
+            url: pr.url,
+            base_branch: pr.base_ref,
+            head_branch: pr.head_ref,
+            state: pr.state,
+        })
     }
 
     async fn open_pull_request_for_head(
@@ -118,23 +141,22 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         repository_id: &str,
         head: &str,
     ) -> Option<ResolvedPullRequest> {
-        let (owner, repo) = self.github_owner_repo(viewer, repository_id).await.ok()?;
-        let adapter = self
-            .0
-            .adapter_installations
-            .as_ref()
-            .map(|installations| installations.github_pr())?;
-        moatless_adapter_github_pr::pull_request_lookup::find_open_pull_request_for_head(
-            &adapter,
-            &viewer.user_id,
-            None,
-            &owner,
-            &repo,
-            head,
-        )
-        .await
-        .ok()?
-        .map(resolved_pull_request)
+        let repo = self.remote(viewer, repository_id).await.ok()?;
+        let driver = self.0.source_control.for_repo(&repo).await.ok()?;
+        let token = driver
+            .credentials
+            .token(&Actor::of(&viewer.user_id), &repo)
+            .await
+            .ok()?;
+        driver
+            .pull_requests
+            .as_ref()?
+            .list_by_head(&repo, head, &token)
+            .await
+            .ok()?
+            .into_iter()
+            .next()
+            .map(resolved_pull_request)
     }
 }
 
@@ -179,82 +201,83 @@ impl AppStateBoundPullRequests {
             .created_by
     }
 
-    /// The `owner/repo` a repository's GitHub remote names, if the viewer can
-    /// be shown the repository and it is a GitHub remote.
-    ///
-    /// arch-allow(provider-kind-branch): T3 pull-request writes reach GitHub only until Phase 5.
-    async fn github_owner_repo(
+    /// The repository a Repository's remote names, if the viewer can be shown
+    /// it and it has one.
+    async fn remote(
         &self,
         viewer: &ScopeContext,
         repository_id: &str,
-    ) -> Result<(String, String), PullRequestError> {
-        let repository = self
-            .0
+    ) -> Result<SourceControlRepo, PullRequestError> {
+        self.0
             .repositories
             .find_by_id(repository_id, viewer)
             .await
             .map_err(|error| PullRequestError::Failed(error.to_string()))?
-            .ok_or(PullRequestError::NotFound)?;
-        let remote = repository.remote.ok_or(PullRequestError::NotFound)?;
-        remote
-            .host_repo
-            .filter(|repo| {
-                repo.provider()
-                    == moatless_workspace_types::repository::SourceControlProviderKind::Github
-            })
-            .map(|repo| (repo.owner().to_string(), repo.name().to_string()))
+            .ok_or(PullRequestError::NotFound)?
+            .remote
+            .and_then(|remote| remote.host_repo)
             .ok_or_else(|| {
-                PullRequestError::Unavailable("This repository has no GitHub remote.".to_string())
+                PullRequestError::Unavailable("This repository has no git host remote.".to_string())
             })
     }
-}
 
-/// A GitHub API failure, mapped to what the attach-PR dialog is told.
-///
-/// Unmatched references become `NotFound`; a bad credential, host refusal or
-/// spent quota surfaces to the viewer; anything else is a generic, logged
-/// failure.
-pub(super) fn pull_request_error(
-    error: moatless_adapter_model::error::AdapterError,
-) -> PullRequestError {
-    use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
-    match error {
-        AdapterError::UpstreamCredential { .. } => PullRequestError::Unavailable(
-            "Connect a GitHub account to resolve pull requests.".to_string(),
-        ),
-        AdapterError::Shared(SharedAdapterError::AdapterApi(message)) => {
-            PullRequestError::Unavailable(message)
-        }
-        AdapterError::Shared(SharedAdapterError::RateLimited { retry_at, .. }) => {
-            let when = retry_at.map_or_else(
-                || "shortly".to_string(),
-                |at| format!("after {} UTC", at.format("%H:%M")),
-            );
-            PullRequestError::Unavailable(format!(
-                "GitHub's API rate limit for this account is spent; try again {when}."
-            ))
-        }
-        other => PullRequestError::Failed(other.to_string()),
+    /// Recover the pull request a binding points at, in the shape the status
+    /// surface reports. `None` when the persisted blob predates base and head,
+    /// so the toolbar shows no pull request rather than one with blank
+    /// branches.
+    fn bound_pull_request_from_binding(&self, binding: &TaskBinding) -> Option<BoundPullRequest> {
+        bound_pull_request_from_binding(binding, |kind| self.0.source_control.definition(kind))
     }
 }
 
-fn resolved_pull_request(
-    pr: moatless_adapter_github_pr::pull_request_lookup::DialogPullRequest,
-) -> ResolvedPullRequest {
+fn resolved_pull_request(pr: PullRequest) -> ResolvedPullRequest {
     ResolvedPullRequest {
         number: pr.number,
         title: pr.title,
-        url: pr.url,
+        url: pr.html_url,
         base_branch: pr.base_ref,
         head_branch: pr.head_ref,
-        state: pr.state,
+        state: pr.state.as_str().to_string(),
     }
 }
 
-/// Recover the pull request a GitHub binding points at, in the shape the status
-/// surface reports. `None` when the persisted blob predates base and head, so
-/// the toolbar shows no pull request rather than one with blank branches.
-fn bound_pull_request_from_binding(binding: &TaskBinding) -> Option<BoundPullRequest> {
+/// The pull request `reference` names against `repo`: a bare number, an
+/// `owner/name#N` or its browser URL, on `repo`'s own host.
+pub(super) fn parse_reference(
+    definition: &Definition,
+    repo: &SourceControlRepo,
+    reference: &str,
+) -> Option<(SourceControlRepo, u64)> {
+    let reference = reference.trim();
+    if let Ok(number) = reference.parse::<u64>() {
+        return Some((repo.clone(), number));
+    }
+    if let Some((repository, number)) = reference.split_once('#') {
+        let (owner, name) = repository.trim().split_once('/')?;
+        let (owner, name) = (owner.trim(), name.trim());
+        if owner.is_empty() || name.is_empty() || name.contains('/') {
+            return None;
+        }
+        let named = SourceControlRepo::new(repo.provider(), repo.host(), owner, name);
+        return Some((named, number.trim().parse().ok()?));
+    }
+    let bare = reference
+        .strip_prefix("https://")
+        .or_else(|| reference.strip_prefix("http://"))
+        .unwrap_or(reference);
+    let named = definition.parse_pull_request_url(&format!("https://{bare}"))?;
+    named
+        .host
+        .eq_ignore_ascii_case(repo.host())
+        .then(|| (named.source_control_repo(), named.number))
+}
+
+/// [`AppStateBoundPullRequests::bound_pull_request_from_binding`], with
+/// `definition` naming each kind's URL shape for a blob that recorded none.
+fn bound_pull_request_from_binding<'a>(
+    binding: &TaskBinding,
+    definition: impl Fn(SourceControlProviderKind) -> Option<&'a Definition>,
+) -> Option<BoundPullRequest> {
     let pull_request = parse_pull_request_key(&binding.subject_key)?;
     let (repository, number) = (pull_request.repository(), pull_request.number);
     let raw = binding.external_status_raw.as_ref()?;
@@ -267,13 +290,17 @@ fn bound_pull_request_from_binding(binding: &TaskBinding) -> Option<BoundPullReq
     let base_ref = non_empty("baseRef")?;
     let head_ref = non_empty("headRef")?;
     let title = non_empty("title").unwrap_or_else(|| binding.subject_key.clone());
-    let url = non_empty("url")
-        .unwrap_or_else(|| format!("https://github.com/{repository}/pull/{number}"));
+    let url = non_empty("url").or_else(|| {
+        definition(pull_request.provider)
+            .map(|definition| definition.pull_request_url(&pull_request))
+    })?;
     let state_kind = binding
         .external_state_kind
         .clone()
         .unwrap_or_else(|| "open".to_string());
     Some(BoundPullRequest {
+        provider: pull_request.provider,
+        host: pull_request.host.clone(),
         number,
         repository: repository.to_string(),
         title,
@@ -296,7 +323,7 @@ fn bound_pull_request_from_binding(binding: &TaskBinding) -> Option<BoundPullReq
 pub(super) fn github_owner_repo(
     reference: &ThreadPullRequestRef,
 ) -> Result<(&str, &str), CommandRefusal> {
-    if reference.host != "github.com" {
+    if reference.host != GITHUB_HOST {
         return Err(CommandRefusal::Unsupported {
             command: "thread.pull-request.link".to_string(),
             reason: format!("`{}` pull requests are not supported.", reference.host),

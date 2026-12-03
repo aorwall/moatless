@@ -1,7 +1,10 @@
-//! The source control driver registry: one factory per provider kind.
+//! The source control driver registry: one factory per provider kind. GitHub's
+//! pull request page facet lives in `adapter-github-pr`, beside its GraphQL
+//! client, so it is handed to the GitHub factory here.
 
 use std::sync::Arc;
 
+use moatless_adapter_github_pr::pull_request_reviews::GithubPullRequestReviews;
 use moatless_core::config::Config;
 use moatless_identity::forgejo::ForgejoInstances;
 use moatless_ports::identity::GitHostTokenIssuer;
@@ -28,12 +31,18 @@ pub(crate) fn drivers(
         })
     });
     Arc::new(SourceControlDrivers::new([
-        Arc::new(GithubDriverFactory::new(
-            config.github_api_base.clone(),
-            http.git_content,
-            archive_timeout,
-            tokens.clone(),
-        )) as Arc<dyn DriverFactory>,
+        Arc::new(
+            GithubDriverFactory::new(
+                config.github_api_base.clone(),
+                http.git_content,
+                archive_timeout,
+                tokens.clone(),
+            )
+            .with_reviews(Arc::new(GithubPullRequestReviews::new(
+                config.github_api_base.clone(),
+                http.github,
+            ))),
+        ) as Arc<dyn DriverFactory>,
         Arc::new(ForgejoDriverFactory::new(
             http.self_hosted_git,
             archive_timeout,

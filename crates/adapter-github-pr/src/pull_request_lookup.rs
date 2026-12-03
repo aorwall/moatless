@@ -1,9 +1,11 @@
 //! Resolve provider pull requests independently of HTTP.
 use super::adapter::GithubPrAdapter;
+use super::api::GithubPrApi;
 use super::auth::resolve_github_api;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_types::pull_request_conversation::{
-    FileChangeType, FileContentsPair, PullRequestFileStat,
+    FileChangeType, FileContentsPair, PullRequestFileStat, PullRequestOverview,
+    PullRequestPatchPage,
 };
 
 /// A pull request resolved for the T3 attach-PR dialog and the creation-time
@@ -58,45 +60,13 @@ pub async fn find_open_pull_request_for_head(
         .map(|pr| to_dialog_pull_request(&pr, owner, repo)))
 }
 
-/// A pull request as the T3 review panel shows it.
-pub struct PullRequestOverview {
-    pub number: u64,
-    pub title: String,
-    pub body: String,
-    pub url: String,
-    /// `open`, `closed` or `merged`.
-    pub state: String,
-    pub is_draft: bool,
-    pub author_login: Option<String>,
-    pub author_avatar_url: Option<String>,
-    pub additions: u64,
-    pub deletions: u64,
-    pub changed_files: u64,
-    pub head_ref: String,
-    pub head_sha: String,
-    /// `owner/repo` of the head branch, when that repository still exists.
-    pub head_repository: Option<String>,
-    pub base_ref: String,
-    pub base_sha: String,
-    /// GitHub's timestamps, RFC 3339.
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
-    pub merged_at: Option<String>,
-    pub closed_at: Option<String>,
-    pub mergeable: Option<bool>,
-    pub mergeable_state: Option<String>,
-}
-
 /// Read `owner/repo#number` with the caller's GitHub credentials.
-pub async fn pull_request_overview(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn pull_request_overview(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<PullRequestOverview, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let pr = api.get_pr_recent(owner, repo, number).await?;
     let dialog = to_dialog_pull_request(&pr, owner, repo);
     Ok(PullRequestOverview {
@@ -121,7 +91,6 @@ pub async fn pull_request_overview(
         merged_at: pr.merged_at,
         closed_at: pr.closed_at,
         mergeable: pr.mergeable,
-        mergeable_state: pr.mergeable_state,
     })
 }
 
@@ -130,28 +99,15 @@ const FILES_PER_PAGE: u32 = 100;
 /// GitHub lists at most 3000 files of a pull request.
 const MAX_FILE_PAGES: u32 = 3000 / FILES_PER_PAGE;
 
-/// One page of a pull request's change as a git-style patch.
-pub struct PullRequestPatchPage {
-    pub patch: String,
-    /// The page to ask for next, `None` on the last one.
-    pub next_page: Option<u32>,
-    /// Files on this page GitHub would not diff (binary or too large), which
-    /// the patch leaves out.
-    pub omitted_files: usize,
-}
-
 /// Page `page` (from 1) of `owner/repo#number`'s changed files, rebuilt into
 /// the `diff --git` patch T3's diff parser reads.
-pub async fn pull_request_patch_page(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn pull_request_patch_page(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
     page: u32,
 ) -> Result<PullRequestPatchPage, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let page = page.max(1);
     let files = api
         .list_pr_files(owner, repo, number, page, FILES_PER_PAGE)
@@ -164,15 +120,12 @@ const MAX_STAT_PAGES: u32 = 10;
 
 /// Every changed file of `owner/repo#number` with its line counts, or `None`
 /// past [`MAX_STAT_PAGES`] pages of them.
-pub async fn pull_request_file_stats(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn pull_request_file_stats(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<Option<Vec<PullRequestFileStat>>, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let mut stats = Vec::new();
     for page in 1..=MAX_STAT_PAGES {
         let files = api
@@ -192,16 +145,13 @@ pub async fn pull_request_file_stats(
 }
 
 /// [`pull_request_patch_page`] for the one commit `sha` of `owner/repo`.
-pub async fn commit_patch_page(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn commit_patch_page(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     sha: &str,
     page: u32,
 ) -> Result<PullRequestPatchPage, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let page = page.max(1);
     let commit = api
         .get_commit(owner, repo, sha, page, FILES_PER_PAGE)
@@ -238,14 +188,8 @@ pub enum ContentsScope<'a> {
 /// A changed file before and after the change `scope` names, `old_path` read
 /// at the older revision and `new_path` at the newer one. The side `change`
 /// says the file does not exist on is empty.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is one fact of a single read; a struct for them would have one caller"
-)]
-pub async fn file_contents(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn file_contents(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     scope: ContentsScope<'_>,
@@ -253,7 +197,6 @@ pub async fn file_contents(
     old_path: &str,
     new_path: &str,
 ) -> Result<FileContentsPair, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     // A root commit has no parent, so only a file it adds can be shown.
     let (old_revision, new_revision) = match scope {
         ContentsScope::PullRequest(number) => {

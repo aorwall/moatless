@@ -1,11 +1,12 @@
-//! `pullRequests.list`: the pull requests of every GitHub repository each
-//! readable project places, read from GitHub with the viewer's credentials.
+//! `pullRequests.list`: the pull requests of every repository each readable
+//! project places on a host serving the page, read with the viewer's
+//! credentials for that host.
 
 use std::collections::{BTreeMap, HashSet};
 
 use futures::StreamExt;
 use moatless_types::access_control::ScopeContext;
-use moatless_types::source_control::SourceControlProviderKind;
+use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
@@ -16,22 +17,32 @@ use crate::ports::{
 use crate::pull_request_review::{PullRequestReviewError, ReviewPorts, non_empty_or};
 use crate::workspace_listing::WorkspaceListing;
 
-const HOST: &str = moatless_workspace_types::repository::GITHUB_HOST;
 /// Rows per repository when the page names no limit, as upstream's server.
 const DEFAULT_LIMIT: u32 = 99;
 const MAX_LIMIT: u32 = 500;
 /// Repositories read at once.
 const CONCURRENCY: usize = 8;
-/// Why `involvement` cannot be served: it names the viewer's own GitHub login.
-const NO_OWN_LOGIN: &str =
-    "Connect or reconnect your GitHub account to list the pull requests you author or review.";
+/// Why `involvement` cannot be served: it names the viewer's own login on
+/// the host.
+const NO_OWN_LOGIN: &str = "Connect or reconnect your account on this host to list the pull requests you author or review.";
 
 /// One project's repository, and where its listing resumes.
 struct Source {
     project_id: String,
     project_title: String,
-    repository: String,
+    repo: SourceControlRepo,
     cursor: Option<String>,
+}
+
+impl Source {
+    /// The key its `nextCursors` entry is under: `"<host> <repository>"`.
+    fn cursor_key(&self) -> String {
+        cursor_key(&self.repo)
+    }
+}
+
+fn cursor_key(repo: &SourceControlRepo) -> String {
+    format!("{} {repo}", repo.host())
 }
 
 /// The contract's `PullRequestListInput`.
@@ -68,30 +79,12 @@ pub(crate) async fn list(
     viewer: &ScopeContext,
     input: &PullRequestListInput,
 ) -> Result<Value, PullRequestReviewError> {
-    let host_named = text(input.host.as_deref());
-    if host_named.as_deref().is_some_and(|host| host != HOST) {
-        return Ok(result(
-            &BTreeMap::new(),
-            0,
-            Vec::new(),
-            Vec::new(),
-            Map::new(),
-        ));
-    }
-    let viewer_login = ports
-        .auth
-        .github_identity(viewer)
-        .await
-        .and_then(|identity| identity.account)
-        .filter(|login| !login.trim().is_empty());
-    let query = PullRequestListQuery {
-        viewer_login: viewer_login.clone(),
-        ..list_query(input)
-    };
+    let host_named = text(input.host.as_deref()).map(|host| host.to_ascii_lowercase());
+    let query = list_query(input);
     let limit = input.limit.map_or(DEFAULT_LIMIT, |limit| {
         u32::try_from(limit.clamp(1, u64::from(MAX_LIMIT))).unwrap_or(MAX_LIMIT)
     });
-    let (sources, mut errors) = sources(
+    let (mut sources, mut errors) = sources(
         ports.workspaces,
         ports.host,
         viewer,
@@ -99,11 +92,24 @@ pub(crate) async fn list(
         input.cursors.as_ref(),
     )
     .await?;
-
+    if let Some(host) = &host_named {
+        sources.retain(|source| source.repo.host().eq_ignore_ascii_case(host));
+    }
+    let hosts = hosts(ports.host, viewer, &sources).await;
     let reads = futures::stream::iter(
         sources
             .iter()
-            .map(|source| read(ports.host, viewer, &query, limit, source))
+            .map(|source| {
+                let host = hosts.iter().find(|host| host.covers(&source.repo));
+                read(
+                    ports.host,
+                    viewer,
+                    &query,
+                    host.and_then(|host| host.viewer_login.as_deref()),
+                    limit,
+                    source,
+                )
+            })
             .collect::<Vec<_>>(),
     )
     .buffer_unordered(CONCURRENCY)
@@ -115,13 +121,17 @@ pub(crate) async fn list(
     for (source, page) in reads {
         match page {
             Ok(PullRequestListPage { items, next_cursor }) => {
+                let viewer_login = hosts
+                    .iter()
+                    .find(|host| host.covers(&source.repo))
+                    .and_then(|host| host.viewer_login.as_deref());
                 entries.extend(
                     items
                         .into_iter()
-                        .filter_map(|item| entry(source, &item, viewer_login.as_deref())),
+                        .filter_map(|item| entry(source, &item, viewer_login)),
                 );
                 if let Some(cursor) = next_cursor {
-                    next_cursors.insert(format!("{HOST} {}", source.repository), json!(cursor));
+                    next_cursors.insert(source.cursor_key(), json!(cursor));
                 }
             }
             Err(error) => errors.push(source_error(
@@ -132,14 +142,81 @@ pub(crate) async fn list(
         }
     }
     entries.sort_by(|a, b| b["updatedAt"].as_str().cmp(&a["updatedAt"].as_str()));
-    let viewers = viewer_login.map_or_default(|login| BTreeMap::from([(HOST.to_string(), login)]));
-    Ok(result(
-        &viewers,
-        sources.len(),
-        entries,
-        errors,
-        next_cursors,
-    ))
+    let viewers = hosts
+        .iter()
+        .filter_map(|host| Some((host.name.clone(), host.viewer_login.clone()?)))
+        .collect();
+    Ok(result(&viewers, &hosts, entries, errors, next_cursors))
+}
+
+/// One host the listing reads, and what it knows of it.
+struct Host {
+    kind: SourceControlProviderKind,
+    name: String,
+    /// Pull requests can be searched across its repositories in one call.
+    searches: bool,
+    repositories: usize,
+    viewer_login: Option<String>,
+}
+
+impl Host {
+    fn covers(&self, repo: &SourceControlRepo) -> bool {
+        self.kind == repo.provider() && self.name.eq_ignore_ascii_case(repo.host())
+    }
+}
+
+/// Each host `sources` reads, in their order, with the viewer's login there.
+/// A host the viewer has no login on still lists, without `involvement`.
+async fn hosts(
+    reviews: &dyn PullRequestReviewSource,
+    viewer: &ScopeContext,
+    sources: &[Source],
+) -> Vec<Host> {
+    let mut hosts: Vec<(Host, SourceControlRepo)> = Vec::new();
+    for source in sources {
+        match hosts.iter_mut().find(|(host, _)| host.covers(&source.repo)) {
+            Some((host, _)) => host.repositories += 1,
+            None => hosts.push((
+                Host {
+                    kind: source.repo.provider(),
+                    name: source.repo.host().to_ascii_lowercase(),
+                    searches: false,
+                    repositories: 1,
+                    viewer_login: None,
+                },
+                source.repo.clone(),
+            )),
+        }
+    }
+    futures::stream::iter(
+        hosts
+            .into_iter()
+            .map(|(host, repo)| described(reviews, viewer, host, repo)),
+    )
+    .buffered(CONCURRENCY)
+    .collect()
+    .await
+}
+
+/// `host` with what its driver offers and the viewer's login there, read
+/// through `repo`. Named, as [`read`] is.
+async fn described(
+    reviews: &dyn PullRequestReviewSource,
+    viewer: &ScopeContext,
+    mut host: Host,
+    repo: SourceControlRepo,
+) -> Host {
+    let (definition, login) = futures::join!(
+        reviews.definition(&repo),
+        reviews.viewer_login(viewer, &repo)
+    );
+    host.searches = definition.is_ok_and(|definition| definition.capabilities.search);
+    host.viewer_login = login
+        .inspect_err(|error| tracing::warn!(?error, host = %host.name, "Viewer login read failed"))
+        .ok()
+        .flatten()
+        .filter(|login| !login.trim().is_empty());
+    host
 }
 
 /// One repository's page. A named function rather than a closure, so the
@@ -148,19 +225,23 @@ async fn read<'a>(
     host: &dyn PullRequestReviewSource,
     viewer: &ScopeContext,
     query: &PullRequestListQuery,
+    viewer_login: Option<&str>,
     limit: u32,
     source: &'a Source,
 ) -> (&'a Source, Result<PullRequestListPage, PullRequestError>) {
-    if query.involvement.is_some() && query.viewer_login.is_none() {
+    if query.involvement.is_some() && viewer_login.is_none() {
         let refusal = PullRequestError::Unavailable(NO_OWN_LOGIN.to_string());
         return (source, Err(refusal));
     }
+    let query = PullRequestListQuery {
+        viewer_login: viewer_login.map(str::to_string),
+        ..query.clone()
+    };
     let page = host
         .list(
             viewer,
-            &source.project_id,
-            &source.repository,
-            query,
+            &source.repo,
+            &query,
             limit,
             source.cursor.as_deref(),
         )
@@ -234,12 +315,13 @@ async fn sources(
                 continue;
             }
         };
-        for repository in repositories {
-            if !seen.insert(repository.to_ascii_lowercase()) {
+        for repo in repositories {
+            let key = cursor_key(&repo);
+            if !seen.insert(key.to_ascii_lowercase()) {
                 continue;
             }
             let cursor = match cursors {
-                Some(cursors) => match cursors.get(&format!("{HOST} {repository}")) {
+                Some(cursors) => match cursors.get(&key) {
                     Some(cursor) => Some(cursor.clone()),
                     None => continue,
                 },
@@ -247,12 +329,12 @@ async fn sources(
             };
             sources.push(Source {
                 project_title: if title.is_empty() {
-                    repository.clone()
+                    repo.to_string()
                 } else {
                     title.clone()
                 },
                 project_id: project_id.clone(),
-                repository,
+                repo,
                 cursor,
             });
         }
@@ -296,11 +378,11 @@ fn entry(source: &Source, item: &PullRequestListItem, viewer: Option<&str>) -> O
                 .any(|login| login.eq_ignore_ascii_case(viewer))
     });
     let mut entry = json!({
-        "provider": SourceControlProviderKind::Github.as_str(),
-        "host": HOST,
+        "provider": source.repo.provider().as_str(),
+        "host": source.repo.host(),
         "projectId": source.project_id,
         "projectTitle": source.project_title,
-        "repository": source.repository,
+        "repository": source.repo.to_string(),
         "number": item.number,
         "title": non_empty_or(&item.title, &format!("#{}", item.number)),
         "url": item.url,
@@ -336,24 +418,25 @@ fn entry(source: &Source, item: &PullRequestListItem, viewer: Option<&str>) -> O
 
 fn result(
     viewers: &BTreeMap<String, String>,
-    repositories: usize,
+    hosts: &[Host],
     entries: Vec<Value>,
     errors: Vec<Value>,
     next_cursors: Map<String, Value>,
 ) -> Value {
-    let providers = if repositories == 0 {
-        Vec::new()
-    } else {
-        vec![json!({
-            "host": HOST,
-            "kind": SourceControlProviderKind::Github.as_str(),
-            "searchesOnHost": true,
-            "actions": [],
-            "projectCount": repositories,
-            "configured": true,
-            "detail": null,
-        })]
-    };
+    let providers: Vec<Value> = hosts
+        .iter()
+        .map(|host| {
+            json!({
+                "host": host.name,
+                "kind": host.kind.as_str(),
+                "searchesOnHost": host.searches,
+                "actions": [],
+                "projectCount": host.repositories,
+                "configured": true,
+                "detail": null,
+            })
+        })
+        .collect();
     json!({
         "viewers": viewers,
         "providers": providers,

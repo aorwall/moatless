@@ -48,6 +48,7 @@ impl DriverFactory for FakeForgejo {
             host: host.to_string(),
             source_control: Arc::new(MainBranch),
             pull_requests: Some(Arc::new(OpensSeven)),
+            pull_request_reviews: None,
             events: None,
             credentials: Arc::new(credentials),
         })

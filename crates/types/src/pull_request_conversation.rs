@@ -189,6 +189,8 @@ pub struct PullRequestViewerRights {
     pub squash_merge_allowed: bool,
     pub rebase_merge_allowed: bool,
     pub auto_merge_allowed: bool,
+    /// The head can be rebased onto the base, besides merging the base in.
+    pub rebase_update_allowed: bool,
     /// T3's name for the armed auto-merge's method; `None` when none is armed.
     pub auto_merge_method: Option<String>,
 }
@@ -340,4 +342,109 @@ pub enum FileChangeType {
 pub struct FileContentsPair {
     pub old_contents: String,
     pub new_contents: String,
+}
+
+/// A pull request as read from its host, for the pull request page.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestOverview {
+    pub number: u64,
+    pub title: String,
+    pub body: String,
+    pub url: String,
+    /// `open`, `closed` or `merged`.
+    pub state: String,
+    pub is_draft: bool,
+    pub author_login: Option<String>,
+    pub author_avatar_url: Option<String>,
+    pub additions: u64,
+    pub deletions: u64,
+    pub changed_files: u64,
+    pub head_ref: String,
+    pub head_sha: String,
+    /// `owner/repo` of the head branch, when that repository still exists.
+    pub head_repository: Option<String>,
+    pub base_ref: String,
+    pub base_sha: String,
+    /// The host's timestamps, RFC 3339.
+    pub created_at: Option<String>,
+    pub updated_at: Option<String>,
+    pub merged_at: Option<String>,
+    pub closed_at: Option<String>,
+    pub mergeable: Option<bool>,
+}
+
+/// One page of a pull request's change, as a `diff --git` patch.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestPatchPage {
+    pub patch: String,
+    /// The page to ask for next, `None` on the last one.
+    pub next_page: Option<u32>,
+    /// Files on this page the host would not diff, which the patch leaves out.
+    pub omitted_files: usize,
+}
+
+/// A changed file to read both versions of.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct ChangedFile<'a> {
+    /// A commit of the pull request; `None` is the whole change.
+    pub commit: Option<&'a str>,
+    pub change: FileChangeType,
+    pub old_path: &'a str,
+    pub new_path: &'a str,
+}
+
+/// What a listing of one repository's pull requests asks for. Every field
+/// narrows it; the values are T3's (`state` `open`, `closed`, `merged` or
+/// `all`, `review` `changes-requested`, ...).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestListQuery {
+    pub state: String,
+    /// `authored` or `reviewing`, of `viewer_login`.
+    pub involvement: Option<String>,
+    /// The viewer's own login on the host, which `involvement` names.
+    pub viewer_login: Option<String>,
+    pub text: Option<String>,
+    pub draft: Option<String>,
+    pub review: Option<String>,
+    pub checks: Option<String>,
+    /// Each group matches any of its labels; every group must match.
+    pub labels: Vec<Vec<String>>,
+    pub excluded_labels: Vec<String>,
+    pub author: Option<String>,
+}
+
+/// One pull request in a listing, in T3's vocabulary.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestListItem {
+    pub number: u64,
+    pub title: String,
+    pub url: String,
+    pub author_login: Option<String>,
+    pub author_avatar_url: Option<String>,
+    pub author_is_bot: bool,
+    pub head_ref: String,
+    pub base_ref: String,
+    /// `open`, `closed` or `merged`.
+    pub state: String,
+    pub is_draft: bool,
+    /// `mergeable`, `conflicting` or `unknown`.
+    pub mergeability: String,
+    pub additions: u64,
+    pub deletions: u64,
+    /// RFC 3339.
+    pub created_at: String,
+    pub updated_at: String,
+    /// Name and hex colour without `#`.
+    pub labels: Vec<(String, Option<String>)>,
+    pub review_decision: Option<String>,
+    pub checks_state: Option<String>,
+    pub requested_reviewers: Vec<String>,
+}
+
+/// One page of a repository's listing, newest update first.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestListPage {
+    pub items: Vec<PullRequestListItem>,
+    /// Opaque; hand back for the next page. `None` on the last one.
+    pub next_cursor: Option<String>,
 }

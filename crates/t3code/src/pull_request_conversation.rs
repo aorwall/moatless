@@ -47,16 +47,8 @@ pub(crate) async fn activity(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
-    let activity = ports
-        .host
-        .activity(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-        )
-        .await?;
+    let repo = reach(ports, viewer, target).await?;
+    let activity = ports.host.activity(viewer, &repo, target.number).await?;
     Ok(activity_json(&activity))
 }
 
@@ -68,17 +60,10 @@ pub(crate) async fn thread_comments(
     thread_id: &str,
     cursor: &str,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
+    let repo = reach(ports, viewer, target).await?;
     let page = ports
         .host
-        .thread_comments(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-            thread_id,
-            Some(cursor),
-        )
+        .thread_comments(viewer, &repo, target.number, thread_id, Some(cursor))
         .await?;
     Ok(json!({
         "comments": page.comments.iter().map(thread_comment_json).collect::<Vec<_>>(),
@@ -93,16 +78,10 @@ pub(crate) async fn file_contents(
     target: &PullRequestTarget<'_>,
     file: &ChangedFile<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
+    let repo = reach(ports, viewer, target).await?;
     let contents = ports
         .host
-        .file_contents(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-            file,
-        )
+        .file_contents(viewer, &repo, target.number, file)
         .await?;
     Ok(json!({
         "oldContents": contents.old_contents,
@@ -116,16 +95,8 @@ pub(crate) async fn preview(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
-    let pr = ports
-        .host
-        .overview(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-        )
-        .await?;
+    let repo = reach(ports, viewer, target).await?;
+    let pr = ports.host.overview(viewer, &repo, target.number).await?;
     let created_at = pr
         .created_at
         .clone()
@@ -155,17 +126,22 @@ pub(crate) async fn linked_threads(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let task_ids = ports
+    let readable = match ports
         .bound
-        .tasks_bound_to(target.repository, target.number)
-        .await;
-    let readable = if task_ids.is_empty() {
-        Vec::new()
-    } else {
-        ports
-            .conversations
-            .readable_by_ids(viewer, &task_ids)
-            .await?
+        .tasks_bound_to(
+            target.host.map(str::to_string),
+            target.repository,
+            target.number,
+        )
+        .await
+    {
+        Some(bound) => {
+            ports
+                .conversations
+                .readable_by_ids(viewer, &bound.task_ids)
+                .await?
+        }
+        None => Vec::new(),
     };
     let threads: Vec<Value> = readable
         .iter()

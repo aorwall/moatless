@@ -7,6 +7,7 @@
 mod driver;
 mod events;
 mod facets;
+mod reviews;
 
 pub use driver::{DriverFactory, SourceControlDriver};
 pub use events::{
@@ -22,3 +23,4 @@ pub use facets::{
     ProviderCredentials, PullRequest, PullRequestEdit, PullRequestState, PullRequests,
     ReactionTarget, SourceControl, SourceControlError, WatchFingerprint,
 };
+pub use reviews::PullRequestReviews;

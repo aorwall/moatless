@@ -198,6 +198,12 @@ pub struct Capabilities {
     pub review_summary_required_on_request_changes: bool,
     /// The host serves its CI runs, jobs and logs over REST.
     pub actions_api: bool,
+    /// The pull request page can delete a merged head branch.
+    pub delete_branch: bool,
+    /// An inline review comment can span several lines.
+    pub range_comments: bool,
+    /// Reviewer candidates can be searched past the first page.
+    pub reviewer_search: bool,
 }
 
 /// How a provider's remote URLs name a repository.
@@ -332,6 +338,9 @@ mod tests {
                 auto_merge: true,
                 review_summary_required_on_request_changes: true,
                 actions_api: false,
+                delete_branch: false,
+                range_comments: false,
+                reviewer_search: false,
             },
             remote: RemoteShape::AnyHost,
         }

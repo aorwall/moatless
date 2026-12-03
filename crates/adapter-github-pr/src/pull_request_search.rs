@@ -3,8 +3,7 @@
 
 use serde::Deserialize;
 
-use super::adapter::GithubPrAdapter;
-use super::auth::resolve_github_api;
+use super::api::GithubPrApi;
 use super::status::checks_state;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 
@@ -97,21 +96,14 @@ const QUERY: &str = r#"query($q: String!, $first: Int!, $after: String) {
 
 /// Up to `first` (at most [`MAX_PAGE_SIZE`]) of `owner/repo`'s pull requests
 /// matching `search`, read with the caller's GitHub credentials.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is one fact of a single search; a struct for them would have one caller"
-)]
-pub async fn search_pull_requests(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn search_pull_requests(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     search: &PullRequestSearch,
     first: u32,
     after: Option<&str>,
 ) -> Result<PullRequestSearchPage, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let data = api
         .graphql(
             QUERY,

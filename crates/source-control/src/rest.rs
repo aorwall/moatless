@@ -144,6 +144,29 @@ impl Rest {
             .map_err(|source| self.decode_error(source))
     }
 
+    /// Send `body`, if any, as JSON to `url` with `method`, ignoring the
+    /// answer's body: a merge answers an empty 200 and a delete 204. Fails as
+    /// [`Self::send`] does; `Ok(None)` is a 404.
+    pub async fn write_empty<B: Serialize + ?Sized>(
+        &self,
+        method: Method,
+        url: &str,
+        accept: &str,
+        token: &str,
+        body: Option<&B>,
+    ) -> Result<Option<()>, SourceControlError> {
+        let body = body.map(serde_json::to_vec).transpose().map_err(|source| {
+            SourceControlError::Decode {
+                label: self.label,
+                source: Box::new(source),
+            }
+        })?;
+        Ok(self
+            .exchange(method, url, accept, Some(token), None, body)
+            .await?
+            .map(|_| ()))
+    }
+
     async fn exchange(
         &self,
         method: Method,

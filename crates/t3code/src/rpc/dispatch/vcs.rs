@@ -592,18 +592,14 @@ async fn pull_request_read<P>(
         ..
     } = request;
     let (reference, read) = read(payload);
-    let Some((project_id, repository, number)) = reference.target() else {
+    let Some(named) = reference.target() else {
         return vec![bad_reference(
             &id,
             tag,
             "A pull request reference needs a projectId, repository and number.",
         )];
     };
-    let target = pull_request_review::PullRequestTarget {
-        project_id: &project_id,
-        repository: &repository,
-        number,
-    };
+    let target = named.target();
     let ports = pull_request_review::review_ports(&state);
     let viewer = viewer_scope(&identity);
     let result = match read {
@@ -677,7 +673,7 @@ async fn pull_request_read<P>(
                 }
                 write => pull_request_writes::write(&ports, &viewer, &target, &write)
                     .await
-                    .map(|()| Value::Null),
+                    .map(|_| Value::Null),
             }
         }
     };
@@ -712,7 +708,7 @@ pub(super) async fn pull_requests_summary(request: Request<PullRequestRef>) -> V
         identity,
         ..
     } = request;
-    let Some((project_id, repository, number)) = payload.target() else {
+    let Some(named) = payload.target() else {
         return vec![pull_request_summary_failure_exit(
             &id,
             "A pull request reference needs a projectId, repository and number.",
@@ -722,9 +718,7 @@ pub(super) async fn pull_requests_summary(request: Request<PullRequestRef>) -> V
         state.reads.conversations(),
         state.pull_requests.as_ref(),
         &viewer_scope(&identity),
-        &project_id,
-        &repository,
-        number,
+        &named.target(),
     )
     .await
     {

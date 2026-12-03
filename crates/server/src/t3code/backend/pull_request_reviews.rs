@@ -1,467 +1,364 @@
-//! [`PullRequestReviewSource`] for [`AppStateBoundPullRequests`]: a linked pull
-//! request read from GitHub.
+//! [`PullRequestReviewSource`] for [`AppStateBoundPullRequests`]: a pull
+//! request read from, and written to, its host's source control driver.
 
-use super::pull_requests::{AppStateBoundPullRequests, pull_request_error};
+use super::pull_requests::AppStateBoundPullRequests;
 use async_trait::async_trait;
-use moatless_adapter_github_pr::adapter::GithubPrAdapter;
-use moatless_adapter_github_pr::pull_request_lookup::ContentsScope;
-use moatless_adapter_github_pr::pull_request_search::{self, ListedPullRequest};
-use moatless_adapter_github_pr::{
-    pull_request_conversation, pull_request_lookup,
-    pull_request_search::{Involvement, PullRequestSearch},
-    pull_request_writes,
-};
+use moatless_ports::identity::GitHostTokenError;
+use moatless_ports::source_control::{PullRequestReviews, SourceControlError};
 use moatless_t3code::ports::{
-    ChangedFile, PullRequestError, PullRequestListItem, PullRequestListPage, PullRequestListQuery,
-    PullRequestOverview, PullRequestPatchPage, PullRequestReviewSource,
+    ChangedFile, PullRequestError, PullRequestListPage, PullRequestListQuery, PullRequestOverview,
+    PullRequestPatchPage, PullRequestReviewSource,
 };
+use moatless_types::access_control::Actor;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::pull_request_conversation::{
     Candidates, FileContentsPair, PullRequestActivity, PullRequestFileStat,
     PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
     ReviewThreadCommentPage,
 };
-use moatless_workspace_types::repository::SourceControlProviderKind;
+use moatless_types::source_control::{Definition, SourceControlRepo};
 use std::sync::Arc;
 
 #[async_trait]
 impl PullRequestReviewSource for AppStateBoundPullRequests {
-    /// arch-allow(provider-kind-branch): T3 pull-request reviews read GitHub only until Phase 5.
     async fn project_repositories(
         &self,
         viewer: &ScopeContext,
         workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError> {
-        let store = |e: sqlx::Error| PullRequestError::Failed(e.to_string());
+    ) -> Result<Vec<SourceControlRepo>, PullRequestError> {
         let repository_ids = self
             .0
             .workspaces
             .readable_repositories(viewer, workspace_id)
             .await
-            .map_err(store)?;
-        let mut repositories = Vec::new();
-        for id in repository_ids {
-            let repository = self
-                .0
-                .repositories
-                .find_by_id(&id, viewer)
-                .await
-                .map_err(store)?;
-            if let Some(repo) = repository
-                .and_then(|repository| repository.remote?.host_repo)
-                .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
-            {
-                repositories.push(format!("{}/{}", repo.owner(), repo.name()));
-            }
-        }
-        Ok(repositories)
+            .map_err(store_error)?;
+        self.served_repositories(viewer, repository_ids).await
     }
 
-    /// arch-allow(provider-kind-branch): T3 pull-request reviews read GitHub only until Phase 5.
     async fn task_repositories(
         &self,
         viewer: &ScopeContext,
         workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError> {
-        let store = |e: sqlx::Error| PullRequestError::Failed(e.to_string());
+    ) -> Result<Vec<SourceControlRepo>, PullRequestError> {
         let repository_ids = self
             .0
             .task_repositories
             .readable_in_workspace(viewer, workspace_id)
             .await
-            .map_err(store)?;
-        let mut repositories = Vec::new();
-        // Read as the viewer too, so a Task never reveals a repository its
-        // reader could not see on its own.
-        for id in repository_ids {
-            let Some(repository) = self
-                .0
-                .repositories
-                .find_by_id(&id, viewer)
-                .await
-                .map_err(store)?
-            else {
-                continue;
-            };
-            if let Some(repo) = repository
-                .remote
-                .and_then(|remote| remote.host_repo)
-                .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
-            {
-                repositories.push(format!("{}/{}", repo.owner(), repo.name()));
-            }
-        }
-        Ok(repositories)
+            .map_err(store_error)?;
+        self.served_repositories(viewer, repository_ids).await
+    }
+
+    async fn definition(&self, repo: &SourceControlRepo) -> Result<Definition, PullRequestError> {
+        Ok(self
+            .0
+            .source_control
+            .for_repo(repo)
+            .await
+            .map_err(review_error)?
+            .definition
+            .clone())
+    }
+
+    async fn viewer_login(
+        &self,
+        viewer: &ScopeContext,
+        repo: &SourceControlRepo,
+    ) -> Result<Option<String>, PullRequestError> {
+        let (reviews, token) = match self.reviews(viewer, repo).await {
+            Ok(reached) => reached,
+            Err(PullRequestError::Unavailable(_)) => return Ok(None),
+            Err(error) => return Err(error),
+        };
+        reviews.viewer_login(&token).await.map_err(review_error)
     }
 
     async fn list(
         &self,
         viewer: &ScopeContext,
-        workspace_id: &str,
-        repository: &str,
+        repo: &SourceControlRepo,
         query: &PullRequestListQuery,
         limit: u32,
         cursor: Option<&str>,
     ) -> Result<PullRequestListPage, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        let adapter = self.github_pr()?;
-        let search = PullRequestSearch {
-            state: query.state.clone(),
-            involvement: match (query.involvement.as_deref(), query.viewer_login.clone()) {
-                (Some("authored"), Some(login)) => Some(Involvement::Authored(login)),
-                (Some("reviewing"), Some(login)) => Some(Involvement::ReviewRequested(login)),
-                _ => None,
-            },
-            text: query.text.clone(),
-            draft: query.draft.clone(),
-            review: query.review.clone(),
-            checks: query.checks.clone(),
-            labels: query.labels.clone(),
-            excluded_labels: query.excluded_labels.clone(),
-            author: query.author.clone(),
-        };
-        let mut page = PullRequestListPage {
-            next_cursor: cursor.map(str::to_string),
-            ..Default::default()
-        };
-        // A first read has no cursor; later ones stop when the host runs out.
-        let mut first = true;
-        let filled =
-            |page: &PullRequestListPage| u32::try_from(page.items.len()).unwrap_or(u32::MAX);
-        while filled(&page) < limit && (first || page.next_cursor.is_some()) {
-            first = false;
-            let want = (limit - filled(&page)).min(pull_request_search::MAX_PAGE_SIZE);
-            let found = pull_request_search::search_pull_requests(
-                adapter.as_ref(),
-                &viewer.user_id,
-                Some(workspace_id),
-                owner,
-                repo,
-                &search,
-                want,
-                page.next_cursor.as_deref(),
-            )
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .list(repo, query, limit, cursor, &token)
             .await
-            .map_err(pull_request_error)?;
-            page.items.extend(found.items.into_iter().map(list_item));
-            page.next_cursor = found.next_cursor;
-        }
-        Ok(page)
+            .map_err(review_error)
     }
 
     async fn overview(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestOverview, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        let pr = pull_request_lookup::pull_request_overview(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-        )
-        .await
-        .map_err(pull_request_error)?;
-        Ok(PullRequestOverview {
-            number: pr.number,
-            title: pr.title,
-            body: pr.body,
-            url: pr.url,
-            state: pr.state,
-            is_draft: pr.is_draft,
-            author_login: pr.author_login,
-            author_avatar_url: pr.author_avatar_url,
-            additions: pr.additions,
-            deletions: pr.deletions,
-            changed_files: pr.changed_files,
-            head_ref: pr.head_ref,
-            head_sha: pr.head_sha,
-            head_repository: pr.head_repository,
-            base_ref: pr.base_ref,
-            base_sha: pr.base_sha,
-            created_at: pr.created_at,
-            updated_at: pr.updated_at,
-            merged_at: pr.merged_at,
-            closed_at: pr.closed_at,
-            mergeable: pr.mergeable,
-        })
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .overview(repo, number, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn patch_page(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         page: u32,
     ) -> Result<PullRequestPatchPage, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        let page = pull_request_lookup::pull_request_patch_page(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-            page,
-        )
-        .await
-        .map_err(pull_request_error)?;
-        Ok(PullRequestPatchPage {
-            patch: page.patch,
-            next_page: page.next_page,
-            omitted_files: page.omitted_files,
-        })
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .patch_page(repo, number, page, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn commit_patch_page(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         sha: &str,
         page: u32,
     ) -> Result<PullRequestPatchPage, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        let page = pull_request_lookup::commit_patch_page(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            sha,
-            page,
-        )
-        .await
-        .map_err(pull_request_error)?;
-        Ok(PullRequestPatchPage {
-            patch: page.patch,
-            next_page: page.next_page,
-            omitted_files: page.omitted_files,
-        })
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .commit_patch_page(repo, sha, page, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn activity(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestActivity, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_conversation::pull_request_activity(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .activity(repo, number, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn thread_comments(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         thread_id: &str,
         cursor: Option<&str>,
     ) -> Result<ReviewThreadCommentPage, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_conversation::review_thread_comments(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-            thread_id,
-            cursor,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .thread_comments(repo, number, thread_id, cursor, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn status(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestStatus, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_conversation::pull_request_status(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .status(repo, number, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn write(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         write: &PullRequestWrite,
     ) -> Result<(), PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        // No Workspace: its pinned credential would make the write as the
-        // account it names rather than the viewer.
-        pull_request_writes::write_pull_request(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            None,
-            owner,
-            repo,
-            number,
-            write,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .write(repo, number, write, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn label_candidates(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<Candidates<PullRequestLabelCandidate>, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_writes::label_candidates(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            None,
-            owner,
-            repo,
-            number,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .label_candidates(repo, number, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn reviewer_candidates(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         query: Option<&str>,
     ) -> Result<Candidates<PullRequestReviewerCandidate>, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_writes::reviewer_candidates(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            None,
-            owner,
-            repo,
-            number,
-            query,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .reviewer_candidates(repo, number, query, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn file_stats(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<Option<Vec<PullRequestFileStat>>, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_lookup::pull_request_file_stats(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            number,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .file_stats(repo, number, &token)
+            .await
+            .map_err(review_error)
     }
 
     async fn file_contents(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         file: &ChangedFile<'_>,
     ) -> Result<FileContentsPair, PullRequestError> {
-        let (owner, repo) = owner_repo(repository)?;
-        pull_request_lookup::file_contents(
-            self.github_pr()?.as_ref(),
-            &viewer.user_id,
-            workspace_id,
-            owner,
-            repo,
-            match file.commit {
-                Some(sha) => ContentsScope::Commit(sha),
-                None => ContentsScope::PullRequest(number),
-            },
-            file.change,
-            file.old_path,
-            file.new_path,
-        )
-        .await
-        .map_err(pull_request_error)
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .file_contents(repo, number, file, &token)
+            .await
+            .map_err(review_error)
     }
 }
 
 impl AppStateBoundPullRequests {
-    fn github_pr(&self) -> Result<Arc<GithubPrAdapter>, PullRequestError> {
-        self.0
-            .adapter_installations
-            .as_ref()
-            .map(|installations| installations.github_pr())
-            .ok_or_else(|| {
-                PullRequestError::Unavailable(
-                    "This deployment has no GitHub integration installed.".to_string(),
-                )
+    /// `repo`'s pull request page, and the viewer's own token for its host.
+    ///
+    /// The actor names no Workspace deliberately: a Workspace's pinned
+    /// credential would make every read and write as the account it names
+    /// rather than the viewer.
+    pub(super) async fn reviews(
+        &self,
+        viewer: &ScopeContext,
+        repo: &SourceControlRepo,
+    ) -> Result<(Arc<dyn PullRequestReviews>, String), PullRequestError> {
+        let driver = self
+            .0
+            .source_control
+            .for_repo(repo)
+            .await
+            .map_err(review_error)?;
+        let reviews = driver.pull_request_reviews.clone().ok_or_else(|| {
+            PullRequestError::Unavailable(format!(
+                "{} pull requests cannot be read here.",
+                driver.definition.label
+            ))
+        })?;
+        let token = driver
+            .credentials
+            .token(&Actor::of(&viewer.user_id), repo)
+            .await
+            .map_err(token_error)?;
+        Ok((reviews, token))
+    }
+
+    /// The repositories `repository_ids` name that the viewer can be shown,
+    /// whose host serves the pull request page. A host that cannot be reached
+    /// now keeps its repositories, so reading one reports why.
+    async fn served_repositories(
+        &self,
+        viewer: &ScopeContext,
+        repository_ids: Vec<String>,
+    ) -> Result<Vec<SourceControlRepo>, PullRequestError> {
+        let mut repositories = Vec::new();
+        // Read as the viewer, so a Task never reveals a repository its reader
+        // could not see on its own.
+        for id in repository_ids {
+            let Some(repo) = self
+                .0
+                .repositories
+                .find_by_id(&id, viewer)
+                .await
+                .map_err(store_error)?
+                .and_then(|repository| repository.remote?.host_repo)
+            else {
+                continue;
+            };
+            let served = match self.0.source_control.for_repo(&repo).await {
+                Ok(driver) => driver.pull_request_reviews.is_some(),
+                Err(SourceControlError::Unsupported { .. }) => false,
+                Err(error) => {
+                    tracing::warn!(%error, host = repo.host(), "Source control driver unavailable");
+                    true
+                }
+            };
+            if served {
+                repositories.push(repo);
+            }
+        }
+        Ok(repositories)
+    }
+}
+
+fn store_error(error: sqlx::Error) -> PullRequestError {
+    PullRequestError::Failed(error.to_string())
+}
+
+/// A token that could not be resolved, in words the viewer can act on: it
+/// already tells "has not connected" from "cannot reach this repository"
+/// from "broken", which have three different remedies.
+fn token_error(error: GitHostTokenError) -> PullRequestError {
+    match error {
+        GitHostTokenError::Store(e) => PullRequestError::Failed(e.to_string()),
+        // `Forbidden` displays without its source, which carries what to do.
+        forbidden @ GitHostTokenError::Forbidden { .. } => {
+            PullRequestError::Unavailable(match std::error::Error::source(&forbidden) {
+                Some(reason) => format!("{forbidden}: {reason}"),
+                None => forbidden.to_string(),
             })
+        }
+        other => PullRequestError::Unavailable(other.to_string()),
     }
 }
 
-fn list_item(pr: ListedPullRequest) -> PullRequestListItem {
-    PullRequestListItem {
-        number: pr.number,
-        title: pr.title,
-        url: pr.url,
-        author_login: pr.author_login,
-        author_avatar_url: pr.author_avatar_url,
-        author_is_bot: pr.author_is_bot,
-        head_ref: pr.head_ref,
-        base_ref: pr.base_ref,
-        state: pr.state,
-        is_draft: pr.is_draft,
-        mergeability: pr.mergeability,
-        additions: pr.additions,
-        deletions: pr.deletions,
-        created_at: pr.created_at,
-        updated_at: pr.updated_at,
-        labels: pr.labels,
-        review_decision: pr.review_decision,
-        checks_state: pr.checks_state,
-        requested_reviewers: pr.requested_reviewers,
+/// A driver failure, mapped to what the pull request page is told.
+///
+/// A missing pull request is `NotFound`; a refusal, an unsupported operation
+/// or a spent quota surfaces to the viewer; a transport or decode failure is
+/// a generic, logged failure.
+pub(super) fn review_error(error: SourceControlError) -> PullRequestError {
+    match error {
+        SourceControlError::Status { status: 404, .. } => PullRequestError::NotFound,
+        SourceControlError::Rejected { message, .. } => PullRequestError::Unavailable(message),
+        SourceControlError::RateLimited { label, retry_at } => {
+            let when = retry_at.map_or_else(
+                || "shortly".to_string(),
+                |at| format!("after {} UTC", at.format("%H:%M")),
+            );
+            PullRequestError::Unavailable(format!(
+                "{label}'s API rate limit for this account is spent; try again {when}."
+            ))
+        }
+        SourceControlError::Unauthorized { label, status: 403 } => PullRequestError::Unavailable(
+            format!("{label} does not allow your account to do this."),
+        ),
+        SourceControlError::Unauthorized { label, .. } => PullRequestError::Unavailable(format!(
+            "{label} refused your credential; reconnect your account in Settings → Version control."
+        )),
+        error @ (SourceControlError::Status { .. }
+        | SourceControlError::RepositoryForbidden { .. }
+        | SourceControlError::Unsupported { .. }
+        | SourceControlError::UnsupportedVersion { .. }) => {
+            PullRequestError::Unavailable(error.to_string())
+        }
+        other => PullRequestError::Failed(other.to_string()),
     }
-}
-
-fn owner_repo(repository: &str) -> Result<(&str, &str), PullRequestError> {
-    repository
-        .split_once('/')
-        .filter(|(owner, repo)| !owner.is_empty() && !repo.is_empty() && !repo.contains('/'))
-        .ok_or(PullRequestError::NotFound)
 }

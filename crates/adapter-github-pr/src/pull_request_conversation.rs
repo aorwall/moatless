@@ -4,9 +4,7 @@
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
-use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
-use super::auth::resolve_github_api;
 use super::pull_request_search::{Nodes, PageInfo};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_types::pull_request_conversation::{
@@ -109,16 +107,13 @@ const STATUS_QUERY: &str = r#"query($owner: String!, $name: String!, $number: In
 
 /// `owner/repo#number`'s conversation: its issue comments, reviews and review
 /// threads, the people on its review, and its newest hundred commits.
-pub async fn pull_request_activity(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn pull_request_activity(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<PullRequestActivity, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
-    read_activity(&api, owner, repo, number).await
+    read_activity(api, owner, repo, number).await
 }
 
 async fn read_activity(
@@ -168,22 +163,15 @@ async fn read_activity(
 
 /// The page of thread `thread_id`'s comments after `cursor`. Refused unless
 /// the thread is on `owner/repo#number`.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "each argument is one fact of a single read; a struct for them would have one caller"
-)]
-pub async fn review_thread_comments(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn review_thread_comments(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
     thread_id: &str,
     cursor: Option<&str>,
 ) -> Result<ReviewThreadCommentPage, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
-    read_thread_comments(&api, owner, repo, number, thread_id, cursor).await
+    read_thread_comments(api, owner, repo, number, thread_id, cursor).await
 }
 
 async fn read_thread_comments(
@@ -228,16 +216,13 @@ async fn read_thread_comments(
 }
 
 /// `owner/repo#number`'s labels, requested reviewers and head commit checks.
-pub async fn pull_request_status(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn pull_request_status(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<PullRequestStatus, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
-    read_status(&api, owner, repo, number).await
+    read_status(api, owner, repo, number).await
 }
 
 async fn read_status(
@@ -924,6 +909,7 @@ fn viewer_rights(settings: &RepositorySettings, pr: &PullRequestViewer) -> PullR
         squash_merge_allowed: settings.squash_merge_allowed,
         rebase_merge_allowed: settings.rebase_merge_allowed,
         auto_merge_allowed: settings.auto_merge_allowed,
+        rebase_update_allowed: true,
         auto_merge_method: pr
             .auto_merge_request
             .as_ref()

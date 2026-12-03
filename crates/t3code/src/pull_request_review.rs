@@ -7,7 +7,7 @@
 use chrono::{DateTime, Utc};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::pull_request_conversation::{PullRequestStatus, PullRequestViewerRights};
-use moatless_types::source_control::SourceControlProviderKind;
+use moatless_types::source_control::{Capabilities, Definition, SourceControlRepo};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -15,7 +15,6 @@ use crate::dao::{Conversation, ConversationDao};
 use crate::nominal_path;
 use crate::ports::{
     BoundPullRequestSource, PullRequestError, PullRequestOverview, PullRequestReviewSource,
-    SourceControlAuthSource,
 };
 use crate::pull_request_conversation::{actor_json, check_json, label_json};
 use crate::review::PullRequestSummaryError;
@@ -60,8 +59,30 @@ impl From<PullRequestError> for PullRequestReviewError {
 /// What a request names: the project it was opened in and the pull request.
 pub(crate) struct PullRequestTarget<'a> {
     pub(crate) project_id: &'a str,
+    /// The git host, when the client named it; GitHub's otherwise.
+    pub(crate) host: Option<&'a str>,
     pub(crate) repository: &'a str,
     pub(crate) number: u64,
+}
+
+/// [`PullRequestTarget`], owned as a request decoded it.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) struct NamedPullRequest {
+    pub(crate) project_id: String,
+    pub(crate) host: Option<String>,
+    pub(crate) repository: String,
+    pub(crate) number: u64,
+}
+
+impl NamedPullRequest {
+    pub(crate) fn target(&self) -> PullRequestTarget<'_> {
+        PullRequestTarget {
+            project_id: &self.project_id,
+            host: self.host.as_deref(),
+            repository: &self.repository,
+            number: self.number,
+        }
+    }
 }
 
 /// The ports and reads every function here takes.
@@ -70,7 +91,6 @@ pub(crate) struct ReviewPorts<'a> {
     pub(crate) workspaces: &'a dyn WorkspaceListing,
     pub(crate) bound: &'a dyn BoundPullRequestSource,
     pub(crate) host: &'a dyn PullRequestReviewSource,
-    pub(crate) auth: &'a dyn SourceControlAuthSource,
 }
 
 /// The contract's `PullRequestRef`, as far as it names a pull request.
@@ -81,14 +101,15 @@ pub(crate) struct ReviewPorts<'a> {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct PullRequestRef {
     project_id: Option<String>,
+    host: Option<String>,
     repository: Option<String>,
     number: Option<u64>,
 }
 
 impl PullRequestRef {
-    /// The project, repository and number, or `None` when one is missing,
-    /// blank or zero.
-    pub(crate) fn target(&self) -> Option<(String, String, u64)> {
+    /// The pull request named, or `None` when the project, repository or
+    /// number is missing, blank or zero.
+    pub(crate) fn target(&self) -> Option<NamedPullRequest> {
         let text = |value: &Option<String>| {
             value
                 .as_deref()
@@ -97,13 +118,18 @@ impl PullRequestRef {
                 .map(str::to_string)
         };
         let number = self.number.filter(|number| *number != 0)?;
-        Some((text(&self.project_id)?, text(&self.repository)?, number))
+        Some(NamedPullRequest {
+            project_id: text(&self.project_id)?,
+            host: text(&self.host).map(|host| host.to_ascii_lowercase()),
+            repository: text(&self.repository)?,
+            number,
+        })
     }
 }
 
 /// The pull request a `PullRequestRef`-shaped body names; see
 /// [`PullRequestRef::target`].
-pub(crate) fn pull_request_ref(payload: &Value) -> Option<(String, String, u64)> {
+pub(crate) fn pull_request_ref(payload: &Value) -> Option<NamedPullRequest> {
     PullRequestRef::deserialize(payload).ok()?.target()
 }
 
@@ -114,19 +140,17 @@ pub(crate) fn review_ports(state: &crate::state::UiRpcState) -> ReviewPorts<'_> 
         workspaces: state.reads.workspaces(),
         bound: state.pull_requests.as_ref(),
         host: state.pull_request_reviews.as_ref(),
-        auth: state.source_control_auth.as_ref(),
     }
 }
 
-/// The Workspace the viewer reaches `target` through: the named project when
-/// it places the pull request's repository or a readable Task in it
-/// works in, else that of a readable Task bound to it. `None` inside `Ok` is a
-/// bound Task with no Workspace.
+/// The repository `target` is in, reached through the named project when it
+/// places the repository or a readable Task in it works in, else through a
+/// readable Task bound to the pull request.
 pub(crate) async fn reach(
     ports: &ReviewPorts<'_>,
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
-) -> Result<Option<String>, PullRequestReviewError> {
+) -> Result<SourceControlRepo, PullRequestReviewError> {
     reach_through(ports.host, ports.conversations, ports.bound, viewer, target).await
 }
 
@@ -137,38 +161,52 @@ async fn reach_through(
     bound: &dyn BoundPullRequestSource,
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
-) -> Result<Option<String>, PullRequestReviewError> {
-    if host
-        .project_repositories(viewer, target.project_id)
-        .await?
-        .iter()
-        .any(|repository| repository.eq_ignore_ascii_case(target.repository))
-    {
-        return Ok(Some(target.project_id.to_string()));
+) -> Result<SourceControlRepo, PullRequestReviewError> {
+    if let Some(repo) = matching(
+        host.project_repositories(viewer, target.project_id).await?,
+        target,
+    ) {
+        return Ok(repo);
     }
-    if host
-        .task_repositories(viewer, target.project_id)
-        .await?
-        .iter()
-        .any(|repository| repository.eq_ignore_ascii_case(target.repository))
-    {
-        return Ok(Some(target.project_id.to_string()));
+    if let Some(repo) = matching(
+        host.task_repositories(viewer, target.project_id).await?,
+        target,
+    ) {
+        return Ok(repo);
     }
     // Deliberately not `readable_binding`: its `bound_pull_requests` refreshes
-    // every cold binding on the Task from GitHub, one at a time, and this
-    // needs only the Workspace. `tasks_bound_to` already matched an active
-    // binding on this exact pull request.
-    let task_ids = bound.tasks_bound_to(target.repository, target.number).await;
-    if task_ids.is_empty() {
+    // every cold binding on the Task from its host, one at a time, and this
+    // needs only one readable Task. `tasks_bound_to` already matched an
+    // active binding on this exact pull request.
+    let bound = bound
+        .tasks_bound_to(
+            target.host.map(str::to_string),
+            target.repository,
+            target.number,
+        )
+        .await
+        .ok_or(PullRequestReviewError::Unknown)?;
+    let readable: Vec<Conversation> = conversations
+        .readable_by_ids(viewer, &bound.task_ids)
+        .await?;
+    if readable.is_empty() {
         return Err(PullRequestReviewError::Unknown);
     }
-    conversations
-        .readable_by_ids(viewer, &task_ids)
-        .await?
-        .into_iter()
-        .next()
-        .map(|conversation: Conversation| conversation.workspace_id)
-        .ok_or(PullRequestReviewError::Unknown)
+    Ok(bound.repo)
+}
+
+/// The one of `repositories` `target` names: `owner/name` in any case, on
+/// the host it names when it names one.
+fn matching(
+    repositories: Vec<SourceControlRepo>,
+    target: &PullRequestTarget<'_>,
+) -> Option<SourceControlRepo> {
+    repositories.into_iter().find(|repo| {
+        repo.to_string().eq_ignore_ascii_case(target.repository)
+            && target
+                .host
+                .is_none_or(|host| repo.host().eq_ignore_ascii_case(host))
+    })
 }
 
 /// `pullRequests.detail`: the pull request as its host reports it, and what
@@ -178,22 +216,13 @@ pub(crate) async fn detail(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
-    let (overview, status) = futures::join!(
-        ports.host.overview(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-        ),
-        ports.host.status(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-        ),
+    let repo = reach(ports, viewer, target).await?;
+    let (definition, overview, status) = futures::join!(
+        ports.host.definition(&repo),
+        ports.host.overview(viewer, &repo, target.number),
+        ports.host.status(viewer, &repo, target.number),
     );
-    let overview = overview?;
+    let (definition, overview) = (definition?, overview?);
     // The pull request reads without its labels, reviewers and checks rather
     // than not at all.
     let status = status.unwrap_or_else(|error| {
@@ -209,21 +238,29 @@ pub(crate) async fn detail(
         .map(|listed| listed.workspace.name)
         .filter(|name| !name.trim().is_empty())
         .unwrap_or_else(|| target.repository.to_string());
-    Ok(detail_json(target, &project_title, &overview, &status))
+    Ok(detail_json(
+        target,
+        &definition,
+        &project_title,
+        &overview,
+        &status,
+    ))
 }
 
 fn detail_json(
     target: &PullRequestTarget<'_>,
+    definition: &Definition,
     project_title: &str,
     pr: &PullRequestOverview,
     status: &PullRequestStatus,
 ) -> Value {
     let now = now_rfc3339();
     let created_at = pr.created_at.clone().unwrap_or_else(|| now.clone());
+    let capabilities = &definition.capabilities;
     let mut detail = json!({
-        "provider": SourceControlProviderKind::Github.as_str(),
-        "capabilities": capabilities_json(),
-        "viewerPermissions": viewer_permissions_json(status.viewer.as_ref()),
+        "provider": definition.kind.as_str(),
+        "capabilities": capabilities_json(capabilities),
+        "viewerPermissions": viewer_permissions_json(capabilities, status.viewer.as_ref()),
         "projectId": target.project_id,
         "projectTitle": project_title,
         "workspaceRoot": nominal_path::nominal_root(target.project_id),
@@ -276,39 +313,60 @@ fn detail_json(
     detail
 }
 
-/// What this backend can do to a GitHub pull request at all, whoever asks:
-/// `crate::pull_request_writes` serves each of these. Not `revert`,
+/// The actions `capabilities` let the page offer at all.
+fn actions(capabilities: &Capabilities) -> Vec<&'static str> {
+    let mut actions = vec!["merge"];
+    if capabilities.draft {
+        actions.extend(["ready", "draft"]);
+    }
+    actions.extend(["close", "reopen"]);
+    if capabilities.delete_branch {
+        actions.push("delete-branch");
+    }
+    actions.push("update-branch");
+    if capabilities.auto_merge {
+        actions.extend(["enable-auto-merge", "disable-auto-merge"]);
+    }
+    actions
+}
+
+/// What this backend can do to the host's pull requests at all, whoever
+/// asks: `crate::pull_request_writes` serves each of these. Not `revert`,
 /// `approve-workflows`, stacks or viewed files, which it does not serve.
-fn capabilities_json() -> Value {
+fn capabilities_json(capabilities: &Capabilities) -> Value {
     json!({
         "diff": true,
         "comment": true,
-        "actions": [
-            "merge", "ready", "draft", "close", "reopen", "delete-branch",
-            "update-branch", "enable-auto-merge", "disable-auto-merge",
-        ],
+        "actions": actions(capabilities),
         "mergeMethods": ["merge", "squash", "rebase"],
-        "deleteBranch": true,
+        "deleteBranch": capabilities.delete_branch,
         "updateMethods": ["merge", "rebase"],
         "search": false,
         "reactions": true,
         "review": {
             "inlineComment": true,
-            "rangeComment": true,
-            "reply": true,
-            "resolve": true,
+            "rangeComment": capabilities.range_comments,
+            "reply": capabilities.reply_in_thread,
+            "resolve": capabilities.resolve_thread,
             "verdicts": ["comment", "approve", "request-changes"],
         },
-        "reviewers": { "request": true, "listCandidates": true, "searchCandidates": true },
+        "reviewers": {
+            "request": true,
+            "listCandidates": true,
+            "searchCandidates": capabilities.reviewer_search,
+        },
         "edit": { "changeRequest": true, "comment": true },
         "stacks": false,
         "labels": true,
     })
 }
 
-/// What `viewer` may do, as upstream's `gitHubViewerPermissions` decides it;
-/// nothing where the read did not say.
-fn viewer_permissions_json(viewer: Option<&PullRequestViewerRights>) -> Value {
+/// What `viewer` may do, as upstream's `gitHubViewerPermissions` decides it,
+/// within what `capabilities` offer; nothing where the read did not say.
+fn viewer_permissions_json(
+    capabilities: &Capabilities,
+    viewer: Option<&PullRequestViewerRights>,
+) -> Value {
     let Some(viewer) = viewer else {
         return json!({
             "actions": [],
@@ -336,11 +394,13 @@ fn viewer_permissions_json(viewer: Option<&PullRequestViewerRights>) -> Value {
     if viewer.can_update_branch {
         actions.push("update-branch");
     }
+    let offered = self::actions(capabilities);
+    actions.retain(|action| offered.contains(action));
     let mut permissions = json!({
         "actions": actions,
         "comment": true,
-        "resolve": viewer.can_write || viewer.did_author,
-        // GitHub refuses an author's own approval or change request.
+        "resolve": capabilities.resolve_thread && (viewer.can_write || viewer.did_author),
+        // GitHub and Forgejo refuse an author's own approval or change request.
         "verdicts": if viewer.did_author {
             json!(["comment"])
         } else {
@@ -351,7 +411,11 @@ fn viewer_permissions_json(viewer: Option<&PullRequestViewerRights>) -> Value {
         "editChangeRequest": viewer.can_update,
     });
     if viewer.can_update_branch {
-        permissions["updateMethods"] = json!(["merge", "rebase"]);
+        permissions["updateMethods"] = if viewer.rebase_update_allowed {
+            json!(["merge", "rebase"])
+        } else {
+            json!(["merge"])
+        };
     }
     permissions
 }
@@ -365,31 +429,19 @@ pub(crate) async fn diff(
     commit: Option<&str>,
     cursor: Option<&str>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
+    let repo = reach(ports, viewer, target).await?;
     let page = cursor.and_then(|cursor| cursor.parse().ok()).unwrap_or(1);
     let page = match commit {
         Some(sha) => {
             ports
                 .host
-                .commit_patch_page(
-                    viewer,
-                    workspace_id.as_deref(),
-                    target.repository,
-                    sha,
-                    page,
-                )
+                .commit_patch_page(viewer, &repo, sha, page)
                 .await?
         }
         None => {
             ports
                 .host
-                .patch_page(
-                    viewer,
-                    workspace_id.as_deref(),
-                    target.repository,
-                    target.number,
-                    page,
-                )
+                .patch_page(viewer, &repo, target.number, page)
                 .await?
         }
     };
@@ -418,4 +470,4 @@ pub(crate) fn now_rfc3339() -> String {
 
 #[cfg(test)]
 #[path = "pull_request_review_tests.rs"]
-mod tests;
+pub(crate) mod tests;

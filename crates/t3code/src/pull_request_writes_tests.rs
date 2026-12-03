@@ -19,7 +19,12 @@ fn a_write_still_names_its_pull_request() {
     let input = input(json!({ "body": "hi" }));
     assert_eq!(
         input.reference.target(),
-        Some(("ws-1".to_string(), "acme/app".to_string(), 7))
+        Some(crate::pull_request_review::NamedPullRequest {
+            project_id: "ws-1".to_string(),
+            host: None,
+            repository: "acme/app".to_string(),
+            number: 7,
+        })
     );
 }
 

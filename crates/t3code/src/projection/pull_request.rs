@@ -64,10 +64,10 @@ pub(super) fn legacy_linked_pull_request(link: Option<&Value>, project_id: &str)
     })
 }
 
-/// The git host a pull request URL names, or `github.com` where it names none.
+/// The git host a pull request URL names, or GitHub's where it names none.
 ///
 /// T3 keys a link by host so the same pull request reached through two projects
-/// compares equal; every binding here comes from the GitHub adapter, hence that
+/// compares equal; only a GitHub binding predates a stored URL, hence that
 /// default.
 fn pull_request_host(url: &str) -> String {
     url.split_once("://")
@@ -75,7 +75,7 @@ fn pull_request_host(url: &str) -> String {
         .split('/')
         .next()
         .and_then(non_empty)
-        .unwrap_or_else(|| "github.com".to_string())
+        .unwrap_or_else(|| moatless_types::source_control::GITHUB_HOST.to_string())
 }
 
 /// Who linked a pull request, as T3 names it.

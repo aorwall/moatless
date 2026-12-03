@@ -12,7 +12,7 @@ fn source() -> Source {
     Source {
         project_id: "ws-1".into(),
         project_title: "App".into(),
-        repository: "acme/app".into(),
+        repo: SourceControlRepo::github("acme", "app"),
         cursor: None,
     }
 }
@@ -103,11 +103,21 @@ fn a_row_missing_a_required_field_is_dropped() {
 fn a_continuation_is_reported_as_truncated() {
     let mut cursors = Map::new();
     cursors.insert("github.com acme/app".into(), json!("Y3Vy"));
-    let answer = result(&BTreeMap::new(), 1, Vec::new(), Vec::new(), cursors);
+    let hosts = [Host {
+        kind: SourceControlProviderKind::Forgejo,
+        name: "git.example.com".into(),
+        searches: false,
+        repositories: 1,
+        viewer_login: None,
+    }];
+    let answer = result(&BTreeMap::new(), &hosts, Vec::new(), Vec::new(), cursors);
     assert_eq!(answer["truncated"], true);
     assert_eq!(answer["providers"][0]["projectCount"], 1);
+    assert_eq!(answer["providers"][0]["kind"], "forgejo");
+    assert_eq!(answer["providers"][0]["host"], "git.example.com");
+    assert_eq!(answer["providers"][0]["searchesOnHost"], false);
     assert_eq!(answer["nextCursors"]["github.com acme/app"], "Y3Vy");
-    let empty = result(&BTreeMap::new(), 0, Vec::new(), Vec::new(), Map::new());
+    let empty = result(&BTreeMap::new(), &[], Vec::new(), Vec::new(), Map::new());
     assert_eq!(empty["providers"], json!([]));
     assert_eq!(empty["truncated"], false);
 }
@@ -131,7 +141,16 @@ fn projects(
     workspaces
 }
 
-/// A host whose projects' repositories `repository_of` names, and
+/// `owner/name` on github.com.
+pub(crate) fn github_repos(names: Vec<String>) -> Vec<SourceControlRepo> {
+    names
+        .iter()
+        .filter_map(|name| name.split_once('/'))
+        .map(|(owner, name)| SourceControlRepo::github(owner, name))
+        .collect()
+}
+
+/// A host whose projects' GitHub repositories `repository_of` names, and
 /// which counts the listings asked of it and refuses them.
 pub(crate) struct ProjectRepositories {
     pub(crate) repository_of: fn(&str) -> Result<Vec<String>, PullRequestError>,
@@ -159,24 +178,36 @@ impl PullRequestReviewSource for ProjectRepositories {
         &self,
         _viewer: &ScopeContext,
         workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError> {
-        (self.repository_of)(workspace_id)
+    ) -> Result<Vec<moatless_types::source_control::SourceControlRepo>, PullRequestError> {
+        (self.repository_of)(workspace_id).map(github_repos)
     }
     async fn task_repositories(
         &self,
         _viewer: &ScopeContext,
         _workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError> {
+    ) -> Result<Vec<moatless_types::source_control::SourceControlRepo>, PullRequestError> {
         if self.task_repositories_fail {
             return Err(PullRequestError::Failed("tasks unreadable".into()));
         }
-        Ok(self.task_repositories.clone())
+        Ok(github_repos(self.task_repositories.clone()))
+    }
+    async fn definition(
+        &self,
+        repo: &moatless_types::source_control::SourceControlRepo,
+    ) -> Result<moatless_types::source_control::Definition, crate::ports::PullRequestError> {
+        Ok(crate::pull_request_review::tests::definition_of(repo))
+    }
+    async fn viewer_login(
+        &self,
+        _viewer: &ScopeContext,
+        _repo: &moatless_types::source_control::SourceControlRepo,
+    ) -> Result<Option<String>, crate::ports::PullRequestError> {
+        Ok(None)
     }
     async fn list(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: &str,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _query: &PullRequestListQuery,
         _limit: u32,
         _cursor: Option<&str>,
@@ -187,8 +218,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn overview(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<crate::ports::PullRequestOverview, PullRequestError> {
         unreachable!("no test here reads a pull request")
@@ -196,8 +226,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn patch_page(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _page: u32,
     ) -> Result<crate::ports::PullRequestPatchPage, PullRequestError> {
@@ -206,8 +235,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn commit_patch_page(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _sha: &str,
         _page: u32,
     ) -> Result<crate::ports::PullRequestPatchPage, crate::ports::PullRequestError> {
@@ -216,8 +244,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn activity(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         moatless_types::pull_request_conversation::PullRequestActivity,
@@ -228,8 +255,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn thread_comments(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _thread_id: &str,
         _cursor: Option<&str>,
@@ -242,8 +268,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn status(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         moatless_types::pull_request_conversation::PullRequestStatus,
@@ -254,7 +279,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn write(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _write: &moatless_types::pull_request_conversation::PullRequestWrite,
     ) -> Result<(), crate::ports::PullRequestError> {
@@ -263,7 +288,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn label_candidates(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         moatless_types::pull_request_conversation::Candidates<
@@ -276,7 +301,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn reviewer_candidates(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _query: Option<&str>,
     ) -> Result<
@@ -290,8 +315,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn file_stats(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         Option<Vec<moatless_types::pull_request_conversation::PullRequestFileStat>>,
@@ -302,8 +326,7 @@ impl PullRequestReviewSource for ProjectRepositories {
     async fn file_contents(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _file: &crate::ports::ChangedFile<'_>,
     ) -> Result<
@@ -340,10 +363,10 @@ fn every_project() -> MockWorkspaceListing {
     ])
 }
 
-fn repositories_of(sources: &[Source]) -> Vec<(&str, &str)> {
+fn repositories_of(sources: &[Source]) -> Vec<String> {
     sources
         .iter()
-        .map(|source| (source.project_id.as_str(), source.repository.as_str()))
+        .map(|source| format!("{} {}", source.project_id, source.repo))
         .collect()
 }
 
@@ -355,7 +378,7 @@ async fn each_readable_repository_is_read_once_and_a_failure_is_reported() {
         .unwrap();
     assert_eq!(
         repositories_of(&sources),
-        vec![("ws-1", "acme/app"), ("ws-3", "acme/api")]
+        vec!["ws-1 acme/app", "ws-3 acme/api"]
     );
     assert_eq!(
         errors,
@@ -378,7 +401,7 @@ async fn named_projects_narrow_the_listing() {
         .unwrap();
     assert_eq!(
         repositories_of(&sources),
-        vec![("ws-2", "Acme/App"), ("ws-3", "acme/api")]
+        vec!["ws-2 Acme/App", "ws-3 acme/api"]
     );
 }
 
@@ -391,7 +414,7 @@ async fn every_repository_a_project_places_is_listed() {
         .unwrap();
     assert_eq!(
         repositories_of(&sources),
-        vec![("ws-3", "acme/api"), ("ws-3", "acme/app")]
+        vec!["ws-3 acme/api", "ws-3 acme/app"]
     );
 }
 
@@ -406,7 +429,7 @@ async fn a_repository_a_projects_task_works_in_is_listed_after_its_own() {
         .unwrap();
     assert_eq!(
         repositories_of(&sources),
-        vec![("ws-1", "acme/app"), ("ws-1", "acme/web")]
+        vec!["ws-1 acme/app", "ws-1 acme/web"]
     );
 }
 
@@ -419,7 +442,7 @@ async fn a_failed_task_lookup_keeps_the_placed_repositories() {
     let (sources, errors) = sources(&every_project(), &host, &viewer, &named, None)
         .await
         .unwrap();
-    assert_eq!(repositories_of(&sources), vec![("ws-1", "acme/app")]);
+    assert_eq!(repositories_of(&sources), vec!["ws-1 acme/app"]);
     assert!(errors.is_empty());
 }
 
@@ -437,7 +460,7 @@ async fn a_continuation_reads_only_the_repositories_it_names() {
     )
     .await
     .unwrap();
-    assert_eq!(repositories_of(&sources), vec![("ws-3", "acme/api")]);
+    assert_eq!(repositories_of(&sources), vec!["ws-3 acme/api"]);
     assert_eq!(sources[0].cursor.as_deref(), Some("Y3Vy"));
 }
 
@@ -449,7 +472,7 @@ async fn involvement_without_the_viewers_own_login_is_refused() {
         involvement: Some("authored".into()),
         ..Default::default()
     };
-    let (_, page) = read(&host, &viewer, &query, 10, &source()).await;
+    let (_, page) = read(&host, &viewer, &query, None, 10, &source()).await;
     assert!(matches!(page, Err(PullRequestError::Unavailable(message)) if message == NO_OWN_LOGIN));
     assert_eq!(host.listed.load(Ordering::SeqCst), 0);
 }

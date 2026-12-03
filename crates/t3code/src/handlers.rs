@@ -414,8 +414,7 @@ pub(crate) async fn pull_request_diff_http(
         Ok(payload) => payload,
         Err(detail) => return refused(&detail),
     };
-    let Some((project_id, repository, number)) = pull_request_review::pull_request_ref(&payload)
-    else {
+    let Some(named) = pull_request_review::pull_request_ref(&payload) else {
         return refused("A pull request reference needs a projectId, repository and number.");
     };
     let commit = payload
@@ -426,11 +425,7 @@ pub(crate) async fn pull_request_diff_http(
     if commit.is_some_and(|commit| !pull_request_conversation::is_commit_sha(commit)) {
         return refused("A commit is named by its id.");
     }
-    let target = pull_request_review::PullRequestTarget {
-        project_id: &project_id,
-        repository: &repository,
-        number,
-    };
+    let target = named.target();
     let cursor = payload.get("cursor").and_then(Value::as_str);
     match pull_request_review::diff(
         &pull_request_review::review_ports(&state),

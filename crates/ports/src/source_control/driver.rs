@@ -6,7 +6,8 @@ use async_trait::async_trait;
 use moatless_types::source_control::Definition;
 
 use super::{
-    ProviderCredentials, PullRequestEvents, PullRequests, SourceControl, SourceControlError,
+    ProviderCredentials, PullRequestEvents, PullRequestReviews, PullRequests, SourceControl,
+    SourceControlError,
 };
 
 /// One host's driver. A facet the provider cannot serve is absent here; an
@@ -20,6 +21,8 @@ pub struct SourceControlDriver {
     pub source_control: Arc<dyn SourceControl>,
     /// `None` where the provider's pull requests are not served yet.
     pub pull_requests: Option<Arc<dyn PullRequests>>,
+    /// `None` where T3's pull request page is not served for the provider.
+    pub pull_request_reviews: Option<Arc<dyn PullRequestReviews>>,
     /// `None` where the provider's webhooks are not read.
     pub events: Option<Arc<dyn PullRequestEvents>>,
     pub credentials: Arc<dyn ProviderCredentials>,

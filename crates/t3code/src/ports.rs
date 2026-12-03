@@ -13,10 +13,11 @@ use moatless_types::issue_tracker::{
     IssueDraft, IssueEdit, IssueListQuery, IssuePage, IssueTrackerError, IssueTrackerWorkspace,
 };
 use moatless_types::pull_request_conversation::{
-    Candidates, FileChangeType, FileContentsPair, PullRequestActivity, PullRequestFileStat,
+    Candidates, FileContentsPair, PullRequestActivity, PullRequestFileStat,
     PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
     ReviewThreadCommentPage,
 };
+use moatless_types::source_control::{Definition, SourceControlProviderKind, SourceControlRepo};
 use moatless_types::store::StoreError;
 use moatless_types::task::{TaskRelationType, Visibility};
 use moatless_workspace_types::schemas::repository::BranchListResponse;
@@ -384,6 +385,9 @@ pub trait RepositoryBranchSource: Send + Sync {
 /// `BoundPullRequest` at all, rather than one with blank branches.
 #[derive(Clone)]
 pub struct BoundPullRequest {
+    pub provider: SourceControlProviderKind,
+    /// Lower case, with a non-default port.
+    pub host: String,
     pub number: u64,
     /// The binding's repository, as `owner/repo`.
     pub repository: String,
@@ -395,8 +399,8 @@ pub struct BoundPullRequest {
     /// `closed`. The status surface collapses `draft` to `open` for T3's
     /// three-value set.
     pub state_kind: String,
-    /// When this deployment last read the pull request's state from GitHub —
-    /// not when GitHub last changed it, which no binding records. The client
+    /// When this deployment last read the pull request's state from its host —
+    /// not when the host last changed it, which no binding records. The client
     /// orders observations of one pull request by it, advancing only when the
     /// status does.
     pub status_read_at: DateTime<Utc>,
@@ -448,6 +452,13 @@ pub struct ResolvedPullRequest {
     pub state: String,
 }
 
+/// The Tasks bound to one pull request, and the repository it is in.
+#[derive(Clone, Debug)]
+pub struct BoundTasks {
+    pub repo: SourceControlRepo,
+    pub task_ids: Vec<String>,
+}
+
 /// Why a pull-request reference could not be resolved.
 ///
 /// [`Self::NotFound`] and [`Self::Unavailable`] are surfaced to the dialog
@@ -475,13 +486,17 @@ pub trait BoundPullRequestSource: Send + Sync {
     /// with [`primary_pull_request`].
     async fn bound_pull_requests(&self, task_id: &str) -> Vec<BoundPullRequest>;
 
-    /// The Tasks bound to `repository#number`, oldest binding first, for the
-    /// linked-thread summary and the guide author.
+    /// The Tasks bound to `repository#number` on `host` (GitHub's when
+    /// `None`), oldest binding first; `None` when there are none.
     ///
-    /// Ids only, no side effect: must not resolve or refresh a binding before
-    /// the viewer is authorized against these Tasks — narrow first, then
-    /// recover via [`Self::bound_pull_requests`].
-    async fn tasks_bound_to(&self, repository: &str, number: u64) -> Vec<String>;
+    /// Must not resolve or refresh a binding: the viewer is not yet authorized
+    /// against these Tasks.
+    async fn tasks_bound_to(
+        &self,
+        host: Option<String>,
+        repository: &str,
+        number: u64,
+    ) -> Option<BoundTasks>;
 
     /// Resolve a pull-request reference against a repository, for the attach-PR
     /// dialog. `reference` is already trimmed and is a bare number or
@@ -504,141 +519,52 @@ pub trait BoundPullRequestSource: Send + Sync {
     ) -> Option<ResolvedPullRequest>;
 }
 
-/// A pull request as read from its git host, for `pullRequests.detail`.
-#[derive(Clone, Debug, Default)]
-pub struct PullRequestOverview {
-    pub number: u64,
-    pub title: String,
-    pub body: String,
-    pub url: String,
-    /// `open`, `closed` or `merged`.
-    pub state: String,
-    pub is_draft: bool,
-    pub author_login: Option<String>,
-    pub author_avatar_url: Option<String>,
-    pub additions: u64,
-    pub deletions: u64,
-    pub changed_files: u64,
-    pub head_ref: String,
-    pub head_sha: String,
-    /// `owner/repo` of the head branch, when that repository still exists.
-    pub head_repository: Option<String>,
-    pub base_ref: String,
-    pub base_sha: String,
-    /// The host's timestamps, RFC 3339.
-    pub created_at: Option<String>,
-    pub updated_at: Option<String>,
-    pub merged_at: Option<String>,
-    pub closed_at: Option<String>,
-    pub mergeable: Option<bool>,
-}
+pub use moatless_types::pull_request_conversation::{
+    ChangedFile, PullRequestListItem, PullRequestListPage, PullRequestListQuery,
+    PullRequestOverview, PullRequestPatchPage,
+};
 
-/// One page of a pull request's change, as a `diff --git` patch.
-#[derive(Clone, Debug, Default)]
-pub struct PullRequestPatchPage {
-    pub patch: String,
-    /// The page to ask for next, `None` on the last one.
-    pub next_page: Option<u32>,
-    /// Files on this page the host would not diff, which the patch leaves out.
-    pub omitted_files: usize,
-}
-
-/// The file [`PullRequestReviewSource::file_contents`] reads.
-pub struct ChangedFile<'a> {
-    /// A commit of the pull request; `None` is the whole change.
-    pub commit: Option<&'a str>,
-    pub change: FileChangeType,
-    pub old_path: &'a str,
-    pub new_path: &'a str,
-}
-
-/// What `pullRequests.list` asks of one repository. Every field narrows the
-/// listing; the values are the contract's own (`state` `open`, `closed`,
-/// `merged` or `all`, `review` `changes-requested`, ...).
-#[derive(Clone, Debug, Default)]
-pub struct PullRequestListQuery {
-    pub state: String,
-    /// `authored` or `reviewing`, of `viewer_login`.
-    pub involvement: Option<String>,
-    /// The viewer's own login on the host, which `involvement` names.
-    pub viewer_login: Option<String>,
-    pub text: Option<String>,
-    pub draft: Option<String>,
-    pub review: Option<String>,
-    pub checks: Option<String>,
-    /// Each group matches any of its labels; every group must match.
-    pub labels: Vec<Vec<String>>,
-    pub excluded_labels: Vec<String>,
-    pub author: Option<String>,
-}
-
-/// One pull request in a listing, in the contract's vocabulary.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PullRequestListItem {
-    pub number: u64,
-    pub title: String,
-    pub url: String,
-    pub author_login: Option<String>,
-    pub author_avatar_url: Option<String>,
-    pub author_is_bot: bool,
-    pub head_ref: String,
-    pub base_ref: String,
-    /// `open`, `closed` or `merged`.
-    pub state: String,
-    pub is_draft: bool,
-    /// `mergeable`, `conflicting` or `unknown`.
-    pub mergeability: String,
-    pub additions: u64,
-    pub deletions: u64,
-    /// RFC 3339.
-    pub created_at: String,
-    pub updated_at: String,
-    /// Name and hex colour without `#`.
-    pub labels: Vec<(String, Option<String>)>,
-    pub review_decision: Option<String>,
-    pub checks_state: Option<String>,
-    pub requested_reviewers: Vec<String>,
-}
-
-/// One page of a repository's listing, newest update first.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub struct PullRequestListPage {
-    pub items: Vec<PullRequestListItem>,
-    /// Opaque; hand back for the next page. `None` on the last one.
-    pub next_cursor: Option<String>,
-}
-
-/// Pull requests read from their git host.
+/// Pull requests read from, and written to, their git host's driver.
 ///
-/// Every read takes the Workspace the viewer reached the pull request through,
-/// whose credential stands in when the viewer has none of their own; the
-/// caller has already checked the viewer may read it.
+/// Every call is made with the viewer's own credential for the repository's
+/// host, never a Workspace's or an App's: one who has none is refused with
+/// [`PullRequestError::Unavailable`] saying so. The caller has already
+/// checked the viewer may reach the pull request.
 #[async_trait]
 pub trait PullRequestReviewSource: Send + Sync {
-    /// `owner/name` of each GitHub repository `workspace_id` places, primary
-    /// first: the ones it lists pull requests of. Empty when the viewer cannot
-    /// read the Workspace or it places none on GitHub.
+    /// Each repository `workspace_id` places whose host serves the pull
+    /// request page, primary first. Empty when the viewer cannot read the
+    /// Workspace or it places none such.
     async fn project_repositories(
         &self,
         viewer: &ScopeContext,
         workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError>;
+    ) -> Result<Vec<SourceControlRepo>, PullRequestError>;
 
-    /// `owner/name` of each GitHub repository a Task in `workspace_id` works
-    /// in, over the Tasks `viewer` may read.
+    /// Each such repository a Task in `workspace_id` works in, over the Tasks
+    /// `viewer` may read.
     async fn task_repositories(
         &self,
         viewer: &ScopeContext,
         workspace_id: &str,
-    ) -> Result<Vec<String>, PullRequestError>;
+    ) -> Result<Vec<SourceControlRepo>, PullRequestError>;
 
-    /// Up to `limit` of `repository`'s pull requests matching `query`, from
-    /// `cursor` on.
+    /// What `repo`'s host can do, narrowed to the version it runs.
+    async fn definition(&self, repo: &SourceControlRepo) -> Result<Definition, PullRequestError>;
+
+    /// The viewer's login on `repo`'s host; `None` when they have no
+    /// credential for it.
+    async fn viewer_login(
+        &self,
+        viewer: &ScopeContext,
+        repo: &SourceControlRepo,
+    ) -> Result<Option<String>, PullRequestError>;
+
+    /// `PullRequestReviews::list`, as `viewer`.
     async fn list(
         &self,
         viewer: &ScopeContext,
-        workspace_id: &str,
-        repository: &str,
+        repo: &SourceControlRepo,
         query: &PullRequestListQuery,
         limit: u32,
         cursor: Option<&str>,
@@ -647,48 +573,41 @@ pub trait PullRequestReviewSource: Send + Sync {
     async fn overview(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestOverview, PullRequestError>;
 
-    /// Page `page` (from 1) of the change.
+    /// `PullRequestReviews::patch_page`, as `viewer`.
     async fn patch_page(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         page: u32,
     ) -> Result<PullRequestPatchPage, PullRequestError>;
 
-    /// Page `page` (from 1) of commit `sha`'s own change.
+    /// `PullRequestReviews::commit_patch_page`, as `viewer`.
     async fn commit_patch_page(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         sha: &str,
         page: u32,
     ) -> Result<PullRequestPatchPage, PullRequestError>;
 
-    /// The pull request's conversation, the people on its review and its
-    /// newest commits.
+    /// `PullRequestReviews::activity`, as `viewer`.
     async fn activity(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestActivity, PullRequestError>;
 
-    /// The page after `cursor` of one review thread's comments. Fails unless
-    /// the thread is on `repository#number`.
+    /// `PullRequestReviews::thread_comments`, as `viewer`.
     async fn thread_comments(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         thread_id: &str,
         cursor: Option<&str>,
@@ -698,58 +617,49 @@ pub trait PullRequestReviewSource: Send + Sync {
     async fn status(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<PullRequestStatus, PullRequestError>;
 
-    /// Make `write` to the pull request as `viewer`, with the viewer's own
-    /// git-host credential and never a Workspace's or the App's: one who has
-    /// none is refused with [`PullRequestError::Unavailable`] saying so.
+    /// Make `write` to the pull request as `viewer`.
     async fn write(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         write: &PullRequestWrite,
     ) -> Result<(), PullRequestError>;
 
-    /// The repository's labels, as `viewer` reads them with their own
-    /// credential, marked with whether the pull request carries each.
+    /// `PullRequestReviews::label_candidates`, as `viewer`.
     async fn label_candidates(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<Candidates<PullRequestLabelCandidate>, PullRequestError>;
 
-    /// The people who could review the pull request matching `query`, as
-    /// `viewer` reads them with their own credential.
+    /// The people who could review the pull request matching `query`.
     async fn reviewer_candidates(
         &self,
         viewer: &ScopeContext,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         query: Option<&str>,
     ) -> Result<Candidates<PullRequestReviewerCandidate>, PullRequestError>;
 
-    /// Each changed file's line counts; `None` when there are too many to
-    /// read.
+    /// `PullRequestReviews::file_stats`, as `viewer`.
     async fn file_stats(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
     ) -> Result<Option<Vec<PullRequestFileStat>>, PullRequestError>;
 
-    /// One changed file of the pull request, or of `file.commit`, before and
-    /// after the change.
+    /// `PullRequestReviews::file_contents`, as `viewer`.
     async fn file_contents(
         &self,
         viewer: &ScopeContext,
-        workspace_id: Option<&str>,
-        repository: &str,
+        repo: &SourceControlRepo,
         number: u64,
         file: &ChangedFile<'_>,
     ) -> Result<FileContentsPair, PullRequestError>;

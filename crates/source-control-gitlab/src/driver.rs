@@ -42,6 +42,9 @@ pub fn definition() -> Definition {
             auto_merge: false,
             review_summary_required_on_request_changes: false,
             actions_api: false,
+            delete_branch: false,
+            range_comments: false,
+            reviewer_search: false,
         },
         remote: RemoteShape::AnyHost,
     }
@@ -88,6 +91,7 @@ impl DriverFactory for GitlabDriverFactory {
                 rest: Rest::new(client, "GitLab", "Bearer"),
             }),
             pull_requests: None,
+            pull_request_reviews: None,
             events: None,
             credentials: Arc::new(GitlabCredentials {
                 tokens: self.tokens.clone(),

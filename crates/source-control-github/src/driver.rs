@@ -9,7 +9,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::source_control::{
-    DriverFactory, ProviderCredentials, SourceControlDriver, SourceControlError,
+    DriverFactory, ProviderCredentials, PullRequestReviews, SourceControlDriver, SourceControlError,
 };
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
@@ -39,6 +39,9 @@ pub fn definition() -> Definition {
             auto_merge: true,
             review_summary_required_on_request_changes: false,
             actions_api: true,
+            delete_branch: true,
+            range_comments: true,
+            reviewer_search: true,
         },
         remote: RemoteShape::FixedHost(GITHUB_HOST),
     }
@@ -51,6 +54,7 @@ pub struct GithubDriverFactory {
     timeouts: HttpTimeouts,
     archive_timeout: Duration,
     tokens: Arc<dyn GitHostTokenIssuer>,
+    reviews: Option<Arc<dyn PullRequestReviews>>,
 }
 
 impl GithubDriverFactory {
@@ -68,7 +72,16 @@ impl GithubDriverFactory {
             timeouts,
             archive_timeout,
             tokens,
+            reviews: None,
         }
+    }
+
+    /// Serve T3's pull request page through `reviews`, which lives beside the
+    /// GraphQL client the GitHub adapter already holds.
+    #[must_use]
+    pub fn with_reviews(mut self, reviews: Arc<dyn PullRequestReviews>) -> Self {
+        self.reviews = Some(reviews);
+        self
     }
 }
 
@@ -105,6 +118,7 @@ impl DriverFactory for GithubDriverFactory {
             host: host.to_string(),
             source_control: Arc::new(source_control),
             pull_requests: Some(Arc::new(pull_requests()?)),
+            pull_request_reviews: self.reviews.clone(),
             events: Some(Arc::new(GithubEvents::new(pull_requests()?))),
             credentials: Arc::new(GithubCredentials {
                 tokens: self.tokens.clone(),

@@ -61,6 +61,13 @@ pub enum SourceControlError {
         body: String,
     },
 
+    /// The host refused, in words meant for the person who asked.
+    #[error("{message}")]
+    Rejected {
+        label: &'static str,
+        message: String,
+    },
+
     /// A body larger than the caller's limit.
     #[error("{what} exceeds {limit} bytes")]
     TooLarge { what: &'static str, limit: usize },

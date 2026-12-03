@@ -14,7 +14,7 @@ use moatless_types::pull_request_conversation::{
     DiffSide, MergeMethod, PullRequestAction, PullRequestWrite, ReviewCommentDraft, ReviewPosition,
     ReviewVerdict,
 };
-use moatless_types::source_control::SourceControlProviderKind;
+use moatless_types::source_control::{Definition, SourceControlRepo};
 
 use crate::changed_file_kind::{ChangedFileKind, classify};
 use crate::pull_request_conversation::{actor_json, check_json};
@@ -22,8 +22,13 @@ use crate::pull_request_review::{
     PullRequestRef, PullRequestReviewError, PullRequestTarget, ReviewPorts, reach,
 };
 
-/// What a viewer with no GitHub credential of their own is told.
-const NO_CREDENTIAL: &str = "Connect your GitHub account in Settings → Version control to act on pull requests as yourself.";
+/// What a viewer with no credential of their own for the host is told.
+fn no_credential(definition: &Definition) -> String {
+    format!(
+        "Connect your {} account in Settings → Version control to act on {} as yourself.",
+        definition.label, definition.terminology.plural
+    )
+}
 
 /// `pullRequests.checks`: the head commit's checks and the pull request's
 /// state.
@@ -32,15 +37,10 @@ pub(crate) async fn checks(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
-    let workspace_id = workspace_id.as_deref();
+    let repo = reach(ports, viewer, target).await?;
     let (overview, status) = futures::join!(
-        ports
-            .host
-            .overview(viewer, workspace_id, target.repository, target.number),
-        ports
-            .host
-            .status(viewer, workspace_id, target.repository, target.number),
+        ports.host.overview(viewer, &repo, target.number),
+        ports.host.status(viewer, &repo, target.number),
     );
     Ok(json!({
         "observedAt": chrono::Utc::now().timestamp_millis(),
@@ -56,17 +56,8 @@ pub(crate) async fn change_breakdown(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    let workspace_id = reach(ports, viewer, target).await?;
-    let Some(files) = ports
-        .host
-        .file_stats(
-            viewer,
-            workspace_id.as_deref(),
-            target.repository,
-            target.number,
-        )
-        .await?
-    else {
+    let repo = reach(ports, viewer, target).await?;
+    let Some(files) = ports.host.file_stats(viewer, &repo, target.number).await? else {
         return Ok(Value::Null);
     };
     let mut breakdown = json!({});
@@ -94,10 +85,10 @@ pub(crate) async fn label_candidates(
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
 ) -> Result<Value, PullRequestReviewError> {
-    authorize(ports, viewer, target).await?;
+    let (repo, _) = authorize(ports, viewer, target).await?;
     let found = ports
         .host
-        .label_candidates(viewer, target.repository, target.number)
+        .label_candidates(viewer, &repo, target.number)
         .await?;
     Ok(json!({
         "candidates": found.candidates.iter().map(|label| json!({
@@ -117,10 +108,10 @@ pub(crate) async fn reviewer_candidates(
     target: &PullRequestTarget<'_>,
     query: Option<&str>,
 ) -> Result<Value, PullRequestReviewError> {
-    authorize(ports, viewer, target).await?;
+    let (repo, _) = authorize(ports, viewer, target).await?;
     let found = ports
         .host
-        .reviewer_candidates(viewer, target.repository, target.number, query)
+        .reviewer_candidates(viewer, &repo, target.number, query)
         .await?;
     Ok(json!({
         "candidates": found.candidates.iter().map(|candidate| {
@@ -134,19 +125,34 @@ pub(crate) async fn reviewer_candidates(
     }))
 }
 
-/// Make `write` as the viewer.
+/// Make `write` as the viewer, returning the repository it was made in.
 pub(crate) async fn write(
     ports: &ReviewPorts<'_>,
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
     write: &PullRequestWrite,
-) -> Result<(), PullRequestReviewError> {
-    authorize(ports, viewer, target).await?;
+) -> Result<(SourceControlRepo, Definition), PullRequestReviewError> {
+    let (repo, definition) = authorize(ports, viewer, target).await?;
+    if let PullRequestWrite::SubmitReview {
+        verdict: ReviewVerdict::RequestChanges,
+        body,
+        ..
+    } = write
+        && body.trim().is_empty()
+        && definition
+            .capabilities
+            .review_summary_required_on_request_changes
+    {
+        return Err(PullRequestReviewError::Refused(format!(
+            "{} needs a summary to request changes.",
+            definition.label
+        )));
+    }
     ports
         .host
-        .write(viewer, target.repository, target.number, write)
+        .write(viewer, &repo, target.number, write)
         .await?;
-    Ok(())
+    Ok((repo, definition))
 }
 
 /// `pullRequests.runAction`: make `action`, then answer the pull request as
@@ -157,13 +163,11 @@ pub(crate) async fn run_action(
     target: &PullRequestTarget<'_>,
     action: PullRequestAction,
 ) -> Result<Value, PullRequestReviewError> {
-    write(ports, viewer, target, &PullRequestWrite::Action(action)).await?;
-    let pr = ports
-        .host
-        .overview(viewer, None, target.repository, target.number)
-        .await?;
+    let (repo, definition) =
+        write(ports, viewer, target, &PullRequestWrite::Action(action)).await?;
+    let pr = ports.host.overview(viewer, &repo, target.number).await?;
     let mut summary = json!({
-        "provider": SourceControlProviderKind::Github.as_str(),
+        "provider": definition.kind.as_str(),
         "projectId": target.project_id,
         "repository": target.repository,
         "number": pr.number,
@@ -197,18 +201,19 @@ fn non_empty_or<'a>(value: &'a str, fallback: &'a str) -> &'a str {
     }
 }
 
-/// The viewer may reach the pull request and has a credential of their own
-/// to act with.
+/// The repository the viewer reaches the pull request in, and its host's
+/// definition, once the viewer has a credential of their own there.
 async fn authorize(
     ports: &ReviewPorts<'_>,
     viewer: &ScopeContext,
     target: &PullRequestTarget<'_>,
-) -> Result<(), PullRequestReviewError> {
-    reach(ports, viewer, target).await?;
-    if ports.auth.github_identity(viewer).await.is_none() {
-        return Err(PullRequestReviewError::Refused(NO_CREDENTIAL.to_string()));
+) -> Result<(SourceControlRepo, Definition), PullRequestReviewError> {
+    let repo = reach(ports, viewer, target).await?;
+    let definition = ports.host.definition(&repo).await?;
+    if ports.host.viewer_login(viewer, &repo).await?.is_none() {
+        return Err(PullRequestReviewError::Refused(no_credential(&definition)));
     }
-    Ok(())
+    Ok((repo, definition))
 }
 
 /// The body of every write method: the pull request it names and what is

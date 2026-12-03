@@ -271,6 +271,9 @@ mod tests {
                         auto_merge: true,
                         review_summary_required_on_request_changes: true,
                         actions_api: false,
+                        delete_branch: false,
+                        range_comments: false,
+                        reviewer_search: false,
                     },
                     remote: RemoteShape::AnyHost,
                 },
@@ -296,6 +299,7 @@ mod tests {
                 host: host.to_string(),
                 source_control: Arc::new(NoReads),
                 pull_requests: None,
+                pull_request_reviews: None,
                 events: None,
                 credentials: Arc::new(MockProviderCredentials::new()),
             })

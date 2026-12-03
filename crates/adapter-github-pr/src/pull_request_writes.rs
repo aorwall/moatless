@@ -2,15 +2,13 @@
 //! lists its menus offer.
 //!
 //! Every call acts as the viewer through their own GitHub credential, per
-//! [`resolve_github_api`], and never as the App: GitHub then authorizes and
+//! the backend resolves, and never as the App: GitHub then authorizes and
 //! shows the person who pressed the button, and a viewer who has connected no
 //! credential is told to connect one rather than borrowing the App's rights.
 
 use serde::Deserialize;
 
-use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
-use super::auth::resolve_github_api;
 use super::pull_request_conversation::pull_request_data;
 use super::pull_request_search::Nodes;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
@@ -60,23 +58,20 @@ const REVIEWER_CANDIDATES_QUERY: &str = r#"query($owner: String!, $name: String!
 }"#;
 
 /// Make `write` to `owner/repo#number` as `user_id`.
-pub async fn write_pull_request(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn write_pull_request(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
     write: &PullRequestWrite,
 ) -> Result<(), AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let issue = format!("repos/{owner}/{repo}/issues/{number}");
     let pull = format!("repos/{owner}/{repo}/pulls/{number}");
     match write {
         PullRequestWrite::Comment { body } => {
-            let ids = node_ids(&api, owner, repo, number).await?;
+            let ids = node_ids(api, owner, repo, number).await?;
             mutate(
-                &api,
+                api,
                 "addComment",
                 "mutation($subjectId: ID!, $body: String!) { addComment(input: { subjectId: $subjectId, body: $body }) { clientMutationId } }",
                 serde_json::json!({ "subjectId": ids.id, "body": body }),
@@ -85,7 +80,7 @@ pub async fn write_pull_request(
         }
         PullRequestWrite::ReplyToThread { thread_id, body } => {
             mutate(
-                &api,
+                api,
                 "addPullRequestReviewThreadReply",
                 "mutation($threadId: ID!, $body: String!) { addPullRequestReviewThreadReply(input: { pullRequestReviewThreadId: $threadId, body: $body }) { comment { id } } }",
                 serde_json::json!({ "threadId": thread_id, "body": body }),
@@ -102,7 +97,7 @@ pub async fn write_pull_request(
                 "unresolveReviewThread"
             };
             mutate(
-                &api,
+                api,
                 field,
                 &format!(
                     "mutation($threadId: ID!) {{ {field}(input: {{ threadId: $threadId }}) {{ thread {{ isResolved }} }} }}"
@@ -132,7 +127,7 @@ pub async fn write_pull_request(
             let content = reaction_content(content)?;
             let subject_id = match subject_id {
                 Some(id) => id.clone(),
-                None => node_ids(&api, owner, repo, number).await?.id,
+                None => node_ids(api, owner, repo, number).await?.id,
             };
             let field = if *reacted {
                 "addReaction"
@@ -140,7 +135,7 @@ pub async fn write_pull_request(
                 "removeReaction"
             };
             mutate(
-                &api,
+                api,
                 field,
                 &format!(
                     "mutation($subjectId: ID!, $content: ReactionContent!) {{ {field}(input: {{ subjectId: $subjectId, content: $content }}) {{ reaction {{ content }} }} }}"
@@ -154,7 +149,7 @@ pub async fn write_pull_request(
             body,
             maintainer_can_modify,
         } => {
-            let ids = node_ids(&api, owner, repo, number).await?;
+            let ids = node_ids(api, owner, repo, number).await?;
             // A field left out of the input is left as it was.
             let mut input = serde_json::json!({ "pullRequestId": ids.id });
             if let Some(title) = title {
@@ -167,7 +162,7 @@ pub async fn write_pull_request(
                 input["maintainerCanModify"] = serde_json::json!(modify);
             }
             mutate(
-                &api,
+                api,
                 "updatePullRequest",
                 "mutation($input: UpdatePullRequestInput!) { updatePullRequest(input: $input) { pullRequest { id } } }",
                 serde_json::json!({ "input": input }),
@@ -191,7 +186,7 @@ pub async fn write_pull_request(
                 )
             };
             mutate(
-                &api,
+                api,
                 field,
                 query,
                 serde_json::json!({ "id": comment_id, "body": body }),
@@ -236,7 +231,7 @@ pub async fn write_pull_request(
             )
             .await
         }
-        PullRequestWrite::Action(action) => run_action(&api, owner, repo, number, action).await,
+        PullRequestWrite::Action(action) => run_action(api, owner, repo, number, action).await,
     }
 }
 
@@ -295,15 +290,12 @@ async fn run_action(
 
 /// The repository's labels, each marked with whether `owner/repo#number`
 /// carries it.
-pub async fn label_candidates(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn label_candidates(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
 ) -> Result<Candidates<PullRequestLabelCandidate>, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let data: LabelCandidatesData = decode(
         api.graphql(
             LABEL_CANDIDATES_QUERY,
@@ -345,16 +337,13 @@ pub async fn label_candidates(
 /// Its assignable users, less its author, whom GitHub refuses. Teams are not
 /// listed: reading them needs organization access a
 /// personal credential often lacks.
-pub async fn reviewer_candidates(
-    adapter: &GithubPrAdapter,
-    user_id: &str,
-    workspace_id: Option<&str>,
+pub(crate) async fn reviewer_candidates(
+    api: &GithubPrApi,
     owner: &str,
     repo: &str,
     number: u64,
     query: Option<&str>,
 ) -> Result<Candidates<PullRequestReviewerCandidate>, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
     let data: ReviewerCandidatesData = decode(
         api.graphql(
             REVIEWER_CANDIDATES_QUERY,

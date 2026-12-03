@@ -19,13 +19,16 @@ use moatless_core::git_provider::GitProviderError;
 use moatless_ports::identity::MockGitHostTokenIssuer;
 use moatless_ports::source_control::{
     DirectoryEntry, DirectoryEntryKind, DriverFactory, NewPullRequest, PullRequestEdit,
-    PullRequestState, PullRequests, SourceControl, SourceControlError,
+    PullRequestReviews, PullRequestState, PullRequests, SourceControl, SourceControlError,
 };
 use moatless_source_control_forgejo::{
-    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPullRequests,
-    ForgejoSourceControl, HostConfigs,
+    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPullRequestReviews,
+    ForgejoPullRequests, ForgejoSourceControl, HostConfigs,
 };
 use moatless_types::http::HttpTimeouts;
+use moatless_types::pull_request_conversation::{
+    MergeMethod, PullRequestAction, PullRequestListQuery, PullRequestWrite,
+};
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 use support::fake::{self, Version};
 
@@ -487,4 +490,102 @@ async fn the_factory_serves_pull_requests() {
         .await
         .unwrap();
     assert!(driver.pull_requests.is_some());
+}
+
+/// Each of `count` seeded heads opened as a pull request on a fresh fake,
+/// which alone holds more than one listing page.
+async fn fake_with_pulls(count: usize) -> (fake::FakeForgejo, ForgejoClient, SourceControlRepo) {
+    let fake = fake::start(Version::Reports("15.0.12+gitea-1.22.0")).await;
+    let client = ForgejoClient::new(&fake.host, TIMEOUTS, Some(&fake.ca_pem)).unwrap();
+    let repo = forgejo_repo(&fake.host, fake::OWNER, fake::REPO);
+    let prs = ForgejoPullRequests::new(client.clone());
+    for n in 1..=count {
+        let new = NewPullRequest {
+            title: format!("Pull {n}"),
+            body: String::new(),
+            head: format!("feature-{n}"),
+            base: "main".into(),
+            draft: false,
+        };
+        prs.create(&repo, &new, fake::TOKEN).await.unwrap();
+    }
+    (fake, client, repo)
+}
+
+#[tokio::test]
+async fn a_listing_resumes_mid_page_and_across_pages_without_a_repeat() {
+    let (_fake, client, repo) = fake_with_pulls(52).await;
+    let reviews = ForgejoPullRequestReviews::new(client);
+    let query = PullRequestListQuery {
+        state: "open".into(),
+        ..Default::default()
+    };
+    let mut seen = Vec::new();
+    let mut cursors = Vec::new();
+    let mut cursor: Option<String> = None;
+    loop {
+        let page = reviews
+            .list(&repo, &query, 30, cursor.as_deref(), fake::TOKEN)
+            .await
+            .unwrap();
+        seen.extend(page.items.iter().map(|item| item.number));
+        cursors.push(page.next_cursor.clone());
+        cursor = page.next_cursor;
+        if cursor.is_none() {
+            break;
+        }
+    }
+    assert_eq!(cursors, [Some("1:30".to_string()), None]);
+    let expected: Vec<u64> = (1..=52).rev().collect();
+    assert_eq!(seen, expected);
+
+    // A page boundary hands back the next page, not a past-the-end index.
+    let full = reviews
+        .list(&repo, &query, 50, None, fake::TOKEN)
+        .await
+        .unwrap();
+    assert_eq!(full.next_cursor.as_deref(), Some("2:0"));
+}
+
+#[tokio::test]
+async fn an_author_naming_no_account_lists_nothing() {
+    let (_fake, client, repo) = fake_with_pulls(1).await;
+    let reviews = ForgejoPullRequestReviews::new(client);
+    let by = |author: &str| PullRequestListQuery {
+        state: "open".into(),
+        author: Some(author.into()),
+        ..Default::default()
+    };
+    let nobody = reviews
+        .list(&repo, &by("nobody"), 10, None, fake::TOKEN)
+        .await
+        .unwrap();
+    assert!(nobody.items.is_empty());
+    assert!(nobody.next_cursor.is_none());
+    let author = reviews
+        .list(&repo, &by("moatless-admin"), 10, None, fake::TOKEN)
+        .await
+        .unwrap();
+    assert_eq!(author.items.len(), 1);
+}
+
+#[tokio::test]
+async fn a_merge_whose_branch_deletion_fails_still_merged() {
+    let (_fake, client, repo) = fake_with_pulls(1).await;
+    let reviews = ForgejoPullRequestReviews::new(client.clone());
+    reviews
+        .write(
+            &repo,
+            1,
+            &PullRequestWrite::Action(PullRequestAction::Merge(MergeMethod::Squash)),
+            fake::TOKEN,
+        )
+        .await
+        .unwrap();
+    let pr = ForgejoPullRequests::new(client)
+        .get(&repo, 1, Some(fake::TOKEN))
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(pr.state, PullRequestState::Merged);
 }

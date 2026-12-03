@@ -262,8 +262,13 @@ impl ports::BoundPullRequestSource for NoBoundPullRequests {
     async fn bound_pull_requests(&self, _task_id: &str) -> Vec<ports::BoundPullRequest> {
         Vec::new()
     }
-    async fn tasks_bound_to(&self, _repository: &str, _number: u64) -> Vec<String> {
-        Vec::new()
+    async fn tasks_bound_to(
+        &self,
+        _host: Option<String>,
+        _repository: &str,
+        _number: u64,
+    ) -> Option<ports::BoundTasks> {
+        None
     }
     async fn resolve_pull_request(
         &self,
@@ -293,21 +298,35 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
         &self,
         _viewer: &ScopeContext,
         _workspace_id: &str,
-    ) -> Result<Vec<String>, ports::PullRequestError> {
+    ) -> Result<Vec<moatless_types::source_control::SourceControlRepo>, ports::PullRequestError>
+    {
         unreachable!("no test in this file lists pull requests")
     }
     async fn task_repositories(
         &self,
         _viewer: &ScopeContext,
         _workspace_id: &str,
-    ) -> Result<Vec<String>, ports::PullRequestError> {
+    ) -> Result<Vec<moatless_types::source_control::SourceControlRepo>, ports::PullRequestError>
+    {
         unreachable!("no test in this file reads a pull request")
+    }
+    async fn definition(
+        &self,
+        repo: &moatless_types::source_control::SourceControlRepo,
+    ) -> Result<moatless_types::source_control::Definition, crate::ports::PullRequestError> {
+        Ok(crate::pull_request_review::tests::definition_of(repo))
+    }
+    async fn viewer_login(
+        &self,
+        _viewer: &ScopeContext,
+        _repo: &moatless_types::source_control::SourceControlRepo,
+    ) -> Result<Option<String>, crate::ports::PullRequestError> {
+        Ok(None)
     }
     async fn list(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: &str,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _query: &ports::PullRequestListQuery,
         _limit: u32,
         _cursor: Option<&str>,
@@ -317,8 +336,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn overview(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<ports::PullRequestOverview, ports::PullRequestError> {
         unreachable!("no test in this file reads a bound pull request")
@@ -326,8 +344,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn patch_page(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _page: u32,
     ) -> Result<ports::PullRequestPatchPage, ports::PullRequestError> {
@@ -336,8 +353,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn commit_patch_page(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _sha: &str,
         _page: u32,
     ) -> Result<ports::PullRequestPatchPage, ports::PullRequestError> {
@@ -346,8 +362,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn activity(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         moatless_types::pull_request_conversation::PullRequestActivity,
@@ -358,8 +373,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn thread_comments(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _thread_id: &str,
         _cursor: Option<&str>,
@@ -372,8 +386,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn status(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<moatless_types::pull_request_conversation::PullRequestStatus, ports::PullRequestError>
     {
@@ -382,7 +395,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn write(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _write: &moatless_types::pull_request_conversation::PullRequestWrite,
     ) -> Result<(), ports::PullRequestError> {
@@ -391,7 +404,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn label_candidates(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         moatless_types::pull_request_conversation::Candidates<
@@ -404,7 +417,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn reviewer_candidates(
         &self,
         _viewer: &ScopeContext,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _query: Option<&str>,
     ) -> Result<
@@ -418,8 +431,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn file_stats(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
     ) -> Result<
         Option<Vec<moatless_types::pull_request_conversation::PullRequestFileStat>>,
@@ -430,8 +442,7 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     async fn file_contents(
         &self,
         _viewer: &ScopeContext,
-        _workspace_id: Option<&str>,
-        _repository: &str,
+        _repo: &moatless_types::source_control::SourceControlRepo,
         _number: u64,
         _file: &ports::ChangedFile<'_>,
     ) -> Result<moatless_types::pull_request_conversation::FileContentsPair, ports::PullRequestError>

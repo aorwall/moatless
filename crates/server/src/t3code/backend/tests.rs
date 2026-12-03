@@ -2,7 +2,8 @@
 //! shape, and which agent a thread created from T3 runs.
 
 use super::commands::{create_refusal, default_agent_for, free_thread_id};
-use super::pull_requests::pull_request_error;
+use super::pull_request_reviews::review_error;
+use moatless_ports::source_control::SourceControlError;
 use moatless_t3code::ports::{CommandRefusal, PullRequestError};
 use moatless_tasks::agent::catalog;
 use moatless_tasks::task::error::TaskError;
@@ -37,62 +38,77 @@ fn an_unknown_instance_falls_back_to_claude() {
     );
 }
 
-/// Pins the two `AdapterError` arms the attach-PR dialog matches by name.
-///
-/// A later rename can't silently reclassify them as this deployment's own bug;
-/// the rest fall through a wildcard.
+/// Pins the refusal a host words for the viewer, as the attach-PR dialog
+/// and the pull request page show it, rather than as this deployment's own
+/// bug.
 #[test]
-fn the_two_recognised_adapter_errors_stay_actionable() {
-    use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
-
-    let missing_credential = pull_request_error(AdapterError::upstream_credential(
-        "resolve the GitHub token for user u-1",
-        moatless_identity::auth::error::AuthError::Forbidden,
-    ));
-    assert!(matches!(
-        missing_credential,
-        PullRequestError::Unavailable(message)
-            if message == "Connect a GitHub account to resolve pull requests."
-    ));
-
-    let provider_said_no =
-        pull_request_error(SharedAdapterError::AdapterApi("PR is locked".into()).into());
+fn a_hosts_refusal_stays_actionable() {
+    let provider_said_no = review_error(SourceControlError::Rejected {
+        label: "GitHub",
+        message: "PR is locked".into(),
+    });
     assert!(matches!(
         provider_said_no,
         PullRequestError::Unavailable(message) if message == "PR is locked"
     ));
 }
 
-/// A spent GitHub quota is the viewer's to wait out, not this deployment's
+/// A pull request the host does not have answers the dialog's not-found,
+/// and an operation the provider lacks is said, not failed.
+#[test]
+fn a_missing_pull_request_is_not_found_and_a_missing_operation_is_said() {
+    assert!(matches!(
+        review_error(SourceControlError::Status {
+            label: "Forgejo",
+            status: 404,
+            body: String::new(),
+        }),
+        PullRequestError::NotFound
+    ));
+    assert!(matches!(
+        review_error(SourceControlError::Unsupported {
+            provider: moatless_types::source_control::SourceControlProviderKind::Forgejo,
+            operation: "thread replies",
+        }),
+        PullRequestError::Unavailable(_)
+    ));
+}
+
+#[test]
+fn a_forbidden_action_is_not_blamed_on_the_credential() {
+    let said = |status| match review_error(SourceControlError::Unauthorized {
+        label: "Forgejo",
+        status,
+    }) {
+        PullRequestError::Unavailable(message) => message,
+        other => panic!("{other:?}"),
+    };
+    assert!(!said(403).contains("reconnect"), "{}", said(403));
+    assert!(said(401).contains("reconnect"), "{}", said(401));
+}
+
+/// A spent quota is the viewer's to wait out, not this deployment's
 /// failure: as `Failed` every read until the reset logged at ERROR.
 #[test]
-fn a_spent_github_quota_says_when_to_try_again() {
-    use moatless_adapter_model::error::SharedAdapterError;
-
-    let limited = pull_request_error(
-        SharedAdapterError::RateLimited {
-            detail: "GitHub get_pr returned 403 Forbidden".into(),
-            retry_at: chrono::DateTime::from_timestamp(1_793_002_200, 0),
-        }
-        .into(),
-    );
+fn a_spent_quota_says_when_to_try_again() {
+    let limited = review_error(SourceControlError::RateLimited {
+        label: "GitHub",
+        retry_at: chrono::DateTime::from_timestamp(1_793_002_200, 0),
+    });
     assert!(matches!(
         limited,
         PullRequestError::Unavailable(message)
             if message == "GitHub's API rate limit for this account is spent; try again after 08:10 UTC."
     ));
 
-    let untimed = pull_request_error(
-        SharedAdapterError::RateLimited {
-            detail: "GitHub get_pr returned 429".into(),
-            retry_at: None,
-        }
-        .into(),
-    );
+    let untimed = review_error(SourceControlError::RateLimited {
+        label: "Forgejo",
+        retry_at: None,
+    });
     assert!(matches!(
         untimed,
         PullRequestError::Unavailable(message)
-            if message == "GitHub's API rate limit for this account is spent; try again shortly."
+            if message == "Forgejo's API rate limit for this account is spent; try again shortly."
     ));
 }
 
@@ -260,5 +276,68 @@ mod thread_ids {
             CommandRefusal::NotWritable { task_id } if task_id == DRAFT
         ));
         assert!(calls.delete_errored_empty_task().is_empty());
+    }
+}
+
+mod pull_request_references {
+    use super::super::pull_requests::parse_reference;
+    use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
+
+    fn named(reference: &str, kind: SourceControlProviderKind) -> Option<(String, u64)> {
+        let (definition, host) = match kind {
+            SourceControlProviderKind::Forgejo => (
+                moatless_source_control_forgejo::definition(),
+                "git.example.com:3000",
+            ),
+            _ => (moatless_source_control_github::definition(), "github.com"),
+        };
+        let repo = SourceControlRepo::new(kind, host, "acme", "app");
+        parse_reference(&definition, &repo, reference).map(|(repo, number)| {
+            (
+                format!("{}/{}/{}", repo.host(), repo.owner(), repo.name()),
+                number,
+            )
+        })
+    }
+
+    #[test]
+    fn a_reference_names_a_pull_request_on_the_repositorys_own_host() {
+        use SourceControlProviderKind::{Forgejo, Github};
+        type Case = (
+            &'static str,
+            SourceControlProviderKind,
+            Option<(&'static str, u64)>,
+        );
+        let cases: [Case; 9] = [
+            (" 42 ", Github, Some(("github.com/acme/app", 42))),
+            ("acme/lib#7", Github, Some(("github.com/acme/lib", 7))),
+            ("acme/lib/x#7", Github, None),
+            ("/lib#7", Github, None),
+            (
+                "https://github.com/acme/lib/pull/9",
+                Github,
+                Some(("github.com/acme/lib", 9)),
+            ),
+            (
+                "github.com/acme/lib/pull/9",
+                Github,
+                Some(("github.com/acme/lib", 9)),
+            ),
+            ("https://evil.example/acme/lib/pull/9", Github, None),
+            (
+                "http://git.example.com:3000/acme/lib/pulls/3",
+                Forgejo,
+                Some(("git.example.com:3000/acme/lib", 3)),
+            ),
+            (
+                "acme/lib#3",
+                Forgejo,
+                Some(("git.example.com:3000/acme/lib", 3)),
+            ),
+        ];
+        for (reference, kind, expected) in cases {
+            let expected = expected.map(|(repo, number)| (repo.to_string(), number));
+            assert_eq!(named(reference, kind), expected, "{reference}");
+        }
     }
 }
