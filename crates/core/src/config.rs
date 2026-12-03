@@ -304,6 +304,11 @@ pub struct SandboxConfig {
     ///
     /// The `dind` sidecar still runs as root of its pod's user namespace.
     pub run_as_non_root: bool,
+    /// Runs every sandbox pod in its own user namespace (`hostUsers: false`),
+    /// so a UID in the pod maps to an unprivileged one on the node. A
+    /// `dockerAccess` pod gets one whatever this says. Env
+    /// `K8S_SANDBOX_USER_NAMESPACE`, default `false`.
+    pub user_namespace: bool,
     /// Size cap for the `shared-data` emptyDir mounted at `/opt/moatless/data`;
     /// without it, growth is unbounded and can evict the node.
     ///
@@ -862,6 +867,7 @@ impl Config {
                 ephemeral_storage_limit: env_opt("K8S_SANDBOX_EPHEMERAL_STORAGE_LIMIT"),
                 resource_ceiling: parse_resource_ceiling(env_opt("K8S_SANDBOX_RESOURCE_CEILING"))?,
                 run_as_non_root: env_bool("K8S_SANDBOX_RUN_AS_NON_ROOT", false),
+                user_namespace: env_bool("K8S_SANDBOX_USER_NAMESPACE", false),
                 shared_data_size: env_str("K8S_SANDBOX_SHARED_DATA_SIZE", "2Gi"),
                 persist_toolchain: env_bool("K8S_SANDBOX_PERSIST_TOOLCHAIN", false),
                 storage_enabled: env_bool("K8S_SANDBOX_STORAGE_ENABLED", true),
@@ -1281,6 +1287,12 @@ impl Config {
                                 .into(),
                         ));
                     }
+                    if self.sandbox.user_namespace {
+                        return Err(ConfigError::Invalid(
+                            "K8S_COMPUTE_MODE=fargate does not support K8S_SANDBOX_USER_NAMESPACE=true"
+                                .into(),
+                        ));
+                    }
                     if self.sandbox.node_archive_enabled {
                         return Err(ConfigError::Invalid(
                             "K8S_COMPUTE_MODE=fargate does not support node-local archives".into(),
@@ -1386,6 +1398,7 @@ impl Config {
                 ephemeral_storage_limit: None,
                 resource_ceiling: None,
                 run_as_non_root: false,
+                user_namespace: false,
                 shared_data_size: "2Gi".into(),
                 persist_toolchain: false,
                 storage_enabled: false,

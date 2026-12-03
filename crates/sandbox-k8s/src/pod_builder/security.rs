@@ -4,10 +4,9 @@ use super::*;
 
 /// Container-level security context for the agent + server containers.
 ///
-/// Both modes drop ALL capabilities. `DAC_OVERRIDE` is added back only when
-/// running as root (UID 0), since `/home/moatless` is chowned to UID 1000 and
-/// root needs it to write there during init. Fargate accepts drops but not
-/// additions, so its preset adds none.
+/// Both modes drop ALL capabilities and refuse privilege escalation. Root mode
+/// adds back `DAC_OVERRIDE` to write the UID-1000 `/home/moatless` during init.
+/// Fargate accepts drops but not additions, so its preset adds none.
 pub(super) fn app_security_context(config: &Config) -> SecurityContext {
     if config.sandbox.compute_mode.is_fargate() {
         return SecurityContext {
@@ -24,6 +23,7 @@ pub(super) fn app_security_context(config: &Config) -> SecurityContext {
         add.push("DAC_OVERRIDE".to_string());
     }
     SecurityContext {
+        allow_privilege_escalation: Some(false),
         capabilities: Some(Capabilities {
             drop: Some(vec!["ALL".to_string()]),
             add: Some(add),

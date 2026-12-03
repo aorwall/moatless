@@ -822,6 +822,11 @@ kubernetes:
   #    of its pod's user namespace. Set false only for images whose workloads need root, which also
   #    adds back DAC_OVERRIDE. Maps to K8S_SANDBOX_RUN_AS_NON_ROOT.
   sandboxRunAsNonRoot: true
+  # -- Run every sandbox pod in its own user namespace (`hostUsers: false`), so
+  #    a UID in the pod is an unprivileged UID on the node. Needs the node
+  #    support the README lists under dockerAccess; Fargate refuses it. Maps to
+  #    K8S_SANDBOX_USER_NAMESPACE.
+  sandboxUserNamespace: false
   # -- Size cap for the shared `/opt/moatless/data` emptyDir (events, screenshots,
   #    and other runtime artifacts) mounted into the sandbox container. Bounds
   #    node-disk usage so a runaway process can't fill the node. Maps to

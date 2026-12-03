@@ -604,8 +604,9 @@ Two things to set alongside it:
 Set `coldAfterHours: 0` to switch the tier off; a per-task
 `tasks.cold_after_hours` overrides the deployment default for one task.
 
-A sandbox with `dockerAccess` runs its `dind` sidecar unprivileged, in a pod
-with `hostUsers: false`. The cluster needs Kubernetes 1.33 or newer with user
+With `kubernetes.sandboxUserNamespace: true`, every sandbox pod runs with
+`hostUsers: false`. A sandbox with `dockerAccess` always does, and runs its
+`dind` sidecar unprivileged. Either way, the cluster needs Kubernetes 1.33 or newer with user
 namespaces on, which needs Linux 6.3 and containerd 2.0 or newer on the nodes.
 The sidecar gets its container runtime, crun, from the sandbox image of the
 same release, so upgrade the sandbox image together with the backend. It is

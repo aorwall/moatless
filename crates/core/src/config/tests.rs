@@ -306,6 +306,14 @@ fn valid_fargate_config() -> Config {
 }
 
 #[test]
+fn fargate_refuses_a_user_namespace() {
+    let mut config = valid_fargate_config();
+    config.sandbox.user_namespace = true;
+    let err = config.validate().unwrap_err();
+    assert!(err.to_string().contains("K8S_SANDBOX_USER_NAMESPACE"));
+}
+
+#[test]
 fn validate_fargate_contract_passes() {
     assert!(valid_fargate_config().validate().is_ok());
 }

@@ -201,3 +201,39 @@ fn tmp_prepare_script_leaves_a_sticky_tmp() {
         "an owned tmp is kept"
     );
 }
+
+/// Every app container, in root and non-root mode, sets `no_new_privs`.
+#[test]
+fn app_containers_refuse_privilege_escalation() {
+    for run_as_non_root in [false, true] {
+        let mut config = test_config();
+        config.sandbox.run_as_non_root = run_as_non_root;
+
+        let pod = build_pod(&config, "task-1", &test_plan(), None, None).unwrap();
+        let spec = pod.spec.as_ref().unwrap();
+        for c in spec
+            .containers
+            .iter()
+            .chain(spec.init_containers.iter().flatten())
+        {
+            assert_eq!(
+                c.security_context
+                    .as_ref()
+                    .and_then(|s| s.allow_privilege_escalation),
+                Some(false),
+                "{} (run_as_non_root={run_as_non_root})",
+                c.name
+            );
+        }
+    }
+}
+
+#[test]
+fn user_namespace_sets_host_users_false_without_docker_access() {
+    let mut config = test_config();
+    config.sandbox.user_namespace = true;
+
+    let pod = build_pod(&config, "task-1", &test_plan(), None, None).unwrap();
+
+    assert_eq!(pod.spec.unwrap().host_users, Some(false));
+}

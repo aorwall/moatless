@@ -268,7 +268,7 @@ pub fn build_pod(
                 security_context: pod_security_context(config),
                 // `dind_security_context` is root with capabilities; a user
                 // namespace keeps both off the node.
-                host_users: docker_access.then_some(false),
+                host_users: (docker_access || config.sandbox.user_namespace).then_some(false),
                 ..Default::default()
             }
         }),
