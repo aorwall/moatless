@@ -117,8 +117,8 @@ pub enum SecretAction {
     },
 
     /// Print this sandbox's placeholder for a network secret, such as one
-    /// saved during this turn. Send it only in a request header to one of
-    /// the secret's hosts
+    /// saved during this turn. Send it only in a credential header, such as
+    /// `Authorization`, to one of the secret's hosts
     Placeholder {
         /// Secret key
         key: String,
@@ -564,7 +564,9 @@ async fn placeholder(client: &MoatClient, key: &str, json: bool) -> Result<(), C
         let get = |field: &str| resp.get(field).and_then(|v| v.as_str()).unwrap_or("-");
         println!("{}", get("placeholder"));
         if let Some(hosts) = allowed_hosts(&resp) {
-            eprintln!("Works only in a request header to: {hosts}");
+            eprintln!(
+                "Works only in Authorization, X-Api-Key, Api-Key, Private-Token or X-Goog-Api-Key to: {hosts}"
+            );
         }
     });
     Ok(())

@@ -1,7 +1,8 @@
-//! Network secrets in a zone request: each placeholder in a header, or in the
-//! decoded credentials of `Authorization: Basic`, becomes its secret's value,
-//! for a request the secret is bound to. A valid placeholder anywhere else
-//! refuses the request rather than going out unchanged.
+//! Network secrets in a zone request: each placeholder in a
+//! [`CREDENTIAL_HEADERS`] header, or in the decoded credentials of
+//! `Authorization: Basic`, becomes its secret's value, for a request the
+//! secret is bound to. A valid placeholder anywhere else refuses the request
+//! rather than going out unchanged.
 
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
@@ -29,6 +30,17 @@ const SECRET_CACHE_TTL: Duration = Duration::from_secs(30);
 /// Entries held before the cache is emptied.
 const SECRET_CACHE_CAPACITY: usize = 4096;
 
+/// The only headers a placeholder is swapped in, deliberately rather than any
+/// header: a header a log prints or an upstream echoes back hands the agent
+/// the value, and real APIs do not echo their own credential header.
+pub(crate) const CREDENTIAL_HEADERS: &[&str] = &[
+    "authorization",
+    "x-api-key",
+    "api-key",
+    "private-token",
+    "x-goog-api-key",
+];
+
 /// Why a request's placeholders cannot be swapped.
 #[derive(Debug, thiserror::Error)]
 pub(crate) enum SwapError {
@@ -37,6 +49,11 @@ pub(crate) enum SwapError {
          in a request header"
     )]
     OutsideHeaders,
+    #[error(
+        "A network secret placeholder is in the {0} header; the gateway replaces it only in \
+         Authorization, X-Api-Key, Api-Key, Private-Token or X-Goog-Api-Key"
+    )]
+    NotCredentialHeader(String),
     #[error("{0} is not a network secret placeholder this sandbox was given")]
     Unknown(String),
     /// A valid placeholder on a request outside its secret's binding.
@@ -56,6 +73,7 @@ impl SwapError {
     pub(crate) fn outcome(&self) -> &'static str {
         match self {
             Self::OutsideHeaders => "secret_outside_headers",
+            Self::NotCredentialHeader(_) => "secret_not_credential_header",
             Self::Unknown(_) => "secret_unknown",
             Self::Misuse { .. } => "network_secret_misuse",
             Self::AmbiguousPath { .. } => "secret_ambiguous_path",
@@ -310,15 +328,23 @@ fn basic_credentials(name: &str, value: &str) -> Option<String> {
     String::from_utf8(BASIC_DECODER.decode(encoded.trim()).ok()?).ok()
 }
 
-/// Refuses a placeholder in the path, query string included, or the body:
-/// the gateway would send it on unchanged.
+/// Refuses a placeholder in the path, query string included, or the body,
+/// which the gateway would send on unchanged, and one in a header outside
+/// [`CREDENTIAL_HEADERS`].
 fn outside_headers(request: &ZoneRequest) -> Result<(), SwapError> {
     if placeholders(request.path.as_bytes()).next().is_some()
         || placeholders(&request.body).next().is_some()
     {
         return Err(SwapError::OutsideHeaders);
     }
-    Ok(())
+    match request.headers.iter().find(|(name, value)| {
+        !name.starts_with(':')
+            && !CREDENTIAL_HEADERS.contains(&name.as_str())
+            && placeholders(value.as_bytes()).next().is_some()
+    }) {
+        Some((name, _)) => Err(SwapError::NotCredentialHeader(name.clone())),
+        None => Ok(()),
+    }
 }
 
 /// Each run of `[A-Za-z0-9_]` in `bytes` that starts with `msk_` and has a
@@ -398,12 +424,19 @@ fn ambiguous_path(path: &str) -> bool {
 fn host_bound(allowed: &[String], authority: &str) -> bool {
     let authority = authority.to_ascii_lowercase();
     let host = host_only(&authority);
-    allowed.iter().any(|entry| {
-        if entry.contains(':') {
-            *entry == authority
-        } else {
-            entry == host
+    // `host_only` drops a root dot, so take the port off the same way and match
+    // the dot-stripped host, rather than `*entry == authority`: that would let
+    // `host.:443` miss a `host:443` entry.
+    let port = authority.rsplit_once(':').and_then(|(name, port)| {
+        (!name.ends_with(':') && port.bytes().all(|b| b.is_ascii_digit())).then_some(port)
+    });
+    allowed.iter().any(|entry| match entry.rsplit_once(':') {
+        Some((entry_host, entry_port))
+            if !entry_host.ends_with(':') && entry_port.bytes().all(|b| b.is_ascii_digit()) =>
+        {
+            entry_host == host && port == Some(entry_port)
         }
+        _ => entry == host,
     })
 }
 
@@ -438,6 +471,10 @@ mod tests {
         assert!(!host_bound(&allowed, "x.example"));
         assert!(!host_bound(&allowed, "x.example:443"));
         assert!(!host_bound(&allowed, "evil.example"));
+        // A root dot on the authority matches the same entry with or without a port.
+        assert!(host_bound(&allowed, "api.linear.app."));
+        assert!(host_bound(&allowed, "x.example.:8443"));
+        assert!(!host_bound(&allowed, "x.example.:443"));
     }
 
     #[test]

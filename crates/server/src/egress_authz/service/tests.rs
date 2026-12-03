@@ -543,6 +543,8 @@ fn a_host_loses_its_port_but_not_an_ipv6_literal() {
     assert_eq!(host_only("api.example.com"), "api.example.com");
     assert_eq!(host_only("[::1]:443"), "[::1]");
     assert_eq!(host_only("[::1]"), "[::1]");
+    assert_eq!(host_only("api.example.com.:443"), "api.example.com");
+    assert_eq!(host_only("api.example.com."), "api.example.com");
 }
 
 #[test]
@@ -986,4 +988,44 @@ async fn plain_http_through_the_shared_gateway_needs_its_port_allowed() {
     plain.port = Some(80);
     let (_, message) = denied(authz_with(None).check(&plain).await);
     assert!(message.contains("port 80"), "{message}");
+}
+
+#[tokio::test]
+async fn a_route_host_with_a_root_dot_is_refused_a_tunnel_even_by_an_observing_zone() {
+    let authz = authz_with(None);
+    let mut seen = Seen {
+        zone: None,
+        sandbox: None,
+        observed: None,
+    };
+    let outcome = authz
+        .decide(&sni(AUDIT_IP, "registry.example.com."), &mut seen)
+        .await;
+    assert!(matches!(outcome, Err(Refusal::RouteHostForwarded { .. })));
+}
+
+#[tokio::test]
+async fn a_placeholder_outside_a_credential_header_is_refused() {
+    let authz = authz_with_secrets(0);
+    for name in ["user-agent", "x-forwarded-for", "x-request-id", "x-debug"] {
+        let mut request = with_bearer("api.example.com:443", "/graphql", "no-placeholder");
+        request
+            .headers
+            .push((name.into(), placeholder("task-1", "LINEAR_API_KEY")));
+        assert_eq!(denied(authz.check(&request).await).0, 400, "{name}");
+    }
+}
+
+#[tokio::test]
+async fn a_placeholder_in_an_api_key_header_is_swapped() {
+    let authz = authz_with_secrets(1);
+    let mut request = request(SANDBOX_IP, "api.example.com:443", "/");
+    request.headers = vec![("x-api-key".into(), placeholder("task-1", "LINEAR_API_KEY"))];
+    assert_eq!(
+        authz.check(&request).await,
+        Verdict::Allow {
+            headers: vec![("x-api-key".into(), "lin_api_real".into())],
+            remove: vec![],
+        }
+    );
 }

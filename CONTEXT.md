@@ -148,13 +148,14 @@ request against the caller pod's own zone, which must name that gateway.
 A user or global secret bound to hosts (`allowedHosts`), and optionally to
 methods (`allowedMethods`) and path prefixes (`allowedPaths`). A pod holds a
 placeholder, `msk_<KEY>_<mac>`, valid only for its own Sandbox. The **Zone
-gateway**'s check puts the value in place of the placeholder in a request
-header, or in the decoded credentials of `Authorization: Basic`, on a request
-to a bound host, method and path that the zone routes. It refuses the request
-when the placeholder is anywhere else, on `TRACE` or `OPTIONS`, or on a path
-with a dot segment, backslash or encoded separator when the secret names
-paths. Only a person binds a secret; a sandbox token cannot bind one, change
-such a secret, or write a global secret. No secret is bound to a GitHub or model API host, and none
+gateway**'s check puts the value in place of the placeholder in a credential
+header (`CREDENTIAL_HEADERS`), or in the decoded credentials of
+`Authorization: Basic`, on a request to a bound host, method and path that the
+zone routes. It refuses the request when the placeholder is in any other
+header, the URL or the body, on `TRACE` or `OPTIONS`, or on a path with a dot
+segment, backslash or encoded separator when the secret names paths. Only a
+person binds a secret; a sandbox token cannot bind one, change such a secret,
+or write a global secret. No secret is bound to a GitHub or model API host, and none
 holds a GitHub token or Anthropic key under a key the backend does not strip.
 _Avoid_: proxied secret (that is a **Service proxy**'s credential)
 

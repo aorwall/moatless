@@ -153,7 +153,11 @@ impl Refusal {
             Self::Lookup(_)
             | Self::Caller(CallerError::Upstream(_))
             | Self::Secret(SwapError::Lookup(_)) => 503,
-            Self::Secret(SwapError::OutsideHeaders | SwapError::AmbiguousPath { .. }) => 400,
+            Self::Secret(
+                SwapError::OutsideHeaders
+                | SwapError::NotCredentialHeader(_)
+                | SwapError::AmbiguousPath { .. },
+            ) => 400,
             Self::Service(ServiceProxyError::NoCredential(_)) => 424,
             Self::Service(ServiceProxyError::UnknownService(_)) => 404,
             Self::Service(ServiceProxyError::TooLarge(_)) => 413,
@@ -549,14 +553,17 @@ fn dropped(set: &[(String, String)]) -> Vec<String> {
         .collect()
 }
 
-/// `host` without a `:port`, an IPv6 literal's brackets kept.
+/// `host` without a `:port` or a root `.`, an IPv6 literal's brackets kept.
+/// The dot is dropped so `registry.example.com.` is the route host it resolves
+/// to, rather than a name that tunnels past the route's chain.
 pub(super) fn host_only(host: &str) -> &str {
-    match host.rsplit_once(':') {
+    let name = match host.rsplit_once(':') {
         Some((name, port)) if !name.ends_with(':') && port.bytes().all(|b| b.is_ascii_digit()) => {
             name
         }
         _ => host,
-    }
+    };
+    name.strip_suffix('.').unwrap_or(name)
 }
 
 /// True iff `zone` terminates TLS for `host`.
