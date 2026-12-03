@@ -167,6 +167,7 @@ impl LoopGraph {
             inputs.adapters,
             self.message_buffer.clone(),
             inputs.message_buffer,
+            inputs.adapter_task_visibility,
         ))
     }
 
@@ -242,6 +243,8 @@ pub struct RoutingInputs {
     pub adapters: Option<Arc<Adapters>>,
     /// The deployment's default buffer windows.
     pub message_buffer: MessageBufferConfig,
+    /// The visibility of a Task a provider event opens.
+    pub adapter_task_visibility: moatless_types::task::Visibility,
 }
 
 /// The foreign ports the outbound send path reads.

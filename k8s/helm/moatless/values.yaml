@@ -570,6 +570,15 @@ brokerServiceSecrets: true
 # image older than that proxy route.
 gitlabTokenToPods: true
 
+# Tasks an adapter opens from a provider event.
+adapters:
+  # -- Visibility of a Task a pull request, check-run or Linear Loop opens:
+  # `public` lets every signed-in user read and steer it; `private` limits it
+  # to the Loop's run-as user, admins, and, for a Linear agent session, the
+  # requester it maps to.
+  # A chat or schedule firing always opens a private Task.
+  taskVisibility: public
+
 # Application configuration
 config:
   # -- Log level

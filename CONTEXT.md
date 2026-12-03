@@ -782,7 +782,9 @@ while `visibility = 'public'`, and a Task with no owner is reached by admins alo
 (or by everyone while public). There are two grants: **read** and **write**
 (messages, turns, start, stop, restart,
 redeploy, file writes, Scripts, task edits). A Task with `visibility = 'public'` grants both to
-every signed-in user. A few actions are **owner-only** (the owner or an admin, never
+every signed-in user. A Task a pull request, check-run or Linear Loop opens takes
+the deployment's `adapters.taskVisibility` (`public` by default); a chat or
+schedule firing is always private. A few actions are **owner-only** (the owner or an admin, never
 widened by visibility): deleting a Task, cleaning up its Sandbox, changing its
 visibility, its run-as and ownership fields, and the interactive terminal. Secrets use
 this same Scope.

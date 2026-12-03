@@ -150,6 +150,12 @@ spec:
               value: {{ .Values.brokerServiceSecrets | quote }}
             - name: GITLAB_TOKEN_TO_PODS
               value: {{ .Values.gitlabTokenToPods | quote }}
+            {{- with .Values.adapters }}
+            {{- with .taskVisibility }}
+            - name: ADAPTER_TASK_VISIBILITY
+              value: {{ . | quote }}
+            {{- end }}
+            {{- end }}
             {{- with .Values.backend.otel.otlpEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: {{ . | quote }}

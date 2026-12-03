@@ -431,6 +431,7 @@ async fn provision_session_task(
         &issue.title,
         &preview,
         requested_by,
+        routing.adapter_task_visibility(),
     )
     .await;
     // Released when no task came of it, so the redelivery retries rather than

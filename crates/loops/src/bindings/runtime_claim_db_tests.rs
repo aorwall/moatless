@@ -96,6 +96,7 @@ fn router(
         sandbox_waker,
         adapters: None,
         message_buffer: MessageBufferConfig::default(),
+        adapter_task_visibility: moatless_types::task::Visibility::Public,
     })
 }
 

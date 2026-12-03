@@ -685,6 +685,7 @@ fn trigger_router(workspaces: MockTriggerWorkspaces) -> GithubPrInboundRouter {
         sandbox_waker: Arc::new(UnusedWaker),
         adapters: None,
         message_buffer: moatless_types::adapter::MessageBufferConfig::default(),
+        adapter_task_visibility: moatless_types::task::Visibility::Public,
     });
     let shared = moatless_adapter_pull_request::router::PullRequestRouter::new(
         connections.routing(),

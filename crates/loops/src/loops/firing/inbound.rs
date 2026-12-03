@@ -46,7 +46,8 @@ pub struct CreateTaskParams<'a> {
     pub name: Option<String>,
     /// Task description — already truncated by the caller.
     pub description: String,
-    /// Visibility (chat = `Private`; GitHub PR / Linear = `Public`).
+    /// Visibility (chat = `Private`; GitHub PR / Linear =
+    /// `RoutingService::adapter_task_visibility`).
     pub visibility: Visibility,
     /// Optional origin-context prelude for the system prompt.
     pub origin_prelude: Option<&'a str>,

@@ -4,6 +4,7 @@
 use std::sync::Arc;
 
 use moatless_types::adapter::MessageBufferConfig;
+use moatless_types::task::Visibility;
 use tracing::{debug, info, warn};
 
 use crate::bindings::buffer::dao::{BufferedBatch, MessageBufferStore};
@@ -83,6 +84,7 @@ pub struct RoutingService {
     adapters: Option<Arc<Adapters>>,
     message_buffer: Arc<MessageBufferStore>,
     buffer_defaults: MessageBufferConfig,
+    adapter_task_visibility: Visibility,
 }
 
 /// Meter events a flush gave up on, so a batch lost after admission is visible
@@ -116,7 +118,7 @@ struct Vanished {
 impl RoutingService {
     #[expect(
         clippy::too_many_arguments,
-        reason = "twelve independent inputs the inbound-routing subgraph reads; they \
+        reason = "thirteen independent inputs the inbound-routing subgraph reads; they \
                   are exactly the AppState fields this service absorbs, wired in \
                   from the composition root, and there is no narrower grouping \
                   that is not itself an AppState-shaped bag"
@@ -134,6 +136,7 @@ impl RoutingService {
         adapters: Option<Arc<Adapters>>,
         message_buffer: Arc<MessageBufferStore>,
         buffer_defaults: MessageBufferConfig,
+        adapter_task_visibility: Visibility,
     ) -> Self {
         Self {
             adapter_connections,
@@ -148,7 +151,14 @@ impl RoutingService {
             adapters,
             message_buffer,
             buffer_defaults,
+            adapter_task_visibility,
         }
+    }
+
+    /// The visibility of a Task a provider event opens: a pull request,
+    /// check-run or Linear Loop. See `Config::adapter_task_visibility`.
+    pub fn adapter_task_visibility(&self) -> Visibility {
+        self.adapter_task_visibility
     }
 
     /// Re-read the connection and Loop a durable inbound delivery was admitted

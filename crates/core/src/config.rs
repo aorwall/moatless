@@ -176,6 +176,21 @@ fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, Co
         .map_err(|e| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}")))
 }
 
+/// Unset or empty is `public`. A typo fails the load: read as the default, it
+/// would publish the Tasks a deployment asked to keep private.
+fn parse_adapter_task_visibility(
+    raw: Option<&str>,
+) -> Result<moatless_types::task::Visibility, ConfigError> {
+    match raw.map(str::trim).filter(|r| !r.is_empty()) {
+        None => Ok(moatless_types::task::Visibility::Public),
+        Some(raw) => moatless_types::task::Visibility::try_from(raw).map_err(|_| {
+            ConfigError::Invalid(format!(
+                "ADAPTER_TASK_VISIBILITY: `{raw}` is neither `public` nor `private`"
+            ))
+        }),
+    }
+}
+
 /// Bad JSON fails the load: read as unset, it would refuse resizes silently.
 fn parse_resource_ceiling(raw: Option<String>) -> Result<Option<ResourceCeiling>, ConfigError> {
     raw.filter(|r| !r.trim().is_empty())
@@ -767,6 +782,10 @@ pub struct Config {
     /// GitHub Enterprise host; an empty value counts as unset.
     pub github_api_base: String,
     pub linear: LinearConfig,
+    /// `ADAPTER_TASK_VISIBILITY`: the visibility of a Task a pull request,
+    /// check-run or Linear Loop opens. A chat or schedule firing is always
+    /// private.
+    pub adapter_task_visibility: moatless_types::task::Visibility,
     pub decision: DecisionConfig,
     pub skill: SkillConfig,
     /// The Plugins the deployment owns; see `Plugins::reconcile_declared`.
@@ -1068,6 +1087,9 @@ impl Config {
                 broker_secrets: env_bool("SERVICE_PROXY_BROKER_SECRETS", true),
             },
             gitlab_token_to_pods: env_bool("GITLAB_TOKEN_TO_PODS", true),
+            adapter_task_visibility: parse_adapter_task_visibility(
+                env_opt("ADAPTER_TASK_VISIBILITY").as_deref(),
+            )?,
             github_proxy_policy_mode: match env_opt("GITHUB_PROXY_POLICY_MODE") {
                 Some(v) => v
                     .parse()
@@ -1546,6 +1568,7 @@ impl Config {
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
             github_proxy_policy_defaults: Default::default(),
             gitlab_token_to_pods: true,
+            adapter_task_visibility: moatless_types::task::Visibility::Public,
             secrets: SecretsConfig {
                 encryption_key: Some("0123456789abcdef0123456789abcdef".to_string()),
                 kms_key_id: None,

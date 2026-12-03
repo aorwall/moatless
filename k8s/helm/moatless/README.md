@@ -196,6 +196,12 @@ entry with `"key": "default"` overrides.
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |
 | `workspaceSync.identityGrants` | Grants that assign a repository's Workspace its sandbox `profile` and `nodeSelector`, and optionally make it private to `ownerUserId` | `[]` |
 
+### Adapters
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `adapters.taskVisibility` | Visibility of a Task a pull request, check-run or Linear Loop opens. `private` limits it to the Loop's run-as user, admins, and, for a Linear agent session, the requester it maps to; chat and schedule firings are always private | `public` |
+
 ### S3-only EKS Fargate
 
 Fargate sandboxes use API-backed S3 workspace sync and pod-local disk. They do

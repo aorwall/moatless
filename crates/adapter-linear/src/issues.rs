@@ -411,6 +411,7 @@ async fn deliver_to_ongoing_task(
         &issue.title,
         text,
         None,
+        ports.routing.adapter_task_visibility(),
     )
     .await
     {
@@ -576,6 +577,7 @@ async fn provision_issue_task(
         &issue.title,
         &inbound_text,
         None,
+        ports.routing.adapter_task_visibility(),
     )
     .await;
     if let (Err(_), Some(firing)) = (&created, firing.as_deref())
@@ -978,6 +980,7 @@ pub(super) async fn insert_event_task(
     title: &str,
     preview: &str,
     requested_by: Option<String>,
+    visibility: Visibility,
 ) -> Result<String, AdapterError> {
     // The shared spine's task-creation entry point: preflight, insert, tags,
     // provisioning, and the `Open` event all run inside it. On preflight
@@ -994,7 +997,7 @@ pub(super) async fn insert_event_task(
                 .clone()
                 .or_else(|| Some(format!("{identifier} — {title}"))),
             description: moatless_loops::bindings::outbound::truncate_text(preview, 200),
-            visibility: Visibility::Public,
+            visibility,
             origin_prelude: None,
             // This path is the Linear adapter, so it supplies its own reply
             // guidance directly rather than resolving it through the registry.

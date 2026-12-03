@@ -22,7 +22,6 @@ use moatless_types::adapter::TaskBinding;
 use moatless_types::adapter::{Audience, InboundMessage};
 use moatless_types::loops::SubscriptionMatch;
 use moatless_types::task::TaskStatus;
-use moatless_types::task::Visibility;
 
 use super::config::{FilterKey, GithubPrRuleConfig};
 use super::router::PullRequestRouter;
@@ -849,8 +848,8 @@ impl PullRequestRouter {
         msg: &InboundMessage,
     ) -> Result<String, TaskOpenError> {
         // Compose the shared spine's task-creation entry point. GitHub-specific
-        // inputs: the `PR_ORIGIN_CONTEXT` prelude, public visibility (so PR
-        // collaborators can open the task), and `source_matcher` metadata.
+        // inputs: the `PR_ORIGIN_CONTEXT` prelude, the deployment's adapter
+        // task visibility, and `source_matcher` metadata.
         // `related_to` is recorded by the caller after creation; the first
         // message is delivered through the binding.
         let config = moatless_adapter_model::loops::subscription_context(rule);
@@ -867,7 +866,7 @@ impl PullRequestRouter {
             moatless_loops::loops::firing::inbound::CreateTaskParams {
                 name: rule.task_name.clone(),
                 description: moatless_loops::bindings::outbound::truncate_text(&msg.text, 200),
-                visibility: Visibility::Public,
+                visibility: self.routing.adapter_task_visibility(),
                 origin_prelude: Some(PR_ORIGIN_CONTEXT),
                 reply_instructions,
                 related_to: None,
@@ -1149,6 +1148,20 @@ pub(crate) mod tests {
             message_send: MockMessageAcceptor,
             task_closer: MockTaskFinisher,
         ) -> PullRequestRouter {
+            router_opening(
+                message_send,
+                task_closer,
+                MockTaskOpener::new(),
+                moatless_types::task::Visibility::Public,
+            )
+        }
+
+        fn router_opening(
+            message_send: MockMessageAcceptor,
+            task_closer: MockTaskFinisher,
+            task_creation: MockTaskOpener,
+            adapter_task_visibility: moatless_types::task::Visibility,
+        ) -> PullRequestRouter {
             let pool = unconnected_pool();
             let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
             let loop_graph = moatless_loops::compose::loop_graph(pool);
@@ -1168,6 +1181,7 @@ pub(crate) mod tests {
                 sandbox_waker: Arc::new(UnusedWaker),
                 adapters: None,
                 message_buffer: MessageBufferConfig::default(),
+                adapter_task_visibility,
             });
 
             PullRequestRouter::new(
@@ -1178,11 +1192,66 @@ pub(crate) mod tests {
                 routing,
                 Arc::new(MockRelationRecorder::new()),
                 Arc::new(MockTaskReader::new()),
-                Arc::new(MockTaskOpener::new()),
+                Arc::new(task_creation),
                 Arc::new(message_send),
                 Arc::new(task_closer),
                 None,
             )
+        }
+
+        /// `adapters.taskVisibility: private` opens a pull request Task owned
+        /// by its Loop's run-as, so preflight and the pod gate admit it.
+        #[tokio::test]
+        async fn a_private_deployment_opens_a_private_pull_request_task() {
+            use moatless_types::task::Visibility;
+
+            let mut opener = MockTaskOpener::new();
+            opener
+                .expect_open()
+                .withf(|req| {
+                    req.visibility == Visibility::Private
+                        && req.created_by.as_deref() == Some("alice")
+                        && req.run_as_user_id.as_deref() == Some("alice")
+                })
+                .returning(|_| {
+                    Ok(moatless_ports::task::TaskOpened {
+                        task_id: "task-9".into(),
+                        provision: moatless_ports::task::SandboxProvision::Started,
+                    })
+                });
+            let router = router_opening(
+                MockMessageAcceptor::new(),
+                MockTaskFinisher::new(),
+                opener,
+                Visibility::Private,
+            );
+            let msg = InboundMessage {
+                adapter_kind: AdapterKind::PullRequest,
+                source_id: "soaplabs/repo".into(),
+                thread_id: None,
+                message_thread_id: "42".into(),
+                user_id: "octocat".into(),
+                author: None,
+                sender_external_id: None,
+                requester: None,
+                text: "review this".into(),
+                file_ids: vec![],
+                attachments: Vec::new(),
+                thread_properties: serde_json::json!({}),
+                adapter_context: serde_json::json!({}),
+                external_event_id: None,
+                source_task_id: None,
+                audience: moatless_types::adapter::Audience::Everyone,
+                replies_to: Vec::new(),
+                event: None,
+            };
+
+            let task_id = router
+                .create_provider_event_task(&rule(true), &msg)
+                .await
+                .expect("the opener accepts the task");
+
+            assert_eq!(task_id, "task-9");
         }
 
         /// A loop's filters withhold an event from the Tasks it opened and from

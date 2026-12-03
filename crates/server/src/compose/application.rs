@@ -340,6 +340,7 @@ impl AppState {
             sandbox_waker: sandbox_waker.clone(),
             adapters: adapters.clone(),
             message_buffer: config.message_buffer.clone(),
+            adapter_task_visibility: config.adapter_task_visibility,
         });
 
         // Outbound reply delivery owns the ports its send path reads. The

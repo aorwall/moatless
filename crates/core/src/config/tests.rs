@@ -563,3 +563,17 @@ fn a_malformed_resource_ceiling_fails_the_load() {
     assert!(parse_resource_ceiling(Some(r#"{"memory":"lots"}"#.to_string())).is_err());
     assert!(parse_resource_ceiling(Some("[".to_string())).is_err());
 }
+
+#[test]
+fn adapter_task_visibility_defaults_to_public_and_refuses_a_typo() {
+    use moatless_types::task::Visibility;
+    for (raw, expected) in [
+        (None, Visibility::Public),
+        (Some(""), Visibility::Public),
+        (Some("public"), Visibility::Public),
+        (Some("private"), Visibility::Private),
+    ] {
+        assert_eq!(parse_adapter_task_visibility(raw).unwrap(), expected);
+    }
+    assert!(parse_adapter_task_visibility(Some("Private!")).is_err());
+}

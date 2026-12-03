@@ -18,7 +18,6 @@ use moatless_types::adapter::{AdapterConnection, AdapterKind, Audience, InboundM
 use moatless_types::agent::AgentProfile;
 use moatless_types::loops::SubscriptionMatch;
 use moatless_types::store::StoreError;
-use moatless_types::task::Visibility;
 
 use super::api::PrInfo;
 use super::config::{CHECK_RUN_TRIGGER, CreateOn, GithubPrRuleConfig};
@@ -554,7 +553,7 @@ impl GithubPrInboundRouter {
             moatless_loops::loops::firing::inbound::CreateTaskParams {
                 name: rule.task_name.clone(),
                 description: moatless_loops::bindings::outbound::truncate_text(&message.text, 200),
-                visibility: Visibility::Public,
+                visibility: self.routing.adapter_task_visibility(),
                 origin_prelude: Some(super::routing::PR_ORIGIN_CONTEXT),
                 reply_instructions,
                 related_to: None,
