@@ -1,6 +1,6 @@
 # moatless-sandbox-base: Stable base image for all sandbox variants.
 #
-# Contains: Ubuntu, Node.js, npm, Claude Code CLI, Codex CLI, Task, Bun, pnpm,
+# Contains: Ubuntu, Node.js, npm, Claude Code CLI (native), Codex CLI, Task, Bun, pnpm,
 # yarn, TypeScript/tsx, Vite+ (`vp`), Playwright + Chromium, @moatless/inspector
 # in /opt/node_modules, the Rust toolchain (rustup/cargo/clippy/rustfmt) plus
 # protoc/pkg-config/mold/sccache so agents can build Rust projects — including
@@ -578,10 +578,31 @@ RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@openai/codex@${CODEX_C
     && ln -sf "$(npm prefix -g)/bin/codex" /usr/local/bin/codex \
     && (codex --version 2>/dev/null || echo "unknown") > /opt/moatless/.codex-cli-version
 
+# Anthropic's native binary, checked against the release's GPG-signed manifest
+# (code.claude.com/docs/en/setup#binary-integrity-and-code-signing). The key's
+# fingerprint is pinned here: a manifest signed by any other key fails the build.
 ARG CLAUDE_CLI_VERSION=2.1.334
-RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@anthropic-ai/claude-code@${CLAUDE_CLI_VERSION}" \
-    && ln -sf "$(npm prefix -g)/bin/claude" /usr/local/bin/claude \
-    && (claude --version 2>/dev/null || echo "unknown") > /opt/moatless/.claude-cli-version
+ARG CLAUDE_RELEASE_KEY_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
+RUN set -eu \
+    && case "$(dpkg --print-architecture)" in \
+         amd64) PLATFORM=linux-x64 ;; \
+         arm64) PLATFORM=linux-arm64 ;; \
+         *) echo "no Claude Code build for $(dpkg --print-architecture)" >&2; exit 1 ;; \
+       esac \
+    && RELEASE="https://downloads.claude.ai/claude-code-releases/${CLAUDE_CLI_VERSION}" \
+    && TMP="$(mktemp -d)" && export GNUPGHOME="$TMP/gnupg" && mkdir -m 700 "$GNUPGHOME" \
+    && curl -fsSL https://downloads.claude.ai/keys/claude-code.asc | gpg --batch --quiet --import \
+    && curl -fsSL -o "$TMP/manifest.json" "$RELEASE/manifest.json" \
+    && curl -fsSL -o "$TMP/manifest.json.sig" "$RELEASE/manifest.json.sig" \
+    && gpg --batch --status-fd 1 --verify "$TMP/manifest.json.sig" "$TMP/manifest.json" 2>/dev/null \
+         | awk -v fpr="$CLAUDE_RELEASE_KEY_FINGERPRINT" '$2 == "VALIDSIG" && $NF == fpr { ok = 1 } END { exit !ok }' \
+    && [ "$(jq -r .version "$TMP/manifest.json")" = "$CLAUDE_CLI_VERSION" ] \
+    && SUM="$(jq -er --arg p "$PLATFORM" '.platforms[$p].checksum' "$TMP/manifest.json")" \
+    && curl -fsSL -o "$TMP/claude" "$RELEASE/$PLATFORM/claude" \
+    && echo "$SUM  $TMP/claude" | sha256sum -c - \
+    && install -m 0755 "$TMP/claude" /usr/local/bin/claude \
+    && rm -rf "$TMP" \
+    && claude --version > /opt/moatless/.claude-cli-version
 
 ARG PI_CLI_VERSION=1.7.0
 RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@earendil-works/pi-coding-agent@${PI_CLI_VERSION}" \

@@ -24,6 +24,8 @@ regexes = [
   '''8f742231b10e8888abcd99yez67676hg''',
   # Truncated fake token in the redaction test (crates/sandbox/src/command_redact.rs).
   '''eyJ2ZXIiOjEs\.abc''',
+  # Anthropic's published Claude Code release-key fingerprint (docker/Dockerfile.sandbox-base).
+  '''31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE''',
   # RFC 6455's sample `Sec-WebSocket-Key`.
   '''dGhlIHNhbXBsZSBub25jZQ==''',
   # Placeholders in docs and `.env.example`.

@@ -1,9 +1,8 @@
 # Minimal toolbox image containing moatless sandbox binaries and helper scripts.
 # Used as a build source via COPY --from in sandbox variant Dockerfiles.
 #
-# NOTE: Claude CLI is intentionally NOT staged here. Each consumer installs the
-# CLI directly via npm with a pinned CLAUDE_CLI_VERSION build arg — this avoids
-# copying npm-shim scripts that depend on host node_modules.
+# NOTE: Claude CLI is intentionally NOT staged here. Each consumer installs its
+# own CLI at the pinned CLAUDE_CLI_VERSION build arg.
 #
 # Published as: aorwall/moatless-sandbox-tools:latest
 #
