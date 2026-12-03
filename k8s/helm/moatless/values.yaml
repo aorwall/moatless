@@ -842,6 +842,12 @@ kubernetes:
   #    support the README lists under dockerAccess; Fargate refuses it. Maps to
   #    K8S_SANDBOX_USER_NAMESPACE.
   sandboxUserNamespace: false
+  # -- Mount the root filesystem of the sandbox and its init containers
+  #    read-only. `$HOME`, `/opt/cargo`, `/opt/bun/install` and
+  #    `/etc/codex/skills` move to an emptyDir seeded from the image at pod
+  #    start; `dind` stays writable. A toolchain the image lacks cannot be
+  #    installed. Maps to K8S_SANDBOX_READ_ONLY_ROOT.
+  sandboxReadOnlyRoot: false
   # -- Size cap for the shared `/opt/moatless/data` emptyDir (events, screenshots,
   #    and other runtime artifacts) mounted into the sandbox container. Bounds
   #    node-disk usage so a runaway process can't fill the node. Maps to
@@ -940,6 +946,10 @@ kubernetes:
   # `karpenter.sh/do-not-disrupt: "true"`, or consolidation evicts running
   # sandboxes.
   sandboxPodAnnotations: {}
+  # -- The `RuntimeClass` every sandbox pod runs under, such as `gvisor` for a
+  # class whose handler is `runsc`. The class and a node pool with its handler
+  # must exist first; Fargate refuses it. Maps to K8S_SANDBOX_RUNTIME_CLASS.
+  sandboxRuntimeClassName: ""
   # -- Tolerations for sandbox pods (overrides top-level tolerations)
   # If empty, falls back to top-level tolerations
   sandboxTolerations: []

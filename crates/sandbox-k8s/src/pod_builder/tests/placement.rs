@@ -124,3 +124,23 @@ fn a_retained_placement_never_sets_node_name() {
     assert!(spec.node_name.is_none());
     assert!(spec.affinity.is_some());
 }
+
+#[test]
+fn a_configured_runtime_class_reaches_the_pod() {
+    assert_eq!(
+        build_pod(&test_config(), "task-1", &test_plan(), None, None)
+            .unwrap()
+            .spec
+            .unwrap()
+            .runtime_class_name,
+        None
+    );
+
+    let mut config = test_config();
+    config.sandbox.runtime_class_name = Some("gvisor".into());
+    let pod = build_pod(&config, "task-1", &test_plan(), None, None).unwrap();
+    assert_eq!(
+        pod.spec.unwrap().runtime_class_name.as_deref(),
+        Some("gvisor")
+    );
+}

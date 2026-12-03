@@ -30,6 +30,7 @@ pub mod metrics;
 mod model_gateway_config;
 pub mod proxy_rules;
 mod s3_config;
+mod sandbox_config;
 pub mod secret_keys;
 
 pub mod change_feed;

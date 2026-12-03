@@ -7,10 +7,13 @@ use super::*;
 /// Both modes drop ALL capabilities and refuse privilege escalation. Root mode
 /// adds back `DAC_OVERRIDE` to write the UID-1000 `/home/moatless` during init.
 /// Fargate accepts drops but not additions, so its preset adds none.
+/// `K8S_SANDBOX_READ_ONLY_ROOT` makes the root filesystem read-only.
 pub(super) fn app_security_context(config: &Config) -> SecurityContext {
+    let read_only_root_filesystem = config.sandbox.read_only_root.then_some(true);
     if config.sandbox.compute_mode.is_fargate() {
         return SecurityContext {
             allow_privilege_escalation: Some(false),
+            read_only_root_filesystem,
             capabilities: Some(Capabilities {
                 drop: Some(vec!["ALL".to_string()]),
                 add: None,
@@ -28,6 +31,7 @@ pub(super) fn app_security_context(config: &Config) -> SecurityContext {
             drop: Some(vec!["ALL".to_string()]),
             add: Some(add),
         }),
+        read_only_root_filesystem,
         ..Default::default()
     }
 }

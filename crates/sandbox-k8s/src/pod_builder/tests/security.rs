@@ -237,3 +237,86 @@ fn user_namespace_sets_host_users_false_without_docker_access() {
 
     assert_eq!(pod.spec.unwrap().host_users, Some(false));
 }
+
+/// Every container but `dind` gets a read-only root, and the sandbox writes
+/// only through mounts, each seeded before it starts.
+#[test]
+fn a_read_only_root_mounts_each_written_path_and_leaves_dind_writable() {
+    let mut config = test_config();
+    config.sandbox.read_only_root = true;
+    config.sandbox.run_as_non_root = true;
+    let mut plan = test_plan();
+    plan.repo_config.docker_access = Some(true);
+
+    let spec = build_pod(&config, "task-1", &plan, None, None)
+        .unwrap()
+        .spec
+        .unwrap();
+
+    let read_only = |c: &Container| {
+        c.security_context
+            .as_ref()
+            .and_then(|s| s.read_only_root_filesystem)
+            == Some(true)
+    };
+    let inits = spec.init_containers.as_ref().unwrap();
+    assert_eq!(inits[0].name, "seed-writable");
+    assert!(inits.iter().all(read_only), "every init container");
+    for container in &spec.containers {
+        assert_eq!(
+            read_only(container),
+            container.name != "dind",
+            "{}",
+            container.name
+        );
+    }
+
+    let sandbox = spec
+        .containers
+        .iter()
+        .find(|c| c.name == "sandbox")
+        .unwrap();
+    let mounts = sandbox.volume_mounts.as_ref().unwrap();
+    for path in [
+        "/home/moatless",
+        "/opt/cargo",
+        "/opt/bun/install",
+        "/etc/codex/skills",
+    ] {
+        assert!(
+            mounts
+                .iter()
+                .any(|m| m.mount_path == path && m.name == "writable-root"),
+            "{path}"
+        );
+    }
+    let seed = inits[0].command.as_ref().unwrap().join(" ");
+    assert!(seed.contains("cp -a /opt/cargo/. /seed/cargo/"), "{seed}");
+    assert!(
+        spec.volumes
+            .unwrap()
+            .iter()
+            .any(|v| v.name == "writable-root" && v.empty_dir.is_some())
+    );
+}
+
+#[test]
+fn without_a_read_only_root_nothing_is_seeded() {
+    let spec = build_pod(&test_config(), "task-1", &test_plan(), None, None)
+        .unwrap()
+        .spec
+        .unwrap();
+
+    assert!(
+        spec.init_containers
+            .unwrap_or_default()
+            .iter()
+            .all(|c| c.name != "seed-writable")
+    );
+    assert!(
+        spec.volumes
+            .unwrap()
+            .iter()
+            .all(|v| v.name != "writable-root")
+    );
+}

@@ -428,8 +428,17 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
-| A sandbox pod shares the node kernel | `crates/sandbox-k8s/src/pod_builder/pod.rs::build_pod` sets no `runtimeClassName`, so a kernel escape from one sandbox reaches the others on its node | When sandboxes run content from people outside the organization, or a node pool can offer gVisor or Kata. Then add a runtime class setting, and measure a large build first: gVisor slows file I/O |
-| The sandbox container has a writable root filesystem | `crates/sandbox-k8s/src/pod_builder/security.rs::app_security_context` sets no `readOnlyRootFilesystem`, so the agent can change the image's files for the life of the pod | When a sandbox needs its image files fixed for the whole task. A read-only root needs writable home, `/tmp` and workspace volumes, and a test that a large build still runs |
+| A sandbox pod shares the node kernel unless a runtime class is set | `crates/sandbox-k8s/src/pod_builder/pod.rs::build_pod` sets `runtimeClassName` only from `kubernetes.sandboxRuntimeClassName`, which is empty by default, so a kernel escape from one sandbox reaches the others on its node | When sandboxes run content from people outside the organization, or a node pool can offer gVisor or Kata. Then set the class, and measure a large build first: gVisor slows file I/O |
+| The sandbox root filesystem is writable unless `sandboxReadOnlyRoot` is set | `crates/sandbox-k8s/src/pod_builder/security.rs::app_security_context` sets `readOnlyRootFilesystem` only with `kubernetes.sandboxReadOnlyRoot`, which is off by default, so the agent can change the image's files for the life of the pod | When a sandbox needs its image files fixed for the whole task. Then set it after a test task with a Rust, Java and Node build (see "Read-only sandbox root") |
+
+## Read-only sandbox root
+
+`K8S_SANDBOX_READ_ONLY_ROOT` mounts the sandbox's root filesystem read-only, with `crates/sandbox-k8s/src/pod_builder/containers.rs::WRITABLE_ROOT_PATHS` on an emptyDir.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Rust toolchain the image lacks cannot be installed | `WRITABLE_ROOT_PATHS` leaves out `/opt/rust`, where rustup writes a toolchain a repository's `rust-toolchain.toml` pins; copying the baked toolchain would add about 1 GB to each pod start. `rustup update` fails too | Accepted while the image bakes the toolchain the repositories pin. When a repository pins another, move `RUSTUP_HOME` to a seeded volume or bake that toolchain |
+| `vp` and a repository's own Playwright cannot write their install trees | `WRITABLE_ROOT_PATHS` leaves out `/opt/vite-plus` and `/opt/playwright-browsers`, which ship large content | When a repository's build runs `playwright install` or `vp` updates itself under a read-only root. Then point `PLAYWRIGHT_BROWSERS_PATH` or `VP_HOME` at a seeded path |
 
 ## Role identities
 

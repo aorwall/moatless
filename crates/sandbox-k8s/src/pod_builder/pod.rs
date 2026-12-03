@@ -2,8 +2,9 @@
 //! rebuild is needed, and the generation stamped on it.
 
 use super::containers::{
-    build_dind_container, build_dind_runtime_init_container, build_sandbox_container,
-    build_tmp_init_container, docker_access_enabled, validate_compute_mode,
+    WRITABLE_ROOT_VOLUME, build_dind_container, build_dind_runtime_init_container,
+    build_sandbox_container, build_seed_writable_init_container, build_tmp_init_container,
+    docker_access_enabled, validate_compute_mode,
 };
 use super::env::{chrono_now_iso, redact_url_userinfo};
 use super::placement::{
@@ -146,8 +147,19 @@ pub fn build_pod(
     }
 
     let mut sandbox_container = build_sandbox_container(config, task_id, plan, tokens, pvc_name)?;
-    let mut init_containers: Vec<Container> =
-        build_tmp_init_container(config, plan).into_iter().collect();
+    let mut init_containers: Vec<Container> = build_seed_writable_init_container(config, plan)
+        .into_iter()
+        .chain(build_tmp_init_container(config, plan))
+        .collect();
+    if config.sandbox.read_only_root {
+        // Deliberately unbounded, as the container layer it stands in for is:
+        // the pod's ephemeral-storage limit still caps it.
+        volumes.push(Volume {
+            name: WRITABLE_ROOT_VOLUME.to_string(),
+            empty_dir: Some(EmptyDirVolumeSource::default()),
+            ..Default::default()
+        });
+    }
     let zone = zone_for(config, plan);
     if let Some(trust) = zone.and_then(|zone| zone_trust(config, plan, zone)) {
         volumes.extend(trust.volumes);
@@ -269,6 +281,7 @@ pub fn build_pod(
                 // `dind_security_context` is root with capabilities; a user
                 // namespace keeps both off the node.
                 host_users: (docker_access || config.sandbox.user_namespace).then_some(false),
+                runtime_class_name: config.sandbox.runtime_class_name.clone(),
                 ..Default::default()
             }
         }),

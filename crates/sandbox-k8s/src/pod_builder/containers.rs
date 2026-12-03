@@ -179,6 +179,61 @@ pub(super) fn build_tmp_init_container(config: &Config, plan: &ProvisionPlan) ->
     })
 }
 
+/// The `writable-root` subPaths a read-only root mounts, and where. Each is
+/// seeded from the image by [`build_seed_writable_init_container`], since an
+/// empty mount would hide what the image ships there (`~/.kube/config`, the
+/// rustup proxies in `/opt/cargo/bin`).
+pub(super) const WRITABLE_ROOT_PATHS: [(&str, &str); 4] = [
+    ("home", "/home/moatless"),
+    // Cargo writes its lock files in `CARGO_HOME` itself, and `/etc/profile`
+    // sets `CARGO_HOME` back to this path in every login shell.
+    ("cargo", "/opt/cargo"),
+    ("bun-install", "/opt/bun/install"),
+    ("codex-skills", "/etc/codex/skills"),
+];
+
+/// The emptyDir behind [`WRITABLE_ROOT_PATHS`].
+pub(super) const WRITABLE_ROOT_VOLUME: &str = "writable-root";
+
+/// The `seed-writable` init container, only for `K8S_SANDBOX_READ_ONLY_ROOT`:
+/// copies each [`WRITABLE_ROOT_PATHS`] entry the image has into its subPath.
+pub(super) fn build_seed_writable_init_container(
+    config: &Config,
+    plan: &ProvisionPlan,
+) -> Option<Container> {
+    if !config.sandbox.read_only_root {
+        return None;
+    }
+    let script = WRITABLE_ROOT_PATHS
+        .iter()
+        .map(|(sub_path, path)| {
+            format!("mkdir -p /seed/{sub_path}\nif [ -d {path} ]; then cp -a {path}/. /seed/{sub_path}/; fi\n")
+        })
+        .fold(String::from("set -eu\n"), |script, step| script + &step);
+    let envelope = BTreeMap::from([
+        ("cpu".to_string(), Quantity("100m".to_string())),
+        ("memory".to_string(), Quantity("64Mi".to_string())),
+    ]);
+    Some(Container {
+        name: "seed-writable".to_string(),
+        image: Some(resolve_sandbox_image(config, plan)),
+        image_pull_policy: Some(config.sandbox.image_pull_policy.clone()),
+        command: Some(vec!["sh".to_string(), "-c".to_string(), script]),
+        security_context: Some(app_security_context(config)),
+        volume_mounts: Some(vec![VolumeMount {
+            name: WRITABLE_ROOT_VOLUME.to_string(),
+            mount_path: "/seed".to_string(),
+            ..Default::default()
+        }]),
+        resources: Some(ResourceRequirements {
+            limits: Some(envelope.clone()),
+            requests: Some(envelope),
+            ..Default::default()
+        }),
+        ..Default::default()
+    })
+}
+
 /// The `dind-runtime` init container: copies crun from the deployment's
 /// sandbox image, not the repo's, since a repo's own `dockerImage` may lack it.
 pub(super) fn build_dind_runtime_init_container(config: &Config) -> Container {
@@ -552,6 +607,15 @@ pub(super) fn build_sandbox_container(
             ..Default::default()
         },
     ];
+
+    if config.sandbox.read_only_root {
+        volume_mounts.extend(WRITABLE_ROOT_PATHS.map(|(sub_path, path)| VolumeMount {
+            name: WRITABLE_ROOT_VOLUME.to_string(),
+            mount_path: path.to_string(),
+            sub_path: Some(sub_path.to_string()),
+            ..Default::default()
+        }));
+    }
 
     // Opt-in (`K8S_SANDBOX_PERSIST_TOOLCHAIN`). Only cache dirs ride the
     // volume: subPath mounts don't seed from image content, so mounting an

@@ -630,6 +630,23 @@ same release, so upgrade the sandbox image together with the backend. It is
 verified on Amazon Linux 2023 nodes, not on SELinux-enforcing nodes such as
 Bottlerocket.
 
+`kubernetes.sandboxRuntimeClassName` runs every sandbox pod under that
+`RuntimeClass`, such as one whose handler is gVisor's `runsc`. Create the
+class first, with a `scheduling.nodeSelector` that sends its pods to nodes
+with the handler. The class is part of the pod spec's fingerprint, so a
+stopped sandbox rebuilds its pod at its next start after you change it.
+Fargate refuses the setting.
+
+With `kubernetes.sandboxReadOnlyRoot: true`, the sandbox container and its
+init containers run with `readOnlyRootFilesystem: true`; the `dind` sidecar
+does not. The paths the sandbox writes stay writable through the
+`writable-root` emptyDir: `$HOME`, `/opt/cargo`, `/opt/bun/install` and
+`/etc/codex/skills`, besides `/opt/moatless`, `/tmp` and `/run/moatless`. The
+`seed-writable` init container copies what the image ships at each of them
+first, so the pod starts a few seconds later. `/opt/rust` stays read-only: a
+repository that pins a Rust toolchain the image lacks fails to install it, and
+so do `vp` self-updates and a repository's own `playwright install`.
+
 Docker-in-Docker storage is controlled separately with `dockerStorageMode`.
 For repos with `dockerAccess`, `dockerStorageMode: "node"` stores
 `/var/lib/docker` on best-effort node-local hostPath storage so Docker layers,

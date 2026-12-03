@@ -24,14 +24,11 @@ rows need every sandbox profile to be one.
 
 | Result | Count |
 | --- | --- |
-| Met | 46 |
+| Met | 48 |
 | Met differently, by design | 3 |
-| Open | 2 |
 | Not relevant to Moatless | 7 |
 
-The rows that Moatless meets differently are marked **By design**, and the
-open rows **Open**. `docs/deferred-changes.md` records the open rows under
-"Sandbox isolation".
+The rows that Moatless meets differently are marked **By design**.
 
 ## Harden the deployment
 
@@ -108,9 +105,9 @@ open rows **Open**. `docs/deferred-changes.md` records the open rows under
 
 | Requirement | Why | How Moatless meets it | Setting |
 | --- | --- | --- | --- |
-| For multi-tenant work or untrusted content, isolate the kernel: gVisor or a VM, not only a container. | Containers share the host kernel, so a kernel vulnerability can let code escape. gVisor handles system calls in user space, so that code must first break gVisor. | **Open.** Sandbox pods are containers with the `RuntimeDefault` seccomp profile and share the node kernel. The pod builder cannot set `runtimeClassName`. | — |
+| For multi-tenant work or untrusted content, isolate the kernel: gVisor or a VM, not only a container. | Containers share the host kernel, so a kernel vulnerability can let code escape. gVisor handles system calls in user space, so that code must first break gVisor. | Sandbox pods are containers with the `RuntimeDefault` seccomp profile. With a runtime class set, every sandbox pod runs under it, such as gVisor's `runsc` or a VM runtime, so it does not share the node kernel. | `kubernetes.sandboxRuntimeClassName`, naming a `RuntimeClass` whose handler the sandbox nodes have. |
 | Give the agent no path to a privileged daemon or socket, such as the Docker socket. | A Unix socket or daemon that the sandbox can reach can lead to a sandbox bypass. | A Workspace with `dockerAccess` gets a `dind` sidecar that is not privileged. The pod runs in its own user namespace (`hostUsers: false`), so root in the sidecar is not root on the node. The sidecar has only `SYS_ADMIN`, `NET_ADMIN` and `SYS_PTRACE` in that namespace, and the `RuntimeDefault` seccomp profile. | — |
-| Harden the container: drop all capabilities, no privilege escalation, a seccomp profile, a non-root user, a read-only root filesystem, and memory, CPU and process limits. | Capabilities and setuid binaries can give privilege escalation. A writable root filesystem lets the agent keep changes. Limits stop resource exhaustion. | **Open.** Met: all capabilities dropped except `NET_BIND_SERVICE`, `allowPrivilegeEscalation: false`, `RuntimeDefault` seccomp, UID 1000, a user namespace for the pod, memory and CPU limits, and the process limit above. Missing: a read-only root filesystem. | `sandboxRunAsNonRoot: true` (the default). `kubernetes.sandboxUserNamespace: true`, on nodes with Linux 6.3, containerd 2.0 and Kubernetes 1.33 or later. |
+| Harden the container: drop all capabilities, no privilege escalation, a seccomp profile, a non-root user, a read-only root filesystem, and memory, CPU and process limits. | Capabilities and setuid binaries can give privilege escalation. A writable root filesystem lets the agent keep changes. Limits stop resource exhaustion. | All capabilities dropped except `NET_BIND_SERVICE`, `allowPrivilegeEscalation: false`, `RuntimeDefault` seccomp, UID 1000, a user namespace for the pod, memory and CPU limits, and the process limit above. The sandbox container and its init containers can run with a read-only root filesystem; the paths the sandbox writes are emptyDir mounts. | `sandboxRunAsNonRoot: true` (the default). `kubernetes.sandboxUserNamespace: true`, on nodes with Linux 6.3, containerd 2.0 and Kubernetes 1.33 or later. `kubernetes.sandboxReadOnlyRoot: true`. |
 | The proxy decides on the client-supplied hostname. Where that is not enough, terminate TLS and inspect, to stop domain fronting. | The proxy does not inspect encrypted traffic, so code in the sandbox can use domain fronting to reach hosts outside the allowlist. | A passed-through TLS connection is checked by its SNI. A route on a zone's own gateway terminates TLS for its host, so the gateway checks the decrypted request. Zone pods trust the zone CA. | A zone that allows a host on a shared CDN gives that host a route on the zone's own gateway. |
 | If the agent has a credential for an allowed domain, it must not be able to use that domain to send data out. | With a permissive credential for an allowed domain, the agent can use that domain to send data out. | GitHub is the allowed host that comes with a credential. The GitHub proxy policy refuses writes outside the repositories and branches that the grant allows, and no GitHub token reaches the pod under another key. | `githubProxyPolicyMode: enforce` (the default). |
 | Keep credentials outside the agent's boundary. A proxy injects them into requests. | The agent can make API calls but never sees the credential. | The backend holds the model keys and injects them at `/llm`, and the GitHub credentials at `/git/` and `/github/`. A zone pod gets no user or global secrets. A network secret lets the zone check put an API key into a request header for a bound host, so the agent uses the key but cannot read it. | — |

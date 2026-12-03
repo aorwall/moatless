@@ -306,6 +306,14 @@ fn valid_fargate_config() -> Config {
 }
 
 #[test]
+fn fargate_refuses_a_runtime_class() {
+    let mut config = valid_fargate_config();
+    config.sandbox.runtime_class_name = Some("gvisor".into());
+    let err = config.validate().unwrap_err();
+    assert!(err.to_string().contains("K8S_SANDBOX_RUNTIME_CLASS"));
+}
+
+#[test]
 fn fargate_refuses_a_user_namespace() {
     let mut config = valid_fargate_config();
     config.sandbox.user_namespace = true;
