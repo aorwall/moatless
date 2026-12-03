@@ -107,6 +107,7 @@ The reaper stops and reclaims sandboxes in stages. Each default below comes from
 | Settle | Off. A task settles only when `TASK_SETTLE_AFTER_HOURS` or the task's own value is above 0 | `TASK_SETTLE_AFTER_HOURS` |
 | Close | 7 days after a task settled. `0` disables it | `TASK_CLOSE_AFTER_SETTLED_DAYS` |
 | Cold reclaim | 24 hours after a stop. `0` disables it | `SANDBOX_COLD_AFTER_HOURS` |
+| Delete | 365 days after a task closed: the task, its side chats, its sandbox archive, its transcript and its usage. Feedback and memory rows stay. `0` keeps every task | `TASK_RETENTION_DAYS` (`backend.taskRetentionDays`) |
 
 The idle stop does not fire while the sandbox is busy. A running turn counts as activity, and so does a `moat cmd` command the sandbox is still holding. A task can opt out of the idle stop, or change it, per task:
 

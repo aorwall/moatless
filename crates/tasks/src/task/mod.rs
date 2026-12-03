@@ -36,6 +36,7 @@ pub mod test_support;
 pub mod bindings;
 
 pub mod removal;
+pub mod retention;
 pub mod start;
 
 pub(crate) mod outbound_events_dao;
@@ -43,5 +44,7 @@ pub(crate) mod outbound_events_dao;
 pub(crate) mod fork_dao;
 
 pub(crate) mod relations_dao;
+
+mod removal_dao;
 
 pub(crate) mod repositories_dao;

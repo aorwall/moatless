@@ -1021,6 +1021,7 @@ impl TaskDao for PgTaskDao {
         let did_delete = deleted.is_some();
         if let Some((deleted_task_id, sandbox_id)) = deleted {
             crate::conversation::dao::delete_task(&mut tx, &deleted_task_id).await?;
+            super::removal_dao::delete_transcript(&mut tx, &deleted_task_id).await?;
             // No foreign key cascades these per-person rows.
             sqlx::query("DELETE FROM task_tags WHERE task_id = $1")
                 .bind(&deleted_task_id)

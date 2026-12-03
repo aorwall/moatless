@@ -95,6 +95,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 | Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |
 | Plugins | `plugins.repositories` | `PLUGIN_REPOSITORIES_JSON` |
 | Defaults and flags | `extraEnv` | `FF_*`, `DEFAULT_TASK_VISIBILITY`, `DEFAULT_REPOSITORY_VISIBILITY`, `TASK_CLOSE_AFTER_SETTLED_DAYS` |
+| Task retention | `backend.taskRetentionDays` | `TASK_RETENTION_DAYS` |
 | Storage | `storage.backend`, `kubernetes.transcriptStorage` | `S3_*`, `*_S3_PREFIX` |
 | Secrets | `secrets.*`, `externalSecrets`, `extraSecretEnv` | `SECRETS_ENCRYPTION_KEY`, `TASK_TOKEN_SECRET` |
 

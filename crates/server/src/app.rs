@@ -474,6 +474,25 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_handler::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
     );
 
+    // Optional: a stalled sweep keeps closed tasks longer and changes no answer.
+    if app_state.config.sandbox.task_retention_days > 0 {
+        supervisor.supervise(
+            "task-retention",
+            Criticality::Optional,
+            moatless_tasks::task::retention::spawn_task_retention(
+                app_state.db.clone(),
+                moatless_tasks::task::retention::TaskRemoval {
+                    sandbox: app_state.sandbox.clone(),
+                    bindings: app_state.binding_directory.clone(),
+                    tasks: app_state.tasks.clone(),
+                    artifacts: app_state.artifacts.clone(),
+                },
+                app_state.config.sandbox.task_retention_days,
+                cancel.clone(),
+            ),
+        );
+    }
+
     // Durable Adapter delivery. Webhook handlers admit into
     // `app_state.adapter_delivery` before acknowledging their sender; this
     // worker is what makes that acknowledgment true. Handlers are

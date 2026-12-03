@@ -602,6 +602,10 @@ pub(crate) async fn delete_task(tx: &mut PgConnection, task_id: &str) -> Result<
         .bind(task_id)
         .execute(&mut *tx)
         .await?;
+    sqlx::query("DELETE FROM conversation_frozen WHERE task_id = $1")
+        .bind(task_id)
+        .execute(&mut *tx)
+        .await?;
     sqlx::query("DELETE FROM conversation_activities WHERE task_id = $1")
         .bind(task_id)
         .execute(&mut *tx)

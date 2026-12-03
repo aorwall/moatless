@@ -37,6 +37,14 @@ const LOCK_ATTEMPTS: u32 = 15;
 /// Pause between attempts, so the queued queries drain before the next wait.
 const LOCK_RETRY_PAUSE: Duration = Duration::from_secs(2);
 
+/// Moatless's own migration lock, polled before sqlx's: a replica blocked in
+/// sqlx's `pg_advisory_lock` holds a transaction open, and a `CREATE INDEX
+/// CONCURRENTLY` waits for every open transaction, so the two deadlock.
+const MIGRATION_GATE: i64 = 0x6d6f_6174_6c65_7373;
+
+/// Pause between polls of [`MIGRATION_GATE`].
+const GATE_POLL: Duration = Duration::from_millis(500);
+
 /// Run pending SQL migrations from `./migrations/` after [`adopt_baseline`],
 /// under sqlx's advisory migration lock, so replicas run one at a time.
 ///
@@ -151,24 +159,41 @@ pub async fn restore_squashed_history(pool: &DbPool) -> Result<(), MigrateError>
     .await
 }
 
-/// Run `work` holding sqlx's migration lock on `conn`.
+/// Run `work` holding [`MIGRATION_GATE`] and sqlx's migration lock on `conn`.
 ///
-/// On failure the connection is closed rather than unlocked: `Migrator::run`
-/// returns early without releasing its own nested lock, and a pooled
-/// connection still holding it would block every later migrator.
+/// On any failure, including a failed release, the connection is closed
+/// rather than unlocked, which releases both: `Migrator::run` returns early
+/// without releasing its own nested lock, and a pooled connection still
+/// holding either lock would block every later migrator.
 async fn locked(
     conn: &mut sqlx::pool::PoolConnection<sqlx::Postgres>,
     work: impl AsyncFnOnce(&mut PgConnection) -> Result<(), MigrateError>,
 ) -> Result<(), MigrateError> {
-    conn.lock().await?;
-    let result = work(&mut *conn).await;
-    match result {
-        Ok(()) => conn.unlock().await,
-        Err(e) => {
-            conn.close_on_drop();
-            Err(e)
-        }
+    while !sqlx::query_scalar::<_, bool>("SELECT pg_try_advisory_lock($1)")
+        .bind(MIGRATION_GATE)
+        .fetch_one(&mut **conn)
+        .await?
+    {
+        tokio::time::sleep(GATE_POLL).await;
     }
+    conn.lock().await?;
+    let result = match work(&mut *conn).await {
+        Ok(()) => release(conn).await,
+        Err(e) => Err(e),
+    };
+    if result.is_err() {
+        conn.close_on_drop();
+    }
+    result
+}
+
+async fn release(conn: &mut PgConnection) -> Result<(), MigrateError> {
+    conn.unlock().await?;
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(MIGRATION_GATE)
+        .execute(conn)
+        .await?;
+    Ok(())
 }
 
 /// Replace a complete squashed chain in `_sqlx_migrations` with the

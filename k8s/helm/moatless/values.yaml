@@ -343,6 +343,10 @@ backend:
   logLevel: "info"
   # -- Backtrace mode (RUST_BACKTRACE: "0", "1", or "full")
   backtrace: "1"
+  # -- Days after a task closes before the backend deletes it, with its
+  # transcript, sandbox archive and usage (TASK_RETENTION_DAYS). 0 keeps
+  # every task.
+  taskRetentionDays: 365
   # -- Pod annotations
   podAnnotations: {}
   # -- Pod-level security context for the backend deployment.

@@ -420,6 +420,10 @@ pub struct SandboxConfig {
     /// Auto-close an Open task this many days after it was settled. `0`
     /// disables auto-close. Env: `TASK_CLOSE_AFTER_SETTLED_DAYS` (default: 7).
     pub close_after_settled_days: u64,
+    /// Delete a Closed task, with its side chats and transcript, this many
+    /// days after it closed. `0` keeps every task. Env: `TASK_RETENTION_DAYS`
+    /// (default: 365).
+    pub task_retention_days: u64,
     /// Settle a task idle this many hours, for a task that names no
     /// `settle_after_hours` of its own. `0` never settles. Env:
     /// `TASK_SETTLE_AFTER_HOURS` (default: 0).
@@ -891,6 +895,7 @@ impl Config {
                 idle_timeout_minutes: env_or("SANDBOX_IDLE_TIMEOUT_MINUTES", 15),
                 idle_check_interval_secs: env_or("SANDBOX_IDLE_CHECK_INTERVAL_SECS", 300),
                 close_after_settled_days: env_or("TASK_CLOSE_AFTER_SETTLED_DAYS", 7),
+                task_retention_days: env_or("TASK_RETENTION_DAYS", 365),
                 settle_after_hours: env_or("TASK_SETTLE_AFTER_HOURS", 0),
                 cold_after_hours: env_or("SANDBOX_COLD_AFTER_HOURS", 24),
                 orphan_gc_enabled: env_bool("SANDBOX_ORPHAN_GC_ENABLED", true),
@@ -1407,6 +1412,7 @@ impl Config {
                 idle_timeout_minutes: 15,
                 idle_check_interval_secs: 300,
                 close_after_settled_days: 0,
+                task_retention_days: 0,
                 settle_after_hours: 0,
                 cold_after_hours: 0,
                 orphan_gc_enabled: false,
