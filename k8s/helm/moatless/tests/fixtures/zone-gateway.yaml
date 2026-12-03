@@ -1,9 +1,11 @@
 # A sealed zone on its own gateway, with routes and a relay service: no
-# CONNECT listener and no proxy for its pods. One route admits reads only.
+# CONNECT listener and no proxy for its pods. One route admits reads only and
+# injects a credential.
 # expect: domains: ["api.example.com", "api.example.com:443"]
 # expect: route: "logs.eu-north-1.amazonaws.com"
 # expect: relay: "true"
 # expect: methods: "GET,HEAD"
+# expect: path: /var/run/zone-credentials/api-token.yaml
 # expect: dnsNames: ["smoke-gateway.moatless-gateways.svc.cluster.local","api.example.com","logs.eu-north-1.amazonaws.com"]
 # reject: name: forward
 # reject: proxyUrl
@@ -28,6 +30,7 @@ sandboxProfiles:
           - host: api.example.com
             upstream: {address: api.example.com, port: 443}
             methods: [GET, HEAD]
+            credential: {header: Authorization, file: api-token}
           - host: logs.eu-north-1.amazonaws.com
             upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
             awsSigning: {service: logs, region: eu-north-1}
