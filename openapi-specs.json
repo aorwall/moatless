@@ -16685,6 +16685,26 @@
             },
             "description": "Same contract as [`PutSecretRequest::allowed_hosts`]."
           },
+          "allowedMethods": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Same contract as [`PutSecretRequest::allowed_methods`]."
+          },
+          "allowedPaths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Same contract as [`PutSecretRequest::allowed_paths`]."
+          },
           "enabled": {
             "type": [
               "boolean",
@@ -17368,6 +17388,26 @@
               "type": "string"
             },
             "description": "Binds the secret to these hosts, making it a network secret. Absent\nkeeps the hosts of an existing secret; empty clears them."
+          },
+          "allowedMethods": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Limits a network secret to these methods (`GET`, `HEAD`, `POST`,\n`PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is\nany method."
+          },
+          "allowedPaths": {
+            "type": [
+              "array",
+              "null"
+            ],
+            "items": {
+              "type": "string"
+            },
+            "description": "Limits a network secret to these path prefixes, each matched at a `/`\nboundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not\n`/v1/issuesx`. Absent keeps the existing ones; empty is any path."
           },
           "externalRef": {
             "type": [
@@ -18809,7 +18849,9 @@
           "enabled",
           "version",
           "updatedAt",
-          "allowedHosts"
+          "allowedHosts",
+          "allowedMethods",
+          "allowedPaths"
         ],
         "properties": {
           "allowedHosts": {
@@ -18818,6 +18860,20 @@
               "type": "string"
             },
             "description": "Hosts the zone gateway may send the value to; empty for a plain secret."
+          },
+          "allowedMethods": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Methods the zone gateway may send the value with; empty is any."
+          },
+          "allowedPaths": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Path prefixes the zone gateway may send the value to; empty is any."
           },
           "enabled": {
             "type": "boolean"

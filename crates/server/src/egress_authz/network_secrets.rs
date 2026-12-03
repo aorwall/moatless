@@ -1,6 +1,7 @@
 //! Network secrets in a zone request: each placeholder in a header, or in the
 //! decoded credentials of `Authorization: Basic`, becomes its secret's value,
-//! for a host the secret is bound to.
+//! for a request the secret is bound to. A valid placeholder anywhere else
+//! refuses the request rather than going out unchanged.
 
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
@@ -38,8 +39,14 @@ pub(crate) enum SwapError {
     OutsideHeaders,
     #[error("{0} is not a network secret placeholder this sandbox was given")]
     Unknown(String),
-    #[error("The network secret {key} is not bound to {host}")]
-    HostNotAllowed { key: String, host: String },
+    /// A valid placeholder on a request outside its secret's binding.
+    #[error("The network secret {key} is not bound to {target}")]
+    Misuse { key: String, target: String },
+    #[error(
+        "The network secret {key} is bound to paths, and this path has a dot segment, a \
+         backslash or an encoded separator"
+    )]
+    AmbiguousPath { key: String },
     #[error("Failed to read the network secret {0}")]
     Lookup(String),
 }
@@ -50,8 +57,17 @@ impl SwapError {
         match self {
             Self::OutsideHeaders => "secret_outside_headers",
             Self::Unknown(_) => "secret_unknown",
-            Self::HostNotAllowed { .. } => "secret_host_not_allowed",
+            Self::Misuse { .. } => "network_secret_misuse",
+            Self::AmbiguousPath { .. } => "secret_ambiguous_path",
             Self::Lookup(_) => "lookup_failed",
+        }
+    }
+
+    /// The key whose placeholder the request misused, for the refusal log.
+    pub(crate) fn key(&self) -> Option<&str> {
+        match self {
+            Self::Misuse { key, .. } | Self::AmbiguousPath { key } => Some(key),
+            _ => None,
         }
     }
 }
@@ -135,24 +151,21 @@ impl NetworkSecrets {
                 if values.contains_key(placeholder) {
                     continue;
                 }
-                let key = self
-                    .task_token_keys
+                let key = self.key_of(scope, placeholder)?;
+                if NEVER_SWAPPED_METHODS
                     .iter()
-                    .flat_map(TokenKeys::all)
-                    .find_map(|secret| {
-                        verify_network_secret_placeholder(secret, &scope.sandbox, placeholder)
-                    })
-                    .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))?;
+                    .any(|method| request.method.eq_ignore_ascii_case(method))
+                {
+                    return Err(SwapError::Misuse {
+                        key: key.to_string(),
+                        target: request.method.clone(),
+                    });
+                }
                 let secret = self
                     .lookup(actor.user_id(), key)
                     .await?
                     .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))?;
-                if !bound_to(&secret.allowed_hosts, &request.host) {
-                    return Err(SwapError::HostNotAllowed {
-                        key: key.to_string(),
-                        host: request.host.clone(),
-                    });
-                }
+                bound_to(key, &secret, request)?;
                 values.insert(placeholder.to_string(), secret.value);
                 keys.push(key.to_string());
             }
@@ -170,6 +183,39 @@ impl NetworkSecrets {
             })
             .collect();
         Ok(Some(Swap { headers, keys }))
+    }
+
+    /// Refuses every placeholder in `request`'s headers as misused on a
+    /// `/proxy/{service}` route, which carries the service's own credential.
+    pub(crate) fn refuse_on_service_route(
+        &self,
+        scope: &SandboxScope,
+        request: &ZoneRequest,
+    ) -> Result<(), SwapError> {
+        outside_headers(request)?;
+        for (name, value) in &request.headers {
+            let Some(carrier) = Carrier::of(name, value) else {
+                continue;
+            };
+            if let Some(placeholder) = placeholders(carrier.text().as_bytes()).next() {
+                return Err(SwapError::Misuse {
+                    key: self.key_of(scope, placeholder)?.to_string(),
+                    target: format!("the service route {}", request.path),
+                });
+            }
+        }
+        Ok(())
+    }
+
+    /// The key `placeholder` names, if it was made for `scope`'s Sandbox.
+    fn key_of<'p>(&self, scope: &SandboxScope, placeholder: &'p str) -> Result<&'p str, SwapError> {
+        self.task_token_keys
+            .iter()
+            .flat_map(TokenKeys::all)
+            .find_map(|secret| {
+                verify_network_secret_placeholder(secret, &scope.sandbox, placeholder)
+            })
+            .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))
     }
 
     /// The secret that answers `key` for `user`, through the cache.
@@ -286,9 +332,70 @@ fn placeholders(bytes: &[u8]) -> impl Iterator<Item = &str> {
         .filter(|run| parse_network_secret_placeholder(run).is_some())
 }
 
+/// Methods a placeholder is never swapped on: `TRACE` echoes the request's
+/// headers back, value included, and `OPTIONS` needs no credential.
+const NEVER_SWAPPED_METHODS: [&str; 2] = ["TRACE", "OPTIONS"];
+
+/// Refuses `request` unless `secret`'s hosts, methods and paths all admit it;
+/// empty methods or paths admit any.
+fn bound_to(key: &str, secret: &SecretValue, request: &ZoneRequest) -> Result<(), SwapError> {
+    let misuse = |target: String| SwapError::Misuse {
+        key: key.to_string(),
+        target,
+    };
+    if !host_bound(&secret.allowed_hosts, &request.host) {
+        return Err(misuse(request.host.clone()));
+    }
+    if !secret.allowed_methods.is_empty() && !secret.allowed_methods.contains(&request.method) {
+        return Err(misuse(format!("the method {}", request.method)));
+    }
+    if secret.allowed_paths.is_empty() {
+        return Ok(());
+    }
+    let path = request.path.split(['?', '#']).next().unwrap_or_default();
+    if ambiguous_path(path) {
+        return Err(SwapError::AmbiguousPath {
+            key: key.to_string(),
+        });
+    }
+    if !secret
+        .allowed_paths
+        .iter()
+        .any(|prefix| path_under(path, prefix))
+    {
+        return Err(misuse(format!("the path {path}")));
+    }
+    Ok(())
+}
+
+/// True iff `path` is `prefix` or lies under it at a `/` boundary.
+fn path_under(path: &str, prefix: &str) -> bool {
+    prefix == "/"
+        || path
+            .strip_prefix(prefix)
+            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// True iff `path` could name another path to the upstream than it does to
+/// the prefix match. Deliberately refused rather than normalised: upstreams
+/// disagree on how they decode these.
+fn ambiguous_path(path: &str) -> bool {
+    let lower = path.to_ascii_lowercase();
+    path.contains('\\')
+        || ["%2e", "%2f", "%5c"]
+            .iter()
+            .any(|escape| lower.contains(escape))
+        // `..;/`: Tomcat, Jetty and Spring drop a `;` parameter before
+        // they resolve dot segments.
+        || path
+            .split('/')
+            .map(|segment| segment.split(';').next().unwrap_or_default())
+            .any(|segment| segment == "." || segment == "..")
+}
+
 /// True iff `authority` is one of `allowed`. An entry with a port matches
 /// that port only; one without matches the host on any port.
-fn bound_to(allowed: &[String], authority: &str) -> bool {
+fn host_bound(allowed: &[String], authority: &str) -> bool {
     let authority = authority.to_ascii_lowercase();
     let host = host_only(&authority);
     allowed.iter().any(|entry| {
@@ -325,11 +432,40 @@ mod tests {
     #[test]
     fn a_binding_with_a_port_matches_that_port_only() {
         let allowed = vec!["api.linear.app".to_string(), "x.example:8443".to_string()];
-        assert!(bound_to(&allowed, "api.linear.app"));
-        assert!(bound_to(&allowed, "API.linear.app:443"));
-        assert!(bound_to(&allowed, "x.example:8443"));
-        assert!(!bound_to(&allowed, "x.example"));
-        assert!(!bound_to(&allowed, "x.example:443"));
-        assert!(!bound_to(&allowed, "evil.example"));
+        assert!(host_bound(&allowed, "api.linear.app"));
+        assert!(host_bound(&allowed, "API.linear.app:443"));
+        assert!(host_bound(&allowed, "x.example:8443"));
+        assert!(!host_bound(&allowed, "x.example"));
+        assert!(!host_bound(&allowed, "x.example:443"));
+        assert!(!host_bound(&allowed, "evil.example"));
+    }
+
+    #[test]
+    fn a_path_prefix_matches_at_a_slash_boundary() {
+        assert!(path_under("/v1/issues", "/v1/issues"));
+        assert!(path_under("/v1/issues/7", "/v1/issues"));
+        assert!(!path_under("/v1/issuesx", "/v1/issues"));
+        assert!(!path_under("/v1", "/v1/issues"));
+        assert!(path_under("/anything", "/"));
+    }
+
+    #[test]
+    fn dot_segments_backslashes_and_encoded_separators_are_ambiguous() {
+        for path in [
+            "/v1/../admin",
+            "/v1/./x",
+            "/v1/..",
+            "/v1\\admin",
+            "/v1%2fadmin",
+            "/v1/%2E%2E/admin",
+            "/v1%5cadmin",
+            "/v1/issues/..;/admin",
+            "/v1/.;/x",
+        ] {
+            assert!(ambiguous_path(path), "{path}");
+        }
+        for path in ["/v1/issues", "/v1/a..b", "/v1/.well-known", "/v1/%20x"] {
+            assert!(!ambiguous_path(path), "{path}");
+        }
     }
 }

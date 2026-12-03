@@ -12,6 +12,10 @@ import type { SecretSource } from './secretSource';
 export interface SecretMetadataResponse {
   /** Hosts the zone gateway may send the value to; empty for a plain secret. */
   allowedHosts: string[];
+  /** Methods the zone gateway may send the value with; empty is any. */
+  allowedMethods: string[];
+  /** Path prefixes the zone gateway may send the value to; empty is any. */
+  allowedPaths: string[];
   enabled: boolean;
   id: string;
   key: string;
