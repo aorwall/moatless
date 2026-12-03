@@ -1101,15 +1101,10 @@ externalSecrets:
 #   broadEgress=false  → layered allowlist using static CIDR ranges per
 #                        category (registry/mirror). See _helpers.tpl for
 #                        the published IP ranges. Brittle as ranges drift —
-#                        prefer Tier 2 below for hardened environments.
+#                        prefer an egress zone (sandboxProfiles) for hardened
+#                        environments.
 #
-# Tier 2 (Cilium CNI only):
-#   cilium.enabled=true → installs CiliumNetworkPolicy with FQDN matching.
-#                         Set cilium.fqdns to the hostnames you want to allow.
-#                         Pair with broadEgress=false + all categories=false so
-#                         the CNP is the single source of truth for external egress.
-#
-# In either tier, the in-cluster rules (kube-dns, backend gRPC/HTTP)
+# In either mode, the in-cluster rules (kube-dns, backend gRPC/HTTP)
 # are always applied.
 networkPolicy:
   sandbox:
@@ -1160,23 +1155,6 @@ networkPolicy:
     # -- Extra CIDR blocks allowed on :443. Use for corporate artifactories,
     # self-hosted Git, etc.
     extraAllowedCidrs: []
-    # -- Cilium FQDN-based policy (recommended for hardened environments).
-    # Requires Cilium with DNS proxy enabled.
-    cilium:
-      enabled: false
-      # Allowed FQDNs. Use "*.foo.com" for wildcard (matchPattern), otherwise
-      # matchName is used.
-      fqdns:
-        - api.anthropic.com
-        - "*.anthropic.com"
-        - github.com
-        - api.github.com
-        - codeload.github.com
-        - "*.githubusercontent.com"
-        - registry.npmjs.org
-        - "*.npmjs.org"
-      # Extra egress rules appended verbatim to the CiliumNetworkPolicy spec.
-      extraEgress: []
 
 # What every egress zone shares: the gateway namespace and image, the shared
 # zone gateway, the zone CA and the backend's ext_authz listener. A zone itself

@@ -71,7 +71,7 @@ metadata:
 rules:
   {{- include "moatless.clusterReadRules" $root | nindent 2 }}
   {{- with $profile.extraRules }}
-  # Environment-specific CRDs (argoproj.io, karpenter.sh, cilium.io, ...).
+  # Environment-specific CRDs (argoproj.io, karpenter.sh, ...).
   {{- toYaml . | nindent 2 }}
   {{- end }}
 ---

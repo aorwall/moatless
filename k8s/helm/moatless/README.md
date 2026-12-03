@@ -812,7 +812,7 @@ sandboxProfiles:
       kubernetes:
         access: cluster-read
         extraRules:
-          - apiGroups: ["argoproj.io", "cilium.io", "traefik.io"]
+          - apiGroups: ["argoproj.io", "traefik.io"]
             resources: ["*"]
             verbs: ["get", "list", "watch"]
       extraEgress:                     # so `psql` works
@@ -885,9 +885,8 @@ refuse a NetworkPolicy with egress rules there unless one of these holds:
 - its `podSelector` names an `app.kubernetes.io/name` other than `moatless-sandbox`.
 
 Set `validationActions: [Warn]` or `[Audit]` to only report. Kubernetes 1.30 or
-later. The guard checks `networking.k8s.io` NetworkPolicies only. On Cilium, a
-`CiliumNetworkPolicy` or `CiliumClusterwideNetworkPolicy` can still add egress
-to zone pods.
+later. The guard checks `networking.k8s.io` NetworkPolicies only: on Cilium, a
+`CiliumNetworkPolicy` can still add egress to zone pods.
 
 `egress.dns` picks how the zone's pods resolve names:
 

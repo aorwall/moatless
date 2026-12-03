@@ -29,7 +29,6 @@ pub(super) struct CrdStatus {
     pub(super) traefik_ingressroute: bool,
     pub(super) cert_manager: bool,
     pub(super) prometheus_operator: bool,
-    pub(super) cilium: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -361,7 +360,6 @@ async fn detect_crds(target: &KubeTarget) -> Result<CrdStatus, ClientError> {
         traefik_ingressroute: has(target, "ingressroutes.traefik.io").await,
         cert_manager: has(target, "clusterissuers.cert-manager.io").await,
         prometheus_operator: has(target, "podmonitors.monitoring.coreos.com").await,
-        cilium: has(target, "ciliumnetworkpolicies.cilium.io").await,
     })
 }
 

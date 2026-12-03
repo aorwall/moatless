@@ -92,9 +92,7 @@ spec:
         {{- end }}
     {{- else }}
     # broadEgress=false: explicit allowlist per category. CIDRs are best-known
-    # ranges per registry; operators running Cilium/Calico should prefer the
-    # CiliumNetworkPolicy sibling (networkPolicy.sandbox.cilium.enabled=true)
-    # which supports FQDN matching instead of brittle CIDR lists.
+    # ranges per registry; an egress zone allows hosts by name instead.
     {{- range $category, $enabled := $sandboxCats }}
     {{- if $enabled }}
     {{- $cats := index $egressCidrs $category }}

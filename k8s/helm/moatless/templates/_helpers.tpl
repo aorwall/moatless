@@ -198,8 +198,8 @@ Used by sandbox-networkpolicy.yaml when networkPolicy.sandbox.broadEgress=false.
 NOTE: FQDN-based egress is not expressible in stock Kubernetes NetworkPolicy.
 The CIDR lists below are best-effort snapshots of published IP ranges for each
 provider. They will drift over time and may produce false-positive DROPs when
-upstream CIDRs change. For production-grade egress filtering use Cilium
-(networkPolicy.sandbox.cilium.enabled=true) with FQDN matching.
+upstream CIDRs change. For host-based egress filtering use an egress zone
+(sandboxProfiles.profiles.<name>.egress).
 
 To customize, override networkPolicy.sandbox.extraAllowedCidrs in values.yaml.
 */}}
@@ -249,8 +249,8 @@ cidrs:
     - 74.125.0.0/16
   ubuntuApt:
     # archive.ubuntu.com + security.ubuntu.com — Canonical's global CDN mirrors.
-    # These change more frequently than the others; prefer Cilium FQDN when
-    # enabling this category in regulated environments.
+    # These change more frequently than the others; prefer an egress zone
+    # when enabling this category in regulated environments.
     - 91.189.88.0/21
     - 185.125.190.0/24
   playwrightCdn:
@@ -348,6 +348,9 @@ Fails on a values key this chart no longer reads, naming its replacement.
 {{- $np := (.Values.networkPolicy | default dict).sandbox | default dict -}}
 {{- if hasKey $np "profileEgress" -}}
 {{- fail "networkPolicy.sandbox.profileEgress is now sandboxProfiles.profiles.<name>.extraEgress" -}}
+{{- end -}}
+{{- if hasKey $np "cilium" -}}
+{{- fail "networkPolicy.sandbox.cilium is removed: an egress zone (sandboxProfiles.profiles.<name>.egress) allows hosts by name" -}}
 {{- end -}}
 {{- if hasKey $np "excludedProfiles" -}}
 {{- fail "networkPolicy.sandbox.excludedProfiles is removed: the base sandbox policy leaves out exactly the sandboxProfiles profiles with egress" -}}
