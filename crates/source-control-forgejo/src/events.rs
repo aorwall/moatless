@@ -4,9 +4,9 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use moatless_ports::source_control::{
-    ConversationComment, HookTarget, InlineComment, InstalledHook, PullRequestEvent,
-    PullRequestEventKind, PullRequestEvents, Review, ReviewState, SourceControlError,
-    VerifiedDelivery, WebhookRejection, WebhookRequest,
+    CiRun, ConversationComment, HookTarget, InlineComment, InstalledHook, PullRequestEvent,
+    PullRequestEventKind, PullRequestEvents, PullRequests, RepositoryEvent, Review, ReviewState,
+    SourceControlError, VerifiedDelivery, WebhookRejection, WebhookRequest,
 };
 use moatless_source_control::rest::Method;
 use moatless_source_control::webhook::{json_body, required_header, verify_hmac_sha256};
@@ -23,23 +23,52 @@ const JSON: &str = "application/json";
 /// The most pages of reviews or comments one read follows.
 const MAX_PAGES: usize = 10;
 
-/// The hook events a pull request handler reads. `pull_request_review` covers
-/// the approved, rejected and comment reviews.
-const HOOK_EVENTS: &[&str] = &[
+/// The hook events Moatless reads, as an org hook created by hand must list
+/// them too (`docs/runbooks/forgejo-pull-request-events.md`).
+pub const HOOK_EVENTS: &[&str] = &[
+    "push",
+    "repository",
     "pull_request",
     "pull_request_sync",
     "pull_request_comment",
-    "pull_request_review",
+    "pull_request_review_approved",
+    "pull_request_review_rejected",
+    "pull_request_review_comment",
+    "action_run_failure",
+    "action_run_success",
+    "action_run_recover",
 ];
+
+/// The hook events that report a finished Forgejo Actions run.
+const ACTION_RUN_EVENTS: &[&str] = &[
+    "action_run_failure",
+    "action_run_success",
+    "action_run_recover",
+];
+
+/// The `run.event`s that run on a pull request and name it in their payload.
+const PULL_REQUEST_RUN_EVENTS: &[&str] = &["pull_request", "pull_request_target"];
 
 /// One Forgejo host's webhooks.
 pub struct ForgejoEvents {
     client: ForgejoClient,
+    /// The `actions_api` capability: a host without it is not asked for the
+    /// [`ACTION_RUN_EVENTS`], which an older Forgejo refuses.
+    actions: bool,
 }
 
 impl ForgejoEvents {
-    pub fn new(client: ForgejoClient) -> Self {
-        Self { client }
+    pub fn new(client: ForgejoClient, actions: bool) -> Self {
+        Self { client, actions }
+    }
+
+    /// The [`HOOK_EVENTS`] this host is asked for.
+    fn hook_events(&self) -> Vec<&'static str> {
+        HOOK_EVENTS
+            .iter()
+            .copied()
+            .filter(|event| self.actions || !ACTION_RUN_EVENTS.contains(event))
+            .collect()
     }
 
     fn pull_request_ref(&self, repo: &WireRepository, number: u64) -> Option<PullRequestRef> {
@@ -210,6 +239,170 @@ impl ForgejoEvents {
             HookTarget::Repository(repo) => format!("{}/hooks", repo_api(repo)),
         }
     }
+
+    fn repo(&self, full_name: &str) -> Option<SourceControlRepo> {
+        let (owner, name) = full_name.split_once('/')?;
+        Some(SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            self.client.host().to_ascii_lowercase(),
+            owner,
+            name,
+        ))
+    }
+
+    /// The finished Actions run an `action_run_*` webhook reports, as an event
+    /// on each pull request it ran for: the one a `pull_request` run names, the
+    /// open ones headed by a pushed branch, or the merged one a push to the
+    /// default branch came from. The last two are read as `token`.
+    async fn action_run(
+        &self,
+        delivery: &VerifiedDelivery,
+        token: Option<&str>,
+    ) -> Result<Vec<PullRequestEvent>, SourceControlError> {
+        let WireActionPayload { run } =
+            WireActionPayload::deserialize(&delivery.payload).map_err(|e| {
+                SourceControlError::Decode {
+                    label: "Forgejo action run webhook",
+                    source: Box::new(e),
+                }
+            })?;
+        let Some(repo) = self.repo(&run.repository.full_name) else {
+            return Ok(Vec::new());
+        };
+        let sender = run
+            .trigger_user
+            .as_ref()
+            .map_or_default(|user| user.login.clone());
+        let ci = |post_merge: bool| CiRun {
+            id: run.id,
+            name: run.workflow_id.clone(),
+            conclusion: run.status.clone(),
+            head_sha: run.commit_sha.clone(),
+            html_url: run.html_url.clone(),
+            post_merge,
+        };
+        let event =
+            |number: u64, title: &str, html_url: &str, author: Option<String>, ci: CiRun| {
+                PullRequestEvent {
+                    pull_request: PullRequestRef {
+                        provider: SourceControlProviderKind::Forgejo,
+                        host: repo.host().to_string(),
+                        owner: repo.owner().to_string(),
+                        repo: repo.name().to_string(),
+                        number,
+                    },
+                    sender: sender.clone(),
+                    author,
+                    title: title.to_string(),
+                    html_url: html_url.to_string(),
+                    activity: PullRequestEventKind::CiRun(ci),
+                }
+            };
+        if PULL_REQUEST_RUN_EVENTS.contains(&run.event.as_str()) {
+            let Ok(WireRunPullRequest {
+                pull_request: Some(pull),
+            }) = serde_json::from_str(&run.event_payload)
+            else {
+                return Ok(Vec::new());
+            };
+            let author = pull.user.as_ref().map(|user| user.login.clone());
+            return Ok(vec![event(
+                pull.number,
+                &pull.title,
+                &pull.html_url,
+                author,
+                ci(false),
+            )]);
+        }
+        let (Some(token), "push") = (token, run.event.as_str()) else {
+            return Ok(Vec::new());
+        };
+        let Ok(push) = serde_json::from_str::<WireRunPush>(&run.event_payload) else {
+            return Ok(Vec::new());
+        };
+        let Some(branch) = push.ref_name.strip_prefix("refs/heads/") else {
+            return Ok(Vec::new());
+        };
+        if branch == run.repository.default_branch {
+            let merged: Option<WirePull> = self
+                .client
+                .rest()
+                .get_json(
+                    &format!("{}/commits/{}/pull", repo_api(&repo), run.commit_sha),
+                    JSON,
+                    Some(token),
+                )
+                .await?;
+            return Ok(merged
+                .filter(|pull| pull.merged)
+                .map(|pull| {
+                    let author = pull.user.as_ref().map(|user| user.login.clone());
+                    event(pull.number, &pull.title, &pull.html_url, author, ci(true))
+                })
+                .into_iter()
+                .collect());
+        }
+        let open = crate::pull_requests::ForgejoPullRequests::new(self.client.clone())
+            .list_by_head(&repo, branch, token)
+            .await?;
+        Ok(open
+            .into_iter()
+            .map(|pull| {
+                event(
+                    pull.number,
+                    &pull.title,
+                    &pull.html_url,
+                    pull.author,
+                    ci(false),
+                )
+            })
+            .collect())
+    }
+
+    /// The failed commit statuses on `head_sha` updated after `since`, less
+    /// those of Forgejo Actions: its runs arrive as their own webhook, and a
+    /// status per job would tell a Task the same failure twice.
+    async fn failed_statuses(
+        &self,
+        repo: &SourceControlRepo,
+        head_sha: &str,
+        since: DateTime<Utc>,
+        token: &str,
+    ) -> Result<Vec<(Option<DateTime<Utc>>, CiRun)>, SourceControlError> {
+        if head_sha.is_empty() {
+            return Ok(Vec::new());
+        }
+        let statuses: Vec<WireStatus> = self
+            .client
+            .rest()
+            .get_pages(
+                &format!("{}/commits/{head_sha}/statuses", repo_api(repo)),
+                JSON,
+                Some(token),
+                MAX_PAGES,
+            )
+            .await?
+            .unwrap_or_default();
+        Ok(statuses
+            .into_iter()
+            .filter(|status| matches!(status.status.as_str(), "failure" | "error"))
+            .filter(|status| status.updated_at.is_some_and(|at| at > since))
+            .filter(|status| !status.target_url.contains("/actions/runs/"))
+            .map(|status| {
+                (
+                    status.updated_at,
+                    CiRun {
+                        id: status.id,
+                        name: status.context,
+                        conclusion: status.status,
+                        head_sha: head_sha.to_string(),
+                        html_url: status.target_url,
+                        post_merge: false,
+                    },
+                )
+            })
+            .collect())
+    }
 }
 
 /// What every event of one webhook shares.
@@ -257,17 +450,23 @@ impl PullRequestEvents for ForgejoEvents {
         let event_type = required_header(request, "x-forgejo-event-type")?.to_string();
         let payload = json_body(request)?;
         let expected = self.client.host().to_ascii_lowercase();
-        let found = payload
-            .pointer("/repository/html_url")
-            .and_then(serde_json::Value::as_str)
-            .and_then(url_host)
-            .unwrap_or_default();
+        // An `action_run_*` payload holds its repository under `run` alone.
+        let repository = payload
+            .get("repository")
+            .or_else(|| payload.pointer("/run/repository"));
+        let field = |name: &str| {
+            repository
+                .and_then(|repository| repository.get(name))
+                .and_then(serde_json::Value::as_str)
+        };
+        let found = field("html_url").and_then(url_host).unwrap_or_default();
         if found != expected {
             return Err(WebhookRejection::HostMismatch { expected, found });
         }
         Ok(VerifiedDelivery {
             delivery_id,
             event_type,
+            repository: field("full_name").map(str::to_string),
             payload,
         })
     }
@@ -277,6 +476,12 @@ impl PullRequestEvents for ForgejoEvents {
         delivery: &VerifiedDelivery,
         token: Option<&str>,
     ) -> Result<Vec<PullRequestEvent>, SourceControlError> {
+        if ACTION_RUN_EVENTS.contains(&delivery.event_type.as_str()) {
+            return self.action_run(delivery, token).await;
+        }
+        if delivery.payload.get("pull_request").is_none() {
+            return Ok(Vec::new());
+        }
         let payload = WirePayload::deserialize(&delivery.payload).map_err(|e| {
             SourceControlError::Decode {
                 label: "Forgejo webhook",
@@ -325,6 +530,34 @@ impl PullRequestEvents for ForgejoEvents {
             _ => return Ok(Vec::new()),
         };
         Ok(vec![header.event(&header.sender, activity)])
+    }
+
+    fn repository_event(&self, delivery: &VerifiedDelivery) -> Option<RepositoryEvent> {
+        let repo = self.repo(delivery.repository.as_deref()?)?;
+        let field = |pointer: &str| {
+            delivery
+                .payload
+                .pointer(pointer)
+                .and_then(serde_json::Value::as_str)
+        };
+        match delivery.event_type.as_str() {
+            "push" => {
+                let default_branch = field("/repository/default_branch")?;
+                let head_sha = field("/after")?;
+                (field("/ref")? == format!("refs/heads/{default_branch}")
+                    && !head_sha.is_empty()
+                    && !head_sha.bytes().all(|b| b == b'0'))
+                .then(|| RepositoryEvent::DefaultBranchPushed {
+                    repo,
+                    head_sha: head_sha.to_string(),
+                })
+            }
+            "repository" => Some(RepositoryEvent::Changed {
+                repo,
+                action: field("/action")?.to_string(),
+            }),
+            _ => None,
+        }
     }
 
     async fn since(
@@ -381,6 +614,12 @@ impl PullRequestEvents for ForgejoEvents {
                 events.push((at, event));
             }
         }
+        for (at, ci) in self
+            .failed_statuses(&repo, &pull.head.sha, since, token)
+            .await?
+        {
+            events.push((at, header.event("", PullRequestEventKind::CiRun(ci))));
+        }
         events.sort_by_key(|(at, _)| *at);
         Ok(events.into_iter().map(|(_, event)| event).collect())
     }
@@ -422,7 +661,7 @@ impl PullRequestEvents for ForgejoEvents {
                 &json!({
                     "type": "forgejo",
                     "active": true,
-                    "events": HOOK_EVENTS,
+                    "events": self.hook_events(),
                     "config": { "url": url, "content_type": "json", "secret": secret },
                 }),
             )
@@ -485,6 +724,62 @@ pub(crate) struct WireRef {
 #[derive(Deserialize)]
 struct WireRepository {
     full_name: String,
+    #[serde(default)]
+    default_branch: String,
+}
+
+/// An `action_run_*` webhook: see `docs/guides/forgejo-webhooks.md`.
+#[derive(Deserialize)]
+struct WireActionPayload {
+    run: WireActionRun,
+}
+
+#[derive(Deserialize)]
+struct WireActionRun {
+    id: u64,
+    /// The workflow's file name, such as `ci.yml`.
+    #[serde(default)]
+    workflow_id: String,
+    repository: WireRepository,
+    #[serde(default)]
+    trigger_user: Option<WireUser>,
+    #[serde(default)]
+    commit_sha: String,
+    /// What triggered the run: `push`, `pull_request`, `schedule`, ...
+    #[serde(default)]
+    event: String,
+    /// The triggering event's own webhook payload, as a JSON string.
+    #[serde(default)]
+    event_payload: String,
+    /// `success`, `failure` or `cancelled` once finished.
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    html_url: String,
+}
+
+#[derive(Deserialize)]
+struct WireRunPullRequest {
+    pull_request: Option<WirePull>,
+}
+
+#[derive(Deserialize)]
+struct WireRunPush {
+    #[serde(rename = "ref", default)]
+    ref_name: String,
+}
+
+#[derive(Deserialize)]
+struct WireStatus {
+    id: u64,
+    #[serde(default)]
+    context: String,
+    #[serde(default)]
+    status: String,
+    #[serde(default)]
+    target_url: String,
+    #[serde(default)]
+    updated_at: Option<DateTime<Utc>>,
 }
 
 #[derive(Deserialize)]
@@ -638,7 +933,17 @@ mod tests {
                 None,
             )
             .unwrap(),
+            true,
         )
+    }
+
+    #[test]
+    fn a_host_without_actions_is_not_asked_for_run_events() {
+        let mut older = events("git.example.com");
+        older.actions = false;
+        assert!(older.hook_events().contains(&"push"));
+        assert!(!older.hook_events().contains(&"action_run_failure"));
+        assert_eq!(events("git.example.com").hook_events(), HOOK_EVENTS);
     }
 
     fn fixture(name: &str) -> Vec<u8> {
@@ -749,5 +1054,79 @@ mod tests {
         assert_eq!(comment.path, "src/lib.txt");
         assert_eq!(comment.line, Some(3));
         assert_eq!(comment.review_id, Some(3));
+    }
+
+    #[tokio::test]
+    async fn a_failed_pull_request_run_reads_as_ci_on_its_pull_request() {
+        let events = events("localhost:3443");
+        let delivery = events
+            .verify(
+                &signed(
+                    fixture("action_run_failure_pull_request"),
+                    "action_run_failure",
+                ),
+                "s3cret",
+            )
+            .unwrap();
+        assert_eq!(delivery.repository.as_deref(), Some("moatless-e2e/skills"));
+        let read = events.normalize(&delivery, None).await.unwrap();
+        assert_eq!(read.len(), 1);
+        assert_eq!(read[0].pull_request.number, 1);
+        assert_eq!(read[0].sender, "moatless-admin");
+        assert_eq!(read[0].author.as_deref(), Some("moatless-admin"));
+        let PullRequestEventKind::CiRun(ci) = &read[0].activity else {
+            panic!("expected a CI run, got {:?}", read[0].activity);
+        };
+        assert_eq!(ci.name, "ci.yml");
+        assert_eq!(ci.conclusion, "failure");
+        assert_eq!(ci.head_sha, "186b54ca28770c5c56341c4e6d8566cd4cd142fc");
+        assert!(!ci.post_merge);
+        assert_eq!(events.repository_event(&delivery), None);
+    }
+
+    /// A push run names no pull request: without a token to look one up,
+    /// nothing is read from it.
+    #[tokio::test]
+    async fn a_push_run_without_a_token_reads_as_nothing() {
+        let events = events("localhost:3443");
+        let delivery = events
+            .verify(
+                &signed(fixture("action_run_failure_push"), "action_run_failure"),
+                "s3cret",
+            )
+            .unwrap();
+        assert!(events.normalize(&delivery, None).await.unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_default_branch_push_and_a_new_repository_are_repository_events() {
+        let events = events("localhost:3443");
+        let push = events
+            .verify(&signed(fixture("push_default_branch"), "push"), "s3cret")
+            .unwrap();
+        let repo = SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            "localhost:3443",
+            "moatless-e2e",
+            "skills",
+        );
+        assert_eq!(
+            events.repository_event(&push),
+            Some(RepositoryEvent::DefaultBranchPushed {
+                repo,
+                head_sha: "fed4bd4ac2f1280697525c6db48d4e5cb3351f5d".into(),
+            })
+        );
+        let created = events
+            .verify(
+                &signed(fixture("repository_created"), "repository"),
+                "s3cret",
+            )
+            .unwrap();
+        assert!(matches!(
+            events.repository_event(&created),
+            Some(RepositoryEvent::Changed { action, repo })
+                if action == "created" && repo.name() == "created-for-hook"
+        ));
     }
 }

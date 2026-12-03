@@ -1,0 +1,39 @@
+{
+  "action": "failure",
+  "run": {
+    "id": 1,
+    "title": "add failing ci",
+    "repository": {
+      "id": 1,
+      "name": "skills",
+      "full_name": "moatless-e2e/skills",
+      "html_url": "https://localhost:3443/moatless-e2e/skills",
+      "default_branch": "main",
+      "private": true
+    },
+    "workflow_id": "ci.yml",
+    "index_in_repo": 1,
+    "trigger_user": {
+      "id": 1,
+      "login": "moatless-admin",
+      "html_url": "https://localhost:3443/moatless-admin"
+    },
+    "ScheduleID": 0,
+    "prettyref": "main",
+    "is_ref_deleted": false,
+    "commit_sha": "55f18fe91fc27bf7fde3ef38fd56d7d1f3fe9743",
+    "is_fork_pull_request": false,
+    "need_approval": false,
+    "approved_by": 0,
+    "event": "push",
+    "event_payload": "{\"ref\":\"refs/heads/main\",\"before\":\"d0b9ba4d3399f50e7f03567fcfce7327227ecb22\",\"after\":\"55f18fe91fc27bf7fde3ef38fd56d7d1f3fe9743\"}",
+    "trigger_event": "push",
+    "status": "failure",
+    "started": "2026-12-03T12:00:38Z",
+    "stopped": "2026-12-03T12:00:38Z",
+    "created": "2026-12-03T12:00:38Z",
+    "updated": "2026-12-03T12:00:38Z",
+    "html_url": "https://localhost:3443/moatless-e2e/skills/actions/runs/1"
+  },
+  "prior_status": "running"
+}

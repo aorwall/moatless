@@ -22,6 +22,11 @@ repository, user and pull request fields no handler reads.
   | Review with comments       | `pull_request_comment`  | `pull_request_review_comment`   |
   | Review requesting changes  | `pull_request_rejected` | `pull_request_review_rejected`  |
   | Approving review           | `pull_request_approved` | `pull_request_review_approved`  |
+  | Push to a PR's branch      | `pull_request`          | `pull_request_sync`             |
+  | Push to any branch         | `push`                  | `push`                          |
+  | Repository created         | `repository`            | `repository`                    |
+  | Actions run failed         | `action_run_failure`    | `action_run_failure`            |
+  | Actions run succeeded      | `action_run_success`    | `action_run_success`            |
 
 ## Review payloads carry no inline comment
 
@@ -54,8 +59,47 @@ Forgejo 15's hook events are `create`, `delete`, `fork`, `push`, `issues`,
 `action_run_recover`, `action_run_success`.
 
 There is no `status`, `check_run`, `check_suite`, `workflow_run` or
-`workflow_job` event. A run's outcome arrives only as the three
-`action_run_*` events (not captured here), or is polled from the Actions API.
+`workflow_job` event. A Forgejo Actions run's outcome arrives as the three
+`action_run_*` events; a commit status another CI posts arrives as no event at
+all, and is read from `GET /repos/{owner}/{repo}/commits/{ref}/statuses` and
+`/commits/{ref}/status` (the combined state).
+
+A hook's `events` take the names above. `pull_request` alone subscribes the
+whole pull request group, and `pull_request_comment` also subscribes
+`pull_request_review_comment`; `status` and `pull_request_review` are refused.
+
+## Actions run payloads
+
+`action_run_failure`, `_success` and `_recover` share one shape, unlike every
+other event: the top-level keys are only `action`, `run` and `prior_status`.
+There is no top-level `repository` or `sender`.
+
+- `run.repository` is the repository (`full_name`, `html_url`,
+  `default_branch`), and `run.trigger_user.login` the user who caused it.
+- `run.workflow_id` is the workflow's file name (`ci.yml`), `run.title` the
+  commit or pull request title, and `run.index_in_repo` the number the run's
+  page shows. `run.html_url` is `.../actions/runs/{index}`.
+- `run.status` is the outcome: `success`, `failure`, or `cancelled`. A
+  cancelled run arrives as `action_run_failure`.
+- `run.commit_sha` is the commit run, `run.event` (and `trigger_event`) what
+  triggered it: `push`, `pull_request`, `pull_request_target`.
+- `run.event_payload` is the triggering event's own payload, as a JSON string.
+  For a pull request run it holds `pull_request`, so the pull request is known
+  without a call. For a push it holds `ref`; the pull requests are read back
+  with `GET /repos/{owner}/{repo}/commits/{sha}/pull` (the one merged on a
+  default-branch push) or the open pull requests whose head is that branch.
+- `prior_status` is the status before the run finished, usually `running` or
+  `waiting`.
+
+`action_run_recover` was not observed: neither a failed run followed by a
+passing one on the same branch nor a fixed pull request produced one, so a
+recovery reads as `action_run_success`. Actions also posts a commit status per
+job (context `{workflow} / {job} ({event})`, `target_url`
+`.../actions/runs/{index}/jobs/{n}`), which a reader of statuses must not count
+twice.
+
+`fixtures/webhooks/` has a failed pull request run, a failed and a passing
+push run on `main`, a default-branch `push` and a `repository` creation.
 
 ## Actions API
 
@@ -66,6 +110,9 @@ There is no `status`, `check_run`, `check_suite`, `workflow_run` or
 12.0.
 
 ## Reproducing
+
+The script also starts a `forgejo-runner` labelled `host`, so a workflow with
+`runs-on: host` and `shell: sh` steps runs in the runner's own container.
 
 ```bash
 eval "$(scripts/forgejo-test-instance.sh start)"

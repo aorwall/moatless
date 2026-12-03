@@ -507,6 +507,20 @@ impl ApiClient {
             .await
     }
 
+    /// GET `/api/v1/repositories/owners/{provider}/{host}/{owner}`
+    pub async fn list_owner_repositories(
+        &self,
+        provider: &str,
+        host: &str,
+        owner: &str,
+    ) -> Result<moatless_workspace_types::schemas::repository::OwnerRepositoriesResponse, ApiError>
+    {
+        self.get(&format!(
+            "/api/v1/repositories/owners/{provider}/{host}/{owner}"
+        ))
+        .await
+    }
+
     /// POST /api/v1/repositories/{repo_id}/sync-config
     pub async fn sync_config(
         &self,

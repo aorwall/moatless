@@ -6,7 +6,7 @@ use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::workspace_identity_grants::{WorkspaceIdentityGrant, WorkspaceIdentityGrants};
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
-use moatless_types::source_control::SourceControlAccount;
+use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
 use serde_json::json;
 use sqlx::PgPool;
 
@@ -97,7 +97,10 @@ async fn a_listing_registers_new_repositories_and_removes_departed_ones(pool: Pg
     seed_global(&pool, "repo-old", "https://github.com/acme/old").await;
     let sync = org_sync(&pool, &github, WorkspaceIdentityGrants::default());
 
-    let summary = sync.sync_org("acme").await.unwrap();
+    let summary = sync
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
+        .await
+        .unwrap();
 
     assert_eq!((summary.registered, summary.removed), (1, 2), "{summary:?}");
     assert!(summary.failed.is_empty(), "{summary:?}");
@@ -121,7 +124,10 @@ async fn a_listing_registers_new_repositories_and_removes_departed_ones(pool: Pg
         );
     }
 
-    let again = sync.sync_org("acme").await.unwrap();
+    let again = sync
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
+        .await
+        .unwrap();
     assert_eq!(again, OrgSyncSummary::default());
 }
 
@@ -139,7 +145,7 @@ async fn a_repository_a_narrowed_listing_omits_is_kept(pool: PgPool) {
     seed_global(&pool, "repo-api", "https://github.com/acme/api").await;
 
     let summary = org_sync(&pool, &github, WorkspaceIdentityGrants::default())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 
@@ -165,7 +171,7 @@ async fn a_user_account_lists_its_private_repositories_through_its_own_token(poo
     seed_global(&pool, "repo-old", "https://github.com/acme/old").await;
 
     let summary = org_sync(&pool, &github, WorkspaceIdentityGrants::default())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 
@@ -189,7 +195,7 @@ async fn another_users_public_listing_removes_nothing(pool: PgPool) {
     seed_global(&pool, "repo-private", "https://github.com/acme/private").await;
 
     let summary = org_sync(&pool, &github, WorkspaceIdentityGrants::default())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 
@@ -209,7 +215,7 @@ async fn a_soft_deleted_repository_is_not_registered_again(pool: PgPool) {
         .unwrap();
 
     let summary = org_sync(&pool, &github, WorkspaceIdentityGrants::default())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 
@@ -235,7 +241,7 @@ async fn a_granted_identity_in_git_reaches_the_registered_workspace(pool: PgPool
     }]);
 
     org_sync(&pool, &github, grants.clone())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 
@@ -270,7 +276,7 @@ async fn an_entry_that_places_no_repository_syncs_a_blank_workspace(pool: PgPool
     );
 
     org_sync(&pool, &github, WorkspaceIdentityGrants::default())
-        .sync_org("acme")
+        .sync_org(&SourceControlOwner::parse("acme").unwrap())
         .await
         .unwrap();
 

@@ -223,9 +223,9 @@ impl WorkspaceIdentityGrants {
 /// The org sync and identity grant settings.
 #[derive(Debug, Clone, Default)]
 pub struct WorkspaceSyncConfig {
-    /// `GITHUB_ORG_SYNC_ORGS`: the GitHub organizations (or users) whose
-    /// repositories are registered as global repositories. Empty disables the
-    /// org sync.
+    /// `GITHUB_ORG_SYNC_ORGS`: the organizations (or users) whose
+    /// repositories are registered as global repositories, each a bare GitHub
+    /// owner or `<provider>:<host>/<owner>`. Empty disables the org sync.
     pub github_orgs: Vec<String>,
     /// `GITHUB_ORG_SYNC_USER_ID`: the user whose GitHub credential lists the
     /// organizations, recorded as the creator of each repository it registers.

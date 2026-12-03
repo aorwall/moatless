@@ -6,18 +6,25 @@
 
 use std::fmt::Write as _;
 
-use moatless_ports::source_control::{PullRequestEvent, PullRequestEventKind, ReviewState};
+use moatless_ports::source_control::{CiRun, PullRequestEvent, PullRequestEventKind, ReviewState};
 use moatless_types::adapter::{AdapterKind, Audience, InboundMessage};
 use moatless_types::loops::SubscriptionMatch;
+use tracing::warn;
 
 use moatless_adapter_model::error::AdapterError;
 use moatless_types::adapter::AdapterConnection;
 
-use super::config::{FilterKey, MERGE_CONFLICT, inbound_event};
+use super::config::{
+    CHECK_RUN_TRIGGER, CreateOn, FilterKey, GithubPrRuleConfig, MERGE_CONFLICT, POST_MERGE,
+    inbound_event,
+};
 use super::router::PullRequestRouter;
-use super::routing::{PrCloseInfo, delivery_only_rule};
+use super::routing::{Pickup, PrCloseInfo, delivery_only_rule};
 use super::subject::PullRequestSubject;
-use super::text::{ReviewCommentText, issue_comment_text, review_comment_text};
+use super::text::{
+    CiRunText, ReviewCommentText, ci_run_text, issue_comment_text, pr_opened_text,
+    review_comment_text,
+};
 use super::{external_id, reply_keys};
 
 /// What one [`PullRequestEvent`] does to the Tasks bound to its pull request.
@@ -30,6 +37,50 @@ pub enum Inbound {
     Close(PrCloseInfo),
     /// Nothing a bound Task is told about.
     Ignore,
+}
+
+/// A conclusion a CI run reports nothing about the change by: a run cancelled
+/// by hand or by a newer push.
+fn says_nothing(conclusion: &str) -> bool {
+    matches!(conclusion, "cancelled" | "skipped")
+}
+
+/// What a finished CI run does under `rule`: opens the loop's Task when it is
+/// the loop's trigger, and tells the Task that wrote the change of a failure,
+/// on its head or on the base branch after the merge, and of a pass only
+/// under `notify_on_success`.
+/// `None` for a run nobody is told about.
+fn ci_run_event(
+    rule: &SubscriptionMatch,
+    subject: &PullRequestSubject,
+    ci: &CiRun,
+) -> Option<(String, &'static str, Audience)> {
+    let config = GithubPrRuleConfig::from_rule(rule);
+    if !ci.post_merge
+        && !rule.is_delivery_only()
+        && config.create_on == CreateOn::CheckRun
+        && config.check_run.matches_ci(&ci.name, &ci.conclusion)
+    {
+        return Some((
+            external_id::check_run_trigger(subject, &ci.head_sha),
+            CHECK_RUN_TRIGGER,
+            Audience::Everyone,
+        ));
+    }
+    if says_nothing(&ci.conclusion) {
+        return None;
+    }
+    let failed = ci.conclusion != "success";
+    if !failed && !config.notify_on_success {
+        return None;
+    }
+    if ci.post_merge {
+        let id = external_id::ci_post_merge(subject, &ci.head_sha, &ci.name);
+        return Some((id, POST_MERGE, Audience::SubjectProducer));
+    }
+    let id = external_id::ci_run(subject, &ci.head_sha, &ci.name);
+    let event_name = if failed { "check_run" } else { "check_suite" };
+    Some((id, event_name, Audience::SubjectProducer))
 }
 
 /// `event` as [`Inbound`], attributed to `user_id`. `frontend_url` finds a
@@ -67,8 +118,62 @@ pub fn inbound(
         event: Some(inbound_event(event_name)),
     };
     let (mut message, event_name) = match &event.activity {
-        PullRequestEventKind::Opened { .. } | PullRequestEventKind::Reopened => {
-            return Inbound::Ignore;
+        PullRequestEventKind::Opened {
+            head_ref, base_ref, ..
+        } => {
+            let author = event.author.as_deref().unwrap_or(sender);
+            let text = pr_opened_text(
+                number,
+                &event.title,
+                author,
+                head_ref,
+                base_ref,
+                &event.html_url,
+            );
+            let msg = message(text, external_id::pr_opened(&subject), "pull_request");
+            (msg, "pull_request")
+        }
+        PullRequestEventKind::Reopened => {
+            let mut text = format!("**@{sender}** reopened PR #{number}\n");
+            if !event.html_url.is_empty() {
+                let _ = writeln!(text, "{}", event.html_url);
+            }
+            let msg = message(
+                text,
+                external_id::pr_event("reopened", &subject, None),
+                "pull_request",
+            );
+            (msg, "pull_request")
+        }
+        PullRequestEventKind::CiRun(ci) => {
+            let Some((external_event_id, event_name, audience)) = ci_run_event(rule, &subject, ci)
+            else {
+                return Inbound::Ignore;
+            };
+            let mut text = ci_run_text(&CiRunText {
+                number,
+                name: &ci.name,
+                conclusion: &ci.conclusion,
+                head_sha: &ci.head_sha,
+                html_url: &ci.html_url,
+                post_merge: ci.post_merge,
+            });
+            if event_name == CHECK_RUN_TRIGGER {
+                text = format!(
+                    "{}\n{text}",
+                    pr_opened_text(
+                        number,
+                        &event.title,
+                        event.author.as_deref().unwrap_or(sender),
+                        "",
+                        "",
+                        &event.html_url,
+                    )
+                );
+            }
+            let mut msg = message(text, external_event_id, event_name);
+            msg.audience = audience;
+            (msg, event_name)
         }
         PullRequestEventKind::Closed { merged } => {
             return Inbound::Close(PrCloseInfo {
@@ -203,10 +308,26 @@ pub fn inbound(
 }
 
 impl PullRequestRouter {
+    /// The loop `connection` delivers `repository`'s (`owner/repo`) events
+    /// to: the oldest runnable one synced for it against this connection.
+    async fn loop_for(
+        &self,
+        connection: &AdapterConnection,
+        repository: &str,
+    ) -> Result<Option<SubscriptionMatch>, AdapterError> {
+        Ok(self
+            .loops
+            .subscriptions_for_source(connection.adapter_kind.as_str(), repository)
+            .await
+            .map_err(moatless_adapter_model::error::SharedAdapterError::from)?
+            .into_iter()
+            .find(|rule| rule.connection_id == connection.id))
+    }
+
     /// Deliver `event` to the Tasks bound to its pull request under
-    /// `connection`. No loop opens a Task from it: loop triggers on these
-    /// providers are not wired yet.
-    /// `delivery_id` is the webhook's, `None` for a polled event; see [`inbound`].
+    /// `connection`, opening one when the repository's loop is triggered by
+    /// it. `delivery_id` is the webhook's, `None` for a polled event; see
+    /// [`inbound`].
     pub async fn deliver(
         &self,
         connection: &AdapterConnection,
@@ -215,10 +336,11 @@ impl PullRequestRouter {
         frontend_url: &str,
     ) -> Result<(), AdapterError> {
         let pull_request = &event.pull_request;
-        let rule = delivery_only_rule(
-            connection,
-            &format!("{}/{}", pull_request.owner, pull_request.repo),
-        );
+        let repository = format!("{}/{}", pull_request.owner, pull_request.repo);
+        let rule = match self.loop_for(connection, &repository).await? {
+            Some(rule) => rule,
+            None => delivery_only_rule(connection, &repository),
+        };
         let subject = PullRequestSubject::from_ref(pull_request.clone());
         let user_id = super::sender::resolve_sender_user(
             &subject.identity_key(),
@@ -230,8 +352,18 @@ impl PullRequestRouter {
         .await;
         match inbound(event, delivery_id, &rule, user_id, frontend_url) {
             Inbound::Message { message, filter } => {
-                self.route_event(connection, Some(&rule), &filter, *message)
-                    .await?;
+                if let Some(Pickup::Failed(reason)) = self
+                    .route_event(connection, Some(&rule), &filter, *message)
+                    .await?
+                {
+                    warn!(
+                        loop_id = %rule.id,
+                        pull_request = %pull_request.repository(),
+                        number = pull_request.number,
+                        %reason,
+                        "A loop could not open a Task for a pull request event"
+                    );
+                }
             }
             Inbound::Close(info) => self.close_subject(&rule, &info, false).await?,
             Inbound::Ignore => {}
@@ -303,6 +435,30 @@ mod tests {
         let subject = PullRequestSubject::from_thread_properties(&message.thread_properties)
             .expect("the message names its pull request");
         assert_eq!(subject.key(), "forgejo:git.example.com/o/r#7");
+    }
+
+    #[test]
+    fn a_passing_run_is_heard_only_under_notify_on_success_even_after_a_merge() {
+        let subject =
+            PullRequestSubject::from_ref(event(PullRequestEventKind::Reopened).pull_request);
+        let run = |conclusion: &str, post_merge| CiRun {
+            id: 1,
+            name: "ci.yml".into(),
+            conclusion: conclusion.into(),
+            head_sha: "abc".into(),
+            html_url: String::new(),
+            post_merge,
+        };
+        let mut rule = rule();
+        let heard = |rule: &SubscriptionMatch, conclusion: &str, post_merge| {
+            ci_run_event(rule, &subject, &run(conclusion, post_merge)).map(|event| event.1)
+        };
+        assert_eq!(heard(&rule, "success", true), None);
+        assert_eq!(heard(&rule, "success", false), None);
+        assert_eq!(heard(&rule, "failure", true), Some(POST_MERGE));
+        rule.notify_on_success = true;
+        assert_eq!(heard(&rule, "success", true), Some(POST_MERGE));
+        assert_eq!(heard(&rule, "success", false), Some("check_suite"));
     }
 
     #[test]

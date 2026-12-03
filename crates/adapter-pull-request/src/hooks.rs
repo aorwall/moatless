@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use moatless_adapter_model::connections::ConnectionRouting;
+use moatless_adapter_model::connections::{ConnectionRouting, INSTANCE_CONNECTION};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_ports::source_control::{HookTarget, InstalledHook};
 use moatless_source_control::SourceControlDrivers;
@@ -12,9 +12,6 @@ use moatless_types::adapter::{AdapterConnection, AdapterKind};
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 
 use super::webhook::BOT_USER_ID_KEY;
-
-/// The `connection_kind` of a connection keyed by an instance's host.
-pub const INSTANCE_CONNECTION: &str = "instance";
 
 /// What [`HookProvisioning::install`] did.
 #[derive(Debug, Clone, PartialEq, Eq)]

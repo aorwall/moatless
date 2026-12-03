@@ -24,6 +24,7 @@ use moatless_core::http_auth::UserTokenVerifier;
         handlers::get_repository,
         handlers::update_repository,
         handlers::delete_repository,
+        handlers::list_owner_repositories,
     )
 )]
 pub struct RepositoryApiDoc;
@@ -53,6 +54,7 @@ where
             handlers::update_repository,
             handlers::delete_repository
         ))
+        .routes(routes!(handlers::list_owner_repositories))
         .with_state(state)
         .split_for_parts();
 

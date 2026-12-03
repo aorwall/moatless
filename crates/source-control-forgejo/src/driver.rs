@@ -171,8 +171,10 @@ impl DriverFactory for ForgejoDriverFactory {
             warn!(host, reported = ?reported, "Forgejo host reports no readable version");
         }
         let version = version.filter(|v| v.major > 1);
+        let definition = narrowed(self.definition.clone(), version);
+        let actions = definition.capabilities.actions_api;
         Ok(SourceControlDriver {
-            definition: narrowed(self.definition.clone(), version),
+            definition,
             host: host.to_string(),
             source_control: Arc::new(ForgejoSourceControl::new(
                 client.clone(),
@@ -180,7 +182,7 @@ impl DriverFactory for ForgejoDriverFactory {
             )),
             pull_requests: Some(Arc::new(ForgejoPullRequests::new(client.clone()))),
             pull_request_reviews: Some(Arc::new(ForgejoPullRequestReviews::new(client.clone()))),
-            events: Some(Arc::new(ForgejoEvents::new(client))),
+            events: Some(Arc::new(ForgejoEvents::new(client, actions))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),
             }),

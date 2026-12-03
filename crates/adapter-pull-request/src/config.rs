@@ -125,8 +125,14 @@ pub struct CheckRunTriggerConfig {
 impl CheckRunTriggerConfig {
     /// Whether a completed check run with these facts triggers the loop.
     pub fn matches(&self, name: &str, app_id: Option<u64>, conclusion: &str) -> bool {
+        app_id.is_some_and(|id| self.app_ids.contains(&id)) && self.matches_ci(name, conclusion)
+    }
+
+    /// Whether a finished run of the provider's own CI triggers the loop.
+    /// `app_ids` is not read: such a run, a Forgejo Actions run, comes from no
+    /// App, and its signed webhook is what vouches for it.
+    pub fn matches_ci(&self, name: &str, conclusion: &str) -> bool {
         self.names.iter().any(|n| n == name)
-            && app_id.is_some_and(|id| self.app_ids.contains(&id))
             && self
                 .conclusions
                 .as_ref()

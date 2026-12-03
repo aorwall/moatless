@@ -47,7 +47,6 @@ pub use moatless_adapter_pull_request::own_event;
 use moatless_adapter_pull_request::{config, external_id, reply_keys, routing, subject};
 
 pub use auth::pull_request_credits;
-pub use ingress::{DEFAULT_BRANCH_PUSH, REPOSITORY_CHANGE};
 pub use text::{PullRequestCredits, credit_driver, credit_pull_request};
 
 mod mutations;

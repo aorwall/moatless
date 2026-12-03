@@ -10,7 +10,9 @@ use std::sync::Arc;
 use futures::FutureExt;
 use tracing::{debug, warn};
 
-use moatless_adapter_model::connections::ConnectionLookup;
+use moatless_adapter_model::connections::{
+    ConnectionLookup, DEFAULT_BRANCH_PUSH, REPOSITORY_CHANGE,
+};
 use moatless_adapter_model::delivery::AdapterDeliveryRequest;
 use moatless_adapter_model::delivery::DeliveryAdmission;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
@@ -449,14 +451,6 @@ pub(crate) async fn receive(
         event_type: event_type.to_string(),
     })
 }
-
-/// The `event_type` a default-branch push is recorded under, per repository,
-/// with the pushed sha.
-pub const DEFAULT_BRANCH_PUSH: &str = "push";
-
-/// The `event_type` a repository created, renamed, transferred, deleted or
-/// otherwise changed is recorded under, per repository, with the action.
-pub const REPOSITORY_CHANGE: &str = "repository";
 
 /// Record a [`DEFAULT_BRANCH_PUSH`] or [`REPOSITORY_CHANGE`] on the
 /// connection that delivered it, keyed by `owner/repo`.

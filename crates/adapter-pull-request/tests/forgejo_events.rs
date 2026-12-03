@@ -1,6 +1,7 @@
-//! A pull request's inline comment through a real Forgejo's webhook, the
-//! Task's reply on the same file and line, and the reply's own webhook naming
-//! the Task, so it does not echo. Runs when `FORGEJO_E2E_HOST` is set
+//! A real Forgejo's webhooks: an inline comment, the Task's reply on the same
+//! file and line, and the reply's own webhook naming the Task, so it does not
+//! echo; and a new pull request and its failed workflow run, each what a loop
+//! opens a Task on. Runs when `FORGEJO_E2E_HOST` is set
 //! (`scripts/forgejo-test-instance.sh start`); the instance must reach this
 //! process at `FORGEJO_E2E_HOOK_HOST` (default `host.docker.internal`).
 
@@ -26,7 +27,7 @@ use moatless_adapter_model::test_support::{
 };
 use moatless_adapter_pull_request::driver::DriverPullRequestAdapter;
 use moatless_adapter_pull_request::inbound::{Inbound, inbound};
-use moatless_adapter_pull_request::routing::delivery_only_rule;
+use moatless_adapter_pull_request::routing::{delivery_only_rule, opens_task};
 use moatless_adapter_pull_request::subject::PullRequestSubject;
 use moatless_adapter_pull_request::webhook::DriverWebhookIngress;
 use moatless_ports::identity::MockGitHostTokenIssuer;
@@ -155,11 +156,19 @@ struct Receiver {
 
 impl Receiver {
     async fn until(&mut self, wanted: impl Fn(&PullRequestEvent) -> bool) -> PullRequestEvent {
-        let deadline = tokio::time::Instant::now() + Duration::from_secs(60);
+        self.within(Duration::from_secs(60), wanted).await
+    }
+
+    async fn within(
+        &mut self,
+        wait: Duration,
+        wanted: impl Fn(&PullRequestEvent) -> bool,
+    ) -> PullRequestEvent {
+        let deadline = tokio::time::Instant::now() + wait;
         loop {
             let request = tokio::time::timeout_at(deadline, self.hooks.recv())
                 .await
-                .expect("Forgejo delivered the webhook within a minute")
+                .unwrap_or_else(|_| panic!("Forgejo delivered the webhook within {wait:?}"))
                 .expect("the listener is running");
             self.ingress
                 .receive(
@@ -232,28 +241,11 @@ async fn an_inline_comment_reaches_the_task_and_its_reply_lands_on_the_same_line
         return;
     };
     let pulls = instance.pulls();
-    let events = instance.events();
 
     // A pull request of its own, so reruns against one instance never meet
     // an earlier run's comments.
     let branch = format!("events-{}", Utc::now().timestamp_millis());
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "a test client: connect_timeout and timeout are set below"
-    )]
-    let client = reqwest::Client::builder()
-        .connect_timeout(Duration::from_secs(10))
-        .timeout(Duration::from_secs(30))
-        .add_root_certificate(
-            reqwest::Certificate::from_pem(
-                std::fs::read(std::env::var("FORGEJO_E2E_CA").unwrap())
-                    .unwrap()
-                    .as_slice(),
-            )
-            .unwrap(),
-        )
-        .build()
-        .unwrap();
+    let client = client();
     let api = format!(
         "https://{}/api/v1/repos/{}/{}",
         instance.host,
@@ -307,37 +299,7 @@ async fn an_inline_comment_reaches_the_task_and_its_reply_lands_on_the_same_line
     };
 
     // The hook the backend's provisioning installs, delivering here.
-    let (port, hooks) = listen().await;
-    let hook_host =
-        std::env::var("FORGEJO_E2E_HOOK_HOST").unwrap_or_else(|_| "host.docker.internal".into());
-    let url = format!(
-        "http://{hook_host}:{port}/api/v1/adapters/forgejo/{}/webhook",
-        instance.host
-    );
-    events
-        .install_hook(
-            &HookTarget::Repository(instance.repo.clone()),
-            &url,
-            SECRET,
-            &instance.token,
-        )
-        .await
-        .unwrap();
-    let mut conn = connection("conn_forgejo", AdapterKind::Forgejo, &instance.host);
-    conn.webhook_secret = Some(SECRET.into());
-    let admission = Arc::new(FakeAdmission::new(FakeAdmissionAnswer::Admitted));
-    let mut receiver = Receiver {
-        instance_host: instance.host.clone(),
-        hooks,
-        ingress: DriverWebhookIngress::new(
-            Arc::new(InMemoryConnections::new(vec![conn.clone()])),
-            instance.drivers.clone(),
-            admission.clone(),
-        ),
-        admission,
-        events: events.clone(),
-        token: instance.token.clone(),
-    };
+    let (mut receiver, conn) = receive(&instance).await;
 
     // A reviewer's inline comment arrives as a message for the Task.
     let posted = pulls
@@ -421,4 +383,191 @@ async fn an_inline_comment_reaches_the_task_and_its_reply_lands_on_the_same_line
         },
     );
     assert!(recipients.is_empty(), "the Task hears its own reply back");
+}
+
+/// A client trusting the instance's CA.
+fn client() -> reqwest::Client {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a test client: connect_timeout and timeout are set below"
+    )]
+    let builder = reqwest::Client::builder();
+    builder
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+        .add_root_certificate(
+            reqwest::Certificate::from_pem(
+                std::fs::read(std::env::var("FORGEJO_E2E_CA").unwrap())
+                    .unwrap()
+                    .as_slice(),
+            )
+            .unwrap(),
+        )
+        .build()
+        .unwrap()
+}
+
+/// A receiver for the hook installed on the instance's repository, delivering
+/// here, and the connection it is verified under.
+async fn receive(instance: &Instance) -> (Receiver, moatless_types::adapter::AdapterConnection) {
+    let (port, hooks) = listen().await;
+    let hook_host =
+        std::env::var("FORGEJO_E2E_HOOK_HOST").unwrap_or_else(|_| "host.docker.internal".into());
+    let url = format!(
+        "http://{hook_host}:{port}/api/v1/adapters/forgejo/{}/webhook",
+        instance.host
+    );
+    instance
+        .events()
+        .install_hook(
+            &HookTarget::Repository(instance.repo.clone()),
+            &url,
+            SECRET,
+            &instance.token,
+        )
+        .await
+        .unwrap();
+    let mut conn = connection("conn_forgejo", AdapterKind::Forgejo, &instance.host);
+    conn.webhook_secret = Some(SECRET.into());
+    let admission = Arc::new(FakeAdmission::new(FakeAdmissionAnswer::Admitted));
+    let receiver = Receiver {
+        instance_host: instance.host.clone(),
+        hooks,
+        ingress: DriverWebhookIngress::new(
+            Arc::new(InMemoryConnections::new(vec![conn.clone()])),
+            instance.drivers.clone(),
+            admission.clone(),
+        ),
+        admission,
+        events: instance.events(),
+        token: instance.token.clone(),
+    };
+    (receiver, conn)
+}
+
+#[tokio::test]
+async fn a_new_pull_request_and_its_failed_workflow_run_each_open_a_loops_task() {
+    let Some(instance) = Instance::new().await else {
+        eprintln!("FORGEJO_E2E_HOST is unset; nothing to run against");
+        return;
+    };
+    let (mut receiver, conn) = receive(&instance).await;
+
+    // A workflow of its own on a branch of its own, so it runs for this pull
+    // request only and reruns never meet an earlier run.
+    let stamp = Utc::now().timestamp_millis();
+    let branch = format!("ci-{stamp}");
+    let workflow = format!("fail-{stamp}.yml");
+    let client = client();
+    let api = format!(
+        "https://{}/api/v1/repos/{}/{}",
+        instance.host,
+        instance.repo.owner(),
+        instance.repo.name()
+    );
+    let auth = format!("token {}", instance.token);
+    client
+        .post(format!("{api}/branches"))
+        .header("Authorization", &auth)
+        .json(&serde_json::json!({"new_branch_name": branch, "old_branch_name": "main"}))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    // on: [pull_request], one job on the `host` runner that runs `exit 1`.
+    let definition = "b246IFtwdWxsX3JlcXVlc3RdCmpvYnM6CiAgdGVzdDoKICAgIHJ1bnMtb246IGhvc3QKICAgIHN0ZXBzOgogICAgICAtIHJ1bjogZXhpdCAxCiAgICAgICAgc2hlbGw6IHNoCg==";
+    client
+        .post(format!("{api}/contents/.forgejo/workflows/{workflow}"))
+        .header("Authorization", &auth)
+        .json(&serde_json::json!({
+            "branch": branch,
+            "content": definition,
+            "message": "a workflow that fails",
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let pr = instance
+        .pulls()
+        .create(
+            &instance.repo,
+            &NewPullRequest {
+                title: format!("ci e2e {branch}"),
+                body: String::new(),
+                head: branch.clone(),
+                base: "main".into(),
+                draft: false,
+            },
+            &instance.token,
+        )
+        .await
+        .unwrap();
+    let repository = format!("{}/{}", instance.repo.owner(), instance.repo.name());
+    let loop_rule = |config: serde_json::Value| {
+        let mut rule = delivery_only_rule(&conn, &repository);
+        rule.id = "loop-forgejo-e2e".into();
+        rule.adapter_config = Some(config);
+        rule
+    };
+
+    // A `create_on: pr_opened` loop opens a Task on the opening.
+    let opened = receiver
+        .until(|event| {
+            event.pull_request.number == pr.number
+                && matches!(event.activity, PullRequestEventKind::Opened { .. })
+        })
+        .await;
+    let review = loop_rule(serde_json::json!({}));
+    let Inbound::Message { message, filter } =
+        inbound(&opened, None, &review, "user-1".into(), FRONTEND)
+    else {
+        panic!("an opening is a message");
+    };
+    assert!(opens_task(
+        message.external_event_id.as_deref(),
+        Some(&review),
+        &filter
+    ));
+
+    // A `create_on: check_run` loop naming the workflow opens one on its
+    // failed run, which the runner reports through `action_run_failure`.
+    let failed = receiver
+        .within(Duration::from_secs(300), |event| {
+            event.pull_request.number == pr.number
+                && matches!(&event.activity, PullRequestEventKind::CiRun(run) if run.conclusion == "failure")
+        })
+        .await;
+    let PullRequestEventKind::CiRun(run) = &failed.activity else {
+        unreachable!("matched above");
+    };
+    assert_eq!(run.name, workflow);
+    assert!(!run.post_merge);
+    assert!(run.html_url.contains("/actions/runs/"), "{}", run.html_url);
+    let fix_ci = loop_rule(serde_json::json!({
+        "create_on": "check_run",
+        "check_run": {"names": [workflow], "conclusions": ["failure"]}
+    }));
+    let Inbound::Message { message, filter } =
+        inbound(&failed, None, &fix_ci, "user-1".into(), FRONTEND)
+    else {
+        panic!("a failed run of the loop's workflow is a message");
+    };
+    assert!(opens_task(
+        message.external_event_id.as_deref(),
+        Some(&fix_ci),
+        &filter
+    ));
+    assert!(message.text.contains(&workflow), "{}", message.text);
+    let Inbound::Message { message, filter } =
+        inbound(&opened, None, &fix_ci, "user-1".into(), FRONTEND)
+    else {
+        panic!("an opening is a message");
+    };
+    assert!(
+        !opens_task(message.external_event_id.as_deref(), Some(&fix_ci), &filter),
+        "a check-run loop waits for its workflow"
+    );
 }

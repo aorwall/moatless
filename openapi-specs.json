@@ -6102,6 +6102,66 @@
         }
       }
     },
+    "/api/v1/repositories/owners/{provider}/{host}/{owner}": {
+      "get": {
+        "tags": [
+          "repositories"
+        ],
+        "summary": "List the repositories an owner holds on its host, read with the caller's\ncredential there.",
+        "operationId": "list_owner_repositories",
+        "parameters": [
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "Source control provider, e.g. `github` or `forgejo`",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "host",
+            "in": "path",
+            "description": "The provider's host",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "owner",
+            "in": "path",
+            "description": "Organization or user",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The owner's repositories",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OwnerRepositoriesResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown provider or host",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{repository_id}": {
       "get": {
         "tags": [
@@ -16602,6 +16662,59 @@
           }
         ],
         "description": "Adapter-native rich rendering of an outbound message body.\n\nThe portable reply text stays mandatory — every adapter sends it, recorded\nas the task-timeline entry; this is the optional richer form, ignored by an\nadapter it isn't addressed to."
+      },
+      "OwnerRepositoriesResponse": {
+        "type": "object",
+        "description": "Every repository an owner holds, as far as the caller's credential lists.",
+        "required": [
+          "repositories",
+          "complete"
+        ],
+        "properties": {
+          "complete": {
+            "type": "boolean",
+            "description": "`false` when only the public repositories could be listed."
+          },
+          "repositories": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OwnerRepositoryResponse"
+            }
+          }
+        }
+      },
+      "OwnerRepositoryResponse": {
+        "type": "object",
+        "description": "One repository an owner holds, as its host lists it.",
+        "required": [
+          "name",
+          "htmlUrl",
+          "archived"
+        ],
+        "properties": {
+          "archived": {
+            "type": "boolean",
+            "description": "Archived or disabled."
+          },
+          "defaultBranch": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "htmlUrl": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          }
+        }
       },
       "PaginationResponse": {
         "type": "object",

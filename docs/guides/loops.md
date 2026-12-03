@@ -126,9 +126,9 @@ Keep one trap in mind. A loop that should react to an `@mention` or an assignmen
 
 A task bound to an issue closes when the issue reaches a terminal state. `terminal_states` defaults to `completed` and `canceled`.
 
-### GitHub PR
+### Pull requests
 
-A `pull_request` loop needs a GitHub connection for the org. `sourceMatcher` defaults to the repository's own `owner/repo`. These keys filter what the loop's tasks hear:
+A `pull_request` loop needs a connection for the repository's provider: on GitHub one for the org, on Forgejo the instance connection for the host (see [the Forgejo runbook](../runbooks/forgejo-pull-request-events.md)). `sourceMatcher` defaults to the repository's own `owner/repo`. These keys filter what the loop's tasks hear:
 
 | Key | Effect |
 | --- | --- |
@@ -141,7 +141,9 @@ No sender is ignored by default. `ignored_events` also accepts `review_verdict`,
 
 The filters apply only to the tasks that loop opened. A task bound some other way, such as one that ran `moat gh pr create`, still gets its CI failures and conflicts.
 
-When the loop opens a task on a PR, its run-as user reacts to the PR with 👀. When no task can be opened, it comments on the PR instead. A failed preflight or a missing workspace gives the reason. A delivery that runs out of retries names its delivery id.
+On Forgejo, `create_on: check_run` opens the task when a Forgejo Actions run of a workflow in `check_run.names` finishes with a conclusion in `check_run.conclusions`. A name is the workflow's file name, such as `ci.yml`, and `app_ids` is not read. Org wildcards and `workspace: auto` stay GitHub-only. A bound task hears a failed run as `check_run`, a passing one as `check_suite` under `notify_on_success`, and a run on the base branch after its merge as `post_merge`, a passing one again only under `notify_on_success`. Each workflow sends its own `post_merge` message, rather than GitHub's one summary of every workflow. A cancelled run is heard by nobody.
+
+When the loop opens a task on a GitHub PR, its run-as user reacts to the PR with 👀. When no task can be opened, it comments on the PR instead. A failed preflight or a missing workspace gives the reason. A delivery that runs out of retries names its delivery id.
 
 ## Routing
 

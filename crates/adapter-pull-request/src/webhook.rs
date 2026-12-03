@@ -4,7 +4,9 @@
 
 use std::sync::Arc;
 
-use moatless_adapter_model::connections::ConnectionLookup;
+use moatless_adapter_model::connections::{
+    ConnectionLookup, DEFAULT_BRANCH_PUSH, REPOSITORY_CHANGE,
+};
 use moatless_adapter_model::delivery::{
     AdapterDelivery, AdapterDeliveryFailure, AdapterDeliveryHandler, AdapterDeliveryRequest,
     DeliveryAdmission,
@@ -12,7 +14,7 @@ use moatless_adapter_model::delivery::{
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::ingress::{IngressError, Outcome};
 use moatless_ports::source_control::{
-    SourceControlError, VerifiedDelivery, WebhookRejection, WebhookRequest,
+    RepositoryEvent, SourceControlError, VerifiedDelivery, WebhookRejection, WebhookRequest,
 };
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::Actor;
@@ -107,6 +109,9 @@ impl DriverWebhookIngress {
             )
         })?;
         let event_type = delivery.event_type.clone();
+        if let Some(event) = events.repository_event(&delivery) {
+            return self.record(&connection, &event, event_type).await;
+        }
         let event_id = format!("{provider}:{host}:{}", delivery.delivery_id);
         let payload = serde_json::to_value(DriverWebhookPayload {
             connection_id: connection.id.clone(),
@@ -125,6 +130,33 @@ impl DriverWebhookIngress {
             })
             .await?;
         info!(%event_type, admission = admission.as_str(), "Driver webhook admitted");
+        Ok(Outcome::Processed { event_type })
+    }
+
+    /// Record `event` on `connection` for the repository watches, as GitHub's
+    /// ingress records its own; nothing is admitted.
+    async fn record(
+        &self,
+        connection: &AdapterConnection,
+        event: &RepositoryEvent,
+        event_type: String,
+    ) -> Result<Outcome, IngressError> {
+        let (kind, repo, external_id) = match event {
+            RepositoryEvent::DefaultBranchPushed { repo, head_sha } => {
+                (DEFAULT_BRANCH_PUSH, repo, head_sha)
+            }
+            RepositoryEvent::Changed { repo, action } => (REPOSITORY_CHANGE, repo, action),
+        };
+        self.connections
+            .record_event(
+                &connection.id,
+                kind,
+                &format!("{}/{}", repo.owner(), repo.name()),
+                external_id,
+            )
+            .await
+            .map_err(|e| IngressError::NotAdmitted(e.into()))?;
+        info!(%event_type, repository = %repo, "Driver webhook recorded");
         Ok(Outcome::Processed { event_type })
     }
 }
@@ -221,10 +253,12 @@ async fn bot_token(
         .transport_config
         .get(BOT_USER_ID_KEY)
         .and_then(serde_json::Value::as_str)?;
-    let full_name = delivery
-        .payload
-        .pointer("/repository/full_name")
-        .and_then(serde_json::Value::as_str)?;
+    let full_name = delivery.repository.as_deref().or_else(|| {
+        delivery
+            .payload
+            .pointer("/repository/full_name")
+            .and_then(serde_json::Value::as_str)
+    })?;
     let (owner, name) = full_name.split_once('/')?;
     let repo = moatless_types::source_control::SourceControlRepo::new(
         driver.definition.kind,

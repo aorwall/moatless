@@ -195,17 +195,18 @@ impl LoopSyncService {
                     )));
                 };
                 // Connections are one Adapter kind per provider, named as the
-                // provider is, and keyed by the owner its webhook covers.
+                // provider is.
                 let adapter_kind = parsed.provider().as_str();
                 let (owner, repo_name) = (parsed.owner(), parsed.name());
                 let Some(connection) = self
                     .adapter_connections
-                    .by_external_account(adapter_kind, owner)
+                    .for_repository(adapter_kind, parsed.host(), owner)
                     .await?
                 else {
                     return Ok(ResolveOutcome::Skipped(format!(
-                        "no {adapter_kind} connection for org `{owner}` — set up the \
-                         {adapter_kind} App or webhook connection first"
+                        "no {adapter_kind} connection for org `{owner}` or host `{}` — set up \
+                         the {adapter_kind} App or webhook connection first",
+                        parsed.host()
                     )));
                 };
                 let source_matcher = fm

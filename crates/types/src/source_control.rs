@@ -22,6 +22,67 @@ pub const GITHUB_HOST: &str = "github.com";
 /// repository on it.
 pub const GITLAB_HOST: &str = "gitlab.com";
 
+/// An account on a source control host that owns repositories: an
+/// organization or a user. Written `<provider>:<host>/<owner>`, or as a bare
+/// GitHub owner.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SourceControlOwner {
+    pub provider: SourceControlProviderKind,
+    /// Lowercase.
+    pub host: String,
+    pub owner: String,
+}
+
+impl SourceControlOwner {
+    pub fn parse(entry: &str) -> Result<Self, String> {
+        let entry = entry.trim();
+        let Some((provider, rest)) = entry.split_once(':') else {
+            if entry.is_empty() || entry.contains('/') {
+                return Err(format!("`{entry}` is not an owner"));
+            }
+            return Ok(Self {
+                provider: SourceControlProviderKind::Github,
+                host: GITHUB_HOST.to_string(),
+                owner: entry.to_string(),
+            });
+        };
+        let provider = provider
+            .parse::<SourceControlProviderKind>()
+            .map_err(|_| format!("`{entry}` names no known provider"))?;
+        match rest.split_once('/') {
+            Some((host, owner))
+                if !host.is_empty() && !owner.is_empty() && !owner.contains('/') =>
+            {
+                Ok(Self {
+                    provider,
+                    host: host.to_ascii_lowercase(),
+                    owner: owner.to_string(),
+                })
+            }
+            _ => Err(format!("`{entry}` is not `<provider>:<host>/<owner>`")),
+        }
+    }
+
+    /// The owner as a repository with no name, which a driver's credential
+    /// lookup reads as the whole account.
+    pub fn as_repo(&self) -> SourceControlRepo {
+        SourceControlRepo::new(self.provider, &self.host, &self.owner, "")
+    }
+
+    /// Whether `repo` is on this owner's host and under it.
+    pub fn owns(&self, repo: &SourceControlRepo) -> bool {
+        repo.provider() == self.provider
+            && repo.host().eq_ignore_ascii_case(&self.host)
+            && repo.owner().eq_ignore_ascii_case(&self.owner)
+    }
+}
+
+impl std::fmt::Display for SourceControlOwner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}:{}/{}", self.provider, self.host, self.owner)
+    }
+}
+
 /// The account or instance whose credential is requested.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SourceControlAccount {
@@ -317,6 +378,26 @@ impl Definition {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_owner_is_a_bare_github_owner_or_a_provider_host_and_owner() {
+        let forgejo = SourceControlOwner::parse("forgejo:Git.Example.com/acme").unwrap();
+        assert_eq!(forgejo.host, "git.example.com");
+        assert_eq!(forgejo.to_string(), "forgejo:git.example.com/acme");
+        assert!(forgejo.owns(&SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            "git.example.com",
+            "Acme",
+            "api"
+        )));
+        assert_eq!(
+            SourceControlOwner::parse("acme").unwrap().to_string(),
+            "github:github.com/acme"
+        );
+        for bad in ["forgejo:git.example.com", "svn:host/acme", "a/b", ""] {
+            assert!(SourceControlOwner::parse(bad).is_err(), "{bad}");
+        }
+    }
 
     fn definition(segment: &'static str) -> Definition {
         Definition {

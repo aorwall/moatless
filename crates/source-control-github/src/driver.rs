@@ -138,7 +138,9 @@ impl ProviderCredentials for GithubCredentials {
     fn account(&self, repo: &SourceControlRepo) -> SourceControlAccount {
         SourceControlAccount::Github {
             owner: repo.owner().to_string(),
-            repository: Some(repo.name().to_string()),
+            // An empty name stands for the owner itself, as a hook's or a
+            // listing's target is.
+            repository: (!repo.name().is_empty()).then(|| repo.name().to_string()),
         }
     }
 

@@ -638,6 +638,31 @@ impl GitSyncService {
         })
     }
 
+    /// Every repository `owner` holds, listed with the caller's credential for
+    /// its host.
+    pub async fn owner_repositories(
+        &self,
+        scope: &ScopeContext,
+        owner: &moatless_types::source_control::SourceControlOwner,
+    ) -> Result<moatless_ports::source_control::OrganizationListing, RepositoryError> {
+        let driver = self
+            .drivers
+            .for_host(owner.provider, &owner.host)
+            .await
+            .map_err(crate::repository::config_reader::provider_error)?;
+        let account = driver.credentials.account(&owner.as_repo());
+        let token = self
+            .git_host_tokens
+            .token(&Actor::caller(scope), &account)
+            .await
+            .map_err(|e| RepositoryError::ProviderError(format!("no token for {owner}: {e}")))?;
+        driver
+            .source_control
+            .list_owner_repositories(&owner.owner, &token)
+            .await
+            .map_err(crate::repository::config_reader::provider_error)
+    }
+
     /// Best-effort auto-sync of a repo's workspace config when a task starts.
     ///
     /// Gated on the repo shipping a `.moatless/` directory. Every failure is

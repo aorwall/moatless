@@ -11,9 +11,9 @@ mod reviews;
 
 pub use driver::{DriverFactory, SourceControlDriver};
 pub use events::{
-    ConversationComment, HookTarget, InlineComment, InstalledHook, PullRequestEvent,
-    PullRequestEventKind, PullRequestEvents, Review, ReviewState, VerifiedDelivery,
-    WebhookRejection, WebhookRequest,
+    CiRun, ConversationComment, HookTarget, InlineComment, InstalledHook, PullRequestEvent,
+    PullRequestEventKind, PullRequestEvents, RepositoryEvent, Review, ReviewState,
+    VerifiedDelivery, WebhookRejection, WebhookRequest,
 };
 #[cfg(feature = "test-support")]
 pub use facets::MockProviderCredentials;

@@ -27,6 +27,72 @@ pub fn pr_synchronized_text(
     text
 }
 
+/// First message of a Task a pull request opening started. The description
+/// and comments are read live rather than inlined, since they change.
+pub fn pr_opened_text(
+    number: u64,
+    title: &str,
+    author: &str,
+    head_ref: &str,
+    base_ref: &str,
+    html_url: &str,
+) -> String {
+    let mut text = format!(
+        "## New Pull Request: #{number}\n\n\
+         **Title:** {title}\n\
+         **Author:** @{author}\n"
+    );
+    if !head_ref.is_empty() || !base_ref.is_empty() {
+        let _ = writeln!(text, "**Branch:** {head_ref} → {base_ref}");
+    }
+    if !html_url.is_empty() {
+        let _ = writeln!(text, "**Link:** {html_url}");
+    }
+    let _ = write!(
+        text,
+        "\nBefore working on it, read its description, comments and diff: \
+         `moat pr view {number}`\n"
+    );
+    text
+}
+
+/// What a finished CI run says to a pull request's Tasks.
+pub struct CiRunText<'a> {
+    pub number: u64,
+    pub name: &'a str,
+    pub conclusion: &'a str,
+    pub head_sha: &'a str,
+    pub html_url: &'a str,
+    /// The run's branch is the base the pull request merged into.
+    pub post_merge: bool,
+}
+
+/// Task message for a finished CI run or commit status.
+pub fn ci_run_text(p: &CiRunText<'_>) -> String {
+    let passed = p.conclusion.eq_ignore_ascii_case("success");
+    let short_sha = &p.head_sha[..7.min(p.head_sha.len())];
+    let mut text = match (p.post_merge, passed) {
+        (true, true) => format!("## ✅ Post-merge CI passed: {}\n\n", p.name),
+        (true, false) => format!("## ❌ Post-merge CI {}: {}\n\n", p.conclusion, p.name),
+        (false, true) => format!("## CI Passed: {}\n\n", p.name),
+        (false, false) => format!("## CI Check Failed: {}\n\n", p.name),
+    };
+    if p.post_merge {
+        let _ = writeln!(
+            text,
+            "The base branch build after PR #{} merged finished with **{}**.",
+            p.number, p.conclusion
+        );
+    } else {
+        let _ = writeln!(text, "**Conclusion:** {}", p.conclusion);
+    }
+    let _ = writeln!(text, "**Commit:** `{short_sha}`");
+    if !p.html_url.is_empty() {
+        let _ = writeln!(text, "**Link:** {}", p.html_url);
+    }
+    text
+}
+
 /// Task message for an `issue_comment` webhook. Carries the PR/issue number and
 /// the numeric comment id so the agent can reply without guessing ids.
 pub fn issue_comment_text(sender: &str, number: u64, comment_id: u64, body: &str) -> String {

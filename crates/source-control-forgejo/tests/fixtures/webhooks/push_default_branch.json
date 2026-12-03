@@ -1,0 +1,23 @@
+{
+  "ref": "refs/heads/main",
+  "before": "55f18fe91fc27bf7fde3ef38fd56d7d1f3fe9743",
+  "after": "fed4bd4ac2f1280697525c6db48d4e5cb3351f5d",
+  "repository": {
+    "id": 1,
+    "name": "skills",
+    "full_name": "moatless-e2e/skills",
+    "html_url": "https://localhost:3443/moatless-e2e/skills",
+    "default_branch": "main",
+    "private": true
+  },
+  "pusher": {
+    "id": 1,
+    "login": "moatless-admin",
+    "html_url": "https://localhost:3443/moatless-admin"
+  },
+  "sender": {
+    "id": 1,
+    "login": "moatless-admin",
+    "html_url": "https://localhost:3443/moatless-admin"
+  }
+}

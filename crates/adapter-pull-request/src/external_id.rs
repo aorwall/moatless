@@ -82,6 +82,35 @@ pub fn check_run_trigger(subject: &PullRequestSubject, sha: &str) -> String {
     pr_event("check_run_trigger", subject, Some(sha))
 }
 
+/// `<provider>:ci:<owner>/<repo>:<sha>:<name>` - a finished CI run on a head.
+///
+/// Keyed by commit and name so a rerun on the same head collapses like
+/// [`check_run`]. The name goes last: it may hold `:`.
+pub fn ci_run(subject: &PullRequestSubject, head_sha: &str, name: &str) -> String {
+    format!(
+        "{}:ci:{}/{}:{head_sha}:{name}",
+        subject.provider(),
+        subject.owner(),
+        subject.repo()
+    )
+}
+
+/// `<provider>:ci-post-merge:<owner>/<repo>:<sha>:<name>` - a finished run on
+/// the base branch after a pull request merged.
+pub fn ci_post_merge(subject: &PullRequestSubject, head_sha: &str, name: &str) -> String {
+    format!(
+        "{}:ci-post-merge:{}/{}:{head_sha}:{name}",
+        subject.provider(),
+        subject.owner(),
+        subject.repo()
+    )
+}
+
+/// Whether `external_id` names a check run that triggered a loop.
+pub fn is_check_run_trigger(external_id: &str) -> bool {
+    pr_action(external_id) == Some("check_run_trigger")
+}
+
 /// `github:pr:opened:<owner>/<repo>#<number>`.
 pub fn pr_opened(subject: &PullRequestSubject) -> String {
     pr_event("opened", subject, None)

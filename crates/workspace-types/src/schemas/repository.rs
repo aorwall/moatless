@@ -267,3 +267,26 @@ mod tests {
         assert_eq!(cfg.s3_enabled, None);
     }
 }
+
+/// One repository an owner holds, as its host lists it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerRepositoryResponse {
+    pub name: String,
+    pub html_url: String,
+    /// Archived or disabled.
+    pub archived: bool,
+    pub default_branch: Option<String>,
+    pub description: Option<String>,
+}
+
+/// Every repository an owner holds, as far as the caller's credential lists.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct OwnerRepositoriesResponse {
+    pub repositories: Vec<OwnerRepositoryResponse>,
+    /// `false` when only the public repositories could be listed.
+    pub complete: bool,
+}

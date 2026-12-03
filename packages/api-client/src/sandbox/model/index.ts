@@ -239,6 +239,8 @@ export * from './openTaskRoomRequest';
 export * from './openTaskRoomResponse';
 export * from './optionProbability';
 export * from './outboundPresentation';
+export * from './ownerRepositoriesResponse';
+export * from './ownerRepositoryResponse';
 export * from './paginationResponse';
 export * from './pairingCodeResponse';
 export * from './passwordLoginRequest';

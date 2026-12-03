@@ -31,6 +31,7 @@ import type {
   EditPullRequestRequest,
   ErrorBody,
   ListPullRequestsParams,
+  OwnerRepositoriesResponse,
   PullRequestCommentRequest,
   PullRequestCommentResponse,
   PullRequestResponse,
@@ -299,7 +300,105 @@ export const prefetchCreateRepositoryQuery = async <TData = Awaited<ReturnType<t
 
 
 
-export type getRepositoryResponse200 = {
+export type listOwnerRepositoriesResponse200 = {
+  data: OwnerRepositoriesResponse
+  status: 200
+}
+
+export type listOwnerRepositoriesResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type listOwnerRepositoriesResponseSuccess = (listOwnerRepositoriesResponse200) & {
+  headers: Headers;
+};
+export type listOwnerRepositoriesResponseError = (listOwnerRepositoriesResponse400) & {
+  headers: Headers;
+};
+
+export type listOwnerRepositoriesResponse = (listOwnerRepositoriesResponseSuccess | listOwnerRepositoriesResponseError)
+
+export const getListOwnerRepositoriesUrl = (provider: string,
+    host: string,
+    owner: string,) => {
+
+
+
+
+  return `/api/v1/repositories/owners/${provider}/${host}/${owner}`
+}
+
+/**
+ * @summary List the repositories an owner holds on its host, read with the caller's
+credential there.
+ */
+export const listOwnerRepositories = async (provider: string,
+    host: string,
+    owner: string, options?: Parameters<typeof customInstance>[1]): Promise<listOwnerRepositoriesResponse> => {
+
+  return customInstance<listOwnerRepositoriesResponse>(getListOwnerRepositoriesUrl(provider,host,owner),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListOwnerRepositoriesMutationKey = () => ['listOwnerRepositories'] as const;
+
+export const getListOwnerRepositoriesMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listOwnerRepositories>>, TError,ListOwnerRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof listOwnerRepositories>>, TError,ListOwnerRepositoriesMutationVariables, TContext> => {
+
+const mutationKey = getListOwnerRepositoriesMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof listOwnerRepositories>>, ListOwnerRepositoriesMutationVariables> = (props) => {
+          const {provider,host,owner} = props ?? {};
+
+          return  listOwnerRepositories(provider,host,owner,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ListOwnerRepositoriesMutationResult = NonNullable<Awaited<ReturnType<typeof listOwnerRepositories>>>
+
+    export type ListOwnerRepositoriesMutationError = ErrorType<ErrorBody>
+    export type ListOwnerRepositoriesMutationVariables = {provider: string;host: string;owner: string}
+
+    /**
+ * @summary List the repositories an owner holds on its host, read with the caller's
+credential there.
+ */
+export const useListOwnerRepositories = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listOwnerRepositories>>, TError,ListOwnerRepositoriesMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof listOwnerRepositories>>,
+        TError,
+        ListOwnerRepositoriesMutationVariables,
+        TContext
+      > => {
+      return useMutation(getListOwnerRepositoriesMutationOptions(options), queryClient);
+    }
+    export type getRepositoryResponse200 = {
   data: RepositoryResponse
   status: 200
 }

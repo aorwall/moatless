@@ -83,6 +83,10 @@ impl PullRequestEvents for GithubEvents {
                 &request.body,
             ),
             event_type,
+            repository: payload
+                .pointer("/repository/full_name")
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
             payload,
         })
     }

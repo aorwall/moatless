@@ -18,8 +18,9 @@ mod ports;
 #[cfg(feature = "postgres")]
 pub use operations::{AdapterConnections, ConnectionGraph, ConnectionRouting};
 pub use ports::{
-    ConnectionEvent, ConnectionInstaller, ConnectionLookup, ConnectionReader, connection_for_auth,
-    resolve_chat_provider_event, resolve_connection,
+    ConnectionEvent, ConnectionInstaller, ConnectionLookup, ConnectionReader, DEFAULT_BRANCH_PUSH,
+    INSTANCE_CONNECTION, REPOSITORY_CHANGE, connection_for_auth, resolve_chat_provider_event,
+    resolve_connection,
 };
 
 #[cfg(test)]

@@ -4,9 +4,9 @@
 use std::sync::Arc;
 
 use moatless_adapter_model::binding::{BindReason, BindScope};
+use moatless_adapter_model::connections::INSTANCE_CONNECTION;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::footer::FOOTER_MARKER;
-use moatless_adapter_pull_request::hooks::INSTANCE_CONNECTION;
 use moatless_adapter_pull_request::own_event;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,

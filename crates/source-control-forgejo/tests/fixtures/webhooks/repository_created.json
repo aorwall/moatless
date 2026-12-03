@@ -1,0 +1,20 @@
+{
+  "action": "created",
+  "repository": {
+    "id": 2,
+    "name": "created-for-hook",
+    "full_name": "moatless-e2e/created-for-hook",
+    "html_url": "https://localhost:3443/moatless-e2e/created-for-hook",
+    "default_branch": "main",
+    "private": false
+  },
+  "organization": {
+    "id": 2,
+    "login": "moatless-e2e"
+  },
+  "sender": {
+    "id": 1,
+    "login": "moatless-admin",
+    "html_url": "https://localhost:3443/moatless-admin"
+  }
+}

@@ -142,3 +142,47 @@ pub async fn delete_repository(
     .await?;
     Ok(StatusCode::NO_CONTENT)
 }
+
+/// List the repositories an owner holds on its host, read with the caller's
+/// credential there.
+#[utoipa::path(
+    get,
+    path = "/api/v1/repositories/owners/{provider}/{host}/{owner}",
+    tag = "repositories",
+    params(
+        ("provider" = String, Path, description = "Source control provider, e.g. `github` or `forgejo`"),
+        ("host" = String, Path, description = "The provider's host"),
+        ("owner" = String, Path, description = "Organization or user")
+    ),
+    responses(
+        (status = 200, description = "The owner's repositories", body = OwnerRepositoriesResponse),
+        (status = 400, description = "Unknown provider or host", body = moatless_types::http::ErrorBody)
+    )
+)]
+pub async fn list_owner_repositories(
+    State(git_sync): State<Arc<GitSyncService>>,
+    auth: AuthUser,
+    Path((provider, host, owner)): Path<(String, String, String)>,
+) -> Result<Json<OwnerRepositoriesResponse>, RepositoryError> {
+    let owner = moatless_types::source_control::SourceControlOwner::parse(&format!(
+        "{provider}:{host}/{owner}"
+    ))
+    .map_err(RepositoryError::BadRequest)?;
+    let listing = git_sync
+        .owner_repositories(&auth.scope_context(), &owner)
+        .await?;
+    Ok(Json(OwnerRepositoriesResponse {
+        repositories: listing
+            .repositories
+            .into_iter()
+            .map(|repo| OwnerRepositoryResponse {
+                name: repo.name,
+                html_url: repo.html_url,
+                archived: repo.archived,
+                default_branch: repo.default_branch,
+                description: repo.description,
+            })
+            .collect(),
+        complete: listing.complete,
+    }))
+}

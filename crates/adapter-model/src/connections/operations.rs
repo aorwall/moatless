@@ -173,15 +173,32 @@ impl ConnectionRouting {
             .await
     }
 
-    /// Every `event_type` a `provider` connection delivered at or after
-    /// `since`.
+    /// Every `event_type` any connection delivered at or after `since`.
     pub async fn events_since(
         &self,
-        provider: &str,
         event_type: &str,
         since: DateTime<Utc>,
     ) -> Result<Vec<ConnectionEvent>, StoreError> {
-        self.store.events_since(provider, event_type, since).await
+        self.store.events_since(event_type, since).await
+    }
+
+    /// The `provider` connection whose webhook covers repositories of `owner`
+    /// on `host`: the owner's own, else the host's
+    /// [`INSTANCE_CONNECTION`](super::INSTANCE_CONNECTION).
+    pub async fn for_repository(
+        &self,
+        provider: &str,
+        host: &str,
+        owner: &str,
+    ) -> Result<Option<AdapterConnection>, StoreError> {
+        if let Some(connection) = self.store.find_by_external_account(provider, owner).await? {
+            return Ok(Some(connection));
+        }
+        Ok(self
+            .store
+            .find_by_scope_value(provider, &host.to_ascii_lowercase())
+            .await?
+            .filter(|connection| connection.connection_kind == super::INSTANCE_CONNECTION))
     }
 
     /// See [`ConnectionInstaller::install`].

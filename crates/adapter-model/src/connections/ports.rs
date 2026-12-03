@@ -18,13 +18,29 @@ use moatless_types::adapter::{AdapterConnection, AdapterKind};
 use moatless_types::loops::SubscriptionMatch;
 use moatless_types::store::StoreError;
 
+/// The `connection_kind` of a connection keyed by an instance's host, whose
+/// webhook covers every owner on it.
+pub const INSTANCE_CONNECTION: &str = "instance";
+
+/// The `event_type` a default-branch push is recorded under, per repository,
+/// with the pushed sha.
+pub const DEFAULT_BRANCH_PUSH: &str = "push";
+
+/// The `event_type` a repository created, renamed, transferred, deleted or
+/// otherwise changed is recorded under, per repository, with the action.
+pub const REPOSITORY_CHANGE: &str = "repository";
+
 /// One event a connection's webhook delivered, as
 /// [`ConnectionLookup::record_event`] last recorded it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ConnectionEvent {
     pub connection_id: String,
-    /// The delivering connection's scope value, such as a GitHub owner.
+    /// The delivering connection's Adapter, named as its provider is.
+    pub adapter_kind: String,
+    /// The delivering connection's scope value: a GitHub owner, or an
+    /// instance's host.
     pub scope_value: String,
+    /// `owner/repo`.
     pub subject_key: String,
     pub external_id: String,
     pub received_at: DateTime<Utc>,

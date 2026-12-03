@@ -260,35 +260,39 @@ impl PgAdapterConnectionDao {
         Ok(())
     }
 
-    /// Every `event_type` an `adapter_kind` connection delivered at or after
-    /// `since`, with the scope value of the connection that delivered it.
+    /// Every `event_type` any connection delivered at or after `since`, with
+    /// the Adapter and scope value of the connection that delivered it.
     pub(crate) async fn events_since(
         &self,
-        adapter_kind: &str,
         event_type: &str,
         since: DateTime<Utc>,
     ) -> Result<Vec<ConnectionEvent>, StoreError> {
-        let rows: Vec<(String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT e.connection_id, c.external_account_id, e.subject_key, e.external_id, \
-                    e.received_at \
+        let rows: Vec<(String, String, String, String, String, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT e.connection_id, c.adapter_kind, c.external_account_id, e.subject_key, \
+                    e.external_id, e.received_at \
              FROM adapter_connection_events e \
              JOIN adapter_connections c ON c.id = e.connection_id \
-             WHERE c.adapter_kind = $1 AND e.event_type = $2 AND e.received_at >= $3",
+             WHERE e.event_type = $1 AND e.received_at >= $2",
         )
-        .bind(adapter_kind)
         .bind(event_type)
         .bind(since)
         .fetch_all(&self.0)
         .await
-        .map_err(|e| {
-            StoreError::with_source(format!("list {adapter_kind} {event_type} events"), e)
-        })?;
+        .map_err(|e| StoreError::with_source(format!("list {event_type} events"), e))?;
         Ok(rows
             .into_iter()
             .map(
-                |(connection_id, scope_value, subject_key, external_id, received_at)| {
+                |(
+                    connection_id,
+                    adapter_kind,
+                    scope_value,
+                    subject_key,
+                    external_id,
+                    received_at,
+                )| {
                     ConnectionEvent {
                         connection_id,
+                        adapter_kind,
                         scope_value,
                         subject_key,
                         external_id,

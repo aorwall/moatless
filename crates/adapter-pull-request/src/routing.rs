@@ -182,25 +182,33 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
     1 + open_prs.count()
 }
 
-/// Whether a pull request opening creates a Task under `rule`. Under a
-/// `create_on: check_run` loop only a trigger check run does.
-fn opening_creates_task(rule: &SubscriptionMatch) -> bool {
-    GithubPrRuleConfig::from_rule(rule).create_on == super::config::CreateOn::PrOpened
-}
-
-/// Whether the event `external_event_id` names opens a Task under `rule`: a
-/// pull request opening or reopening the loop neither defers to a check run
-/// nor mutes. With no `rule`, whether it is an opening at all.
+/// Whether the event `external_event_id` names opens a Task under `rule`.
+///
+/// That is an opening or reopening, or the check run a `create_on: check_run`
+/// loop waits for, that the loop does not mute. With no `rule`, whether it is
+/// an opening.
 pub fn opens_task(
     external_event_id: Option<&str>,
     rule: Option<&SubscriptionMatch>,
     filter: &FilterKey,
 ) -> bool {
-    external_event_id
-        .is_some_and(|id| super::external_id::is_opened(id) || super::external_id::is_reopened(id))
-        && rule.is_none_or(|rule| {
-            opening_creates_task(rule) && !GithubPrRuleConfig::from_rule(rule).mutes(filter)
-        })
+    use super::{config::CreateOn, external_id as id};
+    let Some(event) = external_event_id else {
+        return false;
+    };
+    let opening = id::is_opened(event) || id::is_reopened(event);
+    let Some(rule) = rule else {
+        return opening;
+    };
+    let config = GithubPrRuleConfig::from_rule(rule);
+    let wanted = if id::is_check_run_trigger(event) {
+        CreateOn::CheckRun
+    } else if opening {
+        CreateOn::PrOpened
+    } else {
+        return false;
+    };
+    !rule.is_delivery_only() && config.create_on == wanted && !config.mutes(filter)
 }
 
 /// What the event says of the task named as its author: that it opened the
@@ -1542,18 +1550,14 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn a_pr_opening_creates_nothing_under_a_check_run_loop() {
-        let mut rule = delivery_only_rule(&connection(None), "acme/widget");
-        assert!(super::opening_creates_task(&rule));
-        rule.adapter_config = Some(serde_json::json!({"create_on": "check_run"}));
-        assert!(!super::opening_creates_task(&rule));
-    }
-
-    #[test]
     fn only_an_opening_the_loop_acts_on_opens_a_task() {
         let mut rule = delivery_only_rule(&connection(None), "acme/widget");
         let filter = super::FilterKey::new("pull_request", "octocat");
         let opened = Some("github:pr:opened:acme/widget#7");
+        let triggered = Some("forgejo:pr:check_run_trigger:acme/widget#7:abc");
+        assert!(!super::opens_task(opened, Some(&rule), &filter), "no loop");
+        rule.id = "loop-1".into();
+        assert!(!super::opens_task(triggered, Some(&rule), &filter));
 
         assert!(super::opens_task(opened, Some(&rule), &filter));
         assert!(!super::opens_task(
@@ -1563,6 +1567,7 @@ pub(crate) mod tests {
         ));
         rule.adapter_config = Some(serde_json::json!({"create_on": "check_run"}));
         assert!(!super::opens_task(opened, Some(&rule), &filter));
+        assert!(super::opens_task(triggered, Some(&rule), &filter));
     }
 
     #[test]

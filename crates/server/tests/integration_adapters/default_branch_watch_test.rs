@@ -337,7 +337,7 @@ async fn an_owner_whose_webhook_delivers_pushes_syncs_from_the_push_alone(pool: 
         .connection_routing
         .record_event(
             "conn-test",
-            moatless_adapter_github_pr::DEFAULT_BRANCH_PUSH,
+            moatless_adapter_model::connections::DEFAULT_BRANCH_PUSH,
             &format!("test/{REPO}"),
             "sha-2",
         )

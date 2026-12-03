@@ -1,7 +1,8 @@
 # Forgejo pull request events: bot user and webhook
 
-A Forgejo pull request bound to a Task hears its comments, reviews and
-inline comments, and its closing, through a webhook each instance sends to
+A Forgejo pull request bound to a Task hears its comments, reviews, inline
+comments, CI runs and closing, and a Loop opens Tasks on new pull requests and
+failed runs, through a webhook each instance sends to
 `/api/v1/adapters/forgejo/{host}/webhook`. Each instance has its own bot
 user. The bot's token installs the hook and reads what a webhook leaves out,
 such as a review's inline comments. Tasks never receive that token.
@@ -29,28 +30,65 @@ with the token you set:
 printf '%s' "$TOKEN" | moat user set-token 'moatless-bot[bot]' --provider forgejo --host git.example.com
 ```
 
-## 3. Install the webhook
+## 3. Create the connection and the organization hook
 
-Install one hook per organization:
+Each instance has one `forgejo` connection, keyed by its host
+(`connection_kind: instance`). It holds the webhook secret and names the bot.
+Create it as an administrator, with a secret you generate:
+
+```bash
+SECRET=$(openssl rand -hex 32)
+curl -sf -X POST https://moatless.example.com/api/v1/adapters/connections \
+  -H "Authorization: Bearer $MOATLESS_API_KEY" -H 'Content-Type: application/json' \
+  -d '{"adapterKind":"forgejo","connectionKind":"instance","externalAccountId":"git.example.com",
+       "webhookSecret":"'"$SECRET"'","scope":"global",
+       "transportConfig":{"bot_user_id":"<the bot user id from moat user list>"}}'
+```
+
+Then, in Forgejo, add a webhook on each organization whose repositories
+Moatless follows (**Settings → Webhooks → Add webhook → Forgejo**):
+
+- **Target URL:** `https://moatless.example.com/api/v1/adapters/forgejo/git.example.com/webhook`,
+  or an internal address the instance reaches the backend at.
+- **Content type:** `application/json`.
+- **Secret:** `$SECRET`.
+- **Trigger on:** custom events, exactly these (the API names, as
+  `PATCH /api/v1/orgs/{org}/hooks/{id}` takes them in `events`):
+
+  ```json
+  ["push", "repository", "pull_request", "pull_request_sync",
+   "pull_request_comment", "pull_request_review_approved",
+   "pull_request_review_rejected", "pull_request_review_comment",
+   "action_run_failure", "action_run_success", "action_run_recover"]
+  ```
+
+  `pull_request` on its own subscribes the whole pull request group on
+  Forgejo 15, and `pull_request_comment` adds `pull_request_review_comment`;
+  the list names them anyway, so it reads the same on every version.
+
+What each event drives:
+
+| Event | Drives |
+| ----- | ------ |
+| `pull_request*` | Tasks bound to the pull request, and Loops with a `pull_request` trigger |
+| `action_run_*` | Failed-CI notices, `create_on: check_run` Loops, post-merge CI (needs Forgejo 12 or later) |
+| `push` | The default-branch watch, which syncs `.moatless/` within a minute of a merge rather than on the poll |
+| `repository` | The organization sync, for an organization in `GITHUB_ORG_SYNC_ORGS` as `forgejo:<host>/<org>` |
+
+### Or let Moatless install it
+
+`moat user install-hook` does the same through the bot's token, which then
+needs `write:organization`:
 
 ```bash
 moat user install-hook 'moatless-bot[bot]' --provider forgejo --host git.example.com --org acme
 ```
 
-Or install one per repository with `--repo acme/service`.
-
-The command does three things:
-
-- It makes the bot the instance's bot, kept on the instance's `forgejo`
-  connection as `transport_config.bot_user_id`.
-- It generates the connection's webhook secret the first time.
-- It installs the hook signed with that secret.
-
-Running it again keeps a hook that already delivers to the same URL.
-
-The instance must reach the backend. By default the hook URL is built from
-the frontend URL. When the instance reaches the backend somewhere else, such
-as an internal service address, pass `--base-url`:
+Or install one per repository with `--repo acme/service`. It makes the bot
+the instance's bot, generates the connection's secret the first time, and
+installs the hook with the events above. Running it again keeps a hook that
+already delivers to the same URL. Pass `--base-url` when the instance reaches
+the backend somewhere other than the frontend URL:
 
 ```bash
 moat user install-hook 'moatless-bot[bot]' --provider forgejo --host git.example.com --org acme --base-url http://moatless-backend.moatless:8080
@@ -64,13 +102,15 @@ delivery log shows each answer:
 
 | Status | Cause | Fix |
 | ------ | ----- | --- |
-| `401` or `403` | The signature does not match. | The hook was made by hand or before the secret changed. Delete it and run step 3 again. |
+| `401` or `403` | The signature does not match. | The hook's secret is not the connection's. Set it again, or delete the hook and run step 3 again. |
 | `404` | No `forgejo` connection exists for the host in the URL. | Run step 3 for that host. |
 | `400` | The payload names a different host than the URL. | The instance's `ROOT_URL` must match the host Moatless knows it by. |
 
 ## Rotating the secret or replacing the bot
 
-To rotate the secret, delete the hook in Forgejo, clear the connection's
-`webhook_secret`, and run step 3 again. To replace the bot, run steps 2 and 3
+To rotate the secret, post the connection again with a new `webhookSecret`
+and set the same secret on each hook. A hook `install-hook` made can instead
+be deleted, the connection's `webhook_secret` cleared, and the command run
+again. To replace the bot, run steps 2 and 3
 with the new user: the connection then names it, and the existing hook keeps
 delivering.

@@ -525,10 +525,11 @@ after its driver. Scheduled and unmapped events have no Reporter, and a Loop
 Task's owner is never made the Linear reporter in its place.
 
 **Check-run trigger**:
-A completed GitHub check run, from a trusted App and matching a `pull_request`
-Subscription's `check_run` names and conclusions, that fires the Subscription
-instead of PR open (`create_on: check_run`); such a Subscription may match a
-whole org as `<owner>/*`. Example: a review gate's neutral
+A completed GitHub check run from a trusted App, or a finished Forgejo Actions
+run, matching a `pull_request` Subscription's `check_run` names and
+conclusions, that fires the Subscription instead of PR open
+(`create_on: check_run`); on GitHub such a Subscription may match a whole org
+as `<owner>/*`. Example: a review gate's neutral
 `soap-review-request` check run naming the skills to review with.
 _Avoid_: review request, gate event
 

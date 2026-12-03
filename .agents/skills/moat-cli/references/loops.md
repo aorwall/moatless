@@ -130,9 +130,14 @@ Notes:
   a `LOOP.md`, and re-attach with `moat loops reset-git --id <id>`, which
   discards the local edits and takes the file again. `reset-git` also restores a
   loop an administrator tombstoned.
-- `pull_request` loops need a pre-existing GitHub **connection** for the org (it
-  holds the webhook secret and can't be committed to git). With no connection the
-  loop is **skipped** with a reason, not errored. Schedule loops need no connection.
+- `pull_request` loops need a pre-existing **connection** (it holds the webhook
+  secret and can't be committed to git): on GitHub the org's, on Forgejo the
+  host's instance connection. With no connection the loop is **skipped** with a
+  reason, not errored. Schedule loops need no connection.
+- On Forgejo, `create_on: check_run` fires on a finished Forgejo Actions run:
+  `check_run.names` lists workflow file names (`ci.yml`), `conclusions` filters
+  as below, and `app_ids` is not read. `<owner>/*` and `workspace: auto` are
+  GitHub-only.
 - A `pull_request` loop with `adapterConfig.create_on: check_run` opens its task
   only when a trusted GitHub App completes a matching check run, never on PR
   open. The check run must match all of `check_run.names` (required),

@@ -7,8 +7,9 @@
 use clap::Subcommand;
 use moatless_api_schemas::enums::{RepositoryKind, Scope, SourceControlProviderKind};
 use moatless_api_schemas::task::AddTaskRepositoryRequest;
+use moatless_types::source_control::SourceControlOwner;
 use moatless_workspace_types::schemas::repository::{
-    CreateRepositoryRequest, RepositoryResponse, UpdateRepositoryRequest,
+    CreateRepositoryRequest, OwnerRepositoryResponse, RepositoryResponse, UpdateRepositoryRequest,
 };
 use moatless_workspace_types::workspace::{
     derive_mount_name, github_remote_config, proxy_clone_url, sanitize_mount_name,
@@ -92,11 +93,12 @@ pub enum RepoAction {
         #[arg(long)]
         description: Option<String>,
     },
-    /// Register every repository a GitHub organization owns that is missing
-    /// here, and fill in a description the registry lacks from the one GitHub
-    /// carries. Reads the organization through the local `gh` CLI.
+    /// Register every repository an organization owns that is missing here,
+    /// and fill in a description the registry lacks from the one its host
+    /// carries. The backend lists the organization with your credential there.
     Import {
-        /// GitHub organization or user to read repositories from
+        /// Organization or user to read repositories from: a GitHub owner, or
+        /// `<provider>:<host>/<owner>` such as `forgejo:git.example.com/acme`
         #[arg(long)]
         org: String,
         /// Scope to create missing repositories at: global or user
@@ -124,13 +126,11 @@ pub enum RepoAction {
     },
 }
 
-/// `env_token_set` is [`Config::github_token_set`](crate::config::Config::github_token_set).
 /// `task_id` is the Task this runs inside, which a clone is recorded on.
 pub async fn run(
     client: &MoatClient,
     action: RepoAction,
     json: bool,
-    env_token_set: bool,
     task_id: Option<&str>,
 ) -> Result<(), ClientError> {
     match action {
@@ -265,15 +265,8 @@ pub async fn run(
                     "Invalid --scope '{scope}' (expected: global or user)"
                 ))
             })?;
-            let (report, outcome) = import_org(
-                client,
-                env_token_set,
-                &org,
-                scope,
-                include_archived,
-                dry_run,
-            )
-            .await;
+            let (report, outcome) =
+                import_org(client, &org, scope, include_archived, dry_run).await;
             output::emit(json, &report, || format_import_report(&report, dry_run));
             // Report first: a failure part-way leaves the rows written so far,
             // and propagating straight out would print none of them.
@@ -498,23 +491,6 @@ fn parse_scope(s: &str) -> Option<Scope> {
     }
 }
 
-/// One repository as `gh repo list --json` reports it.
-#[derive(serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct GhRepo {
-    name_with_owner: String,
-    name: String,
-    url: String,
-    description: Option<String>,
-    is_archived: bool,
-    default_branch_ref: Option<GhBranchRef>,
-}
-
-#[derive(serde::Deserialize)]
-struct GhBranchRef {
-    name: String,
-}
-
 /// What one repository in the organization needed.
 #[derive(serde::Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -537,15 +513,11 @@ pub struct ImportReport {
     pub entries: Vec<ImportEntry>,
 }
 
-/// `gh` caps a listing at 30 without `--limit`, which silently truncates an org
-/// this size and makes the import look complete.
-const GH_LIST_LIMIT: usize = 500;
-
 /// What the import does to one organization repository.
 #[derive(Debug, PartialEq, Eq)]
 enum ImportPlan {
     Create,
-    /// The registry carries the row without a description and GitHub has one.
+    /// The registry carries the row without a description and the host has one.
     /// Holds the id of the row to fill.
     Describe(String),
     Unchanged,
@@ -557,11 +529,11 @@ enum ImportPlan {
 
 fn plan_import(
     known: Option<&RepositoryResponse>,
-    repo: &GhRepo,
+    repo: &OwnerRepositoryResponse,
     include_archived: bool,
     name_taken: bool,
 ) -> ImportPlan {
-    if repo.is_archived && !include_archived {
+    if repo.archived && !include_archived {
         return ImportPlan::SkipArchived;
     }
     let Some(known) = known else {
@@ -578,10 +550,8 @@ fn plan_import(
     }
 }
 
-/// arch-allow(provider-kind-branch): organization import lists GitHub organizations only.
 async fn import_org(
     client: &MoatClient,
-    env_token_set: bool,
     org: &str,
     scope: Scope,
     include_archived: bool,
@@ -597,10 +567,26 @@ async fn import_org(
         entries: Vec::new(),
     };
 
-    let remote = match fetch_org_repos(org, env_token_set) {
-        Ok(remote) => remote,
-        Err(e) => return (report, Err(e)),
+    let owner = match SourceControlOwner::parse(org) {
+        Ok(owner) => owner,
+        Err(e) => return (report, Err(ClientError::Other(e))),
     };
+    let mut remote = match client
+        .api()
+        .list_owner_repositories(owner.provider.as_str(), &owner.host, &owner.owner)
+        .await
+    {
+        Ok(listing) => {
+            if !listing.complete {
+                eprintln!(
+                    "Your credential lists only {org}'s public repositories; private ones are not imported."
+                );
+            }
+            listing.repositories
+        }
+        Err(e) => return (report, Err(e.into())),
+    };
+    remote.sort_by_key(|r| r.name.to_lowercase());
     let existing = match client.api().list_repositories().await {
         Ok(existing) => existing,
         Err(e) => return (report, Err(e.into())),
@@ -610,12 +596,14 @@ async fn import_org(
         .iter()
         .filter_map(|repo| {
             let host = repo.remote.as_ref()?.host_repo.as_ref()?;
-            (host.provider == SourceControlProviderKind::Github).then(|| {
-                (
-                    format!("{}/{}", host.owner, host.name).to_ascii_lowercase(),
-                    repo,
-                )
-            })
+            (host.provider == owner.provider && host.host.eq_ignore_ascii_case(&owner.host)).then(
+                || {
+                    (
+                        format!("{}/{}", host.owner, host.name).to_ascii_lowercase(),
+                        repo,
+                    )
+                },
+            )
         })
         .collect();
     let names: std::collections::HashSet<String> =
@@ -623,7 +611,7 @@ async fn import_org(
 
     for repo in &remote {
         let known = by_key
-            .get(&repo.name_with_owner.to_ascii_lowercase())
+            .get(&format!("{}/{}", owner.owner, repo.name).to_ascii_lowercase())
             .copied();
         let name_taken = known.is_none() && names.contains(&repo.name.to_lowercase());
         match plan_import(known, repo, include_archived, name_taken) {
@@ -664,13 +652,12 @@ async fn import_org(
                     let req = CreateRepositoryRequest {
                         name: repo.name.clone(),
                         kind: RepositoryKind::Remote,
-                        remote_url: Some(repo.url.clone()),
+                        remote_url: Some(repo.html_url.clone()),
                         default_branch: repo
-                            .default_branch_ref
-                            .as_ref()
-                            .map(|b| b.name.clone())
+                            .default_branch
+                            .clone()
                             .or_else(|| Some("main".to_string())),
-                        provider: Some(SourceControlProviderKind::Github),
+                        provider: Some(owner.provider),
                         description: repo.description.clone(),
                         scope: Some(scope),
                     };
@@ -692,41 +679,12 @@ async fn import_org(
     (report, Ok(()))
 }
 
-fn fetch_org_repos(org: &str, env_token_set: bool) -> Result<Vec<GhRepo>, ClientError> {
-    let args: Vec<String> = [
-        "repo",
-        "list",
-        org,
-        "--limit",
-        &GH_LIST_LIMIT.to_string(),
-        "--json",
-        "name,nameWithOwner,url,description,isArchived,defaultBranchRef",
-    ]
-    .iter()
-    .map(ToString::to_string)
-    .collect();
-    let token = super::gh::github_token_for_gh(env_token_set);
-    let stdout = super::gh::gh_command_output(&args, token.as_deref(), None)
-        .map_err(|e| ClientError::Other(e.to_string()))?;
-    let mut remote: Vec<GhRepo> = serde_json::from_slice(&stdout)
-        .map_err(|e| ClientError::Other(format!("could not read `gh repo list` output: {e}")))?;
-    // `gh repo list` reports no total, so a listing that comes back exactly at
-    // the limit is the only signal that it was cut.
-    if remote.len() >= GH_LIST_LIMIT {
-        eprintln!(
-            "`gh repo list {org}` returned the full {GH_LIST_LIMIT}-row limit; some repositories may be missing."
-        );
-    }
-    remote.sort_by_key(|r| r.name.to_lowercase());
-    Ok(remote)
-}
-
 fn format_import_report(report: &ImportReport, dry_run: bool) {
     if report.entries.is_empty() {
         let seen = report.unchanged + report.skipped_archived;
         if seen == 0 {
             println!(
-                "`gh repo list {}` returned no repositories — check the organization name.",
+                "{} has no repositories your credential can list — check the organization name.",
                 report.org
             );
         } else {
@@ -1034,14 +992,13 @@ mod tests {
         assert_eq!(output::truncate("0123456789x", 10).chars().count(), 10);
     }
 
-    fn gh_repo(name: &str, description: Option<&str>, is_archived: bool) -> GhRepo {
-        GhRepo {
-            name_with_owner: format!("soaplabs/{name}"),
+    fn gh_repo(name: &str, description: Option<&str>, archived: bool) -> OwnerRepositoryResponse {
+        OwnerRepositoryResponse {
             name: name.to_string(),
-            url: format!("https://github.com/soaplabs/{name}"),
+            html_url: format!("https://github.com/soaplabs/{name}"),
             description: description.map(str::to_string),
-            is_archived,
-            default_branch_ref: None,
+            archived,
+            default_branch: None,
         }
     }
 

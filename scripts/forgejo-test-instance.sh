@@ -7,11 +7,15 @@
 #   scripts/forgejo-test-instance.sh stop
 #
 # The TLS certificate is signed by a throwaway CA, whose PEM is
-# FORGEJO_E2E_CA: the tests trust it through the per-host CA bundle.
+# FORGEJO_E2E_CA: the tests trust it through the per-host CA bundle. A
+# forgejo-runner labelled `host` runs workflows in its own container, so a
+# test can produce real Actions runs and their `action_run_*` webhooks.
 set -euo pipefail
 
 IMAGE="${FORGEJO_IMAGE:-codeberg.org/forgejo/forgejo:15}"
 NAME="${FORGEJO_CONTAINER:-moatless-forgejo-test}"
+RUNNER_IMAGE="${FORGEJO_RUNNER_IMAGE:-data.forgejo.org/forgejo/runner:11}"
+RUNNER="$NAME-runner"
 PORT="${FORGEJO_PORT:-3443}"
 DIR="${FORGEJO_DIR:-${RUNNER_TEMP:-/tmp}/moatless-forgejo-test}"
 HOST="localhost:${PORT}"
@@ -24,6 +28,7 @@ BRANCHES=60
 log() { echo "$*" >&2; }
 
 stop() {
+  docker rm -f "$RUNNER" >/dev/null 2>&1 || true
   docker rm -f "$NAME" >/dev/null 2>&1 || true
   rm -rf "$DIR"
 }
@@ -102,6 +107,15 @@ start() {
   for i in $(seq 1 "$BRANCHES"); do
     api POST "repos/$ORG/$REPO/branches" -d "{\"new_branch_name\":\"feature-$i\",\"old_branch_name\":\"main\"}" >/dev/null
   done
+  # Shares the instance's network, so it reaches it at its own localhost:3000.
+  local runner_token
+  runner_token=$(docker exec -u git "$NAME" forgejo actions generate-runner-token)
+  docker create --name "$RUNNER" --network "container:$NAME" -u 0 -e SSL_CERT_FILE=/ca.pem \
+    --entrypoint sh "$RUNNER_IMAGE" -c "cd /tmp && forgejo-runner register --no-interactive \
+      --instance https://localhost:3000 --token $runner_token --name e2e --labels host:host \
+      && forgejo-runner daemon" >/dev/null
+  docker cp "$DIR/certs/ca.pem" "$RUNNER:/ca.pem"
+  docker start "$RUNNER" >/dev/null
   # The pull request tests open one from feature-1, which needs a change.
   put_file "notes/pull-request.md" $'A change to open a pull request from.\n' feature-1
 

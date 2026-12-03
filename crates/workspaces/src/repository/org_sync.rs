@@ -1,8 +1,8 @@
-//! Mirror configured GitHub organizations into the global registry.
+//! Mirror configured organizations into the global registry.
 //!
 //! Every repository an organization owns is registered, which gives it its
-//! default Workspace, and one GitHub reports archived, disabled, transferred
-//! or deleted is soft-deleted.
+//! default Workspace, and one its provider reports archived, disabled,
+//! transferred or deleted is soft-deleted.
 //!
 //! A repository is the organization's when its remote's host owner is the
 //! organization, whoever registered it.
@@ -10,18 +10,16 @@
 use std::collections::HashSet;
 use std::sync::Arc;
 
-use tracing::info;
+use tracing::{info, warn};
 
 use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::db::DbPool;
 use moatless_ports::identity::GitHostTokenIssuer;
-use moatless_ports::source_control::{
-    OrganizationListing, OrganizationRepository, SourceControlError,
-};
+use moatless_ports::source_control::{OrganizationRepository, SourceControlError};
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
-use moatless_types::source_control::{GITHUB_HOST, SourceControlAccount};
-use moatless_workspace_types::repository::{RepositoryKind, SourceControlProviderKind};
+use moatless_types::source_control::SourceControlOwner;
+use moatless_workspace_types::repository::RepositoryKind;
 
 use super::error::RepositoryError;
 use super::models::{Repository, RepositoryPatch};
@@ -69,10 +67,14 @@ pub struct OrgSyncSummary {
 /// Decide what `listed` asks of `known`, every live repository the registry
 /// holds.
 ///
-/// Only a global, GitHub-hosted repository whose host owner is `org` is
+/// Only a global repository on `org`'s host whose host owner is `org` is
 /// compared, so a user's own registration of an organization repository is
 /// never refreshed or removed.
-pub(crate) fn plan(org: &str, listed: &[OrganizationRepository], known: &[Repository]) -> OrgPlan {
+pub(crate) fn plan(
+    org: &SourceControlOwner,
+    listed: &[OrganizationRepository],
+    known: &[Repository],
+) -> OrgPlan {
     let ours: Vec<&Repository> = known
         .iter()
         .filter(|r| r.scope == Scope::Global)
@@ -80,9 +82,7 @@ pub(crate) fn plan(org: &str, listed: &[OrganizationRepository], known: &[Reposi
             r.remote
                 .as_ref()
                 .and_then(|remote| remote.host_repo.as_ref())
-                .is_some_and(|host| {
-                    host.host() == GITHUB_HOST && host.owner().eq_ignore_ascii_case(org)
-                })
+                .is_some_and(|host| org.owns(host))
         })
         .collect();
     let url_key = |r: &Repository| {
@@ -181,15 +181,15 @@ pub struct OrgSync {
     db: DbPool,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
-    orgs: Vec<String>,
-    /// Whose GitHub credential lists the organizations, and who is recorded as
+    orgs: Vec<SourceControlOwner>,
+    /// Whose credential lists the organizations, and who is recorded as
     /// each registration's creator, so `DefaultBranchWatch` reads it with the
     /// same credential.
     acting_user_id: String,
 }
 
 impl OrgSync {
-    /// `None` when `config` names no organization.
+    /// `None` when `config` names no organization it can read.
     pub(crate) fn new(
         repositories: Arc<Repositories>,
         git_sync: Arc<GitSyncService>,
@@ -202,19 +202,31 @@ impl OrgSync {
         if config.github_orgs.is_empty() {
             return None;
         }
+        let orgs: Vec<SourceControlOwner> = config
+            .github_orgs
+            .iter()
+            .filter_map(|entry| {
+                SourceControlOwner::parse(entry)
+                    .inspect_err(|e| warn!(error = %e, "Skipping an organization to sync"))
+                    .ok()
+            })
+            .collect();
+        if orgs.is_empty() {
+            return None;
+        }
         Some(Self {
             repositories,
             git_sync,
             db,
             git_host_tokens,
             drivers,
-            orgs: config.github_orgs.clone(),
+            orgs,
             acting_user_id,
         })
     }
 
     /// The organizations this sync lists, in configured order.
-    pub fn orgs(&self) -> &[String] {
+    pub fn orgs(&self) -> &[SourceControlOwner] {
         &self.orgs
     }
 
@@ -222,9 +234,21 @@ impl OrgSync {
     ///
     /// A listing that fails changes nothing, and an incomplete one removes
     /// nothing it left out.
-    pub async fn sync_org(&self, org: &str) -> Result<OrgSyncSummary, RepositoryError> {
-        let token = self.token(org).await?;
-        let listing = self.list(org, &token).await?;
+    pub async fn sync_org(
+        &self,
+        org: &SourceControlOwner,
+    ) -> Result<OrgSyncSummary, RepositoryError> {
+        let driver = self
+            .drivers
+            .for_host(org.provider, &org.host)
+            .await
+            .map_err(super::config_reader::provider_error)?;
+        let token = self.token(&driver, org).await?;
+        let listing = driver
+            .source_control
+            .list_owner_repositories(&org.owner, &token)
+            .await
+            .map_err(super::config_reader::provider_error)?;
         #[expect(clippy::disallowed_methods, reason = "the org sync acts for no caller")]
         let system = ScopeContext::system();
         let known = self.repositories.list_all(&system).await?;
@@ -233,13 +257,17 @@ impl OrgSync {
         let mut summary = OrgSyncSummary::default();
         for (id, owner, name) in std::mem::take(&mut plan.unlisted) {
             let verdict = if listing.complete {
-                self.confirm_unlisted(org, &owner, &name, &token).await
+                let answer = driver
+                    .source_control
+                    .owner_repository(&owner, &name, &token)
+                    .await;
+                judge_unlisted(&org.owner, &name, answer)
             } else {
                 Unlisted::Kept("the account's listing shows public repositories only".to_string())
             };
             match verdict {
                 Unlisted::Gone(why) => {
-                    info!(org, repository_id = %id, why, "An unlisted repository is gone");
+                    info!(%org, repository_id = %id, why, "An unlisted repository is gone");
                     plan.remove.push(id);
                 }
                 Unlisted::Kept(why) => summary.kept.push((id, why)),
@@ -248,7 +276,7 @@ impl OrgSync {
 
         let admin = ScopeContext::admin(&self.acting_user_id);
         for repo in plan.register {
-            match self.register(&admin, &repo).await {
+            match self.register(&admin, org, &repo).await {
                 Ok(true) => summary.registered += 1,
                 Ok(false) => {}
                 Err(e) => summary.failed.push((repo.html_url, e.to_string())),
@@ -270,35 +298,13 @@ impl OrgSync {
             .await;
             match deleted {
                 Ok(()) => {
-                    info!(org, repository_id = %id, "Removed a repository the organization no longer has");
+                    info!(%org, repository_id = %id, "Removed a repository the organization no longer has");
                     summary.removed += 1;
                 }
                 Err(e) => summary.failed.push((id, e.to_string())),
             }
         }
         Ok(summary)
-    }
-
-    async fn confirm_unlisted(&self, org: &str, owner: &str, name: &str, token: &str) -> Unlisted {
-        let answer = match self.github().await {
-            Ok(driver) => {
-                driver
-                    .source_control
-                    .owner_repository(owner, name, token)
-                    .await
-            }
-            Err(e) => Err(e),
-        };
-        judge_unlisted(org, name, answer)
-    }
-
-    /// The GitHub driver: `github_orgs` names GitHub organizations only.
-    async fn github(
-        &self,
-    ) -> Result<Arc<moatless_ports::source_control::SourceControlDriver>, SourceControlError> {
-        self.drivers
-            .for_host(SourceControlProviderKind::Github, GITHUB_HOST)
-            .await
     }
 
     /// Register `repo` as a global repository, which syncs its Workspaces.
@@ -309,6 +315,7 @@ impl OrgSync {
     async fn register(
         &self,
         admin: &ScopeContext,
+        org: &SourceControlOwner,
         repo: &OrganizationRepository,
     ) -> Result<bool, RepositoryError> {
         let key = normalize_remote_url(&repo.html_url);
@@ -330,37 +337,27 @@ impl OrgSync {
                 remote_url: Some(repo.html_url.clone()),
                 default_branch: repo.default_branch.clone(),
                 description: repo.description.clone().filter(|d| !d.is_empty()),
-                provider: Some(SourceControlProviderKind::Github),
+                provider: Some(org.provider),
                 scope: Some(Scope::Global),
             },
         )
         .await?;
-        info!(url = %repo.html_url, "Registered a GitHub organization repository");
+        info!(url = %repo.html_url, "Registered an organization repository");
         Ok(true)
     }
 
-    async fn token(&self, org: &str) -> Result<String, RepositoryError> {
+    async fn token(
+        &self,
+        driver: &moatless_ports::source_control::SourceControlDriver,
+        org: &SourceControlOwner,
+    ) -> Result<String, RepositoryError> {
         self.git_host_tokens
             .token(
                 &Actor::of(&self.acting_user_id),
-                &SourceControlAccount::Github {
-                    owner: org.to_string(),
-                    repository: None,
-                },
+                &driver.credentials.account(&org.as_repo()),
             )
             .await
-            .map_err(|e| RepositoryError::ProviderError(format!("no GitHub token for {org}: {e}")))
-    }
-
-    /// Every repository `org` owns.
-    async fn list(&self, org: &str, token: &str) -> Result<OrganizationListing, RepositoryError> {
-        self.github()
-            .await
-            .map_err(super::config_reader::provider_error)?
-            .source_control
-            .list_owner_repositories(org, token)
-            .await
-            .map_err(super::config_reader::provider_error)
+            .map_err(|e| RepositoryError::ProviderError(format!("no token for {org}: {e}")))
     }
 }
 
@@ -368,6 +365,11 @@ impl OrgSync {
 mod tests {
     use super::*;
     use crate::repository::remote::resolve_remote;
+    use moatless_workspace_types::repository::SourceControlProviderKind;
+
+    fn acme() -> SourceControlOwner {
+        SourceControlOwner::parse("acme").unwrap()
+    }
 
     fn listed(name: &str) -> OrganizationRepository {
         OrganizationRepository {
@@ -404,7 +406,7 @@ mod tests {
     #[test]
     fn an_unknown_repository_is_registered_and_a_known_one_is_not() {
         let plan = plan(
-            "acme",
+            &acme(),
             &[listed("api"), listed("web")],
             &[known(
                 "r1",
@@ -424,7 +426,7 @@ mod tests {
         let mut archived = listed("old");
         archived.archived = true;
         let plan = plan(
-            "ACME",
+            &SourceControlOwner::parse("ACME").unwrap(),
             &[listed("api"), archived],
             &[
                 known("api", "https://github.com/acme/api", Scope::Global),
@@ -471,7 +473,7 @@ mod tests {
     #[test]
     fn another_owner_or_a_user_registration_is_left_alone() {
         let plan = plan(
-            "acme",
+            &acme(),
             &[listed("api")],
             &[
                 known("other", "https://github.com/other/api", Scope::Global),
@@ -493,7 +495,7 @@ mod tests {
         blank.description = Some(String::new());
 
         let plan = plan(
-            "acme",
+            &acme(),
             &[moved, blank],
             &[
                 known("api", "https://github.com/acme/api", Scope::Global),

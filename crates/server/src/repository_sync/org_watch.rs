@@ -1,29 +1,29 @@
-//! The GitHub organization sync, which registers each organization's
+//! The organization sync, which registers each organization's
 //! repositories and so gives each its default Workspace.
 //!
 //! An organization syncs as soon as its webhook reports a repository created,
 //! renamed, transferred or deleted, and otherwise on a fallback interval: long
 //! for one whose webhook is live, short for one with no webhook to report.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use chrono::{DateTime, Utc};
 use moatless_adapter_model::connections::{ConnectionEvent, ConnectionRouting};
 use moatless_core::leader::LeaderGuard;
-use moatless_types::adapter::AdapterKind;
+use moatless_types::source_control::SourceControlOwner;
 use moatless_workspaces::repository::org_sync::OrgSync;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 /// How often the recorded webhook events are read: two database reads, and no
-/// GitHub call unless an organization is due.
+/// provider call unless an organization is due.
 pub const ORG_WATCH_TICK: Duration = Duration::from_mins(1);
 
-/// How often an organization with no live webhook is listed: one GitHub call
-/// per hundred repositories.
+/// How often an organization with no live webhook is listed: one provider
+/// call per page of repositories.
 pub const ORG_SYNC_INTERVAL: Duration = Duration::from_mins(10);
 
 /// How often an organization whose webhook is live is still listed, for a
@@ -49,7 +49,8 @@ pub fn spawn(
     cancel: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
-        info!(orgs = ?sync.orgs(), "GitHub organization sync started");
+        let orgs: Vec<String> = sync.orgs().iter().map(ToString::to_string).collect();
+        info!(?orgs, "Organization sync started");
         // In memory, so a restart or a leadership change lists every
         // organization once.
         let mut synced = HashMap::new();
@@ -57,7 +58,7 @@ pub fn spawn(
             let leading = match &leader {
                 None => true,
                 Some(guard) => guard.try_acquire_or_renew().await.unwrap_or_else(|e| {
-                    warn!(error = %e, "GitHub organization sync leader election failed");
+                    warn!(error = %e, "Organization sync leader election failed");
                     false
                 }),
             };
@@ -87,7 +88,7 @@ async fn tick(
         Some(since) => {
             read_events(
                 connections,
-                moatless_adapter_github_pr::REPOSITORY_CHANGE,
+                moatless_adapter_model::connections::REPOSITORY_CHANGE,
                 since,
             )
             .await
@@ -96,24 +97,22 @@ async fn tick(
     };
     let window = chrono::Duration::from_std(super::watch::PUSH_COVERAGE_WINDOW)
         .unwrap_or(chrono::Duration::MAX);
-    let live: HashSet<String> = read_events(
+    let pushes = read_events(
         connections,
-        moatless_adapter_github_pr::DEFAULT_BRANCH_PUSH,
+        moatless_adapter_model::connections::DEFAULT_BRANCH_PUSH,
         Utc::now() - window,
     )
-    .await
-    .iter()
-    .map(|event| event.scope_value.to_lowercase())
-    .collect();
+    .await;
 
     for org in sync.orgs() {
         if cancel.is_cancelled() {
             return;
         }
-        let key = org.to_lowercase();
+        let key = org.to_string().to_lowercase();
         let previous = synced.get(&key).copied();
-        let changed = previous.and_then(|s| newest_change(&changes, &key, s.events_through));
-        if !due(previous, live.contains(&key), changed, Instant::now()) {
+        let changed = previous.and_then(|s| newest_change(&changes, org, s.events_through));
+        let live = pushes.iter().any(|event| covers(org, event));
+        if !due(previous, live, changed, Instant::now()) {
             continue;
         }
         let events_through = changed
@@ -136,25 +135,40 @@ async fn read_events(
     since: DateTime<Utc>,
 ) -> Vec<ConnectionEvent> {
     connections
-        .events_since(AdapterKind::Github.as_str(), event_type, since)
+        .events_since(event_type, since)
         .await
         .unwrap_or_else(|e| {
             // Reads as no event and no live webhook, so every organization
             // falls back to `ORG_SYNC_INTERVAL`.
-            warn!(error = %e, event_type, "Could not read GitHub webhook events");
+            warn!(error = %e, event_type, "Could not read webhook events");
             Vec::new()
         })
 }
 
-/// The newest repository event for organization `key` after `through`.
+/// Whether `event` came through `org`'s webhook: the owner's own connection,
+/// or its host's instance connection reporting one of the owner's repositories.
+fn covers(org: &SourceControlOwner, event: &ConnectionEvent) -> bool {
+    if !event
+        .adapter_kind
+        .eq_ignore_ascii_case(org.provider.as_str())
+    {
+        return false;
+    }
+    let event_owner = event.subject_key.split('/').next().unwrap_or_default();
+    event.scope_value.eq_ignore_ascii_case(&org.owner)
+        || (event.scope_value.eq_ignore_ascii_case(&org.host)
+            && event_owner.eq_ignore_ascii_case(&org.owner))
+}
+
+/// The newest repository event for `org` after `through`.
 fn newest_change(
     changes: &[ConnectionEvent],
-    key: &str,
+    org: &SourceControlOwner,
     through: DateTime<Utc>,
 ) -> Option<DateTime<Utc>> {
     changes
         .iter()
-        .filter(|event| event.scope_value.to_lowercase() == key && event.received_at > through)
+        .filter(|event| covers(org, event) && event.received_at > through)
         .map(|event| event.received_at)
         .max()
 }
@@ -173,13 +187,15 @@ fn due(previous: Option<Synced>, live: bool, changed: Option<DateTime<Utc>>, now
     changed.is_some() || now.duration_since(previous.at) >= interval
 }
 
-async fn sync_org(sync: &OrgSync, org: &str) {
-    match sync.sync_org(org).await {
+async fn sync_org(sync: &OrgSync, synced_org: &SourceControlOwner) {
+    let org = synced_org.to_string();
+    let org = org.as_str();
+    match sync.sync_org(synced_org).await {
         Ok(summary) => {
             for (repository, error) in &summary.failed {
                 warn!(
                     org,
-                    repository, error, "GitHub organization sync failed a repository"
+                    repository, error, "Organization sync failed a repository"
                 );
             }
             for (repository, why) in &summary.kept {
@@ -195,18 +211,47 @@ async fn sync_org(sync: &OrgSync, org: &str) {
                 removed = summary.removed,
                 kept = summary.kept.len(),
                 failed = summary.failed.len(),
-                "GitHub organization sync complete"
+                "Organization sync complete"
             );
         }
-        Err(e) => warn!(org, error = %e, "GitHub organization sync failed; nothing changed"),
+        Err(e) => warn!(org, error = %e, "Organization sync failed; nothing changed"),
     }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{COVERED_ORG_SYNC_INTERVAL, ORG_SYNC_INTERVAL, Synced, due};
+    use super::{COVERED_ORG_SYNC_INTERVAL, ORG_SYNC_INTERVAL, Synced, covers, due};
     use chrono::Utc;
+    use moatless_adapter_model::connections::ConnectionEvent;
+    use moatless_types::source_control::SourceControlOwner;
     use std::time::{Duration, Instant};
+
+    fn event(adapter_kind: &str, scope: &str, subject: &str) -> ConnectionEvent {
+        ConnectionEvent {
+            connection_id: "c".into(),
+            adapter_kind: adapter_kind.into(),
+            scope_value: scope.into(),
+            subject_key: subject.into(),
+            external_id: "x".into(),
+            received_at: Utc::now(),
+        }
+    }
+
+    #[test]
+    fn an_instance_webhook_covers_the_owners_whose_repositories_it_reports() {
+        let org = SourceControlOwner::parse("forgejo:git.example.com/acme").unwrap();
+        assert!(covers(
+            &org,
+            &event("forgejo", "git.example.com", "acme/api")
+        ));
+        assert!(!covers(
+            &org,
+            &event("forgejo", "git.example.com", "other/api")
+        ));
+        assert!(!covers(&org, &event("github", "acme", "acme/api")));
+        let github = SourceControlOwner::parse("acme").unwrap();
+        assert!(covers(&github, &event("github", "Acme", "acme/api")));
+    }
 
     fn synced_ago(now: Instant, ago: Duration) -> Option<Synced> {
         let at = now.checked_sub(ago)?;

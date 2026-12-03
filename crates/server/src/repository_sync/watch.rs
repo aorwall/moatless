@@ -1,10 +1,10 @@
 //! Automatic Loop and workspace sync when a repository's default branch moves.
 //!
-//! Each tick syncs the GitHub repositories whose head changed since the last
-//! successful sync. An owner whose webhook delivered a default-branch push
-//! within [`PUSH_COVERAGE_WINDOW`] is covered: its repositories take their head
-//! from the recorded push, and every other repository's head is read from
-//! GitHub. Loops land inactive and keep any approval, as in `sync-config`.
+//! Each tick syncs the repositories whose head changed since the last
+//! successful sync. An owner or instance whose webhook delivered a
+//! default-branch push within [`PUSH_COVERAGE_WINDOW`] is covered: its
+//! repositories take their head from the recorded push, and every other
+//! repository's head is read from its provider. Loops land inactive and keep any approval, as in `sync-config`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};
@@ -15,15 +15,13 @@ use moatless_adapter_model::connections::{ConnectionEvent, ConnectionRouting};
 use moatless_core::leader::LeaderGuard;
 use moatless_loops::loops::sync::LoopSyncService;
 use moatless_types::access_control::ScopeContext;
-use moatless_types::adapter::AdapterKind;
-use moatless_types::source_control::SourceControlProviderKind;
 use moatless_workspaces::repository::{Repositories, models::Repository};
 use moatless_workspaces::workspace::git_sync::GitSyncService;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
-/// How often every repository's default-branch head is read: one GitHub call
+/// How often every repository's default-branch head is read: one provider call
 /// per repository per tick, so a merged `LOOP.md` lands within this window.
 pub const DEFAULT_BRANCH_POLL_INTERVAL: Duration = Duration::from_mins(2);
 
@@ -39,7 +37,7 @@ pub const UNAUTHENTICATED_POLL_INTERVAL: Duration = Duration::from_mins(30);
 pub const PUSH_COVERAGE_WINDOW: Duration = Duration::from_hours(24);
 
 /// How often a covered repository's head is still read, to recover a push
-/// whose webhook delivery failed: GitHub does not redeliver on its own.
+/// whose webhook delivery failed: a provider does not redeliver on its own.
 pub const COVERED_REREAD_INTERVAL: Duration = Duration::from_hours(6);
 
 /// Syncs a repository's committed Loops and workspaces once its default branch
@@ -63,7 +61,7 @@ struct Watched {
     pushes_through: Option<DateTime<Utc>>,
     /// Set after an unauthenticated read, per [`UNAUTHENTICATED_POLL_INTERVAL`].
     next_read: Option<Instant>,
-    /// When the head was last read from GitHub, per [`COVERED_REREAD_INTERVAL`].
+    /// When the head was last read from its provider, per [`COVERED_REREAD_INTERVAL`].
     last_read: Option<Instant>,
     /// The last failure logged at WARN, so a repeat of it logs at DEBUG.
     last_failure: Option<String>,
@@ -162,8 +160,7 @@ impl DefaultBranchWatch {
         match self
             .connections
             .events_since(
-                AdapterKind::Github.as_str(),
-                moatless_adapter_github_pr::DEFAULT_BRANCH_PUSH,
+                moatless_adapter_model::connections::DEFAULT_BRANCH_PUSH,
                 since,
             )
             .await
@@ -298,21 +295,31 @@ fn acting_scope(repo: &Repository) -> ScopeContext {
     ScopeContext::user(acting)
 }
 
-/// What the webhook's recent default-branch pushes say, keyed lowercase:
-/// GitHub owner and repository names are case-insensitive.
+/// What the webhooks' recent default-branch pushes say, keyed lowercase by
+/// provider and the delivering connection's scope: an owner, or an instance's
+/// host.
 #[derive(Default)]
 struct PushCoverage {
-    owners: HashSet<String>,
-    /// `owner/repo` to its latest push.
-    heads: HashMap<String, Pushed>,
+    /// `(provider, scope, owner)` for each owner a push named. Keyed by owner
+    /// deliberately: an instance's hooks are per org, so a host-wide key would
+    /// stop polling an owner with no hook for `COVERED_REREAD_INTERVAL`.
+    scopes: HashSet<(String, String, String)>,
+    /// `(provider, scope, owner/repo)` to its latest push.
+    heads: HashMap<(String, String, String), Pushed>,
 }
 
 impl PushCoverage {
     fn from_events(events: &[ConnectionEvent]) -> Self {
         let mut coverage = Self::default();
         for event in events {
-            coverage.owners.insert(event.scope_value.to_lowercase());
-            let key = event.subject_key.to_lowercase();
+            let provider = event.adapter_kind.to_lowercase();
+            let scope = event.scope_value.to_lowercase();
+            let subject = event.subject_key.to_lowercase();
+            let owner = subject.split('/').next().unwrap_or_default().to_string();
+            coverage
+                .scopes
+                .insert((provider.clone(), scope.clone(), owner));
+            let key = (provider, scope, event.subject_key.to_lowercase());
             if coverage
                 .heads
                 .get(&key)
@@ -331,24 +338,24 @@ impl PushCoverage {
     }
 
     /// How `repo`'s head is known this tick.
-    ///
-    /// arch-allow(provider-kind-branch): only GitHub delivers these pushes, so a repository on another provider under a covered owner would sync to GitHub's SHA.
     fn for_repository(&self, repo: &Repository) -> Coverage {
-        let Some(host) = repo
-            .remote
-            .as_ref()
-            .and_then(|r| r.host_repo.as_ref())
-            .filter(|host| host.provider() == SourceControlProviderKind::Github)
+        let Some(host) = repo.remote.as_ref().and_then(|r| r.host_repo.as_ref()) else {
+            return Coverage::Polled;
+        };
+        let provider = host.provider().as_str().to_string();
+        let owner = host.owner().to_lowercase();
+        let subject = format!("{owner}/{}", host.name().to_lowercase());
+        let Some(scope) = [owner.clone(), host.host().to_lowercase()]
+            .into_iter()
+            .find(|scope| {
+                self.scopes
+                    .contains(&(provider.clone(), scope.clone(), owner.clone()))
+            })
         else {
             return Coverage::Polled;
         };
-        let owner = host.owner().to_lowercase();
-        if !self.owners.contains(&owner) {
-            return Coverage::Polled;
-        }
-        let key = format!("{owner}/{}", host.name().to_lowercase());
         Coverage::Webhook {
-            pushed: self.heads.get(&key).cloned(),
+            pushed: self.heads.get(&(provider, scope, subject)).cloned(),
         }
     }
 }
@@ -364,7 +371,7 @@ struct Pushed {
 /// How a repository's head is known.
 #[derive(Debug)]
 enum Coverage {
-    /// Its owner's webhook delivered no recent push, so GitHub is read.
+    /// Its owner's webhook delivered no recent push, so its provider is read.
     Polled,
     /// Its owner's webhook delivers pushes; `pushed` is this repository's
     /// latest push in [`PUSH_COVERAGE_WINDOW`], if it was pushed to.
@@ -385,9 +392,9 @@ impl Coverage {
 /// What a tick does for one repository.
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
-    /// Read the head from GitHub, and sync if it moved.
+    /// Read the head from its provider, and sync if it moved.
     Read,
-    /// Sync to this pushed head without reading GitHub.
+    /// Sync to this pushed head without reading its provider.
     Sync(String),
     Skip,
 }
@@ -425,7 +432,8 @@ fn next_step(watched: &Watched, covered: &Coverage, now: Instant) -> Next {
 #[cfg(test)]
 mod tests {
     use super::{
-        COVERED_REREAD_INTERVAL, Coverage, Next, PushCoverage, Pushed, Watched, next_step,
+        COVERED_REREAD_INTERVAL, Coverage, Next, PushCoverage, Pushed, Repository, Watched,
+        next_step,
     };
     use chrono::{DateTime, Utc};
     use moatless_adapter_model::connections::ConnectionEvent;
@@ -511,20 +519,19 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_forgejo_repository_under_a_covered_owner_is_polled() {
-        let coverage = PushCoverage::from_events(&[ConnectionEvent {
+    fn push(adapter_kind: &str, scope: &str) -> ConnectionEvent {
+        ConnectionEvent {
             connection_id: "c".into(),
-            scope_value: "test".into(),
+            adapter_kind: adapter_kind.into(),
+            scope_value: scope.into(),
             subject_key: "test/r".into(),
-            external_id: "github-sha".into(),
+            external_id: format!("{adapter_kind}-sha"),
             received_at: at(10),
-        }]);
+        }
+    }
+
+    fn forgejo_repo() -> Repository {
         let mut repo = moatless_workspaces::test_support::make_repository_row("r", "u");
-        assert!(matches!(
-            coverage.for_repository(&repo),
-            Coverage::Webhook { .. }
-        ));
         repo.remote = Some(RepositoryRemote {
             url: "https://git.example.com/test/r.git".into(),
             host_repo: Some(SourceControlRepo::new(
@@ -534,6 +541,43 @@ mod tests {
                 "r",
             )),
         });
-        assert!(matches!(coverage.for_repository(&repo), Coverage::Polled));
+        repo
+    }
+
+    #[test]
+    fn a_push_covers_only_repositories_of_its_own_provider() {
+        let github = PushCoverage::from_events(&[push("github", "test")]);
+        let github_repo = moatless_workspaces::test_support::make_repository_row("r", "u");
+        assert!(matches!(
+            github.for_repository(&github_repo),
+            Coverage::Webhook { .. }
+        ));
+        assert!(matches!(
+            github.for_repository(&forgejo_repo()),
+            Coverage::Polled
+        ));
+    }
+
+    #[test]
+    fn an_instance_push_covers_only_the_owners_it_named() {
+        let forgejo = PushCoverage::from_events(&[push("forgejo", "git.example.com")]);
+        let Coverage::Webhook {
+            pushed: Some(pushed),
+        } = forgejo.for_repository(&forgejo_repo())
+        else {
+            panic!("the host's push covers the repository");
+        };
+        assert_eq!(pushed.head, "forgejo-sha");
+        let mut other_owner = forgejo_repo();
+        other_owner.remote.as_mut().unwrap().host_repo = Some(SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            "git.example.com",
+            "unhooked",
+            "r",
+        ));
+        assert!(matches!(
+            forgejo.for_repository(&other_owner),
+            Coverage::Polled
+        ));
     }
 }

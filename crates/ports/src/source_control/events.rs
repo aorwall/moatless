@@ -35,6 +35,10 @@ pub struct VerifiedDelivery {
     pub delivery_id: String,
     /// The specific event, as the provider names it.
     pub event_type: String,
+    /// `owner/name` of the repository it happened in, where the payload names
+    /// one. Absent from a record admitted before it was read.
+    #[serde(default)]
+    pub repository: Option<String>,
     pub payload: serde_json::Value,
 }
 
@@ -124,6 +128,40 @@ pub enum PullRequestEventKind {
     MergeConflict {
         head_sha: String,
     },
+    CiRun(CiRun),
+}
+
+/// A CI run or commit status that finished on the pull request's head, or on
+/// its base branch after it merged.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct CiRun {
+    /// The provider's id for the run or status, unique per host.
+    pub id: u64,
+    /// The workflow, or the status's context.
+    pub name: String,
+    /// The provider's word for the outcome, such as `success` or `failure`.
+    pub conclusion: String,
+    pub head_sha: String,
+    pub html_url: String,
+    /// Ran on the base branch after the pull request merged into it.
+    pub post_merge: bool,
+}
+
+/// Something a webhook reports about a repository rather than a pull
+/// request, which the backend records on the delivering connection.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum RepositoryEvent {
+    /// The default branch moved to `head_sha`.
+    DefaultBranchPushed {
+        repo: SourceControlRepo,
+        head_sha: String,
+    },
+    /// The repository was created, renamed, transferred, deleted or otherwise
+    /// changed; `action` is the provider's word for it.
+    Changed {
+        repo: SourceControlRepo,
+        action: String,
+    },
 }
 
 /// One thing that happened on a pull request, in no provider's shape.
@@ -175,8 +213,15 @@ pub trait PullRequestEvents: Send + Sync {
         token: Option<&str>,
     ) -> Result<Vec<PullRequestEvent>, SourceControlError>;
 
-    /// The comments and reviews made on `pull_request` after `since`, oldest
-    /// first, for an event a webhook never delivered.
+    /// The repository event `delivery` reports, read from its payload alone;
+    /// `None` for a pull request event or one nothing records.
+    fn repository_event(&self, _delivery: &VerifiedDelivery) -> Option<RepositoryEvent> {
+        None
+    }
+
+    /// The comments, reviews and finished commit statuses made on
+    /// `pull_request` after `since`, oldest first, for an event a webhook
+    /// never delivered.
     async fn since(
         &self,
         pull_request: &PullRequestRef,

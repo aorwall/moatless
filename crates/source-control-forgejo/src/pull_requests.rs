@@ -29,7 +29,7 @@ pub struct ForgejoPullRequests {
 impl ForgejoPullRequests {
     pub fn new(client: ForgejoClient) -> Self {
         Self {
-            events: ForgejoEvents::new(client.clone()),
+            events: ForgejoEvents::new(client.clone(), false),
             client,
         }
     }
@@ -311,17 +311,46 @@ impl PullRequests for ForgejoPullRequests {
                 Some(token),
             )
             .await?;
-        Ok(pull.map(|pull| WatchFingerprint {
+        let Some(pull) = pull else {
+            return Ok(None);
+        };
+        // Commit statuses count as remarks: no webhook reports one, so only
+        // this read moves the poll to `since`, which reads the failed ones.
+        let combined: Option<WireCombinedStatus> = if pull.head.sha.is_empty() {
+            None
+        } else {
+            self.client
+                .rest()
+                .get_json(
+                    &format!("{}/commits/{}/status", repo_api(repo), pull.head.sha),
+                    JSON,
+                    Some(token),
+                )
+                .await?
+        };
+        let combined = combined.unwrap_or_default();
+        Ok(Some(WatchFingerprint {
             status: format!(
                 "{} {} {:?} {}",
                 pull.state, pull.merged, pull.mergeable, pull.head.sha
             ),
             remarks: format!(
-                "{} {} {}",
+                "{} {} {} {} {}",
                 pull.comments,
                 pull.review_comments,
-                pull.updated_at.map_or_default(|at| at.to_rfc3339())
+                pull.updated_at.map_or_default(|at| at.to_rfc3339()),
+                combined.state,
+                combined.total_count
             ),
         }))
     }
+}
+
+/// `GET /commits/{ref}/status`: every status on a commit, combined.
+#[derive(Default, serde::Deserialize)]
+struct WireCombinedStatus {
+    #[serde(default)]
+    state: String,
+    #[serde(default)]
+    total_count: u64,
 }

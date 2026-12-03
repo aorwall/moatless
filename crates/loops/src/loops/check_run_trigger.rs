@@ -1,4 +1,5 @@
-//! The two Loop declarations only a GitHub check-run trigger loop may make.
+//! The two Loop declarations only a GitHub check-run trigger loop may make,
+//! and what any `create_on: check_run` loop must name.
 //!
 //! A `<owner>/*` source matcher and `workspace: auto` both mean "any
 //! repository of the org", which is safe only when a trusted App's check run,
@@ -26,22 +27,29 @@ pub(crate) fn creates_on_check_run(adapter_config: Option<&serde_json::Value>) -
 
 type ListEntryCheck = fn(&serde_json::Value) -> bool;
 
-/// Why a GitHub loop's source is refused, if it is: an org wildcard on a loop
-/// that would create a Task for every pull request opened in the org, or a
-/// `create_on: check_run` loop whose `check_run.names` or `app_ids` is empty,
-/// which the adapter would never fire.
+/// Why a pull request loop's source is refused, if it is: an org wildcard on
+/// a loop other than a GitHub check-run trigger, or a `create_on: check_run`
+/// loop whose `check_run.names`, or on GitHub `app_ids`, is empty, which the
+/// adapter would never fire. Only a GitHub App's id makes a check run trusted
+/// enough to open a Task in any repository of the org.
 pub(crate) fn adapter_source_error(
     adapter_kind: &str,
     source_matcher: &str,
     adapter_config: Option<&serde_json::Value>,
 ) -> Option<String> {
-    if adapter_kind != "github" {
-        return None;
-    }
-    if !creates_on_check_run(adapter_config) {
-        return is_org_wildcard(source_matcher).then(|| {
+    let github = adapter_kind == "github";
+    let on_check_run = creates_on_check_run(adapter_config);
+    if is_org_wildcard(source_matcher) && !(github && on_check_run) {
+        return Some(if github {
             format!("source matcher `{source_matcher}` needs `adapterConfig.create_on: check_run`")
+        } else {
+            format!(
+                "source matcher `{source_matcher}` is an org wildcard, which only GitHub loops may declare"
+            )
         });
+    }
+    if !on_check_run {
+        return None;
     }
     let check_run = adapter_config.and_then(|config| config.get("check_run"));
     // Mirrors what the adapter keeps (`as_str` names, `as_u64` ids): a quoted id
@@ -54,15 +62,20 @@ pub(crate) fn adapter_source_error(
             value.as_u64().is_some()
         }),
     ];
-    checks.into_iter().find_map(|(key, what, valid)| {
-        let listed = check_run
-            .and_then(|check_run| check_run.get(key))
-            .and_then(serde_json::Value::as_array)
-            .is_some_and(|values| !values.is_empty() && values.iter().all(valid));
-        (!listed).then(|| {
-            format!("`adapterConfig.create_on: check_run` needs `check_run.{key}` to list {what}")
+    checks
+        .into_iter()
+        .take(if github { 2 } else { 1 })
+        .find_map(|(key, what, valid)| {
+            let listed = check_run
+                .and_then(|check_run| check_run.get(key))
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|values| !values.is_empty() && values.iter().all(valid));
+            (!listed).then(|| {
+                format!(
+                    "`adapterConfig.create_on: check_run` needs `check_run.{key}` to list {what}"
+                )
+            })
         })
-    })
 }
 
 #[cfg(test)]
@@ -119,10 +132,31 @@ mod tests {
     }
 
     #[test]
+    fn a_forgejo_check_run_trigger_names_its_workflows_and_no_wildcard() {
+        let review = serde_json::json!({
+            "create_on": "check_run",
+            "check_run": {"names": ["ci.yml"], "conclusions": ["failure"]}
+        });
+        assert_eq!(
+            adapter_source_error("forgejo", "soaplabs/repo", Some(&review)),
+            None
+        );
+        assert!(adapter_source_error("forgejo", "soaplabs/*", Some(&review)).is_some());
+        assert!(
+            adapter_source_error(
+                "forgejo",
+                "soaplabs/repo",
+                Some(&serde_json::json!({"create_on": "check_run"}))
+            )
+            .is_some_and(|e| e.contains("check_run.names"))
+        );
+    }
+
+    #[test]
     fn other_matchers_are_left_alone() {
         assert_eq!(adapter_source_error("github", "soaplabs/repo", None), None);
-        assert_eq!(adapter_source_error("webhook", "*", None), None);
-        assert_eq!(adapter_source_error("linear", "team/*", None), None);
+        assert_eq!(adapter_source_error("forgejo", "soaplabs/repo", None), None);
+        assert_eq!(adapter_source_error("webhook", "x", None), None);
         assert!(!is_org_wildcard("a/b/*"));
         assert!(!is_org_wildcard("/*"));
     }
