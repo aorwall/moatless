@@ -1171,6 +1171,14 @@ networkPolicy:
 # hosts and the backend Service (`backend.serviceClusterIP`, required with any
 # zone).
 egressZones:
+  # -- Refuse a NetworkPolicy in the sandbox namespace that adds egress for zone
+  # pods, which would route them around their gateway. Passes when this chart
+  # rendered it, when it excludes `moatless.io/egress-zone` with `DoesNotExist`,
+  # when it selects another `app.kubernetes.io/name`, or when it has no egress
+  # rules. Needs Kubernetes 1.30. `validationActions`: Deny, Warn or Audit.
+  networkPolicyGuard:
+    enabled: true
+    validationActions: [Deny]
   # -- The zone CA every gateway route's certificate chains to.
   ca:
     # -- The ConfigMap in the sandbox namespace holding `ca.crt`, mounted into

@@ -857,6 +857,21 @@ these settings:
 - `gateway: {enabled: false, clusterIp, ...}` with `networkPolicy` selects a
   gateway you run elsewhere.
 
+A NetworkPolicy is additive, so any other policy that selects zone pods and
+allows egress gives them a route around the gateway. With zones defined,
+`egressZones.networkPolicyGuard` (on by default) renders a
+ValidatingAdmissionPolicy and its binding for the sandbox namespace. They
+refuse a NetworkPolicy with egress rules there unless one of these holds:
+- this chart rendered it;
+- its `podSelector` excludes zone pods with
+  `{key: moatless.io/egress-zone, operator: DoesNotExist}`;
+- its `podSelector` names an `app.kubernetes.io/name` other than `moatless-sandbox`.
+
+Set `validationActions: [Warn]` or `[Audit]` to only report. Kubernetes 1.30 or
+later. The guard checks `networking.k8s.io` NetworkPolicies only. On Cilium, a
+`CiliumNetworkPolicy` or `CiliumClusterwideNetworkPolicy` can still add egress
+to zone pods.
+
 `egress.dns` picks how the zone's pods resolve names:
 
 | `dns` | Resolution |

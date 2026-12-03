@@ -1,0 +1,52 @@
+{{- include "moatless.normalizeProfiles" . }}
+{{- /* Only where zones exist: elsewhere no pod carries the zone label. */}}
+{{- if and .Values.kubernetes.enabled .Values.egressZones.networkPolicyGuard.enabled .Values.egressZones.zones }}
+{{- $name := printf "%s-zone-networkpolicy-guard" (include "moatless.fullname" .) | trunc 63 | trimSuffix "-" }}
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicy
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "moatless.labels" . | nindent 4 }}
+spec:
+  failurePolicy: Fail
+  matchConstraints:
+    resourceRules:
+      - apiGroups: ["networking.k8s.io"]
+        apiVersions: ["v1"]
+        operations: ["CREATE", "UPDATE"]
+        resources: ["networkpolicies"]
+  variables:
+    - name: selector
+      expression: object.spec.podSelector
+  validations:
+    - expression: >-
+        (has(object.metadata.labels) && 'helm.sh/chart' in object.metadata.labels
+          && object.metadata.labels['helm.sh/chart'].matches('^moatless-[0-9]'))
+        || !has(object.spec.egress) || size(object.spec.egress) == 0
+        || (has(variables.selector.matchExpressions)
+          && variables.selector.matchExpressions.exists(e,
+               e.key == 'moatless.io/egress-zone' && e.operator == 'DoesNotExist'))
+        || (has(variables.selector.matchLabels)
+          && 'app.kubernetes.io/name' in variables.selector.matchLabels
+          && variables.selector.matchLabels['app.kubernetes.io/name'] != 'moatless-sandbox')
+      message: >-
+        This NetworkPolicy adds egress for egress-zone sandbox pods, which reach
+        the network only through their zone gateway. Exclude them with
+        {key: moatless.io/egress-zone, operator: DoesNotExist} in its podSelector,
+        or give the zone the route in sandboxProfiles.
+---
+apiVersion: admissionregistration.k8s.io/v1
+kind: ValidatingAdmissionPolicyBinding
+metadata:
+  name: {{ $name }}
+  labels:
+    {{- include "moatless.labels" . | nindent 4 }}
+spec:
+  policyName: {{ $name }}
+  validationActions: {{ toJson .Values.egressZones.networkPolicyGuard.validationActions }}
+  matchResources:
+    namespaceSelector:
+      matchLabels:
+        kubernetes.io/metadata.name: {{ include "moatless.sandboxNamespace" . }}
+{{- end }}
