@@ -557,6 +557,11 @@ RUN python3 -m venv /opt/mini-swe \
     && chmod +x /usr/local/bin/mini-swe-python \
     && mini-swe-python -c 'import minisweagent'
 
+# No MCP server loads, and `claude mcp add` fails: an empty managed server map
+# overrides every user, project, plugin and `--mcp-config` server. Root-owned,
+# so the agent, which runs as $USERNAME, cannot widen it.
+COPY docker/claude-code/managed-mcp.json /etc/claude-code/managed-mcp.json
+
 # Claude/Codex CLIs. Version source of truth is docker/cli-versions.env, passed
 # in as --build-arg by every build path (ci.yml, build-sandbox.sh); the defaults
 # below are inert fallbacks for a bare `docker build`.
