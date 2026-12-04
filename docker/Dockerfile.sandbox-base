@@ -573,7 +573,7 @@ COPY docker/claude-code/managed-mcp.json /etc/claude-code/managed-mcp.json
 # The symlink target is resolved from the npm prefix, not `which`: /usr/local/bin
 # precedes npm's bin dir on PATH, so once the symlink exists `which` returns it
 # and the link points at itself (ELOOP at runtime).
-ARG CODEX_CLI_VERSION=0.173.0
+ARG CODEX_CLI_VERSION=0.174.0
 RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@openai/codex@${CODEX_CLI_VERSION}" \
     && ln -sf "$(npm prefix -g)/bin/codex" /usr/local/bin/codex \
     && (codex --version 2>/dev/null || echo "unknown") > /opt/moatless/.codex-cli-version
@@ -581,7 +581,7 @@ RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@openai/codex@${CODEX_C
 # Anthropic's native binary, checked against the release's GPG-signed manifest
 # (code.claude.com/docs/en/setup#binary-integrity-and-code-signing). The key's
 # fingerprint is pinned here: a manifest signed by any other key fails the build.
-ARG CLAUDE_CLI_VERSION=2.1.334
+ARG CLAUDE_CLI_VERSION=2.1.336
 ARG CLAUDE_RELEASE_KEY_FINGERPRINT=31DDDE24DDFAB679F42D7BD2BAA929FF1A7ECACE
 RUN set -eu \
     && case "$(dpkg --print-architecture)" in \
@@ -604,7 +604,7 @@ RUN set -eu \
     && rm -rf "$TMP" \
     && claude --version > /opt/moatless/.claude-cli-version
 
-ARG PI_CLI_VERSION=1.7.0
+ARG PI_CLI_VERSION=1.8.0
 RUN --mount=type=tmpfs,target=/root/.npm npm install -g "@earendil-works/pi-coding-agent@${PI_CLI_VERSION}" \
     && ln -sf "$(npm prefix -g)/bin/pi" /usr/local/bin/pi \
     && pi --version > /opt/moatless/.pi-cli-version
