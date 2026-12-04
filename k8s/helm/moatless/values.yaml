@@ -135,7 +135,7 @@ cliproxy:
     # -- Image tag. Pinned, not floating: the auth-file format and the
     # management API move between releases and the management panel declares a
     # minimum backend version.
-    tag: "v7.3.20"
+    tag: "v8.1.7"
     # -- Image pull policy
     pullPolicy: IfNotPresent
   # -- Key in the chart's Secret holding the management key. It arrives as
@@ -191,6 +191,12 @@ cliproxy:
       secret-key: ""
     routing:
       strategy: round-robin
+    # Heartbeats before the first token: without them a slow-thinking model
+    # sends no bytes for over 60s and agy's first-byte timeout abandons the
+    # request. `send-keepalive-before-ft` needs an image of v8 or later.
+    streaming:
+      keepalive-seconds: 20
+      send-keepalive-before-ft: true
 
 modelGateway:
   # -- Key in the chart's Secret holding the hub api-key the gateway presents

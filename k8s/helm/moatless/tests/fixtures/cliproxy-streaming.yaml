@@ -1,0 +1,5 @@
+# The cliproxy config seed sends SSE heartbeats before the first token.
+# expect: keepalive-seconds: 20
+# expect: send-keepalive-before-ft: true
+cliproxy:
+  enabled: true

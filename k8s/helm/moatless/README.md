@@ -332,7 +332,7 @@ cools down the rate-limited ones.
 |-----------|-------------|---------|
 | `cliproxy.enabled` | Deploy the hub | `false` |
 | `cliproxy.image.repository` | Image repository | `eceasy/cli-proxy-api` |
-| `cliproxy.image.tag` | Image tag | `v7.2.152` |
+| `cliproxy.image.tag` | Image tag | `v8.1.7` |
 | `cliproxy.managementKeySecretKey` | Key in the chart's Secret holding the management key | `CLIPROXY_MANAGEMENT_KEY` |
 | `cliproxy.persistence.storageClass` | StorageClass for the state volume | `""` (cluster default) |
 | `cliproxy.persistence.size` | Size of the state volume | `5Gi` |
