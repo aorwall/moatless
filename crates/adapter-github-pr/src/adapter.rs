@@ -17,6 +17,8 @@ use moatless_types::adapter::AdapterKind;
 use moatless_types::http::HttpTimeouts;
 
 use super::auth::GithubPrAuth;
+use super::sender_gate::SenderGate;
+use moatless_core::config::GithubSenderGate;
 
 /// GitHub PR adapter.
 pub struct GithubPrAdapter {
@@ -35,6 +37,7 @@ pub struct GithubPrAdapter {
     task_bindings: Option<Arc<Bindings>>,
     users: Option<Arc<dyn ProviderIdentityLink>>,
     adapter_delivery: Option<Arc<dyn DeliveryAdmission>>,
+    sender_gate: SenderGate,
 }
 
 /// The internal error for an ingress port read on an adapter that never
@@ -80,6 +83,7 @@ impl GithubPrAdapter {
             task_bindings: None,
             users: None,
             adapter_delivery: None,
+            sender_gate: SenderGate::default(),
         }
     }
 
@@ -103,6 +107,22 @@ impl GithubPrAdapter {
         self.users = Some(users);
         self.adapter_delivery = Some(adapter_delivery);
         self
+    }
+
+    /// Admit only the webhooks whose sender `gate` admits, beside
+    /// `allowed_senders`.
+    #[must_use]
+    pub fn with_sender_gate(
+        mut self,
+        gate: GithubSenderGate,
+        allowed_senders: Vec<String>,
+    ) -> Self {
+        self.sender_gate = SenderGate::new(gate, allowed_senders);
+        self
+    }
+
+    pub(super) fn sender_gate(&self) -> &SenderGate {
+        &self.sender_gate
     }
 
     /// The connection store, for connection resolution during admission. `Err`

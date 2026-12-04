@@ -176,6 +176,10 @@ impl GithubPrInstallation {
                 ports.git_host_tokens.clone(),
                 config.http.github,
             )
+            .with_sender_gate(
+                config.github_pr.sender_gate,
+                config.github_pr.allowed_senders.clone(),
+            )
             .with_ingress_ports(
                 ports.connection_routing.clone(),
                 ports.loop_reader.clone(),

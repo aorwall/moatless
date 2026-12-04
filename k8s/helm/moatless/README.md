@@ -212,6 +212,8 @@ entry with `"key": "default"` overrides.
 | Parameter | Description | Default |
 |-----------|-------------|---------|
 | `adapters.taskVisibility` | Visibility of a Task a pull request, check-run or Linear Loop opens. `private` limits it to the Loop's run-as user, admins, and, for a Linear agent session, the requester it maps to; chat and schedule firings are always private | `public` |
+| `adapters.github.senderGate` | `linked` admits a GitHub webhook only from a sender linked to a Moatless user or listed in `allowedSenders`, dropping and logging the rest; `off` admits every sender. `check_run`, `check_suite` and `workflow_run` always pass | `"off"` |
+| `adapters.github.allowedSenders` | GitHub logins `senderGate: linked` admits without a linked user, such as `renovate[bot]` | `[]` |
 
 ### Agent
 

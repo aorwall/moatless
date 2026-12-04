@@ -5,7 +5,6 @@
 //! passing only relevant config to subsystems.
 
 use std::env;
-use std::fmt;
 use std::str::FromStr;
 
 use crate::token_keys::TokenKeys;
@@ -21,6 +20,8 @@ use moatless_workspace_types::workspace::ResourceCeiling;
 use crate::feature_flags::FeatureFlags;
 
 pub use crate::agent_fallback_order::AgentFallbackOrder;
+use crate::github_pr_config::parse_github_sender_gate;
+pub use crate::github_pr_config::{GithubPrConfig, GithubSenderGate};
 pub use crate::http_config::HttpConfig;
 pub use crate::model_gateway_config::ModelGatewayConfig;
 pub use crate::s3_config::S3Config;
@@ -289,26 +290,6 @@ pub struct ProxyConfig {
 pub struct SseConfig {
     /// Broadcast buffer capacity for SSE fan-out (default: 4096)
     pub broadcast_capacity: usize,
-}
-
-/// GitHub PR adapter settings.
-///
-/// Implements a custom `Debug` to redact secrets.
-#[derive(Clone)]
-pub struct GithubPrConfig {
-    /// Global webhook secret for verifying GitHub webhook signatures.
-    pub webhook_secret: Option<String>,
-}
-
-impl fmt::Debug for GithubPrConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("GithubPrConfig")
-            .field(
-                "webhook_secret",
-                &self.webhook_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .finish()
-    }
 }
 
 impl DecisionConfig {
@@ -780,6 +761,8 @@ impl Config {
 
             github_pr: GithubPrConfig {
                 webhook_secret: env_opt("GITHUB_CHANNEL_WEBHOOK_SECRET"),
+                sender_gate: parse_github_sender_gate(env_opt("GITHUB_SENDER_GATE").as_deref())?,
+                allowed_senders: env_csv("GITHUB_ALLOWED_SENDERS"),
             },
             github_api_base: github_api_base_from_env(),
 
@@ -1276,6 +1259,8 @@ impl Config {
             },
             github_pr: GithubPrConfig {
                 webhook_secret: None,
+                sender_gate: GithubSenderGate::Off,
+                allowed_senders: vec![],
             },
             github_api_base: DEFAULT_GITHUB_API_BASE.to_string(),
             linear: LinearConfig {

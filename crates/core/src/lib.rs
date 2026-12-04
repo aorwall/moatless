@@ -23,6 +23,7 @@ pub mod feature_flags;
 pub mod file_storage;
 pub mod git_provider;
 pub mod github_client;
+mod github_pr_config;
 pub mod http_auth;
 pub mod http_config;
 pub mod leader;

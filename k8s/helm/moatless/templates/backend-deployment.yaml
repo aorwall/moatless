@@ -158,6 +158,16 @@ spec:
             - name: ADAPTER_TASK_VISIBILITY
               value: {{ . | quote }}
             {{- end }}
+            {{- with .github }}
+            {{- with .senderGate }}
+            - name: GITHUB_SENDER_GATE
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .allowedSenders }}
+            - name: GITHUB_ALLOWED_SENDERS
+              value: {{ join "," . | quote }}
+            {{- end }}
+            {{- end }}
             {{- end }}
             {{- with .Values.backend.otel.otlpEndpoint }}
             - name: OTEL_EXPORTER_OTLP_ENDPOINT

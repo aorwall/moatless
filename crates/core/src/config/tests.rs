@@ -585,3 +585,28 @@ fn adapter_task_visibility_defaults_to_public_and_refuses_a_typo() {
     }
     assert!(parse_adapter_task_visibility(Some("Private!")).is_err());
 }
+
+// =========================================================================
+// GitHub sender gate
+// =========================================================================
+
+#[test]
+fn the_github_sender_gate_is_off_unless_set_to_linked() {
+    assert_eq!(
+        parse_github_sender_gate(None).unwrap(),
+        GithubSenderGate::Off
+    );
+    assert_eq!(
+        parse_github_sender_gate(Some(" ")).unwrap(),
+        GithubSenderGate::Off
+    );
+    assert_eq!(
+        parse_github_sender_gate(Some("off")).unwrap(),
+        GithubSenderGate::Off
+    );
+    assert_eq!(
+        parse_github_sender_gate(Some("linked")).unwrap(),
+        GithubSenderGate::Linked
+    );
+    assert!(parse_github_sender_gate(Some("Linked")).is_err());
+}

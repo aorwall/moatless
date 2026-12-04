@@ -35,6 +35,7 @@ mod reactions;
 mod read_guard;
 mod rejection;
 pub mod router;
+mod sender_gate;
 mod signals;
 mod status;
 #[cfg(test)]

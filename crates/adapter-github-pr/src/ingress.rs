@@ -8,7 +8,7 @@ use std::panic::AssertUnwindSafe;
 use std::sync::Arc;
 
 use futures::FutureExt;
-use tracing::{debug, warn};
+use tracing::{debug, info, warn};
 
 use moatless_adapter_model::connections::{
     ConnectionLookup, DEFAULT_BRANCH_PUSH, REPOSITORY_CHANGE,
@@ -172,6 +172,30 @@ pub(crate) async fn receive(
         return Ok(Outcome::ignored(event_type, "inactive"));
     }
 
+    let sender_login = payload
+        .pointer("/sender/login")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("");
+    let sender_id = payload
+        .pointer("/sender/id")
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(String::new, |id| id.to_string());
+    if let Some(reason) = github_provider
+        .sender_gate()
+        .refusal(event_type, sender_login, &sender_id, users)
+        .await
+        .map_err(|e| ingress(SharedAdapterError::Store(e).into()))?
+    {
+        info!(
+            repo = repo_full_name,
+            event_type,
+            sender = sender_login,
+            reason,
+            "GitHub webhook dropped by the sender gate"
+        );
+        return Ok(Outcome::ignored(event_type, reason));
+    }
+
     // No delivery-level gate here on purpose: a GitHub redelivery reuses the
     // same `X-GitHub-Delivery` id, collapsed by durable admission below on
     // any replica, after any restart, past any expiry. Everything above is
@@ -190,15 +214,6 @@ pub(crate) async fn receive(
     // No loop filter gates the delivery here: each one applies only to the
     // Tasks its own loop opened, in `GithubPrInboundRouter::unmuted`, so a
     // Task bound by `moat gh pr create` still hears its CI fail.
-    let sender_login = payload
-        .pointer("/sender/login")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or("");
-    let sender_id = payload
-        .pointer("/sender/id")
-        .and_then(serde_json::Value::as_u64)
-        .map_or_else(String::new, |id| id.to_string());
-
     let (owner, repo) = repo_full_name.split_once('/').ok_or_else(|| {
         ingress(SharedAdapterError::BadRequest("Missing repository.full_name".into()).into())
     })?;
@@ -756,6 +771,63 @@ mod tests {
             admission.seen().is_empty(),
             "normalization panicked before anything was planned for admission"
         );
+    }
+
+    /// Under `GITHUB_SENDER_GATE=linked`, a pull request an unlinked login
+    /// opens admits nothing, while a linked one's opens its Task.
+    #[tokio::test]
+    async fn the_sender_gate_admits_only_a_linked_sender() {
+        let connections =
+            InMemoryConnections::new(vec![connection("conn-1", AdapterKind::Github, "acme")]);
+        let loops = ByMatcher(vec![loop_for("tr", "acme/widgets", serde_json::json!({}))]);
+        let mut users = MockProviderIdentityLink::new();
+        users
+            .expect_user_with_login()
+            .returning(|_, login| Ok((login == "aorwall").then(|| "user-1".to_string())));
+        users.expect_user_at().returning(|_, _| Ok(None));
+        let github_provider = GithubPrAdapter::new(
+            None,
+            "https://app.example".to_string(),
+            "https://api.github.com".to_string(),
+            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
+            moatless_types::http::HttpTimeouts {
+                connect: Duration::from_secs(5),
+                total: Duration::from_secs(30),
+            },
+        )
+        .with_sender_gate(moatless_core::config::GithubSenderGate::Linked, vec![]);
+
+        for (sender, admitted) in [("octocat", false), ("aorwall", true)] {
+            let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
+            let mut payload = opened_pr_payload();
+            payload["sender"]["login"] = sender.into();
+            let body = serde_json::to_vec(&payload).expect("serializes");
+            let outcome = receive(
+                &connections as &dyn ConnectionLookup,
+                &loops as &dyn LoopReader,
+                &users,
+                &unconnected_bindings(),
+                &admission,
+                &github_provider,
+                WebhookRequest::new("pull_request", sender, "", &body),
+            )
+            .await
+            .expect("accepted");
+
+            assert_eq!(!admission.seen().is_empty(), admitted, "{sender}");
+            if !admitted {
+                assert!(
+                    matches!(
+                        outcome,
+                        Outcome::Ignored {
+                            reason: "sender_not_linked",
+                            ..
+                        }
+                    ),
+                    "{outcome:?}"
+                );
+            }
+        }
     }
 
     fn ci_payload(event_type: &str, head_sha: &str) -> serde_json::Value {

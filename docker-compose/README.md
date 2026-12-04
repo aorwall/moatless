@@ -266,6 +266,8 @@ working default; `crates/core/src/config.rs` is where they are read.
 | `DOCKER_SANDBOX_RUN_AS_NON_ROOT` | `true` | Docker | Run sandbox containers as UID/GID 1000 with every capability but `NET_BIND_SERVICE` dropped. `false` runs them as root. |
 | `GITHUB_CHANNEL_WEBHOOK_SECRET` | unset | GitHub PR adapter | Webhook signing secret used when the org connection has none of its own. |
 | `AGENT_TRUST_LINKED_SENDERS` | `true` | Agent prompts | `true` wraps an adapter message in `<untrusted>` unless its writer is linked to a Moatless user; `false` wraps every adapter message. |
+| `GITHUB_SENDER_GATE` | `off` | GitHub PR adapter | `linked` admits a webhook only from a sender linked to a Moatless user or listed in `GITHUB_ALLOWED_SENDERS`; `check_run`, `check_suite` and `workflow_run` always pass. |
+| `GITHUB_ALLOWED_SENDERS` | unset | GitHub PR adapter | Comma-separated GitHub logins `GITHUB_SENDER_GATE=linked` admits without a linked user. |
 | `K8S_SANDBOX_DOCKER_DIND_CPU_REQUEST` | `500m` | Kubernetes | CPU request of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_CPU_LIMIT` | `2` | Kubernetes | CPU limit of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_MEMORY_REQUEST` | `1Gi` | Kubernetes | Memory request of the `dind` sidecar. |

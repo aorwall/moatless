@@ -51,6 +51,8 @@ Three `adapterConfig` keys keep events out of the review task. The adapter reads
 | `ignored_senders` | Drops events from a login. A bare login drops everything from it. An entry with `login` and `events` mutes only those events, so a CI bot can still open or close tasks. Matching ignores case. |
 | `ignored_title_patterns` | Regexes matched case-insensitively against the PR title. A match stops a review task from being created when the PR is opened or reopened. |
 
+The deployment can gate senders before any Loop sees an event: with the Helm value `adapters.github.senderGate: linked`, a webhook is admitted only when its sender's login is linked to a Moatless user or listed in `adapters.github.allowedSenders`. `check_run`, `check_suite` and `workflow_run` events always pass.
+
 If you leave `ignored_senders` out, no sender is ignored. A name the adapter doesn't know is silently inert, so check spellings. Besides GitHub's event types, you can name derived events such as `review_verdict` (a review with no body, such as a bare approval), `pr_merged` and `merge_conflict`.
 
 ### Giving it rules

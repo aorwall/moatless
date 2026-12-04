@@ -584,7 +584,7 @@ brokerServiceSecrets: true
 # image older than that proxy route.
 gitlabTokenToPods: true
 
-# Tasks an adapter opens from a provider event.
+# Tasks an adapter opens from a provider event, and which events it admits.
 adapters:
   # -- Visibility of a Task a pull request, check-run or Linear Loop opens:
   # `public` lets every signed-in user read and steer it; `private` limits it
@@ -592,6 +592,19 @@ adapters:
   # requester it maps to.
   # A chat or schedule firing always opens a private Task.
   taskVisibility: public
+  github:
+    # -- `off` admits a GitHub webhook from any sender, filtered only by each
+    # Loop's `ignored_senders`. `linked` admits one only when its sender's
+    # GitHub account is linked to a Moatless user (a person or a bot user) or
+    # its login is in `allowedSenders`; a refused event is dropped and logged.
+    # `check_run`, `check_suite` and `workflow_run` pass either way: a check-run
+    # trigger is gated by its Loop's `app_ids`. Quote it: a bare `off` is a
+    # YAML boolean.
+    senderGate: "off"
+    # -- GitHub logins `senderGate: linked` admits without a linked user. List
+    # apps (`[bot]` logins): a person's login is freed by a rename.
+    # e.g. [renovate[bot], dependabot[bot]]
+    allowedSenders: []
 
 # Application configuration
 config:
