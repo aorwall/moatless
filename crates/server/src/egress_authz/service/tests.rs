@@ -14,6 +14,8 @@ const USER_IP: &str = "10.0.1.7";
 const AUDIT_IP: &str = "10.0.1.8";
 /// A pod on the `team` profile, a shared-gateway zone no role defaults to.
 const TEAM_IP: &str = "10.0.1.10";
+/// A terminating pod on the `user` profile.
+const TERMINATING_IP: &str = "10.0.1.11";
 
 struct Pods;
 
@@ -25,26 +27,37 @@ impl SandboxPods for Pods {
                 uid: ip.to_string(),
                 sandbox_id: "task-1".into(),
                 network_profile: Some("smoke".into()),
+                terminating: false,
             }),
             "10.0.1.6" => Some(SandboxPod {
                 uid: ip.to_string(),
                 sandbox_id: "task-2".into(),
                 network_profile: Some("sealed-egress".into()),
+                terminating: false,
             }),
             USER_IP => Some(SandboxPod {
                 uid: ip.to_string(),
                 sandbox_id: "task-3".into(),
                 network_profile: Some("user".into()),
+                terminating: false,
             }),
             AUDIT_IP => Some(SandboxPod {
                 uid: ip.to_string(),
                 sandbox_id: "task-4".into(),
                 network_profile: Some("audit".into()),
+                terminating: false,
             }),
             TEAM_IP => Some(SandboxPod {
                 uid: ip.to_string(),
                 sandbox_id: "task-5".into(),
                 network_profile: Some("team".into()),
+                terminating: false,
+            }),
+            TERMINATING_IP => Some(SandboxPod {
+                uid: ip.to_string(),
+                sandbox_id: "task-6".into(),
+                network_profile: Some("user".into()),
+                terminating: true,
             }),
             _ => None,
         })
@@ -947,6 +960,28 @@ async fn a_shared_zone_judges_a_server_name_as_it_judges_a_tunnel() {
     let (status, message) = denied(authz.check(&sni(USER_IP, "example.com")).await);
     assert_eq!(status, 403);
     assert!(message.contains("does not reach example.com"), "{message}");
+}
+
+/// The shutdown flush runs after `deletionTimestamp` is set, and goes to the
+/// bucket; anything else from a terminating pod may be another pod's.
+#[tokio::test]
+async fn a_terminating_pod_reaches_only_the_workspace_bucket() {
+    let bucket = "workspaces.s3.eu-north-1.amazonaws.com";
+    let authz = authz_with(None).with_storage_host(Some(bucket.into()));
+    assert!(allowed(
+        authz
+            .check(&connect(TERMINATING_IP, &format!("{bucket}:443")))
+            .await
+    ));
+    assert!(allowed(authz.check(&sni(TERMINATING_IP, bucket)).await));
+
+    assert!(allowed(
+        authz.check(&connect(USER_IP, "pypi.org:443")).await
+    ));
+    let (status, message) = denied(authz.check(&connect(TERMINATING_IP, "pypi.org:443")).await);
+    assert_eq!(status, 403);
+    assert!(message.contains("terminating"), "{message}");
+    denied(authz.check(&sni(TERMINATING_IP, "pypi.org")).await);
 }
 
 /// A route's `methods` would not hold on a tunnel or a pass-through to its host.

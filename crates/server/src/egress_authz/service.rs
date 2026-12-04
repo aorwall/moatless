@@ -73,6 +73,8 @@ pub(crate) enum Verdict {
 enum Refusal {
     #[error("No Running sandbox pod has this request's source address")]
     UnknownCaller,
+    #[error("This sandbox pod is terminating, so it reaches only the workspace bucket, not {host}")]
+    Terminating { host: String },
     #[error("This sandbox's network profile is no egress zone")]
     NotZoned,
     #[error("The `{zone}` zone is served by the `{expected}` gateway, not `{gateway}`")]
@@ -122,6 +124,7 @@ impl Refusal {
     fn reason(&self) -> &'static str {
         match self {
             Self::UnknownCaller => "unknown_caller",
+            Self::Terminating { .. } => "terminating",
             Self::NotZoned => "not_zoned",
             Self::WrongGateway { .. } => "wrong_gateway",
             Self::NoHostName => "no_host_name",
@@ -336,6 +339,14 @@ impl EgressAuthz {
         }
 
         let host = host_only(&request.host);
+        // The tunnel the shutdown flush needs and nothing more, deliberately:
+        // the pod may have released its IP, and the bucket admits no request
+        // without the credentials only the sandbox holds.
+        if pod.terminating && !(request.forwarded() && self.is_storage_host(host)) {
+            return Err(Refusal::Terminating {
+                host: host.to_string(),
+            });
+        }
         if request.forwarded() {
             // Refused even when observing: no allowlist entry can match it.
             if host.is_empty() {
@@ -437,14 +448,18 @@ impl EgressAuthz {
         let granted = grant
             .filter(|g| g.profile.as_deref() == Some(name))
             .is_some_and(|g| g.egress_hosts.iter().any(|p| host_matches(p, host)));
-        let storage = self
-            .storage_host
-            .as_deref()
-            .is_some_and(|storage| storage.eq_ignore_ascii_case(host));
-        (!(zone.allows_host(host) || granted || storage)).then(|| Refusal::HostNotAllowed {
-            zone: name.to_string(),
-            host: host.to_string(),
+        (!(zone.allows_host(host) || granted || self.is_storage_host(host))).then(|| {
+            Refusal::HostNotAllowed {
+                zone: name.to_string(),
+                host: host.to_string(),
+            }
         })
+    }
+
+    fn is_storage_host(&self, host: &str) -> bool {
+        self.storage_host
+            .as_deref()
+            .is_some_and(|storage| storage.eq_ignore_ascii_case(host))
     }
 
     /// The headers that carry a network secret, with its value in place of

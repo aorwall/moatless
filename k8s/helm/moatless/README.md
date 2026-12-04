@@ -963,11 +963,15 @@ relay use `with_request_body` with `allow_partial_message: false` and a
 `max_request_bytes` at least the largest service body limit. The backend
 refuses a `/proxy/{service}` request whose body arrives incomplete.
 
-The backend identifies the caller as the Running sandbox pod at the source IP
-that is not terminating, and takes the zone from that pod's network profile.
+The backend identifies the caller as the Running sandbox pod at the source IP,
+preferring one that is not terminating, and takes the zone from that pod's network profile.
 Each replica caches the answer only while its watch of sandbox pods is
 listed, and drops a pod when the watch reports it terminating or gone, so a
-recycled IP never speaks for the pod that held it. A pod whose profile is no
+recycled IP speaks for the pod that held it at most for the bucket tunnel
+below. When no other pod holds
+the IP, a terminating pod still answers, uncached, but only for a tunnel to
+the workspace bucket, which its shutdown flush uploads to; anything else is
+refused as `terminating`. A pod whose profile is no
 zone is refused as `not_zoned`, and one whose zone names another gateway as
 `wrong_gateway`. Then:
 

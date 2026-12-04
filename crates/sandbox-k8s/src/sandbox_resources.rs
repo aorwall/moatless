@@ -45,13 +45,15 @@ pub struct SandboxPod {
     pub sandbox_id: String,
     /// The `moatless.io/network-profile` label, if any.
     pub network_profile: Option<String>,
+    /// Set once the pod has a `deletionTimestamp` (see [`running_sandbox_pod_at`]).
+    pub terminating: bool,
 }
 
 /// The Running sandbox pod whose IP is `ip`, if any.
 ///
-/// Only phase `Running` without a `deletionTimestamp` counts: a pod that
-/// finished, has not started or is terminating may have released its IP to
-/// another pod that the kubelet then reports.
+/// A pod with a `deletionTimestamp` answers only while no live pod holds the
+/// IP, marked [`SandboxPod::terminating`]: it is still running its shutdown
+/// flush, but may already have released its IP to another pod.
 pub async fn running_sandbox_pod_at(
     k8s: &K8sClient,
     ip: std::net::IpAddr,
@@ -70,27 +72,31 @@ pub async fn running_sandbox_pod_at(
 
 const SANDBOX_POD_LABEL: &str = "app.kubernetes.io/name=moatless-sandbox";
 
-/// The one pod in `pods` that is Running at `ip`. Two answers is no answer:
-/// the IP names no single sandbox.
+/// The one live pod in `pods` at `ip`, else the one terminating pod there.
+/// Two answers is no answer: the IP names no single sandbox.
 fn sandbox_pod(pods: &[Pod], ip: std::net::IpAddr) -> Option<SandboxPod> {
     let ip = ip.to_string();
-    let mut matching = pods.iter().filter(|pod| {
-        is_live(pod)
-            && pod
-                .status
-                .as_ref()
-                .is_some_and(|status| status.pod_ip.as_deref() == Some(&ip))
-    });
-    let pod = matching.next()?;
-    if matching.next().is_some() {
-        return None;
-    }
+    let at_ip = || {
+        pods.iter().filter(|pod| {
+            pod.status.as_ref().is_some_and(|status| {
+                status.phase.as_deref() == Some("Running") && status.pod_ip.as_deref() == Some(&ip)
+            })
+        })
+    };
+    let pod = only(at_ip().filter(|pod| is_live(pod)))
+        .or_else(|| only(at_ip()).filter(|pod| !is_live(pod)))?;
     let labels = pod.metadata.labels.as_ref()?;
     Some(SandboxPod {
         uid: pod.metadata.uid.clone()?,
         sandbox_id: labels.get("moatless.io/sandbox-id")?.clone(),
         network_profile: labels.get("moatless.io/network-profile").cloned(),
+        terminating: !is_live(pod),
     })
+}
+
+fn only<'a>(mut pods: impl Iterator<Item = &'a Pod>) -> Option<&'a Pod> {
+    let pod = pods.next()?;
+    pods.next().is_none().then_some(pod)
 }
 
 /// Running and not terminating: the only state in which a pod's IP is its own.
@@ -292,6 +298,7 @@ mod tests {
                 uid: "uid-10.0.1.5-Running".to_string(),
                 sandbox_id: "task-1".to_string(),
                 network_profile: Some("smoke".to_string()),
+                terminating: false,
             })
         );
         assert_eq!(
@@ -315,16 +322,19 @@ mod tests {
     }
 
     #[test]
-    fn a_terminating_pod_does_not_answer_for_its_ip() {
+    fn a_terminating_pod_answers_for_its_ip_only_while_no_live_pod_holds_it() {
         let ip: std::net::IpAddr = "10.0.1.5".parse().unwrap();
         let old = terminating(pod("10.0.1.5", "Running", Some("task-1")));
-        assert_eq!(sandbox_pod(std::slice::from_ref(&old), ip), None);
+        let answer = sandbox_pod(std::slice::from_ref(&old), ip).unwrap();
+        assert_eq!(answer.sandbox_id, "task-1");
+        assert!(answer.terminating);
         // The pod that took the IP over is the answer, not an ambiguity.
         let new = pod("10.0.1.5", "Running", Some("task-2"));
-        assert_eq!(
-            sandbox_pod(&[old, new], ip).map(|p| p.sandbox_id),
-            Some("task-2".to_string())
-        );
+        let answer = sandbox_pod(&[old.clone(), new], ip).unwrap();
+        assert_eq!(answer.sandbox_id, "task-2");
+        assert!(!answer.terminating);
+        let other = terminating(pod("10.0.1.5", "Running", Some("task-3")));
+        assert_eq!(sandbox_pod(&[old, other], ip), None);
     }
 
     #[test]

@@ -71,6 +71,8 @@ impl CachedPods {
 
     /// A miss and a lookup error are not cached: a new pod calls out before the
     /// API lists it Running at its IP, and a cached miss would refuse it longer.
+    /// Nor is a terminating pod: the watch already reported its departure, so
+    /// nothing would evict it when its IP passes to another pod.
     pub(crate) async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
         let now = Instant::now();
         let epoch = {
@@ -86,6 +88,9 @@ impl CachedPods {
         let Some(pod) = self.inner.running_at(ip).await? else {
             return Ok(None);
         };
+        if pod.terminating {
+            return Ok(Some(pod));
+        }
         let mut state = self.lock();
         if state.watched && state.epoch == epoch {
             if state.pods.len() >= POD_CACHE_CAPACITY {
@@ -170,12 +175,14 @@ mod tests {
 
     const KNOWN: &str = "10.0.1.5";
 
-    /// Answers `KNOWN` with the pod `uid` names, `uid-1` until set. With
+    /// Answers `KNOWN` with the pod `uid` names, `uid-1` until set, and
+    /// `terminating` as set. With
     /// `hold` set, the first lookup signals `entered` and waits on `release`.
     #[derive(Default)]
     struct Counting {
         calls: AtomicUsize,
         uid: Mutex<&'static str>,
+        terminating: AtomicBool,
         hold: AtomicBool,
         entered: Notify,
         release: Notify,
@@ -202,6 +209,7 @@ mod tests {
                 uid: uid.to_string(),
                 sandbox_id: "task-1".to_string(),
                 network_profile: Some("smoke".to_string()),
+                terminating: self.terminating.load(Ordering::SeqCst),
             }))
         }
     }
@@ -246,6 +254,18 @@ mod tests {
         // A late event about another pod does not evict the new one.
         pods.apply(SandboxPodChange::Departed("uid-9".to_string()));
         assert_eq!(pods.running_at(ip).await.unwrap().unwrap().uid, "uid-2");
+        assert_eq!(inner.calls(), 2);
+    }
+
+    /// The watch reported its departure already, so no event would evict it.
+    #[tokio::test(start_paused = true)]
+    async fn a_terminating_pod_is_looked_up_on_every_request() {
+        let inner = Arc::new(Counting::default());
+        inner.terminating.store(true, Ordering::SeqCst);
+        let pods = watched(inner.clone());
+        let ip: IpAddr = KNOWN.parse().unwrap();
+        assert!(pods.running_at(ip).await.unwrap().unwrap().terminating);
+        assert!(pods.running_at(ip).await.unwrap().unwrap().terminating);
         assert_eq!(inner.calls(), 2);
     }
 
