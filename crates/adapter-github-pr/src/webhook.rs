@@ -91,11 +91,23 @@ pub(super) struct NormalizeContext<'a> {
     pub(super) owner: &'a str,
     pub(super) repo: &'a str,
     pub(super) sender_login: &'a str,
+    /// The sender's GitHub account id, empty when the payload names none.
+    pub(super) sender_id: &'a str,
     /// Who opened the pull request, from [`pr_author_login`]. Stands in for a
     /// sender with no moatless identity.
     pub(super) pr_author_login: Option<&'a str>,
     pub(super) frontend_url: &'a str,
     pub(super) users: &'a dyn ProviderIdentityLink,
+}
+
+/// Who wrote a message's text, which decides whether it carries the sender's
+/// id for [`InboundMessage::sender_external_id`].
+#[derive(Clone, Copy)]
+enum Writer {
+    /// The sender's own words: a comment, review or description edit.
+    Sender,
+    /// A notice Moatless composes; its sender (often a bot) only triggered it.
+    Moatless,
 }
 
 /// The login of whoever opened the pull request this event happened on.
@@ -415,6 +427,7 @@ async fn normalize_pull_request(
             text,
             Audience::Everyone,
             super::external_id::pr_event(action, &context.subject(pr_number), None),
+            Writer::Moatless,
         )
         .await,
     )))
@@ -503,6 +516,7 @@ async fn normalize_pull_request_sync(
             text,
             Audience::Everyone,
             super::external_id::pr_event("synchronize", &context.subject(pr_number), sync_sha),
+            Writer::Moatless,
         )
         .await,
     )))
@@ -558,6 +572,7 @@ async fn normalize_pull_request_edited(
             pr_edited_text(&edit),
             Audience::Everyone,
             super::external_id::pr_edited(&context.subject(pr_number), &digest),
+            Writer::Sender,
         )
         .await,
     ))
@@ -618,6 +633,7 @@ async fn normalize_issue_comment(
         text,
         Audience::Everyone,
         external_id,
+        Writer::Sender,
     )
     .await;
     message.thread_properties["comment_id"] = serde_json::json!(comment_id);
@@ -696,6 +712,7 @@ async fn normalize_review_comment(
             moatless_types::source_control::SourceControlProviderKind::Github,
             comment_id,
         ),
+        Writer::Sender,
     )
     .await;
     message.thread_properties["comment_id"] = serde_json::json!(comment_id);
@@ -782,6 +799,7 @@ async fn normalize_review(
                 moatless_types::source_control::SourceControlProviderKind::Github,
                 review_id,
             ),
+            Writer::Sender,
         )
         .await,
     )))
@@ -882,6 +900,7 @@ async fn normalize_check_run(
                     name,
                     run_id: check_run_id,
                 }),
+                Writer::Moatless,
             )
             .await,
         },
@@ -943,6 +962,7 @@ async fn normalize_check_suite(
             text,
             Audience::SubjectProducer,
             super::external_id::check_suite(check_suite_id),
+            Writer::Moatless,
         )
         .await,
     )))
@@ -955,6 +975,7 @@ async fn inbound_message(
     text: String,
     audience: Audience,
     external_event_id: String,
+    writer: Writer,
 ) -> InboundMessage {
     let user_id = moatless_adapter_pull_request::sender::resolve_sender_user(
         super::delivery::ADAPTER,
@@ -971,7 +992,10 @@ async fn inbound_message(
         message_thread_id: pr_number.to_string(),
         user_id,
         author: moatless_types::adapter::author_handle(context.sender_login),
-        sender_external_id: None,
+        sender_external_id: match writer {
+            Writer::Sender if !context.sender_id.is_empty() => Some(context.sender_id.to_string()),
+            _ => None,
+        },
         requester: None,
         text,
         file_ids: vec![],

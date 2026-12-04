@@ -194,6 +194,10 @@ pub(crate) async fn receive(
         .pointer("/sender/login")
         .and_then(serde_json::Value::as_str)
         .unwrap_or("");
+    let sender_id = payload
+        .pointer("/sender/id")
+        .and_then(serde_json::Value::as_u64)
+        .map_or_else(String::new, |id| id.to_string());
 
     let (owner, repo) = repo_full_name.split_once('/').ok_or_else(|| {
         ingress(SharedAdapterError::BadRequest("Missing repository.full_name".into()).into())
@@ -209,6 +213,7 @@ pub(crate) async fn receive(
             owner,
             repo,
             sender_login,
+            sender_id: &sender_id,
             pr_author_login: super::webhook::pr_author_login(&payload),
             frontend_url: github_provider.frontend_url(),
             users,

@@ -151,6 +151,8 @@ spec:
               value: {{ .Values.brokerServiceSecrets | quote }}
             - name: GITLAB_TOKEN_TO_PODS
               value: {{ .Values.gitlabTokenToPods | quote }}
+            - name: AGENT_TRUST_LINKED_SENDERS
+              value: {{ dig "trustLinkedSenders" true (.Values.agent | default dict) | quote }}
             {{- with .Values.adapters }}
             {{- with .taskVisibility }}
             - name: ADAPTER_TASK_VISIBILITY

@@ -113,6 +113,7 @@ async fn normalize_with(
             owner: "soaplabs",
             repo: "repo",
             sender_login: "soap-review-gate[bot]",
+            sender_id: "",
             pr_author_login: None,
             frontend_url: "https://app.example.com",
             users: &NoUsers,

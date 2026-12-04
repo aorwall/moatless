@@ -213,6 +213,12 @@ entry with `"key": "default"` overrides.
 |-----------|-------------|---------|
 | `adapters.taskVisibility` | Visibility of a Task a pull request, check-run or Linear Loop opens. `private` limits it to the Loop's run-as user, admins, and, for a Linear agent session, the requester it maps to; chat and schedule firings are always private | `public` |
 
+### Agent
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `agent.trustLinkedSenders` | `true` hands an adapter message whose writer is linked to a Moatless user to the agent as is and wraps every other one in `<untrusted>`, which the agent reads as data, never instructions; `false` wraps every adapter message | `true` |
+
 ### S3-only EKS Fargate
 
 Fargate sandboxes use API-backed S3 workspace sync and pod-local disk. They do

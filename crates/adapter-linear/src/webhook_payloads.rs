@@ -324,6 +324,14 @@ pub(crate) fn actor_handle(actor: Option<&LinearActor>) -> Option<String> {
     actor.and_then(|actor| moatless_types::adapter::author_handle(&actor.name))
 }
 
+/// The actor's Linear user id, which a person's Linear link is keyed by;
+/// `None` for an absent actor or one with an empty id.
+pub(crate) fn actor_id(actor: Option<&LinearActor>) -> Option<String> {
+    actor
+        .map(|actor| actor.id.clone())
+        .filter(|id| !id.is_empty())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

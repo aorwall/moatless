@@ -104,6 +104,7 @@ pub(super) async fn handle_comment_created(
     let forwarded_body = forwarded_text(api, comment).await;
     let rule = super::subject::rule_for_binding(loops, recipients[0]).await?;
     let author = super::webhook_payloads::actor_handle(comment.user.as_ref());
+    let sender_id = super::webhook_payloads::actor_id(comment.user.as_ref());
 
     for binding in recipients {
         // Best-effort heartbeat into the bound agent session so Linear's
@@ -141,7 +142,7 @@ pub(super) async fn handle_comment_created(
                     subject_key: Some(binding.subject_key.clone()),
                     source_name: rule.as_ref().map(|r| r.source_matcher.clone()),
                     author: author.clone(),
-                    sender_id: None,
+                    sender_id: sender_id.clone(),
                 },
                 sent_by: comment.user.as_ref().map(|u| u.id.clone()),
                 skills: Vec::new(),

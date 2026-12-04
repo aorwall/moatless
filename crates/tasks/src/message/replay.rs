@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::inbox::models::{DeliveryOptions, InboxItem, InboxOrigin, NewInboxItem};
 
-use super::enricher::build_message_header;
+use super::enricher::frame_message;
 
 /// A failed turn's input, folded into the one item that re-runs it.
 #[derive(Debug, Clone)]
@@ -28,11 +28,14 @@ pub fn fallback_replay(task_id: &str, turn_number: i32, items: &[InboxItem]) -> 
     let text = items
         .iter()
         .map(|item| {
-            let header = match item.origin {
-                InboxOrigin::Adapter { .. } => build_message_header(&item.as_message(), &no_logins),
-                _ => String::new(),
-            };
-            format!("{header}{}", item.text)
+            // No logins resolved here, so a linked writer's text is wrapped
+            // too: the replay errs toward the label.
+            match item.origin {
+                InboxOrigin::Adapter { .. } => {
+                    frame_message(&item.as_message(), &item.text, &no_logins, true)
+                }
+                _ => item.text.clone(),
+            }
         })
         .collect::<Vec<_>>()
         .join("\n");

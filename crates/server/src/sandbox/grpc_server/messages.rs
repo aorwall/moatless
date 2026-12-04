@@ -255,43 +255,10 @@ pub(super) async fn get_pending_messages(
         }
     };
 
-    // Pre-resolve the logins `<from>` names, keyed by the writer's own
-    // Adapter id: the only field that names the writer rather than the
-    // trigger owner.
-    let mut login_cache: std::collections::HashMap<String, String> =
-        std::collections::HashMap::new();
-    if let Some(handlers) = service.handlers.as_ref() {
-        let mut seen: std::collections::HashSet<String> = std::collections::HashSet::new();
-        for row in &pending {
-            if row.external_event_id.is_some() {
-                let (Some(adapter), Some(sender_id)) = (
-                    row.external_adapter.as_deref(),
-                    row.external_sender_id.as_deref(),
-                ) else {
-                    continue;
-                };
-                let key = moatless_tasks::message::enricher::sender_key(adapter, sender_id);
-                if !seen.insert(key.clone()) {
-                    continue;
-                }
-                match handlers.provider_link.user_at(adapter, sender_id).await {
-                    Ok(Some(user)) => {
-                        login_cache.insert(key, user.login);
-                    }
-                    // Not an error: an unmapped writer is named by their
-                    // Adapter handle instead, which stays true.
-                    Ok(None) => debug!(
-                        adapter,
-                        sender_id, "sender is not mapped, <from> names their handle"
-                    ),
-                    Err(e) => warn!(
-                        adapter, sender_id, error = %e,
-                        "sender lookup failed, <from> names their handle"
-                    ),
-                }
-            }
-        }
-    }
+    let login_cache = match service.handlers.as_ref() {
+        Some(handlers) => writer_logins(&pending, handlers.provider_link.as_ref()).await,
+        None => std::collections::HashMap::new(),
+    };
 
     // Only a resumed delivery carries the note, and the builder decides that.
     let preload_memories = match (service.handlers.as_ref(), task.as_ref()) {
@@ -326,7 +293,8 @@ pub(super) async fn get_pending_messages(
         task_skills,
         &login_cache,
     )
-    .with_memory_note(memory_read.note);
+    .with_memory_note(memory_read.note)
+    .with_trust_linked_senders(service.backend_config.trust_linked_senders);
     let deliveries = builder
         .build_pending_deliveries(&pending, &contexts_by_message)
         .await;
@@ -635,6 +603,59 @@ pub(super) async fn get_system_prompt(
     Ok(Response::new(GetSystemPromptResponse { system_prompt }))
 }
 
+/// The logins `<from>` names, keyed by [`moatless_tasks::message::enricher::sender_key`]
+/// over the writer's own Adapter id: the only field that names the writer
+/// rather than the trigger owner.
+async fn writer_logins(
+    pending: &[moatless_tasks::message::models::TaskMessage],
+    links: &dyn moatless_ports::identity::ProviderIdentityLink,
+) -> std::collections::HashMap<String, String> {
+    let mut login_cache = std::collections::HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for row in pending {
+        if row.external_event_id.is_none() {
+            continue;
+        }
+        let (Some(adapter), Some(sender_id)) = (
+            row.external_adapter.as_deref(),
+            row.external_sender_id.as_deref(),
+        ) else {
+            continue;
+        };
+        let key = moatless_tasks::message::enricher::sender_key(adapter, sender_id);
+        if !seen.insert(key.clone()) {
+            continue;
+        }
+        // A pull request row's writer is linked under its host's
+        // provider (`github`), not the `pull_request` adapter.
+        let provider = row
+            .external_subject_key
+            .as_deref()
+            .filter(|_| {
+                moatless_types::adapter::AdapterKind::parse(adapter)
+                    == Some(moatless_types::adapter::AdapterKind::PullRequest)
+            })
+            .and_then(moatless_types::pull_request_key::parse_pull_request_key)
+            .map_or(adapter, |pr| pr.provider.as_str());
+        match links.user_at(provider, sender_id).await {
+            Ok(Some(user)) => {
+                login_cache.insert(key, user.login);
+            }
+            // Not an error: an unmapped writer is named by their
+            // Adapter handle instead, which stays true.
+            Ok(None) => debug!(
+                adapter,
+                sender_id, "sender is not mapped, <from> names their handle"
+            ),
+            Err(e) => warn!(
+                adapter, sender_id, error = %e,
+                "sender lookup failed, <from> names their handle"
+            ),
+        }
+    }
+    login_cache
+}
+
 #[cfg(test)]
 mod tests {
     use std::time::Duration;
@@ -670,5 +691,54 @@ mod tests {
         .err()
         .expect("the pod retries rather than fork without the history");
         assert_eq!(refused.code(), tonic::Code::Unavailable);
+    }
+    /// Links GitHub account `583231` to `aorwall`, and nothing else.
+    struct OneGithubLink;
+
+    #[async_trait::async_trait]
+    impl moatless_ports::identity::ProviderIdentityLink for OneGithubLink {
+        async fn user_at(
+            &self,
+            provider: &str,
+            provider_user_id: &str,
+        ) -> Result<Option<moatless_ports::identity::LinkedUser>, moatless_types::store::StoreError>
+        {
+            Ok(
+                (provider == "github" && provider_user_id == "583231").then(|| {
+                    moatless_ports::identity::LinkedUser {
+                        id: uuid::Uuid::nil(),
+                        login: "aorwall".to_string(),
+                    }
+                }),
+            )
+        }
+    }
+
+    fn pull_request_row(sender_id: &str) -> moatless_tasks::message::models::TaskMessage {
+        let mut row = moatless_tasks::message::models::TaskMessage::new_user_message(
+            "task-1".to_string(),
+            "msg-1".to_string(),
+            "Looks good".to_string(),
+            "2026-08-01T00:00:00Z".to_string(),
+        );
+        row.external_event_id = Some("github:ic:126".to_string());
+        row.external_adapter = Some("pull_request".to_string());
+        row.external_subject_key = Some("github:github.com/soaplabs/repo#42".to_string());
+        row.external_sender_id = Some(sender_id.to_string());
+        row
+    }
+
+    /// A pull request comment's writer is linked under `github`, the
+    /// subject's provider; without it every team comment arrives untrusted.
+    #[tokio::test]
+    async fn a_pull_request_writer_resolves_under_its_subjects_provider() {
+        let logins = writer_logins(
+            &[pull_request_row("583231"), pull_request_row("1")],
+            &OneGithubLink,
+        )
+        .await;
+        let key = moatless_tasks::message::enricher::sender_key("pull_request", "583231");
+        assert_eq!(logins.len(), 1);
+        assert_eq!(logins.get(&key).map(String::as_str), Some("aorwall"));
     }
 }

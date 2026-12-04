@@ -552,7 +552,7 @@ async fn provision_session_task(
                 subject_key: Some(binding.subject_key.clone()),
                 source_name: Some(rule.source_matcher.clone()),
                 author: creator_handle.clone(),
-                sender_id: None,
+                sender_id: super::webhook_payloads::actor_id(session.creator.as_ref()),
             },
             sent_by: session.creator.as_ref().map(|c| c.id.clone()),
             skills: Vec::new(),

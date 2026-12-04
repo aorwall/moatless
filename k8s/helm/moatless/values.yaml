@@ -542,6 +542,14 @@ workspaceSync:
   # drives. e.g. {"<user-id>": [approve]}
   githubProxyPolicyRunAs: {}
 
+# How the agent is told about the messages it receives.
+agent:
+  # -- `true` hands an adapter message (Slack, Linear, a GitHub pull request)
+  # whose writer is linked to a Moatless user to the agent as is, and wraps
+  # every other one in `<untrusted>`, which the system prompt says to read as
+  # data, never as instructions. `false` wraps every adapter message.
+  trustLinkedSenders: true
+
 # Upstream APIs a pod reaches through the backend, which injects the credential.
 # An `availability: all` service is on in every Workspace. A `granted` one (the
 # default) needs `services: [name]` in the Workspace's `.moatless/workspaces.json`

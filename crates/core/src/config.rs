@@ -25,6 +25,7 @@ pub use crate::http_config::HttpConfig;
 pub use crate::model_gateway_config::ModelGatewayConfig;
 pub use crate::s3_config::S3Config;
 pub use crate::sandbox_config::{KubernetesComputeMode, SandboxConfig};
+pub use crate::slack_config::SlackConfig;
 
 pub use crate::decision_config::{
     DEFAULT_JEV_MODEL, DecisionConfig, DecisionProviderConfig, JevConfig,
@@ -290,32 +291,6 @@ pub struct SseConfig {
     pub broadcast_capacity: usize,
 }
 
-/// Slack adapter settings.
-///
-/// Implements a custom `Debug` to redact secrets.
-#[derive(Clone, Default)]
-pub struct SlackConfig {
-    /// Slack bot token
-    pub bot_token: Option<String>,
-    /// Slack signing secret for webhook verification
-    pub signing_secret: Option<String>,
-    /// Slack bot user ID for filtering own messages
-    pub bot_user_id: Option<String>,
-}
-
-impl fmt::Debug for SlackConfig {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.debug_struct("SlackConfig")
-            .field("bot_token", &self.bot_token.as_ref().map(|_| "[REDACTED]"))
-            .field(
-                "signing_secret",
-                &self.signing_secret.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field("bot_user_id", &self.bot_user_id)
-            .finish()
-    }
-}
-
 /// GitHub PR adapter settings.
 ///
 /// Implements a custom `Debug` to redact secrets.
@@ -528,6 +503,10 @@ pub struct Config {
     /// `GITLAB_TOKEN_TO_PODS`: whether pods are still handed a GitLab token.
     /// Off once no running sandbox image predates GitLab through the git proxy.
     pub gitlab_token_to_pods: bool,
+    /// `AGENT_TRUST_LINKED_SENDERS`: an adapter message whose writer is linked
+    /// to a Moatless user reaches the agent unwrapped; `false` wraps every one
+    /// as `<untrusted>`.
+    pub trust_linked_senders: bool,
     pub secrets: SecretsConfig,
     pub codex_oauth: CodexOAuthConfig,
     pub otel: OtelConfig,
@@ -821,6 +800,7 @@ impl Config {
                 broker_secrets: env_bool("SERVICE_PROXY_BROKER_SECRETS", true),
             },
             gitlab_token_to_pods: env_bool("GITLAB_TOKEN_TO_PODS", true),
+            trust_linked_senders: env_bool("AGENT_TRUST_LINKED_SENDERS", true),
             adapter_task_visibility: parse_adapter_task_visibility(
                 env_opt("ADAPTER_TASK_VISIBILITY").as_deref(),
             )?,
@@ -1312,6 +1292,7 @@ impl Config {
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
             github_proxy_policy_defaults: Default::default(),
             gitlab_token_to_pods: true,
+            trust_linked_senders: true,
             adapter_task_visibility: moatless_types::task::Visibility::Public,
             secrets: SecretsConfig {
                 encryption_key: Some("0123456789abcdef0123456789abcdef".to_string()),
