@@ -85,6 +85,9 @@ pub(crate) trait SecretDao: Send + Sync {
     async fn delete(&self, id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error>;
 
     // reason: system bookkeeping — called after resolution, not scoped to an actor
+    /// Stamps `last_used_at`, at most once a minute per secret: the model
+    /// gateway resolves every accessible secret on each LLM request, so an
+    /// unthrottled stamp writes the shared global rows once per call.
     async fn mark_used(&self, id: &str) -> Result<(), sqlx::Error>;
 }
 
@@ -258,10 +261,13 @@ impl SecretDao for PgSecretDao {
 
     // reason: system bookkeeping — called after resolution, not scoped to an actor
     async fn mark_used(&self, id: &str) -> Result<(), sqlx::Error> {
-        sqlx::query("UPDATE secrets SET last_used_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&self.0)
-            .await?;
+        sqlx::query(
+            "UPDATE secrets SET last_used_at = now() WHERE id = $1 \
+             AND (last_used_at IS NULL OR last_used_at < now() - interval '1 minute')",
+        )
+        .bind(id)
+        .execute(&self.0)
+        .await?;
         Ok(())
     }
 }

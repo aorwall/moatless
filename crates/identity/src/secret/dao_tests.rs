@@ -119,3 +119,38 @@ async fn methods_and_paths_round_trip_and_need_hosts(pool: PgPool) {
         Some("secrets_allowed_methods_paths_hosts_chk")
     );
 }
+
+#[sqlx::test]
+async fn mark_used_stamps_at_most_once_a_minute(pool: PgPool) {
+    let dao = PgSecretDao(pool.clone());
+    dao.insert(insert("s1", "env", &[])).await.unwrap();
+    let last_used = || async {
+        sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
+            "SELECT last_used_at FROM secrets WHERE id = 's1'",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+
+    dao.mark_used("s1").await.unwrap();
+    let first = last_used().await.expect("a never-used secret is stamped");
+
+    dao.mark_used("s1").await.unwrap();
+    assert_eq!(
+        last_used().await,
+        Some(first),
+        "a stamp within the minute stays"
+    );
+
+    sqlx::query("UPDATE secrets SET last_used_at = now() - interval '2 minutes' WHERE id = 's1'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    let stale = last_used().await.unwrap();
+    dao.mark_used("s1").await.unwrap();
+    assert!(
+        last_used().await.unwrap() > stale,
+        "a stale stamp is renewed"
+    );
+}
