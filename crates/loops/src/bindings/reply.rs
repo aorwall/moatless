@@ -22,8 +22,8 @@ use moatless_adapter_model::connections::{AdapterConnections, ConnectionRouting}
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::registry::Adapters;
 use moatless_ports::task::{
-    TaskReader, TranscriptAppend, TranscriptEntry, TranscriptEntryKind, TranscriptOrigin,
-    TurnCounter,
+    TaskDescriptor, TaskReader, TranscriptAppend, TranscriptEntry, TranscriptEntryKind,
+    TranscriptOrigin, TurnCounter,
 };
 use moatless_tasks::artifact::error::ArtifactError;
 use moatless_tasks::artifact::notice_reply::NoticeReplies;
@@ -106,10 +106,7 @@ impl ExternalReplyService {
         file_ids: &[String],
         presentation: Option<OutboundPresentation>,
     ) -> Result<SendTaskReplyResponse, AdapterError> {
-        let providers = self.adapters.as_ref().ok_or_else(|| {
-            SharedAdapterError::AdapterNotConfigured("No adapters configured".into())
-        })?;
-
+        let task = ensure_task_access_with(self.tasks.as_ref(), ctx, task_id).await?;
         let repo = self.task_bindings.clone();
         let bindings = if let Some(binding_id) = binding_id {
             let binding = repo.get(binding_id).await?.ok_or_else(|| {
@@ -121,9 +118,6 @@ impl ExternalReplyService {
                 ))
                 .into());
             }
-            self.adapter_connections
-                .for_auth(ctx, &binding.connection_id)
-                .await?;
             vec![binding]
         } else {
             repo.for_task(task_id).await?
@@ -136,6 +130,10 @@ impl ExternalReplyService {
             ),
             1 => {
                 let binding = &bindings[0];
+                self.ensure_connection(ctx, &task, binding).await?;
+                let providers = self.adapters.as_ref().ok_or_else(|| {
+                    SharedAdapterError::AdapterNotConfigured("No adapters configured".into())
+                })?;
                 let (sent_count, errors) = self
                     .outbound
                     .send_to_binding(
@@ -212,6 +210,7 @@ impl ExternalReplyService {
                 msg.external_subject_key.as_deref(),
             )
             .await?;
+        self.ensure_connection(ctx, &task, &binding).await?;
 
         let providers = self.adapters.as_ref().ok_or_else(|| {
             SharedAdapterError::AdapterNotConfigured("No adapters configured".into())
@@ -320,7 +319,7 @@ impl ExternalReplyService {
             .find_by_uuid(message_id)
             .await?
             .ok_or_else(|| SharedAdapterError::NotFound(format!("message {message_id}")))?;
-        ensure_task_access_with(self.tasks.as_ref(), ctx, &msg.task_id).await?;
+        let task = ensure_task_access_with(self.tasks.as_ref(), ctx, &msg.task_id).await?;
         let ext_id = msg.external_event_id.clone().ok_or_else(|| {
             SharedAdapterError::BadRequest("Message has no external_event_id".into())
         })?;
@@ -334,6 +333,7 @@ impl ExternalReplyService {
                 msg.external_subject_key.as_deref(),
             )
             .await?;
+        self.ensure_connection(ctx, &task, &binding).await?;
         Ok((binding, ext_id, provider_key))
     }
 
@@ -387,6 +387,29 @@ impl ExternalReplyService {
             ok: true,
             external_id: Some(saved.key),
         })
+    }
+
+    /// Refuse a binding's connection the caller cannot see, unless the caller is
+    /// one the Task posts as. A Loop's Task binds through the Loop's connection,
+    /// which another user may own, and its sandbox calls as the run-as user.
+    async fn ensure_connection(
+        &self,
+        ctx: &ScopeContext,
+        task: &TaskDescriptor,
+        binding: &TaskBinding,
+    ) -> Result<(), AdapterError> {
+        let posts_as = [
+            task.run_as_user_id.as_deref(),
+            task.owner_user_id.as_deref(),
+            task.created_by.as_deref(),
+        ];
+        if posts_as.contains(&Some(ctx.user_id.as_str())) {
+            return Ok(());
+        }
+        self.adapter_connections
+            .for_auth(ctx, &binding.connection_id)
+            .await
+            .map(|_| ())
     }
 
     async fn load_binding_for_message_and_adapter(

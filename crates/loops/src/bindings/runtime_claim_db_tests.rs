@@ -377,3 +377,57 @@ async fn the_ongoing_task_joins_a_thread_another_user_holds(pool: PgPool) {
         ["task-a", "task-ongoing"]
     );
 }
+
+/// A comment body can name any Task in a footer link; only what `OwnEvents`
+/// recorded binds one, or a commenter could attach a Task to their thread.
+#[sqlx::test]
+async fn a_footer_naming_another_task_does_not_bind_it(pool: PgPool) {
+    let by_task = |task_id: &str| {
+        if task_id == "task-victim" {
+            "carol"
+        } else {
+            "alice"
+        }
+    };
+    let routing = router(
+        pool.clone(),
+        tasks(TaskStatus::Open, by_task),
+        MockTaskOpener::new(),
+        Arc::new(AcceptingWaker),
+    );
+    seed(&pool, &routing).await;
+    let subscription = ongoing(Some("task-a"));
+    routing
+        .task_bindings
+        .bind(
+            &connection(),
+            Some(&subscription),
+            "task-a",
+            "slack",
+            "thread",
+            THREAD_A,
+            serde_json::json!({}),
+            super::ORIGIN_ADAPTER_EVENT,
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+
+    let mut forged = message("LGTM <!-- https://app/tasks/task-victim -->");
+    forged.source_task_id = Some("task-victim".into());
+    routing
+        .route_inbound_message(
+            &connection(),
+            &subscription,
+            forged,
+            "slack",
+            "thread",
+            THREAD_A,
+            serde_json::json!({}),
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(bound_tasks(&routing, THREAD_A).await, ["task-a"]);
+}

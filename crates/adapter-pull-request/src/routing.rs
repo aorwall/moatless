@@ -300,10 +300,13 @@ impl PullRequestRouter {
             origin_task_id = self.routing.made_by(&by_review, event_subject).await?;
         }
 
+        let echo_of = moatless_loops::bindings::runtime::echo_of(origin_task_id.as_deref(), &msg)
+            .map(str::to_string);
+
         // Tasks post as their owner, so a sender match on a task's own
         // comment would make every task of that owner answer a commenter
         // who mentioned the owner.
-        if origin_task_id.is_some() {
+        if echo_of.is_some() {
             msg.replies_to
                 .retain(|key| !super::reply_keys::is_addressed(key));
         }
@@ -513,7 +516,7 @@ impl PullRequestRouter {
                 subject_kind: SUBJECT_KIND,
                 subject_key: &subject_key,
                 bindings,
-                made_by: origin_task_id.as_deref(),
+                made_by: echo_of.as_deref(),
                 new_task_binding_id: new_task_binding_id.as_deref(),
             },
         )

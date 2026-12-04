@@ -425,7 +425,7 @@ impl RoutingService {
                 subject_kind,
                 subject_key,
                 bindings,
-                made_by: origin_task_id.as_deref(),
+                made_by: echo_of(origin_task_id.as_deref(), &msg),
                 new_task_binding_id: new_task_binding_id.as_deref(),
             },
         )
@@ -684,17 +684,14 @@ impl RoutingService {
         &self.own_events
     }
 
-    /// The Task that made `msg`: the one its Adapter recovered from the body,
-    /// else the one [`OwnEvents::made_by`] names. Never an identity: Tasks
-    /// post as their owner.
+    /// The Task [`OwnEvents::made_by`] records as making `msg`, which is what
+    /// binds a Task to the subject. Never the body's footer: anyone can write
+    /// a task link into a comment. Never an identity: Tasks post as their owner.
     pub async fn made_by(
         &self,
         msg: &InboundMessage,
         subject: EventSubject<'_>,
     ) -> Result<Option<String>, AdapterError> {
-        if let Some(task_id) = &msg.source_task_id {
-            return Ok(Some(task_id.clone()));
-        }
         let Some(external_id) = msg.external_event_id.as_deref() else {
             return Ok(None);
         };
@@ -1248,10 +1245,55 @@ pub struct Fanout<'a> {
     pub new_task_binding_id: Option<&'a str>,
 }
 
+/// The Task an event is an echo of: its recorded maker, else its footer's.
+///
+/// Enough to keep an event from a Task, never to bind one. Kept deliberately:
+/// a forged footer only hides the forger's own comment from the Task it names.
+pub fn echo_of<'a>(made_by: Option<&'a str>, msg: &'a InboundMessage) -> Option<&'a str> {
+    made_by.or(msg.source_task_id.as_deref())
+}
 #[cfg(test)]
 mod tests {
-    use super::{ORIGIN_ADAPTER_EVENT, ORIGIN_CONNECTED_THREAD, serves_loop};
-    use moatless_types::adapter::TaskBinding;
+    use super::{ORIGIN_ADAPTER_EVENT, ORIGIN_CONNECTED_THREAD, echo_of, serves_loop};
+    use moatless_types::adapter::{AdapterKind, Audience, InboundMessage, TaskBinding};
+
+    fn footer_names(task_id: Option<&str>) -> InboundMessage {
+        InboundMessage {
+            adapter_kind: AdapterKind::PullRequest,
+            source_id: "acme/widgets".into(),
+            thread_id: None,
+            message_thread_id: "7".into(),
+            user_id: "u_1".into(),
+            author: None,
+            sender_external_id: None,
+            requester: None,
+            text: String::new(),
+            file_ids: vec![],
+            attachments: Vec::new(),
+            thread_properties: serde_json::json!({}),
+            adapter_context: serde_json::json!({}),
+            external_event_id: None,
+            source_task_id: task_id.map(str::to_string),
+            audience: Audience::Everyone,
+            replies_to: Vec::new(),
+            event: None,
+        }
+    }
+
+    /// A footer still keeps a Task's own comment from echoing back to it, and
+    /// a recorded maker outranks it.
+    #[test]
+    fn an_echo_is_the_recorded_maker_else_the_footer() {
+        assert_eq!(
+            echo_of(None, &footer_names(Some("t_footer"))),
+            Some("t_footer")
+        );
+        assert_eq!(
+            echo_of(Some("t_recorded"), &footer_names(Some("t_footer"))),
+            Some("t_recorded")
+        );
+        assert_eq!(echo_of(None, &footer_names(None)), None);
+    }
 
     #[test]
     fn shared_adapter_files_do_not_own_adapter_subject_or_external_id_builders() {

@@ -13,17 +13,18 @@ use crate::error::SharedAdapterError;
 
 type HmacSha256 = Hmac<Sha256>;
 
-/// Verify `expected_hex` is `HMAC-SHA256(secret, payload)`.
+/// Verify the bare hex digest `expected_hex` is `HMAC-SHA256(secret, payload)`.
 ///
-/// `expected_hex` is the bare hex digest (no prefix); comparison is
-/// constant-time via [`Mac::verify_slice`], and any decode or length mismatch
-/// reports [`SharedAdapterError::SignatureInvalid`] so callers never learn
-/// which check failed.
+/// Constant-time. A malformed digest, or an empty `secret` whose digest anyone
+/// can compute, is [`SharedAdapterError::SignatureInvalid`] too.
 pub fn verify_hmac_sha256(
     secret: &str,
     payload: &[u8],
     expected_hex: &str,
 ) -> Result<(), SharedAdapterError> {
+    if secret.is_empty() {
+        return Err(SharedAdapterError::SignatureInvalid);
+    }
     let expected = hex::decode(expected_hex).map_err(|_| SharedAdapterError::SignatureInvalid)?;
 
     let mut mac = HmacSha256::new_from_slice(secret.as_bytes())
@@ -66,5 +67,10 @@ mod tests {
     #[test]
     fn empty_signature_rejected() {
         assert!(verify_hmac_sha256("secret", b"body", "").is_err());
+    }
+
+    #[test]
+    fn an_empty_secret_never_verifies() {
+        assert!(verify_hmac_sha256("", b"body", &sign("", b"body")).is_err());
     }
 }
