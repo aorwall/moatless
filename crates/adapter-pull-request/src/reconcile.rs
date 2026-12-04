@@ -229,19 +229,20 @@ impl PullRequestReconciler {
         {
             return Some(bot.to_string());
         }
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "a background poll with no caller; it reads only who owns the Task"
-        )]
-        let system = ScopeContext::system();
-        let task = self
-            .router
-            .tasks
-            .describe(&binding.task_id, &system)
-            .await
-            .ok()??;
-        task.run_as_user_id.or(task.owner_user_id)
+        task_reader(&self.router, &binding.task_id).await
     }
+}
+
+/// The user a background read of `task_id`'s pull request goes out as: its
+/// run-as user, else its owner.
+pub(crate) async fn task_reader(router: &PullRequestRouter, task_id: &str) -> Option<String> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a background read with no caller; it reads only who owns the Task"
+    )]
+    let system = ScopeContext::system();
+    let task = router.tasks.describe(task_id, &system).await.ok()??;
+    task.run_as_user_id.or(task.owner_user_id)
 }
 
 #[cfg(test)]

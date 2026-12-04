@@ -60,6 +60,17 @@ put_file() {
     -d "{\"branch\":\"$branch\",\"content\":\"$(printf '%s' "$content" | base64 -w0)\",\"message\":\"add $path\"}" >/dev/null
 }
 
+# Create user $1, a collaborator with permission $2 on the seeded repository,
+# and print a token of theirs.
+user_with_token() {
+  local user=$1 permission=$2 password=$1-password
+  api POST admin/users -d "{\"username\":\"$user\",\"email\":\"$user@example.com\",\"password\":\"$password\",\"must_change_password\":false}" >/dev/null
+  api PUT "repos/$ORG/$REPO/collaborators/$user" -d "{\"permission\":\"$permission\"}" >/dev/null
+  curl -sf --cacert "$DIR/certs/ca.pem" -u "$user:$password" -H 'Content-Type: application/json' \
+    -X POST "https://$HOST/api/v1/users/$user/tokens" \
+    -d '{"name":"e2e","scopes":["all"]}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha1"])'
+}
+
 start() {
   stop
   certificates
@@ -116,6 +127,9 @@ start() {
       && forgejo-runner daemon" >/dev/null
   docker cp "$DIR/certs/ca.pem" "$RUNNER:/ca.pem"
   docker start "$RUNNER" >/dev/null
+  # An instance bot that writes, and a reader whose own token cannot push.
+  BOT_TOKEN=$(user_with_token moatless-bot write)
+  READER_TOKEN=$(user_with_token moatless-reader read)
   # The pull request tests open one from feature-1, which needs a change.
   put_file "notes/pull-request.md" $'A change to open a pull request from.\n' feature-1
 
@@ -126,6 +140,8 @@ start() {
   echo "export FORGEJO_E2E_REPO=$ORG/$REPO"
   echo "export FORGEJO_E2E_BRANCHES=$((BRANCHES + 1))"
   echo "export FORGEJO_E2E_REMOTE=https://$HOST/$ORG/$REPO.git"
+  echo "export FORGEJO_E2E_BOT_TOKEN=$BOT_TOKEN"
+  echo "export FORGEJO_E2E_READER_TOKEN=$READER_TOKEN"
 }
 
 case "${1:-}" in

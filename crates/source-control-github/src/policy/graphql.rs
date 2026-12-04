@@ -8,13 +8,12 @@ use std::collections::{HashMap, HashSet};
 
 use apollo_parser::Parser;
 use apollo_parser::cst;
-use moatless_core::workspace_identity_grants::GitHubCapability;
-use moatless_workspace_types::repository::GITHUB_HOST;
+use moatless_ports::source_control::{PolicyScope, Refusal, repo_key};
+use moatless_types::source_control::{GITHUB_HOST, PolicyCapability};
 use serde::Deserialize;
 use serde_json::Value;
 
-use super::refusal::{Refusal, capability_rule, review_event_approves};
-use super::scope::{PolicyScope, repo_key};
+use super::rules::review_event_approves;
 
 /// Mutations a sandbox may send with no capability. Each names its subject by
 /// node id, so only the variables' `owner`/`repo`, when present, are checked
@@ -282,23 +281,16 @@ pub(super) fn check(document: &Document, scope: Option<&PolicyScope>) -> Result<
     if let Some((owner, name)) = &document.repository
         && !scope.allows(&repo_key(GITHUB_HOST, owner, name))
     {
-        return Err(Refusal::new(
-            "repo_scope",
-            format!(
-                "{owner}/{name} is not one of this workspace's repositories: place it in the \
-                     workspace, add it to `githubPolicy.extraRepos` in its \
-                     WORKSPACE_IDENTITY_GRANTS entry, or add its org to GITHUB_PROXY_POLICY_ORGS"
-            ),
-        ));
+        return Err(Refusal::repo_scope(GITHUB_HOST, owner, name));
     }
     for mutation in &document.mutations {
         let name = mutation.name.as_str();
         let needs = match name {
             _ if ALLOWED_MUTATIONS.contains(&name) => None,
             _ if REVIEW_MUTATIONS.contains(&name) => {
-                mutation.approves.then_some(GitHubCapability::Approve)
+                mutation.approves.then_some(PolicyCapability::Approve)
             }
-            "mergePullRequest" | "enablePullRequestAutoMerge" => Some(GitHubCapability::Merge),
+            "mergePullRequest" | "enablePullRequestAutoMerge" => Some(PolicyCapability::Merge),
             _ => {
                 return Err(Refusal::new(
                     "graphql_mutation",
@@ -306,15 +298,8 @@ pub(super) fn check(document: &Document, scope: Option<&PolicyScope>) -> Result<
                 ));
             }
         };
-        if let Some(capability) = needs.filter(|c| !scope.has(*c)) {
-            return Err(Refusal::new(
-                capability_rule(capability),
-                format!(
-                    "`{name}` needs the `{}` capability in `githubPolicy.capabilities` of this \
-                     workspace's WORKSPACE_IDENTITY_GRANTS entry",
-                    capability.as_str()
-                ),
-            ));
+        if let Some(capability) = needs {
+            scope.require(capability, &format!("`{name}`"))?;
         }
     }
     Ok(())
@@ -325,14 +310,14 @@ mod tests {
     use serde_json::json;
 
     use super::*;
-    use crate::github_policy::test_support::scope;
+    use crate::policy::rules::tests::scope;
 
     fn body(query: &str, variables: Value) -> Vec<u8> {
         serde_json::to_vec(&json!({ "query": query, "variables": variables })).unwrap()
     }
 
     fn decide(
-        capabilities: &[GitHubCapability],
+        capabilities: &[PolicyCapability],
         query: &str,
         variables: Value,
     ) -> Result<(), &'static str> {
@@ -364,7 +349,7 @@ mod tests {
         assert_eq!(decide(&[], delete, Value::Null), Err("graphql_mutation"));
         let auto = "mutation { enablePullRequestAutoMerge(input: {pullRequestId: \"P\"}) { clientMutationId } }";
         assert_eq!(
-            decide(&[GitHubCapability::Merge], auto, Value::Null),
+            decide(&[PolicyCapability::Merge], auto, Value::Null),
             Ok(())
         );
         assert_eq!(decide(&[], auto, Value::Null), Err("merge"));
@@ -389,7 +374,7 @@ mod tests {
         let approve = json!({ "input": { "pullRequestId": "P", "event": "APPROVE" } });
         assert_eq!(decide(&[], by_variable, approve.clone()), Err("approve"));
         assert_eq!(
-            decide(&[GitHubCapability::Approve], by_variable, approve),
+            decide(&[PolicyCapability::Approve], by_variable, approve),
             Ok(())
         );
         assert_eq!(
@@ -430,7 +415,7 @@ mod tests {
             "mutation { mergePullRequest(input: {pullRequestId: \"P\"}) { clientMutationId } }";
         assert_eq!(decide(&[], merge, Value::Null), Err("merge"));
         assert_eq!(
-            decide(&[GitHubCapability::Merge], merge, Value::Null),
+            decide(&[PolicyCapability::Merge], merge, Value::Null),
             Ok(())
         );
     }

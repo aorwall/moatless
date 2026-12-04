@@ -2,18 +2,22 @@
 
 use std::sync::Arc;
 
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use futures::TryStreamExt;
 use tracing::{info, warn};
 
-use crate::forgejo_proxy::made;
 use crate::forgejo_proxy::service::{self, ForgejoProxy, ForgejoProxyError};
+use crate::forgejo_proxy::{authorship, made};
 use crate::proxy::caller::SandboxScope;
 use crate::proxy::forward::{Answer, bearer_token, forwards, read_answer, stream_back};
+use crate::proxy::policy_gate::{Buffered, Gate, REVIEW_BODY_LIMIT, buffer, stream};
+use crate::source_control_policy::WorkspacePolicy;
 use moatless_adapter_pull_request::own_event;
+use moatless_ports::identity::GitHostTokenError;
+use moatless_ports::source_control::SourceControlDriver;
+use moatless_types::access_control::Actor;
 use moatless_types::source_control::SourceControlProviderKind;
 
 /// `ANY /forgejo/{host}/api/v1/{path}` — one API request, forwarded to `host`
@@ -65,7 +69,9 @@ fn upstream_path(uri: &Uri) -> Option<String> {
     Some(format!("/{path}{query}"))
 }
 
-/// Send one request to `host` as `scope`'s Forgejo identity.
+/// Send one request to `host` as `scope`'s Forgejo identity. A write passes
+/// the host's `policy` facet first, and goes out as the instance bot when
+/// the `credentials` facet hands one out, crediting the driver in its text.
 pub(super) async fn forward(
     proxy: &ForgejoProxy,
     scope: &SandboxScope,
@@ -79,45 +85,217 @@ pub(super) async fn forward(
         warn!(sandbox_id = %scope.sandbox, host, %method, path = path_and_query.split('?').next().unwrap_or_default(), "Refused a Forgejo request");
         return e.into_response();
     }
-    let token = match proxy.token(scope, host).await {
-        Ok(token) => token,
+    let actor = proxy.actor(scope).await;
+    let request = Outbound {
+        proxy,
+        scope,
+        host,
+        method: &method,
+        path_and_query,
+        headers,
+    };
+    if !WorkspacePolicy::is_write(method.as_str()) {
+        let token = match proxy.token(&actor, host).await {
+            Ok(token) => token,
+            Err(e) => return e.into_response(),
+        };
+        return match request.send(&token, stream(body), false).await {
+            Ok(response) => request.finish(response).await,
+            Err(refused) => *refused,
+        };
+    }
+    let driver = match proxy.driver(host).await {
+        Ok(driver) => driver,
         Err(e) => return e.into_response(),
     };
-    let mut request = proxy
-        .http
-        .request(method.clone(), proxy.upstream_url(host, path_and_query))
-        .body(reqwest::Body::wrap_stream(
-            body.into_data_stream().map_err(std::io::Error::other),
-        ));
-    for (name, value) in headers {
-        if forwards(name) && !withheld(name) {
-            request = request.header(name, value);
+    // Over the limit it goes on unread, as the run-as identity.
+    let (body, bytes) = match buffer(body, REVIEW_BODY_LIMIT).await {
+        Buffered::Whole(bytes) => (Body::from(bytes.clone()), Some(bytes)),
+        Buffered::Over(body) => (body, None),
+        Buffered::Failed => return StatusCode::BAD_REQUEST.into_response(),
+    };
+    let run_as = actor.user_id().to_string();
+    let gate = Gate {
+        policy: &proxy.policy,
+        rules: driver.policy.as_ref(),
+        proxy: "forgejo",
+        scope,
+        run_as: &run_as,
+        api_prefix: API_ROOT,
+    };
+    let passed = match gate.check_rest(&method, path_and_query, body).await {
+        Ok(passed) => passed,
+        Err(refused) => return *refused,
+    };
+    let body = passed.body;
+    let Some(bytes) = bytes else {
+        return request.send_as(proxy, &actor, body, false).await;
+    };
+    let write = authorship::RepoWrite::of(host, &method, path_and_query);
+    if passed.allowed
+        && let Some(write) = write.as_ref().filter(|w| !w.opens_pull_request)
+        && let Some(sent) = request.send_as_bot(&driver, &actor, write, &bytes).await
+    {
+        return sent;
+    }
+    let bytes = match write.filter(|w| w.authors) {
+        Some(_) => match request.credit(&driver, &actor, false).await {
+            Some(link) => authorship::credit(&bytes, &link),
+            None => bytes,
+        },
+        None => bytes,
+    };
+    request
+        .send_as(proxy, &actor, reqwest::Body::from(bytes), true)
+        .await
+}
+
+/// The path every proxied Forgejo API request starts with.
+const API_ROOT: &str = "/api/v1";
+
+/// One request's destination and the client's headers for it.
+struct Outbound<'a> {
+    proxy: &'a ForgejoProxy,
+    scope: &'a SandboxScope,
+    host: &'a str,
+    method: &'a Method,
+    path_and_query: &'a str,
+    headers: &'a HeaderMap,
+}
+
+impl Outbound<'_> {
+    /// Send it once with `token`; `buffered` drops the client's
+    /// `Content-Length`, which a rewritten body no longer matches.
+    async fn send(
+        &self,
+        token: &str,
+        body: reqwest::Body,
+        buffered: bool,
+    ) -> Result<reqwest::Response, Box<Response>> {
+        let mut request = self
+            .proxy
+            .http
+            .request(
+                self.method.clone(),
+                self.proxy.upstream_url(self.host, self.path_and_query),
+            )
+            .body(body);
+        for (name, value) in self.headers {
+            if forwards(name) && !withheld(name) && !(buffered && name == header::CONTENT_LENGTH) {
+                request = request.header(name, value);
+            }
+        }
+        let response = request
+            .header(header::AUTHORIZATION, format!("token {token}"))
+            .send()
+            .await
+            .map_err(|error| {
+                warn!(%error, host = self.host, "A proxied Forgejo request did not reach Forgejo");
+                Box::new(
+                    ForgejoProxyError::Upstream(format!("Forgejo at {} is unreachable", self.host))
+                        .into_response(),
+                )
+            })?;
+        info!(
+            sandbox_id = %self.scope.sandbox,
+            host = self.host,
+            method = %self.method,
+            path = self.path_and_query.split('?').next().unwrap_or_default(),
+            status = response.status().as_u16(),
+            "Proxied a Forgejo request"
+        );
+        Ok(response)
+    }
+
+    /// Send it as `actor`'s own credential.
+    async fn send_as(
+        &self,
+        proxy: &ForgejoProxy,
+        actor: &Actor,
+        body: reqwest::Body,
+        buffered: bool,
+    ) -> Response {
+        let token = match proxy.token(actor, self.host).await {
+            Ok(token) => token,
+            Err(e) => return e.into_response(),
+        };
+        match self.send(&token, body, buffered).await {
+            Ok(response) => self.finish(response).await,
+            Err(refused) => *refused,
         }
     }
-    let response = match request
-        .header(header::AUTHORIZATION, format!("token {token}"))
-        .send()
-        .await
-    {
-        Ok(response) => response,
-        Err(error) => {
-            warn!(%error, host, "A proxied Forgejo request did not reach Forgejo");
-            return ForgejoProxyError::Upstream(format!("Forgejo at {host} is unreachable"))
-                .into_response();
+
+    /// Send it as the instance bot, crediting the driver in what it posts;
+    /// `None` when there is no bot for `actor` here, or Forgejo refused the
+    /// bot, and it goes as `actor` instead.
+    async fn send_as_bot(
+        &self,
+        driver: &SourceControlDriver,
+        actor: &Actor,
+        write: &authorship::RepoWrite,
+        bytes: &Bytes,
+    ) -> Option<Response> {
+        let bot = match driver.credentials.write_token(actor, &write.repo).await {
+            Ok(bot) => bot?,
+            Err(error @ GitHostTokenError::Forbidden { .. }) => {
+                return Some(service::credential_error(&error, self.host).into_response());
+            }
+            Err(error) => {
+                warn!(%error, repository = %write.repo, "No Forgejo bot token for a proxied write");
+                return None;
+            }
+        };
+        let body = if write.authors {
+            match self.credit(driver, actor, true).await {
+                Some(link) => authorship::credit(bytes, &link),
+                None => bytes.clone(),
+            }
+        } else {
+            bytes.clone()
+        };
+        let response = match self.send(&bot.token, reqwest::Body::from(body), true).await {
+            Ok(response) => response,
+            Err(refused) => return Some(*refused),
+        };
+        let status = response.status();
+        if status == StatusCode::FORBIDDEN || status == StatusCode::NOT_FOUND {
+            warn!(
+                status = status.as_u16(),
+                repository = %write.repo,
+                "Forgejo refused a write as the instance bot; resending it as the run-as identity"
+            );
+            return None;
         }
-    };
-    info!(
-        sandbox_id = %scope.sandbox,
-        host,
-        method = %method,
-        path = path_and_query.split('?').next().unwrap_or_default(),
-        status = response.status().as_u16(),
-        "Proxied a Forgejo request"
-    );
-    let response = stream_back(response, "forgejo");
-    match made::Write::of(&method, path_and_query) {
-        Some(write) => record_made(proxy, scope, &write, response).await,
-        None => response,
+        Some(self.finish(response).await)
+    }
+
+    /// The profile link of whom a write credits: always for the bot's, and
+    /// for `actor`'s own only when it names someone else.
+    async fn credit(
+        &self,
+        driver: &SourceControlDriver,
+        actor: &Actor,
+        by_bot: bool,
+    ) -> Option<String> {
+        let credited = driver
+            .credentials
+            .credited_login(&self.scope.attribution)
+            .await
+            .unwrap_or_else(|error| {
+                warn!(%error, sandbox_id = %self.scope.sandbox, user = actor.user_id(), "Failed to read who a Forgejo write credits");
+                None
+            });
+        let (person, login) = credited?;
+        (by_bot || person != actor.user_id()).then(|| driver.credentials.profile_link(&login))
+    }
+
+    /// Hand Forgejo's answer back, recording what a write made.
+    async fn finish(&self, response: reqwest::Response) -> Response {
+        let response = stream_back(response, "forgejo");
+        match made::Write::of(self.method, self.path_and_query) {
+            Some(write) => record_made(self.proxy, self.scope, &write, response).await,
+            None => response,
+        }
     }
 }
 

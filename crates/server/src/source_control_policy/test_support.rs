@@ -6,7 +6,7 @@ use moatless_core::proxy_rules::ProxyPolicyMode;
 use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use moatless_workspace_ports::WorkspaceResolver;
 
-use super::policy::GitHubPolicy;
+use super::policy::WorkspacePolicy;
 use crate::proxy::grants::GrantReader;
 
 struct FixedGrant(Option<WorkspaceIdentityGrant>);
@@ -23,8 +23,8 @@ pub(crate) fn policy(
     mode: ProxyPolicyMode,
     workspaces: Arc<dyn WorkspaceResolver>,
     grant: Option<WorkspaceIdentityGrant>,
-) -> Arc<GitHubPolicy> {
-    Arc::new(GitHubPolicy::new(
+) -> Arc<WorkspacePolicy> {
+    Arc::new(WorkspacePolicy::new(
         mode,
         Default::default(),
         workspaces,
@@ -32,12 +32,12 @@ pub(crate) fn policy(
     ))
 }
 
-use moatless_core::workspace_identity_grants::{GitHubCapability, GitHubPolicyGrant};
+use moatless_core::workspace_identity_grants::GitHubPolicyGrant;
+use moatless_ports::source_control::PolicyScope;
+use moatless_types::source_control::PolicyCapability;
 use moatless_workspace_types::repository::{
     Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
-
-use super::scope::PolicyScope;
 
 /// A github.com repository row with `default_branch`.
 pub(crate) fn github_repository(slug: &str, default_branch: Option<&str>) -> Repository {
@@ -64,9 +64,9 @@ pub(crate) fn github_repository(slug: &str, default_branch: Option<&str>) -> Rep
 
 /// `soaplabs/moatless` placed with default branch `develop`, plus
 /// `capabilities` and `soaplabs/extra` as an extra repository.
-pub(crate) fn scope(capabilities: &[GitHubCapability]) -> PolicyScope {
+pub(crate) fn scope(capabilities: &[PolicyCapability]) -> PolicyScope {
     let placed = github_repository("soaplabs/moatless", Some("develop"));
-    PolicyScope::new(
+    super::scope::build(
         [&placed],
         Some(&GitHubPolicyGrant {
             capabilities: capabilities.to_vec(),

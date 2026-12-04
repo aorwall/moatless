@@ -296,17 +296,7 @@ pub(super) fn truncate_on_char_boundary(s: &str, max: usize) -> &str {
 /// for, as a [`profile_link`]; unchanged when there is none or the line is
 /// already there.
 pub fn credit_driver(body: &str, driver_login: Option<&str>) -> String {
-    let Some(login) = driver_login else {
-        return body.to_string();
-    };
-    let credit = format!("Driven by {}", profile_link(login));
-    if body.contains(&credit) {
-        body.to_string()
-    } else if body.trim().is_empty() {
-        credit
-    } else {
-        format!("{}\n\n{credit}", body.trim_end())
-    }
+    moatless_source_control::credit_driver(body, driver_login.map(profile_link).as_deref())
 }
 
 /// The GitHub logins a pull request's description names above its text, per

@@ -135,6 +135,8 @@ pub struct AppState {
     /// Resolves a proxied GitHub API request to an upstream and a token.
     pub github_proxy: Arc<GitHubProxy>,
     pub forgejo_proxy: Arc<ForgejoProxy>,
+    /// The policy every source control write from a Task passes.
+    pub source_control_policy: Arc<crate::source_control_policy::WorkspacePolicy>,
     /// Resolves a pod's service proxy request to an upstream and a credential.
     pub service_proxy: Arc<crate::service_proxy::ServiceProxyGateway>,
     /// Resolves a pod's model request to an upstream and a credential.
@@ -515,6 +517,7 @@ impl axum::extract::FromRef<AppState> for crate::pull_requests::PullRequestServi
         Self {
             repositories: state.repositories.clone(),
             drivers: state.source_control.clone(),
+            policy: state.source_control_policy.clone(),
             tasks: state.task_reader.clone(),
             bindings: state.task_bindings.clone(),
             connections: state.connection_routing.clone(),

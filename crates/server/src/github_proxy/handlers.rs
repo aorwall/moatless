@@ -6,13 +6,12 @@ use axum::body::{Body, Bytes};
 use axum::extract::State;
 use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
-use futures::{StreamExt, TryStreamExt};
+use futures::TryStreamExt;
 use tracing::{info, warn};
 
-use moatless_core::proxy_rules::NormalPath;
+use moatless_ports::source_control::GraphqlOperations;
 use moatless_workspace_types::repository::SourceControlRepo;
 
-use crate::github_policy::{GitHubPolicy, Refusal, Request as PolicyRequest};
 use moatless_adapter_github_pr::own_event;
 
 use crate::github_proxy::authorship;
@@ -21,6 +20,8 @@ use crate::github_proxy::service::{GitHubProxy, GitHubProxyError, GitHubUpstream
 use crate::github_proxy::target;
 use crate::proxy::caller::SandboxScope;
 use crate::proxy::forward::{Answer, bearer_token, forwards, read_answer, respond, stream_back};
+use crate::proxy::policy_gate::{Buffered, Gate, REVIEW_BODY_LIMIT, buffer};
+use crate::source_control_policy::WorkspacePolicy;
 
 /// `ANY /github/{upstream}/{path}` — one `gh` request, forwarded to
 /// `upstream` with the sandbox's GitHub token in place of the task token.
@@ -81,26 +82,26 @@ pub(super) async fn forward(
         let Ok(bytes) = axum::body::to_bytes(body, GRAPHQL_BODY_LIMIT).await else {
             return too_large("The GraphQL request body is too large");
         };
+        // An unreadable document runs no mutation; the check refuses it.
+        let operations = proxy.rules.read_graphql(&bytes).unwrap_or_default();
+        let mutates = !operations.mutations.is_empty();
         // Only a mutation reads the scope, so only a mutation pays for the lookup.
-        let run_as = if GitHubPolicy::graphql_mutates(&bytes) {
+        let run_as = if mutates {
             proxy.run_as(scope).await
         } else {
             String::new()
         };
         if let Err(refusal) = proxy
             .policy
-            .check_graphql(&scope.workspace, &run_as, &bytes)
+            .check_graphql(proxy.rules.as_ref(), &scope.workspace, &run_as, &bytes)
             .await
-            && let Some(refused) = refuse(proxy, scope, &method, path_and_query, &refusal)
+            && let Some(refused) = gate(proxy, scope, "").refuse(&method, path_and_query, &refusal)
         {
             return refused;
         }
-        let write = GitHubPolicy::graphql_mutates(&bytes).then(|| Write {
-            credits: GitHubPolicy::graphql_runs_only(&bytes, authorship::MUTATIONS),
-            opens_pull_request: GitHubPolicy::graphql_runs_only(
-                &bytes,
-                &[authorship::OPENS_PULL_REQUEST],
-            ),
+        let write = mutates.then(|| Write {
+            credits: runs_only(&operations, authorship::MUTATIONS),
+            opens_pull_request: runs_only(&operations, &[authorship::OPENS_PULL_REQUEST]),
             bytes: bytes.clone(),
         });
         (
@@ -108,7 +109,7 @@ pub(super) async fn forward(
             reqwest::Body::from(bytes),
             write,
         )
-    } else if !GitHubPolicy::is_write(method.as_str()) {
+    } else if !WorkspacePolicy::is_write(method.as_str()) {
         (
             target::from_path(path_and_query),
             reqwest::Body::wrap_stream(body.into_data_stream().map_err(std::io::Error::other)),
@@ -131,8 +132,12 @@ pub(super) async fn forward(
             Buffered::Over(body) => (body, None),
             Buffered::Failed => return StatusCode::BAD_REQUEST.into_response(),
         };
-        match check_rest(proxy, scope, &method, path_and_query, body).await {
-            Ok(body) => (target::from_path(path_and_query), body, write),
+        let run_as = proxy.run_as(scope).await;
+        let checked = gate(proxy, scope, &run_as)
+            .check_rest(&method, path_and_query, body)
+            .await;
+        match checked {
+            Ok(passed) => (target::from_path(path_and_query), passed.body, write),
             Err(refused) => return *refused,
         }
     };
@@ -418,125 +423,26 @@ fn rate_limited(headers: &reqwest::header::HeaderMap) -> bool {
             .is_some_and(|remaining| remaining == "0")
 }
 
-/// Run a REST write past the policy, buffering its body only when the policy
-/// reads it.
-async fn check_rest(
-    proxy: &GitHubProxy,
-    scope: &SandboxScope,
-    method: &Method,
-    path_and_query: &str,
-    body: Body,
-) -> Result<reqwest::Body, Box<Response>> {
-    let path = match NormalPath::parse(path_and_query) {
-        Ok(path) => path,
-        Err(e) => {
-            let refusal = Refusal::new("bad_path", format!("Refused {path_and_query}: {e}"));
-            return match refuse(proxy, scope, method, path_and_query, &refusal) {
-                Some(refused) => Err(Box::new(refused)),
-                None => Ok(stream(body)),
-            };
-        }
-    };
-    let run_as = proxy.run_as(scope).await;
-    let (decision, body) = if GitHubPolicy::rest_needs_body(method.as_str(), &path) {
-        let bytes = match buffer(body, REVIEW_BODY_LIMIT).await {
-            Buffered::Whole(bytes) => bytes,
-            Buffered::Failed => return Err(Box::new(StatusCode::BAD_REQUEST.into_response())),
-            Buffered::Over(body) => {
-                let body = stream(body);
-                let refusal = Refusal::new(
-                    "review_unreadable",
-                    "The review body is over 1 MiB, too large for the GitHub proxy to read its event",
-                );
-                return match refuse(proxy, scope, method, path_and_query, &refusal) {
-                    Some(refused) => Err(Box::new(refused)),
-                    None => Ok(body),
-                };
-            }
-        };
-        let decision = proxy
-            .policy
-            .check_rest(
-                &scope.workspace,
-                &run_as,
-                method.as_str(),
-                &path,
-                Some(&bytes),
-            )
-            .await;
-        (decision, reqwest::Body::from(bytes))
-    } else {
-        let decision = proxy
-            .policy
-            .check_rest(&scope.workspace, &run_as, method.as_str(), &path, None)
-            .await;
-        (decision, stream(body))
-    };
-    match decision {
-        Ok(()) => Ok(body),
-        Err(refusal) => match refuse(proxy, scope, method, path_and_query, &refusal) {
-            Some(refused) => Err(Box::new(refused)),
-            None => Ok(body),
-        },
-    }
+/// Whether `operations` runs a mutation and every one it runs is in
+/// `mutations`.
+fn runs_only(operations: &GraphqlOperations, mutations: &[&str]) -> bool {
+    !operations.mutations.is_empty()
+        && operations
+            .mutations
+            .iter()
+            .all(|m| mutations.contains(&m.as_str()))
 }
 
-enum Buffered {
-    Whole(Bytes),
-    /// Over the limit: what was read, chained ahead of the rest.
-    Over(Body),
-    /// The client's body failed mid-read.
-    Failed,
-}
-
-/// Read `body` whole when it fits in `limit` bytes.
-async fn buffer(body: Body, limit: usize) -> Buffered {
-    let mut stream = body.into_data_stream();
-    let mut buf = Vec::new();
-    while let Some(chunk) = stream.next().await {
-        let Ok(chunk) = chunk else {
-            return Buffered::Failed;
-        };
-        buf.extend_from_slice(&chunk);
-        if buf.len() > limit {
-            let head = futures::stream::once(async move { Ok::<_, axum::Error>(Bytes::from(buf)) });
-            return Buffered::Over(Body::from_stream(head.chain(stream)));
-        }
-    }
-    Buffered::Whole(Bytes::from(buf))
-}
-
-fn stream(body: Body) -> reqwest::Body {
-    reqwest::Body::wrap_stream(body.into_data_stream().map_err(std::io::Error::other))
-}
-
-/// The 403 for `refusal` under `enforce`; `None` under `log`, where the
-/// request goes on.
-fn refuse(
-    proxy: &GitHubProxy,
-    scope: &SandboxScope,
-    method: &Method,
-    path_and_query: &str,
-    refusal: &Refusal,
-) -> Option<Response> {
-    let request = PolicyRequest {
+/// The policy gate for `scope`'s requests as `run_as`.
+fn gate<'a>(proxy: &'a GitHubProxy, scope: &'a SandboxScope, run_as: &'a str) -> Gate<'a> {
+    Gate {
+        policy: &proxy.policy,
+        rules: proxy.rules.as_ref(),
         proxy: "github",
-        sandbox_id: &scope.sandbox,
-        workspace_id: &scope.workspace,
-        method: method.as_str(),
-        path: path_and_query
-            .split('?')
-            .next()
-            .unwrap_or_default()
-            .to_string(),
-    };
-    proxy.policy.refuses(&request, refusal).then(|| {
-        (
-            StatusCode::FORBIDDEN,
-            axum::Json(serde_json::json!({ "message": refusal.message })),
-        )
-            .into_response()
-    })
+        scope,
+        run_as,
+        api_prefix: "",
+    }
 }
 
 fn too_large(message: &str) -> Response {
@@ -546,9 +452,6 @@ fn too_large(message: &str) -> Response {
     )
         .into_response()
 }
-
-/// Bounds a review body buffered to read its `event`.
-const REVIEW_BODY_LIMIT: usize = 1024 * 1024;
 
 /// Bounds the GraphQL body buffered to read its operations and the repository
 /// its variables name. A mutation carrying a pull request body is the largest

@@ -234,6 +234,8 @@ export * from './messageType';
 export * from './moatlessToolName';
 export * from './modelUsage';
 export * from './mutateLabelParams';
+export * from './nameInstanceBotRequest';
+export * from './nameInstanceBotResponse';
 export * from './networkSecretPlaceholderResponse';
 export * from './openTaskRoomRequest';
 export * from './openTaskRoomResponse';

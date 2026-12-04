@@ -1,16 +1,19 @@
 #![cfg(feature = "db-tests")]
 #![expect(clippy::unwrap_used, reason = "tests fail by panicking")]
-//! `moat pr create` in a Forgejo checkout: the pull request opens through the
+//! `moat pr` in a Forgejo checkout: the pull request opens through the
 //! driver's `pull_requests` facet and binds to the task under the host's
-//! instance connection.
+//! instance connection, and a write passes the Workspace's policy and goes out
+//! as the instance bot crediting the driver.
 
 use crate::common;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use moatless_api_schemas::pull_requests::CreatePullRequestRequest;
+use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+use moatless_api_schemas::pull_requests::{CreatePullRequestRequest, PullRequestCommentRequest};
 use moatless_backend::pull_requests::PullRequestService;
+use moatless_ports::identity::AppWriteToken;
 use moatless_ports::source_control::{
     BranchList, DirectoryEntry, DriverFactory, InlineComment, MockProviderCredentials,
     NewInlineComment, NewPullRequest, OrganizationListing, OrganizationRepository, PostedComment,
@@ -26,14 +29,34 @@ use sqlx::{PgPool, Row};
 
 const HOST: &str = "git.example.com";
 
+/// Each comment posted, as `(body, token)`.
+type Posted = Arc<Mutex<Vec<(String, String)>>>;
+
 /// Serves the one host: the default branch is `main`, the pull request opens
-/// as #7, and the token is the caller's own.
-struct FakeForgejo(Definition);
+/// as #7, and the token is the caller's own. With `bot`, the instance bot
+/// writes for the caller, crediting `ada`.
+struct FakeForgejo {
+    definition: Definition,
+    bot: bool,
+    posted: Posted,
+}
+
+impl FakeForgejo {
+    fn drivers(bot: bool) -> (Arc<SourceControlDrivers>, Posted) {
+        let posted = Posted::default();
+        let factory = Arc::new(Self {
+            definition: moatless_source_control_forgejo::definition(),
+            bot,
+            posted: posted.clone(),
+        }) as Arc<dyn DriverFactory>;
+        (Arc::new(SourceControlDrivers::new([factory])), posted)
+    }
+}
 
 #[async_trait]
 impl DriverFactory for FakeForgejo {
     fn definition(&self) -> &Definition {
-        &self.0
+        &self.definition
     }
 
     async fn build(&self, host: &str) -> Result<SourceControlDriver, SourceControlError> {
@@ -43,19 +66,32 @@ impl DriverFactory for FakeForgejo {
             assert_eq!(actor.workspace_id(), None, "no workspace pin");
             Ok("user-token".into())
         });
+        let bot = self.bot;
+        credentials.expect_write_token().returning(move |_, _| {
+            Ok(bot.then(|| AppWriteToken {
+                token: "bot-token".into(),
+            }))
+        });
+        credentials
+            .expect_credited_login()
+            .returning(|_| Ok(Some(("user-1".into(), "ada".into()))));
+        credentials
+            .expect_profile_link()
+            .returning(|login| format!("[@{login}](https://{HOST}/{login})"));
         Ok(SourceControlDriver {
-            definition: self.0.clone(),
+            definition: self.definition.clone(),
             host: host.to_string(),
             source_control: Arc::new(MainBranch),
-            pull_requests: Some(Arc::new(OpensSeven)),
+            pull_requests: Some(Arc::new(OpensSeven(self.posted.clone()))),
             pull_request_reviews: None,
             events: None,
             credentials: Arc::new(credentials),
+            policy: Arc::new(moatless_source_control_forgejo::ForgejoPolicy::new(host)),
         })
     }
 }
 
-struct OpensSeven;
+struct OpensSeven(Posted);
 
 #[async_trait]
 impl PullRequests for OpensSeven {
@@ -108,11 +144,18 @@ impl PullRequests for OpensSeven {
     async fn comment(
         &self,
         _: &SourceControlRepo,
-        _: u64,
-        _: &str,
-        _: &str,
+        number: u64,
+        body: &str,
+        token: &str,
     ) -> Result<PostedComment, SourceControlError> {
-        unreachable!("only create is called")
+        self.0
+            .lock()
+            .unwrap()
+            .push((body.to_string(), token.to_string()));
+        Ok(PostedComment {
+            id: 70,
+            html_url: format!("https://{HOST}/acme/api/pulls/{number}#issuecomment-70"),
+        })
     }
     async fn review_comment(
         &self,
@@ -241,8 +284,8 @@ impl SourceControl for MainBranch {
     }
 }
 
-#[sqlx::test]
-async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
+/// Seeds `repo-fj` on acme/api, and the task `t-fj` in `workspace_id`.
+async fn seed(pool: &PgPool, workspace_id: &str) {
     let mut repository = common::make_repository_row("repo-fj", "user-1");
     repository.provider = Some(SourceControlProviderKind::Forgejo);
     repository.remote = Some(RepositoryRemote {
@@ -254,16 +297,90 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
             "api",
         )),
     });
-    compose::seed_repository(&pool, &repository).await.unwrap();
-    let task = common::make_task_row("t-fj", "user-1");
-    moatless_tasks::task::test_support::seed_task(&pool, &task)
+    compose::seed_repository(pool, &repository).await.unwrap();
+    let mut task = common::make_task_row("t-fj", "user-1");
+    task.workspace_id = Some(workspace_id.to_string());
+    moatless_tasks::task::test_support::seed_task(pool, &task)
         .await
         .unwrap();
+}
+
+async fn comment(
+    pool: PgPool,
+    bot: bool,
+    task_id: Option<&str>,
+) -> (Result<u64, AdapterError>, Posted) {
+    let mut state = common::test_app_state(pool);
+    let (drivers, posted) = FakeForgejo::drivers(bot);
+    state.source_control = drivers;
+    let commented = <PullRequestService as axum::extract::FromRef<_>>::from_ref(&state)
+        .comment(
+            &ScopeContext::user("user-1"),
+            "repo-fj",
+            7,
+            PullRequestCommentRequest {
+                body: "Fixed.".into(),
+                task_id: task_id.map(str::to_string),
+            },
+        )
+        .await
+        .map(|posted| posted.id);
+    (commented, posted)
+}
+
+#[sqlx::test]
+async fn a_task_comment_goes_out_as_the_instance_bot_crediting_its_driver(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1").await;
+
+    let (commented, posted) = comment(pool, true, Some("t-fj")).await;
+
+    assert_eq!(commented.unwrap(), 70);
+    let posted = posted.lock().unwrap().clone();
+    let [(body, token)] = posted.as_slice() else {
+        panic!("one comment posted: {posted:?}");
+    };
+    assert_eq!(token, "bot-token");
+    assert!(
+        body.starts_with("Fixed.") && body.contains(&format!("[@ada](https://{HOST}/ada)")),
+        "{body}"
+    );
+}
+
+#[sqlx::test]
+async fn a_person_s_own_comment_goes_out_as_them_not_the_bot(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+
+    let (commented, posted) = comment(pool, true, None).await;
+
+    assert_eq!(commented.unwrap(), 70);
+    let posted = posted.lock().unwrap().clone();
+    assert_eq!(posted, [("Fixed.".to_string(), "user-token".to_string())]);
+}
+
+#[sqlx::test]
+async fn a_task_comment_on_a_repository_its_workspace_does_not_place_is_refused(pool: PgPool) {
+    seed(&pool, "ws-elsewhere").await;
+    common::seed_workspace(&pool, "ws-elsewhere", "user-1").await;
+
+    let (commented, posted) = comment(pool, true, Some("t-fj")).await;
+
+    assert!(
+        matches!(
+            commented,
+            Err(AdapterError::Shared(SharedAdapterError::AccessDenied(_)))
+        ),
+        "{commented:?}"
+    );
+    assert!(posted.lock().unwrap().is_empty(), "nothing reached Forgejo");
+}
+
+#[sqlx::test]
+async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1").await;
     let mut state = common::test_app_state(pool.clone());
-    state.source_control = Arc::new(SourceControlDrivers::new([Arc::new(FakeForgejo(
-        moatless_source_control_forgejo::definition(),
-    ))
-        as Arc<dyn DriverFactory>]));
+    state.source_control = FakeForgejo::drivers(false).0;
 
     let created = <PullRequestService as axum::extract::FromRef<_>>::from_ref(&state)
         .create(

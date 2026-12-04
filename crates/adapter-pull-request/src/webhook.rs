@@ -14,15 +14,20 @@ use moatless_adapter_model::delivery::{
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::ingress::{IngressError, Outcome};
 use moatless_ports::source_control::{
-    RepositoryEvent, SourceControlError, VerifiedDelivery, WebhookRejection, WebhookRequest,
+    RepositoryEvent, SourceControlDriver, SourceControlError, VerifiedDelivery, WebhookRejection,
+    WebhookRequest,
 };
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::Actor;
 use moatless_types::adapter::AdapterConnection;
-use moatless_types::source_control::SourceControlProviderKind;
+use moatless_types::source_control::{
+    PullRequestRef, SourceControlProviderKind, SourceControlRepo,
+};
 use tracing::{info, warn};
 
+use super::reconcile::task_reader;
 use super::router::PullRequestRouter;
+use super::subject::{PullRequestSubject, SUBJECT_KIND};
 
 /// The delivery kind a verified driver webhook is admitted as.
 pub const DRIVER_WEBHOOK: &str = "pull_request.driver_webhook";
@@ -221,7 +226,7 @@ impl DriverWebhookHandler {
                 format!("{} webhooks are not read", payload.provider).into(),
             ));
         };
-        let token = bot_token(&connection, &driver, &payload.delivery).await;
+        let token = reader_token(&self.router, &connection, &driver, &payload.delivery).await;
         let normalized = events
             .normalize(&payload.delivery, token.as_deref())
             .await
@@ -241,18 +246,15 @@ impl DriverWebhookHandler {
     }
 }
 
-/// The instance bot's token for the webhook's repository; `None` when the
-/// connection names no bot or it holds no credential, which leaves a review's
-/// inline comments unread and its id unknown.
-async fn bot_token(
+/// A token to read the webhook's repository with: the instance bot's where
+/// the connection names one, else the bound Task's run-as user's or owner's.
+/// `None` leaves a review's inline comments unread and its id unknown.
+async fn reader_token(
+    router: &PullRequestRouter,
     connection: &AdapterConnection,
-    driver: &moatless_ports::source_control::SourceControlDriver,
+    driver: &SourceControlDriver,
     delivery: &VerifiedDelivery,
 ) -> Option<String> {
-    let bot = connection
-        .transport_config
-        .get(BOT_USER_ID_KEY)
-        .and_then(serde_json::Value::as_str)?;
     let full_name = delivery.repository.as_deref().or_else(|| {
         delivery
             .payload
@@ -260,19 +262,52 @@ async fn bot_token(
             .and_then(serde_json::Value::as_str)
     })?;
     let (owner, name) = full_name.split_once('/')?;
-    let repo = moatless_types::source_control::SourceControlRepo::new(
-        driver.definition.kind,
-        &driver.host,
-        owner,
-        name,
-    );
-    match driver.credentials.token(&Actor::of(bot), &repo).await {
+    let reader = match connection
+        .transport_config
+        .get(BOT_USER_ID_KEY)
+        .and_then(serde_json::Value::as_str)
+    {
+        Some(bot) => bot.to_string(),
+        None => bound_task_reader(router, driver, owner, name, &delivery.payload).await?,
+    };
+    let repo = SourceControlRepo::new(driver.definition.kind, &driver.host, owner, name);
+    match driver.credentials.token(&Actor::of(&reader), &repo).await {
         Ok(token) => Some(token),
         Err(error) => {
-            warn!(%error, connection_id = %connection.id, "The instance bot has no token for this repository");
+            warn!(%error, connection_id = %connection.id, "No token to read this webhook's repository");
             None
         }
     }
+}
+
+/// [`task_reader`] of the Task bound to the pull request `payload` names.
+async fn bound_task_reader(
+    router: &PullRequestRouter,
+    driver: &SourceControlDriver,
+    owner: &str,
+    repo: &str,
+    payload: &serde_json::Value,
+) -> Option<String> {
+    let number = payload
+        .pointer("/pull_request/number")
+        .or_else(|| payload.pointer("/issue/number"))
+        .and_then(serde_json::Value::as_u64)?;
+    let subject = PullRequestSubject::from_ref(PullRequestRef {
+        provider: driver.definition.kind,
+        host: driver.host.clone(),
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        number,
+    });
+    let bindings = router
+        .task_bindings
+        .for_subject(subject.binding_provider(), SUBJECT_KIND, &subject.key())
+        .await
+        .inspect_err(
+            |error| warn!(%error, "Failed to find the Task a webhook's pull request is bound to"),
+        )
+        .ok()?;
+    task_reader(router, &bindings.first()?.task_id).await
 }
 
 #[async_trait::async_trait]

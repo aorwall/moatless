@@ -2087,6 +2087,86 @@
         }
       }
     },
+    "/api/v1/admin/users/{user_id}/provider-bots/{provider}": {
+      "put": {
+        "tags": [
+          "git-host-access"
+        ],
+        "operationId": "admin_name_instance_bot",
+        "parameters": [
+          {
+            "name": "user_id",
+            "in": "path",
+            "description": "The bot user's id or login",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "provider",
+            "in": "path",
+            "description": "The provider whose instance the bot serves",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/BotCredentialProvider"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/NameInstanceBotRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The instance connection now names the bot",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/NameInstanceBotResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The user is not a bot, or has no token for the instance",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No such user",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/users/{user_id}/provider-hooks/{provider}": {
       "post": {
         "tags": [
@@ -16533,6 +16613,35 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
+          }
+        }
+      },
+      "NameInstanceBotRequest": {
+        "type": "object",
+        "description": "The instance whose bot a bot user becomes.",
+        "required": [
+          "host"
+        ],
+        "properties": {
+          "host": {
+            "type": "string",
+            "description": "The instance, as a host or a URL."
+          }
+        }
+      },
+      "NameInstanceBotResponse": {
+        "type": "object",
+        "description": "The instance connection that now names the bot.",
+        "required": [
+          "host",
+          "connectionId"
+        ],
+        "properties": {
+          "connectionId": {
+            "type": "string"
+          },
+          "host": {
+            "type": "string"
           }
         }
       },

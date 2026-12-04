@@ -16,7 +16,7 @@ use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::Deserialize;
 use tracing::{error, info, warn};
 
-use crate::github_policy::push::BranchMove;
+use crate::source_control_policy::push::BranchMove;
 
 /// A pack of no objects: what git sends when every commit already exists.
 const EMPTY_PACK: &[u8] = b"PACK\0\0\0\x02\0\0\0\0\

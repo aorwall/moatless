@@ -145,6 +145,37 @@ impl ForgejoClient {
         }
     }
 
+    /// Whether `token` may push to `owner/repo`, per the repository's
+    /// `permissions.push`; `false` when the token cannot see it.
+    pub async fn can_push(
+        &self,
+        token: &str,
+        owner: &str,
+        repo: &str,
+    ) -> Result<bool, SourceControlError> {
+        #[derive(Deserialize)]
+        struct Repository {
+            #[serde(default)]
+            permissions: Option<Permissions>,
+        }
+        #[derive(Deserialize)]
+        struct Permissions {
+            #[serde(default)]
+            push: bool,
+        }
+        let repository = self
+            .rest
+            .get_json::<Repository>(
+                &self.api(&format!("repos/{owner}/{repo}")),
+                JSON,
+                Some(token),
+            )
+            .await?;
+        Ok(repository
+            .and_then(|r| r.permissions)
+            .is_some_and(|p| p.push))
+    }
+
     /// Check that `token` still authenticates against the host.
     ///
     /// Probes `GET /api/v1/repos/search`, not `/api/v1/user`: a

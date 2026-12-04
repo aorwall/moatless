@@ -120,7 +120,7 @@ async fn proxy(env: &Env, repository_id: &str) -> GitProxy {
         Arc::new(repositories),
         Arc::new(users),
         Arc::new(tokens),
-        crate::github_policy::test_support::policy(
+        crate::source_control_policy::test_support::policy(
             moatless_core::proxy_rules::ProxyPolicyMode::Log,
             workspaces,
             None,

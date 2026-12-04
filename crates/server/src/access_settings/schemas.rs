@@ -347,6 +347,22 @@ pub struct InstallBotHookResponse {
     pub connection_id: String,
 }
 
+/// The instance whose bot a bot user becomes.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NameInstanceBotRequest {
+    /// The instance, as a host or a URL.
+    pub host: String,
+}
+
+/// The instance connection that now names the bot.
+#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct NameInstanceBotResponse {
+    pub host: String,
+    pub connection_id: String,
+}
+
 /// Which instance a Forgejo settings request is about.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]

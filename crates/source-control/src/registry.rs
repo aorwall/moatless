@@ -136,7 +136,8 @@ mod tests {
     use async_trait::async_trait;
     use moatless_ports::source_control::{
         BranchList, DirectoryEntry, MockProviderCredentials, OrganizationListing,
-        OrganizationRepository, SourceControl,
+        OrganizationRepository, PolicyScope, PullRequestApiWrite, Refusal, SourceControl,
+        SourceControlPolicy,
     };
     use moatless_types::source_control::{Capabilities, RemoteShape, Terminology};
 
@@ -283,6 +284,32 @@ mod tests {
         }
     }
 
+    struct RefuseAll;
+
+    impl SourceControlPolicy for RefuseAll {
+        fn rest_needs_body(&self, _: &str, _: &str) -> bool {
+            false
+        }
+
+        fn check_rest(
+            &self,
+            _: &PolicyScope,
+            _: &str,
+            _: &str,
+            _: Option<&[u8]>,
+        ) -> Result<(), Refusal> {
+            Err(Refusal::new("denied_write", "refused"))
+        }
+
+        fn pull_request_write(
+            &self,
+            _: &SourceControlRepo,
+            _: PullRequestApiWrite,
+        ) -> (&'static str, String) {
+            ("POST", String::new())
+        }
+    }
+
     #[async_trait]
     impl DriverFactory for CountingFactory {
         fn definition(&self) -> &Definition {
@@ -302,6 +329,7 @@ mod tests {
                 pull_request_reviews: None,
                 events: None,
                 credentials: Arc::new(MockProviderCredentials::new()),
+                policy: Arc::new(RefuseAll),
             })
         }
     }

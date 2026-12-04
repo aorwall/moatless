@@ -64,7 +64,6 @@ utoipa-axum = { workspace = true }
 base64 = { workspace = true }
 
 # Reading every operation in a proxied GitHub GraphQL request
-apollo-parser = { workspace = true }
 
 # Async streams
 futures = { workspace = true }

@@ -5,13 +5,17 @@ use std::sync::Arc;
 use moatless_core::proxy_rules::NormalPath;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
+use moatless_ports::source_control::SourceControlDriver;
 use moatless_sandbox_control::secrets::resolve_task_actor;
+use moatless_source_control::SourceControlDrivers;
+use moatless_types::access_control::Actor;
 use moatless_types::http::HttpStreamTimeouts;
-use moatless_types::source_control::SourceControlAccount;
+use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
 use moatless_workspace_ports::WorkspaceResolver;
 use tracing::warn;
 
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
+use crate::source_control_policy::WorkspacePolicy;
 
 /// The only API this proxy forwards to; anything else on the host is refused.
 const API_PREFIX: &str = "/api/v1/";
@@ -38,6 +42,10 @@ pub struct ForgejoProxy {
     callers: Arc<SandboxCallers>,
     workspaces: Arc<dyn WorkspaceResolver>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+    /// Each host's `policy` and `credentials` facets, which every write
+    /// passes through.
+    drivers: Arc<SourceControlDrivers>,
+    pub(crate) policy: Arc<WorkspacePolicy>,
     /// Replaces `https://{host}` in tests, which serve plain HTTP on loopback.
     base_override: Option<String>,
     pub(crate) http: reqwest::Client,
@@ -68,12 +76,16 @@ impl ForgejoProxy {
         callers: Arc<SandboxCallers>,
         workspaces: Arc<dyn WorkspaceResolver>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+        drivers: Arc<SourceControlDrivers>,
+        policy: Arc<WorkspacePolicy>,
         timeouts: HttpStreamTimeouts,
     ) -> Self {
         Self {
             callers,
             workspaces,
             git_host_tokens,
+            drivers,
+            policy,
             base_override: None,
             http: http_client(timeouts),
             own_events: None,
@@ -120,34 +132,49 @@ impl ForgejoProxy {
             })
     }
 
-    /// The run-as identity's credential for `host`, resolved per request.
-    ///
-    /// The credential is keyed by `host`, so a pod naming another host gets
-    /// that host's credential or none: no token is sent anywhere it was not
-    /// issued for.
-    pub async fn token(
-        &self,
-        scope: &SandboxScope,
-        host: &str,
-    ) -> Result<String, ForgejoProxyError> {
-        let actor = resolve_task_actor(
+    /// The identity `scope`'s requests run as.
+    pub(crate) async fn actor(&self, scope: &SandboxScope) -> Actor {
+        resolve_task_actor(
             Some(&self.workspaces),
             Some(&scope.workspace),
             scope.run_as.as_deref(),
             &scope.user,
         )
-        .await;
+        .await
+    }
+
+    /// `host`'s driver, whose facets every write passes. A host whose driver
+    /// cannot be built takes no write.
+    pub(crate) async fn driver(
+        &self,
+        host: &str,
+    ) -> Result<Arc<SourceControlDriver>, ForgejoProxyError> {
+        self.drivers
+            .for_host(SourceControlProviderKind::Forgejo, host)
+            .await
+            .map_err(|error| {
+                warn!(%error, host, "No Forgejo driver for a proxied write");
+                ForgejoProxyError::Upstream(format!("Forgejo at {host} is unavailable: {error}"))
+            })
+    }
+
+    /// `actor`'s credential for `host`, resolved per request.
+    ///
+    /// The credential is keyed by `host`, so a pod naming another host gets
+    /// that host's credential or none: no token is sent anywhere it was not
+    /// issued for.
+    pub async fn token(&self, actor: &Actor, host: &str) -> Result<String, ForgejoProxyError> {
         let account = SourceControlAccount::Forgejo {
             host: host.to_string(),
         };
         self.git_host_tokens
-            .token(&actor, &account)
+            .token(actor, &account)
             .await
             .map_err(|error| credential_error(&error, host))
     }
 }
 
-fn credential_error(error: &GitHostTokenError, host: &str) -> ForgejoProxyError {
+pub(crate) fn credential_error(error: &GitHostTokenError, host: &str) -> ForgejoProxyError {
     match error {
         GitHostTokenError::NoCredential { .. } => ForgejoProxyError::NoCredential(format!(
             "{error}. Connect Forgejo at {host} under Settings → Version control; \

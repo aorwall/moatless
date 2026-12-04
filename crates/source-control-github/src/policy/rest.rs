@@ -1,20 +1,18 @@
 //! Which REST writes a sandbox may send.
 
-use moatless_core::proxy_rules::NormalPath;
-use moatless_core::workspace_identity_grants::GitHubCapability;
-use moatless_workspace_types::repository::GITHUB_HOST;
+use moatless_ports::source_control::{PolicyScope, Refusal, repo_key};
+use moatless_types::source_control::{GITHUB_HOST, PolicyCapability};
 
-use super::refusal::{Refusal, capability_rule, review_needs_approve};
-use super::scope::{PolicyScope, repo_key};
+use super::rules::review_needs_approve;
 
 /// What an allowed write needs beyond an allowed repository.
 #[derive(Clone, Copy)]
 enum Need {
     Nothing,
     /// A review whose body `event` is `APPROVE` needs
-    /// [`GitHubCapability::Approve`].
+    /// [`PolicyCapability::Approve`].
     Review,
-    Capability(GitHubCapability),
+    Capability(PolicyCapability),
 }
 
 /// The writes allowed under `/repos/{owner}/{name}/`, each a method set and
@@ -41,7 +39,7 @@ const WRITES: &[(&[&str], &str, Need)] = &[
     (
         &["PUT"],
         "pulls/*/merge",
-        Need::Capability(GitHubCapability::Merge),
+        Need::Capability(PolicyCapability::Merge),
     ),
     (&["POST"], "issues", Need::Nothing),
     (&["PATCH"], "issues/*", Need::Nothing),
@@ -71,8 +69,8 @@ pub(super) fn is_read(method: &str) -> bool {
 }
 
 /// `/repos/{owner}/{name}/{rest…}` split, or `None` outside `/repos/`.
-fn repository_path(path: &NormalPath) -> Option<(&str, &str, Vec<&str>)> {
-    let mut segments = path.as_str().strip_prefix("/repos/")?.split('/');
+fn repository_path(path: &str) -> Option<(&str, &str, Vec<&str>)> {
+    let mut segments = path.strip_prefix("/repos/")?.split('/');
     let owner = segments.next().filter(|s| !s.is_empty())?;
     let name = segments.next().filter(|s| !s.is_empty())?;
     Some((owner, name, segments.filter(|s| !s.is_empty()).collect()))
@@ -91,7 +89,7 @@ fn rule_for(method: &str, rest: &[&str]) -> Option<(&'static str, Need)> {
 }
 
 /// Whether [`check`] reads the body of this request.
-pub(super) fn needs_body(method: &str, path: &NormalPath) -> bool {
+pub(super) fn needs_body(method: &str, path: &str) -> bool {
     repository_path(path)
         .and_then(|(_, _, rest)| rule_for(method, &rest))
         .is_some_and(|(_, need)| matches!(need, Need::Review))
@@ -100,7 +98,7 @@ pub(super) fn needs_body(method: &str, path: &NormalPath) -> bool {
 pub(super) fn check(
     scope: &PolicyScope,
     method: &str,
-    path: &NormalPath,
+    path: &str,
     body: Option<&[u8]>,
 ) -> Result<(), Refusal> {
     let Some((owner, name, rest)) = repository_path(path) else {
@@ -112,62 +110,38 @@ pub(super) fn check(
             ),
         ));
     };
-    let slug = format!("{owner}/{name}");
     if !scope.allows(&repo_key(GITHUB_HOST, owner, name)) {
-        return Err(Refusal::new(
-            "repo_scope",
-            format!(
-                "{slug} is not one of this workspace's repositories: place it in the workspace, \
-                 add it to `githubPolicy.extraRepos` in its WORKSPACE_IDENTITY_GRANTS entry, or \
-                 add its org to GITHUB_PROXY_POLICY_ORGS"
-            ),
-        ));
+        return Err(Refusal::repo_scope(GITHUB_HOST, owner, name));
     }
     let Some((pattern, need)) = rule_for(method, &rest) else {
         return Err(Refusal::new(
             "denied_write",
             format!(
-                "The GitHub proxy allows no {method} {}: a sandbox may not change a \
-                 repository's contents, settings or releases through the API",
-                path.as_str()
+                "The GitHub proxy allows no {method} {path}: a sandbox may not change a \
+                 repository's contents, settings or releases through the API"
             ),
         ));
     };
     match need {
         Need::Nothing => Ok(()),
         Need::Review if !review_needs_approve(body) => Ok(()),
-        Need::Review => require(scope, GitHubCapability::Approve, pattern),
-        Need::Capability(capability) => require(scope, capability, pattern),
+        Need::Review => scope.require(PolicyCapability::Approve, pattern),
+        Need::Capability(capability) => scope.require(capability, pattern),
     }
-}
-
-fn require(scope: &PolicyScope, capability: GitHubCapability, what: &str) -> Result<(), Refusal> {
-    if scope.has(capability) {
-        return Ok(());
-    }
-    Err(Refusal::new(
-        capability_rule(capability),
-        format!(
-            "{what} needs the `{}` capability in `githubPolicy.capabilities` of this \
-             workspace's WORKSPACE_IDENTITY_GRANTS entry",
-            capability.as_str()
-        ),
-    ))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github_policy::test_support::scope;
+    use crate::policy::rules::tests::scope;
 
     fn decide(
-        capabilities: &[GitHubCapability],
+        capabilities: &[PolicyCapability],
         method: &str,
         path: &str,
         body: Option<&str>,
     ) -> Result<(), &'static str> {
-        let path = NormalPath::parse(path).unwrap();
-        check(&scope(capabilities), method, &path, body.map(str::as_bytes)).map_err(|r| r.rule)
+        check(&scope(capabilities), method, path, body.map(str::as_bytes)).map_err(|r| r.rule)
     }
 
     #[test]
@@ -221,7 +195,7 @@ mod tests {
             ("POST", "/repos/soaplabs/moatless/forks"),
         ] {
             assert_eq!(
-                decide(&[GitHubCapability::Merge], method, path, None),
+                decide(&[PolicyCapability::Merge], method, path, None),
                 Err("denied_write"),
                 "{method} {path}"
             );
@@ -234,7 +208,7 @@ mod tests {
         let approve = Some(r#"{"event":"APPROVE","body":"lgtm"}"#);
         assert_eq!(decide(&[], "POST", path, approve), Err("approve"));
         assert_eq!(
-            decide(&[GitHubCapability::Approve], "POST", path, approve),
+            decide(&[PolicyCapability::Approve], "POST", path, approve),
             Ok(())
         );
         assert_eq!(
@@ -252,16 +226,14 @@ mod tests {
         let path = "/repos/soaplabs/moatless/pulls/7/merge";
         assert_eq!(decide(&[], "PUT", path, None), Err("merge"));
         assert_eq!(
-            decide(&[GitHubCapability::Merge], "PUT", path, None),
+            decide(&[PolicyCapability::Merge], "PUT", path, None),
             Ok(())
         );
     }
 
     #[test]
     fn only_a_review_reads_its_body() {
-        let review = NormalPath::parse("/repos/a/b/pulls/1/reviews").unwrap();
-        let comment = NormalPath::parse("/repos/a/b/issues/1/comments").unwrap();
-        assert!(needs_body("POST", &review));
-        assert!(!needs_body("POST", &comment));
+        assert!(needs_body("POST", "/repos/a/b/pulls/1/reviews"));
+        assert!(!needs_body("POST", "/repos/a/b/issues/1/comments"));
     }
 }

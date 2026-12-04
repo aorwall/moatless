@@ -38,6 +38,8 @@ import type {
   GitHubProviderTokenStatusResponse,
   InstallBotHookRequest,
   InstallBotHookResponse,
+  NameInstanceBotRequest,
+  NameInstanceBotResponse,
   SaveBotProviderTokenRequest,
   SaveForgejoProviderTokenRequest,
   SaveGitHubProviderTokenRequest
@@ -69,6 +71,171 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   }
   return result;
 };
+
+export type adminNameInstanceBotResponse200 = {
+  data: NameInstanceBotResponse
+  status: 200
+}
+
+export type adminNameInstanceBotResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type adminNameInstanceBotResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type adminNameInstanceBotResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type adminNameInstanceBotResponseSuccess = (adminNameInstanceBotResponse200) & {
+  headers: Headers;
+};
+export type adminNameInstanceBotResponseError = (adminNameInstanceBotResponse400 | adminNameInstanceBotResponse403 | adminNameInstanceBotResponse404) & {
+  headers: Headers;
+};
+
+export type adminNameInstanceBotResponse = (adminNameInstanceBotResponseSuccess | adminNameInstanceBotResponseError)
+
+export const getAdminNameInstanceBotUrl = (userId: string,
+    provider: BotCredentialProvider,) => {
+
+
+
+
+  return `/api/v1/admin/users/${userId}/provider-bots/${provider}`
+}
+
+export const adminNameInstanceBot = async (userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: Parameters<typeof customInstance>[1]): Promise<adminNameInstanceBotResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<adminNameInstanceBotResponse>(getAdminNameInstanceBotUrl(userId,provider),
+  {
+    ...options,
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(nameInstanceBotRequest)
+  }
+);}
+
+
+
+
+
+export const getAdminNameInstanceBotQueryKey = (userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest?: NameInstanceBotRequest,) => {
+    return [
+    'PUT', `/api/v1/admin/users/${userId}/provider-bots/${provider}`, nameInstanceBotRequest
+    ] as const;
+    }
+
+
+export const getAdminNameInstanceBotQueryOptions = <TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAdminNameInstanceBotQueryKey(userId,provider,nameInstanceBotRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof adminNameInstanceBot>>> = ({ signal }) => adminNameInstanceBot(userId,provider,nameInstanceBotRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: userId !== null && userId !== undefined && provider !== null && provider !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AdminNameInstanceBotQueryResult = NonNullable<Awaited<ReturnType<typeof adminNameInstanceBot>>>
+export type AdminNameInstanceBotQueryError = ErrorType<ErrorBody>
+
+
+export function useAdminNameInstanceBot<TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(
+ userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof adminNameInstanceBot>>,
+          TError,
+          Awaited<ReturnType<typeof adminNameInstanceBot>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAdminNameInstanceBot<TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(
+ userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof adminNameInstanceBot>>,
+          TError,
+          Awaited<ReturnType<typeof adminNameInstanceBot>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAdminNameInstanceBot<TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(
+ userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+
+export function useAdminNameInstanceBot<TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(
+ userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAdminNameInstanceBotQueryOptions(userId,provider,nameInstanceBotRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+export const prefetchAdminNameInstanceBotQuery = async <TData = Awaited<ReturnType<typeof adminNameInstanceBot>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, userId: string,
+    provider: BotCredentialProvider,
+    nameInstanceBotRequest: NameInstanceBotRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminNameInstanceBot>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getAdminNameInstanceBotQueryOptions(userId,provider,nameInstanceBotRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
 
 export type adminInstallBotHookResponse200 = {
   data: InstallBotHookResponse

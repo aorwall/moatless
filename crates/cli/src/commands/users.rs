@@ -81,6 +81,19 @@ pub enum UserAction {
         #[arg(long)]
         host: Option<String>,
     },
+    /// Make the bot its instance's bot without installing a webhook
+    /// (admin-only): Tasks' writes there go out as it, crediting their driver.
+    /// Run `set-token` first.
+    SetBot {
+        /// The bot's login or user id
+        user: String,
+        /// The provider whose instance it serves (e.g. `forgejo`)
+        #[arg(long)]
+        provider: String,
+        /// The instance
+        #[arg(long)]
+        host: String,
+    },
     /// Install a webhook on an organization or repository as the bot, which
     /// becomes the instance's bot (admin-only). Run `set-token` first.
     InstallHook {
@@ -234,6 +247,28 @@ pub async fn run(moat: &MoatClient, action: UserAction, json: bool) -> Result<()
                 println!(
                     "'{user}' now acts on {} with the token.",
                     target(&resp, &provider)
+                );
+            });
+        }
+
+        UserAction::SetBot {
+            user,
+            provider,
+            host,
+        } => {
+            let path = format!(
+                "/api/v1/admin/users/{}/provider-bots/{}",
+                urlencoding::encode(&user),
+                urlencoding::encode(&provider)
+            );
+            let resp = moat
+                .raw_put(&path, &serde_json::json!({ "host": host }))
+                .await?;
+            output::emit(json, &resp, || {
+                println!(
+                    "'{user}' is now the {provider} bot of {} (connection {}).",
+                    resp["host"].as_str().unwrap_or(&host),
+                    resp["connectionId"].as_str().unwrap_or("")
                 );
             });
         }

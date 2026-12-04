@@ -18,9 +18,10 @@ use moatless_workspace_types::repository::{
 use tracing::warn;
 
 use crate::git_proxy::push_watch::{PushWatch, PushWatchConfig};
-use crate::github_policy::GitHubPolicy;
-use crate::github_policy::push::BranchMove;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
+use crate::source_control_policy::WorkspacePolicy;
+use crate::source_control_policy::push::BranchMove;
+use moatless_source_control::SourceControlDrivers;
 
 /// Where one proxied request goes, and what it presents on arrival.
 pub struct Upstream {
@@ -157,8 +158,11 @@ pub struct GitProxy {
     /// The Forgejo hosts an admin registered, which `/git/forgejo/{host}` may
     /// reach beside the placed ones; `None` admits only placed hosts.
     forgejo_instances: Option<Arc<ForgejoInstances>>,
+    /// Whose token a push goes out with, per [`bot_push_token`]; `None`
+    /// pushes as the run-as identity.
+    drivers: Option<Arc<SourceControlDrivers>>,
     /// Decides which refs a push may update.
-    pub(crate) policy: Arc<GitHubPolicy>,
+    pub(crate) policy: Arc<WorkspacePolicy>,
     /// Where a pushed commit is claimed for its Task; `None` claims nothing.
     own_events: Option<Arc<OwnEvents>>,
     /// Where a GitHub push is checked after it lands; `None` checks nothing.
@@ -191,7 +195,7 @@ impl GitProxy {
         repositories: Arc<dyn RepositoryReader>,
         users: Arc<dyn CommitIdentity>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
-        policy: Arc<GitHubPolicy>,
+        policy: Arc<WorkspacePolicy>,
         timeouts: HttpStreamTimeouts,
     ) -> Self {
         Self {
@@ -201,6 +205,7 @@ impl GitProxy {
             users,
             git_host_tokens,
             forgejo_instances: None,
+            drivers: None,
             policy,
             own_events: None,
             push_watch: None,
@@ -214,6 +219,13 @@ impl GitProxy {
     /// Admit the Forgejo hosts `instances` registers to [`Self::resolve_forgejo`].
     pub(crate) fn with_forgejo_instances(mut self, instances: Arc<ForgejoInstances>) -> Self {
         self.forgejo_instances = Some(instances);
+        self
+    }
+
+    /// Push as the App or instance bot `drivers` hand out; see
+    /// [`bot_push_token`].
+    pub(crate) fn with_drivers(mut self, drivers: Arc<SourceControlDrivers>) -> Self {
+        self.drivers = Some(drivers);
         self
     }
 
@@ -291,7 +303,7 @@ impl GitProxy {
     }
 
     /// Resolve `repository_id` for the sandbox `task_token` was minted for;
-    /// `push` is a `receive-pack`, sent per [`app_push_token`].
+    /// `push` is a `receive-pack`, sent per [`bot_push_token`].
     ///
     /// The credential is the *run-as* identity's, not the token's `userId`.
     /// Authorization checks the Workspace's placements first, then every
@@ -335,7 +347,7 @@ impl GitProxy {
         // Through the resolver the pre-provision preflight uses, so a clone this
         // proxy refuses is one `preflight_validate_git_credential` would have
         // refused before any pod existed.
-        if let Some(token) = app_push_token(&self.git_host_tokens, &actor, &repo, push).await? {
+        if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
             return Ok(Upstream::new(
                 &repo,
                 Credential::Token(token),
@@ -351,7 +363,7 @@ impl GitProxy {
 
     /// Resolve `{owner}/{name}` on github.com, registered or not, for the
     /// sandbox `task_token` was minted for; `push` is a `receive-pack`, sent
-    /// per [`app_push_token`].
+    /// per [`bot_push_token`].
     ///
     /// No placement or repository row is consulted: the run-as identity's own
     /// GitHub credential is the whole authorization ([`host_credential`]).
@@ -365,7 +377,7 @@ impl GitProxy {
         let repo = github_repo(owner, name).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
         let actor = self.actor(&caller).await;
-        if let Some(token) = app_push_token(&self.git_host_tokens, &actor, &repo, push).await? {
+        if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
             return Ok(Upstream::new(
                 &repo,
                 Credential::Token(token),
@@ -434,6 +446,14 @@ impl GitProxy {
             return Err(GitProxyError::NotFound);
         }
         let actor = self.actor(&caller).await;
+        if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
+            return Ok(Upstream::new(
+                &repo,
+                Credential::Token(token),
+                &actor,
+                caller,
+            ));
+        }
         let resolved = self
             .git_host_tokens
             .token(&actor, &repo.credential_account())
@@ -612,24 +632,30 @@ async fn host_placed(
         }))
 }
 
-/// The App's installation token when `push` goes to GitHub `repo`, per
-/// [`GitHostTokenIssuer::github_app_write`]; `None` sends the run-as token.
-///
-/// arch-allow(provider-kind-branch): GitHub App push tokens exist only for GitHub.
-async fn app_push_token(
-    issuer: &Arc<dyn GitHostTokenIssuer>,
+/// The App's or instance bot's token when `push` goes to `repo`, per its
+/// driver's `credentials` facet; `None` sends the run-as token.
+async fn bot_push_token(
+    drivers: Option<&SourceControlDrivers>,
     actor: &Actor,
     repo: &SourceControlRepo,
     push: bool,
 ) -> Result<Option<String>, GitProxyError> {
-    if !push || repo.provider() != SourceControlProviderKind::Github {
+    let Some(drivers) = drivers.filter(|_| push) else {
         return Ok(None);
-    }
-    let app = issuer
-        .github_app_write(actor, repo.owner(), repo.name())
+    };
+    let driver = match drivers.for_repo(repo).await {
+        Ok(driver) => driver,
+        Err(error) => {
+            warn!(%error, %repo, "No driver for a push; pushing as the run-as identity");
+            return Ok(None);
+        }
+    };
+    let bot = driver
+        .credentials
+        .write_token(actor, repo)
         .await
         .map_err(|error| credential_error(&error, repo.host()))?;
-    Ok(app.map(|app| app.token))
+    Ok(bot.map(|bot| bot.token))
 }
 
 /// The identity's token, or anonymous for a fetch it has no token to reach:
@@ -1143,7 +1169,7 @@ pub(super) mod tests {
             Arc::new(MockRepositoryReader::new()),
             Arc::new(MockCommitIdentity::new()),
             Arc::new(MockGitHostTokenIssuer::new()),
-            crate::github_policy::test_support::policy(
+            crate::source_control_policy::test_support::policy(
                 moatless_core::proxy_rules::ProxyPolicyMode::Log,
                 Arc::new(MockWorkspaceResolver::new()),
                 None,
@@ -1194,23 +1220,39 @@ pub(super) mod tests {
 
     fn issuer(
         answer: fn() -> Result<Option<AppWriteToken>, GitHostTokenError>,
-    ) -> Arc<dyn GitHostTokenIssuer> {
+    ) -> SourceControlDrivers {
         let mut issuer = MockGitHostTokenIssuer::new();
         issuer
             .expect_github_app_write()
             .returning(move |_, _, _| answer());
-        Arc::new(issuer)
+        drivers(Arc::new(issuer))
+    }
+
+    /// GitHub's and GitLab's drivers over `issuer`, built with no network call.
+    fn drivers(issuer: Arc<dyn GitHostTokenIssuer>) -> SourceControlDrivers {
+        let timeouts = moatless_core::config::HttpConfig::default().git_content;
+        SourceControlDrivers::new([
+            Arc::new(moatless_source_control_github::GithubDriverFactory::new(
+                "http://127.0.0.1:1".to_string(),
+                timeouts,
+                timeouts.total,
+                issuer.clone(),
+            )) as Arc<dyn moatless_ports::source_control::DriverFactory>,
+            Arc::new(moatless_source_control_gitlab::GitlabDriverFactory::new(
+                timeouts, issuer,
+            )),
+        ])
     }
 
     #[tokio::test]
     async fn a_github_push_presents_the_app_token() {
-        let issuer = issuer(|| {
+        let drivers = issuer(|| {
             Ok(Some(AppWriteToken {
                 token: "ghs_app".to_string(),
             }))
         });
         let repo = SourceControlRepo::github("acme", "widgets");
-        let token = app_push_token(&issuer, &Actor::of("user-1"), &repo, true).await;
+        let token = bot_push_token(Some(&drivers), &Actor::of("user-1"), &repo, true).await;
         assert_eq!(token.unwrap().as_deref(), Some("ghs_app"));
     }
 
@@ -1219,7 +1261,13 @@ pub(super) mod tests {
         let repo = SourceControlRepo::github("acme", "widgets");
         let not_app = issuer(|| Ok(None));
         assert_eq!(
-            app_push_token(&not_app, &Actor::of("user-1"), &repo, true)
+            bot_push_token(Some(&not_app), &Actor::of("user-1"), &repo, true)
+                .await
+                .unwrap(),
+            None
+        );
+        assert_eq!(
+            bot_push_token(None, &Actor::of("user-1"), &repo, true)
                 .await
                 .unwrap(),
             None
@@ -1239,7 +1287,7 @@ pub(super) mod tests {
                 source: "read only".into(),
             })
         });
-        let refused = app_push_token(&below_write, &Actor::of("user-1"), &repo, true)
+        let refused = bot_push_token(Some(&below_write), &Actor::of("user-1"), &repo, true)
             .await
             .unwrap_err();
         assert!(
@@ -1250,10 +1298,10 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_fetch_never_asks_for_an_app_token() {
-        let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(MockGitHostTokenIssuer::new());
+        let drivers = drivers(Arc::new(MockGitHostTokenIssuer::new()));
         let repo = SourceControlRepo::github("acme", "widgets");
         assert_eq!(
-            app_push_token(&issuer, &Actor::of("user-1"), &repo, false)
+            bot_push_token(Some(&drivers), &Actor::of("user-1"), &repo, false)
                 .await
                 .unwrap(),
             None
@@ -1262,7 +1310,7 @@ pub(super) mod tests {
 
     #[tokio::test]
     async fn a_gitlab_push_never_asks_for_an_app_token() {
-        let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(MockGitHostTokenIssuer::new());
+        let drivers = drivers(Arc::new(MockGitHostTokenIssuer::new()));
         let repo = SourceControlRepo::new(
             SourceControlProviderKind::Gitlab,
             "gitlab.com",
@@ -1270,7 +1318,7 @@ pub(super) mod tests {
             "widgets",
         );
         assert_eq!(
-            app_push_token(&issuer, &Actor::of("user-1"), &repo, true)
+            bot_push_token(Some(&drivers), &Actor::of("user-1"), &repo, true)
                 .await
                 .unwrap(),
             None

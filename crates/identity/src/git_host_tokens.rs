@@ -897,6 +897,22 @@ impl GitHostTokenIssuer for GitHostTokens {
         Ok(row.as_ref().and_then(noreply_email))
     }
 
+    async fn linked_login(
+        &self,
+        user_id: &str,
+        account: &SourceControlAccount,
+    ) -> Result<Option<String>, StoreError> {
+        let key = account.identity_key();
+        let row = self
+            .provider_tokens
+            .find_provider_token_full(user_id, &key)
+            .await
+            .map_err(|e| StoreError::with_source(format!("read {user_id}'s {key} row"), e))?;
+        Ok(row
+            .and_then(|row| row.provider_login)
+            .filter(|login| !login.is_empty()))
+    }
+
     async fn credited_github_login(
         &self,
         attribution: &Attribution,

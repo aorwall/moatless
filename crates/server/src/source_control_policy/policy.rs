@@ -4,15 +4,17 @@
 use std::sync::Arc;
 use std::time::Duration;
 
-use moatless_core::proxy_rules::{NormalPath, ProxyPolicyMode};
+use moatless_core::proxy_rules::ProxyPolicyMode;
 use moatless_core::workspace_identity_grants::GitHubPolicyDefaults;
+use moatless_ports::source_control::{
+    PolicyScope, PullRequestApiWrite, Refusal, SourceControlPolicy,
+};
+use moatless_types::source_control::SourceControlRepo;
 use moatless_workspace_ports::WorkspaceResolver;
 use moka::future::Cache;
 use tracing::warn;
 
-use super::refusal::Refusal;
-use super::scope::PolicyScope;
-use super::{graphql, push, rest};
+use super::{push, scope};
 use crate::proxy::grants::GrantReader;
 
 /// Where a request came from and what it asked, for the would-deny line.
@@ -28,8 +30,10 @@ pub(crate) struct Request<'a> {
 /// late a withdrawn grant takes effect.
 const SCOPE_CACHE_TTL: Duration = Duration::from_secs(30);
 
-/// Decides the GitHub and git proxies' writes for a Workspace.
-pub struct GitHubPolicy {
+/// Decides a Workspace's writes through the API and git proxies and the pull
+/// request API, holding the scope while each provider's `policy` facet holds
+/// its rule table.
+pub struct WorkspacePolicy {
     mode: ProxyPolicyMode,
     defaults: GitHubPolicyDefaults,
     workspaces: Arc<dyn WorkspaceResolver>,
@@ -37,7 +41,7 @@ pub struct GitHubPolicy {
     cache: Cache<String, Arc<PolicyScope>>,
 }
 
-impl GitHubPolicy {
+impl WorkspacePolicy {
     pub fn new(
         mode: ProxyPolicyMode,
         defaults: GitHubPolicyDefaults,
@@ -64,7 +68,7 @@ impl GitHubPolicy {
             return Ok(cached);
         }
         let unreadable = |e: String| {
-            warn!(error = %e, workspace_id, "Failed to read a workspace's GitHub policy");
+            warn!(error = %e, workspace_id, "Failed to read a workspace's source control policy");
             Refusal::new(
                 "scope_unreadable",
                 "Failed to read this workspace's repositories; retry",
@@ -80,7 +84,7 @@ impl GitHubPolicy {
             .grant_for(workspace_id)
             .await
             .map_err(unreadable)?;
-        let scope = Arc::new(PolicyScope::new(
+        let scope = Arc::new(scope::build(
             placements.iter().filter_map(|p| p.repository.as_ref()),
             grant.as_ref().and_then(|g| g.github_policy.as_ref()),
             &self.defaults,
@@ -90,60 +94,57 @@ impl GitHubPolicy {
         Ok(scope)
     }
 
-    /// A REST request's refusal, if any. `body` is read only for a review.
+    /// A REST request's refusal under `rules`, if any. `path` is the
+    /// provider's normalised API path; `body` is read only when `rules` asks for it.
     pub(crate) async fn check_rest(
         &self,
+        rules: &dyn SourceControlPolicy,
         workspace_id: &str,
         run_as: &str,
         method: &str,
-        path: &NormalPath,
+        path: &str,
         body: Option<&[u8]>,
     ) -> Result<(), Refusal> {
-        if rest::is_read(method) {
+        if !Self::is_write(method) {
             return Ok(());
         }
         let scope = self.scope(workspace_id, run_as).await?;
-        rest::check(&scope, method, path, body)
+        rules.check_rest(&scope, method, path, body)
     }
 
     /// Whether `method` writes, and so is checked at all.
     pub(crate) fn is_write(method: &str) -> bool {
-        !rest::is_read(method)
+        !matches!(method, "GET" | "HEAD" | "OPTIONS")
     }
 
-    /// Whether [`Self::check_rest`] reads the body of this request.
-    pub(crate) fn rest_needs_body(method: &str, path: &NormalPath) -> bool {
-        rest::needs_body(method, path)
-    }
-
-    /// Whether a GraphQL request runs a mutation; an unreadable one runs none.
-    pub(crate) fn graphql_mutates(body: &[u8]) -> bool {
-        graphql::Document::parse(body)
-            .is_ok_and(|document| document.mutation_names().next().is_some())
-    }
-
-    /// Whether a GraphQL request runs a mutation and every one it runs is in
-    /// `mutations`; an unreadable one runs none.
-    pub(crate) fn graphql_runs_only(body: &[u8], mutations: &[&str]) -> bool {
-        graphql::Document::parse(body).is_ok_and(|document| {
-            let mut names = document.mutation_names().peekable();
-            names.peek().is_some() && names.all(|m| mutations.contains(&m))
-        })
-    }
-
-    /// A GraphQL request's refusal, if any.
+    /// A GraphQL request's refusal under `rules`, if any.
     pub(crate) async fn check_graphql(
         &self,
+        rules: &dyn SourceControlPolicy,
         workspace_id: &str,
         run_as: &str,
         body: &[u8],
     ) -> Result<(), Refusal> {
-        let document = graphql::Document::parse(body)?;
-        if !document.writes() {
-            return graphql::check(&document, None);
+        if !rules.read_graphql(body)?.writes {
+            return rules.check_graphql(None, body);
         }
         let scope = self.scope(workspace_id, run_as).await?;
-        graphql::check(&document, Some(&scope))
+        rules.check_graphql(Some(&scope), body)
+    }
+
+    /// The refusal of a pull request API `write` to `repo`, checked as the
+    /// REST request `rules` spells it.
+    pub(crate) async fn check_pull_request(
+        &self,
+        rules: &dyn SourceControlPolicy,
+        workspace_id: &str,
+        run_as: &str,
+        repo: &SourceControlRepo,
+        write: PullRequestApiWrite,
+    ) -> Result<(), Refusal> {
+        let (method, path) = rules.pull_request_write(repo, write);
+        let scope = self.scope(workspace_id, run_as).await?;
+        rules.check_rest(&scope, method, &path, None)
     }
 
     /// Each pushed ref's refusal, in `commands` order; empty when every ref

@@ -244,8 +244,12 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         config.auth.github_pats_disabled,
     );
 
-    let source_control =
-        super::source_control::drivers(config, git_host_tokens.clone(), forgejo_instances.clone());
+    let source_control = super::source_control::drivers(
+        config,
+        git_host_tokens.clone(),
+        forgejo_instances.clone(),
+        connections.routing(),
+    );
     let skill_fetcher: Arc<dyn SkillFetcher> =
         Arc::new(GitHostSkillFetcher::new(source_control.clone()));
     let plugin_sync = moatless_workspaces::compose::plugin_sync(

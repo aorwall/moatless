@@ -640,7 +640,11 @@ impl PullRequestEvents for ForgejoEvents {
             )
             .await?
             .unwrap_or_default();
-        Ok(hooks.into_iter().map(Into::into).collect())
+        let wanted = self.hook_events();
+        Ok(hooks
+            .into_iter()
+            .map(|hook| hook.installed(&wanted))
+            .collect())
     }
 
     async fn install_hook(
@@ -666,12 +670,33 @@ impl PullRequestEvents for ForgejoEvents {
                 }),
             )
             .await?;
-        created.map(Into::into).ok_or(SourceControlError::Status {
-            label: "Forgejo",
-            status: 404,
-            body: "the hook's organization or repository is not visible to this credential"
-                .to_string(),
-        })
+        created
+            .map(|hook| hook.installed(&self.hook_events()))
+            .ok_or(SourceControlError::Status {
+                label: "Forgejo",
+                status: 404,
+                body: "the hook's organization or repository is not visible to this credential"
+                    .to_string(),
+            })
+    }
+
+    async fn delete_hook(
+        &self,
+        target: &HookTarget,
+        id: u64,
+        token: &str,
+    ) -> Result<(), SourceControlError> {
+        self.client
+            .rest()
+            .write_empty::<()>(
+                Method::DELETE,
+                &format!("{}/{id}", Self::hooks_url(target, self.client.host())),
+                JSON,
+                token,
+                None,
+            )
+            .await
+            .map(drop)
     }
 }
 
@@ -888,6 +913,8 @@ struct WireHook {
     active: bool,
     #[serde(default)]
     config: WireHookConfig,
+    #[serde(default)]
+    events: Vec<String>,
 }
 
 #[derive(Deserialize, Default)]
@@ -896,12 +923,17 @@ struct WireHookConfig {
     url: String,
 }
 
-impl From<WireHook> for InstalledHook {
-    fn from(hook: WireHook) -> Self {
-        Self {
-            id: hook.id,
-            url: hook.config.url,
-            active: hook.active,
+impl WireHook {
+    /// This hook, `current` when it holds every one of `wanted`.
+    fn installed(self, wanted: &[&str]) -> InstalledHook {
+        let current = wanted
+            .iter()
+            .all(|event| self.events.iter().any(|held| held == event));
+        InstalledHook {
+            id: self.id,
+            url: self.config.url,
+            active: self.active,
+            current,
         }
     }
 }

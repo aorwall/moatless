@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use crate::policy::GitlabPolicy;
 use async_trait::async_trait;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::source_control::{
@@ -96,6 +97,7 @@ impl DriverFactory for GitlabDriverFactory {
             credentials: Arc::new(GitlabCredentials {
                 tokens: self.tokens.clone(),
             }),
+            policy: Arc::new(GitlabPolicy),
         })
     }
 }
@@ -284,5 +286,9 @@ impl ProviderCredentials for GitlabCredentials {
         repo: &SourceControlRepo,
     ) -> Result<String, GitHostTokenError> {
         self.tokens.token(actor, &self.account(repo)).await
+    }
+
+    fn profile_link(&self, login: &str) -> String {
+        format!("[@{login}](https://{GITLAB_HOST}/{login})")
     }
 }

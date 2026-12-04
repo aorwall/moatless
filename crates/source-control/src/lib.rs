@@ -8,9 +8,11 @@
 
 #![cfg_attr(test, expect(clippy::unwrap_used, reason = "tests fail by panicking"))]
 
+mod credit;
 pub mod pulls;
 mod registry;
 pub mod rest;
 pub mod webhook;
 
+pub use credit::credit_driver;
 pub use registry::SourceControlDrivers;

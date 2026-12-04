@@ -112,6 +112,17 @@ pub trait GitHostTokenIssuer: Send + Sync {
         Ok(None)
     }
 
+    /// The login `user_id` connected `account` as, recorded when their
+    /// credential could read who it belongs to; `Ok(None)` when it could not,
+    /// or they have not connected it.
+    async fn linked_login(
+        &self,
+        _user_id: &str,
+        _account: &SourceControlAccount,
+    ) -> Result<Option<String>, StoreError> {
+        Ok(None)
+    }
+
     /// The first person `attribution` credits who signed in to GitHub as
     /// themselves, as `(user_id, login)`: whom a GitHub write names as the
     /// human behind it. A bot connected through an App installation has no

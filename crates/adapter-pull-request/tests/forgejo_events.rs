@@ -87,6 +87,7 @@ impl Instance {
                 TIMEOUTS.total,
                 Arc::new(tokens),
                 configs,
+                Arc::new(|_host| Box::pin(async { Ok(None) })),
             )) as Arc<dyn moatless_ports::source_control::DriverFactory>,
         ]));
         let driver = drivers
@@ -570,4 +571,60 @@ async fn a_new_pull_request_and_its_failed_workflow_run_each_open_a_loops_task()
         !opens_task(message.external_event_id.as_deref(), Some(&fix_ci), &filter),
         "a check-run loop waits for its workflow"
     );
+}
+
+#[tokio::test]
+async fn a_hook_missing_an_event_is_stale_until_deleted_and_created_again() {
+    let Some(instance) = Instance::new().await else {
+        eprintln!("FORGEJO_E2E_HOST is unset; nothing to run against");
+        return;
+    };
+    let target = HookTarget::Repository(instance.repo.clone());
+    let url = format!(
+        "http://stale-{}.invalid/api/v1/adapters/forgejo/{}/webhook",
+        Utc::now().timestamp_millis(),
+        instance.host
+    );
+    let events = instance.events();
+    let hook = events
+        .install_hook(&target, &url, SECRET, &instance.token)
+        .await
+        .unwrap();
+    assert!(hook.current, "a created hook holds every event");
+
+    client()
+        .patch(format!(
+            "https://{}/api/v1/repos/{}/{}/hooks/{}",
+            instance.host,
+            instance.repo.owner(),
+            instance.repo.name(),
+            hook.id
+        ))
+        .header("Authorization", format!("token {}", instance.token))
+        .json(&serde_json::json!({ "events": ["pull_request"] }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    let listed = |hooks: Vec<moatless_ports::source_control::InstalledHook>| {
+        hooks.into_iter().find(|listed| listed.url == url)
+    };
+    let stale = listed(events.hooks(&target, &instance.token).await.unwrap()).unwrap();
+    assert!(!stale.current, "a hook missing an event is stale");
+
+    events
+        .delete_hook(&target, stale.id, &instance.token)
+        .await
+        .unwrap();
+    assert!(listed(events.hooks(&target, &instance.token).await.unwrap()).is_none());
+    let replaced = events
+        .install_hook(&target, &url, SECRET, &instance.token)
+        .await
+        .unwrap();
+    assert!(replaced.current);
+    events
+        .delete_hook(&target, replaced.id, &instance.token)
+        .await
+        .unwrap();
 }

@@ -16,20 +16,25 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_core::git_provider::GitProviderError;
-use moatless_ports::identity::MockGitHostTokenIssuer;
+use moatless_ports::identity::{GitHostTokenError, MockGitHostTokenIssuer};
 use moatless_ports::source_control::{
-    DirectoryEntry, DirectoryEntryKind, DriverFactory, NewPullRequest, PullRequestEdit,
-    PullRequestReviews, PullRequestState, PullRequests, SourceControl, SourceControlError,
+    DirectoryEntry, DirectoryEntryKind, DriverFactory, NewPullRequest, PolicyScope,
+    PullRequestEdit, PullRequestReviews, PullRequestState, PullRequests, SourceControl,
+    SourceControlError, SourceControlPolicy, repo_key,
 };
 use moatless_source_control_forgejo::{
-    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPullRequestReviews,
-    ForgejoPullRequests, ForgejoSourceControl, HostConfigs,
+    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPolicy,
+    ForgejoPullRequestReviews, ForgejoPullRequests, ForgejoSourceControl, HostConfigs,
+    InstanceBots,
 };
+use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::pull_request_conversation::{
     MergeMethod, PullRequestAction, PullRequestListQuery, PullRequestWrite,
 };
-use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
+use moatless_types::source_control::{
+    PolicyCapability, SourceControlProviderKind, SourceControlRepo,
+};
 use support::fake::{self, Version};
 
 const TIMEOUTS: HttpTimeouts = HttpTimeouts {
@@ -42,6 +47,10 @@ struct Target {
     host: String,
     ca_pem: String,
     token: String,
+    /// The instance bot's, who may push.
+    bot_token: String,
+    /// A collaborator's who may read but not push.
+    reader_token: String,
     repo: SourceControlRepo,
     branches: usize,
     /// Kept so the fake's port stays bound for the test.
@@ -60,6 +69,8 @@ impl Target {
                 repo: forgejo_repo(&host, owner, name),
                 ca_pem: std::fs::read_to_string(var("FORGEJO_E2E_CA")).unwrap(),
                 token: var("FORGEJO_E2E_TOKEN"),
+                bot_token: var("FORGEJO_E2E_BOT_TOKEN"),
+                reader_token: var("FORGEJO_E2E_READER_TOKEN"),
                 branches: var("FORGEJO_E2E_BRANCHES").parse().unwrap(),
                 host,
                 _fake: None,
@@ -70,6 +81,8 @@ impl Target {
             host: fake.host.clone(),
             ca_pem: fake.ca_pem.clone(),
             token: fake::TOKEN.to_string(),
+            bot_token: fake::BOT_TOKEN.to_string(),
+            reader_token: fake::READER_TOKEN.to_string(),
             repo: forgejo_repo(&fake.host, fake::OWNER, fake::REPO),
             branches: fake::BRANCHES,
             _fake: Some(fake),
@@ -94,16 +107,22 @@ fn forgejo_repo(host: &str, owner: &str, name: &str) -> SourceControlRepo {
 }
 
 fn factory(ca_pem: String) -> ForgejoDriverFactory {
+    factory_with(ca_pem, MockGitHostTokenIssuer::new(), None)
+}
+
+/// A factory whose tokens are `tokens` and whose every host's bot is `bot`.
+fn factory_with(
+    ca_pem: String,
+    tokens: MockGitHostTokenIssuer,
+    bot: Option<&'static str>,
+) -> ForgejoDriverFactory {
     let configs: HostConfigs = Arc::new(move |_host| {
         let ca_bundle_pem = Some(ca_pem.clone());
         Box::pin(async move { Ok(Some(ForgejoHostConfig { ca_bundle_pem })) })
     });
-    ForgejoDriverFactory::new(
-        TIMEOUTS,
-        TIMEOUTS.total,
-        Arc::new(MockGitHostTokenIssuer::new()),
-        configs,
-    )
+    let bots: InstanceBots =
+        Arc::new(move |_host| Box::pin(async move { Ok(bot.map(str::to_string)) }));
+    ForgejoDriverFactory::new(TIMEOUTS, TIMEOUTS.total, Arc::new(tokens), configs, bots)
 }
 
 #[tokio::test]
@@ -311,6 +330,73 @@ async fn the_factory_builds_a_driver_for_the_running_version() {
             .await
             .unwrap()
     );
+}
+
+#[tokio::test]
+async fn a_task_writes_as_the_instance_bot_only_where_its_driver_can_push() {
+    let target = Target::new().await;
+    let mut tokens = MockGitHostTokenIssuer::new();
+    let by_user = [
+        ("driver", target.token.clone()),
+        ("bot", target.bot_token.clone()),
+        ("reader", target.reader_token.clone()),
+    ];
+    tokens.expect_token().returning(move |actor, _| {
+        by_user
+            .iter()
+            .find(|(user, _)| *user == actor.user_id())
+            .map(|(_, token)| token.clone())
+            .ok_or_else(|| GitHostTokenError::NoCredential {
+                actor: actor.clone(),
+                provider: SourceControlProviderKind::Forgejo,
+                host: None,
+            })
+    });
+    tokens.expect_linked_login().returning(|_, _| Ok(None));
+    let driver = factory_with(target.ca_pem.clone(), tokens, Some("bot"))
+        .build(&target.host)
+        .await
+        .unwrap();
+    let credentials = &driver.credentials;
+    let repo = &target.repo;
+
+    let written = credentials.write_token(&Actor::of("driver"), repo).await;
+    assert_eq!(
+        written.unwrap().map(|t| t.token),
+        Some(target.bot_token.clone())
+    );
+    let refused = credentials.write_token(&Actor::of("reader"), repo).await;
+    assert!(
+        matches!(refused, Err(GitHostTokenError::Forbidden { .. })),
+        "{refused:?}"
+    );
+    for own in [
+        Actor::of("bot"),
+        Actor::of("nobody"),
+        Actor::of("driver").on_behalf_of(Some("person")),
+    ] {
+        assert_eq!(
+            credentials.write_token(&own, repo).await.unwrap(),
+            None,
+            "{own}"
+        );
+    }
+
+    let author = credentials
+        .commit_author(&Actor::of("driver"), repo)
+        .await
+        .unwrap()
+        .expect("the bot authors the driver's commits");
+    let bot = target
+        .client()
+        .user(&target.bot_token)
+        .await
+        .unwrap()
+        .unwrap()
+        .login;
+    assert!(author.is_bot);
+    assert_eq!(author.login, bot);
+    assert_eq!(author.email, Some(format!("{bot}@noreply.localhost")));
 }
 
 #[tokio::test]
@@ -588,4 +674,155 @@ async fn a_merge_whose_branch_deletion_fails_still_merged() {
         .unwrap()
         .unwrap();
     assert_eq!(pr.state, PullRequestState::Merged);
+}
+
+/// The method, API-relative path and body the policy is asked about, sent to
+/// the instance as `token` once it allows them.
+struct Request<'a> {
+    method: &'a str,
+    path: String,
+    body: serde_json::Value,
+}
+
+impl Request<'_> {
+    fn decide(&self, host: &str, scope: &PolicyScope) -> Result<(), &'static str> {
+        ForgejoPolicy::new(host)
+            .check_rest(
+                scope,
+                self.method,
+                &self.path,
+                Some(self.body.to_string().as_bytes()),
+            )
+            .map_err(|refusal| refusal.rule)
+    }
+
+    async fn send(&self, target: &Target, token: &str) -> serde_json::Value {
+        #[expect(
+            clippy::disallowed_methods,
+            reason = "a test client: connect_timeout and timeout are set below"
+        )]
+        let builder = reqwest::Client::builder();
+        let client = builder
+            .connect_timeout(Duration::from_secs(10))
+            .timeout(Duration::from_secs(30))
+            .add_root_certificate(reqwest::Certificate::from_pem(target.ca_pem.as_bytes()).unwrap())
+            .build()
+            .unwrap();
+        let response = client
+            .request(
+                self.method.parse().unwrap(),
+                format!("https://{}/api/v1{}", target.host, self.path),
+            )
+            .header("Authorization", format!("token {token}"))
+            .json(&self.body)
+            .send()
+            .await
+            .unwrap();
+        let status = response.status();
+        let text = response.text().await.unwrap();
+        assert!(
+            status.is_success(),
+            "{} {}: {status} {text}",
+            self.method,
+            self.path
+        );
+        serde_json::from_str(&text).unwrap_or(serde_json::Value::Null)
+    }
+}
+
+/// Each rule the policy holds an approving review and a merge to names the
+/// route the instance really approves and merges through.
+#[tokio::test]
+async fn an_approving_review_and_a_merge_pass_only_with_their_capability() {
+    let target = Target::new().await;
+    // The fake serves no reviews; this runs against the container alone.
+    if target._fake.is_some() {
+        return;
+    }
+    // A repository of its own: a branch in the seeded one would change the
+    // count `branches_are_read_across_every_page` reads while both run.
+    let owner = target.repo.owner();
+    let name = format!("policy-{}", chrono::Utc::now().timestamp_millis());
+    let repo_path = format!("/repos/{owner}/{name}");
+    Request {
+        method: "POST",
+        path: format!("/orgs/{owner}/repos"),
+        body: serde_json::json!({ "name": name, "auto_init": true, "default_branch": "main" }),
+    }
+    .send(&target, &target.token)
+    .await;
+    let bot = Request {
+        method: "GET",
+        path: "/user".into(),
+        body: serde_json::Value::Null,
+    }
+    .send(&target, &target.bot_token)
+    .await;
+    Request {
+        method: "PUT",
+        path: format!(
+            "{repo_path}/collaborators/{}",
+            bot["login"].as_str().unwrap()
+        ),
+        body: serde_json::json!({ "permission": "write" }),
+    }
+    .send(&target, &target.token)
+    .await;
+    Request {
+        method: "POST",
+        path: format!("{repo_path}/contents/policy.md"),
+        body: serde_json::json!({
+            "branch": "main",
+            "new_branch": "change",
+            "content": "cG9saWN5Cg==",
+            "message": "A change for the policy test",
+        }),
+    }
+    .send(&target, &target.token)
+    .await;
+    let opened = Request {
+        method: "POST",
+        path: format!("{repo_path}/pulls"),
+        body: serde_json::json!({ "title": "Policy test", "head": "change", "base": "main" }),
+    }
+    .send(&target, &target.token)
+    .await;
+    let number = opened["number"].as_u64().unwrap();
+
+    let mut scope = PolicyScope::default();
+    scope.place(&repo_key(&target.host, owner, &name), Some("main"));
+    let approve = Request {
+        method: "POST",
+        path: format!("{repo_path}/pulls/{number}/reviews"),
+        body: serde_json::json!({ "event": "APPROVED", "body": "Approved by the policy test." }),
+    };
+    let merge = Request {
+        method: "POST",
+        path: format!("{repo_path}/pulls/{number}/merge"),
+        body: serde_json::json!({ "Do": "squash" }),
+    };
+    let auto_merge = Request {
+        method: "POST",
+        path: format!("{repo_path}/pulls/{number}/merge"),
+        body: serde_json::json!({ "Do": "squash", "merge_when_checks_succeed": true }),
+    };
+    assert_eq!(approve.decide(&target.host, &scope), Err("approve"));
+    assert_eq!(merge.decide(&target.host, &scope), Err("merge"));
+    assert_eq!(auto_merge.decide(&target.host, &scope), Err("merge"));
+
+    scope.grant([PolicyCapability::Approve, PolicyCapability::Merge]);
+    assert_eq!(approve.decide(&target.host, &scope), Ok(()));
+    assert_eq!(merge.decide(&target.host, &scope), Ok(()));
+    // The bot, not the pull request's author, who may not approve their own.
+    let review = approve.send(&target, &target.bot_token).await;
+    assert_eq!(review["state"], "APPROVED", "{review}");
+    merge.send(&target, &target.token).await;
+    let merged = Request {
+        method: "GET",
+        path: format!("{repo_path}/pulls/{number}"),
+        body: serde_json::Value::Null,
+    }
+    .send(&target, &target.token)
+    .await;
+    assert_eq!(merged["merged"], true, "{merged}");
 }

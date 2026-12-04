@@ -375,6 +375,43 @@ impl Definition {
     }
 }
 
+/// A write the API and git proxies refuse unless a Workspace grant, or the
+/// run-as user's defaults, name it. Spelled in a grant as [`Self::as_str`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum PolicyCapability {
+    /// A review that approves.
+    Approve,
+    /// Merging a pull request, now or once its checks pass.
+    Merge,
+    /// Pushing a ref under `refs/tags/`.
+    PushTags,
+    /// Pushing the default branch, `main` or `master`.
+    PushDefaultBranch,
+}
+
+impl PolicyCapability {
+    /// The name a grant spells it with.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Merge => "merge",
+            Self::PushTags => "pushTags",
+            Self::PushDefaultBranch => "pushDefaultBranch",
+        }
+    }
+
+    /// The `rule` a refusal for lacking it logs.
+    pub fn rule(self) -> &'static str {
+        match self {
+            Self::Approve => "approve",
+            Self::Merge => "merge",
+            Self::PushTags => "push_tags",
+            Self::PushDefaultBranch => "push_default_branch",
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

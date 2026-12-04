@@ -7,6 +7,7 @@
 mod driver;
 mod events;
 mod facets;
+mod policy;
 mod reviews;
 
 pub use driver::{DriverFactory, SourceControlDriver};
@@ -22,5 +23,8 @@ pub use facets::{
     OrganizationListing, OrganizationRepository, PostedComment, PostedInlineComment,
     ProviderCredentials, PullRequest, PullRequestEdit, PullRequestState, PullRequests,
     ReactionTarget, SourceControl, SourceControlError, WatchFingerprint,
+};
+pub use policy::{
+    GraphqlOperations, PolicyScope, PullRequestApiWrite, Refusal, SourceControlPolicy, repo_key,
 };
 pub use reviews::PullRequestReviews;

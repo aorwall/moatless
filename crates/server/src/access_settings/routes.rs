@@ -34,6 +34,7 @@ use crate::state::AppState;
         handlers::admin_save_bot_provider_token,
         handlers::admin_delete_bot_provider_token,
         handlers::admin_install_bot_hook,
+        handlers::admin_name_instance_bot,
         handlers::get_codex_config,
         handlers::save_codex_auth,
         handlers::delete_codex_config,
@@ -82,6 +83,7 @@ pub fn access_settings_router(state: AppState) -> (axum::Router, utoipa::openapi
             handlers::admin_delete_bot_provider_token
         ))
         .routes(routes!(handlers::admin_install_bot_hook))
+        .routes(routes!(handlers::admin_name_instance_bot))
         .routes(routes!(
             handlers::get_codex_config,
             handlers::delete_codex_config

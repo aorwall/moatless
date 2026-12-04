@@ -14,8 +14,8 @@ use tracing::{info, warn};
 use crate::git_proxy::body::WatchedBody;
 use crate::git_proxy::push_watch::PushWatch;
 use crate::git_proxy::service::{GitProxy, GitProxyError, Upstream};
-use crate::github_policy::push::{self, Commands, Parsed};
-use crate::github_policy::{self, Refusal, Request as PolicyRequest};
+use crate::source_control_policy::push::{self, Commands, Parsed};
+use crate::source_control_policy::{self, Refusal, Request as PolicyRequest};
 
 /// The two git services this proxy forwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -392,7 +392,7 @@ async fn check_push(
         .check_push(
             &upstream.workspace_id,
             &upstream.run_as_user_id,
-            &github_policy::repo_key(&upstream.host, owner, name),
+            &source_control_policy::repo_key(&upstream.host, owner, name),
             &commands.updates,
         )
         .await;

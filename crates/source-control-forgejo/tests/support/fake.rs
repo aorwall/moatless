@@ -16,6 +16,11 @@ use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
 pub const TOKEN: &str = "fake-forgejo-token";
+/// Signs in as [`BOT`], who may push.
+pub const BOT_TOKEN: &str = "fake-forgejo-bot-token";
+pub const BOT: &str = "moatless-bot";
+/// Reads the repository but may not push to it.
+pub const READER_TOKEN: &str = "fake-forgejo-reader-token";
 pub const OWNER: &str = "moatless-e2e";
 pub const REPO: &str = "skills";
 /// The account [`TOKEN`] signs in as.
@@ -152,7 +157,15 @@ impl axum::serve::Listener for Tls {
 /// none.
 fn signed_in(headers: &HeaderMap) -> Option<bool> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    Some(value == format!("token {TOKEN}"))
+    Some([TOKEN, BOT_TOKEN, READER_TOKEN].contains(&value.trim_start_matches("token ")))
+}
+
+/// The known token `headers` presents.
+fn signed_in_as(headers: &HeaderMap) -> Option<&'static str> {
+    let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
+    [TOKEN, BOT_TOKEN, READER_TOKEN]
+        .into_iter()
+        .find(|token| value == format!("token {token}"))
 }
 
 fn not_found() -> Response {
@@ -200,9 +213,13 @@ async fn forgejo_version(State(fake): State<Fake>) -> Response {
 }
 
 async fn user(headers: HeaderMap) -> Response {
-    match signed_in(&headers) {
-        Some(true) => axum::Json(json!({"id": 1, "login": USER})).into_response(),
-        _ => unauthorized(),
+    match signed_in_as(&headers) {
+        Some(BOT_TOKEN) => axum::Json(json!({"id": 2, "login": BOT})).into_response(),
+        Some(READER_TOKEN) => {
+            axum::Json(json!({"id": 3, "login": "moatless-reader"})).into_response()
+        }
+        Some(_) => axum::Json(json!({"id": 1, "login": USER})).into_response(),
+        None => unauthorized(),
     }
 }
 
@@ -217,10 +234,12 @@ async fn repository(headers: HeaderMap, Path((owner, repo)): Path<(String, Strin
     if let Some(refused) = gate(&headers, &owner, &repo) {
         return refused;
     }
+    let push = signed_in_as(&headers) != Some(READER_TOKEN);
     axum::Json(json!({
         "id": 1, "name": REPO, "full_name": format!("{OWNER}/{REPO}"),
         "private": true, "default_branch": "main",
         "default_delete_branch_after_merge": true,
+        "permissions": {"admin": false, "push": push, "pull": true},
     }))
     .into_response()
 }

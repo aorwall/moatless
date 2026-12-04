@@ -212,6 +212,15 @@ impl PullRequestEvents for GithubEvents {
     ) -> Result<InstalledHook, SourceControlError> {
         Err(app_delivers())
     }
+
+    async fn delete_hook(
+        &self,
+        _target: &HookTarget,
+        _id: u64,
+        _token: &str,
+    ) -> Result<(), SourceControlError> {
+        Err(app_delivers())
+    }
 }
 
 fn app_delivers() -> SourceControlError {

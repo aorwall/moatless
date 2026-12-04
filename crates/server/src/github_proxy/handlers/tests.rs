@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::routing::any;
+use futures::StreamExt;
 use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
 use moatless_core::secret_keys::GITHUB_TOKEN;
 use moatless_ports::identity::{
@@ -22,9 +23,7 @@ use moatless_workspace_types::repository::{
 };
 
 use moatless_core::proxy_rules::ProxyPolicyMode;
-use moatless_core::workspace_identity_grants::{
-    GitHubCapability, GitHubPolicyGrant, WorkspaceIdentityGrant,
-};
+use moatless_core::workspace_identity_grants::{GitHubPolicyGrant, WorkspaceIdentityGrant};
 
 use super::*;
 use crate::proxy::caller::SandboxCallers;
@@ -152,7 +151,8 @@ fn proxy_under(
         tokens,
         api_base,
         api_base,
-        crate::github_policy::test_support::policy(mode, workspaces, grant),
+        crate::source_control_policy::test_support::policy(mode, workspaces, grant),
+        Arc::new(moatless_source_control_github::GithubPolicy),
         moatless_core::config::HttpConfig::default().git_proxy,
     )
 }
@@ -596,7 +596,7 @@ fn approving_grant() -> WorkspaceIdentityGrant {
         repository: "owner/repo".to_string(),
         workspace: "default".to_string(),
         github_policy: Some(GitHubPolicyGrant {
-            capabilities: vec![GitHubCapability::Approve],
+            capabilities: vec![moatless_types::source_control::PolicyCapability::Approve],
             extra_repos: Vec::new(),
         }),
         ..WorkspaceIdentityGrant::default()

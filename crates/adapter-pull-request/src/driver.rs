@@ -16,9 +16,10 @@ use moatless_ports::source_control::{
     NewInlineComment, PullRequestState, PullRequests, ReactionTarget, SourceControlDriver,
     SourceControlError,
 };
-use moatless_source_control::SourceControlDrivers;
+use moatless_source_control::{SourceControlDrivers, credit_driver};
 use moatless_types::access_control::Actor;
 use moatless_types::adapter::{AdapterConnection, AdapterKind, ExternalStatus, TaskBinding};
+use moatless_types::attribution::Attribution;
 use moatless_types::loops::{LoopContext, SubscriptionMatch};
 use moatless_types::pull_request_key::parse_pull_request_key;
 use moatless_types::source_control::{PullRequestRef, SourceControlRepo};
@@ -39,6 +40,15 @@ struct Writer {
     repo: SourceControlRepo,
     pulls: Arc<dyn PullRequests>,
     token: String,
+    /// The writing user's profile link when the instance bot writes for them.
+    credit: Option<String>,
+}
+
+impl Writer {
+    /// `text` as this writer posts it, naming the user the bot writes for.
+    fn body(&self, text: String) -> String {
+        credit_driver(&text, self.credit.as_deref())
+    }
 }
 
 impl DriverPullRequestAdapter {
@@ -64,8 +74,9 @@ impl DriverPullRequestAdapter {
         Ok((driver, pulls))
     }
 
-    /// `pull_request` written as `user_id`, with their credential or the
-    /// instance bot's the driver picks for them.
+    /// `pull_request` written as `user_id`: as the instance bot crediting
+    /// them when the driver's `write_token` picks it, else with their own
+    /// credential.
     async fn writer(
         &self,
         pull_request: PullRequestRef,
@@ -73,16 +84,38 @@ impl DriverPullRequestAdapter {
     ) -> Result<Writer, AdapterError> {
         let (driver, pulls) = self.driver(&pull_request).await?;
         let repo = pull_request.source_control_repo();
-        let token = driver
-            .credentials
-            .token(&Actor::of(user_id), &repo)
+        let actor = Actor::of(user_id);
+        let credentials = &driver.credentials;
+        let (token, credit) = match credentials
+            .write_token(&actor, &repo)
             .await
-            .map_err(token_error)?;
+            .map_err(token_error)?
+        {
+            Some(bot) => {
+                let attribution = Attribution::of_caller(user_id, None, None);
+                let credit = match credentials.credited_login(&attribution).await {
+                    Ok(login) => login.map(|(_, login)| credentials.profile_link(&login)),
+                    Err(error) => {
+                        warn!(%error, user_id, "Failed to look up whom a bot reply credits");
+                        None
+                    }
+                };
+                (bot.token, credit)
+            }
+            None => (
+                credentials
+                    .token(&actor, &repo)
+                    .await
+                    .map_err(token_error)?,
+                None,
+            ),
+        };
         Ok(Writer {
             pull_request,
             repo,
             pulls,
             token,
+            credit,
         })
     }
 
@@ -98,7 +131,7 @@ impl DriverPullRequestAdapter {
             .comment(
                 &writer.repo,
                 writer.pull_request.number,
-                &body(message),
+                &writer.body(body(message)),
                 &writer.token,
             )
             .await
@@ -240,7 +273,7 @@ impl AdapterMessageReply for DriverPullRequestAdapter {
                 &NewInlineComment {
                     path,
                     line,
-                    body: body(message),
+                    body: writer.body(body(message)),
                 },
                 &writer.token,
             )

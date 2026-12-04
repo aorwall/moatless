@@ -306,6 +306,35 @@ pub async fn admin_install_bot_hook(
 }
 
 #[utoipa::path(
+    put,
+    path = "/api/v1/admin/users/{user_id}/provider-bots/{provider}",
+    tag = "git-host-access",
+    params(
+        ("user_id" = String, Path, description = "The bot user's id or login"),
+        ("provider" = BotCredentialProvider, Path, description = "The provider whose instance the bot serves")
+    ),
+    request_body = NameInstanceBotRequest,
+    responses(
+        (status = 200, description = "The instance connection now names the bot", body = NameInstanceBotResponse),
+        (status = 400, description = "The user is not a bot, or has no token for the instance", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
+        (status = 404, description = "No such user", body = moatless_api_schemas::error::ErrorBody)
+    )
+)]
+pub async fn admin_name_instance_bot(
+    State(credentials): State<BotCredentials>,
+    auth: AuthUser,
+    Path((user, provider)): Path<(String, BotCredentialProvider)>,
+    Json(request): Json<NameInstanceBotRequest>,
+) -> Result<Json<NameInstanceBotResponse>, AccessSettingsError> {
+    Ok(Json(
+        credentials
+            .name_instance_bot(&auth, &user, provider, request)
+            .await?,
+    ))
+}
+
+#[utoipa::path(
     delete,
     path = "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
     tag = "git-host-access",

@@ -10,7 +10,7 @@ use sandbox_proto::auth::network_secret_placeholder;
 use sandbox_proto::{GetCredentialsRequest, GetCredentialsResponse};
 
 use crate::sandbox::secrets::{
-    TaskCredentialInputs, TaskCredentialTargets, resolve_task_actor,
+    PrimaryRepository, TaskCredentialInputs, TaskCredentialTargets, resolve_task_actor,
     resolve_task_credential_targets, resolve_task_credentials, resolve_workspace_credentials,
     resolve_workspace_env_vars,
 };
@@ -20,7 +20,7 @@ use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key;
 use moatless_workspace_ports::WorkspaceResolver;
-use moatless_workspace_types::repository::{SourceControlProviderKind, SourceControlRepo};
+use moatless_workspace_types::repository::SourceControlRepo;
 
 use super::authorize::TaskGrant;
 use super::state::BackendSandboxServiceImpl;
@@ -134,12 +134,10 @@ fn placeholders(
         .collect()
 }
 
-/// The Workspace's primary repository, its first placement, when it is on
-/// GitHub; `None` when it is elsewhere or unreadable, which commits as the
-/// run-as identity.
-///
-/// arch-allow(provider-kind-branch): picks the repository the pod's GitHub token is minted for.
-async fn primary_github_repository(
+/// The Workspace's primary repository, its first placement, on its host;
+/// `None` when it has none or is unreadable, which commits as the run-as
+/// identity.
+async fn primary_repository(
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
 ) -> Option<SourceControlRepo> {
@@ -150,13 +148,7 @@ async fn primary_github_repository(
             warn!(%error, workspace_id, "Failed to read the workspace placements for the commit author");
         })
         .ok()?;
-    placements
-        .into_iter()
-        .next()?
-        .repository?
-        .remote?
-        .host_repo
-        .filter(|repo| repo.provider() == SourceControlProviderKind::Github)
+    placements.into_iter().next()?.repository?.remote?.host_repo
 }
 
 /// True iff the Workspace's granted profile has a sealed egress zone, whose
@@ -259,9 +251,18 @@ pub(super) async fn get_credentials(
         reporter: task.as_ref().and_then(|t| t.reporter_user_id.clone()),
         ..targets.identity.attribution()
     };
-    let github_repository = match (handlers, targets.workspace_id.as_deref()) {
+    let primary = match (handlers, targets.workspace_id.as_deref()) {
         (Some(handlers), Some(workspace_id)) => {
-            primary_github_repository(&handlers.workspace_resolver, workspace_id).await
+            match primary_repository(&handlers.workspace_resolver, workspace_id).await {
+                Some(repo) => match handlers.source_control.for_repo(&repo).await {
+                    Ok(driver) => Some((repo, driver)),
+                    Err(error) => {
+                        warn!(%error, %repo, "No driver for the primary repository; committing as the run-as identity");
+                        None
+                    }
+                },
+                None => None,
+            }
         }
         _ => None,
     };
@@ -298,7 +299,10 @@ pub(super) async fn get_credentials(
         task_id: &req.task_id,
         actor: &actor,
         attribution: &attribution,
-        github_repository: github_repository.as_ref(),
+        primary_repository: primary.as_ref().map(|(repo, driver)| PrimaryRepository {
+            repo,
+            credentials: driver.credentials.as_ref(),
+        }),
         secrets: handlers.filter(|_| !in_sealed_zone).map(|h| &h.secrets),
         git_host_tokens: handlers.map(|h| &h.git_host_tokens),
         users: handlers.map(|h| &h.commit_identity),
@@ -447,7 +451,7 @@ mod tests {
                 task_id: "t1",
                 actor: &actor,
                 attribution: &attribution,
-                github_repository: None,
+                primary_repository: None,
                 secrets,
                 git_host_tokens: None,
                 users: None,

@@ -8,12 +8,14 @@
 
 mod driver;
 mod events;
+mod policy;
 mod pull_requests;
 mod signature;
 mod source_control;
 
 pub use driver::{GithubDriverFactory, definition};
 pub use events::{GithubEvents, delivery_event_id};
+pub use policy::GithubPolicy;
 pub use pull_requests::GithubPullRequests;
 pub use signature::verify_signature;
 pub use source_control::GithubSourceControl;

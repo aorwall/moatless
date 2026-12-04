@@ -1,5 +1,8 @@
 //! A repository's pull requests on whichever provider hosts it, through the
-//! driver's `pull_requests` facet, written as the task's run-as user.
+//! driver's `pull_requests` facet, written as the task's run-as user. A write
+//! for a task passes its Workspace's policy, and an edit or comment goes out
+//! as the driver's App or instance bot when the `credentials` facet hands
+//! one out.
 
 use std::sync::Arc;
 
@@ -18,23 +21,27 @@ use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::loops::firing::listen::Connector;
 use moatless_ports::identity::GitHostTokenError;
 use moatless_ports::source_control::{
-    NewPullRequest, PullRequest, PullRequestEdit, PullRequests, SourceControlDriver,
-    SourceControlError,
+    NewPullRequest, PullRequest, PullRequestApiWrite, PullRequestEdit, PullRequests,
+    SourceControlDriver, SourceControlError,
 };
 use moatless_ports::task::{TaskDescriptor, TaskReader};
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, Scope, ScopeContext};
 use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
+use moatless_types::attribution::Attribution;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
 use moatless_types::source_control::{PullRequestRef, SourceControlRepo};
 use moatless_workspaces::repository::Repositories;
 use serde_json::json;
 use tracing::{info, warn};
 
+use crate::source_control_policy::{Request as PolicyRequest, WorkspacePolicy};
+
 /// What every pull request operation reads.
 pub struct PullRequestService {
     pub(crate) repositories: Arc<Repositories>,
     pub(crate) drivers: Arc<SourceControlDrivers>,
+    pub(crate) policy: Arc<WorkspacePolicy>,
     pub(crate) tasks: Arc<dyn TaskReader>,
     pub(crate) bindings: Arc<Bindings>,
     pub(crate) connections: Arc<moatless_adapter_model::connections::ConnectionRouting>,
@@ -49,6 +56,7 @@ struct Target {
     driver: Arc<SourceControlDriver>,
     pulls: Arc<dyn PullRequests>,
     token: String,
+    actor: Actor,
     task: Option<TaskDescriptor>,
 }
 
@@ -64,6 +72,7 @@ impl PullRequestService {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
+        self.check(&target, PullRequestApiWrite::Create).await?;
         if req.draft && !target.driver.definition.capabilities.draft {
             return Err(bad_request(format!(
                 "{} does not support draft pull requests",
@@ -176,8 +185,14 @@ impl PullRequestService {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
+        self.check(&target, PullRequestApiWrite::Edit(number))
+            .await?;
+        let (token, credit) = self.writer(ctx, &target).await?;
         let body = match req.body {
-            Some(body) => Some(self.with_footer(body, req.task_id.as_deref()).await),
+            Some(body) => {
+                let body = moatless_source_control::credit_driver(&body, credit.as_deref());
+                Some(self.with_footer(body, req.task_id.as_deref()).await)
+            }
             None => None,
         };
         let edit = PullRequestEdit {
@@ -187,7 +202,7 @@ impl PullRequestService {
         };
         let edited = target
             .pulls
-            .edit(&target.repo, number, &edit, &target.token)
+            .edit(&target.repo, number, &edit, &token)
             .await
             .map_err(source_control_error)?;
         Ok(response(&target, edited))
@@ -204,10 +219,14 @@ impl PullRequestService {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
-        let body = self.with_footer(req.body, req.task_id.as_deref()).await;
+        self.check(&target, PullRequestApiWrite::Comment(number))
+            .await?;
+        let (token, credit) = self.writer(ctx, &target).await?;
+        let body = moatless_source_control::credit_driver(&req.body, credit.as_deref());
+        let body = self.with_footer(body, req.task_id.as_deref()).await;
         let posted = target
             .pulls
-            .comment(&target.repo, number, &body, &target.token)
+            .comment(&target.repo, number, &body, &token)
             .await
             .map_err(source_control_error)?;
         if let Some(task) = &target.task {
@@ -276,8 +295,84 @@ impl PullRequestService {
             driver,
             pulls,
             token,
+            actor,
             task,
         })
+    }
+
+    /// Refuse `write` when its task's Workspace may not make it. A write
+    /// naming no task is the caller's own, with no Workspace to scope it.
+    async fn check(&self, target: &Target, write: PullRequestApiWrite) -> Result<(), AdapterError> {
+        let Some(workspace_id) = target.task.as_ref().and_then(|t| t.workspace_id.as_deref())
+        else {
+            return Ok(());
+        };
+        let Err(refusal) = self
+            .policy
+            .check_pull_request(
+                target.driver.policy.as_ref(),
+                workspace_id,
+                target.actor.user_id(),
+                &target.repo,
+                write,
+            )
+            .await
+        else {
+            return Ok(());
+        };
+        let (method, path) = target.driver.policy.pull_request_write(&target.repo, write);
+        let request = PolicyRequest {
+            proxy: "pull_requests",
+            sandbox_id: "",
+            workspace_id,
+            method,
+            path,
+        };
+        if self.policy.refuses(&request, &refusal) {
+            return Err(SharedAdapterError::AccessDenied(refusal.message).into());
+        }
+        Ok(())
+    }
+
+    /// The token an edit or comment goes out with, and the profile link it
+    /// credits: for a task's write, the App's or instance bot's crediting the
+    /// caller when the `credentials` facet hands one out; else the target's
+    /// own and none, so a person's own write stays theirs.
+    async fn writer(
+        &self,
+        ctx: &ScopeContext,
+        target: &Target,
+    ) -> Result<(String, Option<String>), AdapterError> {
+        if target.task.is_none() {
+            return Ok((target.token.clone(), None));
+        }
+        let credentials = &target.driver.credentials;
+        let Some(bot) = credentials
+            .write_token(&target.actor, &target.repo)
+            .await
+            .map_err(token_error)?
+        else {
+            return Ok((target.token.clone(), None));
+        };
+        let attribution = Attribution::of_caller(
+            &ctx.user_id,
+            target
+                .task
+                .as_ref()
+                .and_then(|t| t.owner_user_id.as_deref()),
+            target
+                .task
+                .as_ref()
+                .and_then(|t| t.reporter_user_id.as_deref()),
+        );
+        let credit = match credentials.credited_login(&attribution).await {
+            Ok(credited) => credited.map(|(_, login)| credentials.profile_link(&login)),
+            Err(error) => {
+                warn!(%error, "Failed to read who a pull request write credits");
+                None
+            }
+        };
+        Ok((bot.token, credit))
     }
 
     async fn with_footer(&self, body: String, task_id: Option<&str>) -> String {

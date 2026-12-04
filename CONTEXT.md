@@ -350,7 +350,7 @@ _Avoid_: git host, git provider, bare "provider"
 **Source control driver**:
 The one implementation of a source control provider's operations, built per
 provider kind and host from a source-control definition's `definition`,
-`source_control`, `pull_requests` and `credentials` facets. Code outside the drivers asks it
+`source_control`, `pull_requests`, `credentials` and `policy` facets. Code outside the drivers asks it
 rather than branching on the kind.
 _Avoid_: git client, bare "driver"
 
@@ -397,10 +397,12 @@ _Avoid_: bare "app", integration, GitHub App connection. Never a bare "key" for
 the identifier — that already means a Secret's name and an API key.
 
 **Bot user**:
-A user representing a GitHub App's bot identity, which work is attributed to. It
-never signs in and holds no personal credential; its usable token is minted from
-its App on demand, and its name and address are what commits, pull requests and
-comments carry. Running a person's Task, it holds no more than that person's own
+A user representing a GitHub App's bot identity, or a Forgejo instance's bot,
+which work is attributed to. It never signs in. A GitHub App's bot holds no
+personal credential: its usable token is minted from its App on demand. An
+instance bot holds the token an admin set, and writes for a Task whose driver
+can push to the repository, crediting the driver as a GitHub App does. Its name
+and address are what commits, pull requests and comments carry. Running a person's Task, it holds no more than that person's own
 role on the repository, and never administration.
 _Avoid_: service account, machine user, bare "bot"
 

@@ -17,7 +17,8 @@ use tracing::info;
 use crate::access_settings::error::AccessSettingsError;
 use crate::access_settings::schemas::{
     BotCredentialProvider, BotProviderTokenStatusResponse, InstallBotHookRequest,
-    InstallBotHookResponse, SaveBotProviderTokenRequest,
+    InstallBotHookResponse, NameInstanceBotRequest, NameInstanceBotResponse,
+    SaveBotProviderTokenRequest,
 };
 use moatless_adapter_pull_request::hooks::HookProvisioning;
 use moatless_ports::source_control::HookTarget;
@@ -104,6 +105,38 @@ impl BotCredentials {
             active: installed.hook.active,
             created: installed.created,
             connection_id: installed.connection_id,
+        })
+    }
+
+    /// Make the bot its instance's bot without installing a webhook: the one
+    /// a Task's writes go out as, crediting its driver.
+    pub async fn name_instance_bot(
+        &self,
+        auth: &AuthUser,
+        user: &str,
+        provider: BotCredentialProvider,
+        request: NameInstanceBotRequest,
+    ) -> Result<NameInstanceBotResponse, AccessSettingsError> {
+        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
+        let kind = match provider {
+            BotCredentialProvider::Forgejo => SourceControlProviderKind::Forgejo,
+        };
+        let host = moatless_identity::forgejo::instances::normalize_host(&request.host);
+        let connection_id = self
+            .hooks
+            .name_bot(kind, &host, &bot.user_id, &auth.user_id.to_string())
+            .await?;
+        info!(
+            admin_id = %auth.user_id,
+            bot_user_id = %bot.user_id,
+            provider = provider.as_str(),
+            %host,
+            %connection_id,
+            "Named an instance bot"
+        );
+        Ok(NameInstanceBotResponse {
+            host,
+            connection_id,
         })
     }
 

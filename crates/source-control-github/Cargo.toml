@@ -7,6 +7,7 @@ license.workspace = true
 description = "The GitHub source control driver"
 
 [dependencies]
+apollo-parser = { workspace = true }
 moatless-core = { workspace = true }
 moatless-ports = { workspace = true }
 moatless-source-control = { workspace = true }

@@ -4,10 +4,8 @@
 //! The request is pkt-lines up to the first flush (`0000`), then the pack.
 //! Only the pkt-lines are buffered; the pack streams on untouched.
 
-use moatless_core::workspace_identity_grants::GitHubCapability;
-
-use super::refusal::{Refusal, capability_rule};
-use super::scope::PolicyScope;
+use moatless_ports::source_control::{PolicyScope, Refusal};
+use moatless_types::source_control::PolicyCapability;
 
 /// The most a command list may take before the request is refused unread.
 pub(crate) const COMMANDS_LIMIT: usize = 64 * 1024;
@@ -143,10 +141,10 @@ pub(super) fn check(
 }
 
 fn check_ref(scope: &PolicyScope, repository: &str, update: &RefUpdate) -> Option<Refusal> {
-    let needs = |capability: GitHubCapability| {
+    let needs = |capability: PolicyCapability| {
         (!scope.has(capability)).then(|| {
             Refusal::new(
-                capability_rule(capability),
+                capability.rule(),
                 format!(
                     "needs the {} capability in githubPolicy.capabilities of the workspace's grant",
                     capability.as_str()
@@ -164,10 +162,10 @@ fn check_ref(scope: &PolicyScope, repository: &str, update: &RefUpdate) -> Optio
                 "a sandbox never deletes the default branch",
             ));
         }
-        return needs(GitHubCapability::PushDefaultBranch);
+        return needs(PolicyCapability::PushDefaultBranch);
     }
     if update.name.starts_with("refs/tags/") {
-        return needs(GitHubCapability::PushTags);
+        return needs(PolicyCapability::PushTags);
     }
     Some(Refusal::new(
         "push_ref",
@@ -239,7 +237,7 @@ fn rejecting(commands: &Commands, reason_for: impl Fn(&str) -> String) -> Option
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::github_policy::test_support::scope;
+    use crate::source_control_policy::test_support::scope;
 
     const OLD: &str = "1111111111111111111111111111111111111111";
     const NEW: &str = "2222222222222222222222222222222222222222";
@@ -311,7 +309,7 @@ mod tests {
                 delete,
             }]
         };
-        let rules = |caps: &[GitHubCapability], name: &str, delete: bool| {
+        let rules = |caps: &[PolicyCapability], name: &str, delete: bool| {
             check(&scope(caps), REPO, &updates(name, delete))
                 .into_iter()
                 .map(|(_, r)| r.rule)
@@ -329,7 +327,7 @@ mod tests {
         );
         assert!(
             rules(
-                &[GitHubCapability::PushDefaultBranch],
+                &[PolicyCapability::PushDefaultBranch],
                 "refs/heads/main",
                 false
             )
@@ -337,14 +335,14 @@ mod tests {
         );
         assert_eq!(
             rules(
-                &[GitHubCapability::PushDefaultBranch],
+                &[PolicyCapability::PushDefaultBranch],
                 "refs/heads/main",
                 true
             ),
             ["push_default_branch_delete"]
         );
         assert_eq!(rules(&[], "refs/tags/v1", false), ["push_tags"]);
-        assert!(rules(&[GitHubCapability::PushTags], "refs/tags/v1", false).is_empty());
+        assert!(rules(&[PolicyCapability::PushTags], "refs/tags/v1", false).is_empty());
         assert_eq!(rules(&[], "refs/notes/commits", false), ["push_ref"]);
         assert_eq!(
             check(

@@ -4,7 +4,10 @@ use moatless_types::source_control::{
     SourceControlAccount, SourceControlProviderKind, SourceControlRepo,
 };
 
-use crate::identity::GitHostTokenError;
+use moatless_types::attribution::Attribution;
+use moatless_types::store::StoreError;
+
+use crate::identity::{AppWriteToken, GitHostTokenError, GitIdentity};
 
 use super::events::InlineComment;
 
@@ -424,7 +427,7 @@ pub struct WatchFingerprint {
 }
 
 /// The `credentials` facet: which credential a repository is read and written
-/// with.
+/// with, and whom a write names, following `CONTEXT.md` "Bot user".
 ///
 /// arch-allow(port-admission): consumers reach it through a `SourceControlDriver` field, not by name.
 #[cfg_attr(feature = "test-support", mockall::automock)]
@@ -440,4 +443,49 @@ pub trait ProviderCredentials: Send + Sync {
         actor: &Actor,
         repo: &SourceControlRepo,
     ) -> Result<String, GitHostTokenError>;
+
+    /// The App's or instance bot's token every write a Task makes to `repo`
+    /// is sent with, capped by its driver's role there. `Ok(None)` means write
+    /// with [`Self::token`]: no App sign-in or bot here, a run-as acting for a
+    /// person, the bot itself, or a failed lookup. `Forbidden` is a driver
+    /// below write access, whose own token could not write either.
+    async fn write_token(
+        &self,
+        _actor: &Actor,
+        _repo: &SourceControlRepo,
+    ) -> Result<Option<AppWriteToken>, GitHostTokenError> {
+        Ok(None)
+    }
+
+    /// The git author of commits `actor` pushes to `repo` with
+    /// [`Self::write_token`]; `Ok(None)` when that push goes out with
+    /// `actor`'s own token.
+    async fn commit_author(
+        &self,
+        _actor: &Actor,
+        _repo: &SourceControlRepo,
+    ) -> Result<Option<GitIdentity>, GitHostTokenError> {
+        Ok(None)
+    }
+
+    /// The first person `attribution` credits who has an account of their own
+    /// on this host, as `(user_id, login)`: whom a write names as the human
+    /// behind it.
+    async fn credited_login(
+        &self,
+        _attribution: &Attribution,
+    ) -> Result<Option<(String, String)>, StoreError> {
+        Ok(None)
+    }
+
+    /// `login`'s profile as a Markdown link, which notifies nobody the way a
+    /// bare `@login` would.
+    fn profile_link(&self, login: &str) -> String;
+
+    /// The address this host links to `user_id`'s account whatever emails
+    /// they verified, for a co-author trailer; `Ok(None)` when they have no
+    /// account here.
+    async fn co_author_email(&self, _user_id: &str) -> Result<Option<String>, StoreError> {
+        Ok(None)
+    }
 }

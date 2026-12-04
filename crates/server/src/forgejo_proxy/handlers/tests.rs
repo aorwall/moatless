@@ -2,27 +2,120 @@
 
 use std::sync::{Arc, Mutex};
 
+use async_trait::async_trait;
 use axum::Router;
 use axum::routing::any;
+use moatless_core::proxy_rules::ProxyPolicyMode;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
-use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer, MockGitHostTokenIssuer};
+use moatless_core::workspace_identity_grants::{GitHubPolicyGrant, WorkspaceIdentityGrant};
+use moatless_ports::identity::{
+    AppWriteToken, GitHostTokenError, GitHostTokenIssuer, MockGitHostTokenIssuer,
+};
+use moatless_ports::source_control::{DriverFactory, MockProviderCredentials, SourceControlError};
+use moatless_source_control::SourceControlDrivers;
+use moatless_source_control_forgejo::{ForgejoClient, ForgejoPolicy, ForgejoSourceControl};
 use moatless_types::attribution::Attribution;
-use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
-use moatless_workspace_ports::{MockWorkspaceResolver, WorkspaceResolver};
+use moatless_types::source_control::{
+    Definition, PolicyCapability, SourceControlAccount, SourceControlProviderKind,
+    SourceControlRepo,
+};
+use moatless_workspace_ports::{MockWorkspaceResolver, RepoPlacement, WorkspaceResolver};
+use moatless_workspace_types::repository::{Repository, RepositoryKind, RepositoryRemote};
 
 use super::*;
 use crate::proxy::caller::SandboxCallers;
 
 const HOST: &str = "git.example.com";
+/// A bot token the fake Forgejo refuses.
+const REFUSED_BOT: &str = "refused_bot";
 
 /// What the fake Forgejo saw: method, path and query, headers and body.
 type Seen = Arc<Mutex<Vec<(String, String, HeaderMap, String)>>>;
 
+/// `o/r` on [`HOST`], the one repository the Workspace places.
+fn placed() -> Repository {
+    Repository {
+        id: "repo-1".to_string(),
+        name: "r".to_string(),
+        kind: RepositoryKind::Git,
+        remote: Some(RepositoryRemote {
+            url: format!("https://{HOST}/o/r.git"),
+            host_repo: Some(SourceControlRepo::new(
+                SourceControlProviderKind::Forgejo,
+                HOST,
+                "o",
+                "r",
+            )),
+        }),
+        default_branch: Some("main".to_string()),
+        description: None,
+        provider: Some(SourceControlProviderKind::Forgejo),
+        scope: moatless_types::access_control::Scope::Global,
+        owner_user_id: None,
+        created_by: None,
+        deleted: false,
+        created_at: None,
+        updated_at: None,
+    }
+}
+
 fn workspaces() -> Arc<dyn WorkspaceResolver> {
     let mut resolver = MockWorkspaceResolver::new();
-    resolver.expect_placements().returning(|_| Ok(vec![]));
+    resolver.expect_placements().returning(|_| {
+        Ok(vec![RepoPlacement {
+            repository_id: "repo-1".to_string(),
+            branch: None,
+            mount_name: None,
+            is_primary: true,
+            position: 0,
+            repository: Some(placed()),
+        }])
+    });
     resolver.expect_resolve().returning(|_| Ok(None));
     Arc::new(resolver)
+}
+
+/// Builds every host's driver with Forgejo's rules and `credentials`.
+struct Drivers {
+    definition: Definition,
+    credentials: Arc<dyn Fn() -> MockProviderCredentials + Send + Sync>,
+}
+
+#[async_trait]
+impl DriverFactory for Drivers {
+    fn definition(&self) -> &Definition {
+        &self.definition
+    }
+
+    async fn build(&self, host: &str) -> Result<SourceControlDriver, SourceControlError> {
+        let client = ForgejoClient::new(
+            host,
+            moatless_core::config::HttpConfig::default().self_hosted_git,
+            None,
+        )
+        .unwrap();
+        Ok(SourceControlDriver {
+            definition: self.definition.clone(),
+            host: host.to_string(),
+            source_control: Arc::new(ForgejoSourceControl::new(
+                client,
+                std::time::Duration::from_secs(1),
+            )),
+            pull_requests: None,
+            pull_request_reviews: None,
+            events: None,
+            credentials: Arc::new((self.credentials)()),
+            policy: Arc::new(ForgejoPolicy::new(host)),
+        })
+    }
+}
+
+/// Credentials that hand out no bot.
+fn no_bot() -> MockProviderCredentials {
+    let mut credentials = MockProviderCredentials::new();
+    credentials.expect_write_token().returning(|_, _| Ok(None));
+    credentials.expect_credited_login().returning(|_| Ok(None));
+    credentials
 }
 
 /// An issuer holding `forgejo_pat` for [`HOST`] only.
@@ -48,8 +141,36 @@ fn never_issues() -> Arc<dyn GitHostTokenIssuer> {
 }
 
 /// A proxy whose sandbox lookups never connect: every test starts from a
-/// resolved [`SandboxScope`].
+/// resolved [`SandboxScope`]. Writes are enforced, with no capability.
 fn proxy(tokens: Arc<dyn GitHostTokenIssuer>, base: &str) -> ForgejoProxy {
+    proxy_with(
+        tokens,
+        base,
+        ProxyPolicyMode::Enforce,
+        &[],
+        Arc::new(no_bot),
+    )
+}
+
+fn proxy_with(
+    tokens: Arc<dyn GitHostTokenIssuer>,
+    base: &str,
+    mode: ProxyPolicyMode,
+    capabilities: &[PolicyCapability],
+    credentials: Arc<dyn Fn() -> MockProviderCredentials + Send + Sync>,
+) -> ForgejoProxy {
+    let grant = WorkspaceIdentityGrant {
+        github_policy: Some(GitHubPolicyGrant {
+            capabilities: capabilities.to_vec(),
+            extra_repos: vec![],
+        }),
+        ..WorkspaceIdentityGrant::default()
+    };
+    let drivers = Arc::new(SourceControlDrivers::new([Arc::new(Drivers {
+        definition: moatless_source_control_forgejo::definition(),
+        credentials,
+    })
+        as Arc<dyn DriverFactory>]));
     let pool = sqlx::postgres::PgPoolOptions::new()
         .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://unused@127.0.0.1:1/unused")
@@ -62,6 +183,8 @@ fn proxy(tokens: Arc<dyn GitHostTokenIssuer>, base: &str) -> ForgejoProxy {
         )),
         workspaces(),
         tokens,
+        drivers,
+        crate::source_control_policy::test_support::policy(mode, workspaces(), Some(grant)),
         moatless_core::config::HttpConfig::default().git_proxy,
     )
     .with_base(base)
@@ -83,18 +206,23 @@ fn scope() -> SandboxScope {
     }
 }
 
+/// Answers 200 to every request but one sent with [`REFUSED_BOT`], which it
+/// refuses as Forgejo refuses a token without access.
 async fn fake_forgejo(seen: Seen) -> String {
     let app = Router::new().fallback(any(
         move |method: Method, uri: Uri, headers: HeaderMap, body: String| {
             let seen = Arc::clone(&seen);
             async move {
+                let refused = headers[header::AUTHORIZATION] == format!("token {REFUSED_BOT}");
                 seen.lock()
                     .unwrap()
                     .push((method.to_string(), uri.to_string(), headers, body));
-                (
-                    StatusCode::OK,
-                    axum::Json(serde_json::json!({ "ok": true })),
-                )
+                let status = if refused {
+                    StatusCode::FORBIDDEN
+                } else {
+                    StatusCode::OK
+                };
+                (status, axum::Json(serde_json::json!({ "ok": true })))
             }
         },
     ));
@@ -113,6 +241,25 @@ async fn send(
     path: &str,
     headers: HeaderMap,
 ) -> Response {
+    send_body(
+        proxy,
+        host,
+        method,
+        path,
+        headers,
+        r#"{"has_actions":true}"#,
+    )
+    .await
+}
+
+async fn send_body(
+    proxy: &ForgejoProxy,
+    host: &str,
+    method: Method,
+    path: &str,
+    headers: HeaderMap,
+    body: &'static str,
+) -> Response {
     forward(
         proxy,
         &scope(),
@@ -120,7 +267,7 @@ async fn send(
         method,
         path,
         &headers,
-        Body::from(r#"{"has_actions":true}"#),
+        Body::from(body),
     )
     .await
 }
@@ -149,7 +296,7 @@ async fn a_request_reaches_forgejo_with_the_run_as_token_and_none_of_the_pods_cr
         &proxy,
         HOST,
         Method::PATCH,
-        "/api/v1/repos/o/r?x=1",
+        "/api/v1/repos/o/r/issues/7?x=1",
         headers,
     )
     .await;
@@ -158,7 +305,7 @@ async fn a_request_reaches_forgejo_with_the_run_as_token_and_none_of_the_pods_cr
     let seen = seen.lock().unwrap();
     let (method, uri, headers, body) = &seen[0];
     assert_eq!(method, "PATCH");
-    assert_eq!(uri, "/api/v1/repos/o/r?x=1");
+    assert_eq!(uri, "/api/v1/repos/o/r/issues/7?x=1");
     assert_eq!(body, r#"{"has_actions":true}"#);
     assert_eq!(headers[header::AUTHORIZATION], "token forgejo_pat");
     assert_eq!(headers[header::CONTENT_TYPE], "application/json");
@@ -206,6 +353,223 @@ async fn a_host_the_run_as_identity_has_not_connected_says_what_to_connect() {
             .contains("Connect Forgejo at git.other.example")
     );
     assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn an_approving_review_or_a_merge_is_refused_without_its_capability_under_enforce() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let proxy = proxy(issuer(), &base);
+    let review = "/api/v1/repos/o/r/pulls/7/reviews";
+
+    for (method, path, body, rule) in [
+        (
+            Method::POST,
+            review,
+            r#"{"event":"APPROVED","body":"lgtm"}"#,
+            "approve",
+        ),
+        (
+            Method::POST,
+            "/api/v1/repos/o/r/pulls/7/merge",
+            r#"{"Do":"merge","merge_when_checks_succeed":true}"#,
+            "merge",
+        ),
+        (Method::POST, "/api/v1/repos/o/r/hooks", "{}", "WORKSPACE"),
+        (
+            Method::PUT,
+            "/api/v1/repos/o/r/collaborators/eve",
+            "{}",
+            "WORKSPACE",
+        ),
+        (
+            Method::POST,
+            "/api/v1/orgs/o/hooks",
+            "{}",
+            "outside /repos/",
+        ),
+        (
+            Method::POST,
+            "/api/v1/repos/o/other/issues",
+            "{}",
+            "not one of",
+        ),
+    ] {
+        let response = send_body(&proxy, HOST, method.clone(), path, HeaderMap::new(), body).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+        let message = message(response).await;
+        assert!(
+            message.contains(rule) || rule == "WORKSPACE" && message.contains("may not change"),
+            "{method} {path}: {message}"
+        );
+    }
+    assert!(seen.lock().unwrap().is_empty());
+
+    let comment = r#"{"event":"COMMENT","body":"nit"}"#;
+    let response = send_body(
+        &proxy,
+        HOST,
+        Method::POST,
+        review,
+        HeaderMap::new(),
+        comment,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(seen.lock().unwrap()[0].3, comment);
+}
+
+#[tokio::test]
+async fn a_granted_capability_lets_the_write_through_and_log_mode_only_logs() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let approve = r#"{"event":"APPROVED"}"#;
+    let review = "/api/v1/repos/o/r/pulls/7/reviews";
+
+    let granted = proxy_with(
+        issuer(),
+        &base,
+        ProxyPolicyMode::Enforce,
+        &[PolicyCapability::Approve, PolicyCapability::Merge],
+        Arc::new(no_bot),
+    );
+    for (path, body) in [(review, approve), ("/api/v1/repos/o/r/pulls/7/merge", "{}")] {
+        let response = send_body(&granted, HOST, Method::POST, path, HeaderMap::new(), body).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+
+    let logged = proxy_with(issuer(), &base, ProxyPolicyMode::Log, &[], Arc::new(no_bot));
+    let response = send_body(
+        &logged,
+        HOST,
+        Method::POST,
+        review,
+        HeaderMap::new(),
+        approve,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(seen.lock().unwrap().len(), 3);
+
+    // A write only `log` lets through goes out as the run-as identity: the
+    // bot's token is not capped to the driver's role.
+    let logged = proxy_with(issuer(), &base, ProxyPolicyMode::Log, &[], bot("bot_pat"));
+    let response = send_body(
+        &logged,
+        HOST,
+        Method::POST,
+        "/api/v1/repos/o/r/hooks",
+        HeaderMap::new(),
+        "{}",
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    let (_, _, headers, _) = seen.last().unwrap();
+    assert_eq!(headers[header::AUTHORIZATION], "token forgejo_pat");
+}
+
+/// Credentials whose bot writes with `bot_token`, crediting `ada`.
+fn bot(bot_token: &'static str) -> Arc<dyn Fn() -> MockProviderCredentials + Send + Sync> {
+    Arc::new(move || {
+        let mut credentials = MockProviderCredentials::new();
+        credentials
+            .expect_write_token()
+            .returning(move |actor, repo| {
+                assert_eq!(actor.user_id(), "user-1");
+                assert_eq!(repo.to_string(), "o/r");
+                Ok(Some(AppWriteToken {
+                    token: bot_token.to_string(),
+                }))
+            });
+        credentials
+            .expect_credited_login()
+            .returning(|_| Ok(Some(("user-2".to_string(), "ada".to_string()))));
+        credentials
+            .expect_profile_link()
+            .returning(|login| format!("[@{login}](https://{HOST}/{login})"));
+        credentials
+    })
+}
+
+#[tokio::test]
+async fn a_write_goes_out_as_the_instance_bot_crediting_the_driver_but_a_pull_request_opens_as_them()
+ {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let proxy = proxy_with(
+        issuer(),
+        &base,
+        ProxyPolicyMode::Enforce,
+        &[],
+        bot("bot_pat"),
+    );
+
+    let comment = "/api/v1/repos/o/r/issues/7/comments";
+    let response = send_body(
+        &proxy,
+        HOST,
+        Method::POST,
+        comment,
+        HeaderMap::new(),
+        r#"{"body":"Done."}"#,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let opened = r#"{"head":"feature","base":"main","title":"t"}"#;
+    let response = send_body(
+        &proxy,
+        HOST,
+        Method::POST,
+        "/api/v1/repos/o/r/pulls",
+        HeaderMap::new(),
+        opened,
+    )
+    .await;
+    assert_eq!(response.status(), StatusCode::OK);
+
+    let seen = seen.lock().unwrap();
+    let (_, _, headers, body) = &seen[0];
+    assert_eq!(headers[header::AUTHORIZATION], "token bot_pat");
+    let body: serde_json::Value = serde_json::from_str(body).unwrap();
+    assert_eq!(
+        body["body"],
+        format!("Done.\n\nDriven by [@ada](https://{HOST}/ada)")
+    );
+    let (_, _, headers, body) = &seen[1];
+    assert_eq!(headers[header::AUTHORIZATION], "token forgejo_pat");
+    assert_eq!(body, opened);
+}
+
+#[tokio::test]
+async fn a_write_forgejo_refuses_the_bot_is_resent_as_the_run_as_identity() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let proxy = proxy_with(
+        issuer(),
+        &base,
+        ProxyPolicyMode::Enforce,
+        &[],
+        bot(REFUSED_BOT),
+    );
+
+    let response = send_body(
+        &proxy,
+        HOST,
+        Method::POST,
+        "/api/v1/repos/o/r/issues/7/comments",
+        HeaderMap::new(),
+        r#"{"body":"Done."}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let seen = seen.lock().unwrap();
+    assert_eq!(seen.len(), 2);
+    let (_, _, headers, body) = &seen[1];
+    assert_eq!(headers[header::AUTHORIZATION], "token forgejo_pat");
+    // `ada` is not the run-as identity, so its own write credits her too.
+    assert!(body.contains("Driven by [@ada]"), "{body}");
 }
 
 #[test]

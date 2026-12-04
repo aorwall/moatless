@@ -190,6 +190,8 @@ pub struct InstalledHook {
     pub id: u64,
     pub url: String,
     pub active: bool,
+    /// `false` when it lacks an event this host's hooks are installed with.
+    pub current: bool,
 }
 
 /// The `events` facet: one host's webhooks, read as [`PullRequestEvent`]s.
@@ -245,4 +247,12 @@ pub trait PullRequestEvents: Send + Sync {
         secret: &str,
         token: &str,
     ) -> Result<InstalledHook, SourceControlError>;
+
+    /// Delete the webhook `id` from `target`; a hook already gone is `Ok`.
+    async fn delete_hook(
+        &self,
+        target: &HookTarget,
+        id: u64,
+        token: &str,
+    ) -> Result<(), SourceControlError>;
 }

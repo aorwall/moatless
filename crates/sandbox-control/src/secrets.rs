@@ -23,12 +23,20 @@ use crate::lifecycle::ingress::{SandboxIdentity, SandboxIngress};
 use moatless_ports::identity::{
     CommitIdentity, GitHostTokenError, GitHostTokenIssuer, HarnessCredentials, SecretResolver,
 };
+use moatless_ports::source_control::ProviderCredentials;
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
 use moatless_workspace_types::repository::Repository;
 
 pub const GIT_USER_NAME: &str = "GIT_USER_NAME";
 pub const GIT_USER_EMAIL: &str = "GIT_USER_EMAIL";
+
+/// A repository and its driver's `credentials` facet.
+#[derive(Clone, Copy)]
+pub struct PrimaryRepository<'a> {
+    pub repo: &'a SourceControlRepo,
+    pub credentials: &'a dyn ProviderCredentials,
+}
 
 pub struct TaskCredentialInputs<'a> {
     pub task_id: &'a str,
@@ -39,9 +47,9 @@ pub struct TaskCredentialInputs<'a> {
     /// Who the Task's commits credit as co-author: the first person
     /// [`Attribution::credited`] names that is not the commit's own author.
     pub attribution: &'a Attribution,
-    /// The Workspace's primary repository when it is on GitHub, whose App
-    /// authors the commits; see [`fill_commit_author`](crate::commit_author).
-    pub github_repository: Option<&'a SourceControlRepo>,
+    /// The Workspace's primary repository, whose App or instance bot authors
+    /// the commits; see [`fill_commit_author`](crate::commit_author).
+    pub primary_repository: Option<PrimaryRepository<'a>>,
     pub secrets: Option<&'a Arc<dyn SecretResolver>>,
     /// The one way to a git-host token. Supplied once at the composition root,
     /// so this struct threads no credential ports of its own.
@@ -692,7 +700,7 @@ mod tests {
             task_id: "t1",
             actor,
             attribution: &NO_ATTRIBUTION,
-            github_repository: None,
+            primary_repository: None,
             secrets,
             git_host_tokens: Some(git_host_tokens),
             users: None,

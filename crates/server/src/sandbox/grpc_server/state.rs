@@ -51,6 +51,9 @@ pub struct HandlerDbPorts {
     pub workspace_credentials: Arc<dyn moatless_workspace_ports::WorkspaceCredentialReader>,
     /// The one way to a git-host token, for the identity the task acts as.
     pub git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+    /// The primary repository's driver, whose `credentials` facet names the
+    /// commit author and co-author.
+    pub source_control: Arc<moatless_source_control::SourceControlDrivers>,
     /// File metadata repository, for `download_upload_chunked`'s filename and mime
     /// type.
     pub files: Arc<Files>,

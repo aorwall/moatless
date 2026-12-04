@@ -17,8 +17,9 @@ use moatless_workspace_types::repository::{
 };
 use tracing::{debug, warn};
 
-use crate::github_policy::GitHubPolicy;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
+use crate::source_control_policy::WorkspacePolicy;
+use moatless_ports::source_control::SourceControlPolicy;
 
 /// GitHub's release-asset upload host, which `gh release upload` posts to.
 pub const GITHUB_UPLOADS_BASE: &str = "https://uploads.github.com";
@@ -68,8 +69,9 @@ pub struct GitHubProxy {
     api_base: String,
     /// [`GitHubUpstream::Uploads`]'s root, without a trailing `/`.
     uploads_base: String,
-    /// Decides which writes a sandbox may send.
-    pub(crate) policy: Arc<GitHubPolicy>,
+    /// Decides which writes a sandbox may send, under GitHub's `rules`.
+    pub(crate) policy: Arc<WorkspacePolicy>,
+    pub(crate) rules: Arc<dyn SourceControlPolicy>,
     pub(crate) http: reqwest::Client,
     /// Where a write's [`made`](super::made) is recorded; `None` records nothing.
     pub(crate) own_events: Option<Arc<OwnEvents>>,
@@ -107,7 +109,8 @@ impl GitHubProxy {
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         api_base: &str,
         uploads_base: &str,
-        policy: Arc<GitHubPolicy>,
+        policy: Arc<WorkspacePolicy>,
+        rules: Arc<dyn SourceControlPolicy>,
         timeouts: HttpStreamTimeouts,
     ) -> Self {
         Self {
@@ -118,6 +121,7 @@ impl GitHubProxy {
             api_base: api_base.trim_end_matches('/').to_string(),
             uploads_base: uploads_base.trim_end_matches('/').to_string(),
             policy,
+            rules,
             http: http_client(timeouts),
             own_events: None,
         }

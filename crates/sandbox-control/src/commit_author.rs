@@ -51,8 +51,8 @@ async fn fill_git_identity(
     }
 }
 
-/// Set the git author: the GitHub App's bot when the Task's pushes to
-/// [`TaskCredentialInputs::github_repository`] go out as the App, else the
+/// Set the git author: the App's or instance bot's when the Task's pushes to
+/// [`TaskCredentialInputs::primary_repository`] go out as it, else the
 /// actor's own identity ([`fill_git_identity`]).
 ///
 /// Returns the actor's user id when the actor authors, which
@@ -61,11 +61,9 @@ pub(crate) async fn fill_commit_author(
     credentials: &mut HashMap<String, String>,
     input: &TaskCredentialInputs<'_>,
 ) -> Option<String> {
-    if let (Some(issuer), Some(repo)) = (input.git_host_tokens, input.github_repository) {
-        match issuer
-            .github_app_commit_author(input.actor, repo.owner(), repo.name())
-            .await
-        {
+    if let Some(primary) = input.primary_repository {
+        let repo = primary.repo;
+        match primary.credentials.commit_author(input.actor, repo).await {
             Ok(Some(bot)) => {
                 credentials.insert(GIT_USER_NAME.to_string(), bot.login);
                 if let Some(email) = bot.email {
@@ -75,7 +73,7 @@ pub(crate) async fn fill_commit_author(
             }
             Ok(None) => {}
             Err(error) => {
-                warn!(%error, repository = %repo, "No App commit author, committing as the run-as identity");
+                warn!(%error, repository = %repo, "No bot commit author, committing as the run-as identity");
             }
         }
     }
@@ -85,9 +83,10 @@ pub(crate) async fn fill_commit_author(
 }
 
 /// Set [`GIT_CO_AUTHOR`] to `Name <email>` of the first human the
-/// attribution credits who is not `author`. On GitHub the email is their
-/// noreply address rather than their account email: GitHub credits a trailer
-/// only to an email verified on the account.
+/// attribution credits who is not `author`. The email is the noreply address
+/// the primary repository's host links to them, when it has one, rather than
+/// their account email: GitHub credits a trailer only to an email verified on
+/// the account.
 pub(crate) async fn fill_co_author(
     credentials: &mut HashMap<String, String>,
     input: &TaskCredentialInputs<'_>,
@@ -106,17 +105,17 @@ pub(crate) async fn fill_co_author(
                 continue;
             }
         };
-        let noreply =
-            match (input.git_host_tokens, input.github_repository) {
-                (Some(issuer), Some(_)) => issuer
-                    .github_noreply_email(person)
-                    .await
-                    .unwrap_or_else(|e| {
-                        warn!(error = %e, person, "Failed to read the co-author's GitHub address");
-                        None
-                    }),
-                _ => None,
-            };
+        let noreply = match input.primary_repository {
+            Some(primary) => primary
+                .credentials
+                .co_author_email(person)
+                .await
+                .unwrap_or_else(|e| {
+                    warn!(error = %e, person, "Failed to read the co-author's noreply address");
+                    None
+                }),
+            None => None,
+        };
         let Some(email) = noreply.or(user.email) else {
             continue;
         };
@@ -141,13 +140,12 @@ pub(crate) async fn fill_co_author(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moatless_ports::identity::{
-        GitHostTokenIssuer, MockCommitIdentity, MockGitHostTokenIssuer,
-    };
+    use moatless_ports::identity::MockCommitIdentity;
+    use moatless_ports::source_control::{MockProviderCredentials, ProviderCredentials};
     use moatless_types::access_control::Actor;
     use moatless_workspace_types::repository::SourceControlRepo;
 
-    use crate::secrets::resolve_task_credentials;
+    use crate::secrets::{PrimaryRepository, resolve_task_credentials};
     use moatless_types::attribution::Attribution;
 
     /// A `CommitIdentity` reporting one git author identity for every lookup.
@@ -183,15 +181,16 @@ mod tests {
         actor: &Actor,
         attribution: &Attribution,
         users: &Arc<dyn CommitIdentity>,
-        github: Option<(&Arc<dyn GitHostTokenIssuer>, &SourceControlRepo)>,
+        primary: Option<(&dyn ProviderCredentials, &SourceControlRepo)>,
     ) -> [Option<String>; 3] {
         let mut credentials = resolve_task_credentials(TaskCredentialInputs {
             task_id: "t1",
             actor,
             attribution,
-            github_repository: github.map(|(_, repo)| repo),
+            primary_repository: primary
+                .map(|(credentials, repo)| PrimaryRepository { repo, credentials }),
             secrets: None,
-            git_host_tokens: github.map(|(issuer, _)| issuer),
+            git_host_tokens: None,
             users: Some(users),
             workspace_credentials: HashMap::new(),
             workspace_env_vars: HashMap::new(),
@@ -300,13 +299,13 @@ mod tests {
     #[tokio::test]
     async fn the_app_authors_a_github_commit_and_credits_its_driver_by_noreply_address() {
         let users = users_by_id();
-        let mut issuer = MockGitHostTokenIssuer::new();
-        issuer
-            .expect_github_app_commit_author()
-            .withf(|actor, owner, repo| {
-                actor.user_id() == "ada" && owner == "acme" && repo == "widgets"
+        let mut credentials = MockProviderCredentials::new();
+        credentials
+            .expect_commit_author()
+            .withf(|actor, repo| {
+                actor.user_id() == "ada" && repo.owner() == "acme" && repo.name() == "widgets"
             })
-            .returning(|_, _, _| {
+            .returning(|_, _| {
                 Ok(Some(moatless_ports::identity::GitIdentity {
                     is_bot: true,
                     login: "moatless[bot]".to_string(),
@@ -314,17 +313,16 @@ mod tests {
                     email: Some("99+moatless[bot]@users.noreply.github.com".to_string()),
                 }))
             });
-        issuer
-            .expect_github_noreply_email()
+        credentials
+            .expect_co_author_email()
             .returning(|user| Ok(Some(format!("1+{user}@users.noreply.github.com"))));
-        let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(issuer);
         let repo = SourceControlRepo::github("acme", "widgets");
 
         let identity = commit_identity(
             &Actor::of("ada"),
             &people(None, None, Some("ada")),
             &users,
-            Some((&issuer, &repo)),
+            Some((&credentials, &repo)),
         )
         .await;
 
@@ -341,19 +339,18 @@ mod tests {
     #[tokio::test]
     async fn without_an_app_author_the_run_as_commits_and_its_account_email_credits() {
         let users = users_by_id();
-        let mut issuer = MockGitHostTokenIssuer::new();
-        issuer
-            .expect_github_app_commit_author()
-            .returning(|_, _, _| Ok(None));
-        issuer.expect_github_noreply_email().returning(|_| Ok(None));
-        let issuer: Arc<dyn GitHostTokenIssuer> = Arc::new(issuer);
+        let mut credentials = MockProviderCredentials::new();
+        credentials
+            .expect_commit_author()
+            .returning(|_, _| Ok(None));
+        credentials.expect_co_author_email().returning(|_| Ok(None));
         let repo = SourceControlRepo::github("acme", "widgets");
 
         let identity = commit_identity(
             &Actor::of("bot").on_behalf_of(Some("driver")),
             &people(Some("driver"), None, None),
             &users,
-            Some((&issuer, &repo)),
+            Some((&credentials, &repo)),
         )
         .await;
 

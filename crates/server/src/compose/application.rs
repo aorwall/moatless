@@ -211,7 +211,7 @@ impl AppState {
             ports.sandbox_graph.token_generations(),
             config.sandbox.task_token_keys.clone(),
         ));
-        let github_policy = Arc::new(crate::github_policy::GitHubPolicy::new(
+        let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(
             config.github_proxy_policy_mode,
             config.github_proxy_policy_defaults.clone(),
             workspace_resolver.clone(),
@@ -227,10 +227,11 @@ impl AppState {
                 repository_reader.clone(),
                 user_directory.clone(),
                 git_host_tokens.clone(),
-                github_policy.clone(),
+                source_control_policy.clone(),
                 config.http.git_proxy,
             )
             .with_forgejo_instances(forgejo_instances.clone())
+            .with_drivers(source_control.clone())
             .with_own_events(own_events.clone())
             .with_push_watch(&config.github_api_base),
         );
@@ -242,7 +243,8 @@ impl AppState {
                 git_host_tokens.clone(),
                 &config.github_api_base,
                 crate::github_proxy::GITHUB_UPLOADS_BASE,
-                github_policy,
+                source_control_policy.clone(),
+                Arc::new(moatless_source_control_github::GithubPolicy),
                 config.http.github_proxy,
             )
             .with_own_events(own_events.clone()),
@@ -252,6 +254,8 @@ impl AppState {
                 sandbox_callers.clone(),
                 workspace_resolver.clone(),
                 git_host_tokens.clone(),
+                source_control.clone(),
+                source_control_policy.clone(),
                 config.http.git_proxy,
             )
             .with_own_events(own_events.clone()),
@@ -474,6 +478,7 @@ impl AppState {
             git_proxy,
             github_proxy,
             forgejo_proxy,
+            source_control_policy,
             service_proxy,
             model_gateway,
             network_secret_placeholders,

@@ -1,7 +1,9 @@
-//! The Forgejo definition, its factory and its credentials facet.
+//! The Forgejo definition and its factory.
 
 use crate::client::{ForgejoClient, ForgejoVersion};
+use crate::credentials::{ForgejoCredentials, InstanceBots};
 use crate::events::ForgejoEvents;
+use crate::policy::ForgejoPolicy;
 use crate::pull_requests::ForgejoPullRequests;
 use crate::reviews::ForgejoPullRequestReviews;
 use crate::source_control::ForgejoSourceControl;
@@ -12,15 +14,11 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use moatless_core::git_provider::GitProviderError;
-use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
-use moatless_ports::source_control::{
-    DriverFactory, ProviderCredentials, SourceControlDriver, SourceControlError,
-};
-use moatless_types::access_control::Actor;
+use moatless_ports::identity::GitHostTokenIssuer;
+use moatless_ports::source_control::{DriverFactory, SourceControlDriver, SourceControlError};
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{
-    Capabilities, Definition, RemoteShape, SourceControlAccount, SourceControlProviderKind,
-    SourceControlRepo, Terminology,
+    Capabilities, Definition, RemoteShape, SourceControlProviderKind, Terminology,
 };
 use tracing::warn;
 
@@ -106,15 +104,18 @@ pub struct ForgejoDriverFactory {
     archive_timeout: Duration,
     tokens: Arc<dyn GitHostTokenIssuer>,
     configs: HostConfigs,
+    bots: InstanceBots,
 }
 
 impl ForgejoDriverFactory {
-    /// An archive read is bounded by `archive_timeout`.
+    /// An archive read is bounded by `archive_timeout`; `bots` names each
+    /// host's instance bot.
     pub fn new(
         timeouts: HttpTimeouts,
         archive_timeout: Duration,
         tokens: Arc<dyn GitHostTokenIssuer>,
         configs: HostConfigs,
+        bots: InstanceBots,
     ) -> Self {
         Self {
             definition: definition(),
@@ -122,6 +123,7 @@ impl ForgejoDriverFactory {
             archive_timeout,
             tokens,
             configs,
+            bots,
         }
     }
 }
@@ -182,33 +184,14 @@ impl DriverFactory for ForgejoDriverFactory {
             )),
             pull_requests: Some(Arc::new(ForgejoPullRequests::new(client.clone()))),
             pull_request_reviews: Some(Arc::new(ForgejoPullRequestReviews::new(client.clone()))),
-            events: Some(Arc::new(ForgejoEvents::new(client, actions))),
+            events: Some(Arc::new(ForgejoEvents::new(client.clone(), actions))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),
+                client,
+                bots: self.bots.clone(),
             }),
+            policy: Arc::new(ForgejoPolicy::new(host)),
         })
-    }
-}
-
-/// A repository's credential is the one its host's instance issues.
-struct ForgejoCredentials {
-    tokens: Arc<dyn GitHostTokenIssuer>,
-}
-
-#[async_trait]
-impl ProviderCredentials for ForgejoCredentials {
-    fn account(&self, repo: &SourceControlRepo) -> SourceControlAccount {
-        SourceControlAccount::Forgejo {
-            host: repo.host().to_string(),
-        }
-    }
-
-    async fn token(
-        &self,
-        actor: &Actor,
-        repo: &SourceControlRepo,
-    ) -> Result<String, GitHostTokenError> {
-        self.tokens.token(actor, &self.account(repo)).await
     }
 }
 

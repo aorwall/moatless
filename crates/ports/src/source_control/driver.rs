@@ -7,7 +7,7 @@ use moatless_types::source_control::Definition;
 
 use super::{
     ProviderCredentials, PullRequestEvents, PullRequestReviews, PullRequests, SourceControl,
-    SourceControlError,
+    SourceControlError, SourceControlPolicy,
 };
 
 /// One host's driver. A facet the provider cannot serve is absent here; an
@@ -26,6 +26,8 @@ pub struct SourceControlDriver {
     /// `None` where the provider's webhooks are not read.
     pub events: Option<Arc<dyn PullRequestEvents>>,
     pub credentials: Arc<dyn ProviderCredentials>,
+    /// What a sandbox may write through this host's API proxy.
+    pub policy: Arc<dyn SourceControlPolicy>,
 }
 
 /// Builds the driver instances of one provider kind, one per host.

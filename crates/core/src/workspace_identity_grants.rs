@@ -3,6 +3,7 @@
 
 use std::collections::{BTreeMap, HashMap};
 
+use moatless_types::source_control::PolicyCapability;
 use serde::Deserialize;
 
 use crate::egress_zones::is_host_pattern;
@@ -40,38 +41,12 @@ pub struct WorkspaceIdentityGrant {
     pub egress_hosts: Vec<String>,
 }
 
-/// A write the GitHub and git proxies refuse unless a grant names it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub enum GitHubCapability {
-    /// A review whose event is `APPROVE`.
-    Approve,
-    /// Merging a pull request.
-    Merge,
-    /// Pushing a ref under `refs/tags/`.
-    PushTags,
-    /// Pushing the default branch, `main` or `master`.
-    PushDefaultBranch,
-}
-
-impl GitHubCapability {
-    /// The name a grant spells it with.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Approve => "approve",
-            Self::Merge => "merge",
-            Self::PushTags => "pushTags",
-            Self::PushDefaultBranch => "pushDefaultBranch",
-        }
-    }
-}
-
 /// A grant's `githubPolicy`.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct GitHubPolicyGrant {
     #[serde(default)]
-    pub capabilities: Vec<GitHubCapability>,
+    pub capabilities: Vec<PolicyCapability>,
     /// github.com repositories as `owner/name` the Workspace may write to
     /// without placing them.
     #[serde(default)]
@@ -87,7 +62,7 @@ pub struct GitHubPolicyDefaults {
     pub orgs: Vec<String>,
     /// `GITHUB_PROXY_POLICY_RUN_AS`: the capabilities a request made as a
     /// run-as user holds in every Workspace, keyed by user id.
-    pub run_as: HashMap<String, Vec<GitHubCapability>>,
+    pub run_as: HashMap<String, Vec<PolicyCapability>>,
 }
 
 impl GitHubPolicyDefaults {
@@ -114,7 +89,7 @@ impl GitHubPolicyDefaults {
     }
 
     /// The capabilities `user` holds in every Workspace.
-    pub fn run_as_capabilities(&self, user: &str) -> &[GitHubCapability] {
+    pub fn run_as_capabilities(&self, user: &str) -> &[PolicyCapability] {
         self.run_as.get(user).map_or(&[], Vec::as_slice)
     }
 }
@@ -277,7 +252,7 @@ mod tests {
         );
         assert_eq!(
             defaults.run_as_capabilities("bot"),
-            [GitHubCapability::Approve, GitHubCapability::Merge]
+            [PolicyCapability::Approve, PolicyCapability::Merge]
         );
         assert!(defaults.run_as_capabilities("someone").is_empty());
         assert_eq!(
@@ -345,8 +320,8 @@ mod tests {
         assert_eq!(
             policy.capabilities,
             [
-                GitHubCapability::Approve,
-                GitHubCapability::PushDefaultBranch
+                PolicyCapability::Approve,
+                PolicyCapability::PushDefaultBranch
             ]
         );
         assert!(grants.check_github_policy().is_ok());
