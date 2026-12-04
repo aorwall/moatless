@@ -792,6 +792,41 @@ async fn latest_closed_turn_retains_only_the_latest_terminal_sessions(pool: PgPo
     );
 }
 
+/// Nonprod's `task_events.payload` is the Drizzle-era `text` column the
+/// baseline adopted in place, not the baseline's `jsonb`.
+#[sqlx::test]
+async fn latest_closed_turn_reads_a_text_payload_column(pool: PgPool) {
+    sqlx::query(
+        "ALTER TABLE task_events ALTER COLUMN payload DROP DEFAULT, ALTER COLUMN payload TYPE text",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    seed_task(&pool, "task-a").await;
+    let repo = PgTaskTurnDao(pool.clone());
+    let mut event = ingress_event(
+        "task-a",
+        1,
+        "configuration-error",
+        "error",
+        TurnTransition::Terminal(TurnStatus::Error),
+    );
+    event.payload = serde_json::json!({
+        "reason": "invalid_configuration",
+        "sessionImpact": "intact",
+        "resumeSessionId": "original-session",
+    });
+    repo.apply_ingress_event(&event).await.unwrap();
+
+    assert_eq!(
+        repo.latest_closed_turn("task-a").await.unwrap(),
+        Some(ClosedTurn {
+            status: TurnStatus::Error,
+            resume_session_id: Some("original-session".to_string()),
+        })
+    );
+}
+
 // ── the running rule's two reads ────────────────────────────────────────────
 
 /// Seed a closed turn directly, with the `ended_at` the candidate query

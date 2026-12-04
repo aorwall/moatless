@@ -646,7 +646,7 @@ impl TaskTurnDao for PgTaskTurnDao {
                  THEN NULLIF(terminal.payload->>'resumeSessionId', '') END
                FROM task_turns tt
                LEFT JOIN LATERAL (
-                 SELECT e.sub_type, e.payload FROM task_events e
+                 SELECT e.sub_type, e.payload::jsonb AS payload FROM task_events e
                  WHERE e.task_id = tt.task_id AND e.turn_number = tt.turn_number
                    AND e.type IN ('agent', 'taskTurn')
                    AND e.sub_type IN ('completed', 'error', 'stopped')
