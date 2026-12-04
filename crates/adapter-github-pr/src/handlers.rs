@@ -17,7 +17,10 @@ use super::ingress::WebhookRequest;
     path = "/api/v1/adapters/github/webhook",
     tag = "adapters",
     request_body(content = String),
-    responses((status = 200, description = "Webhook processed"))
+    responses(
+        (status = 200, description = "Webhook processed"),
+        (status = 401, description = "Signature invalid, or no webhook secret configured")
+    )
 )]
 pub async fn github_webhook(
     State(github_pr_provider): State<Option<Arc<GithubPrAdapter>>>,
@@ -88,8 +91,23 @@ pub async fn github_webhook(
             warn!(%missing, "GitHub PR webhook could not be identified");
             return Err(SharedAdapterError::BadRequest(missing).into());
         }
+        // A failed or impossible signature check is answered `401`, so the
+        // delivery shows as failed in GitHub's hook log rather than as a `200`
+        // nobody reads.
+        Err(IngressError::Ingress(AdapterError::Shared(SharedAdapterError::SignatureInvalid))) => {
+            record_webhook(
+                "github_pr",
+                "error",
+                "signature_invalid",
+                event_type,
+                "",
+                "",
+            );
+            warn!("GitHub PR webhook rejected: signature invalid or no secret configured");
+            return Err(SharedAdapterError::SignatureInvalid.into());
+        }
         // Every other failure: log it, meter it, acknowledge. These reject the
-        // delivery itself (bad header, bad JSON, bad signature), which a
+        // delivery itself (bad header, bad JSON), which a
         // redelivery cannot fix.
         Err(IngressError::Ingress(e)) => {
             record_webhook("github_pr", "error", "delivery_failed", event_type, "", "");

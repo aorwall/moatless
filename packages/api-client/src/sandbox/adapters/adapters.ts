@@ -633,12 +633,19 @@ export type githubWebhookResponse200 = {
   status: 200
 }
 
+export type githubWebhookResponse401 = {
+  data: void
+  status: 401
+}
+
 export type githubWebhookResponseSuccess = (githubWebhookResponse200) & {
   headers: Headers;
 };
-;
+export type githubWebhookResponseError = (githubWebhookResponse401) & {
+  headers: Headers;
+};
 
-export type githubWebhookResponse = (githubWebhookResponseSuccess)
+export type githubWebhookResponse = (githubWebhookResponseSuccess | githubWebhookResponseError)
 
 export const getGithubWebhookUrl = () => {
 
@@ -684,7 +691,7 @@ export const getGithubWebhookQueryKey = (githubWebhookBody?: string,) => {
     }
 
 
-export const getGithubWebhookQueryOptions = <TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+export const getGithubWebhookQueryOptions = <TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -703,10 +710,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type GithubWebhookQueryResult = NonNullable<Awaited<ReturnType<typeof githubWebhook>>>
-export type GithubWebhookQueryError = ErrorType<unknown>
+export type GithubWebhookQueryError = ErrorType<void>
 
 
-export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(
+export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(
  githubWebhookBody: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof githubWebhook>>,
@@ -716,7 +723,7 @@ export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(
+export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(
  githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof githubWebhook>>,
@@ -726,12 +733,12 @@ export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(
+export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(
  githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 
-export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(
+export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(
  githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -743,7 +750,7 @@ export function useGithubWebhook<TData = Awaited<ReturnType<typeof githubWebhook
   return withQueryKey(query, queryOptions.queryKey);
 }
 
-export const prefetchGithubWebhookQuery = async <TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<unknown>>(
+export const prefetchGithubWebhookQuery = async <TData = Awaited<ReturnType<typeof githubWebhook>>, TError = ErrorType<void>>(
  queryClient: QueryClient, githubWebhookBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof githubWebhook>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
 
   ): Promise<QueryClient> => {

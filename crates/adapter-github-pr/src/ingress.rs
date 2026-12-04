@@ -55,7 +55,8 @@ impl<'a> WebhookRequest<'a> {
 /// Wrap one ingress-path failure as [`IngressError::Ingress`].
 ///
 /// `handlers.rs` logs and meters this variant, then acknowledges the
-/// delivery with `200` — GitHub never redelivers it.
+/// delivery with `200` (`401` for `SignatureInvalid`) — GitHub never
+/// redelivers it.
 fn ingress(e: AdapterError) -> IngressError {
     IngressError::Ingress(e)
 }
@@ -132,21 +133,17 @@ pub(crate) async fn receive(
         .as_deref()
         .or(github_provider.global_webhook_secret());
 
-    if let Some(secret) = secret {
-        moatless_source_control_github::verify_signature(secret, body, signature)
-            .map_err(|_| ingress(SharedAdapterError::SignatureInvalid.into()))?;
-    } else if !signature.is_empty() {
+    // Fail closed: a connection with no secret anywhere cannot tell GitHub's
+    // deliveries from anyone else's POST, so it accepts none.
+    let Some(secret) = secret else {
         warn!(
             repo = repo_full_name,
-            "GitHub webhook has signature but no secret configured on connection, refusing"
+            "GitHub webhook rejected: no webhook secret configured on connection or env"
         );
-        return Err(ingress(
-            SharedAdapterError::BadRequest(
-                "Webhook signature provided but no secret configured for connection".into(),
-            )
-            .into(),
-        ));
-    }
+        return Err(ingress(SharedAdapterError::SignatureInvalid.into()));
+    };
+    moatless_source_control_github::verify_signature(secret, body, signature)
+        .map_err(|_| ingress(SharedAdapterError::SignatureInvalid.into()))?;
 
     // Ahead of every Loop gate: these are evidence of what the hook delivers,
     // whatever a Loop on this repository asks to receive.
@@ -641,6 +638,30 @@ mod tests {
     use moatless_types::adapter::AdapterKind;
     use moatless_types::store::StoreError;
 
+    const SECRET: &str = "test-webhook-secret";
+
+    fn github_provider(webhook_secret: Option<&str>) -> GithubPrAdapter {
+        GithubPrAdapter::new(
+            webhook_secret.map(str::to_string),
+            "https://app.example".to_string(),
+            "https://api.github.com".to_string(),
+            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
+            moatless_types::http::HttpTimeouts {
+                connect: Duration::from_secs(5),
+                total: Duration::from_secs(30),
+            },
+        )
+    }
+
+    /// The `X-Hub-Signature-256` value GitHub sends for `body` under [`SECRET`].
+    fn sign(body: &[u8]) -> String {
+        use hmac::{Hmac, KeyInit, Mac};
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(SECRET.as_bytes())
+            .expect("HMAC takes a key of any length");
+        mac.update(body);
+        format!("sha256={}", hex::encode(mac.finalize().into_bytes()))
+    }
+
     /// A [`LoopReader`] with no Subscriptions at all: every event falls back
     /// to the delivery-only rule `receive` synthesizes from the connection.
     struct NoSubscriptions;
@@ -738,19 +759,11 @@ mod tests {
             .returning(|_, _| panic!("boom: user lookup should never panic in production"));
         let task_bindings = unconnected_bindings();
         let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
-        let github_provider = GithubPrAdapter::new(
-            None,
-            "https://app.example".to_string(),
-            "https://api.github.com".to_string(),
-            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
-            moatless_types::http::HttpTimeouts {
-                connect: Duration::from_secs(5),
-                total: Duration::from_secs(30),
-            },
-        );
+        let github_provider = github_provider(Some(SECRET));
 
         let body = serde_json::to_vec(&opened_pr_payload()).expect("serializes");
-        let request = WebhookRequest::new("pull_request", "delivery-1", "", &body);
+        let signature = sign(&body);
+        let request = WebhookRequest::new("pull_request", "delivery-1", &signature, &body);
 
         let result = receive(
             &connections as &dyn ConnectionLookup,
@@ -785,17 +798,8 @@ mod tests {
             .expect_user_with_login()
             .returning(|_, login| Ok((login == "aorwall").then(|| "user-1".to_string())));
         users.expect_user_at().returning(|_, _| Ok(None));
-        let github_provider = GithubPrAdapter::new(
-            None,
-            "https://app.example".to_string(),
-            "https://api.github.com".to_string(),
-            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
-            moatless_types::http::HttpTimeouts {
-                connect: Duration::from_secs(5),
-                total: Duration::from_secs(30),
-            },
-        )
-        .with_sender_gate(moatless_core::config::GithubSenderGate::Linked, vec![]);
+        let github_provider = github_provider(Some(SECRET))
+            .with_sender_gate(moatless_core::config::GithubSenderGate::Linked, vec![]);
 
         for (sender, admitted) in [("octocat", false), ("aorwall", true)] {
             let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
@@ -809,7 +813,7 @@ mod tests {
                 &unconnected_bindings(),
                 &admission,
                 &github_provider,
-                WebhookRequest::new("pull_request", sender, "", &body),
+                WebhookRequest::new("pull_request", sender, &sign(&body), &body),
             )
             .await
             .expect("accepted");
@@ -828,6 +832,40 @@ mod tests {
                 );
             }
         }
+    }
+
+    /// With no secret on the connection or in the config, nothing can prove a
+    /// delivery came from GitHub, so an unsigned one is refused unadmitted.
+    #[tokio::test]
+    async fn an_unsigned_webhook_to_a_connection_without_a_secret_is_refused() {
+        let connections =
+            InMemoryConnections::new(vec![connection("conn-1", AdapterKind::Github, "acme")]);
+        let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
+        let body = serde_json::to_vec(&opened_pr_payload()).expect("serializes");
+
+        for (secret, signature) in [(None, String::new()), (Some(SECRET), String::new())] {
+            let result = receive(
+                &connections as &dyn ConnectionLookup,
+                &NoSubscriptions as &dyn LoopReader,
+                &MockProviderIdentityLink::new(),
+                &unconnected_bindings(),
+                &admission,
+                &github_provider(secret),
+                WebhookRequest::new("pull_request", "delivery-1", &signature, &body),
+            )
+            .await;
+
+            assert!(
+                matches!(
+                    result,
+                    Err(IngressError::Ingress(AdapterError::Shared(
+                        SharedAdapterError::SignatureInvalid
+                    )))
+                ),
+                "secret {secret:?}: {result:?}"
+            );
+        }
+        assert!(admission.seen().is_empty(), "nothing is admitted");
     }
 
     fn ci_payload(event_type: &str, head_sha: &str) -> serde_json::Value {
@@ -858,16 +896,7 @@ mod tests {
         users.expect_user_with_login().returning(|_, _| Ok(None));
         let task_bindings = unconnected_bindings();
         let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
-        let github_provider = GithubPrAdapter::new(
-            None,
-            "https://app.example".to_string(),
-            "https://api.github.com".to_string(),
-            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
-            moatless_types::http::HttpTimeouts {
-                connect: Duration::from_secs(5),
-                total: Duration::from_secs(30),
-            },
-        );
+        let github_provider = github_provider(Some(SECRET));
 
         let deliveries = [
             ("check_run", "run-1", "abc"),
@@ -885,7 +914,7 @@ mod tests {
                 &task_bindings,
                 &admission,
                 &github_provider,
-                WebhookRequest::new(event_type, delivery_id, "", &body),
+                WebhookRequest::new(event_type, delivery_id, &sign(&body), &body),
             )
             .await
             .expect("a CI webhook is accepted");
@@ -1074,16 +1103,7 @@ mod tests {
         let mut users = MockProviderIdentityLink::new();
         users.expect_user_with_login().returning(|_, _| Ok(None));
         let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
-        let github_provider = GithubPrAdapter::new(
-            None,
-            "https://app.example".to_string(),
-            "https://api.github.com".to_string(),
-            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
-            moatless_types::http::HttpTimeouts {
-                connect: Duration::from_secs(5),
-                total: Duration::from_secs(30),
-            },
-        );
+        let github_provider = github_provider(Some(SECRET));
         let marker = format!(
             "{}{} -->",
             crate::check_run_trigger::MARKER_PREFIX,
@@ -1112,7 +1132,7 @@ mod tests {
             &unconnected_bindings(),
             &admission,
             &github_provider,
-            WebhookRequest::new("check_run", "delivery-1", "", &body),
+            WebhookRequest::new("check_run", "delivery-1", &sign(&body), &body),
         )
         .await
         .expect("accepted");
@@ -1164,16 +1184,7 @@ mod tests {
         let connections =
             InMemoryConnections::new(vec![connection("conn-1", AdapterKind::Github, "acme")]);
         let admission = FakeAdmission::new(FakeAdmissionAnswer::Admitted);
-        let github_provider = GithubPrAdapter::new(
-            None,
-            "https://app.example".to_string(),
-            "https://api.github.com".to_string(),
-            std::sync::Arc::new(MockGitHostTokenIssuer::new()),
-            moatless_types::http::HttpTimeouts {
-                connect: Duration::from_secs(5),
-                total: Duration::from_secs(30),
-            },
-        );
+        let github_provider = github_provider(Some(SECRET));
         let task_bindings = unconnected_bindings();
         let send = |git_ref: &'static str| {
             let body = serde_json::to_vec(&serde_json::json!({
@@ -1198,7 +1209,7 @@ mod tests {
                 &task_bindings,
                 &admission,
                 &github_provider,
-                WebhookRequest::new("push", git_ref, "", &body),
+                WebhookRequest::new("push", git_ref, &sign(&body), &body),
             )
             .await;
             assert!(outcome.is_ok(), "{git_ref}: {outcome:?}");
@@ -1221,7 +1232,7 @@ mod tests {
             &task_bindings,
             &admission,
             &github_provider,
-            WebhookRequest::new(REPOSITORY_CHANGE, "created", "", &created),
+            WebhookRequest::new(REPOSITORY_CHANGE, "created", &sign(&created), &created),
         )
         .await;
         assert!(outcome.is_ok(), "{outcome:?}");

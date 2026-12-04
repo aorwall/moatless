@@ -153,35 +153,32 @@ async fn request_counting_github_stub_with_mergeable_state(
 // Fixtures
 // =========================================================================
 
-/// One backend process with its own state and registered adapter, sharing only
-/// the database. Two of these is the whole point of these tests.
-fn replica(pool: &PgPool) -> AppState {
-    registered_replica(pool, None)
-}
+/// The secret every replica verifies with; [`webhook_response`] signs with it.
+const WEBHOOK_SECRET: &str = "webhook-secret";
 
 /// These tests count each event's own turn, so a comment held for the GitHub PR
 /// buffer window would count as none. `inbound_message_buffer_test` owns the
 /// window.
-fn unbuffered_config() -> moatless_core::config::Config {
+fn replica_config() -> moatless_core::config::Config {
     let mut config = test_config();
     config
         .message_buffer
         .per_kind_seconds
         .insert("GITHUB_PR".to_string(), 0);
+    config.auth.frontend_url = "https://app.example.com".to_string();
+    config.github_pr.webhook_secret = Some(WEBHOOK_SECRET.to_string());
     config
 }
 
-fn registered_replica(pool: &PgPool, webhook_secret: Option<&str>) -> AppState {
-    let mut config = unbuffered_config();
-    config.auth.frontend_url = "https://app.example.com".to_string();
-    config.github_pr.webhook_secret = webhook_secret.map(str::to_string);
-    test_app_state_with_adapters(pool.clone(), config)
+/// One backend process with its own state and registered adapter, sharing only
+/// the database. Two of these is the whole point of these tests.
+fn replica(pool: &PgPool) -> AppState {
+    test_app_state_with_adapters(pool.clone(), replica_config())
 }
 
 /// A replica whose GitHub REST calls go to the stub at `base_url`.
 fn stubbed_replica(pool: &PgPool, base_url: &str) -> AppState {
-    let mut config = unbuffered_config();
-    config.auth.frontend_url = "https://app.example.com".to_string();
+    let mut config = replica_config();
     config.github_api_base = base_url.to_string();
     test_app_state_with_adapters(pool.clone(), config)
 }
@@ -257,7 +254,16 @@ async fn deliver(
         .status()
 }
 
-async fn webhook_response(state: &AppState, headers: HeaderMap, body: Vec<u8>) -> Response {
+/// Signs `body` with [`WEBHOOK_SECRET`] unless `headers` already carries a
+/// signature.
+async fn webhook_response(state: &AppState, mut headers: HeaderMap, body: Vec<u8>) -> Response {
+    if !headers.contains_key("x-hub-signature-256") {
+        use hmac::{Hmac, KeyInit, Mac};
+        let mut mac = Hmac::<sha2::Sha256>::new_from_slice(WEBHOOK_SECRET.as_bytes()).unwrap();
+        mac.update(&body);
+        let signature = format!("sha256={}", hex::encode(mac.finalize().into_bytes()));
+        headers.insert("x-hub-signature-256", signature.parse().unwrap());
+    }
     let (router, _) = adapter_router(state.clone());
     let mut builder = Request::builder()
         .method(Method::POST)
@@ -596,7 +602,7 @@ async fn run_worker_until(state: &AppState, budget: Duration, done: impl AsyncFn
 async fn acknowledgement_and_partial_admission_recovery_follow_durable_ownership(pool: PgPool) {
     seed_fixtures(&pool, "task-admission").await;
 
-    let signed_state = registered_replica(&pool, Some("webhook-secret"));
+    let signed_state = replica(&pool);
     let malformed = webhook_response(
         &signed_state,
         headers("issue_comment", "delivery-malformed"),
@@ -615,7 +621,7 @@ async fn acknowledgement_and_partial_admission_recovery_follow_durable_ownership
             .unwrap(),
     );
     let bad_signature = webhook_response(&signed_state, bad_signature_headers, body.clone()).await;
-    assert_eq!(bad_signature.status(), StatusCode::OK);
+    assert_eq!(bad_signature.status(), StatusCode::UNAUTHORIZED);
     assert_eq!(
         count_records(&pool, GITHUB_PR_MESSAGE, "delivery-bad-signature").await,
         0
@@ -643,7 +649,7 @@ async fn acknowledgement_and_partial_admission_recovery_follow_durable_ownership
     .await
     .expect("install admission fault");
 
-    let state = registered_replica(&pool, None);
+    let state = replica(&pool);
     let failed = webhook_response(
         &state,
         headers("issue_comment", "delivery-partial"),

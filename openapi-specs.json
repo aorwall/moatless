@@ -1354,6 +1354,9 @@
         "responses": {
           "200": {
             "description": "Webhook processed"
+          },
+          "401": {
+            "description": "Signature invalid, or no webhook secret configured"
           }
         }
       }
