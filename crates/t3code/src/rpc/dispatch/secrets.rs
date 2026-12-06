@@ -67,6 +67,13 @@ pub(super) async fn secrets_answer_request(
         identity,
         ..
     } = request;
+    // A `values` answer fills a request's `fields`, and no Moatless request
+    // has any.
+    if payload.answer.get("type").and_then(Value::as_str) == Some("save")
+        && payload.answer.get("values").is_some()
+    {
+        return vec![request_failure(&id, "fields_mismatch")];
+    }
     let Some(answer) = answer_of(&payload.answer) else {
         return vec![failure_exit(
             &id,

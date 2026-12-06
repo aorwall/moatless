@@ -149,6 +149,7 @@ fn older_pages_and_the_window_together_are_the_whole_timeline() {
             &HistoryCursor::decode(&encoded).unwrap(),
             None,
             false,
+            false,
         );
         let page_ids = source_ids(&page["items"]);
         assert_eq!(
@@ -180,6 +181,7 @@ fn a_conversation_page_leaves_out_tool_rows() {
         &HistoryCursor::decode(&cursor).unwrap(),
         None,
         true,
+        false,
     );
 
     let ids = source_ids(&page["items"]);
@@ -221,7 +223,7 @@ fn a_conversation_page_of_one_long_turn_drops_its_tool_rows_after_the_budget() {
         p: 240,
     };
 
-    let page = history_page(&whole, 40, &end, None, true);
+    let page = history_page(&whole, 40, &end, None, true, false);
 
     // No user turn: the row budget spans both kinds, then the tool rows go.
     let ids = source_ids(&page["items"]);
@@ -243,14 +245,112 @@ fn a_targeted_page_widens_to_reach_its_entry() {
         .unwrap();
     let cursor = HistoryCursor::decode(&cursor).unwrap();
 
-    let untargeted = history_page(&whole, 40, &cursor, None, false);
-    let targeted = history_page(&whole, 40, &cursor, Some("ask-5"), false);
+    let untargeted = history_page(&whole, 40, &cursor, None, false, false);
+    let targeted = history_page(&whole, 40, &cursor, Some("ask-5"), false, false);
 
     assert_eq!(
         untargeted["items"][0]["sourceItemId"],
         "item:message:ask-21"
     );
     assert_eq!(targeted["items"][0]["sourceItemId"], "item:message:ask-5");
+}
+
+/// A cursor past every row of `whole`, as a client holding its newest window
+/// would send.
+fn cursor_past_the_end(whole: &Value) -> HistoryCursor {
+    HistoryCursor {
+        v: 1,
+        seq: 40,
+        st: "t-1".to_string(),
+        si: "item:unknown".to_string(),
+        p: whole["visibleTurnItems"].as_array().unwrap().len(),
+    }
+}
+
+#[test]
+fn a_far_back_target_comes_as_a_detached_page_around_it() {
+    let whole = thread(400, 10);
+    let cursor = cursor_past_the_end(&whole);
+
+    let page = history_page(&whole, 40, &cursor, Some("ask-5"), false, true);
+
+    assert_eq!(page["detached"], true);
+    let ids = source_ids(&page["items"]);
+    assert!(ids.contains(&"item:message:ask-5".to_string()), "{ids:?}");
+    // Ends where the seventeenth turn after the target starts.
+    assert_eq!(ids.last().unwrap(), "item:message:reply-21");
+    assert_eq!(page["hasMoreHistory"], true);
+}
+
+#[test]
+fn a_target_near_the_cursor_pages_in_with_the_rows_between() {
+    let whole = thread(300, 10);
+    let cursor = cursor_past_the_end(&whole);
+
+    let page = history_page(&whole, 40, &cursor, Some("ask-290"), false, true);
+
+    assert!(page.get("detached").is_none(), "{page}");
+    let ids = source_ids(&page["items"]);
+    assert_eq!(ids.last().unwrap(), "item:message:reply-300");
+    assert!(ids.contains(&"item:message:ask-290".to_string()));
+}
+
+#[test]
+fn without_detach_a_far_back_target_is_never_detached() {
+    let whole = thread(400, 10);
+    let cursor = cursor_past_the_end(&whole);
+
+    let page = history_page(&whole, 40, &cursor, Some("ask-5"), false, false);
+
+    assert!(page.get("detached").is_none(), "{page}");
+    assert_eq!(
+        source_ids(&page["items"]).last().unwrap(),
+        "item:message:reply-400"
+    );
+}
+
+/// `whole` with each named turn's command output made `bytes` long.
+fn with_large_outputs(
+    mut whole: Value,
+    turns: std::ops::RangeInclusive<usize>,
+    bytes: usize,
+) -> Value {
+    for row in whole["visibleTurnItems"].as_array_mut().unwrap() {
+        let large = turns
+            .clone()
+            .any(|turn| row["item"]["id"] == format!("item:activity:cmd-{turn}"));
+        if large {
+            row["item"]["output"] = json!("x".repeat(bytes));
+        }
+    }
+    whole
+}
+
+#[test]
+fn a_detached_page_that_spends_its_bytes_short_of_the_target_ends_nearer() {
+    let whole = with_large_outputs(thread(400, 10), 15..=20, 300_000);
+    let cursor = cursor_past_the_end(&whole);
+
+    let page = history_page(&whole, 40, &cursor, Some("ask-5"), false, true);
+
+    assert_eq!(page["detached"], true);
+    let ids = source_ids(&page["items"]);
+    assert!(ids.contains(&"item:message:ask-5".to_string()), "{ids:?}");
+    assert_eq!(ids.last().unwrap(), "item:message:ask-15");
+}
+
+#[test]
+fn a_detached_page_that_cannot_reach_the_target_falls_back_to_the_ordinary_page() {
+    let whole = with_large_outputs(thread(400, 10), 5..=20, 300_000);
+    let cursor = cursor_past_the_end(&whole);
+
+    let page = history_page(&whole, 40, &cursor, Some("ask-5"), false, true);
+
+    assert!(page.get("detached").is_none());
+    assert_eq!(
+        source_ids(&page["items"]).last().unwrap(),
+        "item:message:reply-400"
+    );
 }
 
 #[test]
