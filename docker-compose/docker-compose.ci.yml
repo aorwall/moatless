@@ -16,6 +16,11 @@ services:
       # them from tests/shared/declared-users.json.
       DECLARED_USERS_JSON: ${DECLARED_USERS_JSON:-}
       E2E_USER_PASSWORD: integration-test-password
+      # The connections trigger fixtures hang off, from
+      # tests/shared/declared-connections.json; their secrets are placeholders.
+      DECLARED_CONNECTIONS_JSON: ${DECLARED_CONNECTIONS_JSON:-}
+      E2E_SLACK_BOT_TOKEN: e2e-placeholder
+      E2E_SLACK_SIGNING_SECRET: e2e-placeholder
       # DATA_DIR is the HOST path for Docker sibling container volume mounts
       DATA_DIR: ${DATA_DIR}
       # CONTAINER_DATA_DIR is where data is mounted inside the backend container

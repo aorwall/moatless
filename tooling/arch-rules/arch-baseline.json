@@ -1,5 +1,4 @@
 [
-  "composition-root::moatless_backend::adapters::handlers::delete_adapter_connection names AppState",
   "composition-root::moatless_backend::adapters::handlers::list_adapter_connections names AppState",
   "composition-root::moatless_backend::adapters::handlers::list_adapters names AppState",
   "composition-root::moatless_backend::adapters::handlers::use crate::state::AppState as AppState names AppState",
@@ -53,7 +52,6 @@
   "floor-type-admission::moatless_workspace_types::workspace::QuantityParseError read by ",
   "floor-type-admission::moatless_workspace_types::workspace::WorkspaceRepo read by moatless-workspaces",
   "generic-module-name::crates/sandbox-runtime/src/schemas",
-  "port-admission::moatless_ports::identity::credentials::AppCredentials read by moatless-adapter-linear",
   "port-admission::moatless_ports::identity::credentials::CodexScopeReader read by moatless-tasks",
   "port-admission::moatless_ports::sandbox::dispatch::SandboxJoiner read by moatless-tasks",
   "port-admission::moatless_ports::sandbox::lifecycle::SandboxIntentReader read by moatless-t3code",

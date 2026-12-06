@@ -3,13 +3,11 @@
 
 use std::sync::Mutex;
 
-use chrono::Utc;
 use sqlx::PgPool;
 
 use moatless_adapter_model::binding::{ADAPTER_EVENT_BINDING_ORIGIN, BindingDestination};
 use moatless_adapter_model::capabilities::{Adapter, AdapterTaskRoom, RoomOpened};
 use moatless_ports::identity::MockProviderIdentityLink;
-use moatless_types::access_control::Scope;
 use moatless_types::adapter::AdapterKind;
 
 use super::*;
@@ -41,20 +39,21 @@ impl AdapterTaskRoom for FakeRooms {
     }
 }
 
-fn connection() -> AdapterConnection {
-    AdapterConnection {
-        id: "pc_slack".into(),
-        adapter_kind: AdapterKind::Slack,
-        connection_kind: "workspace".into(),
-        scope_value: "T1".into(),
-        credential_ref: None,
-        webhook_secret: None,
-        transport_config: serde_json::json!({}),
-        created_by: "alice".into(),
-        scope: Scope::Global,
-        owner_user_id: None,
-        created_at: Utc::now(),
-        updated_at: Utc::now(),
+fn declared() -> moatless_core::declared_connections::DeclaredConnections {
+    use moatless_core::declared_connections::{
+        DeclaredConnection, DeclaredConnections, DeclaredProvider, SlackConnection,
+    };
+    DeclaredConnections {
+        entries: vec![DeclaredConnection {
+            key: "pc_slack".into(),
+            previous_ids: vec![],
+            run_as: None,
+            provider: DeclaredProvider::Slack(SlackConnection {
+                workspace: "T1".into(),
+                bot_token: "unused".into(),
+                signing_secret: "unused".into(),
+            }),
+        }],
     }
 }
 
@@ -64,11 +63,17 @@ struct Harness {
     rooms: TaskRooms,
     host: Arc<FakeRooms>,
     bindings: Arc<Bindings>,
+    connection: moatless_types::adapter::AdapterConnection,
 }
 
 async fn harness(pool: PgPool) -> Harness {
-    let connections = moatless_adapter_model::compose::adapter_connections(pool.clone()).routing();
-    connections.install(&connection()).await.unwrap();
+    let connections =
+        moatless_adapter_model::compose::adapter_connections(pool.clone(), &declared()).routing();
+    let connection = connections
+        .by_id_trusted("pc_slack")
+        .await
+        .unwrap()
+        .expect("declared");
     let host = Arc::new(FakeRooms::default());
     let mut adapters = Adapters::new();
     adapters.register_task_room(host.clone());
@@ -87,6 +92,7 @@ async fn harness(pool: PgPool) -> Harness {
         ),
         host,
         bindings,
+        connection,
     }
 }
 
@@ -112,10 +118,10 @@ fn delivery(anchor: Option<&str>) -> AdapterDelivery {
     }
 }
 
-async fn bind_thread(bindings: &Bindings) {
-    bindings
+async fn bind_thread(h: &Harness) {
+    h.bindings
         .bind(
-            &connection(),
+            &h.connection,
             None,
             "task-1",
             "slack",
@@ -133,7 +139,7 @@ async fn bind_thread(bindings: &Bindings) {
 #[sqlx::test]
 async fn a_room_opens_from_the_tasks_own_thread_and_binds_once(pool: PgPool) {
     let h = harness(pool).await;
-    bind_thread(&h.bindings).await;
+    bind_thread(&h).await;
 
     h.rooms.execute(&delivery(None)).await.unwrap();
     h.rooms.execute(&delivery(None)).await.unwrap();
@@ -192,7 +198,7 @@ async fn a_room_with_nothing_to_open_from_yet_is_retried(pool: PgPool) {
 #[sqlx::test]
 async fn a_thread_is_held_by_the_one_task_actively_bound_to_it(pool: PgPool) {
     let h = harness(pool).await;
-    bind_thread(&h.bindings).await;
+    bind_thread(&h).await;
     let held_by_another = |task_id: &'static str| {
         let bindings = h.bindings.clone();
         async move {

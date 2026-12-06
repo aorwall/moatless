@@ -20,21 +20,6 @@ use sqlx::PgPool;
 // Linked pull requests
 // =========================================================================
 
-/// The connection every seeded binding hangs off, since `connection_id` is a
-/// foreign key.
-async fn seed_pr_connection(pool: &PgPool) {
-    sqlx::query(
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by,
-                scope, owner_user_id)
-           VALUES ('conn-gh', 'github', 'org', 'acme', 'user-1', 'user', 'user-1')
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
 /// Bind a Task to `subject_key`, in the shape the outbound path writes: a
 /// binding carries no status blob until a refresh fetches one, and `state_kind`
 /// is what that refresh later fills in.
@@ -91,7 +76,6 @@ async fn refresh_pr_binding(pool: &PgPool, binding_id: &str, title: &str, head_r
 async fn a_thread_links_a_pull_request_whose_status_was_never_fetched(pool: PgPool) {
     seed_live_project(&pool).await;
     seed_task(&pool, "t-pr", "user-1", Some("ws-live")).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-1", "t-pr", "acme/web#7", None).await;
 
     let row = thread(&pool, &viewer("user-1"), "t-pr").await;
@@ -110,7 +94,6 @@ async fn a_thread_links_a_pull_request_whose_status_was_never_fetched(pool: PgPo
 async fn a_thread_links_every_bound_pull_request_live_first_then_newest(pool: PgPool) {
     seed_live_project(&pool).await;
     seed_task(&pool, "t-prs", "user-1", Some("ws-live")).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-1", "t-prs", "acme/web#7", Some("open")).await;
     seed_pr_binding(&pool, "b-2", "t-prs", "acme/web#9", Some("merged")).await;
     seed_pr_binding(&pool, "b-3", "t-prs", "acme/api#8", None).await;
@@ -144,14 +127,6 @@ async fn a_thread_links_every_bound_pull_request_live_first_then_newest(pool: Pg
 async fn a_thread_links_a_forgejo_pull_request_by_its_stored_url(pool: PgPool) {
     seed_live_project(&pool).await;
     seed_task(&pool, "t-fj", "user-1", Some("ws-live")).await;
-    sqlx::query(
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by, scope)
-           VALUES ('conn-fj', 'forgejo', 'instance', 'git.example.com', 'user-1', 'global')"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
     for (id, key) in [
         ("b-1", "forgejo:git.example.com/acme/api#7"),
         ("b-2", "forgejo:git.example.com/acme/api#8"),
@@ -196,7 +171,6 @@ async fn a_thread_links_a_forgejo_pull_request_by_its_stored_url(pool: PgPool) {
 async fn a_thread_carries_the_status_of_each_pull_request_that_was_refreshed(pool: PgPool) {
     seed_live_project(&pool).await;
     seed_task(&pool, "t-prs", "user-1", Some("ws-live")).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-1", "t-prs", "acme/web#7", Some("draft")).await;
     refresh_pr_binding(&pool, "b-1", "Ship the composer pill", "feature/pill").await;
     seed_pr_binding(&pool, "b-2", "t-prs", "acme/api#8", None).await;
@@ -229,7 +203,6 @@ async fn a_binding_whose_key_is_not_owner_repo_number_drops_without_failing_the_
 ) {
     seed_live_project(&pool).await;
     seed_task(&pool, "t-odd", "user-1", Some("ws-live")).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-1", "t-odd", "acme/web#7", None).await;
     seed_pr_binding(&pool, "b-2", "t-odd", "acme#web#7", None).await;
     seed_pr_binding(&pool, "b-3", "t-odd", "acme/web#none", None).await;

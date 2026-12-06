@@ -25,18 +25,11 @@ const HOST: &str = "git.example.com";
 const CONNECTION: &str = "conn-forgejo-instance";
 const USER: &str = "user-1";
 
-async fn seed_instance_connection(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'forgejo', 'instance', $2, $3, 'global', NULL)",
-    )
-    .bind(CONNECTION)
-    .bind(HOST)
-    .bind(USER)
-    .execute(pool)
-    .await
-    .unwrap();
+/// A replica declaring the Forgejo instance connection for [`HOST`].
+fn state(pool: &PgPool) -> AppState {
+    let mut config = common::test_config();
+    common::declare_forgejo(&mut config, CONNECTION, HOST);
+    common::test_app_state_with_config(pool.clone(), config, false)
 }
 
 async fn connection(state: &AppState) -> AdapterConnection {
@@ -74,8 +67,7 @@ async fn a_forgejo_loop_resolves_against_its_hosts_instance_connection(pool: PgP
     });
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, USER).await;
-    seed_instance_connection(&pool).await;
-    let state = common::test_app_state(pool.clone());
+    let state = state(&pool);
 
     let loops = vec![
         parse_loop(
@@ -235,8 +227,7 @@ async fn tasks_of(pool: &PgPool, loop_id: &str) -> Vec<String> {
 #[sqlx::test]
 async fn a_forgejo_loop_opens_a_task_on_a_new_pull_request_and_on_a_failed_ci_run(pool: PgPool) {
     seed_local_workspace(&pool).await;
-    seed_instance_connection(&pool).await;
-    let state = common::test_app_state(pool.clone());
+    let state = state(&pool);
     seed_loop(&state, "loop-review", "acme/api", serde_json::json!({})).await;
     seed_loop(
         &state,

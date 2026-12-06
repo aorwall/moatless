@@ -36,7 +36,7 @@ export interface SweepOptions {
 }
 
 export interface SweptResource {
-  kind: 'task' | 'workspace' | 'repository' | 'loop' | 'connection'
+  kind: 'task' | 'workspace' | 'repository' | 'loop'
   id: string
   name: string
 }
@@ -123,38 +123,6 @@ export async function sweep(api: MoatApi, options: SweepOptions = {}): Promise<S
     }
     await record({ kind: 'repository', id: repository.id, name: repository.name }, () =>
       api.deleteRepository(repository.id),
-    )
-  }
-
-  // Adapter connections last: a trigger points at one, so the loops pass above
-  // has to have run first. A connection carries the run in its external account
-  // id rather than in a name.
-  let connectionDeleteUnsupported = false
-  for (const connection of await api.listAdapterConnections()) {
-    if (connectionDeleteUnsupported || !owned(connection.externalAccountId)) {
-      continue
-    }
-    await record(
-      {
-        kind: 'connection',
-        id: connection.id,
-        name: connection.externalAccountId,
-      },
-      async () => {
-        const response = await api.deleteAdapterConnectionRaw(connection.id)
-        // A backend older than the delete route answers 404 or 405 for
-        // every connection, so saying it once and stopping is better than
-        // one failure per connection.
-        if (response.status === 404 || response.status === 405) {
-          connectionDeleteUnsupported = true
-          throw new Error(
-            `this environment's backend has no DELETE /api/v1/adapters/connections/{id} (HTTP ${response.status}) — connections will accumulate until it is redeployed`,
-          )
-        }
-        if (response.status >= 400) {
-          throw new Error(`HTTP ${response.status}`)
-        }
-      },
     )
   }
 

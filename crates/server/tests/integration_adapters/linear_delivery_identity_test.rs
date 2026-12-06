@@ -40,7 +40,7 @@ use moatless_types::loops::SubscriptionMatch;
 use moatless_workspaces::compose;
 
 use common::{
-    USER_1, declare_linear_app, drain_linear_adapter_delivery, linear_config, make_repository_row,
+    USER_1, declare_linear, drain_linear_adapter_delivery, linear_config, make_repository_row,
     make_task_row, test_app_state_with_linear, test_config,
 };
 
@@ -63,7 +63,7 @@ fn replica(pool: &PgPool) -> AppState {
     // Every Linear handler resolves its client from this app before it looks
     // for work; without it no delivery reaches the forward. Nothing listens
     // on the address, the unreachable API this file is written against.
-    declare_linear_app(&mut config, "http://127.0.0.1:1");
+    declare_linear(&mut config, CONNECTION, ORG, "http://127.0.0.1:1");
     test_app_state_with_linear(pool.clone(), config)
 }
 
@@ -159,18 +159,6 @@ async fn seed_bound_session(state: &AppState, pool: &PgPool) {
         .expect("seed task");
 
     let now = Utc::now();
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'org', $2, $3, 'user', $3)",
-    )
-    .bind(CONNECTION)
-    .bind(ORG)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear connection");
-
     let binding = TaskBinding {
         id: "tb-linear-1".to_string(),
         task_id: TASK.to_string(),

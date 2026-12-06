@@ -127,15 +127,15 @@ async fn the_single_accessible_connection_needs_no_id() {
 }
 
 #[tokio::test]
-async fn no_connection_of_that_adapter_names_the_command_that_creates_one() {
+async fn no_connection_of_that_adapter_names_where_to_declare_one() {
     let store = InMemoryConnections::default();
     let err = resolve_connection(&store, &viewer(), AdapterKind::Slack, None)
         .await
         .expect_err("nothing configured");
     assert_eq!(
         err.to_string(),
-        "Invalid request: No slack connection configured. \
-         Create one with `moat adapters connections create --adapter slack ...` first."
+        "Invalid request: No slack connection is declared. \
+         Add one to Helm's `connections`."
     );
 }
 

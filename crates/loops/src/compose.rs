@@ -22,6 +22,7 @@ use moatless_ports::task::{
 use moatless_tasks::artifact::notice_reply::NoticeReplies;
 use moatless_types::adapter::MessageBufferConfig;
 use moatless_types::auth::AuthConfig;
+use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
 
 use crate::adapters::delivery::AdapterDeliveryWorker;
@@ -72,6 +73,15 @@ impl LoopGraph {
     /// The four Loop tables, as a host reads and writes them.
     pub fn loops(&self) -> Arc<Loops> {
         Arc::new(Loops::new(self.loops.clone()))
+    }
+
+    /// Rewrites connection id `previous` to `key` in every Loop and Binding
+    /// row; the number of rows changed.
+    pub async fn rename_connection(&self, previous: &str, key: &str) -> Result<u64, StoreError> {
+        self.loops
+            .rename_connection(previous, key)
+            .await
+            .map_err(|e| StoreError::with_source(format!("rewrite connection id {previous}"), e))
     }
 
     /// The Subscription reads an Adapter's webhook route makes.

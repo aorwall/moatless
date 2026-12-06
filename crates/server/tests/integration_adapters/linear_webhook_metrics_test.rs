@@ -30,7 +30,7 @@ use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_backend::adapters::providers::linear::handlers::linear_webhook;
 use moatless_backend::state::AppState;
 
-use common::{USER_1, linear_config, test_app_state_with_linear, test_config};
+use common::{linear_config, test_app_state_with_linear, test_config};
 
 const SECRET: &str = "linear-webhook-secret";
 const ORG: &str = "org-1";
@@ -55,21 +55,13 @@ fn replica(pool: &PgPool) -> AppState {
         Some(SECRET),
         Some(moatless_adapter_model::test_support::UNREACHABLE_BASE),
     );
+    common::declare_linear(
+        &mut config,
+        CONNECTION,
+        ORG,
+        moatless_adapter_model::test_support::UNREACHABLE_BASE,
+    );
     test_app_state_with_linear(pool.clone(), config)
-}
-
-async fn seed_connection(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'org', $2, $3, 'user', $3)",
-    )
-    .bind(CONNECTION)
-    .bind(ORG)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear connection");
 }
 
 /// Deliver `envelope` the way Linear does. `sign` false stands in for the
@@ -257,7 +249,6 @@ fn session_envelope(action: &str) -> serde_json::Value {
 #[sqlx::test]
 async fn an_admitted_delivery_is_success_with_its_event_type(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &comment_envelope("create", "c-1"), true)).await;
 
@@ -276,7 +267,6 @@ async fn an_admitted_delivery_is_success_with_its_event_type(pool: PgPool) {
 #[sqlx::test]
 async fn an_unsigned_delivery_is_ignored_as_no_signature(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &comment_envelope("create", "c-2"), false)).await;
 
@@ -288,14 +278,15 @@ async fn an_unsigned_delivery_is_ignored_as_no_signature(pool: PgPool) {
     );
 }
 
-/// An organization with no `adapter_connections` row. Resolution misses and the
+/// An organization no connection declares. Resolution misses and the
 /// delivery is dropped.
 #[sqlx::test]
 async fn an_unknown_organization_is_ignored_as_no_connection(pool: PgPool) {
     let state = replica(&pool);
-    // Deliberately no connection seeded.
+    let mut undeclared = comment_envelope("create", "c-3");
+    undeclared["organizationId"] = serde_json::json!("org-undeclared");
 
-    let (status, rows) = captured(deliver(&state, &comment_envelope("create", "c-3"), true)).await;
+    let (status, rows) = captured(deliver(&state, &undeclared, true)).await;
 
     assert_eq!(status.expect("acknowledged"), StatusCode::OK);
     assert_eq!(
@@ -308,7 +299,6 @@ async fn an_unknown_organization_is_ignored_as_no_connection(pool: PgPool) {
 #[sqlx::test]
 async fn an_unsupported_event_type_is_ignored_as_unsupported_event(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let envelope = serde_json::json!({
         "action": "create",
@@ -332,7 +322,6 @@ async fn an_unsupported_event_type_is_ignored_as_unsupported_event(pool: PgPool)
 #[sqlx::test]
 async fn a_non_create_comment_action_is_ignored_as_unsupported_action(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &comment_envelope("update", "c-4"), true)).await;
 
@@ -347,7 +336,6 @@ async fn a_non_create_comment_action_is_ignored_as_unsupported_action(pool: PgPo
 #[sqlx::test]
 async fn an_unparseable_inner_payload_is_ignored_as_malformed_payload(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let envelope = serde_json::json!({
         "action": "create",
@@ -370,7 +358,6 @@ async fn an_unparseable_inner_payload_is_ignored_as_malformed_payload(pool: PgPo
 #[sqlx::test]
 async fn an_unsupported_session_action_is_ignored_as_unsupported_action(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &session_envelope("archived"), true)).await;
 
@@ -396,7 +383,6 @@ async fn an_unsupported_session_action_is_ignored_as_unsupported_action(pool: Pg
 #[sqlx::test]
 async fn a_created_session_with_no_rule_is_ignored_as_no_subscription(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &session_envelope("created"), true)).await;
 
@@ -426,7 +412,6 @@ async fn a_created_session_with_no_rule_is_ignored_as_no_subscription(pool: PgPo
 #[sqlx::test]
 async fn an_empty_prompt_body_is_ignored_as_empty_body(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let mut envelope = session_envelope("prompted");
     envelope["agentActivity"] = serde_json::json!({"id": "act-1", "body": ""});
@@ -451,7 +436,6 @@ async fn an_empty_prompt_body_is_ignored_as_empty_body(pool: PgPool) {
 #[sqlx::test]
 async fn a_bad_signature_is_error_delivery_failed_with_its_event_type(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let body = serde_json::to_vec(&comment_envelope("create", "c-5")).expect("serialize");
     let deliver_wrong_signature = async {
@@ -485,7 +469,6 @@ async fn a_bad_signature_is_error_delivery_failed_with_its_event_type(pool: PgPo
 #[sqlx::test]
 async fn an_unparseable_envelope_is_error_delivery_failed(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver_bytes(&state, b"not json".to_vec(), true)).await;
 
@@ -502,7 +485,6 @@ async fn an_unparseable_envelope_is_error_delivery_failed(pool: PgPool) {
 #[sqlx::test]
 async fn a_delivery_with_no_identity_is_error_unidentifiable_and_a_400(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (result, rows) = captured(deliver(&state, &issue_envelope(false), true)).await;
 
@@ -529,7 +511,6 @@ async fn a_delivery_with_no_identity_is_error_unidentifiable_and_a_400(pool: PgP
 #[sqlx::test]
 async fn an_identified_issue_update_is_success(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let (status, rows) = captured(deliver(&state, &issue_envelope(true), true)).await;
 
@@ -546,7 +527,6 @@ async fn an_identified_issue_update_is_success(pool: PgPool) {
 #[sqlx::test]
 async fn no_row_carries_a_trigger_or_connection_label(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let ((), rows) = captured(async {
         let _ = deliver(&state, &comment_envelope("create", "c-6"), true).await;

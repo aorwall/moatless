@@ -41,30 +41,21 @@ async fn persist_install(
         "organization_name": identity.organization_name,
     });
 
-    let existing = conn_repo
+    let Some(existing) = conn_repo
         .by_external_account("linear", &identity.organization_id)
         .await
-        .map_err(AuthError::Store)?;
+        .map_err(AuthError::Store)?
+    else {
+        return Err(AuthError::BadRequest(format!(
+            "no linear connection for organization {} is declared in Helm's `connections`",
+            identity.organization_id
+        )));
+    };
 
     let connection_row = AdapterConnection {
-        id: existing
-            .as_ref()
-            .map_or_else(|| format!("pc_{}", uuid::Uuid::new_v4()), |c| c.id.clone()),
-        adapter_kind: moatless_types::adapter::AdapterKind::Linear,
-        connection_kind: "workspace".to_string(),
-        scope_value: identity.organization_id.clone(),
-        credential_ref: None,
-        webhook_secret: existing.as_ref().and_then(|c| c.webhook_secret.clone()),
         transport_config,
-        created_by: existing
-            .as_ref()
-            .map_or_else(|| "system".to_string(), |c| c.created_by.clone()),
-        scope: existing
-            .as_ref()
-            .map_or(moatless_types::access_control::Scope::Global, |c| c.scope),
-        owner_user_id: existing.as_ref().and_then(|c| c.owner_user_id.clone()),
-        created_at: existing.as_ref().map_or(now, |c| c.created_at),
         updated_at: now,
+        ..existing
     };
     conn_repo
         .install(&connection_row)
@@ -225,6 +216,18 @@ mod tests {
             agent_viewer_name: Some("Agent".into()),
             agent_viewer_email: None,
         }
+    }
+
+    #[tokio::test]
+    async fn an_undeclared_organization_is_refused_before_any_write() {
+        let store = store(false);
+        *store.connection.lock().unwrap() = None;
+        let refused = persist_install(&store, &store, tokens(), identity()).await;
+        assert!(
+            matches!(refused, Err(AuthError::BadRequest(_))),
+            "{refused:?}"
+        );
+        assert_eq!(*store.calls.lock().unwrap(), ["lookup"]);
     }
 
     #[tokio::test]

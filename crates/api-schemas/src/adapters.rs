@@ -4,28 +4,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::enums::{AdapterKind, Scope};
 
-/// Request body for `POST /api/v1/adapters/connections`.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreateAdapterConnectionRequest {
-    /// Adapter implementation kind, such as `slack`, `github`, or `webhook`.
-    pub adapter_kind: AdapterKind,
-    /// Transport/auth style for this adapter, e.g. `bot_api`, `org_webhook`.
-    pub connection_kind: Option<String>,
-    /// External account/workspace/org identifier for this connection.
-    pub external_account_id: String,
-    /// HMAC secret used to verify inbound webhooks for this workspace.
-    pub webhook_secret: Option<String>,
-    /// Optional human-readable name for the connection.
-    pub source_name: Option<String>,
-    /// Optional transport-specific metadata.
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub transport_config: Option<serde_json::Value>,
-    /// Access scope for this connection. Defaults to `user`.
-    pub scope: Option<Scope>,
-}
-
 /// One adapter connection, describing a transport/auth scope.
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

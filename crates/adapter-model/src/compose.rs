@@ -1,13 +1,16 @@
-//! Owner construction for the `adapter_connections` store.
+//! Owner construction for the declared connections.
 
-use std::sync::Arc;
-
+use moatless_core::declared_connections::DeclaredConnections;
 use sqlx::PgPool;
 
 use crate::connections::ConnectionGraph;
-use crate::connections::dao::PgAdapterConnectionDao;
+use crate::connections::dao::PgConnectionEventDao;
+use crate::connections::declared::DeclaredSet;
 
-/// Build both connection handles over the shared pool.
-pub fn adapter_connections(pool: PgPool) -> ConnectionGraph {
-    ConnectionGraph::over(Arc::new(PgAdapterConnectionDao::new(pool)))
+/// Build both connection handles over `declared` and the shared pool.
+pub fn adapter_connections(pool: PgPool, declared: &DeclaredConnections) -> ConnectionGraph {
+    ConnectionGraph::over(
+        DeclaredSet::from_config(declared),
+        PgConnectionEventDao::new(pool),
+    )
 }

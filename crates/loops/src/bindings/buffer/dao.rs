@@ -322,17 +322,8 @@ mod tests {
     const LOOP_ID: &str = "lp_buffer_test";
     const OWNER: &str = "flusher-a";
 
-    /// Seed the rows `inbound_message_buffer.binding_id` points at. The Binding
-    /// carries the real foreign keys, so its connection comes first.
+    /// Seed the rows `inbound_message_buffer.binding_id` points at.
     async fn seed_bindings(pool: &PgPool) {
-        sqlx::query(
-            r#"INSERT INTO adapter_connections
-                   (id, adapter_kind, connection_kind, external_account_id, created_by, scope)
-               VALUES ('ac_buf', 'github_pr', 'app', 'acme', 'user-1', 'global')"#,
-        )
-        .execute(pool)
-        .await
-        .expect("connection seeds");
         for binding in [BINDING, OTHER_BINDING] {
             sqlx::query(
                 r#"INSERT INTO task_bindings

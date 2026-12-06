@@ -120,6 +120,7 @@ async fn watched_without_credential(
     let branch = Arc::new(Mutex::new(branch));
     let mut config = test_config();
     config.github_api_base = github_stub(branch.clone()).await;
+    common::declare_github(&mut config, "conn-test", "test");
     let state = test_app_state_with_config(pool.clone(), config, false);
     let watch = DefaultBranchWatch::new(
         state.repositories.clone(),
@@ -320,14 +321,6 @@ async fn an_owner_whose_webhook_delivers_pushes_syncs_from_the_push_alone(pool: 
     watch.tick(&CancellationToken::new()).await;
     assert_eq!(branch.lock().unwrap().head_reads, 1);
 
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope) \
-         VALUES ('conn-test', 'github', 'env', 'test', 'user-1', 'global')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
     {
         let mut branch = branch.lock().unwrap();
         branch.head = "sha-2".into();

@@ -7,7 +7,6 @@
 use std::sync::Arc;
 
 use moatless_adapter_model::binding::{BindReason, BindScope};
-use moatless_adapter_model::connections::INSTANCE_CONNECTION;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::footer::FOOTER_MARKER;
 use moatless_adapter_pull_request::own_event;
@@ -26,7 +25,7 @@ use moatless_ports::source_control::{
 };
 use moatless_ports::task::{TaskDescriptor, TaskReader};
 use moatless_source_control::SourceControlDrivers;
-use moatless_types::access_control::{Actor, Scope, ScopeContext};
+use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
 use moatless_types::attribution::Attribution;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
@@ -401,7 +400,7 @@ impl PullRequestService {
                     .await
             }
             Some(kind) => {
-                self.bind_instance(kind, target, number, task_id, user_id, scope)
+                self.bind_instance(kind, target, number, task_id, scope)
                     .await
             }
             None => Err(bad_request(format!(
@@ -447,20 +446,17 @@ impl PullRequestService {
         Ok(binding)
     }
 
-    /// A self-hosted provider's binding, hung off one global connection per
-    /// host, created on first use.
+    /// A self-hosted provider's binding, hung off the host's declared
+    /// connection.
     async fn bind_instance(
         &self,
         kind: AdapterKind,
         target: &Target,
         number: u64,
         task_id: &str,
-        user_id: &str,
         scope: &BindScope,
     ) -> Result<TaskBinding, AdapterError> {
-        let connection = self
-            .instance_connection(kind, target.repo.host(), user_id)
-            .await?;
+        let connection = self.instance_connection(kind, target.repo.host()).await?;
         let pull_request = PullRequestRef {
             provider: target.repo.provider(),
             host: target.repo.host().to_string(),
@@ -492,40 +488,23 @@ impl PullRequestService {
             .await
     }
 
+    /// The host's declared connection; refused when Helm's `connections`
+    /// declares none for it.
     async fn instance_connection(
         &self,
         kind: AdapterKind,
         host: &str,
-        created_by: &str,
     ) -> Result<AdapterConnection, AdapterError> {
-        if let Some(found) = self
-            .connections
+        self.connections
             .by_scope_value(kind.as_str(), host)
             .await
             .map_err(SharedAdapterError::from)?
-        {
-            return Ok(found);
-        }
-        let now = chrono::Utc::now();
-        let connection = AdapterConnection {
-            id: format!("conn_{}", uuid::Uuid::new_v4()),
-            adapter_kind: kind,
-            connection_kind: INSTANCE_CONNECTION.to_string(),
-            scope_value: host.to_string(),
-            credential_ref: None,
-            webhook_secret: None,
-            transport_config: json!({}),
-            created_by: created_by.to_string(),
-            scope: Scope::Global,
-            owner_user_id: None,
-            created_at: now,
-            updated_at: now,
-        };
-        Ok(self
-            .connections
-            .install(&connection)
-            .await
-            .map_err(SharedAdapterError::from)?)
+            .ok_or_else(|| {
+                SharedAdapterError::BadRequest(format!(
+                    "no {kind} connection for {host} is declared in Helm's `connections`"
+                ))
+                .into()
+            })
     }
 }
 

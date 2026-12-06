@@ -150,10 +150,10 @@ pub async fn resolve_connection(
     let mut iter = rows.into_iter();
     match (iter.next(), iter.next()) {
         (None, _) => Err(SharedAdapterError::BadRequest(format!(
-            "No {} connection configured. Create one with `moat adapters connections create --adapter {} ...` first.",
-            kind.as_str(),
+            "No {} connection is declared. Add one to Helm's `connections`.",
             kind.as_str()
-        )).into()),
+        ))
+        .into()),
         (Some(only), None) => Ok(only),
         (Some(first), Some(second)) => {
             let mut ids: Vec<String> = vec![first.id, second.id];
@@ -164,7 +164,8 @@ pub async fn resolve_connection(
                 "Multiple {} connections accessible: [{}]. Pass --connection <id> to choose.",
                 kind.as_str(),
                 ids.join(", ")
-            )).into())
+            ))
+            .into())
         }
     }
 }

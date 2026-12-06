@@ -48,19 +48,28 @@ moat user set-bot 'moatless-bot[bot]' --provider forgejo --host git.example.com
 Its commits are authored as the bot's Forgejo login with the address
 `<login>@noreply.<host>`, the host without its port.
 
-## 3. Create the connection and the organization hook
+## 3. Declare the connection and add the organization hook
 
-Each instance has one `forgejo` connection, keyed by its host
-(`connection_kind: instance`). It holds the webhook secret and names the bot.
-Create it as an administrator, with a secret you generate:
+Each instance has one `forgejo` connection, keyed by its host. It is declared
+in Helm's `connections`, which holds the webhook secret and names the bot; the
+backend resolves the bot's user id at startup and refuses to start when that
+user is missing. Generate the secret straight into a Kubernetes Secret:
 
 ```bash
-SECRET=$(openssl rand -hex 32)
-curl -sf -X POST https://moatless.example.com/api/v1/adapters/connections \
-  -H "Authorization: Bearer $MOATLESS_API_KEY" -H 'Content-Type: application/json' \
-  -d '{"adapterKind":"forgejo","connectionKind":"instance","externalAccountId":"git.example.com",
-       "webhookSecret":"'"$SECRET"'","scope":"global",
-       "transportConfig":{"bot_user_id":"<the bot user id from moat user list>"}}'
+kubectl -n moatless create secret generic forgejo-webhook \
+  --from-literal=secret="$(openssl rand -hex 32)"
+```
+
+```yaml
+connections:
+  - key: forgejo-git-example
+    provider: forgejo
+    host: git.example.com
+    organizations: [acme]
+    webhookSecretRef: {name: forgejo-webhook, key: secret}
+    bot:
+      user: {bot: {appKey: moatless}}   # an auth.users ref
+      tokenSecretRef: {name: forgejo-bot, key: token}
 ```
 
 Then, in Forgejo, add a webhook on each organization whose repositories
@@ -69,7 +78,7 @@ Moatless follows (**Settings → Webhooks → Add webhook → Forgejo**):
 - **Target URL:** `https://moatless.example.com/api/v1/adapters/forgejo/git.example.com/webhook`,
   or an internal address the instance reaches the backend at.
 - **Content type:** `application/json`.
-- **Secret:** `$SECRET`.
+- **Secret:** the value in the `forgejo-webhook` Secret.
 - **Trigger on:** custom events, exactly these (the API names, as
   `PATCH /api/v1/orgs/{org}/hooks/{id}` takes them in `events`):
 
@@ -108,9 +117,9 @@ needs `write:organization`:
 moat user install-hook 'moatless-bot[bot]' --provider forgejo --host git.example.com --org acme
 ```
 
-Or install one per repository with `--repo acme/service`. It makes the bot
-the instance's bot, generates the connection's secret the first time, and
-installs the hook with the events above. Running it again keeps a hook that
+Or install one per repository with `--repo acme/service`. The host must be
+declared first; the hook carries the declared secret, and the command installs
+it with the events above. Running it again keeps a hook that
 already delivers to the same URL with every one of them, and deletes and
 recreates one that lacks any. Pass `--base-url` when the instance reaches
 the backend somewhere other than the frontend URL:
@@ -128,13 +137,12 @@ delivery log shows each answer:
 | Status | Cause | Fix |
 | ------ | ----- | --- |
 | `401` or `403` | The signature does not match. | The hook's secret is not the connection's. Set it again, or delete the hook and run step 3 again. |
-| `404` | No `forgejo` connection exists for the host in the URL. | Run step 3 for that host. |
+| `404` | No `forgejo` connection is declared for the host in the URL. | Declare it as in step 3. |
 | `400` | The payload names a different host than the URL. | The instance's `ROOT_URL` must match the host Moatless knows it by. |
 
 ## Rotating the secret or replacing the bot
 
-To rotate the secret, post the connection again with a new `webhookSecret`
-and set the same secret on each hook. A hook `install-hook` made can instead
-be deleted, the connection's `webhook_secret` cleared, and the command run
-again. To replace the bot, run step 2 with the new user: the connection then
-names it, and the existing hook keeps delivering.
+To rotate the secret, update the `forgejo-webhook` Secret, restart the backend,
+and set the same secret on each hook, or delete each hook and run
+`install-hook` again. To replace the bot, run step 2 with the new user and
+name it under the entry's `bot.user`: the existing hook keeps delivering.

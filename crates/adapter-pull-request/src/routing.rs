@@ -1036,6 +1036,7 @@ pub(crate) mod tests {
         use chrono::Utc;
         use sqlx::postgres::PgPoolOptions;
 
+        use moatless_adapter_model::compose::adapter_connections;
         use moatless_ports::identity::MockProviderIdentityLink;
         use moatless_ports::sandbox::SandboxWaker;
         use moatless_ports::task::{
@@ -1174,7 +1175,7 @@ pub(crate) mod tests {
             adapter_task_visibility: moatless_types::task::Visibility,
         ) -> PullRequestRouter {
             let pool = unconnected_pool();
-            let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
+            let connections = adapter_connections(pool.clone(), &Default::default());
             let loop_graph = moatless_loops::compose::loop_graph(pool);
 
             let mut users = MockProviderIdentityLink::new();

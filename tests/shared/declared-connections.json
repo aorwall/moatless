@@ -1,0 +1,14 @@
+[
+  {
+    "provider": "slack",
+    "key": "e2e-slack",
+    "workspace": "TE2E0000001",
+    "botTokenEnv": "E2E_SLACK_BOT_TOKEN",
+    "signingSecretEnv": "E2E_SLACK_SIGNING_SECRET"
+  },
+  {
+    "provider": "github",
+    "key": "e2e-github",
+    "organizations": ["e2e-mockorg"]
+  }
+]

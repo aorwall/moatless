@@ -3,7 +3,7 @@
 #
 # The set is discovered from cargo metadata, never listed here: a package that
 # adds the feature is linted the day it lands, and one that drops it stops
-# being named. Nine packages declare it today.
+# being named. Ten packages declare it today.
 #
 # Usage: scripts/clippy-db-tests.sh [--isolated] [-- <extra cargo clippy args>]
 

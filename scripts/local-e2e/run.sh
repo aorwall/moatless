@@ -284,6 +284,10 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   # The second people the suites sign in as; see tests/shared/declared-users.json.
   DECLARED_USERS_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-users.json")"
   E2E_USER_PASSWORD=integration-test-password
+  # The connections trigger fixtures hang off; their secrets are placeholders.
+  DECLARED_CONNECTIONS_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-connections.json")"
+  E2E_SLACK_BOT_TOKEN=e2e-placeholder
+  E2E_SLACK_SIGNING_SECRET=e2e-placeholder
   set +a
   exec "${BIN_DIR}/moatless-backend"
 ) > "${RUN_DIR}/backend.log" 2>&1 &

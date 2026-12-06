@@ -1,59 +1,35 @@
 #![cfg(feature = "db-tests")]
 #![expect(clippy::expect_used, reason = "tests fail by panicking")]
 //! `POST /api/v1/tasks/{task_id}/room` admits the Task's one `room.open`
-//! delivery, on a connection resolved against the caller's scope.
+//! delivery, on a declared connection.
 
 use crate::common;
 
-use chrono::Utc;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
 use moatless_backend::adapters::routes::adapter_router;
 use moatless_backend::state::AppState;
 use moatless_tasks::task::test_support as task_fixtures;
-use moatless_types::access_control::Scope;
-use moatless_types::adapter::{AdapterConnection, AdapterKind};
 
 use common::{
     USER_1, USER_2, authed_json_request, body_json, make_task_row, test_app_state_with_adapters,
-    test_config, user_scope,
+    test_config,
 };
 
 const TASK: &str = "task-room-cli";
 
-async fn harness(pool: &PgPool) -> AppState {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+/// The Task, with a Slack connection declared for each `(id, team)`.
+async fn harness(pool: &PgPool, connections: &[(&str, &str)]) -> AppState {
+    let mut config = test_config();
+    for (id, team) in connections {
+        common::declare_slack(&mut config, id, team);
+    }
+    let state = test_app_state_with_adapters(pool.clone(), config);
     task_fixtures::seed_task(pool, &make_task_row(TASK, USER_1))
         .await
         .expect("seed task");
-    save_connection(&state, "pc_slack_room", "T1").await;
     state
-}
-
-async fn save_connection(state: &AppState, id: &str, team: &str) {
-    let now = Utc::now();
-    state
-        .adapter_connections
-        .save(
-            &user_scope(USER_1),
-            &AdapterConnection {
-                id: id.into(),
-                adapter_kind: AdapterKind::Slack,
-                connection_kind: "workspace".into(),
-                scope_value: team.into(),
-                credential_ref: None,
-                webhook_secret: None,
-                transport_config: serde_json::json!({}),
-                created_by: USER_1.into(),
-                scope: Scope::User,
-                owner_user_id: Some(USER_1.into()),
-                created_at: now,
-                updated_at: now,
-            },
-        )
-        .await
-        .expect("seed slack connection");
 }
 
 async fn open(state: &AppState, user: &str, body: serde_json::Value) -> (u16, serde_json::Value) {
@@ -83,7 +59,7 @@ async fn room_payload(pool: &PgPool) -> Option<serde_json::Value> {
 
 #[sqlx::test]
 async fn a_room_is_requested_once_on_the_callers_connection(pool: PgPool) {
-    let state = harness(&pool).await;
+    let state = harness(&pool, &[("pc_slack_room", "T1")]).await;
     let body = serde_json::json!({
         "via": "slack",
         "anchor": "channel:C0FACTORY",
@@ -105,8 +81,7 @@ async fn a_room_is_requested_once_on_the_callers_connection(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_room_without_an_anchor_stays_on_its_threads_connection(pool: PgPool) {
-    let state = harness(&pool).await;
-    save_connection(&state, "pc_slack_thread", "T2").await;
+    let state = harness(&pool, &[("pc_slack_room", "T1"), ("pc_slack_thread", "T2")]).await;
     sqlx::query(
         r#"INSERT INTO task_bindings
                (id, task_id, adapter_kind, subject_kind, subject_key, connection_id,
@@ -128,7 +103,7 @@ async fn a_room_without_an_anchor_stays_on_its_threads_connection(pool: PgPool) 
 
 #[sqlx::test]
 async fn a_room_with_nothing_to_open_from_is_refused(pool: PgPool) {
-    let state = harness(&pool).await;
+    let state = harness(&pool, &[("pc_slack_room", "T1")]).await;
 
     let (status, body) = open(&state, USER_1, serde_json::json!({ "via": "slack" })).await;
 
@@ -138,7 +113,7 @@ async fn a_room_with_nothing_to_open_from_is_refused(pool: PgPool) {
 
 #[sqlx::test]
 async fn another_users_task_is_not_there(pool: PgPool) {
-    let state = harness(&pool).await;
+    let state = harness(&pool, &[("pc_slack_room", "T1")]).await;
 
     let (status, _) = open(
         &state,

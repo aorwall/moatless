@@ -1,13 +1,9 @@
-use chrono::Utc;
 use moatless_api_schemas::adapters::{
-    AdapterConnectionResponse, AdapterSendRequest, AdapterSendResponse,
-    CreateAdapterConnectionRequest, OpenTaskRoomRequest, OpenTaskRoomResponse,
+    AdapterSendRequest, AdapterSendResponse, OpenTaskRoomRequest, OpenTaskRoomResponse,
 };
 use moatless_api_schemas::user::{SendDmRequest, SendDmResponse};
 
 use super::access::{ensure_task_access_only, ensure_task_access_with};
-use super::projection::adapter_connection_response;
-use moatless_adapter_model::access::resolve_scope_for_adapter_create;
 use moatless_adapter_model::binding::BindScope;
 use moatless_adapter_model::capabilities::AdapterDirectDestination;
 use moatless_adapter_model::delivery::{Admission, AdmitError};
@@ -19,7 +15,6 @@ use moatless_loops::bindings::outbound::outbound_files;
 use moatless_loops::bindings::outbound::truncate_text;
 use moatless_loops::bindings::runtime::ORIGIN_CONNECTED_THREAD;
 use moatless_loops::rooms::RoomRequestError;
-use moatless_types::adapter::AdapterConnection;
 use moatless_types::adapter::AdapterKind;
 
 use moatless_types::access_control::ScopeContext;
@@ -40,39 +35,6 @@ pub struct AdapterCommands {
 }
 
 impl AdapterCommands {
-    pub async fn create_adapter_connection(
-        &self,
-        ctx: &ScopeContext,
-        req: CreateAdapterConnectionRequest,
-    ) -> Result<AdapterConnectionResponse, AdapterError> {
-        if req.external_account_id.trim().is_empty() {
-            return Err(
-                SharedAdapterError::BadRequest("external_account_id is required".into()).into(),
-            );
-        }
-
-        let now = Utc::now();
-        let adapter_kind = req.adapter_kind;
-        let resolved = resolve_scope_for_adapter_create(ctx, req.scope)?;
-        let row = AdapterConnection {
-            id: format!("pc_{}", uuid::Uuid::new_v4()),
-            adapter_kind,
-            connection_kind: req.connection_kind.unwrap_or_else(|| "webhook".to_string()),
-            scope_value: req.external_account_id,
-            credential_ref: None,
-            webhook_secret: req.webhook_secret,
-            transport_config: req
-                .transport_config
-                .unwrap_or_else(|| serde_json::json!({})),
-            created_by: ctx.user_id.clone(),
-            scope: resolved.scope,
-            owner_user_id: resolved.owner_user_id,
-            created_at: now,
-            updated_at: now,
-        };
-        let saved = self.adapter_connections.save(ctx, &row).await?;
-        Ok(adapter_connection_response(&saved))
-    }
     pub async fn adapter_send(
         &self,
         ctx: &ScopeContext,

@@ -42,7 +42,7 @@ use moatless_types::task::TaskSubType;
 use moatless_workspaces::compose;
 
 use common::{
-    USER_1, declare_linear_app, drain_linear_adapter_delivery, linear_config, make_repository_row,
+    USER_1, declare_linear, drain_linear_adapter_delivery, linear_config, make_repository_row,
     make_task_row, test_app_state_with_linear, test_app_state_with_recorded_events, test_config,
 };
 
@@ -118,7 +118,7 @@ pub(super) async fn linear_stub_with_labels(labels: serde_json::Value) -> Provid
 pub(super) fn replica(pool: &PgPool, stub: &ProviderStub) -> AppState {
     let mut config = test_config();
     config.linear = linear_config(Some(SECRET), Some(stub.base_url()));
-    declare_linear_app(&mut config, stub.base_url());
+    declare_linear(&mut config, CONNECTION, ORG, stub.base_url());
     test_app_state_with_linear(pool.clone(), config)
 }
 
@@ -160,7 +160,7 @@ pub(super) async fn drain(pool: &PgPool, stub: &ProviderStub) {
 async fn drain_recording(pool: &PgPool, stub: &ProviderStub) -> Arc<RecordingPublisher> {
     let mut config = test_config();
     config.linear = linear_config(Some(SECRET), Some(stub.base_url()));
-    declare_linear_app(&mut config, stub.base_url());
+    declare_linear(&mut config, CONNECTION, ORG, stub.base_url());
     let (worker_state, recorder) = test_app_state_with_recorded_events(pool.clone(), config);
     drain_linear_adapter_delivery(pool, worker_state).await;
     recorder
@@ -169,21 +169,6 @@ async fn drain_recording(pool: &PgPool, stub: &ProviderStub) -> Arc<RecordingPub
 // =========================================================================
 // Fixtures
 // =========================================================================
-
-/// The connection; [`replica`] declares the app its client is resolved from.
-pub(super) async fn seed_connection(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'org', $2, $3, 'user', $3)",
-    )
-    .bind(CONNECTION)
-    .bind(ORG)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear connection");
-}
 
 /// The workspace OAuth token every Linear call resolves before it reaches HTTP.
 ///
@@ -565,7 +550,6 @@ async fn binding_status(pool: &PgPool) -> Vec<(String, Option<String>, Option<St
 async fn a_created_session_posts_one_heartbeat_and_admits_the_rest(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -600,7 +584,6 @@ async fn a_created_session_posts_one_heartbeat_and_admits_the_rest(pool: PgPool)
 async fn a_created_session_with_no_rule_closes_the_session(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
 
     assert_eq!(deliver(&state, &session_created()).await, StatusCode::OK);
@@ -635,7 +618,6 @@ async fn a_created_session_with_no_rule_closes_the_session(pool: PgPool) {
 async fn provisioning_an_unscoped_session_makes_two_calls_in_order(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -675,7 +657,6 @@ async fn provisioning_an_unscoped_session_makes_two_calls_in_order(pool: PgPool)
 async fn provisioning_a_project_scoped_session_fetches_the_issue_once(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -705,7 +686,6 @@ async fn provisioning_a_project_scoped_session_fetches_the_issue_once(pool: PgPo
 async fn provisioning_moves_the_issue_to_the_start_state_once(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -739,7 +719,6 @@ async fn provisioning_moves_the_issue_to_the_start_state_once(pool: PgPool) {
 async fn provisioning_skips_the_board_move_when_the_issue_is_already_there(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, Some(serde_json::json!({"start_state": "Todo"}))).await;
@@ -766,7 +745,6 @@ async fn provisioning_skips_the_board_move_when_the_issue_is_already_there(pool:
 async fn a_second_provisioning_attempt_creates_no_second_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -797,7 +775,6 @@ async fn a_second_provisioning_attempt_creates_no_second_task(pool: PgPool) {
 async fn a_session_claimed_by_a_concurrent_attempt_creates_no_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -835,7 +812,6 @@ async fn a_session_claimed_by_a_concurrent_attempt_creates_no_task(pool: PgPool)
 async fn a_prompt_heartbeats_once_and_forwards_under_the_activity_id(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -863,7 +839,6 @@ async fn a_prompt_heartbeats_once_and_forwards_under_the_activity_id(pool: PgPoo
 async fn a_prompt_to_a_deactivated_binding_reaches_nothing(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -895,7 +870,6 @@ async fn a_prompt_to_a_deactivated_binding_reaches_nothing(pool: PgPool) {
 async fn an_issue_level_comment_reaches_the_issue_binding_not_the_session(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -944,7 +918,6 @@ async fn an_issue_level_comment_reaches_the_issue_binding_not_the_session(pool: 
 async fn a_reply_to_a_sessions_origin_comment_reaches_and_heartbeats_it(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -995,7 +968,6 @@ async fn a_reply_to_a_sessions_origin_comment_reaches_and_heartbeats_it(pool: Pg
 async fn a_task_bound_twice_to_one_issue_receives_a_comment_once(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -1052,7 +1024,6 @@ async fn a_task_bound_twice_to_one_issue_receives_a_comment_once(pool: PgPool) {
 async fn a_task_does_not_receive_back_its_own_comment(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -1089,7 +1060,6 @@ async fn a_task_does_not_receive_back_its_own_comment(pool: PgPool) {
 async fn an_issue_update_with_no_transition_does_nothing(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -1117,7 +1087,6 @@ async fn an_issue_update_with_no_transition_does_nothing(pool: PgPool) {
 async fn an_issue_transition_persists_status_and_forwards_without_fetching(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -1155,7 +1124,6 @@ async fn an_issue_transition_persists_status_and_forwards_without_fetching(pool:
 async fn an_issue_transition_wakes_the_task_it_forwards_to(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(&state, &pool, None).await;
@@ -1176,7 +1144,6 @@ async fn an_issue_transition_wakes_the_task_it_forwards_to(pool: PgPool) {
 async fn a_terminal_transition_closes_the_task_and_posts_one_response(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(
@@ -1204,7 +1171,6 @@ async fn a_terminal_transition_closes_the_task_and_posts_one_response(pool: PgPo
 async fn a_terminal_transition_publishes_an_enriched_closed_event(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(
@@ -1240,7 +1206,6 @@ async fn a_terminal_transition_publishes_an_enriched_closed_event(pool: PgPool) 
 async fn a_terminal_transition_without_the_flag_leaves_the_task_open(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(
@@ -1272,7 +1237,6 @@ async fn a_terminal_transition_without_the_flag_leaves_the_task_open(pool: PgPoo
 async fn a_status_entry_creates_a_task_and_links_it_back(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -1306,7 +1270,6 @@ async fn a_status_entry_creates_a_task_and_links_it_back(pool: PgPool) {
 async fn a_status_entry_preflight_failure_posts_one_comment_and_stops(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_preflight_failing_repository(&pool).await;
     seed_rule(
@@ -1338,7 +1301,6 @@ async fn a_status_entry_preflight_failure_posts_one_comment_and_stops(pool: PgPo
 async fn a_second_status_entry_creates_no_second_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -1371,7 +1333,6 @@ async fn a_second_status_entry_creates_no_second_task(pool: PgPool) {
 async fn a_status_entry_with_unmet_labels_creates_nothing(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -1411,7 +1372,6 @@ async fn a_status_entry_with_unmet_labels_creates_nothing(pool: PgPool) {
 async fn a_status_notification_closes_the_task_the_same_way(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(

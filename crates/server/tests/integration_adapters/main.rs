@@ -8,7 +8,6 @@
 #[path = "../common/mod.rs"]
 mod common;
 
-mod adapter_connection_delete_test;
 mod adapter_delivery_github_linear_test;
 mod adapter_inbound_delivery_test;
 mod adapter_installation_test;
@@ -28,5 +27,4 @@ mod linear_workflow_test;
 mod loop_run_now_test;
 mod loops_sync_test;
 mod slack_ingress_order_test;
-mod task_reply_connection_test;
 mod task_room_open_test;

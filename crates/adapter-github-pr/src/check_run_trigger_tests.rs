@@ -670,7 +670,8 @@ fn trigger_router(workspaces: MockTriggerWorkspaces) -> GithubPrInboundRouter {
         .acquire_timeout(std::time::Duration::from_millis(100))
         .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/postgres")
         .expect("lazy connect never dials out");
-    let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
+    let connections =
+        moatless_adapter_model::compose::adapter_connections(pool.clone(), &Default::default());
     let loop_graph = moatless_loops::compose::loop_graph(pool);
     let mut users = MockProviderIdentityLink::new();
     users.expect_user_with_login().returning(|_, _| Ok(None));

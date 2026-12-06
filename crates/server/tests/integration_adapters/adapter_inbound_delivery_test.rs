@@ -69,20 +69,6 @@ fn request(
     }
 }
 
-async fn seed_connection(pool: &PgPool, id: &str, adapter_kind: &str, account: &str) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope) \
-         VALUES ($1, $2, 'env', $3, 'user-1', 'global')",
-    )
-    .bind(id)
-    .bind(adapter_kind)
-    .bind(account)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
 /// `(status, attempts, last_error)` for one admitted record.
 async fn record(pool: &PgPool, kind: &str, event_id: &str) -> (String, i32, Option<String>) {
     sqlx::query_as(
@@ -181,8 +167,9 @@ async fn a_redelivered_slack_event_admits_one_unit_of_work(pool: PgPool) {
 /// rather than fail silently seven more times.
 #[sqlx::test]
 async fn work_whose_trigger_was_deleted_goes_terminal_without_burning_the_budget(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
-    seed_connection(&pool, "pc_slack", "slack", "T1").await;
+    let mut config = test_config();
+    common::declare_slack(&mut config, "pc_slack", "T1");
+    let state = test_app_state_with_adapters(pool.clone(), config);
 
     state
         .adapter_delivery

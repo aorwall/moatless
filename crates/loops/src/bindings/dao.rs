@@ -801,18 +801,6 @@ mod tests {
 
     use super::PgTaskBindingDao;
 
-    async fn dao(pool: PgPool) -> PgTaskBindingDao {
-        sqlx::query(
-            r#"INSERT INTO adapter_connections
-                   (id, adapter_kind, connection_kind, external_account_id, created_by, scope)
-               VALUES ('ac_reason', 'github_pr', 'app', 'acme', 'user-1', 'global')"#,
-        )
-        .execute(&pool)
-        .await
-        .unwrap();
-        PgTaskBindingDao::new(pool)
-    }
-
     fn row(metadata: serde_json::Value) -> TaskBinding {
         let now = Utc::now();
         TaskBinding {
@@ -845,7 +833,7 @@ mod tests {
     /// creator, and a later comment does not narrow it back.
     #[sqlx::test]
     async fn a_rebind_keeps_the_strongest_reason(pool: PgPool) {
-        let dao = dao(pool).await;
+        let dao = PgTaskBindingDao::new(pool);
         dao.upsert(&row(serde_json::json!({ "bind_reason": "commenter" })))
             .await
             .unwrap();
@@ -865,7 +853,7 @@ mod tests {
     /// its task's next comment records no reason on it.
     #[sqlx::test]
     async fn a_row_without_a_reason_is_not_narrowed_by_a_comment(pool: PgPool) {
-        let dao = dao(pool).await;
+        let dao = PgTaskBindingDao::new(pool);
         dao.upsert(&row(serde_json::json!({ "filter_user_id": null })))
             .await
             .unwrap();
@@ -883,7 +871,7 @@ mod tests {
     /// Each comment adds what a reply to it carries; none replaces another's.
     #[sqlx::test]
     async fn reply_keys_accumulate(pool: PgPool) {
-        let dao = dao(pool).await;
+        let dao = PgTaskBindingDao::new(pool);
         dao.upsert(&row(serde_json::json!({
             "bind_reason": "commenter",
             "reply_keys": ["k:1", "k:2"],
@@ -915,7 +903,7 @@ mod tests {
     /// pull request opts that row in, and a later bind without it keeps it in.
     #[sqlx::test]
     async fn a_rebind_opts_in_to_close_and_never_out(pool: PgPool) {
-        let dao = dao(pool).await;
+        let dao = PgTaskBindingDao::new(pool);
         dao.upsert(&row(serde_json::json!({ "bind_reason": "commenter" })))
             .await
             .unwrap();
@@ -938,7 +926,7 @@ mod tests {
     /// the `pull_request` key, and a rebind under it folds into that row.
     #[sqlx::test]
     async fn a_legacy_pull_request_row_is_found_and_kept_under_the_new_key(pool: PgPool) {
-        let dao = dao(pool).await;
+        let dao = PgTaskBindingDao::new(pool);
         let legacy = dao.upsert(&row(serde_json::json!({}))).await.unwrap();
         let new_key = "github:github.com/acme/widgets#1";
         let found = dao
@@ -971,7 +959,7 @@ mod tests {
     #[sqlx::test]
     async fn an_unchanged_status_tells_no_reader(pool: PgPool) {
         use moatless_core::change_feed::pull_requests::host_changes;
-        let dao = dao(pool.clone()).await;
+        let dao = PgTaskBindingDao::new(pool.clone());
         let bound = dao.upsert(&row(serde_json::json!({}))).await.unwrap();
         let before = host_changes(&pool).await.unwrap();
         let raw = serde_json::json!({ "checks_state": "pending" });

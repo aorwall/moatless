@@ -74,6 +74,13 @@ fn event(external_event_id: &str, text: &str) -> serde_json::Value {
     })
 }
 
+/// A test config declaring the Slack connection the bound thread belongs to.
+fn config() -> moatless_core::config::Config {
+    let mut config = test_config();
+    common::declare_slack(&mut config, CONNECTION, "T1");
+    config
+}
+
 /// A Task already bound to one Slack thread, on a Loop that holds inbound
 /// events for `window` seconds.
 async fn seed_bound_thread(state: &AppState, pool: &PgPool, window: i32) {
@@ -82,17 +89,6 @@ async fn seed_bound_thread(state: &AppState, pool: &PgPool, window: i32) {
     task_fixtures::seed_task(pool, &make_task_row(TASK, USER_1))
         .await
         .expect("seed task");
-
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'slack', 'env', 'T1', $2, 'user', $2)",
-    )
-    .bind(CONNECTION)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Slack connection");
 
     let now = Utc::now();
     moatless_loops::loops::test_support::upsert_subscription(
@@ -291,7 +287,7 @@ async fn delivered_messages(pool: &PgPool) -> Vec<String> {
 /// one turn per event.
 #[sqlx::test]
 async fn two_events_inside_one_window_reach_the_task_as_one_message(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 60).await;
 
     route(
@@ -334,7 +330,7 @@ async fn two_events_inside_one_window_reach_the_task_as_one_message(pool: PgPool
 /// reach the buffer at all.
 #[sqlx::test]
 async fn a_loop_with_the_window_at_zero_delivers_each_event_on_its_own(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 0).await;
 
     route(
@@ -365,7 +361,7 @@ async fn a_loop_with_the_window_at_zero_delivers_each_event_on_its_own(pool: PgP
 /// A notice that is not part of a burst is not held for the Loop's window.
 #[sqlx::test]
 async fn an_event_that_does_not_arrive_in_bursts_is_delivered_at_once(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 60).await;
 
     route_payloads(
@@ -388,7 +384,7 @@ async fn an_event_that_does_not_arrive_in_bursts_is_delivered_at_once(pool: PgPo
 async fn an_event_that_does_not_arrive_in_bursts_joins_the_window_open_on_its_binding(
     pool: PgPool,
 ) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 60).await;
 
     // Two calls: one worker run claims both at once, in either order, and a
@@ -431,7 +427,7 @@ async fn an_event_that_does_not_arrive_in_bursts_joins_the_window_open_on_its_bi
 /// made while a turn runs (`hold_queued`) leaves it pending.
 #[sqlx::test]
 async fn an_adapter_message_waits_for_the_active_turn_to_end(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 0).await;
 
     route(
@@ -459,7 +455,7 @@ async fn an_adapter_message_waits_for_the_active_turn_to_end(pool: PgPool) {
 /// Subscription is gone still works.
 #[sqlx::test]
 async fn a_loop_deactivated_inside_its_window_still_delivers(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 60).await;
 
     route(
@@ -496,7 +492,7 @@ async fn a_loop_deactivated_inside_its_window_still_delivers(pool: PgPool) {
 /// and the flusher must drop the events rather than resurrect it.
 #[sqlx::test]
 async fn events_buffered_for_a_binding_that_closed_are_dropped(pool: PgPool) {
-    let state = test_app_state_with_adapters(pool.clone(), test_config());
+    let state = test_app_state_with_adapters(pool.clone(), config());
     seed_bound_thread(&state, &pool, 60).await;
 
     route(

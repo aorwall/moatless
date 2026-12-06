@@ -75,6 +75,25 @@ fn routing(pool: PgPool, status: TaskStatus) -> Arc<RoutingService> {
     )
 }
 
+/// Slack connection `pc_test` for workspace `T1`.
+fn declared() -> moatless_core::declared_connections::DeclaredConnections {
+    use moatless_core::declared_connections::{
+        DeclaredConnection, DeclaredConnections, DeclaredProvider, SlackConnection,
+    };
+    DeclaredConnections {
+        entries: vec![DeclaredConnection {
+            key: "pc_test".into(),
+            previous_ids: vec![],
+            run_as: None,
+            provider: DeclaredProvider::Slack(SlackConnection {
+                workspace: "T1".into(),
+                bot_token: "unused".into(),
+                signing_secret: "unused".into(),
+            }),
+        }],
+    }
+}
+
 fn router(
     pool: PgPool,
     tasks: MockTaskReader,
@@ -83,7 +102,8 @@ fn router(
 ) -> Arc<RoutingService> {
     let mut message_send = MockMessageAcceptor::new();
     message_send.expect_accept().returning(|_| Ok(()));
-    let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
+    let connections =
+        moatless_adapter_model::compose::adapter_connections(pool.clone(), &declared());
     crate::compose::loop_graph(pool).routing(crate::compose::RoutingInputs {
         adapter_connections: connections.routing(),
         own_events: Arc::new(crate::bindings::own_events::OwnEvents::new(
@@ -245,16 +265,8 @@ fn message(text: &str) -> InboundMessage {
     }
 }
 
-/// Write the connection and Loop rows a Binding references.
-async fn seed(pool: &PgPool, routing: &RoutingService) {
-    sqlx::query(
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by, scope)
-           VALUES ('pc_test', 'slack', 'workspace', 'T1', 'alice', 'global')"#,
-    )
-    .execute(pool)
-    .await
-    .unwrap();
+/// Write the Loop row a Binding references.
+async fn seed(routing: &RoutingService) {
     routing
         .loops
         .upsert_subscription(&ongoing(None))
@@ -312,7 +324,7 @@ async fn events_in_two_threads_open_one_ongoing_task(pool: PgPool) {
         opener,
         Arc::new(AcceptingWaker),
     );
-    seed(&pool, &routing).await;
+    seed(&routing).await;
     let stale = ongoing(None);
 
     let first = route(&routing, &stale, THREAD_A).await.unwrap();
@@ -338,7 +350,7 @@ async fn bound_after_an_event_on_a_held_thread(
         MockTaskOpener::new(),
         Arc::new(AcceptingWaker),
     );
-    seed(&pool, &routing).await;
+    seed(&routing).await;
     let subscription = ongoing(Some("task-ongoing"));
     routing
         .task_bindings
@@ -395,7 +407,7 @@ async fn a_footer_naming_another_task_does_not_bind_it(pool: PgPool) {
         MockTaskOpener::new(),
         Arc::new(AcceptingWaker),
     );
-    seed(&pool, &routing).await;
+    seed(&routing).await;
     let subscription = ongoing(Some("task-a"));
     routing
         .task_bindings

@@ -1,7 +1,7 @@
-//! Adapter connections: which external account an Adapter speaks for, and who
-//! may say so.
+//! Adapter connections: which external account an Adapter speaks for, as
+//! Helm's `connections` declares them.
 //!
-//! Two authorities run over the same rows and stay apart:
+//! Two authorities run over the same set and stay apart:
 //! [`AdapterConnections`] runs every operation under a viewer's
 //! `ScopeContext`; [`ConnectionRouting`] runs unscoped, where an inbound
 //! event, not a session, decides the tenant.
@@ -11,6 +11,8 @@
 
 #[cfg(feature = "postgres")]
 pub(crate) mod dao;
+#[cfg(feature = "postgres")]
+pub(crate) mod declared;
 #[cfg(feature = "postgres")]
 mod operations;
 mod ports;

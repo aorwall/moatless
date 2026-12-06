@@ -371,8 +371,10 @@ _Avoid_: provider, integration (for the type)
 
 **Adapter connection**:
 A configured, credentialed installation of an Adapter (webhook secret, transport
-config). Stored in the `integration_connections` table.
-_Avoid_: integration connection (the table name), bare "connection"
+config), one per account an entry in Helm's `connections` names. Held in memory
+from that config; its id is the entry's `key`, and a row naming an id no entry
+declares reads as a connection that is gone.
+_Avoid_: integration connection, bare "connection"
 
 **Adapter App**:
 Installation-wide credentials and configuration that let an Adapter connect to

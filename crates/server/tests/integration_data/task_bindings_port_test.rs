@@ -16,12 +16,10 @@ use sqlx::PgPool;
 use moatless_backend::state::AppState;
 use moatless_loops::bindings::test_support::upsert_binding;
 use moatless_tasks::task::test_support as task_fixtures;
-use moatless_types::access_control::Scope;
-use moatless_types::adapter::AdapterConnection;
 use moatless_types::adapter::TaskBinding;
 use moatless_workspaces::compose;
 
-use common::{USER_1, make_repository_row, make_task_row, test_app_state, user_scope};
+use common::{USER_1, make_repository_row, make_task_row, user_scope};
 
 /// Seed the team + repository a task's FKs require, then the task itself.
 async fn seed_task(pool: &PgPool, task_id: &str, user_id: &str) {
@@ -34,30 +32,13 @@ async fn seed_task(pool: &PgPool, task_id: &str, user_id: &str) {
         .expect("seed task row");
 }
 
-/// Write an `adapter_connections` row through the injected port and return its
-/// id. `task_bindings.connection_id` has an FK onto this table.
-async fn seed_connection(state: &AppState, id: &str, user_id: &str) -> String {
-    let now = Utc::now();
-    let row = AdapterConnection {
-        id: id.to_string(),
-        adapter_kind: AdapterKind::Github,
-        connection_kind: "org_webhook".to_string(),
-        scope_value: "acme".to_string(),
-        credential_ref: None,
-        webhook_secret: None,
-        transport_config: serde_json::json!({}),
-        created_by: user_id.to_string(),
-        scope: Scope::User,
-        owner_user_id: Some(user_id.to_string()),
-        created_at: now,
-        updated_at: now,
-    };
-    state
-        .adapter_connections
-        .save(&user_scope(user_id), &row)
-        .await
-        .expect("upsert adapter connection through the port")
-        .id
+const CONNECTION: &str = "pc-1";
+
+/// A state declaring GitHub connection [`CONNECTION`] for `acme`.
+fn state(pool: &PgPool) -> AppState {
+    let mut config = common::test_config();
+    common::declare_github(&mut config, CONNECTION, "acme");
+    common::test_app_state_with_config(pool.clone(), config, false)
 }
 
 fn binding(id: &str, task_id: &str, connection_id: &str, subject_key: &str) -> TaskBinding {
@@ -102,8 +83,8 @@ async fn is_active(pool: &PgPool, binding_id: &str) -> bool {
 async fn deactivate_for_task_through_the_operation_is_task_scoped_and_idempotent(pool: PgPool) {
     seed_task(&pool, "task-keep", USER_1).await;
     seed_task(&pool, "task-close", USER_1).await;
-    let state = test_app_state(pool.clone());
-    let connection_id = seed_connection(&state, "pc-1", USER_1).await;
+    let state = state(&pool);
+    let connection_id = CONNECTION;
 
     for (id, task_id, subject) in [
         ("tb-keep", "task-keep", "acme/web#1"),
@@ -112,7 +93,7 @@ async fn deactivate_for_task_through_the_operation_is_task_scoped_and_idempotent
     ] {
         upsert_binding(
             &state.task_bindings,
-            &binding(id, task_id, &connection_id, subject),
+            &binding(id, task_id, connection_id, subject),
         )
         .await
         .expect("upsert binding through the port");
@@ -146,14 +127,14 @@ async fn deactivate_for_task_through_the_operation_is_task_scoped_and_idempotent
 async fn a_bind_routes_again_after_unbind_but_not_after_deactivate(pool: PgPool) {
     seed_task(&pool, "task-unbound", USER_1).await;
     seed_task(&pool, "task-parked", USER_1).await;
-    let state = test_app_state(pool.clone());
-    let connection_id = seed_connection(&state, "pc-1", USER_1).await;
+    let state = state(&pool);
+    let connection_id = CONNECTION;
 
     let rows = [("tb-unbound", "task-unbound"), ("tb-parked", "task-parked")];
     for (id, task_id) in rows {
         upsert_binding(
             &state.task_bindings,
-            &binding(id, task_id, &connection_id, "acme/web#7"),
+            &binding(id, task_id, connection_id, "acme/web#7"),
         )
         .await
         .expect("upsert binding through the port");
@@ -175,7 +156,7 @@ async fn a_bind_routes_again_after_unbind_but_not_after_deactivate(pool: PgPool)
     for (id, task_id) in rows {
         upsert_binding(
             &state.task_bindings,
-            &binding(id, task_id, &connection_id, "acme/web#7"),
+            &binding(id, task_id, connection_id, "acme/web#7"),
         )
         .await
         .expect("re-bind the same subject through the port");
@@ -196,9 +177,9 @@ async fn a_bind_routes_again_after_unbind_but_not_after_deactivate(pool: PgPool)
 #[sqlx::test]
 async fn a_muted_watch_holds_across_a_rebind(pool: PgPool) {
     seed_task(&pool, "task-muted", USER_1).await;
-    let state = test_app_state(pool.clone());
-    let connection_id = seed_connection(&state, "pc-1", USER_1).await;
-    let row = binding("tb-muted", "task-muted", &connection_id, "acme/web#7");
+    let state = state(&pool);
+    let connection_id = CONNECTION;
+    let row = binding("tb-muted", "task-muted", connection_id, "acme/web#7");
     upsert_binding(&state.task_bindings, &row)
         .await
         .expect("upsert binding through the port");
@@ -228,16 +209,16 @@ async fn a_muted_watch_holds_across_a_rebind(pool: PgPool) {
     assert!(listed.iter().all(|binding| !binding.watching));
 }
 
-/// The adapter-connection port resolves the row it just wrote by both of the
+/// The adapter-connection port resolves the declared connection by both of the
 /// lookups handlers use (`get` under a viewer, and `by_external_account`).
 #[sqlx::test]
 async fn adapter_connection_port_round_trips_a_connection(pool: PgPool) {
-    let state = test_app_state(pool.clone());
-    let connection_id = seed_connection(&state, "pc-1", USER_1).await;
+    let state = state(&pool);
+    let connection_id = CONNECTION;
 
     let by_id = state
         .adapter_connections
-        .get(&user_scope(USER_1), &connection_id)
+        .get(&user_scope(USER_1), connection_id)
         .await
         .expect("get through the port")
         .expect("connection row");

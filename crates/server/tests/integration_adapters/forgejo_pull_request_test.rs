@@ -379,7 +379,9 @@ async fn a_task_comment_on_a_repository_its_workspace_does_not_place_is_refused(
 async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
     seed(&pool, "ws-fj").await;
     common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1").await;
-    let mut state = common::test_app_state(pool.clone());
+    let mut config = common::test_config();
+    common::declare_forgejo(&mut config, "fj", HOST);
+    let mut state = common::test_app_state_with_config(pool.clone(), config, false);
     state.source_control = FakeForgejo::drivers(false).0;
 
     let created = <PullRequestService as axum::extract::FromRef<_>>::from_ref(&state)
@@ -404,9 +406,8 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
     let binding_id = created.binding_id.unwrap();
     let row = sqlx::query(
         "SELECT b.task_id, b.adapter_kind, b.subject_kind, b.subject_key, \
-                b.destination_config ->> 'url' AS url, c.external_account_id \
-         FROM task_bindings b JOIN adapter_connections c ON c.id = b.connection_id \
-         WHERE b.id = $1",
+                b.destination_config ->> 'url' AS url, b.connection_id \
+         FROM task_bindings b WHERE b.id = $1",
     )
     .bind(&binding_id)
     .fetch_one(&pool)
@@ -423,5 +424,5 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
         row.get::<String, _>("url"),
         format!("https://{HOST}/acme/api/pulls/7")
     );
-    assert_eq!(row.get::<String, _>("external_account_id"), HOST);
+    assert_eq!(row.get::<String, _>("connection_id"), "fj");
 }

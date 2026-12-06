@@ -1,7 +1,6 @@
 //! Adapter connection and binding commands.
 
 use clap::Subcommand;
-use moatless_api_schemas::adapters::CreateAdapterConnectionRequest;
 use moatless_api_schemas::bindings::CreateTaskBindingRequest;
 use moatless_api_schemas::enums::AdapterKind;
 
@@ -32,23 +31,10 @@ pub enum AdaptersAction {
 
 #[derive(Subcommand)]
 pub enum ConnectionAction {
-    /// List adapter connections
+    /// List the adapter connections Helm's `connections` declares
     List {
         #[arg(long)]
         adapter: Option<String>,
-    },
-    /// Create or update an adapter connection
-    Create {
-        #[arg(long)]
-        adapter: String,
-        #[arg(long)]
-        external_account_id: String,
-        #[arg(long)]
-        connection_kind: Option<String>,
-        #[arg(long)]
-        webhook_secret: Option<String>,
-        #[arg(long)]
-        transport_config: Option<String>,
     },
 }
 
@@ -144,27 +130,6 @@ async fn run_connections(
                         item.id, item.adapter_kind, item.connection_kind, item.external_account_id
                     );
                 }
-            });
-        }
-        ConnectionAction::Create {
-            adapter,
-            external_account_id,
-            connection_kind,
-            webhook_secret,
-            transport_config,
-        } => {
-            let req = CreateAdapterConnectionRequest {
-                adapter_kind: parse_adapter_kind(&adapter)?,
-                connection_kind,
-                external_account_id,
-                webhook_secret,
-                source_name: None,
-                transport_config: parse_json_opt(transport_config.as_deref())?,
-                scope: None,
-            };
-            let created = client.api().create_adapter_connection(&req).await?;
-            output::emit(json, &created, || {
-                println!("Connection upserted: {}", created.id);
             });
         }
     }

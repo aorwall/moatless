@@ -24,7 +24,7 @@ use sqlx::PgPool;
 use sqlx::Row;
 use tokio_util::sync::CancellationToken;
 
-use common::{declare_linear_app, test_app_state_with_adapters};
+use common::{declare_github, declare_linear, test_app_state_with_adapters};
 
 /// Where a Linear API client would point if one of these handlers made a call.
 ///
@@ -32,11 +32,25 @@ use common::{declare_linear_app, test_app_state_with_adapters};
 /// nothing listens here, so an unexpected call fails fast instead of hanging.
 const UNREACHABLE_LINEAR_API: &str = "http://127.0.0.1:1";
 
-/// A test config declaring the Linear app every Linear handler needs.
+/// A test config declaring the connections every handler's "does this still
+/// exist?" guard looks for, and the Linear app every Linear handler needs.
 fn test_config() -> moatless_core::config::Config {
     let mut config = common::test_config();
-    declare_linear_app(&mut config, UNREACHABLE_LINEAR_API);
+    declare_github(&mut config, CONNECTION_ID, "acme");
+    declare_linear(
+        &mut config,
+        LINEAR_CONNECTION_ID,
+        "org-1",
+        UNREACHABLE_LINEAR_API,
+    );
     config
+}
+
+/// The GitHub connection acts as `user-1`, whose token is seeded, as a declared
+/// `runAs` makes it.
+fn acting_as_user_1(state: AppState) -> AppState {
+    state.connection_routing.set_run_as(CONNECTION_ID, "user-1");
+    state
 }
 
 const CONNECTION_ID: &str = "conn-github-1";
@@ -46,27 +60,6 @@ const GITHUB_PR_MESSAGE: &str = "github.pr_message";
 const GITHUB_CLOSE: &str = "github.close";
 const GITHUB_POST_MERGE: &str = "github.post_merge";
 const GITHUB_MERGE_CONFLICT: &str = "github.merge_conflict";
-
-/// The tenant fixtures every handler needs to get past its "does this still
-/// exist?" guards: the `adapter_connections` row; [`test_config`] declares
-/// Linear's app.
-async fn seed_connection(pool: &PgPool, id: &str, adapter_kind: &str, account: &str) {
-    sqlx::query(
-        // `owner_user_id` is not decoration: a user-scoped connection without
-        // one violates `adapter_connections_owner_scope_chk`.
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by, scope,
-                owner_user_id)
-           VALUES ($1, $2, 'org', $3, 'user-1', 'user', 'user-1')
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .bind(id)
-    .bind(adapter_kind)
-    .bind(account)
-    .execute(pool)
-    .await
-    .expect("seed integration connection");
-}
 
 fn github_context(connection_id: &str) -> serde_json::Value {
     serde_json::json!({
@@ -370,9 +363,6 @@ async fn every_admitted_kind_is_executed_by_the_process_that_comes_after_the_cra
     };
     common::seed_github_token(&pool, "user-1").await;
 
-    seed_connection(&pool, CONNECTION_ID, "github", "acme").await;
-    seed_connection(&pool, LINEAR_CONNECTION_ID, "linear", "org-1").await;
-
     let requests = every_kind(CONNECTION_ID, LINEAR_CONNECTION_ID);
     let kinds: Vec<(&'static str, String)> = requests
         .iter()
@@ -380,7 +370,8 @@ async fn every_admitted_kind_is_executed_by_the_process_that_comes_after_the_cra
         .collect();
 
     {
-        let admitting = test_app_state_with_adapters(pool.clone(), credentialed());
+        let admitting =
+            acting_as_user_1(test_app_state_with_adapters(pool.clone(), credentialed()));
         for request in requests {
             let kind = request.kind;
             assert_eq!(
@@ -397,7 +388,7 @@ async fn every_admitted_kind_is_executed_by_the_process_that_comes_after_the_cra
         // in memory survives; only the rows do.
     }
 
-    let recovering = test_app_state_with_adapters(pool.clone(), credentialed());
+    let recovering = acting_as_user_1(test_app_state_with_adapters(pool.clone(), credentialed()));
     let pool_for_check = pool.clone();
     let kinds_for_check = kinds.clone();
     let finished = run_worker_until(&recovering, Duration::from_secs(30), async || {
@@ -435,7 +426,6 @@ async fn every_admitted_kind_is_executed_by_the_process_that_comes_after_the_cra
 /// one permanent failure can't poison the others' retries.
 #[sqlx::test]
 async fn a_redelivered_github_webhook_produces_no_second_unit_of_work(pool: PgPool) {
-    seed_connection(&pool, CONNECTION_ID, "github", "acme").await;
     let state = test_app_state_with_adapters(pool.clone(), test_config());
 
     let mut message = github_context(CONNECTION_ID);
@@ -537,7 +527,6 @@ async fn a_redelivered_github_webhook_produces_no_second_unit_of_work(pool: PgPo
 /// session collapses.
 #[sqlx::test]
 async fn a_redelivered_linear_session_produces_no_second_unit_of_work(pool: PgPool) {
-    seed_connection(&pool, LINEAR_CONNECTION_ID, "linear", "org-1").await;
     let state = test_app_state_with_adapters(pool.clone(), test_config());
 
     let session_request = |session_id: &str| AdapterDeliveryRequest {
@@ -598,7 +587,6 @@ async fn a_redelivered_linear_session_produces_no_second_unit_of_work(pool: PgPo
 /// records here share a delivery identity, so only the kind keeps them apart.
 #[sqlx::test]
 async fn a_permanently_failing_linear_kind_leaves_its_siblings_budget_alone(pool: PgPool) {
-    seed_connection(&pool, LINEAR_CONNECTION_ID, "linear", "org-1").await;
     let state = test_app_state_with_adapters(pool.clone(), test_config());
     let event_id = "Comment:create:comment-1";
 
@@ -676,7 +664,6 @@ async fn a_permanently_failing_linear_kind_leaves_its_siblings_budget_alone(pool
 /// can rescue it from sitting `claimed` forever.
 #[sqlx::test]
 async fn a_linear_delivery_interrupted_mid_execution_is_retried(pool: PgPool) {
-    seed_connection(&pool, LINEAR_CONNECTION_ID, "linear", "org-1").await;
     let state = test_app_state_with_adapters(pool.clone(), test_config());
     let event_id = "AgentSessionEvent:prompted:activity-1";
 
@@ -737,7 +724,7 @@ async fn a_linear_delivery_interrupted_mid_execution_is_retried(pool: PgPool) {
 /// that never arrived is the failure this seam exists to surface.
 #[sqlx::test]
 async fn work_that_can_never_succeed_stops_at_a_terminal_state(pool: PgPool) {
-    // Deliberately no connection row: the tenant was deleted between the
+    // Deliberately an undeclared connection: the tenant was deleted between the
     // acknowledgment and the execution.
     let state = test_app_state_with_adapters(pool.clone(), test_config());
 

@@ -211,7 +211,8 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let repository_reader = moatless_workspaces::compose::repository_reader(pool.clone());
     let plugins = moatless_workspaces::compose::plugins(pool.clone());
 
-    let connections = moatless_adapter_model::compose::adapter_connections(pool.clone());
+    let connections =
+        moatless_adapter_model::compose::adapter_connections(pool.clone(), &config.connections);
 
     let pairing = moatless_identity::compose::device_pairing(pool.clone());
 

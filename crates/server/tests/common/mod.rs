@@ -186,32 +186,98 @@ pub fn linear_config(webhook_secret: Option<&str>, api_base_url: Option<&str>) -
     }
 }
 
-/// Declares the Linear connection every Linear API call resolves its client
-/// from, pointed at `api_base_url`.
+/// Declares Linear connection `key` for `organization`, its API at
+/// `api_base_url`. Set [`linear_config`] first: its webhook secret is the
+/// connection's, and without one every signed delivery is `SignatureInvalid`.
 ///
-/// Without it `api_for_connection` returns `None` and every Linear emitter
-/// skips the call best-effort, so a test setting only [`linear_config`] makes
-/// no calls and any API-call budget it asserts is vacuous.
+/// Without this, Linear emitters skip their calls, so an API-call budget a
+/// test asserts is vacuous.
 #[allow(dead_code, reason = "not every test binary uses it")]
-pub fn declare_linear_app(config: &mut Config, api_base_url: &str) {
-    use moatless_core::declared_connections::{
-        DeclaredConnection, DeclaredProvider, LinearConnection, LinearOAuth,
-    };
-    config.connections.entries.push(DeclaredConnection {
-        key: "linear".into(),
-        previous_ids: vec![],
-        run_as: None,
-        provider: DeclaredProvider::Linear(LinearConnection {
-            organization: "linear-test".into(),
+pub fn declare_linear(config: &mut Config, key: &str, organization: &str, api_base_url: &str) {
+    use moatless_core::declared_connections::{DeclaredProvider, LinearConnection, LinearOAuth};
+    declare_connection(
+        config,
+        key,
+        DeclaredProvider::Linear(LinearConnection {
+            organization: organization.into(),
             oauth: LinearOAuth {
                 callback_url: "http://localhost/callback".into(),
                 client_id: "client-id".into(),
                 client_secret: "client-secret".into(),
                 api_base_url: Some(api_base_url.into()),
             },
-            webhook_secret: "unused".into(),
+            webhook_secret: config
+                .linear
+                .webhook_secret
+                .clone()
+                .unwrap_or_else(|| "unused".into()),
         }),
-    });
+    );
+}
+
+/// Declares GitHub connection `key` for `organization`.
+#[allow(dead_code, reason = "not every test binary uses it")]
+pub fn declare_github(config: &mut Config, key: &str, organization: &str) {
+    use moatless_core::declared_connections::{DeclaredProvider, GithubConnection};
+    declare_connection(
+        config,
+        key,
+        DeclaredProvider::Github(GithubConnection {
+            host: "github.com".into(),
+            organizations: vec![organization.into()],
+            webhook_secret: None,
+        }),
+    );
+}
+
+/// Declares Slack connection `key` for `workspace`.
+#[allow(dead_code, reason = "not every test binary uses it")]
+pub fn declare_slack(config: &mut Config, key: &str, workspace: &str) {
+    use moatless_core::declared_connections::{DeclaredProvider, SlackConnection};
+    declare_connection(
+        config,
+        key,
+        DeclaredProvider::Slack(SlackConnection {
+            workspace: workspace.into(),
+            bot_token: "unused".into(),
+            signing_secret: "unused".into(),
+        }),
+    );
+}
+
+/// Declares Forgejo connection `key` for `host`, with no bot.
+#[allow(dead_code, reason = "not every test binary uses it")]
+pub fn declare_forgejo(config: &mut Config, key: &str, host: &str) {
+    use moatless_core::declared_connections::{DeclaredProvider, ForgejoConnection};
+    declare_connection(
+        config,
+        key,
+        DeclaredProvider::Forgejo(ForgejoConnection {
+            host: host.into(),
+            oauth: None,
+            bot: None,
+            webhook_secret: "unused".into(),
+            organizations: vec![],
+            ca_bundle_pem: None,
+        }),
+    );
+}
+
+#[allow(dead_code, reason = "not every test binary uses it")]
+fn declare_connection(
+    config: &mut Config,
+    key: &str,
+    provider: moatless_core::declared_connections::DeclaredProvider,
+) {
+    config
+        .connections
+        .entries
+        .push(moatless_core::declared_connections::DeclaredConnection {
+            key: key.into(),
+            previous_ids: vec![],
+            run_as: None,
+            provider,
+        });
 }
 
 /// Minimal Config for tests — no env vars needed.

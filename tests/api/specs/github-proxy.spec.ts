@@ -26,7 +26,6 @@ import {
   MockGithub,
 } from '../../shared/mock-github'
 import { missingCapability } from '../../shared/profile'
-import { scopedSlug } from '../../shared/run-scope'
 import { expect, test } from '../fixtures/api-fixtures'
 
 const UNKNOWN_TASK = 'task-does-not-exist'
@@ -103,11 +102,10 @@ test.describe('Standalone: GitHub proxy binds the task', () => {
 
     // The proxy resolves a token from the connection that owns the org, and
     // the trigger is what matches events for `owner/repo` back to it.
-    const owner = scopedSlug('mockorg')
+    const owner = (await api.declaredConnection('github')).externalAccountId
     const repo = 'mockrepo'
     const fixture = await api.createTaskTriggerFixture({
       adapterKind: 'github',
-      connectionKind: 'github_org',
       sourceId: owner,
       sourceMatcher: `${owner}/${repo}`,
       workspaceId: (await api.ensureTemplateWorkspace()).id,

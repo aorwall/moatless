@@ -657,14 +657,6 @@ impl ApiClient {
         self.get(&format!("/api/v1/adapters/connections{qs}")).await
     }
 
-    /// POST /api/v1/adapters/connections
-    pub async fn create_adapter_connection(
-        &self,
-        req: &moatless_api_schemas::adapters::CreateAdapterConnectionRequest,
-    ) -> Result<moatless_api_schemas::adapters::AdapterConnectionResponse, ApiError> {
-        self.post("/api/v1/adapters/connections", req).await
-    }
-
     /// POST /api/v1/adapters/send
     pub async fn adapter_send(
         &self,

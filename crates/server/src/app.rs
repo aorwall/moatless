@@ -79,6 +79,12 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // receives ports from here rather than building its own.
     let s3_client = crate::compose::infrastructure::init_s3(&config).await;
     let ports: Ports = compose(db_pool.clone(), &config, s3_client.clone());
+    crate::compose::adapter_config::prepare_declared_connections(
+        &config,
+        &ports,
+        config.database.run_migrations,
+    )
+    .await?;
     // A shadow backend (`run_migrations` off) shares the real deployment's
     // database but not its Helm values, so it would disable every declared
     // plugin there.

@@ -67,17 +67,16 @@ See [Loops](../guides/loops.md) for the LOOP.md file itself.
 
 ### Repositories and adapters
 
-The page shows the registered repositories and the adapter connections, such as Slack and Linear, and lets you connect a repository or change a connection.
+The page shows the registered repositories and the adapter connections, such as Slack and Linear, and lets you connect a repository. Connections are declared in Helm's `connections`, so the page only lists them.
 
 ```bash
 moat repos create --name <name> --git-url <https-url> --branch main
 moat repos import --org <org> --dry-run
 moat adapters list
 moat adapters connections list
-moat adapters connections create --help
 ```
 
-`moat adapters connections create` creates or updates a connection, so read its `--help` for the fields of the adapter you are setting up. Removing a repository (`moat repos delete <id> --yes`) cannot be undone from the page, so the agent should ask before it acts.
+Removing a repository (`moat repos delete <id> --yes`) cannot be undone from the page, so the agent should ask before it acts.
 
 ## How the page works
 

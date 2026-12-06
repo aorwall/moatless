@@ -11,6 +11,9 @@ use crate::common;
 use chrono::Utc;
 use sqlx::{PgPool, Row};
 
+use moatless_adapter_model::test_support::UNREACHABLE_BASE;
+use moatless_backend::state::AppState;
+use moatless_core::config::Config;
 use moatless_core::http_auth::AuthUser;
 use moatless_loops::loops::models::ManagedLoopUpsert;
 use moatless_loops::loops::models::NewScheduleSource;
@@ -37,43 +40,11 @@ fn auth(user_id: &str) -> AuthUser {
     }
 }
 
-async fn insert_github_connection(pool: &PgPool, owner: &str) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'github', 'github_app', $2, 'user-1', 'user', 'user-1')",
-    )
-    .bind(format!("conn_{owner}"))
-    .bind(owner)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
-async fn insert_slack_connection(pool: &PgPool, team_id: &str) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'slack', 'slack_bot', $2, 'user-1', 'user', 'user-1')",
-    )
-    .bind(format!("conn_{team_id}"))
-    .bind(team_id)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
-async fn insert_linear_connection(pool: &PgPool, org_id: &str) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'linear_oauth', $2, 'user-1', 'user', 'user-1')",
-    )
-    .bind(format!("conn_{org_id}"))
-    .bind(org_id)
-    .execute(pool)
-    .await
-    .unwrap();
+/// A replica whose `declare` names the connections its Loops resolve against.
+fn state_declaring(pool: &PgPool, declare: impl FnOnce(&mut Config)) -> AppState {
+    let mut config = common::test_config();
+    declare(&mut config);
+    common::test_app_state_with_config(pool.clone(), config, false)
 }
 
 const GITHUB_LOOP: &str = "---\non: github_pr\nname: Java Review\nagentProfile: claude-code\ntags: [review]\nskills: [java-review, e2e-testing]\n---\n\nReview this PR.\n";
@@ -94,12 +65,11 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
     // make_repository_row uses https://github.com/test/{id}.git -> org "test".
-    insert_github_connection(&pool, "test").await;
     insert_manual_loop(&pool, "tr_manual_1", "manual one", "ws-1")
         .await
         .unwrap();
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
 
     let loops = vec![
@@ -334,9 +304,10 @@ async fn sync_creates_slack_loop(pool: PgPool) {
     let repo = make_repository_row("repo-slack", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_slack_connection(&pool, "T0000000001").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| {
+        common::declare_slack(c, "conn_T0000000001", "T0000000001");
+    });
     let auth = auth("user-1");
 
     let loops = vec![parse_loop(SLACK_LOOP, "e2e-triage").unwrap()];
@@ -390,9 +361,10 @@ async fn sync_creates_linear_loop(pool: PgPool) {
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
     // Single linear connection — resolved without an explicit teamId.
-    insert_linear_connection(&pool, "org-acme").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| {
+        common::declare_linear(c, "conn_org-acme", "org-acme", UNREACHABLE_BASE);
+    });
     let auth = auth("user-1");
 
     let loops = vec![parse_loop(LINEAR_LOOP, "ready-pool").unwrap()];
@@ -517,9 +489,8 @@ async fn resync_preserves_ongoing_task_id(pool: PgPool) {
     let repo = make_repository_row("repo-ongoing", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
 
     let loops = vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()];
@@ -576,9 +547,8 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
     let repo = make_repository_row("repo-reapprove", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
     state
         .loop_sync
@@ -744,9 +714,8 @@ async fn resync_flags_an_override_whose_directory_is_gone(pool: PgPool) {
     let repo = make_repository_row("repo-override-gone", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
     let loops = vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()];
     state
@@ -785,9 +754,8 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     let repo = make_repository_row("repo-override", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
     let loops = vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()];
     state
@@ -843,9 +811,8 @@ async fn concurrent_activation_and_resync_finish_in_a_serial_state(pool: PgPool)
     let repo = make_repository_row("repo-concurrent", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
 
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
     state
         .loop_sync
@@ -905,8 +872,7 @@ async fn an_org_trigger_loop_syncs_only_with_create_on_check_run(pool: PgPool) {
     let repo = make_repository_row("repo-org-review", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
     common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
-    insert_github_connection(&pool, "test").await;
-    let state = test_app_state(pool.clone());
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
 
     let summary = state
         .loop_sync

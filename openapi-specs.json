@@ -1236,68 +1236,6 @@
             }
           }
         }
-      },
-      "post": {
-        "tags": [
-          "adapters"
-        ],
-        "operationId": "create_adapter_connection",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateAdapterConnectionRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Adapter connection upserted",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/AdapterConnectionResponse"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/adapters/connections/{id}": {
-      "delete": {
-        "tags": [
-          "adapters"
-        ],
-        "operationId": "delete_adapter_connection",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Adapter connection id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Adapter connection deleted"
-          },
-          "404": {
-            "description": "Connection not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/adapters/forgejo/{host}/webhook": {
@@ -12182,63 +12120,6 @@
           "sandbox",
           "snapshot"
         ]
-      },
-      "CreateAdapterConnectionRequest": {
-        "type": "object",
-        "description": "Request body for `POST /api/v1/adapters/connections`.",
-        "required": [
-          "adapterKind",
-          "externalAccountId"
-        ],
-        "properties": {
-          "adapterKind": {
-            "$ref": "#/components/schemas/AdapterKind",
-            "description": "Adapter implementation kind, such as `slack`, `github`, or `webhook`."
-          },
-          "connectionKind": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Transport/auth style for this adapter, e.g. `bot_api`, `org_webhook`."
-          },
-          "externalAccountId": {
-            "type": "string",
-            "description": "External account/workspace/org identifier for this connection."
-          },
-          "scope": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/Scope",
-                "description": "Access scope for this connection. Defaults to `user`."
-              }
-            ]
-          },
-          "sourceName": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Optional human-readable name for the connection."
-          },
-          "transportConfig": {
-            "type": [
-              "object",
-              "null"
-            ],
-            "description": "Optional transport-specific metadata."
-          },
-          "webhookSecret": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "HMAC secret used to verify inbound webhooks for this workspace."
-          }
-        }
       },
       "CreateApiKeyRequest": {
         "type": "object",

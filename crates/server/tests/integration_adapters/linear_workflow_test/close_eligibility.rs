@@ -11,7 +11,6 @@ use super::*;
 async fn a_task_with_another_binding_is_not_closed(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(
@@ -64,7 +63,6 @@ async fn a_task_with_another_binding_is_not_closed(pool: PgPool) {
 async fn a_binding_from_a_different_origin_is_not_closed(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -96,7 +94,6 @@ async fn a_binding_from_a_different_origin_is_not_closed(pool: PgPool) {
 async fn a_binding_from_a_different_rule_is_not_closed(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -130,7 +127,6 @@ async fn a_binding_from_a_different_rule_is_not_closed(pool: PgPool) {
 async fn an_already_closed_task_gets_no_second_close(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_then_session(

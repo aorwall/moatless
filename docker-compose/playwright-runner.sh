@@ -102,6 +102,8 @@ export ADMIN_USERNAME="${ADMIN_USERNAME:-admin}"
 export ADMIN_PASSWORD="${ADMIN_PASSWORD:-ci-admin-password-1234}"
 DECLARED_USERS_JSON="$(cat tests/shared/declared-users.json)"
 export DECLARED_USERS_JSON
+DECLARED_CONNECTIONS_JSON="$(cat tests/shared/declared-connections.json)"
+export DECLARED_CONNECTIONS_JSON
 
 if [ -z "${GITHUB_PAT:-}" ]; then
   echo -e "${YELLOW}Warning: GITHUB_PAT is unset — the Repository CRUD chain will skip, and the backend clones the template unauthenticated.${NC}"

@@ -105,7 +105,8 @@ mod tests {
         let tokens: Arc<dyn GitHostTokenIssuer> = Arc::new(NoGitTokens);
         let drivers = Arc::new(moatless_source_control::SourceControlDrivers::new([]));
         let loops = moatless_loops::compose::loop_graph(pool.clone()).loop_sync(
-            moatless_adapter_model::compose::adapter_connections(pool.clone()).routing(),
+            moatless_adapter_model::compose::adapter_connections(pool.clone(), &Default::default())
+                .routing(),
             moatless_tasks::compose::task_graph(pool.clone()).tag_catalog(),
             compose::workspace_resolver(pool.clone(), Default::default()),
             tokens.clone(),

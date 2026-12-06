@@ -431,14 +431,6 @@ async fn a_message_reads_the_names_its_origin_resolves_to(pool: PgPool) {
     .await
     .unwrap();
     sqlx::query(
-        "INSERT INTO adapter_connections \
-             (id, adapter_kind, connection_kind, external_account_id, created_by, scope) \
-         VALUES ('conn-1', 'linear', 'app', 'team-1', 'system', 'global')",
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
-    sqlx::query(
         "INSERT INTO task_bindings \
              (id, task_id, adapter_kind, connection_id, subject_kind, subject_key, \
               destination_config) \

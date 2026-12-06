@@ -75,6 +75,18 @@ impl UserDirectory {
             .map_err(|e| StoreError::with_source("list the bot users by app key", e))
     }
 
+    /// The id of the user signing in as `provider|subject`.
+    pub async fn user_id_for_sign_in_key(&self, key: &str) -> Result<Option<String>, StoreError> {
+        let Some((provider, subject)) = key.split_once('|') else {
+            return Ok(None);
+        };
+        self.users
+            .find_user_by_sign_in_key(provider, subject)
+            .await
+            .map(|user| user.map(|user| user.id.to_string()))
+            .map_err(|e| StoreError::with_source(format!("find the user signing in as {key}"), e))
+    }
+
     /// The id a user known by `login` holds at `provider`.
     pub async fn provider_account_for_login(
         &self,

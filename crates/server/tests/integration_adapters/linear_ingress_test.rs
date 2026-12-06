@@ -35,7 +35,7 @@ use moatless_types::loops::SubscriptionMatch;
 use moatless_workspaces::compose;
 
 use common::{
-    USER_1, declare_linear_app, linear_config, make_repository_row, test_app_state_with_linear,
+    USER_1, declare_linear, linear_config, make_repository_row, test_app_state_with_linear,
     test_config,
 };
 
@@ -69,7 +69,7 @@ async fn linear_stub() -> ProviderStub {
 fn replica(pool: &PgPool, stub: &ProviderStub) -> AppState {
     let mut config = test_config();
     config.linear = linear_config(Some(SECRET), Some(stub.base_url()));
-    declare_linear_app(&mut config, stub.base_url());
+    declare_linear(&mut config, CONNECTION, ORG, stub.base_url());
     test_app_state_with_linear(pool.clone(), config)
 }
 
@@ -108,21 +108,6 @@ async fn deliver_signed_bytes(
         &body,
     )
     .await
-}
-
-/// The connection; [`replica`] declares the app its client is resolved from.
-async fn seed_connection(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'org', $2, $3, 'user', $3)",
-    )
-    .bind(CONNECTION)
-    .bind(ORG)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear connection");
 }
 
 /// The workspace OAuth token every Linear call resolves before it reaches HTTP.
@@ -305,7 +290,6 @@ fn sole_activity_input(stub: &ProviderStub) -> serde_json::Value {
 async fn receive_admits_a_signed_delivery_without_an_http_request(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let outcome = deliver(&state, &comment_envelope("create", "c-1")).await;
 
@@ -326,7 +310,6 @@ async fn receive_admits_a_signed_delivery_without_an_http_request(pool: PgPool) 
 async fn each_event_type_admits_its_own_kind_and_a_redelivery_admits_nothing(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     assert_eq!(
         kinds_of(deliver(&state, &issue_envelope(true)).await),
@@ -376,7 +359,6 @@ async fn each_event_type_admits_its_own_kind_and_a_redelivery_admits_nothing(poo
 async fn a_created_session_posts_its_heartbeat_then_admits_provisioning(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_rule(&state, &pool).await;
 
@@ -399,7 +381,6 @@ async fn a_created_session_posts_its_heartbeat_then_admits_provisioning(pool: Pg
 async fn an_unsigned_delivery_is_no_signature(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let body = serde_json::to_vec(&comment_envelope("create", "c-1")).expect("serialize");
     assert_eq!(
@@ -409,16 +390,17 @@ async fn an_unsigned_delivery_is_no_signature(pool: PgPool) {
     assert_eq!(admitted_count(&pool).await, 0);
 }
 
-/// Both spellings of "we do not know this workspace": an organization with no
-/// connection row, and an envelope that names no organization at all.
+/// Both spellings of "we do not know this workspace": an organization no
+/// connection declares, and an envelope that names no organization at all.
 #[sqlx::test]
 async fn an_unknown_or_absent_organization_is_no_connection(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    // Deliberately no connection seeded.
+    let mut undeclared = comment_envelope("create", "c-1");
+    undeclared["organizationId"] = serde_json::json!("org-undeclared");
 
     assert_eq!(
-        reason_of(deliver(&state, &comment_envelope("create", "c-1")).await),
+        reason_of(deliver(&state, &undeclared).await),
         reason::NO_CONNECTION
     );
 
@@ -437,7 +419,6 @@ async fn an_unknown_or_absent_organization_is_no_connection(pool: PgPool) {
 async fn an_event_type_this_adapter_does_not_handle_is_unsupported_event(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let envelope = serde_json::json!({
         "action": "create",
@@ -456,7 +437,6 @@ async fn an_event_type_this_adapter_does_not_handle_is_unsupported_event(pool: P
 async fn an_action_this_adapter_does_not_act_on_is_unsupported_action(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let mut removed_issue = issue_envelope(true);
     removed_issue["action"] = serde_json::json!("remove");
@@ -478,7 +458,6 @@ async fn an_action_this_adapter_does_not_act_on_is_unsupported_action(pool: PgPo
 async fn an_absent_or_unparseable_inner_payload_is_malformed_payload(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let mut no_data = comment_envelope("create", "c-1");
     no_data.as_object_mut().expect("object").remove("data");
@@ -509,7 +488,6 @@ async fn an_absent_or_unparseable_inner_payload_is_malformed_payload(pool: PgPoo
 async fn a_created_session_with_no_active_rule_closes_the_session(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     // Deliberately no rule seeded.
 
@@ -541,7 +519,6 @@ async fn a_created_session_with_no_active_rule_closes_the_session(pool: PgPool) 
 async fn a_prompt_carrying_nothing_to_forward_is_empty_body(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let mut empty = session_envelope("prompted");
     empty["agentActivity"] = serde_json::json!({"id": "act-1", "body": ""});
@@ -566,7 +543,6 @@ async fn a_prompt_carrying_nothing_to_forward_is_empty_body(pool: PgPool) {
 async fn an_issue_update_with_no_timestamp_is_unidentifiable(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let rejection = deliver(&state, &issue_envelope(false))
         .await
@@ -590,7 +566,6 @@ async fn an_issue_update_with_no_timestamp_is_unidentifiable(pool: PgPool) {
 async fn a_bad_signature_is_an_ingress_rejection_naming_its_event_type(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let body = serde_json::to_vec(&comment_envelope("create", "c-1")).expect("serialize");
     let linear_adapter = state
@@ -621,7 +596,6 @@ async fn a_bad_signature_is_an_ingress_rejection_naming_its_event_type(pool: PgP
 async fn an_unparseable_body_is_an_ingress_rejection_with_no_event_type(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     let rejection = deliver_signed_bytes(&state, b"not json".to_vec(), true)
         .await
@@ -638,7 +612,6 @@ async fn an_unparseable_body_is_an_ingress_rejection_with_no_event_type(pool: Pg
 async fn a_failed_admission_is_not_admitted_and_still_names_its_event_type(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool).await;
 
     // The durable write is the thing that has to fail, and it is the only thing
     // that may: every guard above it has already passed.

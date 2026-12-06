@@ -1425,22 +1425,6 @@ async fn settle_on_a_task_the_viewer_cannot_read_is_not_writable(pool: PgPool) {
     assert!(matches!(refusal, CommandRefusal::NotWritable { .. }));
 }
 
-/// The connection a seeded Binding hangs off, since `connection_id` is a
-/// foreign key.
-async fn seed_pr_connection(pool: &PgPool) {
-    sqlx::query(
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by,
-                scope, owner_user_id)
-           VALUES ('conn-gh', 'github', 'org', 'acme', $1, 'user', $1)
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .unwrap();
-}
-
 async fn seed_pr_binding(pool: &PgPool, binding_id: &str, task_id: &str, subject_key: &str) {
     binding_fixtures::insert_binding(
         pool,
@@ -1506,7 +1490,6 @@ fn pull_request(task_id: &str, number: i64) -> ThreadPullRequestRef {
 async fn unlinking_a_pull_request_removes_its_binding(pool: PgPool) {
     seed_project(&pool, USER_1).await;
     seed_task(&pool, "t-pr", USER_1).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-7", "t-pr", "acme/web#7").await;
     seed_pr_binding(&pool, "b-9", "t-pr", "acme/web#9").await;
     // Events held for the released subject, which must not reach the Thread.
@@ -1538,7 +1521,6 @@ async fn unlinking_a_pull_request_removes_its_binding(pool: PgPool) {
 async fn unlinking_a_pull_request_that_is_already_gone_writes_nothing(pool: PgPool) {
     seed_project(&pool, USER_1).await;
     seed_task(&pool, "t-pr", USER_1).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-7", "t-pr", "acme/web#7").await;
 
     let sink = sink(&pool);
@@ -1559,7 +1541,6 @@ async fn unlinking_a_pull_request_that_is_already_gone_writes_nothing(pool: PgPo
 async fn unlinking_a_pull_request_on_another_host_is_refused(pool: PgPool) {
     seed_project(&pool, USER_1).await;
     seed_task(&pool, "t-pr", USER_1).await;
-    seed_pr_connection(&pool).await;
     seed_pr_binding(&pool, "b-7", "t-pr", "acme/web#7").await;
 
     let mut elsewhere = pull_request("t-pr", 7);

@@ -49,8 +49,6 @@ export interface TaskLoopFixtureConfig {
   promptTemplate?: string
   taskName?: string
   adapterConfig?: Record<string, unknown>
-  /** Connection kind, when the adapter has more than one. */
-  connectionKind?: string
   /** What inbound events are matched on, when it is not the source id. */
   sourceMatcher?: string
   /** The user an activated Loop impersonates when it spawns tasks. Defaults to

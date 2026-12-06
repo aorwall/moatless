@@ -1038,7 +1038,7 @@ export class MoatApi {
   }
 
   // =========================================================================
-  // Loops — created as a connection plus an adapter-event subscription
+  // Loops — an adapter-event subscription on a declared connection
   // =========================================================================
 
   async createTaskTriggerFixture(config: TaskLoopFixtureConfig): Promise<TaskLoopFixtureResponse> {
@@ -1054,15 +1054,18 @@ export class MoatApi {
   }
 
   /**
-   * Remove a connection, reporting how the API answered.
-   *
-   * Raw rather than checked: the endpoint is newer than the deployed backend
-   * the suite runs against, so the sweep has to be able to tell "the
-   * environment does not have this yet" from "the delete failed" and say so
-   * rather than throwing.
+   * The first connection of `adapterKind` the backend declares. A trigger
+   * fixture hangs off it: connections come from Helm's `connections`, which
+   * `scripts/local-e2e/run.sh` fills from `tests/shared/declared-connections.json`.
    */
-  async deleteAdapterConnectionRaw(connectionId: string): Promise<RawResponse> {
-    return this.moat.raw('DELETE', `/api/v1/adapters/connections/${connectionId}`)
+  async declaredConnection(adapterKind: string): Promise<AdapterConnectionResponse> {
+    const connection = (await this.listAdapterConnections()).find(
+      (candidate) => candidate.adapterKind === adapterKind,
+    )
+    if (!connection) {
+      throw new Error(`this backend declares no ${adapterKind} connection`)
+    }
+    return connection
   }
 
   /** Create one and report how the API answered, for a rejection assertion. */
@@ -1076,15 +1079,7 @@ export class MoatApi {
     // An active Loop impersonates a real user when it spawns tasks; the backend
     // rejects activation without one. Default to the authenticated caller.
     const runAsUserId = config.runAsUserId ?? (await this.userId())
-    const connection = this.expect<AdapterConnectionResponse>(
-      await this.moat.raw('POST', '/api/v1/adapters/connections', {
-        adapterKind,
-        externalAccountId: sourceId,
-        sourceName,
-        connectionKind: config.connectionKind ?? 'bot_api',
-        webhookSecret: adapterConfigSecret(config.adapterConfig),
-      }),
-    )
+    const connection = await this.declaredConnection(adapterKind)
 
     return this.moat.raw('POST', '/api/v1/loops', {
       name: sourceName,
@@ -1296,11 +1291,6 @@ export class MoatApi {
     }
     return response.body as T
   }
-}
-
-function adapterConfigSecret(adapterConfig?: Record<string, unknown>): string | null {
-  const secret = adapterConfig?.secret_token ?? adapterConfig?.webhook_secret
-  return typeof secret === 'string' && secret.length > 0 ? secret : null
 }
 
 function normalizeRoutingMode(mode: string): string {

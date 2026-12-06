@@ -33,7 +33,7 @@ use moatless_backend::adapters::providers::linear::handlers::linear_webhook;
 use moatless_backend::state::AppState;
 
 use common::{
-    USER_1, drain_linear_adapter_delivery, linear_config, test_app_state_with_linear, test_config,
+    drain_linear_adapter_delivery, linear_config, test_app_state_with_linear, test_config,
 };
 
 const SECRET: &str = "linear-webhook-secret";
@@ -49,6 +49,12 @@ type HmacSha256 = Hmac<Sha256>;
 fn replica(pool: &PgPool) -> AppState {
     let mut config = test_config();
     config.linear = linear_config(Some(SECRET), None);
+    common::declare_linear(
+        &mut config,
+        CONNECTION,
+        ORG,
+        moatless_adapter_model::test_support::UNREACHABLE_BASE,
+    );
     test_app_state_with_linear(pool.clone(), config)
 }
 
@@ -78,22 +84,6 @@ async fn deliver(
         Bytes::from(body),
     )
     .await
-}
-
-/// The Linear connection the envelope's `organizationId` resolves to. The only
-/// fixture a delivery needs in order to be recorded.
-async fn seed_connection(pool: &PgPool) {
-    sqlx::query(
-        "INSERT INTO adapter_connections \
-         (id, adapter_kind, connection_kind, external_account_id, created_by, scope, owner_user_id) \
-         VALUES ($1, 'linear', 'org', $2, $3, 'user', $3)",
-    )
-    .bind(CONNECTION)
-    .bind(ORG)
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear connection");
 }
 
 /// Every admitted record, as `(kind, event_id, status)`.
@@ -148,7 +138,6 @@ fn notification(action: &str, kind: &str, id: &str) -> serde_json::Value {
 #[sqlx::test]
 async fn an_unhandled_notification_action_is_still_recorded_and_no_ops(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     assert_eq!(
         deliver(
@@ -188,7 +177,6 @@ async fn an_unhandled_notification_action_is_still_recorded_and_no_ops(pool: PgP
 #[sqlx::test]
 async fn a_handled_notification_action_admits_under_the_same_kind(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     assert_eq!(
         deliver(
@@ -220,7 +208,6 @@ async fn an_issue_update_without_a_delivery_timestamp_is_refused_rather_than_col
     pool: PgPool,
 ) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let untimed = |to_state: &str| {
         serde_json::json!({
@@ -279,7 +266,6 @@ async fn an_issue_update_without_a_delivery_timestamp_is_refused_rather_than_col
 #[sqlx::test]
 async fn an_issue_update_with_a_delivery_timestamp_is_admitted(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
 
     let timed = serde_json::json!({
         "action": "update",
@@ -321,7 +307,6 @@ async fn an_issue_update_with_a_delivery_timestamp_is_admitted(pool: PgPool) {
 #[sqlx::test]
 async fn a_delivery_whose_admission_failed_is_admitted_when_it_is_sent_again(pool: PgPool) {
     let state = replica(&pool);
-    seed_connection(&pool).await;
     let delivery = notification("issueStatusChanged", "issueStatusChanged", "notif-1");
 
     // The store, unavailable — which is what the route sees when the durable

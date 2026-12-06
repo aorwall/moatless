@@ -167,40 +167,35 @@ fn replica_config() -> moatless_core::config::Config {
         .insert("GITHUB_PR".to_string(), 0);
     config.auth.frontend_url = "https://app.example.com".to_string();
     config.github_pr.webhook_secret = Some(WEBHOOK_SECRET.to_string());
+    common::declare_github(&mut config, CONNECTION_ID, OWNER);
     config
 }
 
 /// One backend process with its own state and registered adapter, sharing only
 /// the database. Two of these is the whole point of these tests.
 fn replica(pool: &PgPool) -> AppState {
-    test_app_state_with_adapters(pool.clone(), replica_config())
+    with_run_as(test_app_state_with_adapters(pool.clone(), replica_config()))
+}
+
+/// The connection acts as [`CONNECTION_USER`], as a declared `runAs` makes it.
+fn with_run_as(state: AppState) -> AppState {
+    state
+        .connection_routing
+        .set_run_as(CONNECTION_ID, CONNECTION_USER);
+    state
 }
 
 /// A replica whose GitHub REST calls go to the stub at `base_url`.
 fn stubbed_replica(pool: &PgPool, base_url: &str) -> AppState {
     let mut config = replica_config();
     config.github_api_base = base_url.to_string();
-    test_app_state_with_adapters(pool.clone(), config)
+    with_run_as(test_app_state_with_adapters(pool.clone(), config))
 }
 
 async fn seed_fixtures(pool: &PgPool, task_id: &str) {
     compose::seed_repository(pool, &make_repository_row("repo-1", TASK_USER))
         .await
         .expect("seed repository");
-
-    sqlx::query(
-        r#"INSERT INTO adapter_connections
-               (id, adapter_kind, connection_kind, external_account_id, created_by,
-                scope, owner_user_id)
-           VALUES ($1, 'github', 'org', $2, $3, 'user', $3)
-           ON CONFLICT (id) DO NOTHING"#,
-    )
-    .bind(CONNECTION_ID)
-    .bind(OWNER)
-    .bind(CONNECTION_USER)
-    .execute(pool)
-    .await
-    .expect("seed integration connection");
 
     seed_bound_task(pool, task_id, "binding-1", "connected_thread").await;
 }

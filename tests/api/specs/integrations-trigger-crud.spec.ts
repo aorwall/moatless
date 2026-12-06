@@ -53,7 +53,7 @@ test.describe('Chain 1: Task Route and Trigger CRUD', () => {
     expect(result.config.adapterKind).toBe('slack')
     expect(result.config.workspaceId).toBe(ctx.workspaceId)
     // The matcher is what the inbound event is routed by, so it has to be
-    // the one asked for — the connection is created from the same string.
+    // the one asked for; the connection is the one the backend declares.
     expect(result.config.connectionId).toBeTruthy()
     expect(result.config.sourceId).toContain(sourceId)
 

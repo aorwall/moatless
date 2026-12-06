@@ -66,8 +66,6 @@ export * from './containerDiagnostics';
 export * from './contentBlock';
 export * from './contentOrigin';
 export * from './contentSource';
-export * from './createAdapterConnectionRequest';
-export * from './createAdapterConnectionRequestTransportConfig';
 export * from './createApiKeyRequest';
 export * from './createCommentParams';
 export * from './createFeedbackRequest';

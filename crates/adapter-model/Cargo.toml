@@ -40,6 +40,8 @@ tracing = { workspace = true }
 # Adapter vocabulary — every provider crate — takes this crate without it, and
 # so without a database driver.
 postgres = ["dep:sqlx", "core-services"]
+# Gate the `#[sqlx::test]` blocks that need a running PostgreSQL.
+db-tests = []
 core-services = ["dep:moatless-core"]
 # The HTTP rendering of `AdapterError`: the `IntoResponse` impl and the two
 # crates it reads to build a body (`error_response`, `MultipleTargetsErrorBody`).
