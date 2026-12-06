@@ -1,5 +1,5 @@
 ---
-name: code-review
+name: moatless-code-review
 description: Two-axis review of changes since a fixed point — Standards (repo standards + smell baseline) and Spec (does the diff match the originating issue/PRD) — in parallel sub-agents. Use to review a branch, PR, or work-in-progress, or on "review since X".
 ---
 
