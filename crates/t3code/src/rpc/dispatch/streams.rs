@@ -114,11 +114,13 @@ impl ProtocolSession {
     pub(super) async fn terminal_attach(&mut self, request: Request<TerminalInput>) -> Vec<Value> {
         let Request {
             id,
-            payload,
+            mut payload,
             state,
             identity,
+            shared,
             ..
         } = request;
+        payload.viewer_id = Some(shared.connection_id.as_str().to_string());
         let viewer = viewer_scope(&identity);
         let stream = match terminal::attach(
             state.reads.conversations(),

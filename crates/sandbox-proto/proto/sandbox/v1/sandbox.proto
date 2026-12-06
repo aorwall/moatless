@@ -803,12 +803,24 @@ message TerminalAttachRequest {
   uint32 rows = 6;
   map<string, string> env = 7;
   bool restart_if_not_running = 8;
+  // The client connection attaching. Viewers of one terminal share a single
+  // answerer of terminal queries; see TerminalWriteRequest.reply.
+  optional string viewer_id = 9;
 }
 
 message TerminalWriteRequest {
   string thread_id = 1;
   string terminal_id = 2;
   string data = 3;
+  // `data` holds one byte per character, each at most U+00FF. An older sandbox
+  // ignores it and writes `data` as UTF-8.
+  bool binary = 4;
+  // A renderer's answer to a terminal query. Written only from the attached
+  // viewer that answers for the terminal, so two viewers do not answer twice.
+  bool reply = 5;
+  optional string viewer_id = 6;
+  // Refused with ABORTED unless this process is the one running.
+  optional uint32 expected_pid = 7;
 }
 
 message TerminalWriteResponse {}
@@ -868,6 +880,11 @@ message TerminalSessionSnapshot {
   // other path (events, attach, restart) and from a sandbox too old to report
   // it; a caller that needs the distinction falls back to its own heuristic.
   optional bool started_new_process = 13;
+  // Whether TerminalWriteRequest.expected_pid is honoured; absent from an
+  // older sandbox, which ignores it.
+  optional bool supports_conditional_writes = 14;
+  // Why the shell failed to start, kept for later attachments.
+  optional string error = 15;
 }
 
 message TerminalStartedEvent {

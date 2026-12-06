@@ -6,6 +6,7 @@ impl From<TerminalError> for tonic::Status {
     fn from(error: TerminalError) -> Self {
         match error {
             TerminalError::Missing(_)
+            | TerminalError::NotBinary
             | TerminalError::InvalidDimension(_)
             | TerminalError::CwdOutsideWorkspace
             | TerminalError::CwdNotFound(_)
@@ -14,6 +15,8 @@ impl From<TerminalError> for tonic::Status {
             }
             TerminalError::NotFound => tonic::Status::not_found(error.to_string()),
             TerminalError::NotRunning => tonic::Status::failed_precondition(error.to_string()),
+            // The backend reads this code as `TerminalProcessChangedError`.
+            TerminalError::ProcessChanged => tonic::Status::aborted(error.to_string()),
             TerminalError::Operation(_) => tonic::Status::internal(error.to_string()),
         }
     }
@@ -44,6 +47,7 @@ impl From<sandbox_proto::TerminalAttachRequest> for terminal::TerminalAttachRequ
             rows: value.rows,
             env: value.env,
             restart_if_not_running: value.restart_if_not_running,
+            viewer_id: value.viewer_id,
         }
     }
 }
@@ -54,6 +58,10 @@ impl From<sandbox_proto::TerminalWriteRequest> for terminal::TerminalWriteReques
             thread_id: value.thread_id,
             terminal_id: value.terminal_id,
             data: value.data,
+            binary: value.binary,
+            reply: value.reply,
+            viewer_id: value.viewer_id,
+            expected_pid: value.expected_pid,
         }
     }
 }
@@ -131,6 +139,8 @@ impl From<terminal::TerminalSessionSnapshot> for sandbox_proto::TerminalSessionS
             updated_at: value.updated_at,
             sequence: value.sequence,
             started_new_process: value.started_new_process,
+            supports_conditional_writes: Some(true),
+            error: value.error,
         }
     }
 }
@@ -227,6 +237,7 @@ mod tests {
             ),
             (TerminalError::NotFound, tonic::Code::NotFound),
             (TerminalError::NotRunning, tonic::Code::FailedPrecondition),
+            (TerminalError::ProcessChanged, tonic::Code::Aborted),
             (
                 TerminalError::Operation("pty closed".into()),
                 tonic::Code::Internal,
@@ -255,6 +266,7 @@ mod tests {
             updated_at: "2026-01-01T00:00:00Z".into(),
             sequence: 12,
             started_new_process: None,
+            error: None,
         };
         let event: sandbox_proto::TerminalAttachStreamEvent = terminal::TerminalAttachStreamEvent {
             thread_id: snapshot.thread_id.clone(),

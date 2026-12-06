@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, PoisonError};
 
 use super::models::*;
 use chrono::{SecondsFormat, Utc};
@@ -43,6 +43,10 @@ pub enum TerminalError {
     NotFound,
     #[error("terminal is not running")]
     NotRunning,
+    #[error("the terminal's process is no longer the one the write expected")]
+    ProcessChanged,
+    #[error("binary terminal data holds a character above U+00FF")]
+    NotBinary,
     #[error("terminal operation failed: {0}")]
     Operation(String),
 }
@@ -60,6 +64,89 @@ pub struct TerminalManager {
     repo_dir: Arc<PathBuf>,
     /// The program each terminal runs; `/bin/bash` unless [`Self::with_shell`].
     shell: Arc<str>,
+    viewers: Arc<std::sync::Mutex<Viewers>>,
+}
+
+/// Who is attached to each session, and which of them answers its terminal
+/// queries. A `std` mutex because [`ViewerGuard`] releases from `Drop`; never
+/// held across an await.
+#[derive(Default)]
+struct Viewers {
+    sessions: HashMap<SessionKey, SessionViewers>,
+}
+
+#[derive(Default)]
+struct SessionViewers {
+    /// Open attach streams per viewer id.
+    streams: HashMap<String, usize>,
+    answerer: Option<String>,
+}
+
+impl Viewers {
+    /// Whether a query reply from `viewer_id` reaches the PTY. The first
+    /// attached viewer to answer keeps answering until it detaches; a write
+    /// naming no viewer is passed on without claiming the role.
+    fn accepts_reply(&mut self, key: &SessionKey, viewer_id: Option<&str>) -> bool {
+        let Some(viewer_id) = viewer_id else {
+            return true;
+        };
+        let Some(session) = self.sessions.get_mut(key) else {
+            return false;
+        };
+        if !session.streams.contains_key(viewer_id) {
+            return false;
+        }
+        if let Some(answerer) = session.answerer.as_deref() {
+            return answerer == viewer_id;
+        }
+        session.answerer = Some(viewer_id.to_string());
+        true
+    }
+
+    fn attach(&mut self, key: &SessionKey, viewer_id: &str) {
+        *self
+            .sessions
+            .entry(key.clone())
+            .or_default()
+            .streams
+            .entry(viewer_id.to_string())
+            .or_default() += 1;
+    }
+
+    fn release(&mut self, key: &SessionKey, viewer_id: &str) {
+        let Some(session) = self.sessions.get_mut(key) else {
+            return;
+        };
+        if let Some(streams) = session.streams.get_mut(viewer_id) {
+            *streams -= 1;
+            if *streams == 0 {
+                session.streams.remove(viewer_id);
+                if session.answerer.as_deref() == Some(viewer_id) {
+                    session.answerer = None;
+                }
+            }
+        }
+        if session.streams.is_empty() {
+            self.sessions.remove(key);
+        }
+    }
+}
+
+/// One attach stream's place among its session's viewers, released on drop:
+/// hold it for as long as the stream is open.
+pub struct ViewerGuard {
+    viewers: Arc<std::sync::Mutex<Viewers>>,
+    key: SessionKey,
+    viewer_id: String,
+}
+
+impl Drop for ViewerGuard {
+    fn drop(&mut self) {
+        self.viewers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .release(&self.key, &self.viewer_id);
+    }
 }
 
 struct Inner {
@@ -93,6 +180,8 @@ struct Session {
     events: broadcast::Sender<TerminalAttachStreamEvent>,
     reader_task: Option<JoinHandle<()>>,
     wait_task: Option<JoinHandle<()>>,
+    /// Why the shell failed to start; cleared when one starts.
+    error: Option<String>,
 }
 
 struct SpawnedTerminal {
@@ -107,6 +196,8 @@ struct SpawnedTerminal {
 pub struct AttachedTerminal {
     pub snapshot: TerminalSessionSnapshot,
     pub events: broadcast::Receiver<TerminalAttachStreamEvent>,
+    /// `None` when the request named no viewer.
+    pub viewer: Option<ViewerGuard>,
 }
 
 impl TerminalManager {
@@ -128,6 +219,7 @@ impl TerminalManager {
             workspace_dir: Arc::new(workspace_dir.into()),
             repo_dir: Arc::new(repo_dir.into()),
             shell: Arc::from("/bin/bash"),
+            viewers: Arc::default(),
         }
     }
 
@@ -181,6 +273,7 @@ impl TerminalManager {
             return Ok(AttachedTerminal {
                 snapshot: snapshot(session),
                 events,
+                viewer: self.register_viewer(&key, request.viewer_id),
             });
         }
         drop(inner);
@@ -207,9 +300,12 @@ impl TerminalManager {
                     terminal_id: input.terminal_id,
                 })
                 .ok_or(TerminalError::NotFound)?;
+            let events = session.events.subscribe();
+            drop(inner);
             return Ok(AttachedTerminal {
                 snapshot,
-                events: session.events.subscribe(),
+                events,
+                viewer: self.register_viewer(&key, request.viewer_id),
             });
         }
 
@@ -220,20 +316,54 @@ impl TerminalManager {
         if request.data.is_empty() {
             return Err(TerminalError::Missing("data"));
         }
+        let bytes = if request.binary {
+            latin1_bytes(&request.data)?
+        } else {
+            request.data.into_bytes()
+        };
         let key = session_key(&request.thread_id, &request.terminal_id)?;
         let mut inner = self.inner.lock().await;
-        let session = inner
-            .sessions
-            .get_mut(&key)
-            .ok_or(TerminalError::NotFound)?;
+        let Some(session) = inner.sessions.get_mut(&key) else {
+            return Err(match request.expected_pid {
+                Some(_) => TerminalError::ProcessChanged,
+                None => TerminalError::NotFound,
+            });
+        };
+        if let Some(expected) = request.expected_pid
+            && (session.pid != Some(expected) || session.status != TerminalSessionStatus::Running)
+        {
+            return Err(TerminalError::ProcessChanged);
+        }
         if session.status != TerminalSessionStatus::Running {
             return Err(TerminalError::NotRunning);
         }
+        if request.reply
+            && !self
+                .viewers
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .accepts_reply(&key, request.viewer_id.as_deref())
+        {
+            return Ok(());
+        }
         let writer = session.writer.as_mut().ok_or(TerminalError::NotRunning)?;
         writer
-            .write_all(request.data.as_bytes())
+            .write_all(&bytes)
             .and_then(|()| writer.flush())
             .map_err(|error| TerminalError::Operation(error.to_string()))
+    }
+
+    fn register_viewer(&self, key: &SessionKey, viewer_id: Option<String>) -> Option<ViewerGuard> {
+        let viewer_id = viewer_id.filter(|id| !id.is_empty())?;
+        self.viewers
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .attach(key, &viewer_id);
+        Some(ViewerGuard {
+            viewers: Arc::clone(&self.viewers),
+            key: key.clone(),
+            viewer_id,
+        })
     }
 
     pub async fn resize(&self, request: TerminalResizeRequest) -> TerminalResult<()> {
@@ -309,8 +439,15 @@ impl TerminalManager {
             input.rows,
             &input.env,
         )
-        .await
-        .map_err(|error| TerminalError::Operation(error.to_string()))?;
+        .await;
+        let spawned = match spawned {
+            Ok(spawned) => spawned,
+            Err(error) => {
+                let message = error.to_string();
+                self.fail_session(&key, message.clone()).await;
+                return Err(TerminalError::Operation(message));
+            }
+        };
         let SpawnedTerminal {
             master,
             writer,
@@ -373,6 +510,7 @@ impl TerminalManager {
                 events,
                 reader_task: None,
                 wait_task: None,
+                error: None,
             }
         });
         session.thread_id = input.thread_id.clone();
@@ -384,6 +522,7 @@ impl TerminalManager {
         session.history.clear();
         session.exit_code = None;
         session.exit_signal = None;
+        session.error = None;
         session.cols = input.cols;
         session.rows = input.rows;
         session.env = input.env;
@@ -528,6 +667,7 @@ impl TerminalManager {
             return;
         };
         session.status = TerminalSessionStatus::Error;
+        session.error = Some(message.clone());
         session.pid = None;
         session.writer = None;
         session.killer = None;
@@ -714,7 +854,16 @@ fn snapshot(session: &Session) -> TerminalSessionSnapshot {
         // Only the open path knows whether it started or reused; every other
         // caller of this helper leaves the answer absent.
         started_new_process: None,
+        error: session.error.clone(),
     }
+}
+
+/// `data` as one byte per character, which a renderer sends for input it
+/// cannot express as text, such as a legacy mouse report past column 95.
+fn latin1_bytes(data: &str) -> TerminalResult<Vec<u8>> {
+    data.chars()
+        .map(|character| u8::try_from(u32::from(character)).map_err(|_| TerminalError::NotBinary))
+        .collect()
 }
 
 fn publish(session: &Session, event: TerminalEvent, sequence: u64) {
@@ -835,6 +984,7 @@ mod tests {
                     events,
                     reader_task: None,
                     wait_task: None,
+                    error: None,
                 },
             );
         }
@@ -909,6 +1059,7 @@ mod tests {
                     events: events.clone(),
                     reader_task: None,
                     wait_task: None,
+                    error: None,
                 },
             );
         };
@@ -1001,6 +1152,7 @@ mod tests {
                     events,
                     reader_task: None,
                     wait_task: None,
+                    error: None,
                 },
             );
         }
@@ -1075,5 +1227,183 @@ mod tests {
             .resolve_cwd("../")
             .expect_err("parent traversal is refused");
         assert!(matches!(err, TerminalError::CwdOutsideWorkspace));
+    }
+
+    /// A writer whose bytes a test reads back.
+    #[derive(Clone, Default)]
+    struct Written(Arc<std::sync::Mutex<Vec<u8>>>);
+
+    impl Write for Written {
+        fn write(&mut self, bytes: &[u8]) -> std::io::Result<usize> {
+            self.0.lock().expect("buffer").extend_from_slice(bytes);
+            Ok(bytes.len())
+        }
+
+        fn flush(&mut self) -> std::io::Result<()> {
+            Ok(())
+        }
+    }
+
+    impl Written {
+        fn take(&self) -> Vec<u8> {
+            std::mem::take(&mut *self.0.lock().expect("buffer"))
+        }
+    }
+
+    /// A running session of pid 4242 on `thread-1`/`term-1` writing to the
+    /// returned buffer.
+    async fn running_session(manager: &TerminalManager) -> Written {
+        let written = Written::default();
+        let (events, _) = broadcast::channel(TERMINAL_EVENT_BUFFER);
+        manager.inner.lock().await.sessions.insert(
+            key(),
+            Session {
+                thread_id: "thread-1".to_string(),
+                terminal_id: "term-1".to_string(),
+                requested_cwd: ".".to_string(),
+                worktree_path: None,
+                status: TerminalSessionStatus::Running,
+                pid: Some(4242),
+                history: String::new(),
+                exit_code: None,
+                exit_signal: None,
+                updated_at: "2026-08-02T00:00:00.000Z".to_string(),
+                sequence: 1,
+                cols: 80,
+                rows: 24,
+                env: HashMap::new(),
+                writer: Some(Box::new(written.clone())),
+                master: None,
+                killer: None,
+                events,
+                reader_task: None,
+                wait_task: None,
+                error: None,
+            },
+        );
+        written
+    }
+
+    fn key() -> SessionKey {
+        SessionKey {
+            thread_id: "thread-1".to_string(),
+            terminal_id: "term-1".to_string(),
+        }
+    }
+
+    fn write(data: &str) -> TerminalWriteRequest {
+        TerminalWriteRequest {
+            thread_id: "thread-1".to_string(),
+            terminal_id: "term-1".to_string(),
+            data: data.to_string(),
+            ..Default::default()
+        }
+    }
+
+    async fn attach(manager: &TerminalManager, viewer: &str) -> AttachedTerminal {
+        manager
+            .attach(TerminalAttachRequest {
+                thread_id: "thread-1".to_string(),
+                terminal_id: "term-1".to_string(),
+                viewer_id: Some(viewer.to_string()),
+                ..Default::default()
+            })
+            .await
+            .expect("attached")
+    }
+
+    /// A legacy mouse report past column 95 carries a coordinate byte above
+    /// 0x7f; written as UTF-8 it would be two bytes and land on another cell.
+    #[tokio::test]
+    async fn a_binary_write_reaches_the_pty_one_byte_per_character() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let manager = TerminalManager::new(tmp.path());
+        let written = running_session(&manager).await;
+
+        let report = "\u{1b}[M \u{a0}!";
+        manager
+            .write(TerminalWriteRequest {
+                binary: true,
+                ..write(report)
+            })
+            .await
+            .expect("binary write");
+        assert_eq!(written.take(), b"\x1b[M \xa0!");
+
+        manager.write(write(report)).await.expect("text write");
+        assert_eq!(written.take(), report.as_bytes());
+
+        let refused = manager
+            .write(TerminalWriteRequest {
+                binary: true,
+                ..write("\u{100}")
+            })
+            .await;
+        assert!(matches!(refused, Err(TerminalError::NotBinary)));
+    }
+
+    /// Every attached renderer answers a terminal query, so the shell would
+    /// read each answer once per viewer.
+    #[tokio::test]
+    async fn only_the_first_attached_viewer_to_reply_answers_queries() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let manager = TerminalManager::new(tmp.path());
+        let written = running_session(&manager).await;
+        let first = attach(&manager, "viewer-a").await;
+        let _second = attach(&manager, "viewer-b").await;
+        let reply = |viewer: &str| TerminalWriteRequest {
+            reply: true,
+            viewer_id: Some(viewer.to_string()),
+            ..write("\u{1b}[?62c")
+        };
+
+        manager.write(reply("viewer-a")).await.expect("first reply");
+        manager
+            .write(reply("viewer-b"))
+            .await
+            .expect("dropped reply");
+        manager
+            .write(reply("unattached"))
+            .await
+            .expect("dropped reply");
+        assert_eq!(written.take(), b"\x1b[?62c");
+
+        drop(first);
+        manager
+            .write(reply("viewer-b"))
+            .await
+            .expect("new answerer");
+        assert_eq!(written.take(), b"\x1b[?62c");
+    }
+
+    #[tokio::test]
+    async fn a_write_expecting_another_process_is_refused() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let manager = TerminalManager::new(tmp.path());
+        let written = running_session(&manager).await;
+        let expecting = |pid: u32| TerminalWriteRequest {
+            expected_pid: Some(pid),
+            ..write("ls\r")
+        };
+
+        let refused = manager.write(expecting(1)).await;
+        assert!(matches!(refused, Err(TerminalError::ProcessChanged)));
+        assert!(written.take().is_empty());
+
+        manager.write(expecting(4242)).await.expect("same process");
+        assert_eq!(written.take(), b"ls\r");
+    }
+
+    /// A later attachment shows why the shell is not running.
+    #[tokio::test]
+    async fn a_failed_session_keeps_its_error_on_the_snapshot() {
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let manager = TerminalManager::new(tmp.path());
+        running_session(&manager).await;
+
+        manager.fail_session(&key(), "no shell".to_string()).await;
+
+        let attached = attach(&manager, "viewer-a").await;
+        assert_eq!(attached.snapshot.error.as_deref(), Some("no shell"));
     }
 }

@@ -90,9 +90,12 @@ impl TerminalHub {
 
     pub async fn metadata_snapshot(&self) -> Value {
         let inner = self.inner.lock().await;
+        // `managerId` tells a client that a terminal missing from this list,
+        // which it saw in an earlier one from the same hub, was closed.
         json!({
             "type": "snapshot",
-            "terminals": inner.summaries.values().cloned().collect::<Vec<_>>()
+            "terminals": inner.summaries.values().cloned().collect::<Vec<_>>(),
+            "managerId": self.epoch.as_ref()
         })
     }
 
@@ -266,6 +269,16 @@ pub struct TerminalInput {
     pub data: Option<String>,
     pub restart_if_not_running: Option<bool>,
     pub delete_history: Option<bool>,
+    pub binary: Option<bool>,
+    pub reply: Option<bool>,
+    pub expected_pid: Option<u64>,
+    /// Read only for `abort` with no data, which has nothing to write: the
+    /// sandbox holds no paste open between chunks.
+    pub plain_write: Option<String>,
+    /// The socket the request arrived on, set by the dispatcher and never
+    /// decoded: it names the viewer whose query replies a sandbox keeps.
+    #[serde(skip)]
+    pub viewer_id: Option<String>,
 }
 
 /// Open a session for the client that asked for it.
@@ -377,6 +390,7 @@ pub async fn attach(
         rows: optional_u32(input.rows, "rows")?.unwrap_or(0),
         env: input.env.clone().unwrap_or_default(),
         restart_if_not_running: input.restart_if_not_running.unwrap_or(false),
+        viewer_id: input.viewer_id.clone(),
     };
     stamp_task_id(&mut request.env, &task_id);
     client
@@ -415,18 +429,29 @@ async fn write_session(
     thread_id: &str,
     input: &TerminalInput,
 ) -> Result<(), TerminalError> {
+    if input.plain_write.as_deref() == Some("abort") && input.data.as_deref() == Some("") {
+        return Ok(());
+    }
+    let request = TerminalWriteRequest {
+        thread_id: thread_id.to_string(),
+        terminal_id: required_string(&input.terminal_id, "terminalId")?.to_string(),
+        data: required_raw_string(&input.data, "data")?.to_string(),
+        binary: input.binary.unwrap_or(false),
+        reply: input.reply.unwrap_or(false),
+        viewer_id: input.viewer_id.clone(),
+        expected_pid: optional_u32(input.expected_pid, "expectedPid")?,
+    };
     let client = sandboxes
         .sandbox_client(task_id)
         .await
         .map_err(as_not_running)?;
-    client
-        .terminal_write(TerminalWriteRequest {
-            thread_id: thread_id.to_string(),
-            terminal_id: required_string(&input.terminal_id, "terminalId")?.to_string(),
-            data: required_raw_string(&input.data, "data")?.to_string(),
-        })
-        .await
-        .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_write")))
+    client.terminal_write(request).await.map_err(|error| {
+        // The sandbox's answer to an `expected_pid` that no longer runs.
+        if error.code() == tonic::Code::Aborted {
+            return TerminalError::ProcessChanged;
+        }
+        TerminalError::sandbox(classify_grpc_error(error, "terminal_write"))
+    })
 }
 
 pub async fn resize(
@@ -558,6 +583,8 @@ pub enum TerminalError {
     Workspace(WorkspaceAccessError),
     Sandbox(SandboxError),
     Malformed(&'static str),
+    /// The write named an `expectedPid` that is no longer the running shell.
+    ProcessChanged,
 }
 
 impl TerminalError {
@@ -630,6 +657,7 @@ pub fn typed_error(error: &TerminalError, input: &TerminalInput) -> Option<Value
             "cwd": cwd,
             "cause": format!("terminal request is missing {field}")
         })),
+        TerminalError::ProcessChanged => Some(json!({ "_tag": "TerminalProcessChangedError" })),
         _ => None,
     }
 }
@@ -639,6 +667,7 @@ pub fn message(error: &TerminalError) -> String {
         TerminalError::Workspace(error) => error.message(),
         TerminalError::Sandbox(error) => error.to_string(),
         TerminalError::Malformed(field) => format!("terminal request is missing {field}"),
+        TerminalError::ProcessChanged => "The terminal's process has changed".to_string(),
     }
 }
 
@@ -761,7 +790,7 @@ fn stamp_task_id(env: &mut HashMap<String, String>, task_id: &str) {
 }
 
 fn terminal_snapshot(snapshot: &TerminalSessionSnapshot) -> Value {
-    json!({
+    let mut value = json!({
         "threadId": snapshot.thread_id,
         "terminalId": snapshot.terminal_id,
         "cwd": snapshot.cwd,
@@ -774,7 +803,16 @@ fn terminal_snapshot(snapshot: &TerminalSessionSnapshot) -> Value {
         "label": snapshot.label,
         "updatedAt": snapshot.updated_at,
         "sequence": snapshot.sequence
-    })
+    });
+    // Both optional in the contract, so absent rather than null; an older
+    // sandbox reports neither.
+    if snapshot.supports_conditional_writes == Some(true) {
+        value["supportsConditionalWrites"] = json!(true);
+    }
+    if let Some(error) = snapshot.error.as_deref().filter(|error| !error.is_empty()) {
+        value["error"] = json!(error);
+    }
+    value
 }
 
 fn terminal_summary(snapshot: &TerminalSessionSnapshot) -> Value {
@@ -903,7 +941,69 @@ mod tests {
             updated_at: "2026-08-02T00:00:00.000Z".to_string(),
             sequence: 1,
             started_new_process: None,
+            supports_conditional_writes: None,
+            error: None,
         }
+    }
+
+    /// Both keys are optional in the contract: a client reads an absent one as
+    /// a sandbox that does not guard writes, and as a shell that started.
+    #[test]
+    fn a_snapshot_reports_conditional_writes_and_a_start_error_only_when_the_sandbox_does() {
+        let older = terminal_snapshot(&running_snapshot(7));
+        assert!(older.get("supportsConditionalWrites").is_none());
+        assert!(older.get("error").is_none());
+
+        let current = terminal_snapshot(&TerminalSessionSnapshot {
+            supports_conditional_writes: Some(true),
+            error: Some("no shell".to_string()),
+            ..running_snapshot(7)
+        });
+        assert_eq!(current["supportsConditionalWrites"], true);
+        assert_eq!(current["error"], "no shell");
+    }
+
+    /// A client drops a terminal missing from a snapshot only when the same
+    /// manager listed it before, so the id is this hub's and no other's.
+    #[tokio::test]
+    async fn the_metadata_snapshot_names_its_hub() {
+        let hub = TerminalHub::default();
+        let first = hub.metadata_snapshot().await;
+
+        assert_eq!(
+            first["managerId"],
+            hub.metadata_snapshot().await["managerId"]
+        );
+        assert_ne!(
+            first["managerId"],
+            TerminalHub::default().metadata_snapshot().await["managerId"]
+        );
+    }
+
+    #[test]
+    fn a_process_changed_write_is_the_contract_error() {
+        let error = typed_error(&TerminalError::ProcessChanged, &TerminalInput::default());
+        assert_eq!(
+            error,
+            Some(json!({ "_tag": "TerminalProcessChangedError" }))
+        );
+    }
+
+    /// The sandbox holds no paste open between chunks, so an empty abort has
+    /// nothing to release and must not reach it as an empty write.
+    #[tokio::test]
+    async fn an_empty_plain_write_abort_is_answered_without_the_sandbox() {
+        let input = TerminalInput {
+            terminal_id: Some("term-1".to_string()),
+            data: Some(String::new()),
+            plain_write: Some("abort".to_string()),
+            ..Default::default()
+        };
+        assert!(
+            write_session(&NoSandbox, "task-1", "task-1", &input)
+                .await
+                .is_ok()
+        );
     }
 
     #[test]

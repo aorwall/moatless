@@ -45,11 +45,13 @@ pub(super) async fn terminal_open(request: Request<TerminalInput>) -> Vec<Value>
 pub(super) async fn terminal_write(request: Request<TerminalInput>) -> Vec<Value> {
     let Request {
         id,
-        payload,
+        mut payload,
         state,
         identity,
+        shared,
         ..
     } = request;
+    payload.viewer_id = Some(shared.connection_id.as_str().to_string());
     let viewer = viewer_scope(&identity);
     match terminal::write(
         state.reads.conversations(),

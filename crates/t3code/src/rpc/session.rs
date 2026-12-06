@@ -140,6 +140,23 @@ impl WorkspaceSnapshots {
     }
 }
 
+/// This connection's id, unique across replicas: a sandbox tells the viewers
+/// of one terminal apart by it.
+#[derive(Clone, Debug)]
+pub(crate) struct ConnectionId(Arc<str>);
+
+impl Default for ConnectionId {
+    fn default() -> Self {
+        Self(Arc::from(uuid::Uuid::new_v4().to_string()))
+    }
+}
+
+impl ConnectionId {
+    pub(crate) fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
 /// The session state a request may reach without holding the connection.
 ///
 /// Both halves are behind a lock so `server.refreshProviders` can be answered
@@ -149,6 +166,7 @@ impl WorkspaceSnapshots {
 pub(crate) struct SharedSession {
     pub(crate) config_stream: ConfigStream,
     pub(crate) workspace_snapshots: WorkspaceSnapshots,
+    pub(crate) connection_id: ConnectionId,
 }
 
 pub(crate) struct ProtocolSession {

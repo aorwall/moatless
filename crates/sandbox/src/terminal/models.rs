@@ -32,6 +32,7 @@ pub struct TerminalAttachRequest {
     pub rows: u32,
     pub env: HashMap<String, String>,
     pub restart_if_not_running: bool,
+    pub viewer_id: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -39,6 +40,13 @@ pub struct TerminalWriteRequest {
     pub thread_id: String,
     pub terminal_id: String,
     pub data: String,
+    /// `data` holds one byte per character.
+    pub binary: bool,
+    /// An answer to a terminal query, written only from the viewer that
+    /// answers for the session.
+    pub reply: bool,
+    pub viewer_id: Option<String>,
+    pub expected_pid: Option<u32>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
@@ -88,6 +96,8 @@ pub struct TerminalSessionSnapshot {
     pub updated_at: String,
     pub sequence: u64,
     pub started_new_process: Option<bool>,
+    /// Why the shell failed to start, kept for later attachments.
+    pub error: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

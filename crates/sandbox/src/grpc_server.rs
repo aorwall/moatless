@@ -529,12 +529,20 @@ impl SandboxService for SandboxServiceImpl {
                 ),
             ),
         };
+        let viewer = attached.viewer;
         let _handle = tokio::spawn(async move {
+            // Released when the stream ends, so a viewer that left stops
+            // answering terminal queries.
+            let _viewer = viewer;
             if tx.send(Ok(snapshot_event)).await.is_err() {
                 return;
             }
             loop {
-                match events.recv().await {
+                let next = tokio::select! {
+                    next = events.recv() => next,
+                    () = tx.closed() => return,
+                };
+                match next {
                     Ok(event) => {
                         if tx.send(Ok(event.into())).await.is_err() {
                             return;

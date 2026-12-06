@@ -419,7 +419,8 @@ fn log_terminal_failure(error: &terminal::TerminalError, identity: &UiRpcAuthIde
             | WorkspaceAccessError::NoWrite
             | WorkspaceAccessError::NotOwner,
         )
-        | terminal::TerminalError::Malformed(_) => {
+        | terminal::TerminalError::Malformed(_)
+        | terminal::TerminalError::ProcessChanged => {
             debug!(?error, user_id = %identity.user_id, "T3 UI terminal request refused");
         }
     }
