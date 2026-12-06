@@ -18,7 +18,7 @@ Bring a fresh Docker Compose or Kubernetes installation to a healthy deployment,
 
    Done when exactly one target is selected. Do not initialize both targets while the decision is open.
 
-2. Read the selected deployment reference completely, then execute only its **Prepare** section. The references run this skill's `scripts/docker_install.py` and `scripts/k8s_install.py`, written `python3 <skill-dir>/scripts/...`; they need Python 3.9+ and nothing beyond the standard library, plus `docker` or `kubectl` and `helm`. `--help` on either lists its flags.
+2. Read the selected deployment reference completely, then execute only its **Prepare** section. The references run `scripts/docker_install.py` from `$docker-install` and `scripts/k8s_install.py` from `$k8s-install`, written `python3 <docker-install-dir>/scripts/...` and `python3 <k8s-install-dir>/scripts/...`: those skills are this directory's siblings. The scripts need Python 3.9+ and nothing beyond the standard library, plus `docker`, or `kubectl` and `helm`. `--help` on either lists its flags.
 
    - Docker Compose: `references/docker-compose.md`
    - Kubernetes: `references/kubernetes.md`

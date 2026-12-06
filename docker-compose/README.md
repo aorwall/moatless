@@ -13,7 +13,7 @@ This guide covers deploying Moatless using Docker Compose with PostgreSQL and Do
 
 ## Quick Start
 
-[`docker_install.py`](../plugins/moatless-skills/skills/moatless-setup/scripts/docker_install.py)
+[`docker_install.py`](../plugins/moatless-skills/skills/docker-install/scripts/docker_install.py)
 (`preflight`, `init`, `install`, `status`) is the shortest path
 to a running stack; the `docker-install` skill walks through it. The steps below
 use the setup script instead. To run the backend from the current checkout

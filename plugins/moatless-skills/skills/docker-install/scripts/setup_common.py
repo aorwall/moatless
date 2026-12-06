@@ -1,5 +1,8 @@
 """Helpers shared by `docker_install.py` and `k8s_install.py`.
 
+`docker-install` and `k8s-install` each carry an identical copy so each skill
+runs on its own; `test_setup_common_copies_match` fails when they diverge.
+
 Standard library only, Python 3.9+: both scripts must run on a stock macOS
 `python3` before anything Moatless is installed.
 """

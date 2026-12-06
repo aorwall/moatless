@@ -96,13 +96,13 @@ task here.
 ## Getting started
 
 Fork this repository, open your fork in Claude Code or Codex, and ask it to
-install Moatless with the [k8s-install](.agents/skills/k8s-install/SKILL.md)
+install Moatless with the [k8s-install](plugins/moatless-skills/skills/k8s-install/SKILL.md)
 skill. The skill takes the agent through the
 [Helm chart](k8s/helm/moatless/README.md) on Docker Desktop, k3d, AKS or EKS.
 A cloud cluster needs DNS, TLS and Traefik for the app and its preview URLs.
 
 To try it on one machine without Kubernetes, ask for the
-[docker-install](.agents/skills/docker-install/SKILL.md) skill instead.
+[docker-install](plugins/moatless-skills/skills/docker-install/SKILL.md) skill instead.
 Preview URLs are not available that way.
 
 ## Security
