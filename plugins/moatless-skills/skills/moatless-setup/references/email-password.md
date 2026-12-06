@@ -17,16 +17,16 @@ Have the user enter the password locally. Do not ask them to paste it into chat.
 Set the non-secret values through the Compose CLI:
 
 ```bash
-python3 <skill-dir>/scripts/docker_install.py env set AUTH_PROVIDER local
-python3 <skill-dir>/scripts/docker_install.py env set ADMIN_EMAIL <admin-email>
-python3 <skill-dir>/scripts/docker_install.py env set ADMIN_USERNAME <admin-login>
-python3 <skill-dir>/scripts/docker_install.py env set AUTH_BREAK_GLASS_ENABLED false
+python3 <docker-install-dir>/scripts/docker_install.py env set AUTH_PROVIDER local
+python3 <docker-install-dir>/scripts/docker_install.py env set ADMIN_EMAIL <admin-email>
+python3 <docker-install-dir>/scripts/docker_install.py env set ADMIN_USERNAME <admin-login>
+python3 <docker-install-dir>/scripts/docker_install.py env set AUTH_BREAK_GLASS_ENABLED false
 ```
 
 Have the user set `ADMIN_PASSWORD` in their own terminal without sharing the value:
 
 ```bash
-python3 <skill-dir>/scripts/docker_install.py env set ADMIN_PASSWORD
+python3 <docker-install-dir>/scripts/docker_install.py env set ADMIN_PASSWORD
 ```
 
 Leaving the value off makes the script prompt for it without echo, so it never lands in shell history. Do not print `.env` after setting it.
@@ -50,7 +50,7 @@ auth:
 Have the user store the bootstrap password with the masked prompt:
 
 ```bash
-python3 <skill-dir>/scripts/k8s_install.py secrets set ADMIN_PASSWORD \
+python3 <k8s-install-dir>/scripts/k8s_install.py secrets set ADMIN_PASSWORD \
   --context <target-context> \
   --namespace <namespace>
 ```

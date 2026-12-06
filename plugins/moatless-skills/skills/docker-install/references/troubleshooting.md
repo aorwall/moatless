@@ -3,7 +3,7 @@
 | Symptom | Check and repair |
 |---|---|
 | Port occupied | Read `docker_install.py preflight --json`; configure the appropriate port with `docker_install.py env set`, then rerun install. |
-| Image cannot execute | Inspect the configured image architecture. Build the sandbox locally on Apple Silicon using [build-sandbox.sh](../../../../docker/build-sandbox.sh) and its supported `--only` options. |
+| Image cannot execute | Inspect the configured image architecture. Build the sandbox locally on Apple Silicon using a Moatless checkout's `docker/build-sandbox.sh` and its supported `--only` options. |
 | Pull denied or manifest missing | Check registry access, `APP_VERSION`, and `SANDBOX_IMAGE`; use matching published application tags. The published sandbox is `aorwall/moatless-sandbox`, with a `moatless-sandbox-js` alias. |
 | Backend rejects encryption key | Recover the original valid key for an existing database. A new key cannot decrypt stored secrets. Let init generate a key only for a fresh installation. |
 | Agent reports not logged in | Check the selected agent's credential source and expiry. Refresh its credential and recreate affected containers; inspect sandbox logs. This message does not diagnose a system encryption-key failure. |

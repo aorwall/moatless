@@ -1,6 +1,6 @@
 ---
 name: k8s-install
-description: "Install Moatless on Kubernetes with the moatless-setup plugin's `k8s_install.py`. Use for a fresh Helm installation, a local cluster (Docker Desktop on macOS, k3d on Linux), AKS or EKS prerequisites, values generation, secrets, and deployment verification."
+description: "Install Moatless on Kubernetes with this skill's `k8s_install.py`. Use for a fresh Helm installation, a local cluster (Docker Desktop on macOS, k3d on Linux), AKS or EKS prerequisites, values generation, secrets, and deployment verification."
 ---
 
 # Kubernetes installation
@@ -9,10 +9,11 @@ Use an explicit context and namespace throughout. For a cluster on your own
 machine, follow [local cluster](references/provider-local.md). Otherwise read
 [prerequisites](references/prerequisites.md), then the applicable
 [AKS](references/provider-aks.md) or [EKS](references/provider-eks.md) reference.
-Run every command from the repository root with
-`S=.agents/skills/moatless-setup/scripts`;
-[k8s_install.py](../moatless-setup/scripts/k8s_install.py)
-owns flags and defaults, and `--help` lists them.
+Set `S` to the `scripts` directory beside this `SKILL.md`, and run from the root
+of a Moatless checkout at the release you install: `install` reads the chart
+from `k8s/helm/moatless` unless `--chart` names another.
+[k8s_install.py](scripts/k8s_install.py) needs Python 3.9+ and nothing beyond
+the standard library, and owns flags and defaults; `--help` lists them.
 
 1. Run `python3 $S/k8s_install.py preflight --context <context> --namespace <namespace> --json`.
    Resolve failed checks using [preflight checks](references/preflight-checks.md).
@@ -59,9 +60,10 @@ owns flags and defaults, and `--help` lists them.
    python3 $S/k8s_install.py status --context <context> --namespace <namespace> --json
    ```
 
-   Verify application login and [manual smoke behavior](../e2e-testing/references/manual-smoke.md).
+   Verify application login and, in a Moatless checkout, the manual smoke
+   behavior in `.agents/skills/e2e-testing/references/manual-smoke.md`.
    Installation secrets do not include a mandatory fleet-wide Anthropic key;
    users provide agent credentials at runtime.
 
 For rollout failures use [troubleshooting](references/troubleshooting.md).
-For ongoing operations use [sandbox-troubleshooting](../sandbox-troubleshooting/SKILL.md).
+For ongoing operations use `$sandbox-troubleshooting`.

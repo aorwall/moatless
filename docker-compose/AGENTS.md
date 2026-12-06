@@ -38,9 +38,8 @@ overridable variable rather than the fixed number the ports above default to.
 
 **Two install paths read two different `.env` files.** The scripts here take the
 project root's, seeded from `./.env.example` — `docker-compose-setup.sh` passes
-`--env-file ../.env`. `docker_install.py` (in the moatless-setup plugin) takes `<compose-dir>/.env`,
-seeded from `docker-compose/.env.example`; the `docker-install` skill owns that path. Edit
-the one your install path reads.
+`--env-file ../.env`. The `docker-install` skill's `docker_install.py` takes `<compose-dir>/.env`,
+seeded from `docker-compose/.env.example`. Edit the one your install path reads.
 
 `TASK_TOKEN_SECRET` is the only variable the stack refuses to start without.
 Everything else carries a default, so a missing value surfaces as a broken

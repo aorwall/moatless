@@ -5,7 +5,7 @@
 set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
-ROOT="$(cd "$SCRIPT_DIR/../../../.." && pwd)"
+ROOT="$(git -C "$SCRIPT_DIR" rev-parse --show-toplevel)"
 T3CODE_DIR="${T3CODE_DIR:-$ROOT/../t3code}"
 ORG="${REGISTRY_ORG:-aorwall}"
 TAG="${IMAGE_TAG:-dev}"

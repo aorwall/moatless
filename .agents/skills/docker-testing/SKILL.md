@@ -5,7 +5,7 @@ description: "Operate and debug a running Moatless Docker stack. Use for sandbox
 
 # Docker diagnostics
 
-Start with `python3 .agents/skills/moatless-setup/scripts/docker_install.py status --json` and `moat tasks diagnose <task-id>`.
+Start with `python3 .agents/skills/docker-install/scripts/docker_install.py status --json` and `moat tasks diagnose <task-id>`.
 Resolve the sandbox using `moat tasks get <task-id> --json`: its `sandboxId`
 can differ from `taskId` when tasks share a sandbox.
 

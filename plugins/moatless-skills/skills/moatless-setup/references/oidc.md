@@ -42,26 +42,26 @@ Choose verified-email linking deliberately:
 Set all non-secret provider values before enabling OIDC:
 
 ```bash
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_ISSUER <issuer>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_PROVIDER_ID <provider-id>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_NAME <display-name>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_CLIENT_ID <client-id>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_CALLBACK_URL <exact-callback-url>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_AUTO_PROVISION true
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_AUTO_LINK_VERIFIED_EMAIL <true-or-false>
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_ALLOWED_DOMAINS <comma-separated-domains-or-empty>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_ISSUER <issuer>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_PROVIDER_ID <provider-id>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_NAME <display-name>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_CLIENT_ID <client-id>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_CALLBACK_URL <exact-callback-url>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_AUTO_PROVISION true
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_AUTO_LINK_VERIFIED_EMAIL <true-or-false>
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_ALLOWED_DOMAINS <comma-separated-domains-or-empty>
 ```
 
 Have the user set the client secret in their own terminal without sharing the value:
 
 ```bash
-python3 <skill-dir>/scripts/docker_install.py env set OIDC_CLIENT_SECRET
+python3 <docker-install-dir>/scripts/docker_install.py env set OIDC_CLIENT_SECRET
 ```
 
 Enable OIDC last so an incomplete client cannot replace a working login path:
 
 ```bash
-python3 <skill-dir>/scripts/docker_install.py env set AUTH_PROVIDER oidc
+python3 <docker-install-dir>/scripts/docker_install.py env set AUTH_PROVIDER oidc
 ```
 
 Do not print `.env` after setting the secret. To keep an unadvertised recovery credential, configure a dedicated admin email and password and set `AUTH_BREAK_GLASS_ENABLED=true`; otherwise leave break-glass disabled.
@@ -93,10 +93,10 @@ auth:
 Use `allowedDomains: []` to allow any provider account. Put `OIDC_CLIENT_ID` and `OIDC_CLIENT_SECRET` in the uncommitted `.env.local` consumed by `k8s_install.py secrets bootstrap`, or set each with a masked prompt:
 
 ```bash
-python3 <skill-dir>/scripts/k8s_install.py secrets set OIDC_CLIENT_ID \
+python3 <k8s-install-dir>/scripts/k8s_install.py secrets set OIDC_CLIENT_ID \
   --context <target-context> \
   --namespace <namespace>
-python3 <skill-dir>/scripts/k8s_install.py secrets set OIDC_CLIENT_SECRET \
+python3 <k8s-install-dir>/scripts/k8s_install.py secrets set OIDC_CLIENT_SECRET \
   --context <target-context> \
   --namespace <namespace>
 ```

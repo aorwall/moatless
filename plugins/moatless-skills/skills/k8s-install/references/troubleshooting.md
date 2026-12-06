@@ -16,6 +16,6 @@ kubectl --context <context> -n <namespace> logs <pod> -c <container> --tail=500
 | Login callback fails | Public URL, provider callback including `/api/v1`, cookie/TLS configuration. |
 | Sandbox denied by API | Actual service account and its namespace-scoped permissions. |
 
-Use [sandbox-troubleshooting](../../sandbox-troubleshooting/SKILL.md) after the
+Use `$sandbox-troubleshooting` after the
 installation is running. Capture diagnostics before replacing a failed pod;
 never wipe PVCs or rotate the master encryption key as a generic retry.

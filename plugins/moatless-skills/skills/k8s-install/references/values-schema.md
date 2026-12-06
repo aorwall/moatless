@@ -1,6 +1,6 @@
 # Values review
 
-The [chart defaults](../../../../k8s/helm/moatless/values.yaml) and templates
+The chart defaults (`k8s/helm/moatless/values.yaml` in a Moatless checkout) and templates
 own the schema. `k8s_install.py init` generates the starting file; review it before apply.
 
 | Setting | Check |
