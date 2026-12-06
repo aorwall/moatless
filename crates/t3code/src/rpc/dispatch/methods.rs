@@ -46,6 +46,11 @@ const DECLARED: &[(&str, Scope)] = &[
     ("vcs.init", Scope::OrchestrationOperate),
     ("vcs.pull", Scope::OrchestrationOperate),
     ("vcs.removeWorktree", Scope::OrchestrationOperate),
+    (
+        "workspace.addTaskFolderRepository",
+        Scope::OrchestrationOperate,
+    ),
+    ("workspace.scanFolders", Scope::OrchestrationRead),
 ];
 
 static METHODS: LazyLock<MethodTable> = LazyLock::new(|| {
@@ -69,6 +74,7 @@ static METHODS: LazyLock<MethodTable> = LazyLock::new(|| {
         .merge(super::terminal::terminal_methods())
         .merge(super::vcs::vcs_methods())
         .merge(super::issues::issue_methods())
+        .merge(super::workspace_folders::workspace_folder_methods())
 });
 
 /// Every method this surface answers or the contract declares.

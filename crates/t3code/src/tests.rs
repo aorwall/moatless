@@ -125,3 +125,4 @@ mod thread_reads;
 mod trace_context;
 mod vcs;
 mod workspace_assets;
+mod workspace_folders;

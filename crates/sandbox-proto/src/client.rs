@@ -694,13 +694,18 @@ impl SandboxClient {
         request: crate::GetGitDiffFileContentsRequest,
     ) -> Result<crate::GetGitDiffFileContentsResponse, tonic::Status> {
         let mut client = self.client.clone();
+        let repository = request.repository.clone();
         match tokio::time::timeout(
             Duration::from_secs(30),
             client.get_git_diff_file_contents(request),
         )
         .await
         {
-            Ok(result) => result.map(tonic::Response::into_inner),
+            Ok(result) => scoped(
+                result.map(tonic::Response::into_inner)?,
+                repository.as_deref(),
+                |response| &response.repository,
+            ),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Git diff file contents gRPC request timed out",
             )),
@@ -716,13 +721,15 @@ impl SandboxClient {
         base_ref: Option<String>,
         ignore_whitespace: bool,
     ) -> Result<GetGitDiffPreviewResponse, tonic::Status> {
-        self.get_git_diff_preview_for_task(None, base_ref, ignore_whitespace)
+        self.get_git_diff_preview_for_task(None, None, base_ref, ignore_whitespace)
             .await
     }
 
+    /// Both scopes of one Member's workspace, or of the one `repository` in it.
     pub async fn get_git_diff_preview_for_task(
         &self,
         task_id: Option<&str>,
+        repository: Option<&str>,
         base_ref: Option<String>,
         ignore_whitespace: bool,
     ) -> Result<GetGitDiffPreviewResponse, tonic::Status> {
@@ -733,13 +740,14 @@ impl SandboxClient {
                     base_ref,
                     ignore_whitespace,
                     task_id: task_id.map(str::to_string),
+                    repository: repository.map(str::to_string),
                 })
                 .await
         })
         .await;
 
         match result {
-            Ok(Ok(resp)) => Ok(resp.into_inner()),
+            Ok(Ok(resp)) => scoped(resp.into_inner(), repository, |resp| &resp.repository),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Git diff preview gRPC request timed out",
@@ -749,25 +757,28 @@ impl SandboxClient {
 
     /// The primary repository's branch state.
     pub async fn get_git_status(&self) -> Result<GetGitStatusResponse, tonic::Status> {
-        self.get_git_status_for_task(None).await
+        self.get_git_status_for_task(None, None).await
     }
 
+    /// The branch state of one Member's primary repository, or of `repository`.
     pub async fn get_git_status_for_task(
         &self,
         task_id: Option<&str>,
+        repository: Option<&str>,
     ) -> Result<GetGitStatusResponse, tonic::Status> {
         let mut client = self.client.clone();
         let result = tokio::time::timeout(SHORT_RPC_TIMEOUT, async {
             client
                 .get_git_status(GetGitStatusRequest {
                     task_id: task_id.map(str::to_string),
+                    repository: repository.map(str::to_string),
                 })
                 .await
         })
         .await;
 
         match result {
-            Ok(Ok(resp)) => Ok(resp.into_inner()),
+            Ok(Ok(resp)) => scoped(resp.into_inner(), repository, |resp| &resp.repository),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Git status gRPC request timed out",
@@ -777,25 +788,28 @@ impl SandboxClient {
 
     /// The primary repository's branches.
     pub async fn list_git_refs(&self) -> Result<ListGitRefsResponse, tonic::Status> {
-        self.list_git_refs_for_task(None).await
+        self.list_git_refs_for_task(None, None).await
     }
 
+    /// The branches of one Member's primary repository, or of `repository`.
     pub async fn list_git_refs_for_task(
         &self,
         task_id: Option<&str>,
+        repository: Option<&str>,
     ) -> Result<ListGitRefsResponse, tonic::Status> {
         let mut client = self.client.clone();
         let result = tokio::time::timeout(SHORT_RPC_TIMEOUT, async {
             client
                 .list_git_refs(ListGitRefsRequest {
                     task_id: task_id.map(str::to_string),
+                    repository: repository.map(str::to_string),
                 })
                 .await
         })
         .await;
 
         match result {
-            Ok(Ok(resp)) => Ok(resp.into_inner()),
+            Ok(Ok(resp)) => scoped(resp.into_inner(), repository, |resp| &resp.repository),
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Git ref listing gRPC request timed out",
@@ -812,6 +826,21 @@ impl SandboxClient {
 #[async_trait]
 pub trait SandboxConnector: Send + Sync {
     async fn sandbox_client(&self, task_id: &str) -> Result<SandboxClient, SandboxError>;
+}
+
+/// `response`, unless it was asked for `repository` and does not echo it: a
+/// sandbox built before the field answered for its whole workspace instead.
+fn scoped<T>(
+    response: T,
+    repository: Option<&str>,
+    echoed: impl Fn(&T) -> &String,
+) -> Result<T, tonic::Status> {
+    match repository {
+        Some(repository) if echoed(&response) != repository => Err(tonic::Status::unimplemented(
+            "this sandbox answers for its whole workspace, not one repository",
+        )),
+        _ => Ok(response),
+    }
 }
 
 /// Map a gRPC status onto the shared sandbox vocabulary.
@@ -885,5 +914,25 @@ mod tests {
     fn join_task_deadline_allows_clone_scale_materialization() {
         assert!(SandboxClient::join_task_timeout() > SHORT_RPC_TIMEOUT);
         assert!(SandboxClient::join_task_timeout() >= Duration::from_mins(2));
+    }
+
+    /// A sandbox from before `repository` answers for its whole workspace and
+    /// echoes nothing, which must not pass for that repository's answer.
+    #[test]
+    fn a_repository_answer_without_its_echo_is_a_sandbox_too_old_to_scope() {
+        let unscoped = GetGitStatusResponse::default();
+        let refused = scoped(unscoped, Some("api"), |resp| &resp.repository).unwrap_err();
+        assert_eq!(refused.code(), tonic::Code::Unimplemented);
+
+        let echoed = GetGitStatusResponse {
+            repository: "api".into(),
+            ..GetGitStatusResponse::default()
+        };
+        assert!(scoped(echoed, Some("api"), |resp| &resp.repository).is_ok());
+        assert!(
+            scoped(GetGitStatusResponse::default(), None, |resp| &resp
+                .repository)
+            .is_ok()
+        );
     }
 }

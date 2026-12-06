@@ -62,6 +62,7 @@ mod state;
 pub(crate) mod subscription;
 mod subscriptions;
 mod subtasks;
+mod task_folders;
 mod terminal;
 pub mod terminal_relay;
 mod transcript;

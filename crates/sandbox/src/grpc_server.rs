@@ -896,14 +896,28 @@ impl SandboxService for SandboxServiceImpl {
     ) -> Result<Response<GetGitDiffPreviewResponse>, Status> {
         let req = request.into_inner();
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
-        let preview = files::review::diff_preview(
-            &context.workspace_dir,
-            req.base_ref.as_deref(),
-            req.ignore_whitespace,
-        )
-        .await;
+        let preview = match req.repository.as_deref() {
+            Some(name) => {
+                let repo = scoped_repository(&context.workspace_dir, name).await?;
+                files::review::diff_preview_of(
+                    &[repo],
+                    req.base_ref.as_deref(),
+                    req.ignore_whitespace,
+                )
+                .await
+            }
+            None => {
+                files::review::diff_preview(
+                    &context.workspace_dir,
+                    req.base_ref.as_deref(),
+                    req.ignore_whitespace,
+                )
+                .await
+            }
+        };
 
         Ok(Response::new(GetGitDiffPreviewResponse {
+            repository: req.repository.unwrap_or_default(),
             working_tree_diff: preview.working_tree.diff,
             working_tree_truncated: preview.working_tree.truncated,
             branch_diff: preview.branch.diff,
@@ -933,19 +947,23 @@ impl SandboxService for SandboxServiceImpl {
             _ => return Err(Status::invalid_argument("Unknown diff scope")),
         };
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
-        let (old_contents, new_contents) = files::review::diff_file_contents(
-            &context.workspace_dir,
-            &files::review::DiffFileRequest {
-                scope,
-                base_ref: req.base_ref.as_deref(),
-                old_path: &req.old_path,
-                new_path: &req.new_path,
-                added: req.added,
-                deleted: req.deleted,
-            },
-        )
-        .await
-        .map_err(|error| match error {
+        let file = files::review::DiffFileRequest {
+            scope,
+            base_ref: req.base_ref.as_deref(),
+            old_path: &req.old_path,
+            new_path: &req.new_path,
+            added: req.added,
+            deleted: req.deleted,
+        };
+        let contents = match req.repository.as_deref() {
+            Some(name) => {
+                let repo = scoped_repository(&context.workspace_dir, name).await?;
+                let root = repo.abs_path.clone();
+                files::review::diff_file_contents_in(&root, &[repo], &file).await
+            }
+            None => files::review::diff_file_contents(&context.workspace_dir, &file).await,
+        };
+        let (old_contents, new_contents) = contents.map_err(|error| match error {
             DiffFileError::NotFound(message) => Status::not_found(message),
             DiffFileError::Refused(message) => Status::failed_precondition(message),
             DiffFileError::Git(message) => Status::internal(message),
@@ -954,6 +972,7 @@ impl SandboxService for SandboxServiceImpl {
             sandbox_proto::GetGitDiffFileContentsResponse {
                 old_contents,
                 new_contents,
+                repository: req.repository.unwrap_or_default(),
             },
         ))
     }
@@ -965,15 +984,21 @@ impl SandboxService for SandboxServiceImpl {
     ) -> Result<Response<GetGitStatusResponse>, Status> {
         let req = request.into_inner();
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
-        let checkout = self
-            .state
-            .config
-            .primary_checkout()
-            .map(|_| context.checkout_dir.as_str());
-        let primary = files::review::primary_repo_dir(&context.workspace_dir, checkout).await;
-        let status = files::review::status(&context.workspace_dir, &primary).await;
+        let status = if let Some(name) = req.repository.as_deref() {
+            let repo = scoped_repository(&context.workspace_dir, name).await?;
+            files::review::status(&repo.abs_path, &repo.abs_path).await
+        } else {
+            let checkout = self
+                .state
+                .config
+                .primary_checkout()
+                .map(|_| context.checkout_dir.as_str());
+            let primary = files::review::primary_repo_dir(&context.workspace_dir, checkout).await;
+            files::review::status(&context.workspace_dir, &primary).await
+        };
 
         Ok(Response::new(GetGitStatusResponse {
+            repository: req.repository.unwrap_or_default(),
             is_repo: status.is_repo,
             ref_name: status.ref_name.unwrap_or_default(),
             is_default_ref: status.is_default_ref,
@@ -1002,15 +1027,22 @@ impl SandboxService for SandboxServiceImpl {
     ) -> Result<Response<ListGitRefsResponse>, Status> {
         let req = request.into_inner();
         let context = self.resolve_member_context(req.task_id.as_deref()).await?;
-        let checkout = self
-            .state
-            .config
-            .primary_checkout()
-            .map(|_| context.checkout_dir.as_str());
-        let primary = files::review::primary_repo_dir(&context.workspace_dir, checkout).await;
-        let listing = files::review::list_refs(&primary).await;
+        let repo_dir = if let Some(name) = req.repository.as_deref() {
+            scoped_repository(&context.workspace_dir, name)
+                .await?
+                .abs_path
+        } else {
+            let checkout = self
+                .state
+                .config
+                .primary_checkout()
+                .map(|_| context.checkout_dir.as_str());
+            files::review::primary_repo_dir(&context.workspace_dir, checkout).await
+        };
+        let listing = files::review::list_refs(&repo_dir).await;
 
         Ok(Response::new(ListGitRefsResponse {
+            repository: req.repository.unwrap_or_default(),
             is_repo: listing.is_repo,
             has_primary_remote: listing.has_primary_remote,
             refs: listing
@@ -1030,6 +1062,14 @@ impl SandboxService for SandboxServiceImpl {
 }
 
 // ── Helpers ──────────────────────────────────────────────────────
+
+/// The repository a git review request names, or `NotFound` when the workspace
+/// has none cloned there.
+async fn scoped_repository(workspace_dir: &str, name: &str) -> Result<files::git::GitRepo, Status> {
+    files::review::repository_scope(workspace_dir, name)
+        .await
+        .ok_or_else(|| Status::not_found(format!("No repository is cloned to `{name}`.")))
+}
 
 fn managed_command_to_proto(c: CommandRecord) -> ManagedCommandProto {
     ManagedCommandProto {

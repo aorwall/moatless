@@ -1,13 +1,14 @@
 //! The workspace capability a host holds.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use moatless_types::access_control::ScopeContext;
-use moatless_workspace_types::workspace::ScriptConfig;
+use moatless_workspace_types::workspace::{ScriptConfig, checkout_mount_names};
 
 use super::dao::WorkspaceDao;
 use super::grants::WorkspaceGrants;
-use super::models::{ListedWorkspace, WorkspaceRepo};
+use super::models::{CheckoutPlacementRow, ListedWorkspace, PlacedCheckout, WorkspaceRepo};
 #[cfg(any(test, feature = "test-support"))]
 use super::models::{UpdateOutcome, Workspace, WorkspacePatch};
 
@@ -103,6 +104,31 @@ impl Workspaces {
         self.store.scripts_unscoped(workspace_id).await
     }
 
+    /// Where a sandbox clones each repository the Workspace places, primary
+    /// first; empty when the caller may not read the live Workspace or it
+    /// places none.
+    pub async fn readable_checkouts(
+        &self,
+        ctx: &ScopeContext,
+        workspace_id: &str,
+    ) -> Result<Vec<PlacedCheckout>, sqlx::Error> {
+        if self
+            .store
+            .readable_repositories(ctx, workspace_id)
+            .await?
+            .is_empty()
+        {
+            return Ok(Vec::new());
+        }
+        let rows = self
+            .store
+            .find_checkout_placements(&[workspace_id.to_string()])
+            .await?;
+        Ok(placed_checkouts(rows)
+            .remove(workspace_id)
+            .unwrap_or_default())
+    }
+
     /// Every workspace the caller may read, widened by the ids in
     /// `also_include`. See [`WorkspaceDao::list_readable_including`] for what
     /// each row states about the half it came from.
@@ -111,8 +137,54 @@ impl Workspaces {
         ctx: &ScopeContext,
         also_include: &[String],
     ) -> Result<Vec<ListedWorkspace>, sqlx::Error> {
-        self.store.list_readable_including(ctx, also_include).await
+        let mut listed = self
+            .store
+            .list_readable_including(ctx, also_include)
+            .await?;
+        let readable: Vec<String> = listed
+            .iter()
+            .filter(|row| row.readable)
+            .map(|row| row.workspace.id.clone())
+            .collect();
+        let mut checkouts = placed_checkouts(self.store.find_checkout_placements(&readable).await?);
+        for row in listed.iter_mut().filter(|row| row.readable) {
+            row.checkouts = checkouts.remove(&row.workspace.id).unwrap_or_default();
+        }
+        Ok(listed)
     }
+}
+
+/// Each workspace's placements as [`PlacedCheckout`]s, named as provisioning
+/// names them. `rows` come ordered by workspace, primary first.
+fn placed_checkouts(rows: Vec<CheckoutPlacementRow>) -> HashMap<String, Vec<PlacedCheckout>> {
+    let mut by_workspace: HashMap<String, Vec<CheckoutPlacementRow>> = HashMap::new();
+    for row in rows {
+        by_workspace
+            .entry(row.workspace_id.clone())
+            .or_default()
+            .push(row);
+    }
+    by_workspace
+        .into_iter()
+        .map(|(workspace_id, rows)| {
+            let names = checkout_mount_names(
+                rows.iter()
+                    .map(|row| (row.mount_name.as_deref(), row.remote_url.as_str())),
+            );
+            let checkouts = rows
+                .into_iter()
+                .zip(names)
+                .map(|(row, mount_name)| PlacedCheckout {
+                    repository_id: row.repository_id,
+                    name: row.repository_name,
+                    mount_name,
+                    remote_url: row.remote_url,
+                    is_primary: row.is_primary,
+                })
+                .collect();
+            (workspace_id, checkouts)
+        })
+        .collect()
 }
 
 /// The surface a consumer's PostgreSQL tests seed and read a workspace through.

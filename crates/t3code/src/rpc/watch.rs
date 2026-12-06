@@ -1,7 +1,6 @@
 use crate::change_watch::ThreadSignal;
 use crate::change_watch::next_change;
 use crate::config::AgentModelDefaults;
-use crate::dao::ConversationDao;
 use crate::feed;
 use crate::poll_gate::first_tick;
 use crate::projection::Compactions;
@@ -38,7 +37,7 @@ use tracing::warn;
 pub(crate) async fn watch_vcs_status(
     sink: subscription::StreamSink,
     cwd: String,
-    conversations: Arc<dyn ConversationDao>,
+    reads: T3Reads,
     sandboxes: Arc<dyn sandbox_proto::client::SandboxConnector>,
     pull_requests: Arc<dyn crate::ports::BoundPullRequestSource>,
     viewer: ScopeContext,
@@ -47,7 +46,8 @@ pub(crate) async fn watch_vcs_status(
     let mut pause = first_tick(VCS_STATUS_POLL_INTERVAL);
     loop {
         if let Ok(snapshot) = review::status(
-            conversations.as_ref(),
+            reads.conversations(),
+            reads.workspaces(),
             sandboxes.as_ref(),
             pull_requests.as_ref(),
             &viewer,

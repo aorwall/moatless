@@ -17,6 +17,7 @@ fn project(id: &str, name: &str, team: Option<&str>) -> ListedWorkspace {
     ListedWorkspace {
         readable: true,
         workspace,
+        checkouts: Vec::new(),
     }
 }
 

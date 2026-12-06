@@ -783,13 +783,17 @@ fn project_meta_update(command: &Value) -> Result<(), CommandRefusal> {
 
 /// The `project.meta.update` fields that describe a Moatless Workspace rather
 /// than anything this surface may set.
-const PROJECT_FIELDS_MOATLESS_OWNS: [&str; 6] = [
+const PROJECT_FIELDS_MOATLESS_OWNS: [&str; 9] = [
     "title",
     "workspaceRoot",
     "defaultModelSelection",
     "defaultThreadEnvMode",
     "faviconPath",
     "projectIcon",
+    // A project's folders are the Workspace's repository placements.
+    "trackedFolders",
+    "trackFolders",
+    "untrackFolders",
 ];
 
 /// What the agent reads when a person closes its question unanswered.

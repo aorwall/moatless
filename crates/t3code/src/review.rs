@@ -20,6 +20,7 @@ use super::ports::{
 };
 use super::workspace::{self, WorkspaceAccessError};
 use crate::pull_request_review::PullRequestTarget;
+use crate::task_folders;
 use crate::workspace_listing::WorkspaceListing;
 use moatless_ports::sandbox::SandboxError;
 use moatless_types::access_control::ScopeContext;
@@ -41,14 +42,15 @@ pub async fn diff_preview(
     base_ref: Option<&str>,
     ignore_whitespace: bool,
 ) -> Result<Value, WorkspaceAccessError> {
-    let task_id = workspace::addressed_conversation(conversations, viewer, cwd).await?;
+    let checkout = workspace::addressed_checkout(conversations, viewer, cwd).await?;
     let client = sandboxes
-        .sandbox_client(&task_id)
+        .sandbox_client(&checkout.task_id)
         .await
         .map_err(workspace::sandbox_access)?;
     let preview = client
         .get_git_diff_preview_for_task(
-            Some(&task_id),
+            Some(&checkout.task_id),
+            checkout.repository.as_deref(),
             base_ref.map(str::to_string),
             ignore_whitespace,
         )
@@ -114,9 +116,9 @@ pub async fn diff_file_contents(
         _ => None,
     };
 
-    let task_id = workspace::addressed_conversation(conversations, viewer, cwd).await?;
+    let checkout = workspace::addressed_checkout(conversations, viewer, cwd).await?;
     let contents = sandboxes
-        .sandbox_client(&task_id)
+        .sandbox_client(&checkout.task_id)
         .await
         .map_err(workspace::sandbox_access)?
         .get_git_diff_file_contents(sandbox_proto::GetGitDiffFileContentsRequest {
@@ -126,7 +128,8 @@ pub async fn diff_file_contents(
             new_path,
             added: change_type == Some("new"),
             deleted: change_type == Some("deleted"),
-            task_id: Some(task_id.clone()),
+            task_id: Some(checkout.task_id.clone()),
+            repository: checkout.repository.clone(),
         })
         .await
         .map_err(|status| {
@@ -223,13 +226,13 @@ pub async fn list_refs(
     viewer: &ScopeContext,
     request: &RefRequest<'_>,
 ) -> Result<Value, WorkspaceAccessError> {
-    let task_id = workspace::addressed_conversation(conversations, viewer, request.cwd).await?;
+    let checkout = workspace::addressed_checkout(conversations, viewer, request.cwd).await?;
     let client = sandboxes
-        .sandbox_client(&task_id)
+        .sandbox_client(&checkout.task_id)
         .await
         .map_err(workspace::sandbox_access)?;
     let listing = client
-        .list_git_refs_for_task(Some(&task_id))
+        .list_git_refs_for_task(Some(&checkout.task_id), checkout.repository.as_deref())
         .await
         .map_err(|status| {
             workspace::sandbox_access(classify_grpc_error(status, "list_git_refs"))
@@ -514,12 +517,19 @@ fn branch_ref_page(response: &BranchListResponse, request: &RefRequest<'_>) -> V
 /// The primary repository's branch state, as the contract's status snapshot.
 pub async fn status(
     conversations: &dyn ConversationDao,
+    workspaces: &dyn WorkspaceListing,
     sandboxes: &dyn SandboxConnector,
     pull_requests: &dyn BoundPullRequestSource,
     viewer: &ScopeContext,
     cwd: &str,
 ) -> Result<Value, WorkspaceAccessError> {
-    let (status, bound) = read_status(conversations, sandboxes, pull_requests, viewer, cwd).await?;
+    let reads = StatusReads {
+        conversations,
+        workspaces,
+        sandboxes,
+        pull_requests,
+    };
+    let (status, bound) = read_status(&reads, viewer, cwd).await?;
     Ok(status_snapshot(&status, primary_pull_request(&bound)))
 }
 
@@ -544,12 +554,19 @@ fn status_snapshot(status: &GetGitStatusResponse, pr: Option<&BoundPullRequest>)
 /// merges the stream's two halves into exactly this shape anyway.
 pub async fn status_result(
     conversations: &dyn ConversationDao,
+    workspaces: &dyn WorkspaceListing,
     sandboxes: &dyn SandboxConnector,
     pull_requests: &dyn BoundPullRequestSource,
     viewer: &ScopeContext,
     cwd: &str,
 ) -> Result<Value, WorkspaceAccessError> {
-    let (status, bound) = read_status(conversations, sandboxes, pull_requests, viewer, cwd).await?;
+    let reads = StatusReads {
+        conversations,
+        workspaces,
+        sandboxes,
+        pull_requests,
+    };
+    let (status, bound) = read_status(&reads, viewer, cwd).await?;
     Ok(flat_status(&status, primary_pull_request(&bound)))
 }
 
@@ -563,29 +580,69 @@ fn flat_status(status: &GetGitStatusResponse, pr: Option<&BoundPullRequest>) -> 
     flat
 }
 
+/// What [`read_status`] reads from.
+struct StatusReads<'a> {
+    conversations: &'a dyn ConversationDao,
+    workspaces: &'a dyn WorkspaceListing,
+    sandboxes: &'a dyn SandboxConnector,
+    pull_requests: &'a dyn BoundPullRequestSource,
+}
+
 /// The Sandbox's branch state and the pull requests the Task is bound to, read
 /// together so a pull request that appears without the checkout changing still
 /// makes the snapshot differ and reaches the poll's dedupe.
+///
+/// For one repository of a multi-repository Task, only the bindings of that
+/// repository: another repository's pull request is not this branch's.
 async fn read_status(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    pull_requests: &dyn BoundPullRequestSource,
+    reads: &StatusReads<'_>,
     viewer: &ScopeContext,
     cwd: &str,
 ) -> Result<(GetGitStatusResponse, Vec<BoundPullRequest>), WorkspaceAccessError> {
-    let task_id = workspace::addressed_conversation(conversations, viewer, cwd).await?;
-    let client = sandboxes
-        .sandbox_client(&task_id)
+    let checkout = workspace::addressed_checkout(reads.conversations, viewer, cwd).await?;
+    let task_id = checkout.task_id.as_str();
+    let client = reads
+        .sandboxes
+        .sandbox_client(task_id)
         .await
         .map_err(workspace::sandbox_access)?;
     let status = client
-        .get_git_status_for_task(Some(&task_id))
+        .get_git_status_for_task(Some(task_id), checkout.repository.as_deref())
         .await
         .map_err(|status| {
             workspace::sandbox_access(classify_grpc_error(status, "get_git_status"))
         })?;
-    let bound = pull_requests.bound_pull_requests(&task_id).await;
+    let bound = bound_to_checkout(reads, viewer, &checkout).await?;
     Ok((status, bound))
+}
+
+/// The Task's bound pull requests a checkout shows: all of them for the
+/// worktree, and for one repository only those whose `owner/repo` is its remote.
+async fn bound_to_checkout(
+    reads: &StatusReads<'_>,
+    viewer: &ScopeContext,
+    checkout: &workspace::AddressedCheckout,
+) -> Result<Vec<BoundPullRequest>, WorkspaceAccessError> {
+    let mut bound = reads
+        .pull_requests
+        .bound_pull_requests(&checkout.task_id)
+        .await;
+    if let Some(repository) = checkout.repository.as_deref() {
+        let placed = task_folders::placed_checkout(
+            reads.conversations,
+            reads.workspaces,
+            viewer,
+            &checkout.task_id,
+            repository,
+        )
+        .await?;
+        bound.retain(|pr| {
+            placed
+                .as_ref()
+                .is_some_and(|placed| task_folders::remote_is(&placed.remote_url, &pr.repository))
+        });
+    }
+    Ok(bound)
 }
 
 /// The half of the status one `git status --porcelain=2 --branch` reads about

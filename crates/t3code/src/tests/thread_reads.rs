@@ -23,6 +23,7 @@ fn listed(workspace_id: &str) -> MockWorkspaceListing {
     let listed = vec![ListedWorkspace {
         readable: true,
         workspace,
+        checkouts: Vec::new(),
     }];
     let mut workspaces = MockWorkspaceListing::new();
     workspaces

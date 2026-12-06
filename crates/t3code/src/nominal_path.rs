@@ -36,6 +36,37 @@ pub(crate) fn task_id_from_cwd(cwd: &str) -> Option<&str> {
         .filter(|task_id| !task_id.is_empty() && !task_id.contains('/'))
 }
 
+/// The conversation a `cwd` names, and the repository directory inside its
+/// worktree when it names one: [`nominal_worktree`] itself, or one segment
+/// below it as [`repository_worktree`] issues.
+///
+/// Deeper paths are refused, as [`task_id_from_cwd`] refuses any.
+pub(crate) fn checkout_from_cwd(cwd: &str) -> Option<(&str, Option<&str>)> {
+    let rest = cwd
+        .strip_prefix(NOMINAL_WORKTREE_PREFIX)?
+        .strip_prefix('/')?;
+    let (task_id, repository) = match rest.split_once('/') {
+        None => (rest, None),
+        Some((task_id, repository)) => (task_id, Some(repository)),
+    };
+    let segment =
+        |value: &str| !value.is_empty() && !value.contains('/') && !value.starts_with('.');
+    (segment(task_id) && repository.is_none_or(segment)).then_some((task_id, repository))
+}
+
+/// Where a repository cloned to `mount_name` sits in one conversation's
+/// worktree; read back by [`checkout_from_cwd`].
+pub(crate) fn repository_worktree(task_id: &str, mount_name: &str) -> String {
+    format!("{}/{mount_name}", nominal_worktree(task_id))
+}
+
+/// Where a repository cloned to `mount_name` sits under a project's root: the
+/// path the project tracks it at, as `trackedFolders` and a task folder's
+/// `repositoryPath` report it.
+pub(crate) fn repository_root(workspace_id: &str, mount_name: &str) -> String {
+    format!("{}/{mount_name}", nominal_root(workspace_id))
+}
+
 /// The conversation an absolute path under its nominal worktree belongs to,
 /// and the path relative to that worktree (empty for the worktree itself).
 pub(crate) fn split_worktree_path(path: &str) -> Option<(&str, &str)> {
@@ -99,6 +130,24 @@ mod tests {
             workspace_id_from_project_root("/moatless/workspaces/"),
             None
         );
+    }
+
+    /// A repository's worktree is one segment below its conversation's, and
+    /// nothing deeper, nor a hidden or parent segment, addresses a checkout.
+    #[test]
+    fn a_repository_worktree_round_trips_to_its_task_and_directory() {
+        assert_eq!(
+            checkout_from_cwd(&repository_worktree("task-1", "api")),
+            Some(("task-1", Some("api")))
+        );
+        assert_eq!(
+            checkout_from_cwd(&nominal_worktree("task-1")),
+            Some(("task-1", None))
+        );
+        assert_eq!(checkout_from_cwd("/moatless/tasks/task-1/api/src"), None);
+        assert_eq!(checkout_from_cwd("/moatless/tasks/task-1/.."), None);
+        assert_eq!(checkout_from_cwd("/moatless/tasks/task-1/"), None);
+        assert_eq!(checkout_from_cwd(&nominal_root("ws-1")), None);
     }
 
     /// A file chip names an absolute path under a thread's worktree, which is

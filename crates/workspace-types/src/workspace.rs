@@ -17,7 +17,7 @@
     )
 )]
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::str::FromStr;
 
@@ -322,6 +322,46 @@ pub fn sanitize_mount_name(name: &str) -> Option<String> {
         return None;
     }
     Some(cleaned)
+}
+
+/// The directory under `WORKSPACE_DIR` each checkout is cloned into, given each
+/// one's explicit mount name and clone URL in checkout order: primary first,
+/// then the rest by `position`.
+///
+/// Provisioning and every reader of a sandbox's layout call this rather than
+/// re-deriving it, or a reader would name a directory that is not there.
+pub fn checkout_mount_names<'a>(
+    checkouts: impl IntoIterator<Item = (Option<&'a str>, &'a str)>,
+) -> Vec<String> {
+    let mut used: HashSet<String> = HashSet::new();
+    checkouts
+        .into_iter()
+        .map(|(explicit, clone_url)| {
+            let requested = explicit
+                .and_then(sanitize_mount_name)
+                .unwrap_or_else(|| derive_mount_name(clone_url));
+            let name = unique_mount_name(requested, &used);
+            used.insert(name.clone());
+            name
+        })
+        .collect()
+}
+
+/// Suffix a mount name until it no longer collides with an already-claimed one.
+///
+/// Two placements can derive the same name (two repos both called `api`, or one
+/// repo placed twice on different branches); the DB's uniqueness index only
+/// covers explicitly-set names.
+fn unique_mount_name(requested: String, used: &HashSet<String>) -> String {
+    if !used.contains(&requested) {
+        return requested;
+    }
+    // `used.len() + 2` candidates always contain a free one: there are only
+    // `used.len()` taken names.
+    (2..=used.len() + 2)
+        .map(|n| format!("{requested}-{n}"))
+        .find(|candidate| !used.contains(candidate))
+        .unwrap_or(requested)
 }
 
 /// Named command run inside a Sandbox, on demand or at Sandbox start.
