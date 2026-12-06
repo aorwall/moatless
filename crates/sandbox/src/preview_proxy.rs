@@ -16,8 +16,8 @@ use http_body_util::combinators::BoxBody;
 use http_body_util::{BodyExt, Full};
 use hyper::body::Incoming;
 use hyper::header::{
-    ACCEPT, CACHE_CONTROL, CONTENT_TYPE, HOST, HeaderName, HeaderValue, LOCATION, ORIGIN, REFERER,
-    RETRY_AFTER,
+    ACCEPT, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, HOST, HeaderName, HeaderValue,
+    LOCATION, ORIGIN, REFERER, RETRY_AFTER, SET_COOKIE,
 };
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
@@ -33,6 +33,18 @@ const UPSTREAM_ADDR: &str = "127.0.0.1";
 
 const X_FORWARDED_HOST: &str = "x-forwarded-host";
 const X_FORWARDED_PROTO: &str = "x-forwarded-proto";
+
+/// Prefix this proxy puts on the name of every cookie the server sets.
+///
+/// Only a cookie carrying it goes upstream. A browser also sends the preview
+/// host its parent domain's cookies, the viewer's Moatless session among them,
+/// and they are deliberately dropped rather than handed to a server the agent
+/// wrote.
+const PREVIEW_COOKIE_PREFIX: &[u8] = b"__moatless_preview_";
+
+/// The token prefix of an `Authorization` that signs in to Moatless, which
+/// `ForwardAuth` accepts for a preview (`identity::auth::api_key::KEY_PREFIX`).
+const API_KEY_PREFIX: &str = "mvk_";
 
 /// Marks [`starting_page`]'s own response, so the page's poll can tell it apart
 /// from a `503` the previewed server itself returns once it is up.
@@ -208,6 +220,7 @@ async fn forward(
             }
         };
 
+    mark_preview_cookies(response.headers_mut());
     if response.status() == StatusCode::SWITCHING_PROTOCOLS {
         let upstream_upgrade = hyper::upgrade::on(&mut response);
         tokio::spawn(bridge(downstream_upgrade, upstream_upgrade));
@@ -302,6 +315,86 @@ fn rewrite_request(headers: &mut HeaderMap, upstream_host: &str) {
         HeaderName::from_static(X_FORWARDED_PROTO),
         HeaderValue::from_static("https"),
     );
+
+    keep_preview_cookies(headers);
+    if presents_api_key(headers) {
+        headers.remove(AUTHORIZATION);
+    }
+}
+
+/// Reduce `Cookie` to the cookies [`mark_preview_cookies`] named, under the
+/// names the server gave them.
+fn keep_preview_cookies(headers: &mut HeaderMap) {
+    let kept = headers
+        .get_all(COOKIE)
+        .iter()
+        .flat_map(|value| value.as_bytes().split(|byte| *byte == b';'))
+        .filter_map(|pair| pair.trim_ascii().strip_prefix(PREVIEW_COOKIE_PREFIX))
+        .collect::<Vec<_>>()
+        .join(&b"; "[..]);
+    headers.remove(COOKIE);
+    if !kept.is_empty()
+        && let Ok(value) = HeaderValue::from_bytes(&kept)
+    {
+        headers.insert(COOKIE, value);
+    }
+}
+
+/// Rename every cookie the server sets so that [`keep_preview_cookies`] passes
+/// it back. One the page's script may read keeps a copy under its own name, or
+/// a double-submit CSRF read (`csrftoken`) finds nothing. The copy never goes
+/// upstream, and it loses its `Domain` so it cannot shadow a parent cookie.
+fn mark_preview_cookies(headers: &mut HeaderMap) {
+    let marked: Vec<HeaderValue> = headers
+        .get_all(SET_COOKIE)
+        .iter()
+        .flat_map(|value| {
+            let cookie = value.as_bytes().trim_ascii_start();
+            let renamed = [PREVIEW_COOKIE_PREFIX, cookie].concat();
+            [Some(renamed), script_readable_copy(cookie)]
+        })
+        .flatten()
+        .filter_map(|cookie| HeaderValue::from_bytes(&cookie).ok())
+        .collect();
+    if marked.is_empty() {
+        return;
+    }
+    headers.remove(SET_COOKIE);
+    for cookie in marked {
+        headers.append(SET_COOKIE, cookie);
+    }
+}
+
+/// `cookie` without its `Domain`, or `None` when it is `HttpOnly`.
+fn script_readable_copy(cookie: &[u8]) -> Option<Vec<u8>> {
+    let mut parts = cookie.split(|byte| *byte == b';');
+    let mut copy = parts.next()?.to_vec();
+    for attribute in parts {
+        let name = attribute.split(|byte| *byte == b'=').next()?.trim_ascii();
+        if name.eq_ignore_ascii_case(b"httponly") {
+            return None;
+        }
+        if !name.eq_ignore_ascii_case(b"domain") {
+            copy.push(b';');
+            copy.extend_from_slice(attribute);
+        }
+    }
+    Some(copy)
+}
+
+/// Whether `Authorization` carries a Moatless API key rather than a credential
+/// of the previewed server's own.
+fn presents_api_key(headers: &HeaderMap) -> bool {
+    headers.get_all(AUTHORIZATION).iter().any(|value| {
+        value
+            .to_str()
+            .ok()
+            .and_then(|value| value.trim_start().split_once(' '))
+            .is_some_and(|(scheme, token)| {
+                scheme.eq_ignore_ascii_case("bearer")
+                    && token.trim_start().starts_with(API_KEY_PREFIX)
+            })
+    })
 }
 
 /// Undo the loopback rewrite on the way back.
@@ -751,6 +844,155 @@ mod tests {
         assert!(
             response.contains(&format!("location: https://{}", preview_host(upstream)))
                 || response.contains(&format!("Location: https://{}", preview_host(upstream))),
+            "{response}"
+        );
+    }
+
+    #[test]
+    fn only_the_servers_own_cookies_go_upstream_under_their_own_names() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            COOKIE,
+            HeaderValue::from_static(
+                "moatless_session=s; __moatless_preview_sid=abc; _oauth2_proxy=p",
+            ),
+        );
+        headers.append(
+            COOKIE,
+            HeaderValue::from_static("moatless_csrf=c; __moatless_preview_theme=dark"),
+        );
+
+        rewrite_request(&mut headers, "127.0.0.1:3100");
+
+        assert_eq!(headers[COOKIE], "sid=abc; theme=dark");
+        assert_eq!(headers.get_all(COOKIE).iter().count(), 1);
+    }
+
+    #[test]
+    fn a_request_with_none_of_the_servers_cookies_carries_no_cookie() {
+        let mut headers = HeaderMap::new();
+        headers.insert(
+            COOKIE,
+            HeaderValue::from_static("moatless_session=s; moatless_csrf=c"),
+        );
+
+        rewrite_request(&mut headers, "127.0.0.1:3100");
+
+        assert!(!headers.contains_key(COOKIE));
+    }
+
+    #[test]
+    fn a_moatless_api_key_is_dropped_and_the_servers_own_bearer_is_kept() {
+        for key in ["Bearer mvk_0123abcd", "bearer  mvk_0123abcd"] {
+            let mut headers = HeaderMap::new();
+            headers.insert(AUTHORIZATION, HeaderValue::from_static(key));
+            rewrite_request(&mut headers, "127.0.0.1:3100");
+            assert!(!headers.contains_key(AUTHORIZATION), "{key}");
+        }
+
+        let mut headers = HeaderMap::new();
+        headers.insert(AUTHORIZATION, HeaderValue::from_static("Bearer eyJhbGciOi"));
+        rewrite_request(&mut headers, "127.0.0.1:3100");
+        assert_eq!(headers[AUTHORIZATION], "Bearer eyJhbGciOi");
+    }
+
+    #[test]
+    fn every_cookie_the_server_sets_is_marked() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("sid=abc; Path=/; HttpOnly"),
+        );
+        headers.append(SET_COOKIE, HeaderValue::from_static("sid2=x; httponly"));
+
+        mark_preview_cookies(&mut headers);
+
+        let set: Vec<_> = headers.get_all(SET_COOKIE).iter().collect();
+        assert_eq!(
+            set,
+            [
+                "__moatless_preview_sid=abc; Path=/; HttpOnly",
+                "__moatless_preview_sid2=x; httponly"
+            ]
+        );
+    }
+
+    /// Django, Laravel and Angular read the CSRF token out of `document.cookie`.
+    #[test]
+    fn a_cookie_the_page_may_read_keeps_a_copy_under_its_own_name() {
+        let mut headers = HeaderMap::new();
+        headers.append(
+            SET_COOKIE,
+            HeaderValue::from_static("csrftoken=t; Domain=.example.com; Path=/; SameSite=Lax"),
+        );
+
+        mark_preview_cookies(&mut headers);
+
+        let set: Vec<_> = headers.get_all(SET_COOKIE).iter().collect();
+        assert_eq!(
+            set,
+            [
+                "__moatless_preview_csrftoken=t; Domain=.example.com; Path=/; SameSite=Lax",
+                "csrftoken=t; Path=/; SameSite=Lax"
+            ]
+        );
+    }
+
+    /// Answers with the `Cookie` and `Authorization` it was given, and sets a
+    /// cookie of its own.
+    async fn start_credential_echo_server() -> u16 {
+        let listener = TcpListener::bind(("127.0.0.1", 0))
+            .await
+            .expect("server binds");
+        let port = listener.local_addr().expect("server address").port();
+        tokio::spawn(async move {
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buffer = [0u8; 2048];
+                let read = stream.read(&mut buffer).await.unwrap_or(0);
+                let request = String::from_utf8_lossy(&buffer[..read]).to_ascii_lowercase();
+                let body = request
+                    .lines()
+                    .filter(|line| {
+                        line.starts_with("cookie:") || line.starts_with("authorization:")
+                    })
+                    .map(|line| format!("[{line}]"))
+                    .collect::<Vec<_>>()
+                    .concat();
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nSet-Cookie: sid=abc; Path=/; HttpOnly\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
+                // reason: a reader that hung up fails the test's own assertion.
+                let _ = stream.write_all(response.as_bytes()).await;
+                let _ = stream.flush().await;
+            }
+        });
+        port
+    }
+
+    /// The viewer's session must not reach a server the agent wrote.
+    #[tokio::test]
+    async fn the_viewers_moatless_credentials_never_reach_the_server() {
+        let upstream = start_credential_echo_server().await;
+        let proxy = start_proxy().await;
+
+        let (mut response, mut stream) = request(
+            proxy,
+            &preview_host(upstream),
+            "Cookie: moatless_session=secret; __moatless_preview_sid=abc\r\nAuthorization: Bearer mvk_secret\r\n",
+        )
+        .await;
+        stream
+            .read_to_string(&mut response)
+            .await
+            .expect("response body read");
+
+        assert!(response.ends_with("[cookie: sid=abc]"), "{response}");
+        assert!(!response.contains("secret"), "{response}");
+        assert!(
+            response
+                .to_ascii_lowercase()
+                .contains("set-cookie: __moatless_preview_sid=abc; path=/; httponly"),
             "{response}"
         );
     }
