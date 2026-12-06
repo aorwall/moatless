@@ -22,6 +22,8 @@ use moatless_tasks::task::service as task_service;
 use moatless_tasks::task::switch::SwitchCredentials;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
+use moatless_types::source_control::{PullRequestRef, SourceControlProviderKind};
 use moatless_types::task::Visibility;
 use std::sync::Arc;
 
@@ -98,10 +100,16 @@ impl AppStateCommands {
         &self,
         reference: &ThreadPullRequestRef,
     ) -> Result<(), CommandRefusal> {
-        let subject_key = pull_request_subject(reference);
+        let (owner, repo) = github_owner_repo(reference)?;
+        let subject_key = pull_request_subject(reference, owner, repo);
         self.0
             .task_bindings
-            .activate(&reference.task_id, "github", "github_pr", &subject_key)
+            .activate(
+                &reference.task_id,
+                "github",
+                PULL_REQUEST_SUBJECT_KIND,
+                &subject_key,
+            )
             .await
             .map(|_| ())
             .map_err(|error| {
@@ -964,15 +972,20 @@ impl ThreadCommandSink for AppStateCommands {
         _viewer: &ScopeContext,
         reference: ThreadPullRequestRef,
     ) -> Result<(), CommandRefusal> {
-        github_owner_repo(&reference)?;
-        let subject_key = pull_request_subject(&reference);
+        let (owner, repo) = github_owner_repo(&reference)?;
+        let subject_key = pull_request_subject(&reference, owner, repo);
         // Deleted rather than parked with `active` false: a parked row is still
         // this Task's row for the subject, so the next `bind_task_to_pr` — the
         // agent acting on the pull request the person just released — upserts
         // onto it and leaves it silently not routing.
         self.0
             .task_bindings
-            .unbind(&reference.task_id, "github", "github_pr", &subject_key)
+            .unbind(
+                &reference.task_id,
+                "github",
+                PULL_REQUEST_SUBJECT_KIND,
+                &subject_key,
+            )
             .await
             .map(|_| ())
             .map_err(|error| {
@@ -1010,15 +1023,15 @@ impl ThreadCommandSink for AppStateCommands {
         reference: ThreadPullRequestRef,
         watching: bool,
     ) -> Result<(), CommandRefusal> {
-        github_owner_repo(&reference)?;
-        let subject_key = pull_request_subject(&reference);
+        let (owner, repo) = github_owner_repo(&reference)?;
+        let subject_key = pull_request_subject(&reference, owner, repo);
         let found = self
             .0
             .task_bindings
             .set_watching(
                 &reference.task_id,
                 "github",
-                "github_pr",
+                PULL_REQUEST_SUBJECT_KIND,
                 &subject_key,
                 watching,
             )
@@ -1043,9 +1056,16 @@ impl ThreadCommandSink for AppStateCommands {
     }
 }
 
-/// The `task_bindings` subject one pull request is bound under.
-fn pull_request_subject(reference: &ThreadPullRequestRef) -> String {
-    format!("{}#{}", reference.repository, reference.number)
+/// The `subject_key` of `reference`'s Binding, from the `(owner, repo)`
+/// [`github_owner_repo`] accepted.
+fn pull_request_subject(reference: &ThreadPullRequestRef, owner: &str, repo: &str) -> String {
+    pull_request_key(&PullRequestRef {
+        provider: SourceControlProviderKind::Github,
+        host: reference.host.clone(),
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        number: u64::try_from(reference.number).unwrap_or_default(),
+    })
 }
 
 /// The agent a thread created from T3 runs.

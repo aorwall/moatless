@@ -146,7 +146,7 @@ impl PullRequestSubject {
     }
 
     /// The `subject_key` a binding or message about this pull request is
-    /// written under. Every read matches the legacy form too.
+    /// written under.
     pub fn key(&self) -> String {
         pull_request_key::pull_request_key(&self.pull_request)
     }

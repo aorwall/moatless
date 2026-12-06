@@ -1432,8 +1432,8 @@ async fn seed_pr_binding(pool: &PgPool, binding_id: &str, task_id: &str, subject
             id: binding_id,
             task_id,
             adapter_kind: "github",
-            subject_kind: "github_pr",
-            subject_key,
+            subject_kind: "pull_request",
+            subject_key: &format!("github:github.com/{subject_key}"),
             connection_id: "conn-gh",
             origin: "connected_thread",
             external_state_kind: None,
@@ -1457,7 +1457,7 @@ async fn buffer_event(pool: &PgPool, id: &str, binding_id: &str) {
     sqlx::query(
         r#"INSERT INTO inbound_message_buffer
                (id, binding_id, loop_id, adapter_label, message, flush_at)
-           VALUES ($1, $2, 'loop-1', 'github_pr', '{}'::jsonb, now() + interval '1 minute')"#,
+           VALUES ($1, $2, 'loop-1', 'pull_request', '{}'::jsonb, now() + interval '1 minute')"#,
     )
     .bind(id)
     .bind(binding_id)

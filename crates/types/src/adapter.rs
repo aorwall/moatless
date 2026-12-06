@@ -15,9 +15,8 @@ crate::string_enum!(
         Slack => "slack",
         Github => "github",
         /// A pull request on any source control provider; the subject key
-        /// names which. `github_pr` is still read, until the row rewrite in
-        /// `docs/deferred-changes.md`.
-        PullRequest => "pull_request" | "github_pr",
+        /// names which.
+        PullRequest => "pull_request",
         Linear => "linear",
         /// A Forgejo instance's pull requests, under one connection per host.
         Forgejo => "forgejo",
@@ -32,7 +31,7 @@ impl AdapterKind {
         match value {
             "slack" => Some(Self::Slack),
             "github" => Some(Self::Github),
-            "pull_request" | "github_pr" => Some(Self::PullRequest),
+            "pull_request" => Some(Self::PullRequest),
             "linear" => Some(Self::Linear),
             "forgejo" => Some(Self::Forgejo),
             "webhook" => Some(Self::Webhook),

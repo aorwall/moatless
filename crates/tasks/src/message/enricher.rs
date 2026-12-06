@@ -1057,26 +1057,23 @@ mod tests {
         );
     }
 
-    /// A pull request names its provider apart from its source, and either
-    /// stored adapter name renders as `pull_request`.
+    /// A pull request names its provider apart from its source.
     #[tokio::test]
     async fn a_pull_request_row_names_its_provider() {
-        for adapter in ["pull_request", "github_pr"] {
-            let mut message = pending_message(1, "msg_abc", "hello");
-            message.external_event_id = Some("github:ic:1".to_string());
-            message.external_adapter = Some(adapter.to_string());
-            message.external_subject_key = Some("acme/api#42".to_string());
+        let mut message = pending_message(1, "msg_abc", "hello");
+        message.external_event_id = Some("github:ic:1".to_string());
+        message.external_adapter = Some("pull_request".to_string());
+        message.external_subject_key = Some("acme/api#42".to_string());
 
-            let deliveries = prompt_builder(&HashMap::new(), None)
-                .build_pending_deliveries(&[message], &HashMap::new())
-                .await;
+        let deliveries = prompt_builder(&HashMap::new(), None)
+            .build_pending_deliveries(&[message], &HashMap::new())
+            .await;
 
-            assert_eq!(
-                deliveries[0].prompt_text,
-                "<message_id>msg_abc</message_id>\n<source>pull_request</source>\n\
-                 <provider>github</provider>\n<thread>acme/api#42</thread>\n\nhello",
-            );
-        }
+        assert_eq!(
+            deliveries[0].prompt_text,
+            "<message_id>msg_abc</message_id>\n<source>pull_request</source>\n\
+             <provider>github</provider>\n<thread>acme/api#42</thread>\n\nhello",
+        );
     }
 
     #[tokio::test]

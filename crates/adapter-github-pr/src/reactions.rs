@@ -235,8 +235,8 @@ mod tests {
             binding_id: "tb_test".to_string(),
             loop_id: None,
             task_id: "task_test".to_string(),
-            subject_kind: "github_pr".to_string(),
-            subject_key: "soaplabs/repo#42".to_string(),
+            subject_kind: "pull_request".to_string(),
+            subject_key: "github:github.com/soaplabs/repo#42".to_string(),
             destination_config: serde_json::json!({
                 "owner": "soaplabs",
                 "repo": "repo",

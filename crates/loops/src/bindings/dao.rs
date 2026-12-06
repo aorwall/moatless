@@ -12,9 +12,7 @@ use moatless_core::db::DbPool;
 use super::persistence::TaskBindingRow;
 use moatless_adapter_model::binding::ADAPTER_EVENT_BINDING_ORIGIN;
 use moatless_types::adapter::TaskBinding;
-use moatless_types::pull_request_key::{
-    PULL_REQUEST_SUBJECT_KIND, alternate_pull_request_subject, is_pull_request_subject_kind,
-};
+use moatless_types::pull_request_key::PULL_REQUEST_SUBJECT_KIND;
 
 /// Flat row returned by [`PgTaskBindingDao::find_recent_for_loop`]. Binding
 /// columns are optional — schedule loops spawn tasks without a binding.
@@ -88,34 +86,6 @@ impl PgTaskBindingDao {
     }
 }
 
-/// A subject and the other form its rows may be stored under, the subject
-/// itself twice when it has none. A query matches either with [`SUBJECT_MATCH`].
-pub(crate) fn subject_forms(subject_kind: &str, subject_key: &str) -> [String; 4] {
-    let (other_kind, other_key) = alternate_pull_request_subject(subject_kind, subject_key)
-        .map_or_else(
-            || (subject_kind.to_string(), subject_key.to_string()),
-            |(kind, key)| (kind.to_string(), key),
-        );
-    [
-        subject_kind.to_string(),
-        subject_key.to_string(),
-        other_kind,
-        other_key,
-    ]
-}
-
-/// Matches a row stored under either of [`subject_forms`], bound in order
-/// from `$first`.
-pub(crate) fn subject_match(first: usize) -> String {
-    format!(
-        "((subject_kind = ${first} AND subject_key = ${}) \
-          OR (subject_kind = ${} AND subject_key = ${}))",
-        first + 1,
-        first + 2,
-        first + 3
-    )
-}
-
 const TASK_BINDING_SELECT: &str = r#"
     SELECT id,
            task_id,
@@ -156,16 +126,12 @@ impl PgTaskBindingDao {
         subject_kind: &str,
         subject_key: &str,
     ) -> Result<Vec<TaskBinding>, sqlx::Error> {
-        let forms = subject_forms(subject_kind, subject_key);
         let rows = sqlx::query_as::<_, TaskBindingRow>(AssertSqlSafe(format!(
-            "{TASK_BINDING_SELECT} WHERE adapter_kind = $1 AND {} ORDER BY created_at ASC",
-            subject_match(2)
+            "{TASK_BINDING_SELECT} WHERE adapter_kind = $1 AND subject_kind = $2 AND subject_key = $3 ORDER BY created_at ASC"
         )))
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .fetch_all(&self.0)
         .await?;
         Ok(rows.into_iter().map(TaskBinding::from).collect())
@@ -205,18 +171,14 @@ impl PgTaskBindingDao {
         subject_kind: &str,
         subject_key: &str,
     ) -> Result<Option<TaskBinding>, sqlx::Error> {
-        let forms = subject_forms(subject_kind, subject_key);
         let row = sqlx::query_as::<_, TaskBindingRow>(AssertSqlSafe(format!(
-            "{TASK_BINDING_SELECT} WHERE task_id = $1 AND adapter_kind = $2 AND {} \
-             ORDER BY created_at ASC LIMIT 1",
-            subject_match(3)
+            "{TASK_BINDING_SELECT} WHERE task_id = $1 AND adapter_kind = $2 AND subject_kind = $3 AND subject_key = $4 \
+             ORDER BY created_at ASC LIMIT 1"
         )))
         .bind(task_id)
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .fetch_optional(&self.0)
         .await?;
         Ok(row.map(TaskBinding::from))
@@ -228,17 +190,13 @@ impl PgTaskBindingDao {
         subject_kind: &str,
         subject_key: &str,
     ) -> Result<Option<TaskBinding>, sqlx::Error> {
-        let forms = subject_forms(subject_kind, subject_key);
         let row = sqlx::query_as::<_, TaskBindingRow>(AssertSqlSafe(format!(
-            "{TASK_BINDING_SELECT} WHERE adapter_kind = $1 AND {} AND origin = $6 \
-             ORDER BY created_at ASC LIMIT 1",
-            subject_match(2)
+            "{TASK_BINDING_SELECT} WHERE adapter_kind = $1 AND subject_kind = $2 AND subject_key = $3 AND origin = $4 \
+             ORDER BY created_at ASC LIMIT 1"
         )))
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .bind(ADAPTER_EVENT_BINDING_ORIGIN)
         .fetch_optional(&self.0)
         .await?;
@@ -283,30 +241,12 @@ impl PgTaskBindingDao {
         Ok(rows.into_iter().map(TaskBinding::from).collect())
     }
 
-    /// Insert or fold into the existing row, including one holding the same
-    /// pull request under its other key form. In `metadata`, `bind_reason`
+    /// Insert or fold into the existing row. In `metadata`, `bind_reason`
     /// keeps the stronger in `BindReason` order and `reply_keys` the union; a
     /// row with no `bind_reason` keeps none, rather than a later comment
     /// narrowing a pull request created before reasons were recorded.
     pub(crate) async fn upsert(&self, row: &TaskBinding) -> Result<TaskBinding, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let forms = subject_forms(&row.subject_kind, &row.subject_key);
-        let stored: Option<(String, String)> = sqlx::query_as(AssertSqlSafe(format!(
-            "SELECT subject_kind, subject_key FROM task_bindings \
-             WHERE task_id = $1 AND adapter_kind = $2 AND {} \
-             ORDER BY created_at ASC LIMIT 1",
-            subject_match(3)
-        )))
-        .bind(&row.task_id)
-        .bind(row.adapter_kind.as_str())
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
-        .fetch_optional(&mut *tx)
-        .await?;
-        let (subject_kind, subject_key) =
-            stored.unwrap_or_else(|| (row.subject_kind.clone(), row.subject_key.clone()));
         let row = sqlx::query_as::<_, TaskBindingRow>(
             r#"INSERT INTO task_bindings
                (id, task_id, adapter_kind, subject_kind, subject_key, connection_id,
@@ -369,8 +309,8 @@ impl PgTaskBindingDao {
         .bind(&row.id)
         .bind(&row.task_id)
         .bind(row.adapter_kind.as_str())
-        .bind(&subject_kind)
-        .bind(&subject_key)
+        .bind(&row.subject_kind)
+        .bind(&row.subject_key)
         .bind(&row.connection_id)
         .bind(&row.loop_id)
         .bind(&row.destination_config)
@@ -403,19 +343,15 @@ impl PgTaskBindingDao {
         subject_key: &str,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let forms = subject_forms(subject_kind, subject_key);
-        let changed = sqlx::query(AssertSqlSafe(format!(
+        let changed = sqlx::query(
             "UPDATE task_bindings \
              SET active = TRUE, deactivated_at = NULL \
-             WHERE task_id = $1 AND adapter_kind = $2 AND {} AND NOT active",
-            subject_match(3)
-        )))
+             WHERE task_id = $1 AND adapter_kind = $2 AND subject_kind = $3 AND subject_key = $4 AND NOT active"
+        )
         .bind(task_id)
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -439,20 +375,16 @@ impl PgTaskBindingDao {
         watching: bool,
     ) -> Result<Option<bool>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let forms = subject_forms(subject_kind, subject_key);
-        let previous: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+        let previous: Option<bool> = sqlx::query_scalar(
             "SELECT watching FROM task_bindings \
-             WHERE task_id = $1 AND adapter_kind = $2 AND {} \
+             WHERE task_id = $1 AND adapter_kind = $2 AND subject_kind = $3 AND subject_key = $4 \
              ORDER BY created_at ASC LIMIT 1 \
              FOR UPDATE",
-            subject_match(3)
-        )))
+        )
         .bind(task_id)
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(previous) = previous else {
@@ -460,17 +392,14 @@ impl PgTaskBindingDao {
         };
         let changed = previous != watching;
         if changed {
-            sqlx::query(AssertSqlSafe(format!(
-                "UPDATE task_bindings SET watching = $7 \
-                 WHERE task_id = $1 AND adapter_kind = $2 AND {}",
-                subject_match(3)
-            )))
+            sqlx::query(
+                "UPDATE task_bindings SET watching = $5 \
+                 WHERE task_id = $1 AND adapter_kind = $2 AND subject_kind = $3 AND subject_key = $4",
+            )
             .bind(task_id)
             .bind(adapter_kind)
-            .bind(&forms[0])
-            .bind(&forms[1])
-            .bind(&forms[2])
-            .bind(&forms[3])
+            .bind(subject_kind)
+            .bind(subject_key)
             .bind(watching)
             .execute(&mut *tx)
             .await?;
@@ -494,18 +423,14 @@ impl PgTaskBindingDao {
         subject_key: &str,
     ) -> Result<bool, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let forms = subject_forms(subject_kind, subject_key);
-        let deleted = sqlx::query(AssertSqlSafe(format!(
+        let deleted = sqlx::query(
             "DELETE FROM task_bindings \
-             WHERE task_id = $1 AND adapter_kind = $2 AND {}",
-            subject_match(3)
-        )))
+             WHERE task_id = $1 AND adapter_kind = $2 AND subject_kind = $3 AND subject_key = $4",
+        )
         .bind(task_id)
         .bind(adapter_kind)
-        .bind(&forms[0])
-        .bind(&forms[1])
-        .bind(&forms[2])
-        .bind(&forms[3])
+        .bind(subject_kind)
+        .bind(subject_key)
         .execute(&mut *tx)
         .await?
         .rows_affected()
@@ -533,7 +458,7 @@ impl PgTaskBindingDao {
         .bind(task_id)
         .fetch_all(&mut *tx)
         .await?;
-        if kinds.iter().any(|kind| is_pull_request_subject_kind(kind)) {
+        if kinds.iter().any(|kind| *kind == PULL_REQUEST_SUBJECT_KIND) {
             moatless_core::change_feed::pull_requests::record_link_change(&mut tx).await?;
         }
         tx.commit().await?;
@@ -733,7 +658,7 @@ impl PgTaskBindingDao {
                UPDATE task_bindings b SET {assignments}
                FROM old WHERE b.id = old.id
                RETURNING b.task_id,
-                         b.active AND b.subject_kind IN ('{PULL_REQUEST_SUBJECT}', '{LEGACY_PULL_REQUEST_SUBJECT}') AND (
+                         b.active AND b.subject_kind = '{PULL_REQUEST_SUBJECT}' AND (
                              old.external_status IS DISTINCT FROM b.external_status
                              OR old.external_state_kind IS DISTINCT FROM b.external_state_kind
                              OR old.external_status_raw IS DISTINCT FROM b.external_status_raw
@@ -782,8 +707,6 @@ enum SubjectState<'a> {
 
 /// The one Binding subject kind a T3 thread shows as a link.
 const PULL_REQUEST_SUBJECT: &str = PULL_REQUEST_SUBJECT_KIND;
-const LEGACY_PULL_REQUEST_SUBJECT: &str =
-    moatless_types::pull_request_key::LEGACY_GITHUB_PR_SUBJECT_KIND;
 
 /// Tell `task_id`'s readers that a Binding of it moved: its open thread too
 /// when the Binding is a pull request link, which the thread carries.
@@ -795,7 +718,7 @@ async fn record_link_change(
     task_id: &str,
     subject_kind: &str,
 ) -> Result<(), sqlx::Error> {
-    if is_pull_request_subject_kind(subject_kind) {
+    if subject_kind == PULL_REQUEST_SUBJECT_KIND {
         moatless_core::change_feed::conversation::record_pull_request_change(tx, task_id).await?;
     }
     moatless_core::change_feed::listing::record_change(tx, task_id).await?;
@@ -809,7 +732,7 @@ async fn record_pull_request_link(
     tx: &mut sqlx::PgConnection,
     subject_kind: &str,
 ) -> Result<(), sqlx::Error> {
-    if is_pull_request_subject_kind(subject_kind) {
+    if subject_kind == PULL_REQUEST_SUBJECT_KIND {
         moatless_core::change_feed::pull_requests::record_link_change(tx).await?;
     }
     Ok(())
@@ -829,8 +752,8 @@ mod tests {
             id: format!("ts_{}", uuid::Uuid::new_v4()),
             task_id: "task-1".into(),
             adapter_kind: AdapterKind::Github,
-            subject_kind: "github_pr".into(),
-            subject_key: "acme/widgets#1".into(),
+            subject_kind: "pull_request".into(),
+            subject_key: "github:github.com/acme/widgets#1".into(),
             connection_id: "ac_reason".into(),
             loop_id: None,
             destination_config: serde_json::json!({}),
@@ -942,38 +865,6 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(commented.metadata["close_on_subject_close"], true);
-    }
-
-    /// A row written under `github_pr` and `owner/repo#N` answers a lookup of
-    /// the `pull_request` key, and a rebind under it folds into that row.
-    #[sqlx::test]
-    async fn a_legacy_pull_request_row_is_found_and_kept_under_the_new_key(pool: PgPool) {
-        let dao = PgTaskBindingDao::new(pool);
-        let legacy = dao.upsert(&row(serde_json::json!({}))).await.unwrap();
-        let new_key = "github:github.com/acme/widgets#1";
-        let found = dao
-            .find_by_subject("github", "pull_request", new_key)
-            .await
-            .unwrap();
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].id, legacy.id);
-        let mut rebound = row(serde_json::json!({ "bind_reason": "creator" }));
-        rebound.subject_kind = "pull_request".into();
-        rebound.subject_key = new_key.into();
-        let folded = dao.upsert(&rebound).await.unwrap();
-        assert_eq!(folded.id, legacy.id);
-        assert_eq!(folded.subject_key, "acme/widgets#1");
-        assert!(
-            dao.delete_for_subject("task-1", "github", "pull_request", new_key)
-                .await
-                .unwrap()
-        );
-        assert!(
-            dao.find_by_subject("github", "github_pr", "acme/widgets#1")
-                .await
-                .unwrap()
-                .is_empty()
-        );
     }
 
     /// Only a write that moves what a thread shows tells its readers: the

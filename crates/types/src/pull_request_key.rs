@@ -12,18 +12,6 @@ use crate::source_control::{GITHUB_HOST, PullRequestRef, SourceControlProviderKi
 /// its provider; the key names the provider.
 pub const PULL_REQUEST_SUBJECT_KIND: &str = "pull_request";
 
-/// The `subject_kind` a `github.com` pull request is written under, keyed by
-/// [`legacy_pull_request_key`].
-///
-/// The previous release reads only this form, so writes switch to
-/// [`PULL_REQUEST_SUBJECT_KIND`] later, as `docs/deferred-changes.md` says.
-pub const LEGACY_GITHUB_PR_SUBJECT_KIND: &str = "github_pr";
-
-/// Whether a binding's `subject_kind` names a pull request, in either form.
-pub fn is_pull_request_subject_kind(subject_kind: &str) -> bool {
-    subject_kind == PULL_REQUEST_SUBJECT_KIND || subject_kind == LEGACY_GITHUB_PR_SUBJECT_KIND
-}
-
 /// The key a pull-request binding is stored under.
 pub fn pull_request_key(pull_request: &PullRequestRef) -> String {
     format!(
@@ -36,8 +24,8 @@ pub fn pull_request_key(pull_request: &PullRequestRef) -> String {
     )
 }
 
-/// The `owner/repo#N` key a GitHub binding written before
-/// [`pull_request_key`] carries.
+/// The `owner/repo#N` form a GitHub pull request's external event ids embed,
+/// which an outside caller may still name a pull request by.
 pub fn legacy_pull_request_key(repository: &str, number: u64) -> String {
     format!("{repository}#{number}")
 }
@@ -74,64 +62,6 @@ pub fn parse_pull_request_key(key: &str) -> Option<PullRequestRef> {
         repo: repo.to_string(),
         number: number.parse().ok()?,
     })
-}
-
-/// The other form of a pull-request subject, so a lookup finds either.
-///
-/// A `github.com` key maps between [`PULL_REQUEST_SUBJECT_KIND`] and
-/// [`LEGACY_GITHUB_PR_SUBJECT_KIND`]. `None` for any other subject.
-///
-/// arch-allow(provider-kind-branch): legacy `github_pr` keys exist only for github.com.
-pub fn alternate_pull_request_subject(
-    subject_kind: &str,
-    subject_key: &str,
-) -> Option<(&'static str, String)> {
-    let pull_request = parse_pull_request_key(subject_key)?;
-    if pull_request.provider != SourceControlProviderKind::Github
-        || pull_request.host != GITHUB_HOST
-    {
-        return None;
-    }
-    match subject_kind {
-        PULL_REQUEST_SUBJECT_KIND => Some((
-            LEGACY_GITHUB_PR_SUBJECT_KIND,
-            legacy_pull_request_key(&pull_request.repository(), pull_request.number),
-        )),
-        LEGACY_GITHUB_PR_SUBJECT_KIND => {
-            Some((PULL_REQUEST_SUBJECT_KIND, pull_request_key(&pull_request)))
-        }
-        _ => None,
-    }
-}
-
-/// Every `external_adapter` a stored row may carry for `adapter`: a pull
-/// request's rows written before `pull_request` say `github_pr`.
-pub fn adapter_names(adapter: &str) -> Vec<String> {
-    match crate::adapter::AdapterKind::parse(adapter) {
-        Some(crate::adapter::AdapterKind::PullRequest) => {
-            vec![
-                PULL_REQUEST_SUBJECT_KIND.to_string(),
-                LEGACY_GITHUB_PR_SUBJECT_KIND.to_string(),
-            ]
-        }
-        _ => vec![adapter.to_string()],
-    }
-}
-
-/// Every key a stored row may carry for `subject_key`: a `github.com` pull
-/// request's in both forms, any other subject's as given.
-///
-/// arch-allow(provider-kind-branch): legacy `github_pr` keys exist only for github.com.
-pub fn subject_key_forms(subject_key: &str) -> Vec<String> {
-    match parse_pull_request_key(subject_key) {
-        Some(pr) if pr.provider == SourceControlProviderKind::Github && pr.host == GITHUB_HOST => {
-            vec![
-                pull_request_key(&pr),
-                legacy_pull_request_key(&pr.repository(), pr.number),
-            ]
-        }
-        _ => vec![subject_key.to_string()],
-    }
 }
 
 /// Lower-case name characters and dots, then an optional 1-5 digit port.
@@ -269,37 +199,6 @@ mod tests {
                 &"octo/repo#999999999999999999",
                 &"my-org/my.repo_1#7"
             ]
-        );
-    }
-
-    #[test]
-    fn a_lookup_reads_every_stored_form() {
-        assert_eq!(adapter_names("github_pr"), ["pull_request", "github_pr"]);
-        assert_eq!(adapter_names("slack"), ["slack"]);
-        assert_eq!(
-            subject_key_forms("acme/api#42"),
-            ["github:github.com/acme/api#42", "acme/api#42"]
-        );
-        assert_eq!(subject_key_forms("T06:C0A:1.2"), ["T06:C0A:1.2"]);
-    }
-
-    #[test]
-    fn a_github_com_subject_maps_between_its_two_forms() {
-        assert_eq!(
-            alternate_pull_request_subject("pull_request", "github:github.com/acme/api#42"),
-            Some(("github_pr", "acme/api#42".to_string()))
-        );
-        assert_eq!(
-            alternate_pull_request_subject("github_pr", "acme/api#42"),
-            Some(("pull_request", "github:github.com/acme/api#42".to_string()))
-        );
-        assert_eq!(
-            alternate_pull_request_subject("pull_request", "forgejo:git.example.com/a/b#1"),
-            None
-        );
-        assert_eq!(
-            alternate_pull_request_subject("thread", "acme/api#42"),
-            None
         );
     }
 }

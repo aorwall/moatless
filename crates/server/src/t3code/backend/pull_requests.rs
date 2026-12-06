@@ -14,8 +14,7 @@ use moatless_types::access_control::Actor;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::TaskBinding;
 use moatless_types::pull_request_key::{
-    PULL_REQUEST_SUBJECT_KIND, is_pull_request_subject_kind, parse_pull_request_key,
-    pull_request_key,
+    PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key, pull_request_key,
 };
 use moatless_types::source_control::{
     Definition, GITHUB_HOST, PullRequestRef, SourceControlProviderKind, SourceControlRepo,
@@ -32,7 +31,7 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         let mut bound = Vec::new();
         for binding in bindings
             .into_iter()
-            .filter(|binding| binding.active && is_pull_request_subject_kind(&binding.subject_kind))
+            .filter(|binding| binding.active && binding.subject_kind == PULL_REQUEST_SUBJECT_KIND)
         {
             if let Some(pr) = self.bound_pull_request_from_binding(&binding) {
                 bound.push(pr);

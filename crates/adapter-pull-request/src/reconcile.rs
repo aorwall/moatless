@@ -16,9 +16,7 @@ use moatless_ports::source_control::{
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::adapter::{AdapterConnection, TaskBinding};
-use moatless_types::pull_request_key::{
-    LEGACY_GITHUB_PR_SUBJECT_KIND, PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key,
-};
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key};
 use serde_json::{Value, json};
 use tracing::warn;
 
@@ -109,7 +107,7 @@ impl PullRequestReconciler {
         let bindings = match self
             .router
             .task_bindings
-            .watched(&[PULL_REQUEST_SUBJECT_KIND, LEGACY_GITHUB_PR_SUBJECT_KIND])
+            .watched(&[PULL_REQUEST_SUBJECT_KIND])
             .await
         {
             Ok(bindings) => bindings,

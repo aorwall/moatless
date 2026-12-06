@@ -7,7 +7,6 @@
 
 use moatless_core::db::DbPool;
 use moatless_ports::task::EventSubject;
-use moatless_types::pull_request_key::{adapter_names, subject_key_forms};
 
 /// Whether `task_id` already holds any of `external_ids`.
 pub(crate) async fn has_any(
@@ -89,14 +88,14 @@ pub(crate) async fn task_for_any_on_subject(
     let by_message: Option<String> = sqlx::query_scalar(
         r#"SELECT task_id FROM task_inbox
             WHERE external_message_id = ANY($1)
-              AND adapter = ANY($2)
-              AND external_subject_key = ANY($3)
+              AND adapter = $2
+              AND external_subject_key = $3
             ORDER BY created_at DESC
             LIMIT 1"#,
     )
     .bind(external_ids)
-    .bind(adapter_names(subject.adapter))
-    .bind(subject_key_forms(subject.subject_key))
+    .bind(subject.adapter)
+    .bind(subject.subject_key)
     .fetch_optional(pool)
     .await?;
 
@@ -106,7 +105,7 @@ pub(crate) async fn task_for_any_on_subject(
     crate::task::outbound_events_dao::task_for_any_from_source(
         pool,
         external_ids,
-        &adapter_names(subject.adapter),
+        subject.adapter,
         subject.source_name,
     )
     .await

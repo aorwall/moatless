@@ -432,7 +432,7 @@ impl PullRequestService {
         let connector = self
             .github
             .as_ref()
-            .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("github_pr".into()))?;
+            .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("pull_request".into()))?;
         let (owner, repo) = (target.repo.owner(), target.repo.name());
         let (_, binding) = connector
             .connect_github_binding(

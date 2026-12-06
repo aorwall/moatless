@@ -254,7 +254,7 @@ impl Connector {
         let adapter_destination = self
             .github_destination
             .as_deref()
-            .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("github_pr".into()))?;
+            .ok_or_else(|| SharedAdapterError::AdapterNotConfigured("pull_request".into()))?;
         self.connect_binding_optional_subscription(
             adapter_destination,
             AdapterKind::PullRequest.as_str(),

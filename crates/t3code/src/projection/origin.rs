@@ -16,8 +16,8 @@ pub(crate) struct OriginContext<'a> {
     pub source_task_names: &'a HashMap<String, String>,
 }
 
-/// The `kind` T3's origin chip knows a GitHub pull request by. A row's
-/// `external_adapter` is `pull_request`, or `github_pr` on an older row.
+/// The `kind` T3's origin chip knows a GitHub pull request by, whose row's
+/// `external_adapter` is `pull_request`.
 ///
 /// arch-allow(duplicate-constant-value): T3's chip vocabulary, not the legacy subject kind.
 const GITHUB_PR_CHIP: &str = "github_pr";

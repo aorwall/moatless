@@ -82,18 +82,18 @@ pub(crate) async fn task_for_any(
 pub(crate) async fn task_for_any_from_source(
     pool: &DbPool,
     external_event_ids: &[String],
-    providers: &[String],
+    provider: &str,
     source_name: &str,
 ) -> Result<Option<String>, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT task_id FROM task_outbound_events
            WHERE external_event_id = ANY($1)
-             AND provider = ANY($2)
+             AND provider = $2
              AND source_name = $3
            LIMIT 1"#,
     )
     .bind(external_event_ids)
-    .bind(providers)
+    .bind(provider)
     .bind(source_name)
     .fetch_optional(pool)
     .await

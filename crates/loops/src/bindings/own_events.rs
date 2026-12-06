@@ -163,7 +163,7 @@ mod tests {
 
     fn subject() -> EventSubject<'static> {
         EventSubject {
-            adapter: "github_pr",
+            adapter: "pull_request",
             source_name: "acme/app",
             subject_key: "acme/app#7",
         }
@@ -172,7 +172,7 @@ mod tests {
     fn event(external_id: &str) -> ExternalEvent {
         ExternalEvent {
             external_id: external_id.to_string(),
-            provider: "github_pr".to_string(),
+            provider: "pull_request".to_string(),
             source_name: Some("acme/app".to_string()),
         }
     }

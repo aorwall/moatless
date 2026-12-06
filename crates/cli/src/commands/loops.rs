@@ -1226,7 +1226,7 @@ mod tests {
                     "status": "open", "createdAt": "2026-09-18T06:05:07Z"
                 },
                 "binding": {
-                    "id": "b-1", "taskId": "t-1", "adapterKind": "github_pr",
+                    "id": "b-1", "taskId": "t-1", "adapterKind": "pull_request",
                     "connectionId": "c-1", "loopId": "l-1", "subjectKind": "pull_request",
                     "subjectKey": "soaplabs/moatless#959", "destinationConfig": {},
                     "metadata": {}, "lastExternalEventId": null, "origin": "adapter_event",

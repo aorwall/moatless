@@ -494,7 +494,7 @@ mod tests {
             id: "binding".into(),
             task_id: "task".into(),
             adapter_kind: AdapterKind::PullRequest,
-            subject_kind: "github_pr".into(),
+            subject_kind: "pull_request".into(),
             subject_key: "soaplabs/repo#42".into(),
             connection_id: "connection".into(),
             loop_id: None,
@@ -650,7 +650,7 @@ mod tests {
             binding_id: "binding".into(),
             loop_id: None,
             task_id: "task".into(),
-            subject_kind: "github_pr".into(),
+            subject_kind: "pull_request".into(),
             subject_key: "soaplabs/repo#42".into(),
             destination_config: match filter_user_id {
                 Some(id) => serde_json::json!({ "filter_user_id": id }),

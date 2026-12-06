@@ -932,7 +932,7 @@ mod tests {
             Some(1),
             "opening pr",
         );
-        assistant.external_adapter = Some("github_pr".to_string());
+        assistant.external_adapter = Some("pull_request".to_string());
         assistant.external_source_name = Some("foo/bar".to_string());
         assistant.external_event_id = Some("github:pr:opened:42".to_string());
 
@@ -942,7 +942,7 @@ mod tests {
             .external_source
             .as_ref()
             .expect("external source populated");
-        assert_eq!(external_source.adapter_kind, "github_pr");
+        assert_eq!(external_source.adapter_kind, "pull_request");
         assert_eq!(external_source.source_name.as_deref(), Some("foo/bar"));
         assert_eq!(
             external_source.external_id.as_deref(),

@@ -76,7 +76,7 @@ fn github_context(connection_id: &str) -> serde_json::Value {
 fn every_kind(connection_id: &str, linear_connection_id: &str) -> Vec<AdapterDeliveryRequest> {
     let mut pr_message = github_context(connection_id);
     pr_message["message"] = serde_json::json!({
-        "adapter_kind": "github_pr",
+        "adapter_kind": "pull_request",
         "source_id": "acme/widgets",
         "thread_id": "42",
         "message_thread_id": "42",
@@ -430,7 +430,7 @@ async fn a_redelivered_github_webhook_produces_no_second_unit_of_work(pool: PgPo
 
     let mut message = github_context(CONNECTION_ID);
     message["message"] = serde_json::json!({
-        "adapter_kind": "github_pr",
+        "adapter_kind": "pull_request",
         "source_id": "acme/widgets",
         "thread_id": "42",
         "message_thread_id": "42",

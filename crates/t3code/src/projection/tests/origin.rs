@@ -63,7 +63,7 @@ fn a_task_origin_the_reader_cannot_see_has_neither_name_nor_link() {
 fn a_task_origin_wins_over_adapter_columns() {
     let mut msg = message(1, MessageType::User, "Handoff");
     msg.source_task_id = Some("task-xyz".into());
-    msg.external_adapter = Some("github_pr".into());
+    msg.external_adapter = Some("pull_request".into());
     msg.external_subject_key = Some("octo/repo#42".into());
     let names = HashMap::from([("task-xyz".to_string(), "Upstream".to_string())]);
     let origin = message_origin(
@@ -82,7 +82,7 @@ fn a_task_origin_wins_over_adapter_columns() {
 #[test]
 fn a_github_pr_message_derives_its_url_and_shows_the_external_author() {
     let mut msg = message(1, MessageType::User, "Please rebase");
-    msg.external_adapter = Some("github_pr".into());
+    msg.external_adapter = Some("pull_request".into());
     msg.external_subject_key = Some("octo/repo#42".into());
     msg.external_event_id = Some("github:ic:99887766".into());
     msg.external_source_name = Some("octo/repo".into());

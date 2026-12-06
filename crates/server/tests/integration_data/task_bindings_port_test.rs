@@ -47,7 +47,7 @@ fn binding(id: &str, task_id: &str, connection_id: &str, subject_key: &str) -> T
         id: id.to_string(),
         task_id: task_id.to_string(),
         adapter_kind: AdapterKind::Github,
-        subject_kind: "github_pr".to_string(),
+        subject_kind: "pull_request".to_string(),
         subject_key: subject_key.to_string(),
         connection_id: connection_id.to_string(),
         loop_id: None,
@@ -142,7 +142,7 @@ async fn a_bind_routes_again_after_unbind_but_not_after_deactivate(pool: PgPool)
 
     let removed = state
         .task_bindings
-        .unbind("task-unbound", "github", "github_pr", "acme/web#7")
+        .unbind("task-unbound", "github", "pull_request", "acme/web#7")
         .await
         .expect("unbind through the port");
     assert!(removed);
@@ -188,7 +188,7 @@ async fn a_muted_watch_holds_across_a_rebind(pool: PgPool) {
         let bindings = state.task_bindings.clone();
         async move {
             bindings
-                .set_watching("task-muted", "github", "github_pr", subject, watching)
+                .set_watching("task-muted", "github", "pull_request", subject, watching)
                 .await
                 .expect("set watching through the port")
         }
@@ -203,7 +203,7 @@ async fn a_muted_watch_holds_across_a_rebind(pool: PgPool) {
     assert!(!rebound.watching);
     let listed = state
         .task_bindings
-        .for_subject("github", "github_pr", "acme/web#7")
+        .for_subject("github", "pull_request", "acme/web#7")
         .await
         .expect("list the subject's bindings");
     assert!(listed.iter().all(|binding| !binding.watching));

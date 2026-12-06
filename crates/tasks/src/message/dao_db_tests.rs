@@ -246,10 +246,10 @@ async fn a_comment_id_names_its_author_across_every_subject(pool: PgPool) {
         .unwrap();
 
     let repo = PgMessageDao(pool.clone());
-    repo.record_external_event("task-1", "github:ic:555", "github_pr", Some("foo/bar"))
+    repo.record_external_event("task-1", "github:ic:555", "pull_request", Some("foo/bar"))
         .await
         .unwrap();
-    repo.record_external_event("task-2", "github:ic:777", "github_pr", Some("foo/bar"))
+    repo.record_external_event("task-2", "github:ic:777", "pull_request", Some("foo/bar"))
         .await
         .unwrap();
 
@@ -279,7 +279,7 @@ async fn a_pr_number_keyed_id_names_only_the_task_on_that_repositorys_pull_reque
     ] {
         let mut msg = make_message_row(task_id, uuid);
         msg.external_event_id = Some("github:pr:opened:607".to_string());
-        msg.external_adapter = Some("github_pr".to_string());
+        msg.external_adapter = Some("pull_request".to_string());
         msg.external_subject_key = Some(subject_key.to_string());
         crate::message::test_support::seed_message(&pool, &msg, &[], &ConversationWrite::default())
             .await
@@ -293,7 +293,7 @@ async fn a_pr_number_keyed_id_names_only_the_task_on_that_repositorys_pull_reque
         repo.find_task_id_by_any_external_event_id_on_subject(
             &ids,
             EventSubject {
-                adapter: "github_pr",
+                adapter: "pull_request",
                 source_name: "soaplabs/moatless",
                 subject_key: "soaplabs/moatless#607",
             },
@@ -308,7 +308,7 @@ async fn a_pr_number_keyed_id_names_only_the_task_on_that_repositorys_pull_reque
         repo.find_task_id_by_any_external_event_id_on_subject(
             &ids,
             EventSubject {
-                adapter: "github_pr",
+                adapter: "pull_request",
                 source_name: "soaplabs/soap-specs",
                 subject_key: "soaplabs/soap-specs#607",
             },
@@ -325,7 +325,7 @@ async fn a_pr_number_keyed_id_names_only_the_task_on_that_repositorys_pull_reque
         repo.find_task_id_by_any_external_event_id_on_subject(
             &ids,
             EventSubject {
-                adapter: "github_pr",
+                adapter: "pull_request",
                 source_name: "soaplabs/soap-backend",
                 subject_key: "soaplabs/soap-backend#607",
             },
@@ -350,7 +350,7 @@ async fn an_outbound_claim_names_its_task_only_at_the_source_that_made_it(pool: 
     repo.record_external_event(
         "task-1",
         "github:pr:opened:607",
-        "github_pr",
+        "pull_request",
         Some("soaplabs/soap-specs"),
     )
     .await
@@ -362,7 +362,7 @@ async fn an_outbound_claim_names_its_task_only_at_the_source_that_made_it(pool: 
         repo.find_task_id_by_any_external_event_id_on_subject(
             &ids,
             EventSubject {
-                adapter: "github_pr",
+                adapter: "pull_request",
                 source_name: "soaplabs/soap-specs",
                 subject_key: "soaplabs/soap-specs#607",
             },
@@ -377,7 +377,7 @@ async fn an_outbound_claim_names_its_task_only_at_the_source_that_made_it(pool: 
         repo.find_task_id_by_any_external_event_id_on_subject(
             &ids,
             EventSubject {
-                adapter: "github_pr",
+                adapter: "pull_request",
                 source_name: "soaplabs/moatless",
                 subject_key: "soaplabs/moatless#607",
             },
@@ -404,13 +404,13 @@ async fn an_event_that_records_no_subject_names_no_task(pool: PgPool) {
 
     let mut msg = make_message_row("task-1", "no-subject");
     msg.external_event_id = Some("github:pr:opened:607".to_string());
-    msg.external_adapter = Some("github_pr".to_string());
+    msg.external_adapter = Some("pull_request".to_string());
     msg.external_subject_key = None;
     crate::message::test_support::seed_message(&pool, &msg, &[], &ConversationWrite::default())
         .await
         .unwrap();
 
-    repo.record_external_event("task-2", "github:pr:opened:608", "github_pr", None)
+    repo.record_external_event("task-2", "github:pr:opened:608", "pull_request", None)
         .await
         .unwrap();
 
@@ -419,7 +419,7 @@ async fn an_event_that_records_no_subject_names_no_task(pool: PgPool) {
             repo.find_task_id_by_any_external_event_id_on_subject(
                 &[id.to_string()],
                 EventSubject {
-                    adapter: "github_pr",
+                    adapter: "pull_request",
                     source_name: "soaplabs/moatless",
                     subject_key: "soaplabs/moatless#607",
                 },
@@ -442,7 +442,7 @@ async fn an_outbound_event_by_id_alone_suppresses_the_echo_and_names_its_task(po
     seed_task(&pool, "task-1", "user-1").await;
     let repo = PgMessageDao(pool.clone());
 
-    repo.record_external_event("task-1", "github:rc:987", "github_pr", Some("foo/bar"))
+    repo.record_external_event("task-1", "github:rc:987", "pull_request", Some("foo/bar"))
         .await
         .unwrap();
 
@@ -487,10 +487,10 @@ async fn re_recording_an_id_leaves_the_first_row_standing(pool: PgPool) {
         .unwrap();
     let repo = PgMessageDao(pool.clone());
 
-    repo.record_external_event("task-1", "github:ic:555", "github_pr", None)
+    repo.record_external_event("task-1", "github:ic:555", "pull_request", None)
         .await
         .unwrap();
-    repo.record_external_event("task-2", "github:ic:555", "github_pr", None)
+    repo.record_external_event("task-2", "github:ic:555", "pull_request", None)
         .await
         .unwrap();
 

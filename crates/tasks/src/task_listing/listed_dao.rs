@@ -487,8 +487,8 @@ pub(super) fn statement(
                -- carry several — the unique index keys on `subject_key`, and
                -- nothing retires the binding a new one lands beside.
                --
-               -- `subject_key` is `{{provider}}:{{host}}/owner/repo#N`, or `owner/repo#N`
-               -- on a `github_pr` row, matched by `PULL_REQUEST_KEY_PATTERN`; a
+               -- `subject_key` is `{{provider}}:{{host}}/owner/repo#N`, matched by
+               -- `PULL_REQUEST_KEY_PATTERN`; a
                -- non-GitHub row links only by the `url` its binding stored;
                -- the guard is what makes the `::bigint` casts total, so a
                -- malformed key drops its row instead of failing the listing.
@@ -557,7 +557,7 @@ pub(super) fn statement(
                        WHERE b.task_id = t.task_id
                          AND b.active
                          AND b.adapter_kind IN ('github', 'forgejo')
-                         AND b.subject_kind IN ('pull_request', 'github_pr')
+                         AND b.subject_kind = 'pull_request'
                          AND b.subject_key ~ '{PULL_REQUEST_KEY_PATTERN}'
                          AND (b.subject_key !~ '^(gitlab|forgejo):'
                               OR b.destination_config ? 'url')

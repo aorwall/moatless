@@ -237,11 +237,7 @@ async fn name_resolution_resolves_against_the_adapter_map() {
         providers.provider_key_for_name("pull_request"),
         Some("pull_request")
     );
-    // Rows written before the switch still name `github_pr`.
-    assert_eq!(
-        providers.provider_key_for_name("github_pr"),
-        Some("pull_request")
-    );
+    assert_eq!(providers.provider_key_for_name("github_pr"), None);
     // `github` is the connection alias of the adapter keyed `pull_request`.
     assert_eq!(
         providers.provider_key_for_name("github"),

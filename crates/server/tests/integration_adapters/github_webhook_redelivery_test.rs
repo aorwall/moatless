@@ -40,7 +40,7 @@ mod checks_rollup;
 const CONNECTION_ID: &str = "conn-github-redelivery";
 const OWNER: &str = "acme";
 const REPO_FULL_NAME: &str = "acme/widgets";
-const SUBJECT_KEY: &str = "acme/widgets#42";
+const SUBJECT_KEY: &str = "github:github.com/acme/widgets#42";
 const GITHUB_PR_MESSAGE: &str = "github.pr_message";
 const GITHUB_CLOSE: &str = "github.close";
 const GITHUB_PR_MERGED: &str = "github.pr_merged";
@@ -211,7 +211,7 @@ async fn seed_bound_task(pool: &PgPool, task_id: &str, binding_id: &str, origin:
         r#"INSERT INTO task_bindings
                (id, task_id, adapter_kind, subject_kind, subject_key, connection_id,
                 destination_config, origin)
-           VALUES ($1, $2, 'github', 'github_pr', $3, $4, $5, $6)
+           VALUES ($1, $2, 'github', 'pull_request', $3, $4, $5, $6)
            ON CONFLICT (id) DO NOTHING"#,
     )
     .bind(binding_id)

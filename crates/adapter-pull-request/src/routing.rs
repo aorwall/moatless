@@ -176,7 +176,7 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
         row.id != binding.id
             && row.active
             && row.adapter_kind == binding.adapter_kind
-            && moatless_types::pull_request_key::is_pull_request_subject_kind(&row.subject_kind)
+            && row.subject_kind == moatless_types::pull_request_key::PULL_REQUEST_SUBJECT_KIND
             && !pr_is_closed(row)
     });
     1 + open_prs.count()

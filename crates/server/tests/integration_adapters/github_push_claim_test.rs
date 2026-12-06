@@ -29,7 +29,7 @@ const SHA: &str = "be1d882e6f563d141c849478c1429494fc435890";
 
 /// The label `task_outbound_events.provider` holds for GitHub PR rows, which is
 /// also what routing asks under.
-const ADAPTER: &str = "github_pr";
+const ADAPTER: &str = "pull_request";
 
 async fn seed_task(pool: &PgPool, task_id: &str, user: &str) {
     let repo = make_repository_row(&format!("repo-{task_id}"), user);

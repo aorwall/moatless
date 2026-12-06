@@ -328,7 +328,7 @@ mod tests {
             sqlx::query(
                 r#"INSERT INTO task_bindings
                        (id, task_id, adapter_kind, subject_kind, subject_key, connection_id)
-                   VALUES ($1, 'task-1', 'github_pr', 'pull_request', $1, 'ac_buf')"#,
+                   VALUES ($1, 'task-1', 'pull_request', 'pull_request', $1, 'ac_buf')"#,
             )
             .bind(binding)
             .execute(pool)
@@ -367,7 +367,7 @@ mod tests {
 
     async fn push(store: &MessageBufferStore, binding: &str, text: &str, window: Duration) {
         store
-            .push(binding, LOOP_ID, "github_pr", &message(text), window)
+            .push(binding, LOOP_ID, "pull_request", &message(text), window)
             .await
             .expect("push admits the event");
     }

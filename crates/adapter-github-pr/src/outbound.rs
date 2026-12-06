@@ -281,7 +281,7 @@ mod tests {
             id: "tb_test".into(),
             task_id: "task_test".into(),
             adapter_kind: AdapterKind::PullRequest,
-            subject_kind: "github_pr".into(),
+            subject_kind: "pull_request".into(),
             subject_key: "soaplabs/repo#42".into(),
             connection_id: "pc_test".into(),
             loop_id: None,
