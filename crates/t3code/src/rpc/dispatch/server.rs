@@ -69,7 +69,10 @@ pub(super) fn server_methods() -> MethodTable {
 }
 
 pub(super) async fn server_probe(request: Request<IgnoredAny>) -> Vec<Value> {
-    vec![success_exit(&request.id, json!({}))]
+    vec![success_exit(
+        &request.id,
+        json!({ "serverTime": now_rfc3339() }),
+    )]
 }
 
 /// The contract's `server.updateSettings` payload.

@@ -248,6 +248,7 @@ pub fn build_pod(
             }
             let dns_config = zone.and_then(|zone| zone_dns(config, zone));
             PodSpec {
+                hostname: Some(moatless_types::sandbox::SANDBOX_HOSTNAME.to_string()),
                 init_containers: (!init_containers.is_empty()).then_some(init_containers),
                 host_aliases: zone.map(|zone| zone_host_aliases(config, zone)),
                 dns_policy: dns_config.as_ref().map(|_| "None".to_string()),

@@ -264,6 +264,10 @@ pub(crate) async fn server_config(
         "environment": descriptor(&state.rpc),
         "auth": auth_descriptor(state),
         "cwd": "/moatless",
+        // A shell runs in a Task's sandbox, never on this server, so its
+        // `file://` links carry the sandbox's name.
+        "hostname": moatless_types::sandbox::SANDBOX_HOSTNAME,
+        "serverTime": now_rfc3339(),
         "keybindingsConfigPath": "/moatless/keybindings.json",
         "keybindings": [],
         "issues": [],

@@ -226,3 +226,37 @@ fn the_descriptor_declares_the_protocol_and_server_resolved_context() {
         json!(true)
     );
 }
+
+/// A client counts live elapsed times against `serverTime` and resolves a
+/// shell's `file://<hostname>/…` link only when the name matches.
+#[tokio::test]
+async fn the_config_and_probe_carry_the_server_clock_and_sandbox_hostname() {
+    let mut connection = connection();
+    let config = connection
+        .exchange(
+            &request("1", "server.getConfig", json!({})),
+            &state(),
+            &viewer(),
+        )
+        .await;
+    let probe = connection
+        .exchange(
+            &request("2", "server.probe", json!({})),
+            &state(),
+            &viewer(),
+        )
+        .await;
+
+    let config = &config.frames[0]["exit"]["value"];
+    assert_eq!(
+        config["hostname"],
+        json!(moatless_types::sandbox::SANDBOX_HOSTNAME)
+    );
+    for server_time in [
+        &config["serverTime"],
+        &probe.frames[0]["exit"]["value"]["serverTime"],
+    ] {
+        let server_time = server_time.as_str().expect("serverTime is a string");
+        assert!(chrono::DateTime::parse_from_rfc3339(server_time).is_ok());
+    }
+}

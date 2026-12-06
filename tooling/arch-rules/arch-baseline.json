@@ -27,6 +27,7 @@
   "duplicate-comment-prose::crates/server/src/compose/ports.rs|crates/server/src/state.rs",
   "duplicate-comment-prose::crates/tasks/src/task/models.rs|crates/types/src/task.rs",
   "duplicate-comment-prose::crates/workspace-types/src/schemas/workspace.rs|crates/workspace-types/src/workspace.rs",
+  "duplicate-constant-value::\"sandbox\" in moatless-sandbox-docker, moatless-types",
   "duplicate-type-name::Activity in moatless-sandbox, moatless-types",
   "duplicate-type-name::AgentStatus in moatless-sandbox, moatless-types",
   "duplicate-type-name::CheckoutMode in moatless-sandbox, moatless-types",

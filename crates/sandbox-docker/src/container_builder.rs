@@ -12,8 +12,7 @@ use bollard::models::{
 };
 
 use super::naming::{
-    generate_claude_config_host_path, generate_container_name, generate_data_host_path,
-    generate_sandbox_host_path,
+    generate_claude_config_host_path, generate_data_host_path, generate_sandbox_host_path,
 };
 use moatless_core::config::Config;
 use moatless_sandbox_runtime::provisioning::ProvisionPlan;
@@ -54,8 +53,6 @@ pub fn build_container_config(
     user_auth_token: Option<&str>,
     docker_socket_gid: Option<u32>,
 ) -> ContainerConfig {
-    let container_name = generate_container_name(task_id);
-
     let image = resolve_sandbox_image(config, plan);
 
     // ── Environment variables ─────────────────────────────────────
@@ -230,7 +227,7 @@ pub fn build_container_config(
     ContainerConfig {
         user,
         image: Some(image),
-        hostname: Some(container_name),
+        hostname: Some(moatless_types::sandbox::SANDBOX_HOSTNAME.to_string()),
         env: Some(env),
         labels: Some(labels),
         exposed_ports: Some(exposed_ports),

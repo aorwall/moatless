@@ -444,3 +444,15 @@ fn a_pod_outside_every_zone_is_unchanged() {
             .all(|c| c.name != "prepare-zone-trust")
     );
 }
+
+/// The T3 client resolves a shell's `file://<host>/…` link against one
+/// hostname, so every pod reports the same one rather than its own name.
+#[test]
+fn every_pod_runs_under_the_shared_sandbox_hostname() {
+    let pod = build_pod(&test_config(), "task-1", &test_plan(), None, None).unwrap();
+
+    assert_eq!(
+        pod.spec.unwrap().hostname.as_deref(),
+        Some(moatless_types::sandbox::SANDBOX_HOSTNAME)
+    );
+}

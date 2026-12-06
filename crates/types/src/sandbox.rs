@@ -32,6 +32,11 @@ pub fn sandbox_intent_epoch() -> DateTime<Utc> {
 /// `moatless_sandbox::shutdown` checks; raise them together.
 pub const SANDBOX_TERMINATION_GRACE_SECS: u16 = 75;
 
+/// The hostname every Kubernetes and Docker sandbox runs under, so a
+/// `file://sandbox/…` link a shell prints resolves against one name the T3
+/// client is told rather than a per-Task pod name it cannot know.
+pub const SANDBOX_HOSTNAME: &str = "sandbox";
+
 /// Which sandbox provider implementation to use.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SandboxProviderType {
