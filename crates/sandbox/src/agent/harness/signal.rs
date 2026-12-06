@@ -26,6 +26,23 @@ pub struct InputId(pub String);
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct SessionId(pub String);
 
+/// One command the harness says a prompt may start with, as `/name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommand {
+    pub name: String,
+    /// Empty when the harness gives none.
+    pub description: String,
+    /// What the command takes after its name; empty when it takes nothing.
+    pub argument_hint: String,
+}
+
+/// What [`Signal::SlashCommands`] reports: the commands one harness offers.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlashCommandList {
+    pub harness: moatless_types::agent::Harness,
+    pub commands: Vec<SlashCommand>,
+}
+
 /// Input submitted to the harness for one Turn.
 ///
 /// Turn configuration (model, mode, resume, fresh start) never selects the
@@ -227,6 +244,8 @@ pub enum Signal {
     Activity(Activity),
     /// What the harness reported about its own context window.
     ContextWindow(ContextWindow),
+    /// The commands the harness offers this Session, once per process start.
+    SlashCommands(SlashCommandList),
     /// The single terminal outcome of a started execution. Exactly one is
     /// emitted per [`Signal::ExecutionStarted`].
     ExecutionFinished { outcome: Outcome },

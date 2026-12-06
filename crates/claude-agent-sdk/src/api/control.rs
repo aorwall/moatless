@@ -59,6 +59,34 @@ pub enum IncomingControlRequestInner {
     McpMessage { server_name: String, message: Value },
 }
 
+/// One command the CLI lists in its `initialize` response, as the SDK's
+/// `supportedCommands()` reports it: built-ins usable headless, and the
+/// project's, user's and plugins' own.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlashCommand {
+    pub name: String,
+    #[serde(default)]
+    pub description: String,
+    /// Empty for a command that takes no argument.
+    #[serde(default, rename = "argumentHint")]
+    pub argument_hint: String,
+}
+
+/// The commands an `initialize` response lists; empty when it lists none or
+/// the list does not decode, which is logged.
+pub fn initialize_commands(response: Option<&Value>) -> Vec<SlashCommand> {
+    let Some(commands) = response.and_then(|response| response.get("commands")) else {
+        return Vec::new();
+    };
+    match serde_json::from_value(commands.clone()) {
+        Ok(commands) => commands,
+        Err(error) => {
+            tracing::warn!(%error, "initialize response lists commands that do not decode");
+            Vec::new()
+        }
+    }
+}
+
 /// Outgoing control requests from SDK → CLI (12 subtypes).
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "subtype")]
@@ -424,6 +452,31 @@ mod tests {
 
         let msg = RawStdoutMessage::from_value(json);
         assert!(matches!(msg, RawStdoutMessage::Unknown(_)));
+    }
+
+    /// The CLI's own response shape (2.1.336), trimmed: a command's hint may be
+    /// empty, and fields this crate does not read are ignored.
+    #[test]
+    fn initialize_response_lists_its_commands() {
+        let response = serde_json::json!({
+            "commands": [
+                {"name": "compact", "description": "Free up context",
+                 "argumentHint": "<optional custom summarization instructions>",
+                 "builtin": true, "hostLineRunsOwn": true},
+                {"name": "deploy", "description": "Ship it (project)", "argumentHint": ""}
+            ],
+            "models": []
+        });
+        let commands = initialize_commands(Some(&response));
+        assert_eq!(commands.len(), 2);
+        assert_eq!(commands[0].name, "compact");
+        assert_eq!(
+            commands[0].argument_hint,
+            "<optional custom summarization instructions>"
+        );
+        assert_eq!(commands[1].argument_hint, "");
+        assert!(initialize_commands(None).is_empty());
+        assert!(initialize_commands(Some(&serde_json::json!({"commands": 3}))).is_empty());
     }
 
     // -- Outgoing control request serialization tests --

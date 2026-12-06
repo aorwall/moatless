@@ -434,6 +434,7 @@ impl TrajectoryRecorder {
                 });
                 None
             }
+            Signal::SlashCommands(_) => None,
             Signal::ExecutionFinished { outcome } => {
                 let (terminal, outcome) = match outcome {
                     Outcome::Completed { ref totals } => {

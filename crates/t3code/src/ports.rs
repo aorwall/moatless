@@ -327,6 +327,16 @@ pub struct WorkspaceSkill {
     pub plugin_name: Option<String>,
 }
 
+/// One command a harness reported its session offers, as `/name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct HarnessSlashCommand {
+    pub name: String,
+    /// Empty when the harness gives none.
+    pub description: String,
+    /// Empty for a command that takes nothing after its name.
+    pub argument_hint: String,
+}
+
 /// The skills a Workspace's agent would load, in the order they are offered.
 ///
 /// A port because it reaches a git host: `.claude/skills` is fetched live, and
@@ -346,6 +356,16 @@ pub trait SkillCatalog: Send + Sync {
         caller: Uuid,
         workspace_id: &str,
     ) -> Vec<WorkspaceSkill>;
+
+    /// Per harness, the commands `task_id`'s session reported, else those the
+    /// newest session of `viewer`'s in `workspace_id` reported. A harness
+    /// with no report is absent; a failed read is logged and lists nothing.
+    async fn slash_commands(
+        &self,
+        viewer: &ScopeContext,
+        workspace_id: &str,
+        task_id: Option<&str>,
+    ) -> Vec<(Harness, Vec<HarnessSlashCommand>)>;
 }
 
 /// Why a repository's branches could not be listed.

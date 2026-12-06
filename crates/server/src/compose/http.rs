@@ -115,6 +115,7 @@ pub(crate) async fn ui_rpc(
             skills: Arc::new(moatless_t3code::owners::WorkspaceSkills {
                 workspaces: app_state.workspaces.clone(),
                 skills: app_state.skills.clone(),
+                slash_commands: app_state.slash_commands.clone(),
             }),
             relations: app_state.task_relations.clone(),
             pull_requests: bound_pull_requests.clone(),

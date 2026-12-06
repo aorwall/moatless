@@ -173,6 +173,7 @@ impl AppState {
             task_rewind,
             task_switch,
             harness_cooldowns,
+            slash_commands,
         } = task_graph.assemble(TaskWorkflowInputs {
             repository_reader: repository_reader.clone(),
             workspace_resolver: workspace_resolver.clone(),
@@ -440,6 +441,7 @@ impl AppState {
             message_send,
             loop_turns,
             harness_cooldowns,
+            slash_commands,
             task_presenter,
             task_closer,
             skills,

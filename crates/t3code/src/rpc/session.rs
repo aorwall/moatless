@@ -19,6 +19,7 @@ use crate::rpc::table::Method;
 use crate::rpc::table::MethodTable;
 use crate::rpc::table::Request;
 use crate::skills;
+use crate::skills::WorkspaceSnapshot;
 use crate::state::UiRpcState;
 use crate::subscription::DetachedSet;
 use crate::subscription::StreamSet;
@@ -110,33 +111,30 @@ impl ConfigStream {
     }
 }
 
-/// The per-`cwd` skill listings this connection has resolved, oldest first, in
-/// the shape `ServerProviderWorkspaceSnapshot` decodes from.
+/// The per-`cwd` composer listings this connection has resolved, oldest first.
 ///
 /// Kept because a `providerStatuses` event replaces the whole provider list;
 /// publishing only the just-asked `cwd` would empty the composer of every
 /// thread already opened.
 #[derive(Clone, Debug, Default)]
-pub(crate) struct WorkspaceSnapshots(Arc<Mutex<Vec<(String, Value)>>>);
+pub(crate) struct WorkspaceSnapshots(Arc<Mutex<Vec<WorkspaceSnapshot>>>);
 
 impl WorkspaceSnapshots {
-    /// Record one `cwd`'s skills, replacing what this connection knew of it.
-    pub(crate) fn remember(&self, cwd: &str, snapshot: Value) {
+    /// Record one `cwd`'s listing, replacing what this connection knew of it.
+    pub(crate) fn remember(&self, snapshot: WorkspaceSnapshot) {
         let mut snapshots = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        snapshots.retain(|(known, _)| known != cwd);
-        snapshots.push((cwd.to_string(), snapshot));
+        snapshots.retain(|known| known.cwd() != snapshot.cwd());
+        snapshots.push(snapshot);
         if snapshots.len() > MAX_WORKSPACE_SNAPSHOTS {
             snapshots.remove(0);
         }
     }
 
-    pub(crate) fn published(&self) -> Vec<Value> {
+    pub(crate) fn published(&self) -> Vec<WorkspaceSnapshot> {
         self.0
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
-            .iter()
-            .map(|(_, snapshot)| snapshot.clone())
-            .collect()
+            .clone()
     }
 }
 
@@ -453,12 +451,12 @@ impl ProtocolSession {
         output
     }
 }
-/// Read the skills of the Workspace a `cwd` names and record them for this
-/// connection.
+/// Read the skills of the Workspace a `cwd` names, and the commands its
+/// sessions reported, and record them for this connection.
 ///
 /// A `cwd` this surface never issued, or one whose Workspace this viewer can't
 /// be shown, records nothing — the composer falls back to the provider's own
-/// empty skill list.
+/// lists.
 pub(crate) async fn resolve_workspace_skills(
     state: &UiRpcState,
     identity: &UiRpcAuthIdentity,
@@ -474,7 +472,17 @@ pub(crate) async fn resolve_workspace_skills(
         .skills
         .list_for_workspace(&viewer, identity.user_id, &workspace_id)
         .await;
-    snapshots.remember(cwd, skills::snapshot(cwd, &now_rfc3339(), &listed));
+    let task_id = crate::nominal_path::task_id_from_cwd(cwd);
+    let slash_commands = state
+        .skills
+        .slash_commands(&viewer, &workspace_id, task_id)
+        .await;
+    snapshots.remember(WorkspaceSnapshot::new(
+        cwd,
+        &now_rfc3339(),
+        &listed,
+        slash_commands,
+    ));
 }
 
 #[cfg(test)]

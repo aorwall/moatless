@@ -28,4 +28,5 @@ export const AgentSubType = {
   context_window: 'context_window',
   commands_changed: 'commands_changed',
   recording_stopped: 'recording_stopped',
+  slash_commands: 'slash_commands',
 } as const;

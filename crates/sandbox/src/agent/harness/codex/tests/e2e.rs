@@ -198,7 +198,7 @@ async fn collect_turn(harness: &mut HarnessRuntime, mid_turn: Option<(&str, &str
                     harness.submit(input).await.expect("submit mid-Turn input");
                 }
             }
-            Signal::Activity(_) => {}
+            Signal::Activity(_) | Signal::SlashCommands(_) => {}
             Signal::ContextWindow(window) => {
                 eprintln!("CONTEXT WINDOW {window:?}");
             }

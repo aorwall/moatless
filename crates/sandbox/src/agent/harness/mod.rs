@@ -42,7 +42,7 @@ pub use pi::PiConfig;
 pub(crate) use scripted::{Script, Step};
 pub use signal::{
     Activity, Cause, ContextWindow, Input, InputId, Outcome, Rejection, RunTotals, SessionId,
-    Signal,
+    Signal, SlashCommand, SlashCommandList,
 };
 pub use source::Role;
 

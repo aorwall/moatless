@@ -107,6 +107,10 @@ crate::string_enum!(
         /// A trajectory recorder stopped, so the rest of that harness session
         /// is missing from the Trajectory. The Turn goes on.
         RecordingStopped => "recording_stopped",
+        /// The commands the harness offers a Session, as `{harness,
+        /// commands: [{name, description, argumentHint}]}`. Published when a
+        /// process starts with a list unlike the last one this pod published.
+        SlashCommands => "slash_commands",
     }
 );
 

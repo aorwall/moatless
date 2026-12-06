@@ -19,7 +19,7 @@ use crate::agent::handle::RunAck;
 use crate::agent::harness::content::CanonicalContentBlock;
 use crate::agent::harness::{
     Activity, Cause, ContextWindow, ErrorClass, HarnessClosed, HarnessError, HarnessRuntime, Input,
-    InputId, Outcome, Rejection, SessionImpact, Signal,
+    InputId, Outcome, Rejection, SessionImpact, Signal, SlashCommandList,
 };
 use crate::agent::types::ResumeSession;
 use crate::agent::wakeup_job::WakeupJob;
@@ -89,6 +89,9 @@ pub struct Coordinator {
     /// backend cools down the harness that failed rather than the Task's
     /// profile on arrival. Set with the harness: see [`Self::replace_harness`].
     pub(super) agent_profile: Option<String>,
+    /// The commands last published, so each process start republishes only a
+    /// list that changed.
+    published_slash_commands: Option<SlashCommandList>,
 }
 
 impl Coordinator {
@@ -117,6 +120,7 @@ impl Coordinator {
             run_cancel: None,
             turn_active: false,
             agent_profile: None,
+            published_slash_commands: None,
         }
     }
 
@@ -307,6 +311,7 @@ impl Coordinator {
                 self.ack_accepted_injected_inputs("activity");
             }
             Signal::ContextWindow(window) => self.publish_context_window(window).await,
+            Signal::SlashCommands(commands) => self.publish_slash_commands(commands).await,
             Signal::ExecutionFinished { outcome } => {
                 self.drop_accepted_injected_acks("execution finished before non-terminal output");
                 // Leave the turn *before* the events say it ended, mirroring the
@@ -502,6 +507,31 @@ impl Coordinator {
                 }),
             )
             .await;
+    }
+
+    async fn publish_slash_commands(&mut self, list: SlashCommandList) {
+        if self.published_slash_commands.as_ref() == Some(&list) {
+            return;
+        }
+        let listed: Vec<Value> = list
+            .commands
+            .iter()
+            .map(|command| {
+                json!({
+                    "name": command.name,
+                    "description": command.description,
+                    "argumentHint": command.argument_hint,
+                })
+            })
+            .collect();
+        self.run_events()
+            .publish_agent_event(
+                &self.task_id,
+                AgentSubType::SlashCommands,
+                json!({ "harness": list.harness.as_str(), "commands": listed }),
+            )
+            .await;
+        self.published_slash_commands = Some(list);
     }
 
     async fn publish_outcome(&mut self, outcome: Outcome) {

@@ -24,6 +24,8 @@ pub mod schemas;
 pub mod service;
 pub(crate) mod settle_dao;
 pub(crate) mod side_chat_dao;
+pub mod slash_commands;
+mod slash_commands_dao;
 pub(crate) mod snooze_dao;
 pub mod statistics;
 pub mod switch;

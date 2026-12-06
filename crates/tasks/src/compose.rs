@@ -45,6 +45,7 @@ use crate::task::relations_dao::{PgTaskRelationDao, TaskRelationDao};
 use crate::task::repositories::TaskRepositories;
 use crate::task::repositories_dao::{PgTaskRepositoryDao, TaskRepositoryDao};
 use crate::task::rewind::TaskRewindService;
+use crate::task::slash_commands::SlashCommandReports;
 use crate::task::switch::TaskSwitchService;
 use crate::task_event::dao::{PgTaskEventDao, TaskEventDao};
 use crate::task_event::operations::TaskEvents;
@@ -325,6 +326,7 @@ impl TaskGraph {
                 self.tasks.clone(),
             )),
             harness_cooldowns: Arc::new(HarnessCooldowns::new(self.db.clone())),
+            slash_commands: Arc::new(SlashCommandReports::new(self.db.clone())),
             task_switch: Arc::new(TaskSwitchService::new(
                 self.db.clone(),
                 self.tasks.clone(),
@@ -382,4 +384,5 @@ pub struct TaskOperations {
     pub task_rewind: Arc<TaskRewindService>,
     pub task_switch: Arc<TaskSwitchService>,
     pub harness_cooldowns: Arc<HarnessCooldowns>,
+    pub slash_commands: Arc<SlashCommandReports>,
 }

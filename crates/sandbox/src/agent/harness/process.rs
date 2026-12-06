@@ -10,7 +10,9 @@ use tokio_util::sync::CancellationToken;
 
 use super::content::CanonicalContentBlock;
 use super::error::HarnessError;
-use super::signal::{Activity, ContextWindow, Input, InputId, RunTotals, SessionId};
+use super::signal::{
+    Activity, ContextWindow, Input, InputId, RunTotals, SessionId, SlashCommandList,
+};
 
 /// How an Agent process ended on its own.
 ///
@@ -54,6 +56,8 @@ pub(crate) enum ProcessEvent {
     Activity(Activity),
     /// What the harness reported about its own context window.
     ContextWindow(ContextWindow),
+    /// See [`Signal::SlashCommands`](super::signal::Signal::SlashCommands).
+    SlashCommands(SlashCommandList),
     /// The completed run's authoritative token/cost totals, emitted just before
     /// the terminal. The driver captures the most recent one and attaches it to
     /// the `Completed` outcome, so it never rides a `Failed` or `Cancelled`

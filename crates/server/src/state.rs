@@ -279,6 +279,7 @@ pub struct AppState {
     /// The acceptor every Loop delivery queues its turns through.
     pub loop_turns: Arc<dyn moatless_ports::task::MessageAcceptor>,
     pub harness_cooldowns: Arc<moatless_tasks::task::cooldown::HarnessCooldowns>,
+    pub slash_commands: Arc<moatless_tasks::task::slash_commands::SlashCommandReports>,
     pub secret_requests: Arc<SecretRequests>,
     /// Presents a task row as a `TaskResponse`; holds the eight ports the
     /// response is assembled from so presenting handlers name one service

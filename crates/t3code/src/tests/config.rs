@@ -169,6 +169,44 @@ async fn refreshing_providers_for_a_cwd_publishes_that_workspace_s_skills() {
     assert_eq!(snapshot["skills"][0]["scope"], "repo");
 }
 
+/// A command is the harness's own, so only the provider whose session
+/// reported it lists it; Codex runs no slash command through Moatless.
+#[tokio::test]
+async fn refreshing_providers_for_a_cwd_publishes_each_harness_s_own_commands() {
+    let mut connection = connection();
+    let refreshed = connection
+        .exchange(
+            &request(
+                "1",
+                "server.refreshProviders",
+                json!({ "cwd": "/moatless/workspaces/ws-1" }),
+            ),
+            &state(),
+            &viewer(),
+        )
+        .await;
+
+    let providers = refreshed.frames[0]["exit"]["value"]["providers"]
+        .as_array()
+        .unwrap();
+    let commands = |instance: &str| {
+        let provider = providers
+            .iter()
+            .find(|provider| provider["instanceId"] == instance)
+            .unwrap();
+        provider["workspaceSnapshots"][0]["slashCommands"].clone()
+    };
+    let claude = commands("claudeAgent");
+    let names: Vec<&str> = claude
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter_map(|command| command["name"].as_str())
+        .collect();
+    assert_eq!(names, vec!["compact", "review-pr"]);
+    assert_eq!(commands("codex"), json!([]));
+}
+
 /// `usageLimitSources` is carried beside the config snapshot, so an opted-in
 /// client sees the current hub quota as soon as it connects.
 #[tokio::test]

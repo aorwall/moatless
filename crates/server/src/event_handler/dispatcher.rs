@@ -213,6 +213,9 @@ impl EventDispatcher {
             EventKey::Agent(AgentSubType::SessionInit) => {
                 agent_handlers::handle_agent_session_init(&self.state, event).await;
             }
+            EventKey::Agent(AgentSubType::SlashCommands) => {
+                agent_handlers::handle_agent_slash_commands(&self.state.slash_commands, event).await;
+            }
             EventKey::Agent(AgentSubType::Stopped) => {
                 // handle_agent_stopped publishes task_turn.stopped — never
                 // re-handle that downstream event or we self-amplify into a loop.

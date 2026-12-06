@@ -224,6 +224,7 @@ fn mounted_dependencies(pool: &PgPool) -> UiRpcDependencies {
         skills: Arc::new(moatless_t3code::owners::WorkspaceSkills {
             workspaces: app.workspaces.clone(),
             skills: app.skills.clone(),
+            slash_commands: app.slash_commands.clone(),
         }),
         relations: app.task_relations.clone(),
         pull_requests: Arc::new(t3code_backend::AppStateBoundPullRequests(app.clone())),

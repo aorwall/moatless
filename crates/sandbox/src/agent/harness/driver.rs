@@ -275,6 +275,10 @@ async fn drive_persistent_event(
             emit(signal_tx, Signal::ContextWindow(window)).await?;
             Ok(true)
         }
+        Some(ProcessEvent::SlashCommands(commands)) => {
+            emit(signal_tx, Signal::SlashCommands(commands)).await?;
+            Ok(true)
+        }
         Some(ProcessEvent::RunTotals(totals)) => {
             state.run_totals = Some(totals);
             Ok(true)
@@ -585,6 +589,9 @@ async fn run_execution<P: AgentProcess>(
                     }
                     Some(ProcessEvent::ContextWindow(window)) => {
                         emit(signal_tx, Signal::ContextWindow(window)).await?;
+                    }
+                    Some(ProcessEvent::SlashCommands(commands)) => {
+                        emit(signal_tx, Signal::SlashCommands(commands)).await?;
                     }
                     Some(ProcessEvent::RunTotals(totals)) => {
                         run_totals = Some(totals);

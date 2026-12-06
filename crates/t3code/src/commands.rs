@@ -324,6 +324,7 @@ async fn turn_start(
         let instance = selected_instance(command)
             .or_else(|| selected_instance(create))
             .unwrap_or(providers::CLAUDE_INSTANCE.to_string());
+        refuse_claude_goal_control(providers::harness_for(&instance), &text, &attachments)?;
         let model = translate_model(&agents, &instance, command)?
             .or(translate_model(&agents, &instance, create)?);
         let workspace_id = create
@@ -368,6 +369,11 @@ async fn turn_start(
     let conversation = require_controllable(ctx, viewer, &task_id).await?;
     let agents = ctx.agents.list(viewer).await;
     let Selection { harness, model } = selection_for_existing(&agents, &conversation, command)?;
+    refuse_claude_goal_control(
+        harness.or(conversation.agent_profile.harness()),
+        &text,
+        &attachments,
+    )?;
     let skills = match conversation.workspace_id.as_deref() {
         Some(workspace_id) => activated_skills(ctx, viewer, workspace_id, &text).await,
         None => Vec::new(),
@@ -390,6 +396,33 @@ async fn turn_start(
             },
         )
         .await
+}
+
+/// Refuse `/goal pause` and `/goal resume` on Claude, which would otherwise
+/// set a goal named "pause": Claude's `/goal` only sets and clears. The text
+/// is parsed as upstream's `parseGoalCommand` parses it.
+fn refuse_claude_goal_control(
+    harness: Option<Harness>,
+    text: &str,
+    attachments: &[TurnAttachment],
+) -> Result<(), CommandRefusal> {
+    if harness != Some(Harness::ClaudeCode) || !attachments.is_empty() {
+        return Ok(());
+    }
+    let Some(argument) = text.trim().strip_prefix("/goal") else {
+        return Ok(());
+    };
+    if !argument.is_empty() && !argument.starts_with(char::is_whitespace) {
+        return Ok(());
+    }
+    match argument.trim().to_lowercase().as_str() {
+        "pause" | "resume" => Err(CommandRefusal::Rejected {
+            message:
+                "Claude goals cannot be paused or resumed. Send /goal clear to remove the goal."
+                    .to_string(),
+        }),
+        _ => Ok(()),
+    }
 }
 
 /// The skills a turn's text activates, as names Moatless frontloads.

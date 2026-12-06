@@ -214,7 +214,8 @@ impl ports::AgentCatalogSource for StubAgents {
     }
 }
 
-/// The one skill every Workspace offers these tests.
+/// The one skill every Workspace offers these tests, and the one command a
+/// Claude session there reported.
 struct StubSkills;
 
 #[async_trait]
@@ -230,6 +231,25 @@ impl ports::SkillCatalog for StubSkills {
             description: "Commit and PR flow".to_string(),
             plugin_name: None,
         }]
+    }
+
+    async fn slash_commands(
+        &self,
+        _viewer: &ScopeContext,
+        _workspace_id: &str,
+        _task_id: Option<&str>,
+    ) -> Vec<(
+        moatless_types::agent::Harness,
+        Vec<ports::HarnessSlashCommand>,
+    )> {
+        vec![(
+            moatless_types::agent::Harness::ClaudeCode,
+            vec![ports::HarnessSlashCommand {
+                name: "review-pr".to_string(),
+                description: "Review a pull request".to_string(),
+                argument_hint: String::new(),
+            }],
+        )]
     }
 }
 

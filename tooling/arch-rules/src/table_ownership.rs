@@ -74,6 +74,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("task_repositories", "moatless-tasks"),
     ("task_rewound_turns", "moatless-tasks"),
     ("task_running_commands", "moatless-sandbox-control"),
+    ("task_slash_commands", "moatless-tasks"),
     ("task_tags", "moatless-tasks"),
     ("task_turns", "moatless-tasks"),
     ("tasks", "moatless-tasks"),

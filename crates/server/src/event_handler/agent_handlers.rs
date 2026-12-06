@@ -5,6 +5,7 @@ use std::sync::Arc;
 
 use moatless_core::events::EventPublisher;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::agent::Harness;
 use moatless_types::task::{TaskRelationType, TaskSubType, TaskTurnSubType};
 
 use crate::sandbox::lifecycle::Lifecycle;
@@ -16,6 +17,7 @@ use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::models::TaskStatus;
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_tasks::task::relations::TaskRelations;
+use moatless_tasks::task::slash_commands::{ReportedSlashCommand, SlashCommandReports};
 use moatless_tasks::task_turn::operations::TaskTurns;
 
 use super::models::SdkResultMessage;
@@ -340,6 +342,36 @@ pub async fn handle_agent_session_init(state: &AppState, event: &AgentEvent) {
             .await
     {
         tracing::warn!(task_id = %event.task_id, error = %e, "Failed to record agent turn id");
+    }
+}
+
+/// Handle `agent.slash_commands`: record what the harness offered this Task's
+/// session, which T3's `/` menu lists.
+pub async fn handle_agent_slash_commands(reports: &SlashCommandReports, event: &AgentEvent) {
+    let Some(harness) = event
+        .payload
+        .get("harness")
+        .and_then(serde_json::Value::as_str)
+        .and_then(Harness::parse)
+    else {
+        tracing::warn!(task_id = %event.task_id, "agent.slash_commands names no harness");
+        return;
+    };
+    let commands: Vec<ReportedSlashCommand> = match event
+        .payload
+        .get("commands")
+        .cloned()
+        .map(serde_json::from_value)
+    {
+        Some(Ok(commands)) => commands,
+        Some(Err(error)) => {
+            tracing::warn!(task_id = %event.task_id, %error, "agent.slash_commands does not decode");
+            return;
+        }
+        None => return,
+    };
+    if let Err(error) = reports.record(&event.task_id, harness, &commands).await {
+        tracing::warn!(task_id = %event.task_id, %error, "Failed to record slash commands");
     }
 }
 

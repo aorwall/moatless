@@ -248,7 +248,7 @@ pub(crate) fn now_rfc3339() -> String {
 pub(crate) async fn server_config(
     state: &UiRpcState,
     identity: &UiRpcAuthIdentity,
-    workspace_snapshots: &[Value],
+    workspace_snapshots: &[crate::skills::WorkspaceSnapshot],
 ) -> Value {
     let agents = state.agents.list(&viewer_scope(identity)).await;
     // `otlpTracesEnabled` is this backend's own span export; `otlpTracesUrl` is

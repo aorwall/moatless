@@ -14,7 +14,8 @@ use crate::agent::types::{AgentRunRequest, ResumeSession};
 use crate::agent::harness::error::{ErrorClass, FailureStage, HarnessError, SessionImpact};
 use crate::agent::harness::process::{AgentProcess, ProcessEvent, ProcessTermination};
 use crate::agent::harness::signal::{
-    ContextWindow, Input, InputId, RunTotals, SessionId, is_slash_command,
+    ContextWindow, Input, InputId, RunTotals, SessionId, SlashCommand, SlashCommandList,
+    is_slash_command,
 };
 use crate::agent::harness::trajectory::ClaudeSessionFormat;
 use crate::trajectory_tail::TurnTrajectory;
@@ -120,6 +121,9 @@ pub(crate) struct ClaudeProcess {
     /// context window holds. See [`context_window`].
     last_response: Option<Usage>,
     trajectory: Option<TurnTrajectory>,
+    /// The commands this process's `initialize` listed, reported once its
+    /// Session is known.
+    slash_commands: Vec<SlashCommand>,
 }
 
 /// Build the `UserMessage` frame for an input injected into a running Session.
@@ -176,6 +180,7 @@ impl ClaudeProcess {
             normalizer: Normalizer::new(),
             last_response: None,
             trajectory: None,
+            slash_commands: Vec::new(),
         }
     }
 
@@ -202,6 +207,14 @@ impl ClaudeProcess {
                         session,
                         agent_turn_id: None,
                     });
+                    if !self.slash_commands.is_empty() {
+                        let commands = std::mem::take(&mut self.slash_commands);
+                        self.pending
+                            .push_back(ProcessEvent::SlashCommands(SlashCommandList {
+                                harness: moatless_types::agent::Harness::ClaudeCode,
+                                commands,
+                            }));
+                    }
                 }
                 // The one-shot CLI accepted the prompt at spawn; the init proves
                 // the process is up, so acceptance is known now.
@@ -370,7 +383,15 @@ impl AgentProcess for ClaudeProcess {
         );
 
         match query(&input.text, options).await {
-            Ok(handle) => {
+            Ok(mut handle) => {
+                self.slash_commands = std::mem::take(&mut handle.slash_commands)
+                    .into_iter()
+                    .map(|command| SlashCommand {
+                        name: command.name,
+                        description: command.description,
+                        argument_hint: command.argument_hint,
+                    })
+                    .collect();
                 self.input_id = Some(input.id);
                 self.slash_command = is_slash_command(&input.text);
                 self.handle = Some(handle);

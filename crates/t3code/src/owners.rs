@@ -15,7 +15,9 @@ use moatless_tasks::secret_request::error::SecretRequestError;
 use moatless_tasks::secret_request::service::{Answer, SecretRequests};
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_tasks::task::relations::TaskRelations;
+use moatless_tasks::task::slash_commands::SlashCommandReports;
 use moatless_types::access_control::{Actor, ScopeContext};
+use moatless_types::agent::Harness;
 use moatless_types::store::StoreError;
 use moatless_types::task::Visibility;
 use moatless_workspace_types::schemas::repository::BranchListResponse;
@@ -29,9 +31,9 @@ use uuid::Uuid;
 use crate::hub_models::HubModels;
 use crate::ports::{
     AgentCatalogSource, ArtifactVisibilityError, ArtifactVisibilitySetter, BranchListError,
-    ChildTask, GithubIdentity, ParentTask, RepositoryBranchSource, SecretRequestAnswerError,
-    SecretRequestAnswerer, SkillCatalog, SourceControlAuthSource, TaskRelationSource,
-    ViewerSettingsStore, WorkspaceScriptSource, WorkspaceSkill,
+    ChildTask, GithubIdentity, HarnessSlashCommand, ParentTask, RepositoryBranchSource,
+    SecretRequestAnswerError, SecretRequestAnswerer, SkillCatalog, SourceControlAuthSource,
+    TaskRelationSource, ViewerSettingsStore, WorkspaceScriptSource, WorkspaceSkill,
 };
 
 /// The agent catalog over the credentials a viewer has stored.
@@ -132,10 +134,11 @@ fn branch_list_error(error: RepositoryError) -> BranchListError {
 }
 
 /// The skills of a Workspace's primary repository, or its plugin skills alone
-/// when it places none.
+/// when it places none, and the commands its sessions reported.
 pub struct WorkspaceSkills {
     pub workspaces: Arc<Workspaces>,
     pub skills: Arc<SkillService>,
+    pub slash_commands: Arc<SlashCommandReports>,
 }
 
 #[async_trait]
@@ -176,6 +179,38 @@ impl SkillCatalog for WorkspaceSkills {
                 .collect(),
             Err(error) => {
                 tracing::warn!(%error, workspace_id, "T3 skill listing failed");
+                Vec::new()
+            }
+        }
+    }
+
+    async fn slash_commands(
+        &self,
+        viewer: &ScopeContext,
+        workspace_id: &str,
+        task_id: Option<&str>,
+    ) -> Vec<(Harness, Vec<HarnessSlashCommand>)> {
+        let reports = self
+            .slash_commands
+            .for_workspace(workspace_id, task_id, &viewer.user_id)
+            .await;
+        match reports {
+            Ok(reports) => reports
+                .into_iter()
+                .map(|(harness, commands)| {
+                    let commands = commands
+                        .into_iter()
+                        .map(|command| HarnessSlashCommand {
+                            name: command.name,
+                            description: command.description,
+                            argument_hint: command.argument_hint,
+                        })
+                        .collect();
+                    (harness, commands)
+                })
+                .collect(),
+            Err(error) => {
+                tracing::warn!(%error, workspace_id, "T3 slash command listing failed");
                 Vec::new()
             }
         }

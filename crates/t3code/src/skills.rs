@@ -12,8 +12,9 @@ use serde_json::{Value, json};
 
 use crate::dao::ConversationDao;
 use crate::nominal_path;
-use crate::ports::WorkspaceSkill;
+use crate::ports::{HarnessSlashCommand, WorkspaceSkill};
 use moatless_types::access_control::ScopeContext;
+use moatless_types::agent::Harness;
 
 /// The Workspace a T3 `cwd` names, whichever of the two forms it takes.
 ///
@@ -38,18 +39,51 @@ pub(crate) async fn workspace_of(
     }
 }
 
-/// One `cwd`'s skills, in the shape `ServerProviderWorkspaceSnapshot` decodes
-/// from.
-///
-/// `slashCommands` stays empty: Moatless has no per-repository command surface,
-/// and a skill is offered under `/` in its own right.
-pub(crate) fn snapshot(cwd: &str, checked_at: &str, skills: &[WorkspaceSkill]) -> Value {
-    json!({
-        "cwd": cwd,
-        "checkedAt": checked_at,
-        "slashCommands": [],
-        "skills": skills.iter().map(published).collect::<Vec<_>>(),
-    })
+/// What one `cwd`'s composer lists: the Workspace's skills, and the commands
+/// each harness's session there reported.
+#[derive(Clone, Debug)]
+pub(crate) struct WorkspaceSnapshot {
+    cwd: String,
+    checked_at: String,
+    skills: Vec<Value>,
+    slash_commands: Vec<(Harness, Vec<HarnessSlashCommand>)>,
+}
+
+impl WorkspaceSnapshot {
+    pub(crate) fn new(
+        cwd: &str,
+        checked_at: &str,
+        skills: &[WorkspaceSkill],
+        slash_commands: Vec<(Harness, Vec<HarnessSlashCommand>)>,
+    ) -> Self {
+        Self {
+            cwd: cwd.to_string(),
+            checked_at: checked_at.to_string(),
+            skills: skills.iter().map(published).collect(),
+            slash_commands,
+        }
+    }
+
+    pub(crate) fn cwd(&self) -> &str {
+        &self.cwd
+    }
+
+    /// In the shape `ServerProviderWorkspaceSnapshot` decodes from, as
+    /// `harness`'s provider publishes it. A skill reaches whichever agent
+    /// runs, while a command is the harness's own.
+    pub(crate) fn for_harness(&self, harness: Harness) -> Value {
+        let reported = self
+            .slash_commands
+            .iter()
+            .find(|(reporter, _)| *reporter == harness)
+            .map(|(_, commands)| commands.as_slice());
+        json!({
+            "cwd": self.cwd,
+            "checkedAt": self.checked_at,
+            "slashCommands": crate::slash_commands::published(harness, reported),
+            "skills": self.skills,
+        })
+    }
 }
 
 /// One skill in the shape `ServerProviderSkill` decodes from.
@@ -132,6 +166,10 @@ mod tests {
         }
     }
 
+    fn snapshot(cwd: &str, checked_at: &str, skills: &[WorkspaceSkill]) -> Value {
+        WorkspaceSnapshot::new(cwd, checked_at, skills, Vec::new()).for_harness(Harness::Codex)
+    }
+
     #[test]
     fn a_repository_skill_is_published_under_the_repo_badge() {
         let published = snapshot(
@@ -179,6 +217,32 @@ mod tests {
         );
 
         assert!(published["skills"][0].get("description").is_none());
+    }
+
+    #[test]
+    fn each_harness_publishes_the_commands_its_own_session_reported() {
+        let reported = HarnessSlashCommand {
+            name: "review-pr".to_string(),
+            description: String::new(),
+            argument_hint: String::new(),
+        };
+        let snapshot = WorkspaceSnapshot::new(
+            "/moatless/tasks/task-1",
+            "t",
+            &[],
+            vec![(Harness::ClaudeCode, vec![reported])],
+        );
+
+        let claude = snapshot.for_harness(Harness::ClaudeCode);
+        assert_eq!(
+            claude["slashCommands"][1],
+            json!({ "name": "review-pr" }),
+            "{claude}"
+        );
+        assert_eq!(
+            snapshot.for_harness(Harness::Codex)["slashCommands"],
+            json!([])
+        );
     }
 
     #[test]

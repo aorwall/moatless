@@ -256,6 +256,13 @@ pub const CONCERNS: &[Concern] = &[
         slice: 9,
     },
     Concern {
+        name: "slash commands",
+        owner: "moatless-tasks",
+        roots: &["crates/tasks/src/task/slash_commands_dao"],
+        tables: &["task_slash_commands"],
+        slice: 9,
+    },
+    Concern {
         name: "task relations",
         owner: "moatless-tasks",
         roots: &["crates/tasks/src/task/relations_dao"],

@@ -135,3 +135,21 @@ async fn a_fresh_context_turn_reaches_the_sink_as_a_fresh_session() {
         "expected a fresh-session turn, got {calls:?}"
     );
 }
+
+/// Claude's `/goal` only sets and clears, so a pause would set a goal named
+/// "pause". Refused before anything is sent, as upstream refuses it.
+#[tokio::test]
+async fn a_claude_goal_pause_or_resume_is_refused_before_it_is_sent() {
+    for text in ["/goal pause", "  /goal RESUME "] {
+        let (result, calls) = run(turn_saying(text)).await;
+        let Err(CommandRefusal::Rejected { message }) = result else {
+            panic!("{text} was not refused: {result:?}");
+        };
+        assert!(message.contains("/goal clear"), "{message}");
+        assert!(calls.is_empty(), "{text} sent {calls:?}");
+    }
+    for text in ["/goal ship the release", "/goal clear", "/goalpause"] {
+        let (result, _) = run(turn_saying(text)).await;
+        assert!(result.is_ok(), "{text} was refused: {result:?}");
+    }
+}

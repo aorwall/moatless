@@ -4,7 +4,9 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
-use crate::api::control::{ControlRequestEnvelope, OutgoingControlRequest};
+use crate::api::control::{
+    ControlRequestEnvelope, OutgoingControlRequest, SlashCommand, initialize_commands,
+};
 use crate::api::mcp::McpServerConfig;
 use crate::api::messages::{SdkMessage, UserMessage};
 use crate::api::options::ClaudeOptions;
@@ -28,6 +30,9 @@ pub struct QueryHandle {
     /// its ancestors are the session, anything else is the agent's own
     /// background work.
     pub tmux_pane_pid: Option<u32>,
+    /// The commands the CLI's `initialize` response listed. Empty for the tmux
+    /// transport, which sends no `initialize`.
+    pub slash_commands: Vec<SlashCommand>,
     orchestrator_handle: JoinHandle<()>,
     stdin_writer: Arc<dyn StdinWriter>,
     request_tracker: Arc<Mutex<RequestTracker>>,
@@ -176,6 +181,7 @@ impl QueryHandle {
         Self {
             messages,
             tmux_pane_pid: None,
+            slash_commands: Vec::new(),
             orchestrator_handle: background_task,
             stdin_writer,
             request_tracker: Arc::new(Mutex::new(RequestTracker::new())),
@@ -251,9 +257,10 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
         "Waiting for initialize response from CLI"
     );
 
-    match tokio::time::timeout(init_timeout, init_rx).await {
-        Ok(Ok(Ok(_))) => {
+    let slash_commands = match tokio::time::timeout(init_timeout, init_rx).await {
+        Ok(Ok(Ok(response))) => {
             debug!("Initialize control request succeeded");
+            initialize_commands(response.as_ref())
         }
         Ok(Ok(Err(error_info))) => {
             warn!(
@@ -300,7 +307,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
                 timeout_ms: u64::try_from(init_timeout.as_millis()).unwrap_or(u64::MAX),
             });
         }
-    }
+    };
 
     // 5. Write user prompt as NDJSON
     // NOTE: The CLI expects `content` as a plain string for user messages,
@@ -320,6 +327,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
     Ok(QueryHandle {
         messages: message_rx,
         tmux_pane_pid: None,
+        slash_commands,
         orchestrator_handle,
         stdin_writer,
         request_tracker,
@@ -380,9 +388,10 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
         "Waiting for initialize response from CLI"
     );
 
-    match tokio::time::timeout(init_timeout, init_rx).await {
-        Ok(Ok(Ok(_))) => {
+    let slash_commands = match tokio::time::timeout(init_timeout, init_rx).await {
+        Ok(Ok(Ok(response))) => {
             debug!("Initialize control request succeeded");
+            initialize_commands(response.as_ref())
         }
         Ok(Ok(Err(error_info))) => {
             warn!(
@@ -429,11 +438,12 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
                 timeout_ms: u64::try_from(init_timeout.as_millis()).unwrap_or(u64::MAX),
             });
         }
-    }
+    };
 
     Ok(QueryHandle {
         messages: message_rx,
         tmux_pane_pid: None,
+        slash_commands,
         orchestrator_handle,
         stdin_writer,
         request_tracker,

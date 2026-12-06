@@ -637,6 +637,18 @@ impl SkillCatalog for StubSkills {
             })
             .collect()
     }
+
+    async fn slash_commands(
+        &self,
+        _viewer: &ScopeContext,
+        _workspace_id: &str,
+        _task_id: Option<&str>,
+    ) -> Vec<(
+        moatless_types::agent::Harness,
+        Vec<crate::ports::HarnessSlashCommand>,
+    )> {
+        Vec::new()
+    }
 }
 
 struct StubAgents;

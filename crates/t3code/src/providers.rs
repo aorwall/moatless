@@ -14,6 +14,7 @@ use serde_json::{Value, json};
 use crate::AgentModelDefaults;
 use crate::agent::catalog::{UNRESOLVED_MODEL_CHOICE, catalog};
 use crate::agent::schemas::AgentDescriptor;
+use crate::skills::WorkspaceSnapshot;
 use moatless_types::agent::{AgentProfile, Harness, split_pi_model};
 
 /// The Claude provider instance id.
@@ -333,14 +334,14 @@ fn missing_hint(agents: &[AgentDescriptor], instance: &str) -> Option<String> {
 
 /// The provider list, in the shape `ServerProvider` decodes from.
 ///
-/// `requiresNewThreadForModelChange` stays unset — a cross-instance selection
-/// switches the thread's harness at dispatch; `workspace_snapshots` publish on every
-/// instance, since a skill reaches whichever agent runs.
+/// `requiresNewThreadForModelChange` stays unset: a cross-instance selection
+/// switches the thread's harness at dispatch. Each instance publishes every
+/// `workspace_snapshots` entry, with that harness's own commands.
 pub fn providers(
     agents: &[AgentDescriptor],
     defaults: &AgentModelDefaults,
     checked_at: &str,
-    workspace_snapshots: &[Value],
+    workspace_snapshots: &[WorkspaceSnapshot],
 ) -> Vec<Value> {
     Harness::ALL
         .iter()
@@ -396,14 +397,18 @@ pub fn providers(
                 "reportsContextWindow": reports_context_window,
                 "availability": "available",
                 "models": models,
-                "slashCommands": [],
+                "slashCommands": crate::slash_commands::published(harness, None),
                 "skills": [],
             });
 
             // `workspaceSnapshots` is `optionalKey` in the contract, so a
             // connection that has resolved no `cwd` yet leaves it out.
             if !workspace_snapshots.is_empty() {
-                provider["workspaceSnapshots"] = json!(workspace_snapshots);
+                let snapshots: Vec<Value> = workspace_snapshots
+                    .iter()
+                    .map(|snapshot| snapshot.for_harness(harness))
+                    .collect();
+                provider["workspaceSnapshots"] = json!(snapshots);
             }
 
             if !is_installed && let Some(hint) = missing_hint(agents, instance) {
@@ -876,12 +881,12 @@ mod tests {
     /// asked would empty the menu on switching provider.
     #[test]
     fn a_resolved_cwd_is_published_on_every_instance() {
-        let snapshot = json!({
-            "cwd": "/moatless/workspaces/ws-1",
-            "checkedAt": "2026-01-01T00:00:00.000Z",
-            "slashCommands": [],
-            "skills": [],
-        });
+        let snapshot = WorkspaceSnapshot::new(
+            "/moatless/workspaces/ws-1",
+            "2026-01-01T00:00:00.000Z",
+            &[],
+            Vec::new(),
+        );
         let list = providers(
             &agents(true),
             &AgentModelDefaults::default(),
@@ -891,7 +896,9 @@ mod tests {
 
         assert_eq!(list.len(), 5);
         for provider in &list {
-            assert_eq!(provider["workspaceSnapshots"], json!([snapshot]));
+            let published = &provider["workspaceSnapshots"];
+            assert_eq!(published[0]["cwd"], json!("/moatless/workspaces/ws-1"));
+            assert_eq!(published[0]["slashCommands"], provider["slashCommands"]);
         }
     }
 }

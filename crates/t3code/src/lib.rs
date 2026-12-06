@@ -56,6 +56,7 @@ mod scratch;
 pub mod scripts;
 mod server_settings;
 mod skills;
+mod slash_commands;
 mod snapshots;
 mod startup_scripts;
 mod state;
