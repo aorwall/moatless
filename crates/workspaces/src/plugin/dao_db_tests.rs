@@ -563,6 +563,8 @@ fn declared(name: &str, url: &str) -> moatless_core::config::DeclaredPlugin {
         name: name.to_string(),
         git_url: url.to_string(),
         provider: moatless_core::config::plugin_provider_default(),
+        activation: None,
+        skills: Default::default(),
     }
 }
 
@@ -659,9 +661,18 @@ async fn a_removed_plugin_is_disabled_and_keeps_its_skills_and_activations(pool:
 }
 
 #[sqlx::test]
-async fn a_redeclared_plugin_is_enabled_with_its_activations(pool: PgPool) {
+async fn a_redeclared_plugin_is_enabled_with_its_personal_activations(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
     let general = declared_then_removed(&dao).await;
+    let person = user(&pool, "someone").await;
+    dao.set_activation(&ActivationWrite {
+        plugin_id: general.id.clone(),
+        user_id: Some(person),
+        enabled: true,
+        ..Default::default()
+    })
+    .await
+    .expect("personal record");
 
     dao.reconcile_declared(&[declared("general", "https://github.com/acme/general")])
         .await
@@ -675,10 +686,80 @@ async fn a_redeclared_plugin_is_enabled_with_its_activations(pool: PgPool) {
     assert_eq!(stored.disabled_at, None);
     assert_eq!(stored.synced_version.as_deref(), Some("sha-1"));
     let plugins = crate::plugin::Plugins::new(std::sync::Arc::new(PgPluginDao(pool)));
-    let picked = crate::plugin::activation::resolve_for(&plugins, None, None)
+    let picked = crate::plugin::activation::resolve_for(&plugins, Some(person), None)
         .await
         .expect("resolve");
-    assert_eq!(picked.len(), 1, "the kept activation applies again");
+    assert_eq!(picked.len(), 1, "the kept personal record applies again");
+}
+
+#[sqlx::test]
+async fn reconcile_makes_the_records_for_everyone_what_the_deployment_declares(pool: PgPool) {
+    use moatless_core::config::DeclaredActivationFlags;
+    let dao = PgPluginDao(pool.clone());
+    let mut general = declared("general", "https://github.com/acme/general");
+    general.activation = Some(DeclaredActivationFlags {
+        enabled: false,
+        always: false,
+        frontload: false,
+    });
+    general.skills.insert(
+        "linear".to_string(),
+        DeclaredActivationFlags {
+            enabled: true,
+            always: true,
+            frontload: false,
+        },
+    );
+    dao.reconcile_declared(std::slice::from_ref(&general))
+        .await
+        .expect("declare");
+    let id = dao.list_all().await.expect("list")[0].id.clone();
+    let person = user(&pool, "someone").await;
+    let undeclared = ActivationWrite {
+        plugin_id: id.clone(),
+        skill_name: Some("stray".to_string()),
+        enabled: true,
+        ..Default::default()
+    };
+    dao.set_activation(&undeclared).await.expect("stray global");
+    dao.set_activation(&ActivationWrite {
+        plugin_id: id.clone(),
+        user_id: Some(person),
+        enabled: true,
+        ..Default::default()
+    })
+    .await
+    .expect("personal record");
+
+    dao.reconcile_declared(std::slice::from_ref(&general))
+        .await
+        .expect("reconcile again");
+
+    let mut records = dao
+        .list_activations_for(Some(person), None)
+        .await
+        .expect("records");
+    records.sort_by(|a, b| (&a.user_id, &a.skill_name).cmp(&(&b.user_id, &b.skill_name)));
+    let summary: Vec<_> = records
+        .iter()
+        .map(|r| {
+            (
+                r.skill_name.as_deref(),
+                r.user_id.is_some(),
+                r.enabled,
+                r.always,
+            )
+        })
+        .collect();
+    assert_eq!(
+        summary,
+        vec![
+            (None, false, false, false),
+            (Some("linear"), false, true, true),
+            (None, true, true, false),
+        ],
+        "an undeclared global record goes; the personal one stays"
+    );
 }
 
 #[sqlx::test]
@@ -688,7 +769,8 @@ async fn reconcile_takes_over_a_same_named_row_and_disables_an_undeclared_one(po
     general.name = "general".to_string();
     seed(&pool, &general).await;
     seed(&pool, &plugin("p2")).await;
-    dao.set_activation(&write(Some("a"), None, None, true))
+    let person = user(&pool, "someone").await;
+    dao.set_activation(&write(Some("a"), Some(person), None, true))
         .await
         .expect("activate");
 
@@ -699,7 +781,7 @@ async fn reconcile_takes_over_a_same_named_row_and_disables_an_undeclared_one(po
     let stored = dao.find_by_id("p1").await.expect("read").expect("kept");
     assert_eq!(stored.disabled_at, None);
     assert_eq!(
-        dao.list_activations_for(None, None)
+        dao.list_activations_for(Some(person), None)
             .await
             .expect("activations")
             .len(),

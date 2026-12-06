@@ -176,6 +176,26 @@ pub struct DeclaredPlugin {
     /// The provider `git_url` is read through; GitHub when unsaid.
     #[serde(default = "plugin_provider_default")]
     pub provider: moatless_types::source_control::SourceControlProviderKind,
+    /// The whole-plugin record for everyone; none when unsaid.
+    #[serde(default)]
+    pub activation: Option<DeclaredActivationFlags>,
+    /// One record for everyone per named skill.
+    #[serde(default)]
+    pub skills: std::collections::BTreeMap<String, DeclaredActivationFlags>,
+}
+
+/// One activation record for everyone, as `plugins.repositories` declares it.
+///
+/// Unknown fields fail the load: a misspelt `always` read as false would quietly
+/// let a workspace record override it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct DeclaredActivationFlags {
+    pub enabled: bool,
+    #[serde(default)]
+    pub always: bool,
+    #[serde(default)]
+    pub frontload: bool,
 }
 
 /// Every plugin declared before plugins named a provider was a GitHub one.
@@ -184,7 +204,7 @@ pub fn plugin_provider_default() -> moatless_types::source_control::SourceContro
 }
 
 /// Parse `PLUGIN_REPOSITORIES_JSON`, a JSON array of `{"name", "gitUrl",
-/// "provider"?}`.
+/// "provider"?, "activation"?, "skills"?}`.
 /// Malformed JSON fails the load: read as empty, it would disable them all.
 fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, ConfigError> {
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {

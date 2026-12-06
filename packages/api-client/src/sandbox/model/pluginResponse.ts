@@ -22,6 +22,12 @@ export interface PluginResponse {
   name: string;
   provider: SourceControlProviderKind;
   /**
+     * Always `deployment`. Deprecated: kept because a `moat` older than #1842,
+     * baked into sandbox images, fails to read a plugin without it.
+     * @deprecated
+     */
+  source?: string;
+  /**
      * What the source called its current state at the last successful sync.
      * Absent until a first sync succeeds.
      * @nullable

@@ -36,9 +36,6 @@ export interface SetActivationRequest {
   /**
      * Whose record, with `personal` reach: the caller's own when omitted, or
      * (admin only) somebody else's — how a bot user gets one set.
-     *
-     * Rejected with `everyone`, where naming a person would misleadingly write
-     * the deployment-wide default.
      * @nullable
      */
   userId?: string | null;

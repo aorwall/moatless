@@ -9,12 +9,11 @@ use moatless_workspace_types::schemas::plugin::{
 use crate::client::{ClientError, MoatClient};
 use crate::output;
 
-/// Who a change applies to. Mirrors [`ActivationReach`]; kept separate so the
-/// command line spells it the way `clap` wants without the wire type having to.
+/// Who a change applies to: the reaches of [`ActivationReach`] the API
+/// writes. The default for everyone is declared in the deployment's
+/// `plugins.repositories`.
 #[derive(Copy, Clone, Debug, ValueEnum)]
 pub enum Reach {
-    /// The default for everybody. Admins only.
-    Everyone,
     /// Just you, overriding the default.
     Personal,
     /// One workspace, overriding both. Needs `--workspace`.
@@ -24,7 +23,6 @@ pub enum Reach {
 impl From<Reach> for ActivationReach {
     fn from(r: Reach) -> Self {
         match r {
-            Reach::Everyone => ActivationReach::Everyone,
             Reach::Personal => ActivationReach::Personal,
             Reach::Workspace => ActivationReach::Workspace,
         }
@@ -297,7 +295,7 @@ mod tests {
 
     /// `(always, frontload)` off a parsed `enable`.
     fn flags_of(extra: &[&str]) -> (Option<bool>, Option<bool>) {
-        let mut argv = vec!["moat", "enable", "p1", "--reach", "everyone"];
+        let mut argv = vec!["moat", "enable", "p1", "--reach", "personal"];
         argv.extend_from_slice(extra);
         match <TestCli as clap::Parser>::try_parse_from(argv)
             .expect("parse")
@@ -375,7 +373,7 @@ mod tests {
     #[test]
     fn a_bare_flag_does_not_swallow_what_follows_it() {
         let mut argv = vec!["moat", "enable", "--always", "p1"];
-        argv.extend_from_slice(&["--reach", "everyone"]);
+        argv.extend_from_slice(&["--reach", "personal"]);
         let action = <TestCli as clap::Parser>::try_parse_from(argv)
             .expect("parse")
             .action;

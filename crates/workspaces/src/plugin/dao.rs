@@ -13,11 +13,11 @@ pub(crate) trait PluginDao: Send + Sync {
     async fn list_all(&self) -> Result<Vec<Plugin>, sqlx::Error>;
     async fn find_by_id(&self, id: &str) -> Result<Option<Plugin>, sqlx::Error>;
 
-    /// Make the `plugins` table match `declared`, in one transaction: create
-    /// the missing, re-enable a disabled one, update a changed `git_url`
-    /// (clearing its stored skills and synced version so the next read
-    /// refetches), and disable the rest. Never deletes a row or touches an
-    /// activation, so a row keeps its id and records across a redeclaration.
+    /// Make `plugins` match `declared` in one transaction: create, re-enable,
+    /// move a changed `git_url` (clearing its skills and synced version), and
+    /// disable the rest, never deleting, so a row keeps its id and records.
+    /// A declared plugin's records for everyone become exactly its
+    /// `activation` and `skills`; no other record is touched.
     async fn reconcile_declared(&self, declared: &[DeclaredPlugin]) -> Result<(), sqlx::Error>;
 
     /// The skills stored for a plugin, by name.
@@ -129,6 +129,7 @@ impl PluginDao for PgPluginDao {
             .bind(plugin.provider.as_str())
             .execute(&mut *tx)
             .await?;
+            replace_global_activations(&mut tx, plugin).await?;
         }
         tx.commit().await
     }
@@ -255,6 +256,51 @@ impl PluginDao for PgPluginDao {
         .await?;
         Ok(result.rows_affected() > 0)
     }
+}
+
+/// Replace one declared plugin's records for everyone with what it declares.
+async fn replace_global_activations(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    plugin: &DeclaredPlugin,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        r#"DELETE FROM plugin_activations USING plugins
+           WHERE plugin_activations.plugin_id = plugins.id AND plugins.name = $1
+             AND plugin_activations.user_id IS NULL
+             AND plugin_activations.workspace_id IS NULL"#,
+    )
+    .bind(&plugin.name)
+    .execute(&mut **tx)
+    .await?;
+    let records = plugin
+        .activation
+        .map(|flags| (None, flags))
+        .into_iter()
+        .chain(
+            plugin
+                .skills
+                .iter()
+                .map(|(skill, flags)| (Some(skill.as_str()), *flags)),
+        );
+    // `ON CONFLICT` because another replica reconciling at the same start
+    // commits its inserts after this delete's snapshot was taken.
+    for (skill_name, flags) in records {
+        sqlx::query(
+            r#"INSERT INTO plugin_activations (plugin_id, skill_name, enabled, "always", frontload)
+               SELECT id, $2, $3, $4, $5 FROM plugins WHERE name = $1
+               ON CONFLICT ON CONSTRAINT plugin_activations_subject_key
+               DO UPDATE SET enabled = EXCLUDED.enabled, "always" = EXCLUDED."always",
+                             frontload = EXCLUDED.frontload, updated_at = now()"#,
+        )
+        .bind(&plugin.name)
+        .bind(skill_name)
+        .bind(flags.enabled)
+        .bind(flags.always)
+        .bind(flags.frontload)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
 }
 
 /// Replace every record of one Workspace's reach with `records`, in one

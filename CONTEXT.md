@@ -663,7 +663,7 @@ it when the surrounding rename debt is paid.
 
 **Activation**:
 One record in `plugin_activations` saying a Plugin, or one Skill inside it, is on
-or off, for one of three **reaches** — everyone (no subject column, admins only),
+or off, for one of three **reaches** — everyone (no subject column, declared in Helm),
 one person (`user_id`), or one Workspace (`workspace_id`). A row names at most one
 subject; the `plugin_activations_one_subject` constraint is what makes that true.
 Each reach beats the one below it in both directions — Workspace, then personal,
@@ -676,8 +676,10 @@ Nothing is delivered without a record, except `moatless-skills`' `artifacts`,
 records say because its system prompt names them
 (`plugin::activation::with_prompt_skills`).
 
-Writing one takes the reach's own authority: an admin for everyone's, your own or
-an admin acting for you for a person's, and write to that one Workspace — its
+Everyone's records come from each `plugins.repositories` entry's `activation`
+and `skills`, which replace them on every start; the API refuses to write one.
+Writing any other takes the reach's own authority: your own or an admin acting
+for you for a person's, and write to that one Workspace — its
 owner, or an admin — for a Workspace's. Write and not read, because a global
 Workspace reads to everybody signed in while its records decide what loads for
 everybody working in it. A git-declared Workspace's own records come from the

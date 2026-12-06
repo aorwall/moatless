@@ -11,7 +11,7 @@ use std::collections::BTreeMap;
 /// Who an activation record applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reach {
-    /// Everyone — the default position, set by an administrator.
+    /// Everyone — the default position, declared by the deployment.
     Everyone,
     /// One person, overriding whatever the default says.
     Personal,

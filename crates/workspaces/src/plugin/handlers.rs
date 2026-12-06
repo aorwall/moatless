@@ -281,7 +281,28 @@ fn to_response(r: Plugin) -> PluginResponse {
         name: r.name,
         git_url: r.git_url,
         provider: r.provider,
+        source: "deployment".to_string(),
         synced_version: r.synced_version,
         disabled_at: r.disabled_at,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn a_plugin_still_says_where_it_came_from_for_an_older_moat() {
+        let plugin = super::Plugin {
+            id: "p1".to_string(),
+            name: "general".to_string(),
+            git_url: "https://github.com/acme/general".to_string(),
+            provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
+            synced_version: None,
+            synced_at: None,
+            disabled_at: None,
+            created_at: None,
+            updated_at: None,
+        };
+        let json = serde_json::to_value(super::to_response(plugin)).expect("serialize");
+        assert_eq!(json["source"], "deployment");
     }
 }

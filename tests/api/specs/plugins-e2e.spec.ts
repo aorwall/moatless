@@ -1,16 +1,16 @@
 /**
  * Chain: Plugins E2E
  *
- * Verifies the full plugin flow: find the declared plugin, sync its skills, turn it on
- * for everyone, escape it with a personal record, put it back, narrow it in one
- * workspace and put that back too, then provision a sandbox and verify the
- * agent has access to the plugin's skill — and only to the skills that were
- * picked.
+ * Verifies the full plugin flow: find the declared plugin, sync its skills, see
+ * the deployment's default for everyone deliver it, escape it with a personal
+ * record, put it back, narrow it in one workspace and put that back too, then
+ * provision a sandbox and verify the agent has access to the plugin's skill —
+ * and only to the skills that were picked.
  *
  * Uses: https://github.com/amekala/adspirer-mcp-plugin.git
  * Which contains skill: ad-campaign-best-practices. The backend declares it
- * through `PLUGIN_REPOSITORIES_JSON` (tests/shared/declared-plugins.json); the
- * chain skips on a backend that does not.
+ * through `PLUGIN_REPOSITORIES_JSON` (tests/shared/declared-plugins.json),
+ * turned on for everyone; the chain skips on a backend that does not.
  *
  * Requires Claude authentication (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY).
  *
@@ -57,12 +57,7 @@ test.describe('Chain: Plugins E2E', () => {
   })
 
   test.afterAll(async ({ api }) => {
-    // The plugin is the deployment's and outlives the chain, so its global
-    // record goes: left on, a rerun's PLUGIN-02.1 finds it delivered. The
-    // repository's default Workspace is shared and git-synced, so it stays.
-    if (pluginId) {
-      await api.clearPluginActivation(pluginId, 'everyone').catch(() => {})
-    }
+    // The repository's default Workspace is shared and git-synced, so it stays.
     await discardTask(api, ctx.taskId)
   })
 
@@ -81,21 +76,9 @@ test.describe('Chain: Plugins E2E', () => {
     progress(`Synced ${skills.length} skill(s)`)
   })
 
-  // --- PLUGIN-02.1: Nothing is delivered until somebody turns it on ---------
+  // --- PLUGIN-03: The declared default for everyone ------------------------
 
-  test('PLUGIN-02.1: A plugin nobody turned on reaches nobody', async ({ api }) => {
-    const effective = await api.listEffectivePlugins()
-    expect(effective.find((p) => p.pluginId === pluginId)).toBeUndefined()
-  })
-
-  // --- PLUGIN-03: Turn it on for everyone -----------------------------------
-
-  test('PLUGIN-03: Turning it on for everyone delivers it', async ({ api }) => {
-    await api.setPluginActivation(pluginId, {
-      reach: 'everyone',
-      enabled: true,
-    })
-
+  test('PLUGIN-03: The default the deployment declares delivers it', async ({ api }) => {
     const records = await api.listPluginActivations(pluginId)
     expect(records).toHaveLength(1)
     expect(records[0]!.reach).toBe('everyone')

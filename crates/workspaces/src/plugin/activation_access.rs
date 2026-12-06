@@ -38,15 +38,11 @@ fn activation_columns(
     workspace_id: Option<String>,
 ) -> Result<Subject, PluginError> {
     match reach {
-        ActivationReach::Everyone => {
-            if user_id.is_some() || workspace_id.is_some() {
-                return Err(PluginError::BadRequest(
-                    "userId and workspaceId cannot be combined with the everyone reach".to_string(),
-                ));
-            }
-            ensure_admin(auth, "set the default for everyone")?;
-            Ok((None, None))
-        }
+        ActivationReach::Everyone => Err(PluginError::BadRequest(
+            "The default for everyone is declared in the deployment's plugins.repositories \
+             (`activation` and `skills`), not written through the API"
+                .to_string(),
+        )),
         ActivationReach::Personal => {
             if workspace_id.is_some() {
                 return Err(PluginError::BadRequest(
@@ -304,15 +300,10 @@ mod tests {
     }
 
     #[test]
-    fn a_non_admin_may_not_set_the_default_for_everyone() {
-        assert!(forbidden(&columns("user", ActivationReach::Everyone, None)));
-    }
-
-    #[test]
-    fn naming_a_user_with_the_everyone_reach_is_refused_rather_than_ignored() {
+    fn not_even_an_admin_writes_the_default_for_everyone() {
         assert!(
-            bad_request(&columns("admin", ActivationReach::Everyone, Some(BOT))),
-            "silently writing the global default would change what everybody gets"
+            bad_request(&columns("admin", ActivationReach::Everyone, None)),
+            "the next start would replace it with what the deployment declares"
         );
     }
 
@@ -372,13 +363,6 @@ mod tests {
         assert!(bad_request(&activation_columns(
             &auth("user"),
             ActivationReach::Personal,
-            None,
-            Some("ws1".to_string())
-        )));
-        // A workspace with the everyone reach: would store the global default.
-        assert!(bad_request(&activation_columns(
-            &auth("admin"),
-            ActivationReach::Everyone,
             None,
             Some("ws1".to_string())
         )));

@@ -12,6 +12,11 @@ pub struct PluginResponse {
     pub name: String,
     pub git_url: String,
     pub provider: crate::repository::SourceControlProviderKind,
+    /// Always `deployment`. Deprecated: kept because a `moat` older than #1842,
+    /// baked into sandbox images, fails to read a plugin without it.
+    #[serde(default)]
+    #[cfg_attr(feature = "openapi", schema(deprecated))]
+    pub source: String,
     /// What the source called its current state at the last successful sync.
     /// Absent until a first sync succeeds.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -40,7 +45,8 @@ pub struct PluginSkillResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub enum ActivationReach {
-    /// The default position for everybody. Administrators only.
+    /// The default position for everybody, declared in the deployment's
+    /// `plugins.repositories`. Read here; a write with it is refused.
     Everyone,
     /// One person's own setting, which overrides the default. Which person is
     /// carried alongside as `userId`, and is the caller when that is absent.
@@ -64,9 +70,6 @@ pub struct SetActivationRequest {
     pub skill_name: Option<String>,
     /// Whose record, with `personal` reach: the caller's own when omitted, or
     /// (admin only) somebody else's — how a bot user gets one set.
-    ///
-    /// Rejected with `everyone`, where naming a person would misleadingly write
-    /// the deployment-wide default.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub user_id: Option<Uuid>,
     /// Which Workspace's record, with `workspace` reach. Required there and

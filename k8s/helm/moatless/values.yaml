@@ -1574,10 +1574,15 @@ sandboxProfiles:
 # PLUGIN_REPOSITORIES_JSON and reconciled on every backend start: a missing
 # one is created and a changed gitUrl updated. One removed from this list is
 # disabled, delivering no skills, and keeps its activations until it is
-# declared again. This list is the only way to add a plugin. Turning skills on
-# stays in the Plugins admin UI.
+# declared again. This list is the only way to add a plugin.
+#
+# An entry's `activation` (the whole plugin) and `skills.<name>` are its
+# records for everyone, each `{enabled, always?, frontload?}`: every start makes
+# them exactly what is declared, and the API refuses to write one. Personal and
+# Workspace records stay in the Plugins admin UI and `.moatless/workspaces.json`.
 plugins:
-  # -- e.g. `[{name: general, gitUrl: "https://github.com/acme/plugins"}]`
+  # -- e.g. `[{name: general, gitUrl: "https://github.com/acme/plugins",
+  # activation: {enabled: true}, skills: {linear: {enabled: true, always: true}}}]`
   repositories: []
 
 # Extra environment variables (dynamically injected into deployment)

@@ -15857,6 +15857,11 @@
           "provider": {
             "$ref": "#/components/schemas/SourceControlProviderKind"
           },
+          "source": {
+            "type": "string",
+            "description": "Always `deployment`. Deprecated: kept because a `moat` older than #1842,\nbaked into sandbox images, fails to read a plugin without it.",
+            "deprecated": true
+          },
           "syncedVersion": {
             "type": [
               "string",
@@ -18156,7 +18161,7 @@
               "null"
             ],
             "format": "uuid",
-            "description": "Whose record, with `personal` reach: the caller's own when omitted, or\n(admin only) somebody else's — how a bot user gets one set.\n\nRejected with `everyone`, where naming a person would misleadingly write\nthe deployment-wide default."
+            "description": "Whose record, with `personal` reach: the caller's own when omitted, or\n(admin only) somebody else's — how a bot user gets one set."
           },
           "workspaceId": {
             "type": [
