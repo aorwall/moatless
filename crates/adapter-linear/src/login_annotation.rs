@@ -94,8 +94,8 @@ async fn annotate<T: ?Sized>(
     });
 }
 
-/// The Linear user id a user object is keyed by, which is what
-/// `user_provider_ids` stores against a Moatless account.
+/// The Linear user id a user object is keyed by, which is what an `auth.users`
+/// entry's `providerIds.linear` names.
 fn linear_id(user: &Value) -> Option<&str> {
     user.get("id")?.as_str().filter(|id| !id.is_empty())
 }

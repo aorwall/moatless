@@ -3,7 +3,6 @@
 //! database, so these run against the real uuid-typed `users.id`.
 
 use chrono::Utc;
-use moatless_types::user::{UserRole, UserStatus};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -21,12 +20,10 @@ fn make_user(id: Uuid, login: &str, provider: &str, provider_user_id: &str) -> U
         avatar_url: None,
         provider: provider.to_string(),
         provider_user_id: Some(provider_user_id.to_string()),
-        role: UserRole::User,
         created_at: now,
         last_login_at: now,
         settings: serde_json::json!({}),
         is_bot: false,
-        status: UserStatus::Active,
     }
 }
 
@@ -77,7 +74,7 @@ async fn resolves_users_by_provider_and_legacy_id(pool: PgPool) {
 
     // Login path: (provider, provider_user_id) -> internal uuid.
     assert_eq!(
-        repo.find_user_by_provider_id("github", "609489")
+        repo.find_user_by_sign_in_key("github", "609489")
             .await
             .unwrap()
             .unwrap()
@@ -85,7 +82,7 @@ async fn resolves_users_by_provider_and_legacy_id(pool: PgPool) {
         gh
     );
     assert_eq!(
-        repo.find_user_by_provider_id("auth0", "auth0|abc")
+        repo.find_user_by_sign_in_key("auth0", "auth0|abc")
             .await
             .unwrap()
             .unwrap()
@@ -93,7 +90,7 @@ async fn resolves_users_by_provider_and_legacy_id(pool: PgPool) {
         a0
     );
     assert_eq!(
-        repo.find_user_by_provider_id("github", "bot:reviewer")
+        repo.find_user_by_sign_in_key("github", "bot:reviewer")
             .await
             .unwrap()
             .unwrap()
@@ -101,14 +98,14 @@ async fn resolves_users_by_provider_and_legacy_id(pool: PgPool) {
         bot
     );
     assert!(
-        repo.find_user_by_provider_id("github", "does-not-exist")
+        repo.find_user_by_sign_in_key("github", "does-not-exist")
             .await
             .unwrap()
             .is_none()
     );
     // A github user is not reachable under the auth0 provider key.
     assert!(
-        repo.find_user_by_provider_id("auth0", "609489")
+        repo.find_user_by_sign_in_key("auth0", "609489")
             .await
             .unwrap()
             .is_none()
@@ -161,72 +158,45 @@ async fn resolves_users_by_provider_and_legacy_id(pool: PgPool) {
     );
 }
 
-/// `update_user_profile_and_role` is the only writer of `status`, and a
-/// disabled row stays disabled through a login and through an unrelated edit.
+/// An account's sign-in keys come from its own row, its `user_provider_ids`
+/// rows and its `oidc_identities` rows, which is what `auth.users` matches.
 #[sqlx::test]
-async fn only_an_explicit_update_moves_the_status(pool: PgPool) {
-    let repo = PgUserDao(pool);
+async fn sign_in_keys_gather_every_source(pool: PgPool) {
+    let repo = PgUserDao(pool.clone());
     let uid = Uuid::new_v4();
-    repo.upsert_user(&make_user(uid, "departed", "github", "1"))
+    repo.upsert_user(&make_user(uid, "octocat", "github_app", "609489"))
+        .await
+        .unwrap();
+    repo.upsert_provider_id(&uid, "github", "609489")
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO oidc_identities (id, issuer, subject, provider_id, user_id) \
+         VALUES (gen_random_uuid(), 'https://idp.example', 'sub-1', 'corp', $1)",
+    )
+    .bind(uid)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let other = Uuid::new_v4();
+    repo.upsert_user(&make_user(other, "other", "github", "2"))
         .await
         .unwrap();
 
-    let updated = repo
-        .update_user_profile_and_role(&uid, None, None, None, Some(UserStatus::Disabled))
-        .await
-        .unwrap()
-        .expect("the row is there");
-    assert_eq!(updated.status, UserStatus::Disabled);
-
-    // A second login upserts with `UserStatus::Active`. The column must not move.
-    repo.upsert_user(&make_user(uid, "departed", "github", "1"))
-        .await
-        .unwrap();
+    let mut keys = repo.sign_in_keys(&uid).await.unwrap();
+    keys.sort();
+    assert_eq!(keys, ["corp|sub-1", "github_app|609489", "github|609489"]);
     assert_eq!(
-        repo.get_user(&uid).await.unwrap().unwrap().status,
-        UserStatus::Disabled
-    );
-
-    // A name change carries `status: None` and must not move it either.
-    let renamed = repo
-        .update_user_profile_and_role(&uid, Some(Some("Departed Person".into())), None, None, None)
-        .await
-        .unwrap()
-        .expect("the row is there");
-    assert_eq!(renamed.status, UserStatus::Disabled);
-    assert_eq!(renamed.name.as_deref(), Some("Departed Person"));
-
-    assert_eq!(
-        repo.update_user_profile_and_role(&uid, None, None, None, Some(UserStatus::Active))
+        repo.find_user_by_sign_in_key("corp", "sub-1")
             .await
             .unwrap()
-            .expect("the row is there")
-            .status,
-        UserStatus::Active
+            .unwrap()
+            .id,
+        uid
     );
-}
-
-/// `list_users` hides a disabled row unless the caller asks for it.
-#[sqlx::test]
-async fn the_directory_hides_disabled_accounts_by_default(pool: PgPool) {
-    let repo = PgUserDao(pool);
-    let departed = Uuid::new_v4();
-    repo.upsert_user(&make_user(departed, "departed", "github", "1"))
-        .await
-        .unwrap();
-    repo.upsert_user(&make_user(Uuid::new_v4(), "present", "github", "2"))
-        .await
-        .unwrap();
-    repo.update_user_profile_and_role(&departed, None, None, None, Some(UserStatus::Disabled))
-        .await
-        .unwrap();
-
-    let logins = |users: Vec<User>| users.into_iter().map(|u| u.login).collect::<Vec<_>>();
-    assert_eq!(logins(repo.list_users(false).await.unwrap()), ["present"]);
-    assert_eq!(
-        logins(repo.list_users(true).await.unwrap()),
-        ["departed", "present"]
-    );
+    let all = repo.sign_in_keys_of(&[uid, other]).await.unwrap();
+    assert_eq!(all[&other], ["github|2"]);
+    assert!(repo.sign_in_keys(&Uuid::new_v4()).await.unwrap().is_empty());
 }
 
 /// `user_credentials.user_id` is a native `uuid` referencing `users.id`; rows

@@ -15,7 +15,6 @@
  * Standalone: AUTH-25, AUTH-26
  */
 
-import { seededUserEmail } from '../../shared/moat'
 import { ownedByThisRun, scopedName } from '../../shared/run-scope'
 import { ChainContext } from '../context/chain-context'
 import { expect, requiresSeededUsers, test } from '../fixtures/auth-fixtures'
@@ -364,39 +363,21 @@ test.describe('Standalone: Administrative settings', () => {
 })
 
 // =============================================================================
-// Standalone: Racing identity creation
+// Standalone: Users are declared, not created
 // =============================================================================
 
-test.describe('Standalone: Racing identity creation', () => {
+test.describe('Standalone: Users are declared, not created', () => {
   requiresSeededUsers()
 
   /**
-   * Two people signing up as the same login at the same instant is a conflict,
-   * not a server fault. The unique constraint is what decides it, and the
-   * losers have to be turned away as 409 — a 500 here would surface to a real
-   * person as "something broke" for an outcome the platform expects.
+   * Helm's `auth.users` is the only place a user, role or provider id comes
+   * from, so even an admin finds no route that writes one.
    */
-  test('AUTH-28: Racing local-user creation answers 409, not 500', async ({ api }) => {
-    const login = `concurrent-user-${Date.now().toString(36)}`
+  test('AUTH-28: An admin cannot create or change a user through the API', async ({ carol }) => {
+    const created = await carol.cli.raw('POST', '/api/v1/users', { login: 'nobody' })
+    expect([404, 405]).toContain(created.status)
 
-    const responses = await Promise.all(
-      Array.from({ length: 8 }, () =>
-        api.cli.raw('POST', '/api/v1/users', {
-          isBot: false,
-          login,
-          email: seededUserEmail(login),
-          password: 'integration-test-password',
-          role: 'user',
-          mustChangePassword: false,
-        }),
-      ),
-    )
-
-    const created = responses.filter((r) => r.status < 400)
-    expect(created, `statuses: ${responses.map((r) => r.status).join(', ')}`).toHaveLength(1)
-
-    for (const response of responses.filter((r) => r.status >= 400)) {
-      expect(response.status).toBe(409)
-    }
+    const me = await carol.cli.raw('PATCH', '/api/v1/auth/me', { name: 'Renamed' })
+    expect([404, 405]).toContain(me.status)
   })
 })

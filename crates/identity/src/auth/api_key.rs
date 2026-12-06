@@ -10,7 +10,7 @@ use tracing::{debug, info, warn};
 use super::api_keys::ApiKey;
 use super::api_keys_dao::ApiKeyDao;
 use super::users_dao::UserDao;
-use moatless_types::user::{UserRole, UserStatus};
+use moatless_types::user::UserRole;
 
 const KEY_PREFIX: &str = "mvk_";
 const KEY_BYTES: usize = 32;
@@ -91,6 +91,7 @@ pub(crate) async fn generate_key(
 pub(crate) async fn validate_key(
     api_keys: Arc<dyn ApiKeyDao>,
     users: &dyn UserDao,
+    access: &crate::auth::access::UserAccess,
     key: &str,
 ) -> Result<Option<ApiKeyPayload>, crate::auth::error::AuthError> {
     if !key.starts_with(KEY_PREFIX) {
@@ -131,15 +132,18 @@ pub(crate) async fn validate_key(
         Ok(uid) => users.get_user(&uid).await?,
         Err(_) => None,
     };
-    let (user_name, role) = match user {
-        // A disabled account's key stops working, like its sessions.
-        Some(u) if u.status == UserStatus::Disabled => {
-            debug!(user_id = %u.id, key_id = %row.id, "API key belongs to a disabled account");
-            return Ok(None);
-        }
-        Some(u) => (Some(u.login), u.role),
-        None => (None, UserRole::User),
+    let Some(user) = user else {
+        debug!(key_id = %row.id, "API key belongs to no account");
+        return Ok(None);
     };
+    // An account `auth.users` disables or does not list loses its keys, like
+    // its sessions.
+    let user_access = access.of(&user.id).await?;
+    if !user_access.is_active() {
+        debug!(user_id = %user.id, key_id = %row.id, "API key belongs to an inactive account");
+        return Ok(None);
+    }
+    let (user_name, role) = (Some(user.login), user_access.role);
 
     Ok(Some(ApiKeyPayload {
         user_id: row.user_id,
@@ -163,11 +167,12 @@ fn renewed_expiry(row: &ApiKey, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
 /// Validates an API key with cache-aside — the path `auth_middleware` and
 /// `verify_handler` take for every `Bearer mvk_` request.
 ///
-/// A cache hit skips [`validate_key`], and with it the `status` check, until
+/// A cache hit skips [`validate_key`], and with it the access check, until
 /// the entry ages out. See `docs/deferred-changes.md`.
 pub(crate) async fn validate_key_cached(
     api_keys: Arc<dyn ApiKeyDao>,
     users: &dyn UserDao,
+    access: &crate::auth::access::UserAccess,
     key: &str,
     cache: &crate::auth::cache::AuthCache,
 ) -> Result<Option<crate::auth::cache::VerifyPayload>, crate::auth::error::AuthError> {
@@ -187,7 +192,7 @@ pub(crate) async fn validate_key_cached(
         return Ok(Some(cached));
     }
 
-    let payload = validate_key(api_keys, users, key).await?;
+    let payload = validate_key(api_keys, users, access, key).await?;
     let Some(payload) = payload else {
         return Ok(None);
     };

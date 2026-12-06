@@ -41,7 +41,7 @@ import type {
   WorkspaceResponse,
 } from '@moatless/api-client/sandbox/model'
 import type { Moat, RawResponse } from './moat'
-import { MoatError, seededUserEmail } from './moat'
+import { MoatError } from './moat'
 import type { Profile } from './profile'
 import { scopedName, scopedSlug } from './run-scope'
 import type {
@@ -1270,33 +1270,6 @@ export class MoatApi {
   // =========================================================================
   // Auth
   // =========================================================================
-
-  /**
-   * Create a local password user. Idempotent — an existing login answers 409,
-   * which is what a fixture wants.
-   *
-   * Only possible where the profile reports `seedUsers`: a deployed auth
-   * provider owns its own identities and refuses to mint one here.
-   */
-  async ensureUser(
-    login: string,
-    password: string,
-    role: 'user' | 'admin' = 'user',
-  ): Promise<void> {
-    const response = await this.moat.raw('POST', '/api/v1/users', {
-      isBot: false,
-      login,
-      email: seededUserEmail(login),
-      password,
-      role,
-      mustChangePassword: false,
-    })
-    if (response.status >= 400 && response.status !== 409) {
-      throw new Error(
-        `Failed to create user '${login}': ${response.status} ${JSON.stringify(response.body)}`,
-      )
-    }
-  }
 
   /** The ForwardAuth verify endpoint, whose answer is a status. */
   async verifyAuth(extraHeaders?: Record<string, string>): Promise<RawResponse> {

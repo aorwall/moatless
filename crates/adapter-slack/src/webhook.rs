@@ -56,22 +56,12 @@ pub(super) enum Effect {
         thread_ts: String,
         text: String,
     },
-    /// Remember a resolved sender, so the next delivery from them costs no
-    /// email lookup.
-    CacheProviderId {
-        user_id: uuid::Uuid,
-        slack_user_id: String,
-    },
 }
 
-/// Apply what normalization decided, best-effort and in order: neither effect
-/// can fail a delivery, and a re-delivery repeats both exactly as it repeats
-/// the normalization that produced them.
-pub(super) async fn apply_effects(
-    api: &SlackApi,
-    users: &dyn ProviderIdentityLink,
-    effects: &[Effect],
-) {
+/// Apply what normalization decided, best-effort and in order: no effect can
+/// fail a delivery, and a re-delivery repeats each exactly as it repeats the
+/// normalization that produced it.
+pub(super) async fn apply_effects(api: &SlackApi, effects: &[Effect]) {
     for effect in effects {
         match effect {
             Effect::PostNotice {
@@ -81,10 +71,6 @@ pub(super) async fn apply_effects(
             } => {
                 let _ = api.post_message(channel, text, Some(thread_ts)).await;
             }
-            Effect::CacheProviderId {
-                user_id,
-                slack_user_id,
-            } => auth::cache_provider_id(users, *user_id, slack_user_id).await,
         }
     }
 }
@@ -478,12 +464,6 @@ pub(super) async fn normalize(
     };
 
     let mut effects = Vec::new();
-    if let Some(user_id) = mapped_user {
-        effects.push(Effect::CacheProviderId {
-            user_id,
-            slack_user_id: event.user.to_string(),
-        });
-    }
 
     // The one place a resolved id becomes text: `InboundMessage` carries a
     // `String`, and the two fallbacks below are already one.

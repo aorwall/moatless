@@ -144,9 +144,6 @@ async fn run_shared(
         SharedCommands::User { action } => {
             commands::users::run(moat, action, json).await?;
         }
-        SharedCommands::Bot { action } => {
-            commands::bots::run(moat, action, json).await?;
-        }
         SharedCommands::GithubApp { action } => {
             commands::github_apps::run(moat, action, json).await?;
         }

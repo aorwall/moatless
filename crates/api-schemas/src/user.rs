@@ -1,25 +1,16 @@
-//! User provider ID management and DM send request/response types.
+//! User provider ids and DM send request/response types.
 
 use serde::{Deserialize, Serialize};
 
 #[cfg(feature = "openapi")]
 use utoipa::ToSchema;
 
-/// Set or replace the provider-specific user ID for a moatless user.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(ToSchema))]
-pub struct SetProviderIdRequest {
-    /// Provider-specific user ID (e.g. Slack user ID "U0000000002").
-    pub provider_user_id: String,
-}
-
-/// A single provider ID mapping entry.
+/// One id a user is known by at a provider, as `auth.users` declares it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(ToSchema))]
 pub struct UserProviderIdItem {
     pub provider: String,
     pub provider_user_id: String,
-    pub created_at: String,
 }
 
 /// Send a DM to a user via an external provider.

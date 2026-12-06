@@ -592,8 +592,20 @@ spec:
               value: {{ .Release.Namespace | quote }}
             # Admin users configuration
             {{- if .Values.auth.adminUserIds }}
-            - name: ADMIN_USER_IDS
-              value: {{ .Values.auth.adminUserIds | join "," | quote }}
+            {{- fail "auth.adminUserIds was replaced by auth.users: declare each admin as {identity, role: admin}" }}
+            {{- end }}
+            {{- with .Values.auth.users }}
+            - name: DECLARED_USERS_JSON
+              value: {{ include "moatless.declaredUsersJson" $ | quote }}
+            {{- end }}
+            {{- range $i, $user := .Values.auth.users }}
+            {{- with $user.passwordSecretRef }}
+            - name: {{ printf "DECLARED_USER_PASSWORD_%d" $i }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | quote }}
+                  key: {{ .key | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.plugins.repositories }}
             - name: PLUGIN_REPOSITORIES_JSON

@@ -13,7 +13,6 @@
  */
 
 import { missingCapability } from '../../shared/profile'
-import { scopedSlug } from '../../shared/run-scope'
 import { expect, loginAs, test } from '../fixtures/auth-fixtures'
 import { psql } from '../helpers/psql'
 
@@ -33,7 +32,7 @@ test.describe('Standalone: Codex provider settings', () => {
   test.skip(reason !== null, reason ?? '')
 
   test('AUTH-46: Codex credentials are saved, reported and disconnected', async ({ driver }) => {
-    const user = await loginAs(driver, scopedSlug('codex-user'))
+    const user = await loginAs(driver, 'codex-user')
 
     const saved = await user.cli.raw('PUT', '/api/v1/settings/codex/config', {
       authJson: '{"OPENAI_API_KEY":"sk-test","tokens":{"access_token":"session-token"}}',
@@ -67,7 +66,7 @@ test.describe('Standalone: GitHub token storage', () => {
   test('AUTH-47: A saved GitHub token is stored encrypted and never in provider_tokens', async ({
     driver,
   }) => {
-    const user = await loginAs(driver, scopedSlug('github-pat'))
+    const user = await loginAs(driver, 'github-pat')
     const userId = await user.userId()
     // Distinctive, so searching the row for it means something.
     const pat = 'ghp_integration_test_plaintext_marker'

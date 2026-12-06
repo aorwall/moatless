@@ -5,7 +5,7 @@ use moatless_types::attribution::Attribution;
 use serde_json::{Value, json};
 use tracing::warn;
 
-/// The `provider` a Linear user id is stored under in `user_provider_ids`.
+/// The `providerIds` key a Linear user id is declared under in `auth.users`.
 pub(super) const LINEAR_PROVIDER: &str = moatless_types::adapter::AdapterKind::Linear.as_str();
 
 /// Heuristic: a Linear UUID is 36 chars with dashes at positions 8/13/18/23.

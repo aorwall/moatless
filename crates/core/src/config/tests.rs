@@ -167,6 +167,15 @@ fn validate_local_accepts_long_admin_password() {
     assert!(config.validate().is_ok());
 }
 
+/// Give `config` the active admin a deployment without local sign-in needs.
+fn declare_admin(config: &mut Config, identity: &str) {
+    config.auth.declared_users = vec![moatless_types::user::DeclaredUser {
+        identity: Some(identity.into()),
+        role: Some(moatless_types::user::UserRole::Admin),
+        ..Default::default()
+    }];
+}
+
 #[test]
 fn validate_production_with_auth_provider_passes() {
     let mut config = minimal_config();
@@ -176,6 +185,7 @@ fn validate_production_with_auth_provider_passes() {
     config.auth.github_app_client_secret = Some("secret".into());
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
     config.sandbox.task_token_keys = Some("task-secret".into());
+    declare_admin(&mut config, "github|1");
     assert!(config.validate().is_ok());
 }
 
@@ -219,6 +229,7 @@ fn validate_github_app_complete_passes() {
     config.auth.github_app_client_id = Some("id".into());
     config.auth.github_app_client_secret = Some("secret".into());
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
+    declare_admin(&mut config, "github|1");
     assert!(config.validate().is_ok());
 }
 
@@ -240,6 +251,7 @@ fn validate_auth0_complete_passes() {
     config.auth.auth0_domain = Some("test.auth0.com".into());
     config.auth.auth0_client_id = Some("id".into());
     config.auth.auth0_client_secret = Some("secret".into());
+    declare_admin(&mut config, "auth0|1");
     assert!(config.validate().is_ok());
 }
 
@@ -258,6 +270,7 @@ fn validate_oidc_complete_passes() {
         auto_link_verified_email: true,
         allowed_domains: vec!["example.com".into()],
     });
+    declare_admin(&mut config, "company|1");
     assert!(config.validate().is_ok());
 }
 

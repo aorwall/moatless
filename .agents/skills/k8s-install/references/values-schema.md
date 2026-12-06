@@ -14,6 +14,7 @@ own the schema. `moat k8s init` generates the starting file; review it before ap
 | `postgres.enabled` | False requires an external `DATABASE_URL`; true uses the bundled Postgres. |
 | `externalSecrets.enabled`, `externalSecrets.secretName` | Reference the prepared app Secret. |
 | `kubernetes.sandboxStorage` | Match the compute substrate, StorageClass, and namespace. |
+| `auth.users` | Lists everyone who may sign in, as `identity: <provider>\|<subject>` (the deployment's sign-in provider, or `local`) or `bot: {appKey}`. Unless `auth.provider` is local or `auth.local.breakGlassEnabled` is true, one entry is `role: admin`, or the backend refuses to start. |
 | `workspaceSync.githubOrgs`, `workspaceSync.orgSyncUserId` | Set both or neither; the user must hold a GitHub credential that reads every listed organization's private repositories. |
 | `workspaceSync.identityGrants` | One entry per repository and Workspace key, assigning its `profile` (an enabled `sandboxProfiles.profiles` key) and `nodeSelector`. |
 | `sandboxProfiles.roleDefaults` | `admin` and `user` each name an enabled `sandboxProfiles.profiles` key whose zone is not `sealed`, or stay empty. A workspace whose grant names a profile keeps it. |

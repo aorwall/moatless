@@ -136,26 +136,14 @@ async fn connect(
     let tokens = provider.exchange_code_for_tokens(code).await?;
     let user_info = provider.get_user_info(&tokens).await?;
 
-    let persisted = user_credential::persist(
+    user_credential::persist(
         state.provider_tokens.as_ref(),
         state.secrets.as_ref(),
         &user_id.to_string(),
         &tokens,
         &user_info,
     )
-    .await?;
-
-    // Lets an inbound GitHub event resolve this person. Not worth failing a
-    // connect over: the credential is written and usable without it.
-    if let Err(e) = state
-        .users
-        .upsert_provider_id(&user_id, "github", &user_info.id)
-        .await
-    {
-        warn!(error = %e, %user_id, "Failed to record the GitHub provider identity");
-    }
-
-    Ok(persisted)
+    .await
 }
 
 #[cfg(test)]

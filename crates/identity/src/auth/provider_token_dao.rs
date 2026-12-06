@@ -70,8 +70,8 @@ pub trait ProviderTokenDao: Send + Sync {
     async fn delete_token(&self, user_id: &str, provider: &str) -> Result<(), sqlx::Error>;
 
     /// Record the account `user_id`'s `provider` token belongs to, on the
-    /// token row and in `user_provider_ids`. A `user_provider_ids` row already
-    /// tying that account to another user is left as it is.
+    /// token row. `user_provider_ids` is not written: Helm's `auth.users` owns
+    /// every link to a user.
     async fn link_provider_account(
         &self,
         user_id: &str,
@@ -297,7 +297,6 @@ impl ProviderTokenDao for PgProviderTokenDao {
         provider_user_id: &str,
         provider_login: &str,
     ) -> Result<(), sqlx::Error> {
-        let mut tx = self.0.begin().await?;
         sqlx::query(
             "UPDATE provider_tokens SET provider_user_id = $3, provider_login = $4 \
              WHERE user_id = $1 AND provider = $2",
@@ -306,23 +305,9 @@ impl ProviderTokenDao for PgProviderTokenDao {
         .bind(provider)
         .bind(provider_user_id)
         .bind(provider_login)
-        .execute(&mut *tx)
+        .execute(&self.0)
         .await?;
-        sqlx::query(
-            "INSERT INTO user_provider_ids (user_id, provider, provider_user_id) \
-             SELECT $1::uuid, $2, $3 \
-             WHERE NOT EXISTS (SELECT 1 FROM user_provider_ids \
-                               WHERE provider = $2 AND provider_user_id = $3 \
-                                 AND user_id <> $1::uuid) \
-             ON CONFLICT (user_id, provider) \
-             DO UPDATE SET provider_user_id = EXCLUDED.provider_user_id",
-        )
-        .bind(user_id)
-        .bind(provider)
-        .bind(provider_user_id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await
+        Ok(())
     }
 
     async fn delete_token(&self, user_id: &str, provider: &str) -> Result<(), sqlx::Error> {

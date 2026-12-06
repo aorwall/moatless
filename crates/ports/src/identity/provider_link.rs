@@ -2,7 +2,7 @@ use async_trait::async_trait;
 use moatless_types::store::StoreError;
 use uuid::Uuid;
 
-/// A user, as the log line that recorded a first sighting names them.
+/// A user, as a resolved sender is named.
 #[derive(Debug, Clone)]
 pub struct LinkedUser {
     pub id: Uuid,
@@ -11,9 +11,9 @@ pub struct LinkedUser {
 
 /// A user's identity at an external provider, and the link back to it.
 ///
-/// A sender's first sighting has no link, so the Adapter falls back to the
-/// reported address and records it; later sightings resolve by provider id.
-/// Each default answers as a directory with no links, for test doubles.
+/// Links are declared in Helm's `auth.users`; nothing here writes one. A
+/// sender with no declared link falls back to the reported address. Each
+/// default answers as a directory with no links, for test doubles.
 #[cfg_attr(feature = "test-support", mockall::automock)]
 #[async_trait]
 pub trait ProviderIdentityLink: Send + Sync {
@@ -74,17 +74,5 @@ pub trait ProviderIdentityLink: Send + Sync {
         _login: &str,
     ) -> Result<Option<String>, StoreError> {
         Ok(None)
-    }
-
-    /// Link `user_id` to `provider_user_id` at `provider`. Idempotent; a link
-    /// already there was established deliberately and outranks a fresh
-    /// sighting, so it is left alone. `true` when this call wrote the link.
-    async fn link(
-        &self,
-        _user_id: &Uuid,
-        _provider: &str,
-        _provider_user_id: &str,
-    ) -> Result<bool, StoreError> {
-        Ok(false)
     }
 }

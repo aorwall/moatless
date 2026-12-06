@@ -3,7 +3,7 @@
 use super::{
     api_keys_dao::ApiKeyDao,
     cache::AuthCache,
-    github::{registry::GitHubAppRegistry, service::GitHubAppService},
+    github::service::GitHubAppService,
     oauth::provider::OAuthProvider,
     oidc::OidcService,
     pairing::DevicePairing,
@@ -14,7 +14,7 @@ use super::{
     users_dao::UserDao,
 };
 use crate::secret::service::SecretService;
-use moatless_core::{config::Config, db::DbPool};
+use moatless_core::config::Config;
 use moatless_types::auth::AuthProvider;
 use std::sync::Arc;
 
@@ -43,7 +43,6 @@ impl OAuthProviders {
 /// Shared state for auth routes.
 #[derive(Clone)]
 pub(super) struct AuthState {
-    pub(super) db: DbPool,
     pub(super) config: Arc<Config>,
     pub(super) providers: Arc<OAuthProviders>,
     pub(super) oidc: Option<Arc<OidcService>>,
@@ -55,6 +54,8 @@ pub(super) struct AuthState {
     /// service.
     pub(super) pairing: Arc<DevicePairing>,
     pub(super) users: Arc<dyn UserDao>,
+    /// Each account's role and status, from `auth.users`.
+    pub(super) access: Arc<super::access::UserAccess>,
     /// Local password credentials (`user_credentials`).
     pub(super) credentials: Arc<dyn UserCredentialDao>,
     /// Shared per-email and per-source failed-login counters.
@@ -70,8 +71,6 @@ pub(super) struct AuthState {
     /// The one way to a git-host token. `/me` uses it to check whether the
     /// caller's own GitHub credential still resolves.
     pub(super) git_host_tokens: Arc<crate::git_host_tokens::GitHostTokens>,
-    /// Registry of all configured GitHub Apps.
-    pub(super) github_apps: Arc<GitHubAppRegistry>,
     /// One person's Forgejo credential, per instance. The connect flow writes
     /// through it; the settings routes read and administer the same rows.
     pub(super) forgejo_access: Arc<crate::forgejo::ForgejoAccess>,

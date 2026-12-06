@@ -60,15 +60,6 @@ pub(super) async fn revoke_present_session(
 
 pub(super) struct CookieSession {
     pub(super) sub: uuid::Uuid,
-    pub(super) role: UserRole,
-    pub(super) provider: String,
-    pub(super) expires_at: chrono::DateTime<chrono::Utc>,
-}
-
-impl CookieSession {
-    pub(super) fn user_role(&self) -> UserRole {
-        self.role
-    }
 }
 
 pub(super) async fn authenticate_from_cookie(
@@ -78,6 +69,7 @@ pub(super) async fn authenticate_from_cookie(
     let token = cookie::get_cookie_value(headers, &state.config.auth.session_cookie_name)
         .ok_or(AuthError::Unauthorized)?;
     let resolved = session::validate_session(
+        &state.access,
         state.sessions.as_ref(),
         &token,
         state.config.auth.session_max_age_secs,
@@ -86,9 +78,6 @@ pub(super) async fn authenticate_from_cookie(
     .ok_or(AuthError::SessionExpired)?;
     Ok(CookieSession {
         sub: resolved.user_id,
-        role: resolved.role,
-        provider: resolved.authenticated_via,
-        expires_at: resolved.absolute_expires_at,
     })
 }
 
@@ -108,6 +97,7 @@ pub(super) async fn authenticate_request(
         if let Some(payload) = api_key::validate_key_cached(
             state.api_keys.clone(),
             state.users.as_ref(),
+            &state.access,
             key,
             &state.cache,
         )
@@ -134,6 +124,7 @@ pub(super) async fn authenticate_request(
 
     for token in &tokens {
         if let Some(auth_session) = session::validate_session(
+            &state.access,
             state.sessions.as_ref(),
             token,
             state.config.auth.session_max_age_secs,
@@ -143,7 +134,7 @@ pub(super) async fn authenticate_request(
             return Ok(AuthIdentity {
                 user_id: auth_session.user_id,
                 login: auth_session.login,
-                role: auth_session.role,
+                role: auth_session.access.role,
                 provider: auth_session.authenticated_via,
             });
         }

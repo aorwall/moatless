@@ -16,6 +16,7 @@ mod agent_fallback_order;
 pub mod config;
 pub mod db;
 mod decision_config;
+pub mod declared_users;
 pub mod egress_zones;
 pub mod error;
 pub mod events;

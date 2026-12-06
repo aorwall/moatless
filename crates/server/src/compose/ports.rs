@@ -355,7 +355,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         adapter_delivery_worker,
         message_buffer_worker,
 
-        user_directory: moatless_identity::compose::user_directory(pool.clone()),
+        user_directory: moatless_identity::compose::user_directory(pool.clone(), &config.auth),
         harness_credentials,
         adapter_apps: Arc::new(moatless_identity::ports::AdapterApps::new(
             pool.clone(),
@@ -405,12 +405,12 @@ impl Ports {
             self.pool.clone(),
             moatless_identity::auth::AuthenticationPorts {
                 github_app_service: self.github_app_service.clone(),
-                github_apps: self.github_apps.clone(),
                 git_host_tokens: self.git_host_tokens.clone(),
                 forgejo_access: self.forgejo_access.clone(),
                 secrets: self.secrets.clone(),
                 task_access: self.task_access.clone(),
                 token_verifier: self.token_verifier.clone(),
+                user_access: self.user_directory.access(),
             },
         )
     }

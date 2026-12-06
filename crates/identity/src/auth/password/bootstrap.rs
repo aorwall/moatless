@@ -9,7 +9,6 @@ use super::hash::{PasswordHashError, generate_password, hash_password};
 use crate::auth::users::User;
 use crate::auth::users_dao::UserDao;
 use moatless_types::auth::AuthConfig;
-use moatless_types::user::{UserRole, UserStatus};
 
 /// Length of a generated bootstrap password.
 const GENERATED_PASSWORD_LEN: usize = 24;
@@ -56,7 +55,7 @@ pub(crate) async fn ensure_local_admin(
     {
         Some(existing) => Some(existing),
         None => users
-            .find_user_by_provider_id("local", &provider_user_id)
+            .find_user_by_sign_in_key("local", &provider_user_id)
             .await
             .map_err(BootstrapError::Read)?,
     };
@@ -65,9 +64,11 @@ pub(crate) async fn ensure_local_admin(
         |existing| existing.id,
     );
 
+    // The `local:<email>` key is what makes this account the built-in admin;
+    // see `crate::auth::declared::DeclaredUsers`.
     if existing_user.is_some() {
         users
-            .update_user_profile_and_role(&user_id, None, None, Some(UserRole::Admin), None)
+            .upsert_provider_id(&user_id, "local", &provider_user_id)
             .await
             .map_err(BootstrapError::Persist)?;
     }
@@ -97,12 +98,10 @@ pub(crate) async fn ensure_local_admin(
         avatar_url: None,
         provider: "local".to_string(),
         provider_user_id: Some(provider_user_id.clone()),
-        role: UserRole::Admin,
         created_at: now,
         last_login_at: now,
         settings: serde_json::json!({}),
         is_bot: false,
-        status: UserStatus::Active,
     };
 
     if existing_user.is_none() {
@@ -169,7 +168,7 @@ mod tests {
         // No admin is mapped yet → the seed mints the deterministic v5 id.
         users.expect_find_user_by_email().returning(|_| Ok(None));
         users
-            .expect_find_user_by_provider_id()
+            .expect_find_user_by_sign_in_key()
             .returning(|_, _| Ok(None));
 
         let mut credentials = MockUserCredentialDao::new();
@@ -263,20 +262,13 @@ mod tests {
         users.expect_find_user_by_email().returning(|_| Ok(None));
         users.expect_upsert_user().never();
         users
-            .expect_update_user_profile_and_role()
-            .withf(move |user_id, name, email, role, status| {
-                *user_id == mapped_id
-                    && name.is_none()
-                    && email.is_none()
-                    && *role == Some(UserRole::Admin)
-                    && status.is_none()
-            })
-            .returning(|_, _, _, _, _| Ok(None));
-        users
             .expect_upsert_provider_id()
+            .withf(move |user_id, provider, id| {
+                *user_id == mapped_id && provider == "local" && id == "local:admin@example.com"
+            })
             .returning(|_, _, _| Ok(()));
         users
-            .expect_find_user_by_provider_id()
+            .expect_find_user_by_sign_in_key()
             .returning(move |_, _| {
                 Ok(Some(User {
                     id: mapped_id,
@@ -286,12 +278,10 @@ mod tests {
                     avatar_url: None,
                     provider: "local".into(),
                     provider_user_id: Some("local:admin".into()),
-                    role: UserRole::Admin,
                     created_at: Utc::now(),
                     last_login_at: Utc::now(),
                     settings: serde_json::json!({}),
                     is_bot: false,
-                    status: UserStatus::Active,
                 }))
             });
 

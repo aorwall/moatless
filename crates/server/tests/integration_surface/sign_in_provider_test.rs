@@ -14,7 +14,7 @@ use axum::{
     response::Response,
 };
 use moatless_backend::compose::compose;
-use moatless_types::{auth::AuthProvider, user::UserRole};
+use moatless_types::auth::AuthProvider;
 use serde_json::json;
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -77,13 +77,7 @@ fn cookies(response: &Response) -> Vec<String> {
 }
 
 async fn admin_session(pool: &PgPool, app: &Router) -> String {
-    moatless_identity::compose::seed_local_account(
-        pool.clone(),
-        "admin",
-        UserRole::Admin,
-        PASSWORD,
-    )
-    .await;
+    moatless_identity::compose::seed_local_account(pool.clone(), "admin", PASSWORD).await;
     let response = app
         .clone()
         .oneshot(

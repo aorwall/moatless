@@ -1,7 +1,10 @@
-use super::{error::AuthError, users::User};
+use super::{
+    error::AuthError,
+    users::{USER_COLUMNS, User},
+};
 use chrono::{DateTime, Utc};
 use moatless_core::db::DbPool;
-use moatless_types::user::UserRole;
+use sqlx::AssertSqlSafe;
 use uuid::Uuid;
 #[derive(sqlx::FromRow)]
 pub(super) struct AuthTransaction {
@@ -76,9 +79,9 @@ pub(super) async fn find_identity(
     db: &DbPool,
     issuer: &str,
     subject: &str,
-) -> Result<Option<(Uuid, String, bool)>, sqlx::Error> {
-    sqlx::query_as::<_, (Uuid, String, bool)>(
-        r#"SELECT users.id, users.status, users.is_bot
+) -> Result<Option<(Uuid, bool)>, sqlx::Error> {
+    sqlx::query_as::<_, (Uuid, bool)>(
+        r#"SELECT users.id, users.is_bot
                FROM oidc_identities
                JOIN users ON users.id = oidc_identities.user_id
                WHERE oidc_identities.issuer = $1
@@ -103,11 +106,13 @@ pub(super) async fn record_login(
     .bind(subject)
     .execute(db)
     .await?;
-    sqlx::query_as::<_, User>("SELECT * FROM users WHERE id = $1")
-        .bind(user_id)
-        .fetch_one(db)
-        .await
-        .map_err(AuthError::Database)
+    sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+        "SELECT {USER_COLUMNS} FROM users WHERE id = $1"
+    )))
+    .bind(user_id)
+    .fetch_one(db)
+    .await
+    .map_err(AuthError::Database)
 }
 
 pub(super) async fn link_first_login(
@@ -120,21 +125,9 @@ pub(super) async fn link_first_login(
     auto_provision: bool,
 ) -> Result<User, AuthError> {
     let mut tx = db.begin().await?;
-    let existing_status = sqlx::query_scalar::<_, String>(
-        "SELECT status FROM users WHERE email_normalized = $1 AND NOT is_bot FOR UPDATE",
-    )
-    .bind(email)
-    .fetch_optional(&mut *tx)
-    .await?;
-    if existing_status
-        .as_deref()
-        .is_some_and(|status| status != "active")
-    {
-        return Err(AuthError::Forbidden);
-    }
-    let existing = sqlx::query_as::<_, User>(
-        "SELECT * FROM users WHERE email_normalized = $1 AND status = 'active' AND NOT is_bot",
-    )
+    let existing = sqlx::query_as::<_, User>(AssertSqlSafe(format!(
+        "SELECT {USER_COLUMNS} FROM users WHERE email_normalized = $1 AND NOT is_bot FOR UPDATE"
+    )))
     .bind(email)
     .fetch_optional(&mut *tx)
     .await?;
@@ -150,17 +143,16 @@ pub(super) async fn link_first_login(
                 .split_once('@')
                 .map_or(email, |(local, _)| local)
                 .to_string();
-            sqlx::query_as::<_, User>(
+            sqlx::query_as::<_, User>(AssertSqlSafe(format!(
                 r#"INSERT INTO users
                        (id, login, email, name, avatar_url, provider,
-                        provider_user_id, role, created_at, last_login_at, is_bot)
-                       VALUES ($1, $2, $3, NULL, NULL, 'oidc', NULL, $4, now(), now(), false)
-                       RETURNING *"#,
-            )
+                        provider_user_id, created_at, last_login_at, is_bot)
+                       VALUES ($1, $2, $3, NULL, NULL, 'oidc', NULL, now(), now(), false)
+                       RETURNING {USER_COLUMNS}"#
+            )))
             .bind(id)
             .bind(login)
             .bind(email)
-            .bind(UserRole::User.as_str())
             .fetch_one(&mut *tx)
             .await?
         }

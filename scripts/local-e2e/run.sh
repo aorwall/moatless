@@ -281,6 +281,9 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   ADMIN_USERNAME=admin
   ADMIN_EMAIL="$RUN_ADMIN_EMAIL"
   ADMIN_PASSWORD="$RUN_ADMIN_PASSWORD"
+  # The second people the suites sign in as; see tests/shared/declared-users.json.
+  DECLARED_USERS_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-users.json")"
+  E2E_USER_PASSWORD=integration-test-password
   set +a
   exec "${BIN_DIR}/moatless-backend"
 ) > "${RUN_DIR}/backend.log" 2>&1 &

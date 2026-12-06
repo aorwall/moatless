@@ -114,9 +114,13 @@ pub struct AuthConfig {
     /// Password for the bootstrap admin (env: `ADMIN_PASSWORD`). When unset a
     /// random one is generated on first boot and logged once at WARN.
     pub admin_password: Option<String>,
-    /// `provider|subject` identities promoted to admin at sign-in (env:
-    /// `ADMIN_USER_IDS`, comma-separated); see `grant_listed_admin`.
-    pub admin_user_ids: Vec<String>,
+    /// The users Helm's `auth.users` declares (env: `DECLARED_USERS_JSON`):
+    /// the only people who may sign in, and the source of their role, status
+    /// and Adapter ids.
+    pub declared_users: Vec<crate::user::DeclaredUser>,
+    /// The password each `passwordEnv` names, by the entry's sign-in key. Set
+    /// only when that account is first created.
+    pub declared_passwords: std::collections::BTreeMap<String, String>,
     /// Register the unadvertised administrator-only password login route.
     pub break_glass_enabled: bool,
     /// Auth cache TTL in seconds (default: 30).
@@ -147,6 +151,20 @@ pub struct AuthConfig {
 }
 
 impl AuthConfig {
+    /// The `provider` half of the sign-in keys this deployment's provider
+    /// issues: `github`, `auth0`, the OIDC provider id, or `local`.
+    pub fn sign_in_provider_key(&self) -> &str {
+        match self.provider {
+            AuthProvider::Local => "local",
+            AuthProvider::GitHubApp => "github",
+            AuthProvider::Auth0 => "auth0",
+            AuthProvider::Oidc => self
+                .oidc
+                .as_ref()
+                .map_or("oidc", |o| o.provider_id.as_str()),
+        }
+    }
+
     /// The credentials the GitHub App user-authorization flow needs, present
     /// only when all three are configured.
     ///
@@ -314,7 +332,8 @@ impl fmt::Debug for AuthConfig {
                 "admin_password",
                 &self.admin_password.as_ref().map(|_| "[REDACTED]"),
             )
-            .field("admin_user_ids", &self.admin_user_ids)
+            .field("declared_users", &self.declared_users.len())
+            .field("declared_passwords", &self.declared_passwords.len())
             .field("break_glass_enabled", &self.break_glass_enabled)
             .field(
                 "session_jwt_secret",

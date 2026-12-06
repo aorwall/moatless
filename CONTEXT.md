@@ -406,6 +406,13 @@ and address are what commits, pull requests and comments carry. Running a person
 role on the repository, and never administration.
 _Avoid_: service account, machine user, bare "bot"
 
+**Declared user**:
+An entry in the deployment's Helm `auth.users`: a sign-in identity or a bot,
+with its role, status and Adapter provider ids. Only a declared user, the local
+bootstrap admin and the `TEST_API_KEY` user may sign in. Role, status and
+provider ids live nowhere else, and no API route changes them.
+_Avoid_: allowlist entry, admin id
+
 **Binding**:
 The live tie between a Task and an external subject — a GitHub PR, a Slack thread,
 or a Linear issue — reached through an Adapter. Tracks the subject and whether
@@ -874,7 +881,7 @@ internal id. **CommitIdentity** — the git author identity an actor commits as,
 and whether it holds platform admin. **HarnessCredentials** — the stored access
 tokens an agent harness runs with. **ProviderIdentityLink** — the user behind an
 external provider account, by the provider's id, its handle, or the address it
-reports, plus the link back. **AppCredentials** — the deployment-wide OAuth
+reports, as the Declared user list names it. **AppCredentials** — the deployment-wide OAuth
 credential an Adapter authenticates its own app with, read and rotated.
 **SecretResolver** — the secret values an identity can reach, delivered as
 environment variables; a **Network secret** is left out of that map. **SecretCatalog** — which secrets exist for a caller, by name

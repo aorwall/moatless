@@ -30,8 +30,8 @@ create an access token for it with these scopes:
 
 ## 2. Give a Moatless bot user the token
 
-The instance's bot is a Moatless bot user (`moat user list` marks them; `moat
-bot create --app-key <key>` makes one from a GitHub App). It acts on Forgejo
+The instance's bot is a Moatless bot user (`moat user list` marks them;
+an `auth.users` entry `{bot: {appKey: <key>}}` declares one from a GitHub App). It acts on Forgejo
 with the token you set:
 
 ```bash

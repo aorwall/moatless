@@ -12,6 +12,10 @@ services:
       SESSION_JWT_SECRET: ci-session-jwt-secret-do-not-use-in-production
       ADMIN_USERNAME: admin
       ADMIN_PASSWORD: ci-admin-password-1234
+      # The second people the suites sign in as; playwright-runner.sh reads
+      # them from tests/shared/declared-users.json.
+      DECLARED_USERS_JSON: ${DECLARED_USERS_JSON:-}
+      E2E_USER_PASSWORD: integration-test-password
       # DATA_DIR is the HOST path for Docker sibling container volume mounts
       DATA_DIR: ${DATA_DIR}
       # CONTAINER_DATA_DIR is where data is mounted inside the backend container

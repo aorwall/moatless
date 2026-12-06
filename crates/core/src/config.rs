@@ -545,6 +545,9 @@ impl Config {
             namespaces
         };
 
+        let declared_users = crate::declared_users::parse(env_opt("DECLARED_USERS_JSON"))?;
+        let declared_passwords = crate::declared_users::passwords(&declared_users, env_opt)?;
+
         let config = Self {
             server: ServerConfig {
                 port: env_or("PORT", 8080),
@@ -724,13 +727,8 @@ impl Config {
                 admin_username: env_str("ADMIN_USERNAME", "admin"),
                 admin_email: Some(env_str("ADMIN_EMAIL", "admin@localhost")),
                 admin_password: env_opt("ADMIN_PASSWORD"),
-                admin_user_ids: env_opt("ADMIN_USER_IDS").map_or_default(|s| {
-                    s.split(',')
-                        .map(str::trim)
-                        .filter(|id| !id.is_empty())
-                        .map(String::from)
-                        .collect()
-                }),
+                declared_users,
+                declared_passwords,
                 break_glass_enabled: env_bool("AUTH_BREAK_GLASS_ENABLED", false),
                 cache_ttl_secs: env_or("AUTH_CACHE_TTL_SECS", 30),
                 session_jwt_secret: env_opt("SESSION_JWT_SECRET"),
@@ -1085,7 +1083,7 @@ impl Config {
             ));
         }
 
-        Ok(())
+        crate::declared_users::check(&self.auth)
     }
 }
 
@@ -1232,7 +1230,8 @@ impl Config {
                 admin_username: "admin".into(),
                 admin_email: Some("admin@example.com".into()),
                 admin_password: None,
-                admin_user_ids: Vec::new(),
+                declared_users: Vec::new(),
+                declared_passwords: Default::default(),
                 break_glass_enabled: false,
                 cache_ttl_secs: 0,
                 session_jwt_secret: Some("test-session-secret".into()),

@@ -10,12 +10,14 @@ use moatless_core::http_auth::{TaskAccess, UserTokenVerifier};
 /// wiring cost once; route callers see only [`Authentication`].
 pub struct AuthenticationPorts {
     pub github_app_service: Option<Arc<github::service::GitHubAppService>>,
-    pub github_apps: Arc<github::registry::GitHubAppRegistry>,
     pub git_host_tokens: Arc<crate::git_host_tokens::GitHostTokens>,
     pub forgejo_access: Arc<crate::forgejo::ForgejoAccess>,
     pub secrets: Arc<SecretService>,
     pub task_access: Arc<dyn TaskAccess>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
+    /// The process's one [`super::access::UserAccess`], shared with
+    /// [`crate::ports::UserDirectory`] so both read one cache.
+    pub user_access: Arc<super::access::UserAccess>,
 }
 
 /// Deep authentication capsule: protocol routes and request authentication

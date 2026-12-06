@@ -2,27 +2,24 @@
 
 use super::error::AuthError;
 use moatless_core::db::DbPool;
-use moatless_types::user::UserRole;
 
 /// A fully validated local account with a precomputed password hash.
-pub(super) struct LocalAccount<'a> {
+pub(crate) struct LocalAccount<'a> {
     pub user_id: uuid::Uuid,
     pub login: &'a str,
     pub email: &'a str,
     pub provider_user_id: &'a str,
-    pub role: UserRole,
     pub password_hash: &'a str,
     pub must_change: bool,
 }
 
 /// Persist the account, provider identity and password in one transaction.
-pub(super) async fn insert_local(db: &DbPool, account: LocalAccount<'_>) -> Result<(), AuthError> {
+pub(crate) async fn insert_local(db: &DbPool, account: LocalAccount<'_>) -> Result<(), AuthError> {
     let LocalAccount {
         user_id,
         login,
         email,
         provider_user_id,
-        role,
         password_hash,
         must_change,
     } = account;
@@ -31,8 +28,8 @@ pub(super) async fn insert_local(db: &DbPool, account: LocalAccount<'_>) -> Resu
 
     let inserted_user = sqlx::query(
         r#"
-        INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, role, created_at, last_login_at, is_bot)
-        VALUES ($1, $2, $3, $4, NULL, 'local', $5, $6, $7, $7, false)
+        INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, created_at, last_login_at, is_bot)
+        VALUES ($1, $2, $3, $4, NULL, 'local', $5, $6, $6, false)
         ON CONFLICT DO NOTHING
         "#,
     )
@@ -41,7 +38,6 @@ pub(super) async fn insert_local(db: &DbPool, account: LocalAccount<'_>) -> Resu
     .bind(email)
     .bind(login)
     .bind(provider_user_id)
-    .bind(role.as_str())
     .bind(now)
     .execute(&mut *tx)
     .await?;
@@ -88,7 +84,7 @@ pub(super) async fn insert_local(db: &DbPool, account: LocalAccount<'_>) -> Resu
 
 /// Atomically refresh the bot account, provider identity and installation-token
 /// row.
-pub(super) async fn upsert_bot(
+pub(crate) async fn upsert_bot(
     db: &DbPool,
     app_key: &str,
     bot_identity: &super::github::service::BotIdentity,
@@ -115,8 +111,8 @@ pub(super) async fn upsert_bot(
 
     sqlx::query(
         r#"
-        INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, role, created_at, last_login_at, is_bot)
-        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)
+        INSERT INTO users (id, login, email, name, avatar_url, provider, provider_user_id, created_at, last_login_at, is_bot)
+        VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
         ON CONFLICT (id) DO UPDATE SET
             login = EXCLUDED.login,
             email = COALESCE(users.email, EXCLUDED.email),
@@ -134,7 +130,6 @@ pub(super) async fn upsert_bot(
     .bind::<Option<String>>(None)
     .bind("github_app")
     .bind(&provider_user_id)
-    .bind(UserRole::User.as_str())
     .bind(now)
     .bind(now)
     .bind(true)
@@ -194,4 +189,81 @@ pub(super) async fn upsert_bot(
     tx.commit().await.map_err(AuthError::Database)?;
 
     Ok(user_id)
+}
+
+/// A person `auth.users` declares, created before their first sign-in.
+pub(crate) struct DeclaredAccount<'a> {
+    pub login: &'a str,
+    pub email: &'a str,
+    pub name: Option<&'a str>,
+    /// The `provider|subject` halves of the entry's identity.
+    pub provider: &'a str,
+    pub subject: &'a str,
+    /// Set when `provider` is the OIDC provider: the identity is then an
+    /// `oidc_identities` row under this issuer.
+    pub oidc_issuer: Option<&'a str>,
+}
+
+/// Create the account and its sign-in key in one transaction. `false` when a
+/// human account already holds the email, which is left alone.
+pub(crate) async fn insert_declared(
+    db: &DbPool,
+    account: DeclaredAccount<'_>,
+) -> Result<bool, AuthError> {
+    let user_id = uuid::Uuid::new_v4();
+    let now = chrono::Utc::now();
+    let mut tx = db.begin().await.map_err(AuthError::Database)?;
+    let (user_provider, user_subject) = match account.oidc_issuer {
+        Some(_) => ("oidc", None),
+        None => (account.provider, Some(account.subject)),
+    };
+    // `last_login_at` is NOT NULL, so an account nobody has signed in to yet
+    // carries its creation time there.
+    let inserted = sqlx::query(
+        r#"INSERT INTO users (id, login, email, name, provider, provider_user_id, created_at,
+                              last_login_at, is_bot)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $7, false)
+           ON CONFLICT DO NOTHING"#,
+    )
+    .bind(user_id)
+    .bind(account.login)
+    .bind(account.email)
+    .bind(account.name)
+    .bind(user_provider)
+    .bind(user_subject)
+    .bind(now)
+    .execute(&mut *tx)
+    .await?;
+    if inserted.rows_affected() == 0 {
+        return Ok(false);
+    }
+    match account.oidc_issuer {
+        Some(issuer) => {
+            sqlx::query(
+                r#"INSERT INTO oidc_identities (id, user_id, provider_id, issuer, subject)
+                   VALUES ($1, $2, $3, $4, $5)"#,
+            )
+            .bind(uuid::Uuid::new_v4())
+            .bind(user_id)
+            .bind(account.provider)
+            .bind(issuer)
+            .bind(account.subject)
+            .execute(&mut *tx)
+            .await?;
+        }
+        None => {
+            sqlx::query(
+                r#"INSERT INTO user_provider_ids (user_id, provider, provider_user_id, created_at)
+                   VALUES ($1, $2, $3, $4)"#,
+            )
+            .bind(user_id)
+            .bind(account.provider)
+            .bind(account.subject)
+            .bind(now)
+            .execute(&mut *tx)
+            .await?;
+        }
+    }
+    tx.commit().await.map_err(AuthError::Database)?;
+    Ok(true)
 }

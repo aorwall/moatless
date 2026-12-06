@@ -130,15 +130,10 @@ pub(super) enum SharedCommands {
         #[command(subcommand)]
         action: commands::docker::DockerAction,
     },
-    /// List users and manage their provider identity mappings
+    /// List users and the provider ids Helm's `auth.users` declares for them
     User {
         #[command(subcommand)]
         action: commands::users::UserAction,
-    },
-    /// Bot user management — provision users backed by a registered GitHub App.
-    Bot {
-        #[command(subcommand)]
-        action: commands::bots::BotAction,
     },
     /// GitHub App administration — register, rotate a signing key, remove.
     #[command(name = "github-app")]

@@ -246,7 +246,7 @@ async fn normalize_and_apply(
 
     match &normalization {
         Normalization::Message { effects, .. } | Normalization::Ignored { effects, .. } => {
-            webhook::apply_effects(&app.api, users, effects).await;
+            webhook::apply_effects(&app.api, effects).await;
         }
     }
 
@@ -527,15 +527,6 @@ mod characterization {
             _provider: &str,
             _login: &str,
         ) -> Result<Option<String>, moatless_types::store::StoreError> {
-            Err(moatless_types::store::StoreError::new("no directory here"))
-        }
-
-        async fn link(
-            &self,
-            _user_id: &uuid::Uuid,
-            _provider: &str,
-            _provider_user_id: &str,
-        ) -> Result<bool, moatless_types::store::StoreError> {
             Err(moatless_types::store::StoreError::new("no directory here"))
         }
     }
@@ -1176,9 +1167,16 @@ mod characterization_db {
     };
 
     /// The identity seam over a real pool — what the composition root hands the
-    /// ingress.
+    /// ingress — with alice's Slack id linked in `auth.users`, and bob listed
+    /// without one.
     fn users(pool: &PgPool) -> Arc<UserDirectory> {
-        moatless_identity::compose::user_directory(pool.clone())
+        let mut auth = moatless_core::config::Config::test_minimal().auth;
+        auth.declared_users = serde_json::from_str(
+            r#"[{"identity":"local|local:alice@example.com","providerIds":{"slack":"U1HUMAN"}},
+                {"identity":"local|local:bob@example.com"}]"#,
+        )
+        .unwrap();
+        moatless_identity::compose::user_directory(pool.clone(), &auth)
     }
 
     fn message(result: Result<Parsed, IngressError>) -> moatless_types::adapter::InboundMessage {
@@ -1190,29 +1188,19 @@ mod characterization_db {
         }
     }
 
-    /// Seed a user and, optionally, its Slack provider-id mapping.
-    async fn seed_user(pool: &PgPool, email: &str, slack_user_id: Option<&str>) -> uuid::Uuid {
+    /// Seed a local account signed in as `email`.
+    async fn seed_user(pool: &PgPool, email: &str) -> uuid::Uuid {
         let id = uuid::Uuid::new_v4();
         sqlx::query(
-            "INSERT INTO users (id, login, email, provider, created_at, last_login_at)
-             VALUES ($1, 'alice', $2, 'local', now(), now())",
+            "INSERT INTO users (id, login, email, provider, provider_user_id, created_at, \
+             last_login_at) VALUES ($1, split_part($2, '@', 1), $2, 'local', 'local:' || $2, \
+             now(), now())",
         )
         .bind(id)
         .bind(email)
         .execute(pool)
         .await
         .unwrap();
-        if let Some(slack_user_id) = slack_user_id {
-            sqlx::query(
-                "INSERT INTO user_provider_ids (user_id, provider, provider_user_id)
-                 VALUES ($1, 'slack', $2)",
-            )
-            .bind(id)
-            .bind(slack_user_id)
-            .execute(pool)
-            .await
-            .unwrap();
-        }
         id
     }
 
@@ -1491,11 +1479,11 @@ mod characterization_db {
         );
     }
 
-    /// A sender the provider-id table already knows is attributed to them, with
+    /// A sender whose Slack id `auth.users` links is attributed to them, with
     /// no email lookup and no notice.
     #[sqlx::test]
     async fn a_provider_id_mapping_attributes_the_message_to_that_user(pool: PgPool) {
-        let user_id = seed_user(&pool, "alice@example.com", Some("U1HUMAN")).await;
+        let user_id = seed_user(&pool, "alice@example.com").await;
         let stub = slack_stub(human(Some("alice@example.com"))).await;
         let adapter = adapter(&stub, Some(BOT_USER_ID));
 
@@ -1519,12 +1507,11 @@ mod characterization_db {
         );
     }
 
-    /// One lookup later: no provider-id row, but the email matches — and the
-    /// mapping is cached, so the next delivery from this sender skips it.
+    /// One lookup later: no declared Slack id, but the email matches.
     #[sqlx::test]
-    async fn an_email_mapping_attributes_the_message_and_caches_the_sender(pool: PgPool) {
-        let user_id = seed_user(&pool, "alice@example.com", None).await;
-        let stub = slack_stub(human(Some("alice@example.com"))).await;
+    async fn an_email_mapping_attributes_the_message(pool: PgPool) {
+        let user_id = seed_user(&pool, "bob@example.com").await;
+        let stub = slack_stub(human(Some("bob@example.com"))).await;
         let adapter = adapter(&stub, Some(BOT_USER_ID));
 
         let message = message(
@@ -1540,27 +1527,13 @@ mod characterization_db {
 
         assert_eq!(message.user_id, user_id.to_string());
         assert_eq!(message.requester, Some(user_id.to_string()));
-        let cached: Option<(uuid::Uuid,)> = sqlx::query_as(
-            "SELECT user_id FROM user_provider_ids
-             WHERE provider = 'slack' AND provider_user_id = 'U1HUMAN'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(
-            cached,
-            Some((user_id,)),
-            "the email mapping is remembered as a provider id"
-        );
     }
 
-    /// A sender whose email matches nobody is unmapped, which is the state the
-    /// provider-id cache write would be reached from — it never is, because the
-    /// only path to it is the mapping above.
+    /// A sender whose email matches nobody `auth.users` lists is unmapped.
     #[sqlx::test]
     async fn an_unmatched_email_leaves_the_sender_unmapped(pool: PgPool) {
-        seed_user(&pool, "someone-else@example.com", None).await;
-        let stub = slack_stub(human(Some("alice@example.com"))).await;
+        seed_user(&pool, "alice@unlisted.example.com").await;
+        let stub = slack_stub(human(Some("alice@unlisted.example.com"))).await;
         let adapter = adapter(&stub, Some(BOT_USER_ID));
 
         let result = parse(
@@ -1573,12 +1546,5 @@ mod characterization_db {
         .await;
 
         assert_eq!(ignored(result), "user_not_mapped");
-        let cached: Option<(String,)> = sqlx::query_as(
-            "SELECT provider_user_id FROM user_provider_ids WHERE provider = 'slack'",
-        )
-        .fetch_optional(&pool)
-        .await
-        .unwrap();
-        assert_eq!(cached, None, "an unmapped sender caches nothing");
     }
 }
