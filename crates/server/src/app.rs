@@ -388,6 +388,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             Ok(_) => {}
             Err(e) => warn!(error = %e, "Failed to move references to renamed workspace ids"),
         }
+        ports
+            .workspace_catalog
+            .record_every_project(&ports.pool)
+            .await;
     }
     supervisor.supervise(
         "workspace-catalog",

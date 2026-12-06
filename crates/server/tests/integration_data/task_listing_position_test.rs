@@ -384,6 +384,42 @@ async fn catalog_rebuilds_record_workspace_changes(pool: PgPool) {
     assert_eq!(subjects, vec![(1, workspace()), (2, workspace())]);
 }
 
+/// A start records every project row and every renamed id, since a silent
+/// rebuild records none and the Helm values it loaded may have renamed any.
+#[sqlx::test]
+async fn a_start_records_every_project(pool: PgPool) {
+    let declared = moatless_core::declared_workspaces::DeclaredWorkspaces {
+        entries: vec![
+            serde_json::from_value(serde_json::json!({"key": "blank", "previousIds": ["ws_old"]}))
+                .unwrap(),
+        ],
+        ..Default::default()
+    };
+    let catalog = compose::workspace_catalog(pool.clone(), declared, Arc::new(compose::NoAccounts));
+    let repository = moatless_workspaces::test_support::make_repository_row("repo-a", USER_1);
+    compose::seed_repository(&pool, &repository).await.unwrap();
+    catalog.rebuild().await;
+
+    catalog.record_every_project(&pool).await;
+
+    let mut subjects: Vec<ListingSubject> = changes_after(&pool, 0, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|change| change.subject)
+        .collect();
+    subjects.sort();
+    let workspace = |id: &str| ListingSubject::Workspace(id.to_string());
+    assert_eq!(
+        subjects,
+        vec![
+            workspace("ws_blank"),
+            workspace("ws_old"),
+            workspace("ws_repo_repo-a")
+        ]
+    );
+}
+
 /// Task and Workspace changes share one numbering, read back in one order.
 #[sqlx::test]
 async fn task_and_workspace_changes_interleave_in_position_order(pool: PgPool) {

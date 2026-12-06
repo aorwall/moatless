@@ -171,6 +171,21 @@ impl WorkspaceCatalog {
         super::dao::rewrite_workspace_ids(db, &self.renamed()).await
     }
 
+    /// Record a listing change for every Workspace and every renamed id, so a
+    /// resuming T3 client refetches each project row. Deliberately all of them
+    /// rather than [`Self::rebuild_after_change`]'s diff: a Helm rename arrives
+    /// only through a start, which has no previous catalog to diff against.
+    pub async fn record_every_project(&self, db: &DbPool) {
+        let snapshot = self.current();
+        let mut ids: Vec<String> = snapshot
+            .workspaces
+            .iter()
+            .map(|w| w.workspace.id.clone())
+            .collect();
+        ids.extend(snapshot.renamed.keys().cloned());
+        record_changes(db, &ids).await;
+    }
+
     /// The entries the last rebuild could not resolve.
     pub fn skipped(&self) -> Vec<Skipped> {
         self.current().skipped.clone()
