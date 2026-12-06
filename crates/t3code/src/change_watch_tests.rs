@@ -228,6 +228,28 @@ async fn a_replaced_database_wakes_every_watched_conversation() {
 }
 
 #[tokio::test]
+async fn the_link_change_count_is_read_only_while_someone_listens() {
+    let mut dao = MockConversationDao::new();
+    dao.expect_pull_request_link_changes()
+        .times(1)
+        .returning(|| Ok(4));
+    let changes = ChangeWatch::new();
+    let poller = ChangePoller::new(changes.clone(), Arc::new(dao));
+
+    poller
+        .poll_pull_request_links()
+        .await
+        .expect("unwatched pass");
+    let links = changes.pull_request_links();
+    poller
+        .poll_pull_request_links()
+        .await
+        .expect("watched pass");
+
+    assert_eq!(*links.borrow(), Some(4));
+}
+
+#[tokio::test]
 async fn next_change_skips_the_value_already_acted_on() {
     let (sender, mut receiver) = watch::channel(Some(1));
 

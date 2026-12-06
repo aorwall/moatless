@@ -87,10 +87,10 @@ pub const CONCERNS: &[Concern] = &[
         slice: 1,
     },
     Concern {
-        name: "pull request host changes",
+        name: "pull request host and link changes",
         owner: "moatless-core",
         roots: &["crates/core/src/change_feed/pull_requests/dao"],
-        tables: &["pull_request_host_changes"],
+        tables: &["pull_request_host_changes", "pull_request_link_changes"],
         slice: 1,
     },
     Concern {
@@ -520,9 +520,14 @@ const FEED_OPERATIONS: &[(&str, &str)] = &[
     ("moatless-core", "change_feed::preview::prune_opens"),
     ("moatless-core", "change_feed::preview::record_open"),
     ("moatless-core", "change_feed::pull_requests::host_changes"),
+    ("moatless-core", "change_feed::pull_requests::link_changes"),
     (
         "moatless-core",
         "change_feed::pull_requests::record_host_change",
+    ),
+    (
+        "moatless-core",
+        "change_feed::pull_requests::record_link_change",
     ),
     ("moatless-core", "change_feed::terminal::current_position"),
     ("moatless-core", "change_feed::terminal::prune_starts"),

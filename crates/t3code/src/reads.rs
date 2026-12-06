@@ -278,5 +278,9 @@ mod refusal {
         async fn pull_request_host_changes(&self) -> Result<i64, sqlx::Error> {
             self.0.pull_request_host_changes().await
         }
+
+        async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error> {
+            self.0.pull_request_link_changes().await
+        }
     }
 }

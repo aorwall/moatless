@@ -45,6 +45,13 @@ pub(super) fn stream_methods() -> MethodTable {
             |session, request| Box::pin(session.pull_requests_subscribe_refreshes(request)),
         )
         .stream(
+            "pullRequests.subscribeLinkedThreadRefreshes",
+            Scope::OrchestrationRead,
+            |session, request| {
+                Box::pin(session.pull_requests_subscribe_linked_thread_refreshes(request))
+            },
+        )
+        .stream(
             "sandbox.subscribeDetail",
             Scope::OrchestrationRead,
             |session, request| Box::pin(session.sandbox_subscribe_detail(request)),
@@ -373,6 +380,21 @@ impl ProtocolSession {
         let changes = request.state.changes.pull_requests();
         self.streams.start_produced(&request.id, None, move |sink| {
             watch::watch_pull_request_refreshes(sink, changes)
+        })
+    }
+
+    #[expect(
+        clippy::unused_async,
+        reason = "the dispatch table boxes every handler as a future"
+    )]
+    pub(super) async fn pull_requests_subscribe_linked_thread_refreshes(
+        &mut self,
+        request: Request<IgnoredAny>,
+    ) -> Vec<Value> {
+        let links = request.state.changes.pull_request_links();
+        let listing = request.state.changes.listing();
+        self.streams.start_produced(&request.id, None, move |sink| {
+            watch::watch_linked_thread_refreshes(sink, links, listing)
         })
     }
 

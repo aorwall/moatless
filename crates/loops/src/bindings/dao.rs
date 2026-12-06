@@ -385,6 +385,7 @@ impl PgTaskBindingDao {
         // writer that takes one before its own row is the deadlock the
         // ordering prevents. See `moatless_core::change_feed`.
         record_link_change(&mut tx, &row.task_id, &row.subject_kind).await?;
+        record_pull_request_link(&mut tx, &row.subject_kind).await?;
         tx.commit().await?;
         Ok(TaskBinding::from(row))
     }
@@ -421,6 +422,7 @@ impl PgTaskBindingDao {
             > 0;
         if changed {
             record_link_change(&mut tx, task_id, subject_kind).await?;
+            record_pull_request_link(&mut tx, subject_kind).await?;
         }
         tx.commit().await?;
         Ok(changed)
@@ -510,6 +512,7 @@ impl PgTaskBindingDao {
             > 0;
         if deleted {
             record_link_change(&mut tx, task_id, subject_kind).await?;
+            record_pull_request_link(&mut tx, subject_kind).await?;
         }
         tx.commit().await?;
         Ok(deleted)
@@ -521,14 +524,20 @@ impl PgTaskBindingDao {
     /// Idempotent: the `active = TRUE` predicate makes re-runs no-ops. Returns
     /// the number of bindings deactivated.
     pub(crate) async fn deactivate_by_task(&self, task_id: &str) -> Result<u64, sqlx::Error> {
-        let result = sqlx::query(
+        let mut tx = self.0.begin().await?;
+        let kinds: Vec<String> = sqlx::query_scalar(
             "UPDATE task_bindings SET active = FALSE, deactivated_at = now() \
-             WHERE task_id = $1 AND active = TRUE",
+             WHERE task_id = $1 AND active = TRUE \
+             RETURNING subject_kind",
         )
         .bind(task_id)
-        .execute(&self.0)
+        .fetch_all(&mut *tx)
         .await?;
-        Ok(result.rows_affected())
+        if kinds.iter().any(|kind| is_pull_request_subject_kind(kind)) {
+            moatless_core::change_feed::pull_requests::record_link_change(&mut tx).await?;
+        }
+        tx.commit().await?;
+        Ok(kinds.len() as u64)
     }
 
     pub(crate) async fn touch_last_event(&self, id: &str) -> Result<(), sqlx::Error> {
@@ -793,6 +802,19 @@ async fn record_link_change(
     Ok(())
 }
 
+/// Tell `pullRequests.subscribeLinkedThreadRefreshes` that a pull request
+/// gained or lost a Task: a write that changes which Tasks a Binding joins,
+/// never one that only changes its subject's state or `watching`.
+async fn record_pull_request_link(
+    tx: &mut sqlx::PgConnection,
+    subject_kind: &str,
+) -> Result<(), sqlx::Error> {
+    if is_pull_request_subject_kind(subject_kind) {
+        moatless_core::change_feed::pull_requests::record_link_change(tx).await?;
+    }
+    Ok(())
+}
+
 #[cfg(all(test, feature = "db-tests"))]
 mod tests {
     use chrono::Utc;
@@ -976,5 +998,27 @@ mod tests {
             .await
             .unwrap();
         assert!(host_changes(&pool).await.unwrap() > moved);
+    }
+
+    /// A client re-reads a pull request's linked threads on this count, so a
+    /// Binding write and a Task closing count and a status refresh does not.
+    /// An `upsert` counts even when it only merges into its row.
+    #[sqlx::test]
+    async fn binding_writes_count_as_link_changes_and_status_refreshes_do_not(pool: PgPool) {
+        use moatless_core::change_feed::pull_requests::link_changes;
+        let dao = PgTaskBindingDao::new(pool.clone());
+        let before = link_changes(&pool).await.unwrap();
+        let bound = dao.upsert(&row(serde_json::json!({}))).await.unwrap();
+        let linked = link_changes(&pool).await.unwrap();
+        assert!(linked > before);
+
+        let raw = serde_json::json!({ "checks_state": "pending" });
+        dao.update_external_status(&bound.id, Some("open"), Some("open"), &raw)
+            .await
+            .unwrap();
+        assert_eq!(link_changes(&pool).await.unwrap(), linked);
+
+        assert_eq!(dao.deactivate_by_task(&bound.task_id).await.unwrap(), 1);
+        assert!(link_changes(&pool).await.unwrap() > linked);
     }
 }

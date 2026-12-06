@@ -19,6 +19,20 @@ async fn the_descriptor_advertises_the_sandbox_status_push() {
     );
 }
 
+/// Without the capability a client polls `pullRequests.linkedThreads` instead
+/// of subscribing to `pullRequests.subscribeLinkedThreadRefreshes`.
+#[tokio::test]
+async fn the_descriptor_advertises_linked_thread_refreshes() {
+    let frame = request("1", "server.getConfig", json!({}));
+    let mut connection = connection();
+    let output = connection.exchange(&frame, &state(), &viewer()).await;
+
+    assert_eq!(
+        output.frames[0]["exit"]["value"]["environment"]["capabilities"]["linkedThreadRefreshes"],
+        json!(true)
+    );
+}
+
 /// `agentStatus` is `optionalKey`, absent whenever the sandbox is down. One
 /// absent answer says nothing; only the capability tells a server that reports
 /// it apart from one that never will.
