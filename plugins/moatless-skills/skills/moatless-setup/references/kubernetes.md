@@ -4,10 +4,10 @@ Use this workflow for an existing shared or production cluster. It requires `kub
 
 ## Prepare
 
-1. Confirm the CLI supports context-pinned operations: `moat k8s status --help` must list `--context`. Rebuild or install the CLI from the matching checkout if it does not. When a handoff exists, use its exact context and Fargate/S3 contract without changing the user's current context:
+1. Run every command from the root of a Moatless checkout at the release you are installing: `install` reads the Helm chart from `k8s/helm/moatless`, or from `--chart`. When a handoff exists, use its exact context and Fargate/S3 contract without changing the user's current context:
 
    ```bash
-   moat k8s preflight \
+   python3 <skill-dir>/scripts/k8s_install.py preflight \
      --namespace <namespace> \
      --context <handoff-context> \
      --compute-mode fargate \
@@ -20,7 +20,7 @@ Use this workflow for an existing shared or production cluster. It requires `kub
 2. When a handoff exists, generate the deployment values directly from it. This validates the schema, context, recorded image tag, domains, S3 bucket, certificate, and backend AWS role:
 
    ```bash
-   moat k8s init \
+   python3 <skill-dir>/scripts/k8s_install.py init \
      --infrastructure-handoff infrastructure-handoff.json \
      --context <handoff-context> \
      --auth local
@@ -29,7 +29,7 @@ Use this workflow for an existing shared or production cluster. It requires `kub
    Without a handoff, determine the provider from preflight (`aks`, `eks`, or `generic`). Confirm the main app domain and wildcard preview domain, then generate the deployment values:
 
    ```bash
-   moat k8s init \
+   python3 <skill-dir>/scripts/k8s_install.py init \
      --provider <aks|eks|generic> \
      --domain <app.example.com> \
      --proxy-domain <preview.example.com> \
@@ -38,7 +38,7 @@ Use this workflow for an existing shared or production cluster. It requires `kub
      --auth local
    ```
 
-   `moat k8s init` accepts only `--auth local`; it creates a complete base file that the login reference updates before installation. If `values.local.yaml` already exists, inspect and preserve it. Do not pass `--force` without explicit authorization to overwrite that file.
+   Pass only `--auth local` to `k8s_install.py init`; it creates a complete base file that the login reference updates before installation. If `values.local.yaml` already exists, inspect and preserve it. Do not pass `--force` without explicit authorization to overwrite that file.
 
 3. Review `values.local.yaml` for the intended domains, ingress class, storage backend, image tag, namespace, and `secrets.create: false`. Keep credentials out of this file.
 
@@ -48,17 +48,17 @@ Preparation is complete when preflight passes and `values.local.yaml` contains t
 
 ## Install and verify
 
-1. Put the required credentials in an uncommitted `.env.local`, or have the user enter them through masked `moat k8s secrets set` prompts. For the AWS handoff, merge the locally generated `.env.infrastructure` into the uncommitted input or pass it directly with `--env-file`; never print it. Never ask the user to paste secrets into chat.
+1. Put the required credentials in an uncommitted `.env.local`, or have the user enter them through masked `k8s_install.py secrets set` prompts. For the AWS handoff, merge the locally generated `.env.infrastructure` into the uncommitted input or pass it directly with `--env-file`; never print it. Never ask the user to paste secrets into chat.
 
 2. Bootstrap the application secret using the auth-configured values file:
 
    ```bash
-   moat k8s secrets bootstrap \
+   python3 <skill-dir>/scripts/k8s_install.py secrets bootstrap \
      --context <handoff-context> \
      --namespace <namespace> \
      --values values.local.yaml \
      --env-file <.env.local-or-.env.infrastructure>
-   moat k8s secrets list \
+   python3 <skill-dir>/scripts/k8s_install.py secrets list \
      --context <handoff-context> \
      --namespace <namespace> \
      --json
@@ -69,13 +69,13 @@ Preparation is complete when preflight passes and `values.local.yaml` contains t
 3. Install the release and wait for rollout:
 
    ```bash
-   moat k8s install \
+   python3 <skill-dir>/scripts/k8s_install.py install \
      --context <handoff-context> \
      --namespace <namespace> \
      --release moatless \
      --values values.local.yaml \
      --wait
-   moat k8s status \
+   python3 <skill-dir>/scripts/k8s_install.py status \
      --context <handoff-context> \
      --namespace <namespace> \
      --release moatless \

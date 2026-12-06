@@ -1,7 +1,7 @@
 # Set all three image tags to the same release before deployment.
 # Requires an external Postgres and the Traefik preview service/CRDs.
 # Minimal EKS values for moatless.
-# Replace placeholders (domains, ACM cert ARN), then `moat k8s install`.
+# Replace placeholders (domains, ACM cert ARN), then `k8s_install.py install`.
 sandboxImage:
   tag: latest
 

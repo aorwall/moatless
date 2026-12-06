@@ -1,7 +1,7 @@
 # Preflight interpretation
 
 ```bash
-moat k8s preflight --context <context> --namespace <namespace> --json
+python3 $S/k8s_install.py preflight --context <context> --namespace <namespace> --json
 kubectl --context <context> cluster-info
 kubectl --context <context> get ingressclass
 kubectl --context <context> get storageclass

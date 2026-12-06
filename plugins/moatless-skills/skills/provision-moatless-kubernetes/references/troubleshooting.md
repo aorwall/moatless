@@ -26,7 +26,7 @@ Resume the failed phase. Do not delete retained data or create a second deployme
 
 ## Moatless install
 
-- `moat k8s init` rejects the handoff: regenerate it with `verify`; never hand-edit away schema or context validation.
+- `k8s_install.py init` (moatless-setup) rejects the handoff: regenerate it with `verify`; never hand-edit away schema or context validation.
 - Sandbox plan rejected: Fargate intentionally blocks `dockerAccess`, EBS/node workspace overrides, node caches, and unequal CPU/memory requests and limits.
 - S3 workspace sync fails: verify backend IRSA, bucket region/name, and S3 object permissions. No Mountpoint CSI pod or PVC should exist in this preset.
 - Preview route unavailable: Traefik must be installed in the application namespace and the proxy Ingress must target its ClusterIP Service there.

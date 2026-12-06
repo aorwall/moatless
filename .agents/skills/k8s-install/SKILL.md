@@ -1,6 +1,6 @@
 ---
 name: k8s-install
-description: "Install Moatless on Kubernetes using moat k8s. Use for a fresh Helm installation, a local cluster (Docker Desktop on macOS, k3d on Linux), AKS or EKS prerequisites, values generation, secrets, and deployment verification."
+description: "Install Moatless on Kubernetes with the moatless-setup plugin's `k8s_install.py`. Use for a fresh Helm installation, a local cluster (Docker Desktop on macOS, k3d on Linux), AKS or EKS prerequisites, values generation, secrets, and deployment verification."
 ---
 
 # Kubernetes installation
@@ -9,16 +9,19 @@ Use an explicit context and namespace throughout. For a cluster on your own
 machine, follow [local cluster](references/provider-local.md). Otherwise read
 [prerequisites](references/prerequisites.md), then the applicable
 [AKS](references/provider-aks.md) or [EKS](references/provider-eks.md) reference.
-The [CLI parser](../../../crates/cli/src/commands/k8s/mod.rs) owns flags and defaults.
+Run every command from the repository root with
+`S=.agents/skills/moatless-setup/scripts`;
+[k8s_install.py](../moatless-setup/scripts/k8s_install.py)
+owns flags and defaults, and `--help` lists them.
 
-1. Run `moat k8s preflight --context <context> --namespace <namespace> --json`.
+1. Run `python3 $S/k8s_install.py preflight --context <context> --namespace <namespace> --json`.
    Resolve failed checks using [preflight checks](references/preflight-checks.md).
    For Fargate, pass the matching `--compute-mode` and `--storage-mode` and use
    the infrastructure handoff; do not apply an EC2 storage recipe.
 2. Generate a values file:
 
    ```bash
-   moat k8s init --context <context> --provider <aks|eks|generic> \
+   python3 $S/k8s_install.py init --context <context> --provider <aks|eks|generic> \
      --namespace <namespace> --sandbox-namespace <sandbox-namespace> \
      --domain <app-domain> --proxy-domain <preview-domain> \
      --tag latest --auth <local|github_app|auth0> --output values.local.yaml
@@ -43,17 +46,17 @@ The [CLI parser](../../../crates/cli/src/commands/k8s/mod.rs) owns flags and def
    prompts, then inspect key names:
 
    ```bash
-   moat k8s secrets bootstrap --context <context> --namespace <namespace> \
+   python3 $S/k8s_install.py secrets bootstrap --context <context> --namespace <namespace> \
      --values values.local.yaml --env-file .env.local
-   moat k8s secrets list --context <context> --namespace <namespace> --json
+   python3 $S/k8s_install.py secrets list --context <context> --namespace <namespace> --json
    ```
 
 5. Install and verify:
 
    ```bash
-   moat k8s install --context <context> --namespace <namespace> \
+   python3 $S/k8s_install.py install --context <context> --namespace <namespace> \
      --values values.local.yaml --wait
-   moat k8s status --context <context> --namespace <namespace> --json
+   python3 $S/k8s_install.py status --context <context> --namespace <namespace> --json
    ```
 
    Verify application login and [manual smoke behavior](../e2e-testing/references/manual-smoke.md).

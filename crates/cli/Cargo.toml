@@ -19,7 +19,6 @@ path = "src/main.rs"
 
 [dependencies]
 moatless-workspace-types = { workspace = true, features = ["schemas"] }
-base64 = { workspace = true }
 chrono = { workspace = true, features = ["serde"] }
 clap = { workspace = true, features = ["derive", "string"] }
 dialoguer = { version = "0.12", features = ["password"] }
@@ -30,19 +29,16 @@ moatless-api-schemas = { workspace = true }
 moatless-types = { workspace = true }
 sandbox-proto = { workspace = true }
 open = "5"
-rand = { workspace = true }
 futures-util = "0.3"
 reqwest = { workspace = true, features = ["json", "rustls", "stream"] }
 serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
-serde_yaml = { workspace = true }
 tempfile = { workspace = true }
 thiserror = { workspace = true }
 tonic = { workspace = true }
 tokio = { workspace = true, features = ["io-std", "io-util", "macros", "process", "rt-multi-thread", "net", "signal"] }
 urlencoding = { workspace = true }
 uuid = { workspace = true, features = ["serde"] }
-which = "8"
 
 [dev-dependencies]
 axum = { workspace = true }

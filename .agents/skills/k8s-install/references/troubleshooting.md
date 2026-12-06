@@ -1,7 +1,7 @@
 # Installation failure diagnosis
 
 ```bash
-moat k8s status --context <context> --namespace <namespace> --json
+python3 $S/k8s_install.py status --context <context> --namespace <namespace> --json
 kubectl --context <context> -n <namespace> get pods,services,ingress
 kubectl --context <context> -n <namespace> get events --sort-by=.lastTimestamp
 kubectl --context <context> -n <namespace> logs <pod> -c <container> --tail=500

@@ -1,6 +1,6 @@
 # Installation secrets
 
-Use `moat k8s secrets bootstrap --context <context> --namespace <namespace>
+Use `python3 $S/k8s_install.py secrets bootstrap --context <context> --namespace <namespace>
 --values values.local.yaml --env-file .env.local` from a local terminal. The values
 file scopes which keys are needed. Bootstrap reads explicit/discovered env files
 or masked prompts; it does not consume unrelated process environment variables.

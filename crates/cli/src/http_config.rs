@@ -21,9 +21,6 @@ pub struct HttpConfig {
     pub api_stream: HttpStreamTimeouts,
     /// `moat login`'s probe for the server's login flow. Prefix `AUTH_PROBE`.
     pub auth_probe: HttpTimeouts,
-    /// `moat docker status`'s health probes of the local stack. Prefix
-    /// `LOCAL_STACK`.
-    pub local_stack: HttpTimeouts,
 }
 
 impl Default for HttpConfig {
@@ -35,7 +32,6 @@ impl Default for HttpConfig {
                 idle: Duration::from_mins(30),
             },
             auth_probe: timeouts(5, 5),
-            local_stack: timeouts(3, 3),
         }
     }
 }
@@ -60,7 +56,6 @@ impl HttpConfig {
                 ),
             },
             auth_probe: read(var, "AUTH_PROBE", d.auth_probe),
-            local_stack: read(var, "LOCAL_STACK", d.local_stack),
         }
     }
 }

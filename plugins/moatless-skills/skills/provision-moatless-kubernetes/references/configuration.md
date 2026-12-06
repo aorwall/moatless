@@ -52,6 +52,6 @@ External DNS has two explicit handoffs. After infrastructure apply, add the ACM 
 }
 ```
 
-The handoff contains identifiers and endpoints, not passwords. `moat k8s init --infrastructure-handoff` validates every field, checks the exact kubectl context, and generates the Fargate/S3 Helm preset with the recorded image tag.
+The handoff contains identifiers and endpoints, not passwords. `k8s_install.py init --infrastructure-handoff` in `$moatless-setup` validates every field, checks the exact kubectl context, and generates the Fargate/S3 Helm preset with the recorded image tag.
 
 `secrets-env` reads the RDS-managed password locally and writes only `DATABASE_URL` to a mode-`0600` file. Never print or commit the file.

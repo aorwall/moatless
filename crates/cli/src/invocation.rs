@@ -135,12 +135,6 @@ async fn run_shared(
             commands::plugins::run(moat, action, json).await?;
         }
         SharedCommands::Tags => commands::info::tags(moat, json).await?,
-        SharedCommands::K8s { action } => {
-            commands::k8s::run(action, json).await?;
-        }
-        SharedCommands::Docker { action } => {
-            commands::docker::run(action, json, cfg.http.local_stack).await?;
-        }
         SharedCommands::User { action } => {
             commands::users::run(moat, action, json).await?;
         }
@@ -183,24 +177,16 @@ async fn run_shared(
 // Helpers
 // ---------------------------------------------------------------------------
 
-/// Every command except these reaches the backend, so it needs an API URL.
+/// Every command except `status` reaches the backend, so it needs an API URL.
 fn needs_server(cmd: &SharedCommands) -> bool {
-    !matches!(
-        cmd,
-        SharedCommands::Status | SharedCommands::K8s { .. } | SharedCommands::Docker { .. }
-    )
+    !matches!(cmd, SharedCommands::Status)
 }
 
 fn is_status_command_standalone(cmd: &StandaloneCommands) -> bool {
     matches!(
         cmd,
         StandaloneCommands::Shared(c)
-            if matches!(
-                **c,
-                SharedCommands::Status
-                    | SharedCommands::K8s { .. }
-                    | SharedCommands::Docker { .. }
-            )
+            if matches!(**c, SharedCommands::Status)
     )
 }
 

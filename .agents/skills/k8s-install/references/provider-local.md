@@ -2,7 +2,7 @@
 
 Follow [the local runbook](../../../../k8s/local/README.md) from top to bottom.
 It replaces steps 1-5 of the skill: the committed
-[values file](../../../../k8s/local/values-local.yaml) needs no `moat k8s init`,
+[values file](../../../../k8s/local/values-local.yaml) needs no `k8s_install.py init`,
 domain, or TLS.
 
 - Pass `--context` to every `kubectl` call and `--kube-context` to every `helm`

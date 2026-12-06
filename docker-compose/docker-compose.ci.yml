@@ -27,7 +27,7 @@ services:
       # live in docker-compose/, which sets the default project name), so the
       # network it creates is `docker-compose_moatless`. The backend attaches
       # sandbox containers to DOCKER_NETWORK, whose base default assumes the
-      # `moat docker install` project (moatless_moatless) — point it at the
+      # `docker_install.py install` project (moatless_moatless) — point it at the
       # network this flow makes, or every sandbox start 404s. Set here so both
       # entry points (playwright-runner.sh and a directly-brought-up stack) get
       # it from one source.

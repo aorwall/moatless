@@ -18,7 +18,7 @@ Bring a fresh Docker Compose or Kubernetes installation to a healthy deployment,
 
    Done when exactly one target is selected. Do not initialize both targets while the decision is open.
 
-2. Read the selected deployment reference completely, then execute only its **Prepare** section:
+2. Read the selected deployment reference completely, then execute only its **Prepare** section. The references run this skill's `scripts/docker_install.py` and `scripts/k8s_install.py`, written `python3 <skill-dir>/scripts/...`; they need Python 3.9+ and nothing beyond the standard library, plus `docker` or `kubectl` and `helm`. `--help` on either lists its flags.
 
    - Docker Compose: `references/docker-compose.md`
    - Kubernetes: `references/kubernetes.md`
@@ -73,7 +73,7 @@ Bring a fresh Docker Compose or Kubernetes installation to a healthy deployment,
 
 - Preserve existing databases, object storage, persistent volumes, and namespaces. Require explicit authorization before any purge, volume deletion, or reinstall that discards data.
 - Keep OIDC client secrets, local passwords, session keys, database credentials, registry tokens, agent credentials, CLI API keys, GitHub PATs, and GitHub App PEM keys out of chat, shell arguments, command output, logs, screenshots, deployment configuration, and commits. Enter secrets only through the intended masked prompt or authenticated browser form.
-- Use one deployment reference per run. Never mix `moat docker` state with Helm or `moat k8s` state.
-- For Kubernetes, pass the named target context to every `moat k8s`, Helm, and kubectl operation. A successful check against the current context does not authorize later commands to rely on it implicitly.
+- Use one deployment reference per run. Never mix `docker_install.py` state with Helm or `k8s_install.py` state.
+- For Kubernetes, pass the named target context to every `k8s_install.py`, Helm, and kubectl operation. A successful check against the current context does not authorize later commands to rely on it implicitly.
 - This skill configures repository credentials and verifies repository access. Leave inbound GitHub PR webhook configuration to the integrations workflow.
 - Hand an established Docker stack to `docker-testing` and an established Kubernetes installation to `sandbox-troubleshooting` for debugging and routine operation.

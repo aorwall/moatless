@@ -1,26 +1,29 @@
 ---
 name: docker-install
-description: "Install Moatless locally with moat docker. Use for first-time Docker Compose setup, preflight, initialization, credentials, and installation verification."
+description: "Install Moatless locally on Docker Compose with the moatless-setup plugin's `docker_install.py`. Use for first-time Docker Compose setup, preflight, initialization, credentials, and installation verification."
 ---
 
 # Docker installation
 
-Use the checkout's CLI or a matching release. The parser and installer in
-[crates/cli/src/commands/docker](../../../crates/cli/src/commands/docker)
-are the authority for flags and readiness checks.
+Run every command from the repository root with
+`S=.agents/skills/moatless-setup/scripts`. The installer,
+[docker_install.py](../moatless-setup/scripts/docker_install.py),
+is the authority for flags and readiness checks; `--help` lists them.
 
-1. Run `moat docker preflight --json`. Resolve failed checks using their hints;
+1. Run `python3 $S/docker_install.py preflight --json`. Resolve failed checks using their hints;
    confirm Compose, ports, disk, and image architecture for this host.
-2. Run `moat docker init --non-interactive --json`. Inspect `keys_missing` and
+2. Run `python3 $S/docker_install.py init --non-interactive --json`. Inspect `keys_missing` and
    `keys_generated`. Init seeds the Compose assets and generates missing system
    keys; it preserves existing values unless overwrite is explicitly selected.
-3. Use `moat docker env list --json` to inspect masked credential status. The
+3. Use `python3 $S/docker_install.py env list --json` to inspect masked credential status. The
    installer requires `CLAUDE_CODE_OAUTH_TOKEN`; obtain it with `claude setup-token`
-   and enter it locally through `moat docker env set CLAUDE_CODE_OAUTH_TOKEN <token>`.
+   and enter it locally at the masked prompt of
+   `python3 $S/docker_install.py env set CLAUDE_CODE_OAUTH_TOKEN`.
    Keep secret values out of chat and logs. Do not replace an existing
    `SECRETS_ENCRYPTION_KEY` to repair an agent login.
-4. Run `moat docker install --pull --wait`, then `moat docker status --json`.
-   Diagnose failed services with `moat docker logs --help` and the service name
+4. Run `python3 $S/docker_install.py install --pull --wait`, then
+   `python3 $S/docker_install.py status --json`. Diagnose failed services with
+   `python3 $S/docker_install.py logs --service <name>` and the service name
    returned by status. Use configured URLs and ports; defaults are in
    [the Compose environment example](../../../docker-compose/.env.example).
 5. Authenticate: `MOATLESS_API_URL=http://localhost:8080 moat login`, then

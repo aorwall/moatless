@@ -118,18 +118,6 @@ pub(super) enum SharedCommands {
     },
     /// List tags
     Tags,
-    /// Kubernetes installation workflow (preflight, init, secrets, install,
-    /// status)
-    K8s {
-        #[command(subcommand)]
-        action: commands::k8s::K8sAction,
-    },
-    /// Docker Compose installation workflow (preflight, init, install, status,
-    /// logs)
-    Docker {
-        #[command(subcommand)]
-        action: commands::docker::DockerAction,
-    },
     /// List users and the provider ids Helm's `auth.users` declares for them
     User {
         #[command(subcommand)]
