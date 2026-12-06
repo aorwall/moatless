@@ -75,13 +75,19 @@ impl AssetUrlError {
 
 /// The URL a resource is reachable at, as `AssetCreateUrlResult` on the wire.
 ///
-/// `workspace-file`/`media-file` name a checkout file served by [`serve`];
-/// `attachment` uses the upload route; existence and access are settled later,
-/// by the request that fetches the file.
+/// `workspace-file`/`media-file`/`draft-workspace-file` name a checkout file
+/// served by [`serve`]; `attachment` uses the upload route; existence and
+/// access are settled later, by the request that fetches the file.
 pub(crate) fn create_url(resource: &Value) -> Result<Value, AssetUrlError> {
     match resource["_tag"].as_str() {
         Some("attachment") => attachment_url(resource),
-        Some("workspace-file" | "media-file") => file_url(resource),
+        Some("workspace-file" | "media-file") => {
+            let thread_id = resource["threadId"]
+                .as_str()
+                .ok_or(AssetUrlError::NotFound)?;
+            file_url(thread_id, resource)
+        }
+        Some("draft-workspace-file") => draft_file_url(resource),
         Some("project-favicon") => Ok(json!({
             "relativeUrl": PROJECT_FAVICON_MISSING_URL,
             "expiresAt": Utc::now().timestamp_millis() + URL_TTL_MS
@@ -137,13 +143,33 @@ fn artifact_version(attachment_id: &str) -> Option<(&str, u32)> {
     Some((artifact_id, version.parse().ok()?))
 }
 
+/// A file named by the `cwd` the client holds rather than a thread id: the
+/// Files panel's and a chat path link's Download.
+///
+/// Only a conversation's nominal worktree names a checkout; a project root
+/// (a thread with no Sandbox yet) or any other path has no file to give.
+fn draft_file_url(resource: &Value) -> Result<Value, AssetUrlError> {
+    let cwd = resource["cwd"].as_str().unwrap_or_default();
+    let Some(thread_id) = nominal_path::task_id_from_cwd(cwd) else {
+        // A project root is a draft thread, expected; anything else is a
+        // `cwd` this backend never issued, logged so the refusal is findable.
+        if !nominal_path::is_project_root(cwd) {
+            warn!(
+                cwd,
+                "Refused a draft-workspace-file outside any nominal worktree"
+            );
+        }
+        return Err(AssetUrlError::NotFound);
+    };
+    file_url(thread_id, resource)
+}
+
 /// A file in the conversation's checkout, whichever tag named it.
 ///
 /// `disposition: "attachment"` mints a download of any file type; anything
 /// else is a preview, limited to [`PREVIEWABLE`].
-fn file_url(resource: &Value) -> Result<Value, AssetUrlError> {
-    let (Some(thread_id), Some(path)) = (resource["threadId"].as_str(), resource["path"].as_str())
-    else {
+fn file_url(thread_id: &str, resource: &Value) -> Result<Value, AssetUrlError> {
+    let Some(path) = resource["path"].as_str() else {
         return Err(AssetUrlError::NotFound);
     };
 
@@ -477,6 +503,52 @@ mod tests {
         let minted =
             create_url(&json!({ "_tag": "attachment", "attachmentId": "a-1" })).expect("minted");
         assert_eq!(minted["relativeUrl"], "/api/v1/uploads/a-1");
+    }
+
+    /// The Files panel and a chat path link name the file by the thread's
+    /// worktree, not its id, and always ask for a download.
+    #[test]
+    fn a_draft_workspace_file_downloads_from_the_threads_checkout() {
+        let draft = |cwd: &str, path: &str| {
+            json!({
+                "_tag": "draft-workspace-file", "cwd": cwd, "path": path,
+                "disposition": "attachment"
+            })
+        };
+        for path in [
+            "scratch/Appendix F.xlsx",
+            "/moatless/tasks/t-1/scratch/Appendix F.xlsx",
+        ] {
+            let minted = create_url(&draft("/moatless/tasks/t-1", path)).expect("a download");
+            assert_eq!(
+                minted["relativeUrl"], "/api/assets/t-1/scratch/Appendix%20F.xlsx?download=1",
+                "{path}"
+            );
+        }
+        for path in ["../etc/passwd", "docs/../../etc/passwd"] {
+            assert!(
+                matches!(
+                    create_url(&draft("/moatless/tasks/t-1", path)),
+                    Err(AssetUrlError::NotFound)
+                ),
+                "{path} was minted"
+            );
+        }
+        // A project root has no checkout, and a path that is no nominal
+        // worktree names nothing this backend issued.
+        for cwd in [
+            "/moatless/workspaces/w-1",
+            "/home/me/repo",
+            "/moatless/tasks/t-1/sub",
+        ] {
+            assert!(
+                matches!(
+                    create_url(&draft(cwd, "a.txt")),
+                    Err(AssetUrlError::NotFound)
+                ),
+                "{cwd} was minted"
+            );
+        }
     }
 
     /// A shown Artifact's page loads from the version's own route, which serves
