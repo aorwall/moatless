@@ -16,5 +16,6 @@ mod streams;
 mod terminal;
 mod thread_reads;
 mod vcs;
+mod workspace_folders;
 
 pub(crate) use methods::methods;

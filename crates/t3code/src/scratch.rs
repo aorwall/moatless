@@ -64,6 +64,7 @@ mod tests {
         ListedWorkspace {
             workspace,
             readable: true,
+            checkouts: Vec::new(),
         }
     }
 

@@ -1284,6 +1284,11 @@ message FileStat {
 //
 // Branch state and refs are per-repository namespaces — one HEAD, one set of
 // branch names — so they answer for the primary repository alone.
+//
+// A request naming `repository`, the directory a repository is cloned to
+// under the workspace, answers for that repository alone at paths relative to
+// it, and echoes the name back: a sandbox built before the field ignores it and
+// answers for the workspace, which the caller then tells by the missing echo.
 
 // The two scopes GetGitDiffPreview returns.
 enum GitDiffScope {
@@ -1306,11 +1311,15 @@ message GetGitDiffFileContentsRequest {
   // The file is gone, so it has no new side; read as empty.
   bool deleted = 6;
   optional string task_id = 7;
+  // See the section comment; paths are then relative to that repository.
+  optional string repository = 8;
 }
 
 message GetGitDiffFileContentsResponse {
   string old_contents = 1;
   string new_contents = 2;
+  // The request's `repository`, echoed; empty for the whole workspace.
+  string repository = 3;
 }
 
 message GetGitDiffPreviewRequest {
@@ -1319,6 +1328,7 @@ message GetGitDiffPreviewRequest {
   optional string base_ref = 1;
   bool ignore_whitespace = 2;
   optional string task_id = 3;
+  optional string repository = 4;
 }
 
 message GetGitDiffPreviewResponse {
@@ -1331,6 +1341,8 @@ message GetGitDiffPreviewResponse {
   // What each repository was compared against. Empty when the workspace holds
   // no repository at all.
   repeated GitRepoRange ranges = 5;
+  // The request's `repository`, echoed; empty for the whole workspace.
+  string repository = 6;
 }
 
 message GitRepoRange {
@@ -1345,6 +1357,7 @@ message GitRepoRange {
 
 message GetGitStatusRequest {
   optional string task_id = 1;
+  optional string repository = 2;
 }
 
 message GetGitStatusResponse {
@@ -1364,6 +1377,8 @@ message GetGitStatusResponse {
   // branch resolved or HEAD is on it. Measured against the default branch, not
   // the upstream `ahead_count` reports, so it survives a push.
   uint32 ahead_of_default_count = 10;
+  // The request's `repository`, echoed; empty for the primary repository.
+  string repository = 11;
 }
 
 message GitWorkingTreeFile {
@@ -1375,6 +1390,7 @@ message GitWorkingTreeFile {
 
 message ListGitRefsRequest {
   optional string task_id = 1;
+  optional string repository = 2;
 }
 
 message ListGitRefsResponse {
@@ -1383,6 +1399,8 @@ message ListGitRefsResponse {
   repeated GitRef refs = 3;
   // The repository has more refs than one response carries.
   bool truncated = 4;
+  // The request's `repository`, echoed; empty for the primary repository.
+  string repository = 5;
 }
 
 message GitRef {

@@ -5,7 +5,7 @@
 //! and adapter callers do not provision through this module; they call
 //! `state.sandbox`.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use serde_json::json;
 
@@ -22,7 +22,7 @@ use moatless_ports::identity::CommitIdentity;
 use moatless_sandbox_runtime::error::SandboxError;
 use moatless_sandbox_runtime::provisioning::{ProvisionRequest, RepoConfig};
 use moatless_workspace_ports::{RepoPlacement, ResolvedWorkspace, WorkspaceResolver};
-use moatless_workspace_types::workspace::{RepoCheckout, derive_mount_name, sanitize_mount_name};
+use moatless_workspace_types::workspace::{RepoCheckout, checkout_mount_names};
 
 // Workspace-sourced run-config builders. A task's run-config comes from its
 // workspace (`build_repo_config_from_workspace` and friends); the repository row
@@ -466,21 +466,15 @@ fn build_repo_checkouts(
             .position(|p| p.repository_id == primary_repository_id)
     });
 
+    let primary_mount = primary_idx.and_then(|i| placements[i].mount_name.as_deref());
     let mut checkouts = Vec::new();
-    let mut used: HashSet<String> = HashSet::new();
-
     if !primary_clone_url.is_empty() {
-        let mount_name = primary_idx
-            .and_then(|i| placements[i].mount_name.as_deref())
-            .and_then(sanitize_mount_name)
-            .unwrap_or_else(|| derive_mount_name(primary_clone_url));
-        used.insert(mount_name.clone());
         checkouts.push(RepoCheckout {
             clone_url: primary_clone_url.to_string(),
             branch: primary_branch.map(str::to_string),
             repository_id: primary_repository_id.to_string(),
             provider: primary_provider.to_string(),
-            mount_name,
+            mount_name: String::new(),
             is_primary: true,
         });
     }
@@ -492,43 +486,31 @@ fn build_repo_checkouts(
         .map(|(_, p)| p)
         .collect();
     secondary.sort_by_key(|p| p.position);
-
+    let mut explicit: Vec<Option<&str>> = Vec::with_capacity(checkouts.len() + secondary.len());
+    if !checkouts.is_empty() {
+        explicit.push(primary_mount);
+    }
     for placement in secondary {
-        let requested = placement
-            .mount_name
-            .as_deref()
-            .and_then(sanitize_mount_name)
-            .unwrap_or_else(|| derive_mount_name(&placement.clone_url));
-        let mount_name = unique_mount_name(requested, &used);
-        used.insert(mount_name.clone());
+        explicit.push(placement.mount_name.as_deref());
         checkouts.push(RepoCheckout {
             clone_url: placement.clone_url.clone(),
             branch: placement.branch.clone(),
             repository_id: placement.repository_id.clone(),
             provider: placement.provider.clone(),
-            mount_name,
+            mount_name: String::new(),
             is_primary: false,
         });
     }
 
-    checkouts
-}
-
-/// Suffix a mount name until it no longer collides with an already-claimed one.
-///
-/// Two placements can derive the same name (two repos both called `api`, or one
-/// repo placed twice on different branches); the DB's uniqueness index only
-/// covers explicitly-set names.
-fn unique_mount_name(requested: String, used: &HashSet<String>) -> String {
-    if !used.contains(&requested) {
-        return requested;
+    let names = checkout_mount_names(
+        explicit
+            .into_iter()
+            .zip(checkouts.iter().map(|checkout| checkout.clone_url.as_str())),
+    );
+    for (checkout, name) in checkouts.iter_mut().zip(names) {
+        checkout.mount_name = name;
     }
-    // `used.len() + 2` candidates always contain a free one: there are only
-    // `used.len()` taken names.
-    (2..=used.len() + 2)
-        .map(|n| format!("{requested}-{n}"))
-        .find(|candidate| !used.contains(candidate))
-        .unwrap_or(requested)
+    checkouts
 }
 
 /// A run-config with only the repo name — used when a task unexpectedly has no

@@ -16,6 +16,7 @@ fn preview(ranges: Vec<GitRepoRange>) -> GetGitDiffPreviewResponse {
         branch_diff: "committed".into(),
         branch_truncated: true,
         ranges,
+        repository: String::new(),
     }
 }
 
@@ -35,6 +36,7 @@ fn listing(refs: Vec<GitRef>) -> ListGitRefsResponse {
         has_primary_remote: true,
         refs,
         truncated: false,
+        repository: String::new(),
     }
 }
 
@@ -392,6 +394,7 @@ async fn an_unavailable_git_host_is_surfaced_not_swallowed() {
 fn a_status_snapshot_carries_both_halves_the_contract_wants() {
     let snapshot = status_snapshot(
         &GetGitStatusResponse {
+            repository: String::new(),
             is_repo: true,
             ref_name: "feature".into(),
             is_default_ref: false,
@@ -870,5 +873,93 @@ async fn an_unreadable_task_is_never_resolved() {
         bound.resolved().is_empty(),
         "resolved a binding before authorizing the viewer: {:?}",
         bound.resolved()
+    );
+}
+
+// -- bound_to_checkout: which bound pull requests a checkout shows ---------
+
+struct NoSandboxes;
+
+#[async_trait]
+impl SandboxConnector for NoSandboxes {
+    async fn sandbox_client(
+        &self,
+        task_id: &str,
+    ) -> Result<sandbox_proto::client::SandboxClient, SandboxError> {
+        Err(SandboxError::NotReady(task_id.to_string()))
+    }
+}
+
+fn placed(
+    mount_name: &str,
+    is_primary: bool,
+) -> moatless_workspaces::workspace::models::PlacedCheckout {
+    moatless_workspaces::workspace::models::PlacedCheckout {
+        repository_id: format!("repo-{mount_name}"),
+        name: mount_name.to_string(),
+        mount_name: mount_name.to_string(),
+        remote_url: format!("git@github.com:acme/{mount_name}.git"),
+        is_primary,
+    }
+}
+
+fn bound_in(repository: &str, number: u64) -> BoundPullRequest {
+    BoundPullRequest {
+        repository: repository.into(),
+        ..numbered_bound_pr(number, "open")
+    }
+}
+
+async fn bound_numbers(cwd: &str) -> Vec<u64> {
+    let mut conversations = MockConversationDao::new();
+    conversations
+        .expect_readable_by_id()
+        .returning(|_, task_id| {
+            let mut conversation = crate::dao::running_conversation(task_id);
+            conversation.workspace_id = Some("ws-1".into());
+            Ok(Some(conversation))
+        });
+    let mut workspaces = MockWorkspaceListing::new();
+    workspaces
+        .expect_checkouts()
+        .returning(|_, _| Ok(vec![placed("api", true), placed("web", false)]));
+    let pull_requests = StubBoundPullRequests::new(vec![
+        ("task-1".into(), bound_in("acme/api", 1)),
+        ("task-1".into(), bound_in("Acme/Web", 2)),
+    ]);
+    let reads = StatusReads {
+        conversations: &conversations,
+        workspaces: &workspaces,
+        sandboxes: &NoSandboxes,
+        pull_requests: &pull_requests,
+    };
+    let checkout = workspace::addressed_checkout(&conversations, &viewer(), cwd)
+        .await
+        .expect("an addressable checkout");
+    bound_to_checkout(&reads, &viewer(), &checkout)
+        .await
+        .expect("the bindings are read")
+        .into_iter()
+        .map(|pr| pr.number)
+        .collect()
+}
+
+/// A repository section shows only the pull requests opened against its own
+/// remote; the thread's worktree keeps every binding.
+#[tokio::test]
+async fn a_repository_checkout_shows_only_its_own_repositorys_pull_requests() {
+    assert_eq!(bound_numbers("/moatless/tasks/task-1/web").await, [2]);
+    assert_eq!(bound_numbers("/moatless/tasks/task-1/api").await, [1]);
+    assert_eq!(bound_numbers("/moatless/tasks/task-1").await, [1, 2]);
+}
+
+/// A directory the Workspace places no repository at matches no binding,
+/// rather than borrowing the Task's.
+#[tokio::test]
+async fn a_directory_the_workspace_places_nothing_at_shows_no_pull_request() {
+    assert!(
+        bound_numbers("/moatless/tasks/task-1/docs")
+            .await
+            .is_empty()
     );
 }

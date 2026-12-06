@@ -111,6 +111,7 @@ pub(super) fn workspace(id: &str, name: &str) -> ListedWorkspace {
     ListedWorkspace {
         readable: true,
         workspace,
+        checkouts: Vec::new(),
     }
 }
 

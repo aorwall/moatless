@@ -6,6 +6,7 @@ use super::model::default_model_selection;
 use super::scalar::non_empty;
 use super::scalar::timestamp;
 use crate::nominal_path;
+use crate::task_folders;
 use moatless_workspace_types::schemas::workspace::ScriptConfig;
 use moatless_workspaces::workspace::models::{
     ListedWorkspace, Workspace, WorkspaceIcon, WorkspaceSource,
@@ -37,7 +38,7 @@ pub(crate) fn is_script_icon(icon: &str) -> bool {
 /// project is absent is dropped by the client in silence.
 pub(crate) fn project(listed: &ListedWorkspace) -> Value {
     let workspace = &listed.workspace;
-    json!({
+    let mut project = json!({
         "id": workspace.id,
         // `workspaces.name` is NOT NULL but not non-empty, and the contract
         // refuses a blank title. An unnamed workspace would take the whole
@@ -71,7 +72,15 @@ pub(crate) fn project(listed: &ListedWorkspace) -> Value {
         "scriptsEditable": listed.readable && !is_git_synced(workspace) && !workspace.deleted,
         "createdAt": timestamp(workspace.created_at),
         "updatedAt": timestamp(workspace.updated_at)
-    })
+    });
+    // `checkouts` is empty for the widened half, so it tracks nothing.
+    if let (Some(fields), Some(tracked)) = (
+        project.as_object_mut(),
+        task_folders::tracked_folders(&workspace.id, &listed.checkouts),
+    ) {
+        fields.insert("trackedFolders".to_string(), tracked);
+    }
+    project
 }
 
 /// The colours a `ProjectIconOverride` may name, from `ProjectIconColor` in the

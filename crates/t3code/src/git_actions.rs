@@ -18,6 +18,7 @@ use crate::nominal_path;
 use crate::ports::{
     BoundPullRequestSource, PullRequestError, ResolvedPullRequest, ThreadCommandSink, ThreadTurn,
 };
+use crate::task_folders;
 use crate::workspace;
 use crate::workspace::WorkspaceAccessError;
 use crate::workspace_listing::WorkspaceListing;
@@ -117,12 +118,14 @@ pub async fn run_stacked_action(
     // The action commits, pushes and opens PRs, so reading is not enough: the
     // viewer must control the Task. Control and not write, because a controller
     // reaches the same three things from a shell with `git` and `gh`.
-    let task_id = workspace::written_conversation(conversations, viewer, &cwd)
+    let checkout = workspace::written_checkout(conversations, viewer, &cwd)
         .await
         .map_err(ActionError::Access)?;
+    let task_id = checkout.task_id;
 
     let text = compose_message(
         &action,
+        checkout.repository.as_deref(),
         commit_message.as_deref(),
         feature_branch,
         &file_paths,
@@ -166,8 +169,12 @@ fn is_known_action(action: &str) -> bool {
 /// The message a button press becomes: a plain-English request for the agent to
 /// run the git action, carrying whatever the toolbar collected — a hand-written
 /// commit subject, a new-branch choice, a narrowed set of files.
+///
+/// `repository` names the directory of one repository in a multi-repository
+/// Task, whose section the button was pressed in; file paths are then its own.
 fn compose_message(
     action: &str,
+    repository: Option<&str>,
     commit_message: Option<&str>,
     feature_branch: bool,
     file_paths: &[String],
@@ -184,6 +191,9 @@ fn compose_message(
     use std::fmt::Write as _;
 
     let mut message = format!("Please {verb}");
+    if let Some(repository) = repository {
+        let _ = write!(message, " in the `{repository}` repository");
+    }
     if feature_branch {
         message.push_str(", creating a new feature branch for the commit");
     }
@@ -352,13 +362,29 @@ async fn repository_for_cwd(
     viewer: &ScopeContext,
     cwd: &str,
 ) -> Result<String, PullRequestError> {
+    let failed = |error: sqlx::Error| PullRequestError::Failed(error.to_string());
     let workspace_id = if let Some(id) = nominal_path::workspace_id_from_project_root(cwd) {
         id.to_string()
-    } else if let Some(task_id) = nominal_path::task_id_from_cwd(cwd) {
+    } else if let Some((task_id, repository)) = nominal_path::checkout_from_cwd(cwd) {
+        if let Some(repository) = repository {
+            // One repository of a multi-repository Task resolves against
+            // itself, not the primary.
+            return task_folders::placed_checkout(
+                conversations,
+                workspaces,
+                viewer,
+                task_id,
+                repository,
+            )
+            .await
+            .map_err(failed)?
+            .map(|checkout| checkout.repository_id)
+            .ok_or(PullRequestError::NotFound);
+        }
         conversations
             .readable_by_id(viewer, task_id)
             .await
-            .map_err(|error| PullRequestError::Failed(error.to_string()))?
+            .map_err(failed)?
             .and_then(|conversation| conversation.workspace_id)
             .ok_or(PullRequestError::NotFound)?
     } else {
@@ -852,23 +878,23 @@ mod tests {
     #[test]
     fn each_action_composes_a_message_that_names_the_git_work() {
         assert_eq!(
-            compose_message("commit", None, false, &[]),
+            compose_message("commit", None, None, false, &[]),
             "Please commit the current changes."
         );
         assert_eq!(
-            compose_message("push", None, false, &[]),
+            compose_message("push", None, None, false, &[]),
             "Please push the current branch to its remote."
         );
         assert_eq!(
-            compose_message("create_pr", None, false, &[]),
+            compose_message("create_pr", None, None, false, &[]),
             "Please open a pull request for the current changes."
         );
         assert_eq!(
-            compose_message("commit_push", None, false, &[]),
+            compose_message("commit_push", None, None, false, &[]),
             "Please commit the current changes and push them to the remote."
         );
         assert_eq!(
-            compose_message("commit_push_pr", None, false, &[]),
+            compose_message("commit_push_pr", None, None, false, &[]),
             "Please commit the current changes, push them, and open a pull request."
         );
     }
@@ -877,6 +903,7 @@ mod tests {
     fn a_composed_message_carries_the_branch_choice_files_and_commit_subject() {
         let message = compose_message(
             "commit",
+            None,
             Some("Fix the flaky test"),
             true,
             &["src/a.rs".to_string(), "src/b.rs".to_string()],
@@ -884,6 +911,16 @@ mod tests {
         assert!(message.contains("creating a new feature branch"));
         assert!(message.contains("Only stage these files: src/a.rs, src/b.rs"));
         assert!(message.ends_with("Use this commit message:\n\nFix the flaky test"));
+    }
+
+    /// Pressed in one repository's section of a multi-repository Task, the
+    /// request names that repository, so the agent does not act on another.
+    #[test]
+    fn a_repository_section_names_its_repository_in_the_request() {
+        assert_eq!(
+            compose_message("push", Some("web"), None, false, &[]),
+            "Please push the current branch to its remote in the `web` repository."
+        );
     }
 
     #[test]

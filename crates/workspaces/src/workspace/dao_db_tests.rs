@@ -11,7 +11,8 @@ use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_workspace_types::workspace::{WorkspaceKind, WorkspaceSource};
 use sqlx::PgPool;
 
-use crate::test_support::{make_workspace_repo_row, make_workspace_row};
+use crate::repository::dao::{PgRepositoryDao, RepositoryDao};
+use crate::test_support::{make_repository_row, make_workspace_repo_row, make_workspace_row};
 use crate::workspace::dao::{PgWorkspaceDao, WorkspaceDao};
 use crate::workspace::models::{UpdateOutcome, WorkspacePatch};
 
@@ -435,6 +436,64 @@ async fn readable_repositories_lists_every_placement_primary_first(pool: PgPool)
         .await
         .unwrap();
     assert!(stranger.is_empty());
+}
+
+/// The rows `checkout_mount_names` names in checkout order, without a
+/// deleted repository, which a sandbox does not clone.
+#[sqlx::test]
+async fn checkout_placements_come_primary_first_with_their_repository(pool: PgPool) {
+    let repositories = PgRepositoryDao(pool.clone());
+    for id in ["repo-a", "repo-b", "repo-gone"] {
+        repositories
+            .insert(&make_repository_row(id, "user-1"))
+            .await
+            .unwrap();
+    }
+    assert!(
+        repositories
+            .soft_delete("repo-gone", &scope_ctx("user-1"))
+            .await
+            .unwrap()
+    );
+    let dao = PgWorkspaceDao(pool.clone());
+    dao.insert_workspace(&make_workspace_row("ws-1", "user-1"))
+        .await
+        .unwrap();
+    for (id, repository, primary, position) in [
+        ("wsr-a", "repo-a", false, 0),
+        ("wsr-gone", "repo-gone", false, 1),
+        ("wsr-b", "repo-b", true, 2),
+    ] {
+        dao.add_repo(
+            &make_workspace_repo_row(id, "ws-1", repository, primary, position),
+            &scope_ctx("user-1"),
+        )
+        .await
+        .unwrap();
+    }
+
+    let rows = dao
+        .find_checkout_placements(&["ws-1".to_string()])
+        .await
+        .unwrap();
+
+    let placed: Vec<(&str, &str, bool)> = rows
+        .iter()
+        .map(|row| {
+            (
+                row.repository_id.as_str(),
+                row.remote_url.as_str(),
+                row.is_primary,
+            )
+        })
+        .collect();
+    assert_eq!(
+        placed,
+        [
+            ("repo-b", "https://github.com/test/repo-b.git", true),
+            ("repo-a", "https://github.com/test/repo-a.git", false),
+        ]
+    );
 }
 
 /// The Script read a Task's scope authorizes: any viewer's, empty for a

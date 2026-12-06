@@ -150,7 +150,31 @@ pub async fn diff_preview(
     ignore_whitespace: bool,
 ) -> DiffPreview {
     let repos = git::discover_git_repos(workspace_dir).await;
+    diff_preview_of(&repos, base_ref, ignore_whitespace).await
+}
 
+/// The repository cloned to `name` under `workspace_dir`, as a scope of its
+/// own: an empty prefix, so what is read from it names paths relative to it.
+///
+/// `None` for a name that is not one of the workspace's repositories, which
+/// also refuses one that would leave `workspace_dir`.
+pub async fn repository_scope(workspace_dir: &str, name: &str) -> Option<GitRepo> {
+    git::discover_git_repos(workspace_dir)
+        .await
+        .into_iter()
+        .find(|repo| repo.prefix == name)
+        .map(|repo| GitRepo {
+            abs_path: repo.abs_path,
+            prefix: String::new(),
+        })
+}
+
+/// [`diff_preview`] over `repos` alone.
+pub async fn diff_preview_of(
+    repos: &[GitRepo],
+    base_ref: Option<&str>,
+    ignore_whitespace: bool,
+) -> DiffPreview {
     // Repositories are read concurrently, then joined in `repos` order.
     let branches: Vec<_> = repos
         .iter()
@@ -161,7 +185,7 @@ pub async fn diff_preview(
         let mut working_tree = PatchBuilder::new(WORKING_TREE_PATCH_MAX_BYTES);
         // Serial so a repository past a full budget is never read: everything
         // it pushed would be dropped.
-        for repo in &repos {
+        for repo in repos {
             if working_tree.is_full() {
                 break;
             }
@@ -826,12 +850,21 @@ pub async fn diff_file_contents(
     request: &DiffFileRequest<'_>,
 ) -> Result<(String, String), DiffFileError> {
     let repos = git::discover_git_repos(workspace_dir).await;
+    diff_file_contents_in(workspace_dir, &repos, request).await
+}
+
+/// [`diff_file_contents`] over `repos` alone, with paths relative to `root`.
+pub async fn diff_file_contents_in(
+    root: &str,
+    repos: &[GitRepo],
+    request: &DiffFileRequest<'_>,
+) -> Result<(String, String), DiffFileError> {
     let named = if request.deleted {
         request.old_path
     } else {
         request.new_path
     };
-    let repo = repo_holding(&repos, named).ok_or_else(|| {
+    let repo = repo_holding(repos, named).ok_or_else(|| {
         DiffFileError::Refused(format!(
             "{named} is not inside a repository in this workspace."
         ))
@@ -847,7 +880,7 @@ pub async fn diff_file_contents(
     };
     let new = match (request.deleted, request.scope) {
         (true, _) => String::new(),
-        (false, DiffScope::WorkingTree) => on_disk(workspace_dir, request.new_path).await?,
+        (false, DiffScope::WorkingTree) => on_disk(root, request.new_path).await?,
         (false, DiffScope::Branch) => blob_at(repo, "HEAD", request.new_path).await?,
     };
     Ok((old, new))

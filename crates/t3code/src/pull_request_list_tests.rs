@@ -128,6 +128,7 @@ fn project(id: &str, name: &str) -> moatless_workspaces::workspace::models::List
     moatless_workspaces::workspace::models::ListedWorkspace {
         readable: true,
         workspace,
+        checkouts: Vec::new(),
     }
 }
 

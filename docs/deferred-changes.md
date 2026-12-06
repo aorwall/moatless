@@ -892,6 +892,14 @@ of its own.
 | Every V2 command is translated into the V1 command union before it runs | `crates/t3code/src/v2_commands.rs::translate` rewrites each command into the `thread.*` union `crates/t3code/src/commands.rs::dispatch` parses, which no client sends any more | When a V2 command needs a field the V1 union cannot carry, or the next change that adds a command: parse the V2 union in `commands.rs` directly and delete the translation |
 | The shell row and the thread carry two keys the contract does not declare | `crates/t3code/src/projection/shell.rs::conversation_row` emits `latestTurn` and `session`; `UNDECLARED_CARRYOVER` in `crates/t3code/src/projection/tests/contract.rs` lets exactly these two through. The client decoder ignores them | When the contract drops or renames either, or when a snapshot's size matters: about 15 tests in `projection/tests/shell.rs` assert on them and have to move to `status`, `activeRunId` and `lastError` |
 
+## Multi-repository projects in T3
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A repository cloned at runtime is not a task folder repository | `crates/t3code/src/task_folders.rs::task_folder` reads the Workspace's stored placements only, so a clone the agent makes, or a placement added after the sandbox started, is missing or listed early. `workspace.addTaskFolderRepository` and `workspace.scanFolders` stay in `DECLARED` (`crates/t3code/src/rpc/dispatch/methods.rs`) | When a person asks to see a repository the agent cloned, or to add one from T3. Then ask the running sandbox which repositories it discovered, and serve `scanFolders` from that |
+| A multi-repository thread's own status reads the primary repository | `crates/t3code/src/review.rs::read_status` with no `repository` asks for the sandbox's primary checkout, so the thread header's branch and ahead counts are the primary's, while each repository section has its own | When the header is seen to mislead about a secondary repository. Then aggregate the sections' working-tree counts for the task folder |
+| File reads do not take a repository worktree | `projects.readFile`, `projects.listEntries` and `projects.searchContents` resolve a `cwd` with `crate::workspace::addressed_conversation`, which refuses `/moatless/tasks/<task>/<repository>` | When the client sends a repository worktree as the `cwd` of a file read. Then resolve it with `addressed_checkout` and join the repository to the path |
+
 ## Linear issues in T3
 
 | Deferred | Anchor | Entry condition |

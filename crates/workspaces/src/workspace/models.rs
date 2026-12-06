@@ -204,6 +204,33 @@ pub struct ListedWorkspaceRow {
 pub struct ListedWorkspace {
     pub workspace: Workspace,
     pub readable: bool,
+    /// Where each repository sits in a sandbox, primary first; empty for the
+    /// widened half, which may not read the Workspace's configuration.
+    pub checkouts: Vec<PlacedCheckout>,
+}
+
+/// One repository a Workspace places, at the directory a sandbox clones it to.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PlacedCheckout {
+    pub repository_id: String,
+    /// The repository's own name.
+    pub name: String,
+    /// The directory under `WORKSPACE_DIR`, from
+    /// [`moatless_workspace_types::workspace::checkout_mount_names`].
+    pub mount_name: String,
+    pub remote_url: String,
+    pub is_primary: bool,
+}
+
+/// A placement row with its repository's fields, before mount names are given.
+#[derive(sqlx::FromRow, Debug, Clone)]
+pub struct CheckoutPlacementRow {
+    pub workspace_id: String,
+    pub repository_id: String,
+    pub repository_name: String,
+    pub remote_url: String,
+    pub mount_name: Option<String>,
+    pub is_primary: bool,
 }
 
 impl TryFrom<ListedWorkspaceRow> for ListedWorkspace {
@@ -213,6 +240,7 @@ impl TryFrom<ListedWorkspaceRow> for ListedWorkspace {
         Ok(Self {
             workspace: Workspace::try_from(row.workspace)?,
             readable: row.readable,
+            checkouts: Vec::new(),
         })
     }
 }

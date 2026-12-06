@@ -4,8 +4,8 @@ use async_trait::async_trait;
 use sqlx::AssertSqlSafe;
 
 use super::models::{
-    ListedWorkspace, ListedWorkspaceRow, ScriptConfig, UpdateOutcome, Workspace, WorkspacePatch,
-    WorkspaceRepo, WorkspaceRepoRow, WorkspaceRow, encode_column,
+    CheckoutPlacementRow, ListedWorkspace, ListedWorkspaceRow, ScriptConfig, UpdateOutcome,
+    Workspace, WorkspacePatch, WorkspaceRepo, WorkspaceRepoRow, WorkspaceRow, encode_column,
 };
 use moatless_core::change_feed::listing;
 use moatless_core::db::DbPool;
@@ -102,6 +102,17 @@ pub(crate) trait WorkspaceDao: Send + Sync {
         &self,
         workspace_ids: &[String],
     ) -> Result<Vec<WorkspaceRepo>, sqlx::Error>;
+
+    /// The placements of these workspaces a sandbox can clone, each with its
+    /// repository's name and remote, ordered by workspace, primary first, then
+    /// `position`. Unscoped: callers pass only ids the viewer may read.
+    ///
+    /// A placement whose repository is gone or has no remote is left out, as
+    /// provisioning leaves it out of the checkouts.
+    async fn find_checkout_placements(
+        &self,
+        workspace_ids: &[String],
+    ) -> Result<Vec<CheckoutPlacementRow>, sqlx::Error>;
 
     /// The workspace's primary repo placement (the diff/PR/AGENTS.md target),
     /// falling back to the lowest-`position` repo when none is flagged primary.
@@ -405,6 +416,28 @@ impl WorkspaceDao for PgWorkspaceDao {
             "SELECT id, name FROM workspaces WHERE id = ANY($1) AND (deleted IS NULL OR deleted = false)",
         )
         .bind(ids)
+        .fetch_all(&self.0)
+        .await
+    }
+
+    async fn find_checkout_placements(
+        &self,
+        workspace_ids: &[String],
+    ) -> Result<Vec<CheckoutPlacementRow>, sqlx::Error> {
+        if workspace_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        sqlx::query_as(
+            r#"SELECT r.workspace_id, r.repository_id, p.name AS repository_name,
+                      p.remote_url, r.mount_name, r.is_primary
+               FROM workspace_repos r
+               JOIN repositories p ON p.id = r.repository_id
+               WHERE r.workspace_id = ANY($1)
+               AND (p.deleted IS NULL OR p.deleted = false)
+               AND p.remote_url IS NOT NULL AND p.remote_url <> ''
+               ORDER BY r.workspace_id ASC, r.is_primary DESC, r.position ASC, r.id ASC"#,
+        )
+        .bind(workspace_ids)
         .fetch_all(&self.0)
         .await
     }

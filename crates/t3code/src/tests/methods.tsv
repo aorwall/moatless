@@ -141,4 +141,8 @@ vcs.pull	orchestration:operate	declared
 vcs.refreshStatus	orchestration:read	detached
 vcs.removeWorktree	orchestration:operate	declared
 vcs.switchRef	orchestration:operate	session
+workspace.addTaskFolderRepository	orchestration:operate	declared
+workspace.listFolders	orchestration:read	detached
+workspace.scanFolders	orchestration:read	declared
+workspace.taskFolder	orchestration:read	detached
 worktreeSetup.cancel	orchestration:operate	session

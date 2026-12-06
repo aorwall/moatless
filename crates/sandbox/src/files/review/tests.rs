@@ -193,6 +193,60 @@ mod against_git {
         );
     }
 
+    /// One repository of several, read as its own scope: its patch, status
+    /// and file reads name paths relative to it, and a name that is not one
+    /// of the workspace's repositories is no scope at all.
+    #[tokio::test]
+    async fn a_repository_scope_reads_one_repository_at_its_own_paths() {
+        let workspace = workspace();
+        let other = workspace.path().join("other");
+        std::fs::create_dir(&other).expect("a second repo dir");
+        git(&other, &["init", "--initial-branch=main", "-q"]);
+        std::fs::write(other.join("elsewhere.txt"), "x\n").expect("a file");
+        git(&other, &["add", "-A"]);
+        git(&other, &["commit", "-qm", "init"]);
+        std::fs::write(other.join("elsewhere.txt"), "y\n").expect("an edit");
+
+        let repo = repository_scope(root(&workspace), "repo")
+            .await
+            .expect("`repo` is one of the workspace's repositories");
+        let preview = diff_preview_of(std::slice::from_ref(&repo), None, false).await;
+        assert!(
+            preview
+                .working_tree
+                .diff
+                .contains("diff --git a/tracked.txt b/tracked.txt"),
+            "paths are relative to the repository: {}",
+            preview.working_tree.diff
+        );
+        assert!(!preview.working_tree.diff.contains("elsewhere.txt"));
+
+        let status = status(&repo.abs_path, &repo.abs_path).await;
+        assert_eq!(status.ref_name.as_deref(), Some("feature"));
+        assert!(
+            status
+                .working_tree_files
+                .iter()
+                .any(|file| file.path == "tracked.txt")
+        );
+
+        let (old, new) = diff_file_contents_in(
+            &repo.abs_path,
+            std::slice::from_ref(&repo),
+            &file_request(DiffScope::WorkingTree, "tracked.txt"),
+        )
+        .await
+        .expect("both sides read");
+        assert_eq!((old.as_str(), new.as_str()), ("one\ntwo\n", "one\nTWO\n"));
+
+        assert!(
+            repository_scope(root(&workspace), "missing")
+                .await
+                .is_none()
+        );
+        assert!(repository_scope(root(&workspace), "..").await.is_none());
+    }
+
     fn file_request(scope: DiffScope, path: &str) -> DiffFileRequest<'_> {
         DiffFileRequest {
             scope,

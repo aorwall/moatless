@@ -25,7 +25,7 @@ async fn a_scripts_update_is_rejected_toward_the_git_file() {
 
 #[tokio::test]
 async fn project_fields_owned_by_moatless_are_refused() {
-    for field in ["title", "workspaceRoot", "faviconPath"] {
+    for field in ["title", "workspaceRoot", "faviconPath", "trackFolders"] {
         let (result, _) = dispatch_against(
             conversations(None),
             json!({

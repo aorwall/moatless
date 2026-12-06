@@ -139,8 +139,61 @@ pub(crate) async fn addressed_conversation(
     cwd: &str,
 ) -> Result<String, WorkspaceAccessError> {
     let task_id = addressable_task_id(cwd)?;
+    admitted(conversations, viewer, &task_id).await
+}
+
+/// The checkout a `cwd` names: a conversation's whole worktree, or the one
+/// repository [`nominal_path::repository_worktree`] places inside it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct AddressedCheckout {
+    pub task_id: String,
+    /// The directory the repository is cloned to; `None` for the worktree.
+    pub repository: Option<String>,
+}
+
+/// [`addressed_conversation`] for a caller that also answers for one
+/// repository of a multi-repository Task. Whether that directory holds a
+/// repository is the Sandbox's to say.
+pub(crate) async fn addressed_checkout(
+    conversations: &dyn ConversationDao,
+    viewer: &ScopeContext,
+    cwd: &str,
+) -> Result<AddressedCheckout, WorkspaceAccessError> {
+    if nominal_path::is_project_root(cwd) {
+        return Err(WorkspaceAccessError::NoWorktree);
+    }
+    let (task_id, repository) =
+        nominal_path::checkout_from_cwd(cwd).ok_or(WorkspaceAccessError::Unaddressable)?;
+    Ok(AddressedCheckout {
+        task_id: admitted(conversations, viewer, task_id).await?,
+        repository: repository.map(str::to_string),
+    })
+}
+
+/// [`addressed_checkout`], then [`written_conversation`]'s write check.
+pub(crate) async fn written_checkout(
+    conversations: &dyn ConversationDao,
+    viewer: &ScopeContext,
+    cwd: &str,
+) -> Result<AddressedCheckout, WorkspaceAccessError> {
+    let checkout = addressed_checkout(conversations, viewer, cwd).await?;
+    if !conversations
+        .writes_conversation(viewer, &checkout.task_id)
+        .await?
+    {
+        return Err(WorkspaceAccessError::NoWrite);
+    }
+    Ok(checkout)
+}
+
+/// `task_id`, once this viewer may read it and it has a worktree.
+async fn admitted(
+    conversations: &dyn ConversationDao,
+    viewer: &ScopeContext,
+    task_id: &str,
+) -> Result<String, WorkspaceAccessError> {
     let conversation = conversations
-        .readable_by_id(viewer, &task_id)
+        .readable_by_id(viewer, task_id)
         .await?
         .ok_or(WorkspaceAccessError::Unaddressable)?;
     match conversation.sandbox_desired_state() {

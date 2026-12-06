@@ -429,12 +429,12 @@ impl ProtocolSession {
         let Some(cwd) = workspace_cwd(payload.cwd.as_deref()) else {
             return self.streams.start(&id, None);
         };
-        let conversations = state.reads.conversations_arc();
+        let reads = state.reads.clone();
         let sandboxes = state.sandboxes.clone();
         let pull_requests = state.pull_requests.clone();
         let viewer = viewer_scope(&identity);
         self.streams.start_produced(&id, None, move |sink| {
-            watch::watch_vcs_status(sink, cwd, conversations, sandboxes, pull_requests, viewer)
+            watch::watch_vcs_status(sink, cwd, reads, sandboxes, pull_requests, viewer)
         })
     }
 }

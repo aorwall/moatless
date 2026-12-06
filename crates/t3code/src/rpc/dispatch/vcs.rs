@@ -301,6 +301,7 @@ pub(super) async fn vcs_refresh_status(request: Request<VcsStatusInput>) -> Vec<
     };
     match review::status_result(
         state.reads.conversations(),
+        state.reads.workspaces(),
         state.sandboxes.as_ref(),
         state.pull_requests.as_ref(),
         &viewer_scope(&identity),

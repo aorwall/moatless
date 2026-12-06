@@ -1,7 +1,7 @@
 use async_trait::async_trait;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspaces::workspace::Workspaces;
-use moatless_workspaces::workspace::models::ListedWorkspace;
+use moatless_workspaces::workspace::models::{ListedWorkspace, PlacedCheckout};
 
 /// The Workspace reads a T3 answer is built from, over
 /// [`moatless_workspaces::workspace::Workspaces`].
@@ -28,6 +28,14 @@ pub trait WorkspaceListing: Send + Sync {
         ctx: &ScopeContext,
         workspace_id: &str,
     ) -> Result<Option<String>, sqlx::Error>;
+
+    /// Where a sandbox clones each repository the Workspace places, primary
+    /// first; empty when the viewer cannot be shown the Workspace.
+    async fn checkouts(
+        &self,
+        ctx: &ScopeContext,
+        workspace_id: &str,
+    ) -> Result<Vec<PlacedCheckout>, sqlx::Error>;
 }
 
 #[async_trait]
@@ -46,5 +54,13 @@ impl WorkspaceListing for Workspaces {
         workspace_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
         self.readable_primary_repository(ctx, workspace_id).await
+    }
+
+    async fn checkouts(
+        &self,
+        ctx: &ScopeContext,
+        workspace_id: &str,
+    ) -> Result<Vec<PlacedCheckout>, sqlx::Error> {
+        self.readable_checkouts(ctx, workspace_id).await
     }
 }
