@@ -112,9 +112,7 @@ async fn issuer(people: &[(&str, ProviderToken)]) -> (GitHostTokens, Requests) {
     };
     let registry = GitHubAppRegistry::new(
         &[login, config],
-        None,
-        None,
-        base,
+        &base,
         moatless_core::config::HttpConfig::default().github,
     );
 

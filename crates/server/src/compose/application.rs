@@ -2,7 +2,6 @@
 
 use crate::adapter_installations::AdapterInstallations;
 use crate::agent_harness_access::{AgentHarnessAccess, ProviderCodexDeviceLogin};
-use crate::app_administration::ProviderGitHubAppProver;
 use crate::compose::Ports;
 use crate::sandbox::join::ConnectorSandboxJoiner;
 use crate::sandbox::lifecycle::{Lifecycle, NotifyPort};
@@ -10,7 +9,6 @@ use crate::sandbox::preflight::{PreflightCredentials, RealGitHostValidator, Real
 use crate::state::AppState;
 use moatless_core::config::Config;
 use moatless_core::events::EventPublisher;
-use moatless_identity::adapter_apps::administration::AppAdministration;
 use moatless_identity::git_host_access::ProviderGitHostTokenValidator;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_loops::compose::{ExternalReplyInputs, OutboundSenderInputs, RoutingInputs};
@@ -83,6 +81,7 @@ impl AppState {
             adapter_delivery_worker,
             message_buffer_worker,
             user_directory,
+            app_administration,
             credentials,
             harness_credentials,
             adapter_apps,
@@ -291,14 +290,6 @@ impl AppState {
             codex_oauth_config.clone(),
             Arc::new(ProviderCodexDeviceLogin::new(config.http.codex)),
             user_directory.clone(),
-        ));
-        let app_administration = Arc::new(AppAdministration::new(
-            github_apps.clone(),
-            user_directory.clone(),
-            Arc::new(ProviderGitHubAppProver {
-                github_api_base: config.github_api_base.clone(),
-                github: config.http.github,
-            }),
         ));
 
         // The wake port, implemented in sandbox-control. Built here because it

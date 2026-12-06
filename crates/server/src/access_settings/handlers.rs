@@ -16,9 +16,7 @@ use moatless_api_schemas::provider_apps::{
     ProviderAppSummary, ProviderAppsResponse, SaveProviderAppRequest,
 };
 use moatless_core::http_auth::AuthUser;
-use moatless_identity::adapter_apps::administration::{
-    AppAdministration, GitHubAppRegistration, GitHubAppRegistrationInput, GitHubAppView,
-};
+use moatless_identity::adapter_apps::administration::{AppAdministration, GitHubAppView};
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::{
     GitHostAccess, GitHostPrincipal, GitHubProviderTokenStatus,
@@ -680,98 +678,6 @@ pub async fn admin_list_github_apps(
     }))
 }
 
-#[utoipa::path(
-    post,
-    path = "/api/v1/admin/settings/github/apps",
-    tag = "app-administration",
-    request_body = RegisterGitHubAppRequest,
-    responses(
-        (status = 201, description = "App proved against GitHub and registered", body = GitHubAppRegistrationResponse),
-        (status = 400, description = "The App could not be proved, or the name is unusable", body = moatless_api_schemas::error::ErrorBody),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 409, description = "That name is already in use", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_register_github_app(
-    State(administration): State<Arc<AppAdministration>>,
-    auth: AuthUser,
-    Json(request): Json<RegisterGitHubAppRequest>,
-) -> Result<(axum::http::StatusCode, Json<GitHubAppRegistrationResponse>), AccessSettingsError> {
-    let registered = administration
-        .register_github_app(
-            GitHubAppRegistrationInput {
-                github_app_key: request.github_app_key,
-                app_id: request.app_id,
-                private_key_pem: request.private_key_pem,
-                default_installation_id: request.default_installation_id,
-            },
-            &auth.scope_context(),
-        )
-        .await?;
-    Ok((
-        axum::http::StatusCode::CREATED,
-        Json(github_registration(registered)),
-    ))
-}
-
-#[utoipa::path(
-    put,
-    path = "/api/v1/admin/settings/github/apps/{github_app_key}/key",
-    tag = "app-administration",
-    params(("github_app_key" = String, Path, description = "App name chosen at registration")),
-    request_body = RotateGitHubAppKeyRequest,
-    responses(
-        (status = 200, description = "New key proved and stored", body = GitHubAppRegistrationResponse),
-        (status = 400, description = "The new key could not be proved; the App is unchanged", body = moatless_api_schemas::error::ErrorBody),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "No App is registered under that name", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_rotate_github_app_key(
-    State(administration): State<Arc<AppAdministration>>,
-    auth: AuthUser,
-    Path(github_app_key): Path<String>,
-    Json(request): Json<RotateGitHubAppKeyRequest>,
-) -> Result<Json<GitHubAppRegistrationResponse>, AccessSettingsError> {
-    Ok(Json(github_registration(
-        administration
-            .rotate_github_app_key(
-                &github_app_key,
-                request.private_key_pem,
-                &auth.scope_context(),
-            )
-            .await?,
-    )))
-}
-
-#[utoipa::path(
-    delete,
-    path = "/api/v1/admin/settings/github/apps/{github_app_key}",
-    tag = "app-administration",
-    params(("github_app_key" = String, Path, description = "App name chosen at registration")),
-    responses(
-        (status = 200, description = "App removed installation-wide", body = RemoveGitHubAppResponse),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "No App is registered under that name", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_remove_github_app(
-    State(administration): State<Arc<AppAdministration>>,
-    auth: AuthUser,
-    Path(github_app_key): Path<String>,
-) -> Result<Json<RemoveGitHubAppResponse>, AccessSettingsError> {
-    let removed = administration
-        .remove_github_app(&github_app_key, &auth.scope_context())
-        .await?;
-    Ok(Json(RemoveGitHubAppResponse {
-        github_app_key: removed.github_app_key,
-        orphaned_bot_users: removed.orphaned_bot_users,
-    }))
-}
-
 fn github_status(status: GitHubProviderTokenStatus) -> GitHubProviderTokenStatusResponse {
     GitHubProviderTokenStatusResponse {
         connected: status.connected,
@@ -822,21 +728,7 @@ fn github_app_option(app: GitHubAppView) -> GitHubAppOption {
                 permissions: installation.permissions,
             })
             .collect(),
-        deployment_configured: app.deployment_configured,
-        key_fingerprint: app.key_fingerprint,
-        bot_login: app.bot_login,
         bot_user_id: app.bot_user_id,
-    }
-}
-
-fn github_registration(app: GitHubAppRegistration) -> GitHubAppRegistrationResponse {
-    GitHubAppRegistrationResponse {
-        github_app_key: app.github_app_key,
-        app_id: app.app_id,
-        name: app.name,
-        slug: app.slug,
-        bot_login: app.bot_login,
-        key_fingerprint: app.key_fingerprint,
     }
 }
 

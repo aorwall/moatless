@@ -15,31 +15,23 @@ Use this path for a shared or production installation. Create a repository-acces
 4. Generate a private key from the App settings and keep the downloaded PEM in a protected local file. Do not put the PEM in chat, a shell argument, logs, screenshots, a deployment value, or a commit.
 5. Install the App on the intended personal account or organization. Prefer **Only select repositories** and select the real repository used for verification. GitHub's [installation guidance](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party) explains that the installation owner chooses the repository set. Grant access to all repositories only when the user explicitly requests that scope.
 
-## Declare, or register, and bind it in Moatless
+## Declare and bind it in Moatless
 
-Declare the App in the deployment's configuration when you can: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an App in a github entry's `apps` in `DECLARED_CONNECTIONS_JSON`, naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). A declared App needs no registration below, and `moat github-app` refuses to register, rotate or remove it. Then bind its installation as in step 3.
+Declare the App in the deployment's configuration: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an App in a github entry's `apps` in `DECLARED_CONNECTIONS_JSON`, naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). Moatless stores no GitHub App, so there is nothing to register through the API; deploy the change and restart the backend.
 
-Otherwise use the signed-in administrator's browser at `/admin/integrations/github`:
+Then, in the signed-in administrator's browser at `/admin/integrations/github`:
 
-1. Register the App with its stable Moatless key, GitHub App ID, and PEM signing key. The admin endpoint is `POST /api/v1/admin/settings/github/apps`; the server proves the key against GitHub before storing an encrypted copy and never returns the key.
-2. Refresh installations after the GitHub installation is complete. The page's **Refresh installations** action reads `GET /api/v1/admin/settings/github/apps` and lists the accounts and installation ids GitHub reports.
-3. Bind the selected App installation in **Global GitHub access**. The page uses `PUT /api/v1/admin/settings/github/installation`; binding is global so global repositories use that installation credential.
+1. Refresh installations after the GitHub installation is complete. The page's **Refresh installations** action reads `GET /api/v1/admin/settings/github/apps` and lists the accounts and installation ids GitHub reports.
+2. Bind the selected App installation in **Global GitHub access**. The page uses `PUT /api/v1/admin/settings/github/installation`; binding is global so global repositories use that installation credential.
 
-The safe CLI equivalents use only the PEM file path, never the PEM contents:
+The CLI equivalents:
 
 ```bash
-moat github-app register <app-key> \
-  --app-id <github-app-id> \
-  --key-file /secure/path/moatless-github-app.pem \
-  --json
 moat github-app list --json
-moat api GET /api/v1/admin/settings/github/apps
 moat api PUT /api/v1/admin/settings/github/installation \
   --body '{"githubAppKey":"<app-key>","installationId":<installation-id>}'
 moat api GET /api/v1/admin/settings/github/installation
 ```
-
-The CLI reads the PEM from `--key-file`, proves it, and prints only registration metadata and a key fingerprint. Keep the file outside the repository and remove or securely archive it according to the organization's key-retention policy after registration. Do not use `--verbose` for these commands.
 
 Require the global binding response to contain `configured: true`, the expected `githubAppKey`, installation id, and account login. If the installation is missing, use the App's surfaced `installUrl`, install it on the intended account, then refresh the App list before binding. Do not bind a different account or silently broaden the installation.
 

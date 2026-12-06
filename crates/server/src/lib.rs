@@ -16,7 +16,6 @@ pub mod adapters;
 pub mod agent_circuit;
 pub mod agent_harness_access;
 pub mod app;
-pub mod app_administration;
 pub mod compose;
 mod egress_authz;
 pub mod event_handler;

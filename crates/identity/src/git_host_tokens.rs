@@ -184,7 +184,7 @@ impl GitHostTokens {
 
         let checked = match row.auth_method.as_deref() {
             _ if self.blocks_pat(&row) => self.stashed_app_token(actor).await.map(|_| ()),
-            Some(AUTH_METHOD_APP_INSTALLATION) => self.installation_app(&row).await.map(|_| ()),
+            Some(AUTH_METHOD_APP_INSTALLATION) => self.installation_app(&row).map(|_| ()),
             Some(AUTH_METHOD_SECRET_REF) => self
                 .read_secret_ref_token(actor, GITHUB_TOKEN)
                 .await
@@ -294,7 +294,7 @@ impl GitHostTokens {
             provider: SourceControlProviderKind::Github,
             source: "the GitHub connection records no login to check repository access for".into(),
         })?;
-        let app = self.installation_app(row).await.map_err(as_actor)?;
+        let app = self.installation_app(row).map_err(as_actor)?;
         role_capped_token(&app, owner, repository, &login, RepositoryRole::Read)
             .await
             .map_err(as_actor)?
@@ -408,23 +408,20 @@ impl GitHostTokens {
         row: &ProviderToken,
         owner: &str,
     ) -> Result<String, AuthError> {
-        let app = self.installation_app(row).await?;
+        let app = self.installation_app(row)?;
         let installation = app.resolve_installation_id(owner).await?;
         app.get_installation_token(installation).await
     }
 
     /// The App an installation row mints through.
-    async fn installation_app(
-        &self,
-        row: &ProviderToken,
-    ) -> Result<Arc<GitHubAppService>, AuthError> {
+    fn installation_app(&self, row: &ProviderToken) -> Result<Arc<GitHubAppService>, AuthError> {
         let app_key = row.provider_user_id.as_deref().ok_or_else(|| {
             AuthError::Config(format!(
                 "Bot user '{}' provider_tokens row is missing provider_user_id (App key)",
                 row.user_id
             ))
         })?;
-        self.github_apps.get(app_key).await?.ok_or_else(|| {
+        self.github_apps.get(app_key)?.ok_or_else(|| {
             AuthError::Config(format!(
                 "Bot user '{}' references unknown GitHub App key '{app_key}'",
                 row.user_id

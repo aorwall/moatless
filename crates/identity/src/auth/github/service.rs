@@ -14,7 +14,6 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::RwLock;
 use tracing::{debug, info, warn};
 
-use crate::adapter_apps::dao::GitHubAppRecord;
 use crate::auth::error::AuthError;
 use crate::auth::github::repository_role::RepositoryRole;
 use crate::auth::models::OAuthTokens;
@@ -173,19 +172,6 @@ struct AppMetadata {
     slug: String,
     #[serde(default)]
     name: Option<String>,
-    /// GitHub's numeric id for the App the signing key actually belongs to.
-    /// Absent from older recorded fixtures, which is why it is optional.
-    #[serde(default)]
-    id: Option<u64>,
-}
-
-/// What GitHub confirmed about an App when its signing key was proved.
-#[derive(Clone, Debug)]
-pub struct ProvedApp {
-    pub app_id: u64,
-    pub name: String,
-    pub slug: String,
-    pub bot_login: String,
 }
 
 #[derive(Deserialize)]
@@ -199,65 +185,16 @@ struct OwnerInstallation {
 }
 
 impl GitHubAppService {
-    /// Create from a structured `GitHubAppConfig` entry. Returns `None` if the
-    /// PEM private key fails to parse — the caller logs and continues with the
-    /// remaining apps.
+    /// Create from a declared App. Returns `None` if the PEM private key fails
+    /// to parse.
     pub fn from_app_config(
         entry: &GitHubAppConfig,
         api_base: &str,
         timeouts: HttpTimeouts,
     ) -> Option<Self> {
-        Self::build(
-            entry.key.clone(),
-            entry.app_id,
-            &entry.private_key,
-            entry.client_id.clone(),
-            entry.client_secret.clone(),
-            entry.default_installation_id,
-            api_base.to_string(),
-            timeouts,
-        )
-    }
-
-    /// Creates from a stored App registration, whose signing key is already
-    /// decrypted; a bot App carries no OAuth client credentials since it never
-    /// authorizes a person.
-    ///
-    /// Returns `None` only when the stored key no longer parses — the record
-    /// was written by a version that didn't prove keys.
-    pub(crate) fn from_record(
-        record: &GitHubAppRecord,
-        private_key_pem: &str,
-        api_base: &str,
-        timeouts: HttpTimeouts,
-    ) -> Option<Self> {
-        Self::build(
-            record.app_key.clone(),
-            record.app_id,
-            private_key_pem,
-            None,
-            None,
-            record.default_installation_id,
-            api_base.to_string(),
-            timeouts,
-        )
-    }
-
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the App's stored fields, its API base and the client bounds"
-    )]
-    fn build(
-        key: String,
-        app_id: u64,
-        pem: &str,
-        client_id: Option<String>,
-        client_secret: Option<String>,
-        default_installation_id: Option<u64>,
-        api_base: String,
-        timeouts: HttpTimeouts,
-    ) -> Option<Self> {
-        let private_key = match EncodingKey::from_rsa_pem(pem.as_bytes()) {
+        let key = entry.key.clone();
+        let app_id = entry.app_id;
+        let private_key = match EncodingKey::from_rsa_pem(entry.private_key.as_bytes()) {
             Ok(k) => k,
             Err(e) => {
                 warn!(app_key = %key, error = %e, "Failed to parse GitHub App private key PEM");
@@ -281,10 +218,10 @@ impl GitHubAppService {
             key,
             app_id,
             private_key,
-            client_id,
-            client_secret,
-            default_installation_id,
-            api_base,
+            client_id: entry.client_id.clone(),
+            client_secret: entry.client_secret.clone(),
+            default_installation_id: entry.default_installation_id,
+            api_base: api_base.to_string(),
             http,
             token_cache: RwLock::new(HashMap::new()),
             repository_token_cache: RwLock::new(HashMap::new()),
@@ -724,63 +661,6 @@ impl GitHubAppService {
         })
     }
 
-    /// Proves that this signing key works, and belongs to the App the admin
-    /// named.
-    ///
-    /// Run before an App is stored or a rotated key replaces one in place, so a
-    /// stored App has always already worked; error messages name what failed
-    /// and never suggest something was saved.
-    pub async fn prove(&self) -> Result<ProvedApp, AuthError> {
-        let app_jwt = self.generate_app_jwt()?;
-        let resp = self
-            .http
-            .get(format!("{}/app", self.api_base))
-            .header("Authorization", format!("Bearer {app_jwt}"))
-            .header("Accept", "application/vnd.github+json")
-            .header("User-Agent", moatless_core::USER_AGENT)
-            .send()
-            .await
-            .map_err(|e| {
-                AuthError::BadRequest(format!(
-                    "GitHub could not be reached, so the App was not stored: {e}"
-                ))
-            })?;
-
-        if !resp.status().is_success() {
-            let status = resp.status();
-            let body = resp.text().await.unwrap_or_default();
-            return Err(refusal(status, &body, self.app_id));
-        }
-
-        let metadata: AppMetadata = resp.json().await.map_err(|e| {
-            AuthError::BadRequest(format!("GitHub's response could not be read: {e}"))
-        })?;
-
-        // A key that signs successfully still proves nothing about *which*
-        // App it is, and storing it under the wrong id produces a bot that
-        // authenticates as somebody else.
-        if let Some(actual) = metadata.id
-            && actual != self.app_id
-        {
-            return Err(AuthError::BadRequest(format!(
-                "This key belongs to a different App — '{}' (id {actual}), not id {}. \
-                     Nothing was stored.",
-                metadata.name.as_deref().unwrap_or(&metadata.slug),
-                self.app_id
-            )));
-        }
-
-        Ok(ProvedApp {
-            app_id: self.app_id,
-            name: metadata
-                .name
-                .clone()
-                .unwrap_or_else(|| metadata.slug.clone()),
-            bot_login: format!("{}[bot]", metadata.slug),
-            slug: metadata.slug,
-        })
-    }
-
     /// Resolve display metadata and the App installation link.
     pub async fn app_listing(&self) -> Result<(String, String), AuthError> {
         let app_jwt = self.generate_app_jwt()?;
@@ -1000,39 +880,6 @@ fn has_next_page(headers: &reqwest::header::HeaderMap) -> bool {
         })
 }
 
-/// Turns GitHub's refusal of `GET /app` into something an admin can act on.
-///
-/// The status alone isn't enough: 404 reads as a broken deployment but usually
-/// means the JWT's issuer isn't an App id — typically because an admin pasted
-/// the Installation ID into the App ID field, the easiest of the three numbers
-/// to reach for.
-fn refusal(status: reqwest::StatusCode, body: &str, app_id: u64) -> AuthError {
-    let github_said = serde_json::from_str::<serde_json::Value>(body)
-        .ok()
-        .and_then(|v| v.get("message")?.as_str().map(str::to_string));
-
-    AuthError::BadRequest(match status {
-        // GitHub's own words are kept: if it ever answers 404 for some other
-        // reason, the advice below would otherwise be the only thing an admin
-        // sees, and it would be wrong.
-        reqwest::StatusCode::NOT_FOUND => format!(
-            "GitHub has no App with ID {app_id} (it answered '{}'). That number is the \
-             App ID on the App's own settings page — not the Installation ID from the \
-             installation URL, and not the client ID. Nothing was stored.",
-            github_said.as_deref().unwrap_or("Not Found")
-        ),
-        reqwest::StatusCode::UNAUTHORIZED | reqwest::StatusCode::FORBIDDEN => format!(
-            "GitHub did not accept this key for App {app_id}. Check the key was generated \
-             by this App and pasted whole, including the BEGIN and END lines. Nothing was \
-             stored."
-        ),
-        _ => {
-            let detail = github_said.as_deref().map_or_default(|m| format!(" ({m})"));
-            format!("GitHub refused the request with {status}{detail}, so the App was not stored.")
-        }
-    })
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1048,8 +895,6 @@ mod tests {
     use axum::routing::{get, post};
     use tokio::sync::Mutex;
 
-    /// GitHub's own words for the case this was written for.
-    const INTEGRATION_NOT_FOUND: &str = r#"{"message":"Integration not found","status":"404"}"#;
     const TEST_PEM: &str = include_str!("testdata/github_app_test_key.pem");
 
     fn test_app() -> GitHubAppService {
@@ -1182,62 +1027,6 @@ mod tests {
             axum::serve(listener, app).await.expect("serve stub");
         });
         (addr, requests)
-    }
-
-    #[test]
-    fn a_404_says_which_number_is_wanted_rather_than_repeating_the_status() {
-        let error = refusal(
-            reqwest::StatusCode::NOT_FOUND,
-            INTEGRATION_NOT_FOUND,
-            150_038_583,
-        );
-
-        let message = error.to_string();
-        assert!(message.contains("150038583"), "{message}");
-        assert!(message.contains("Installation ID"), "{message}");
-        assert!(message.contains("Integration not found"), "{message}");
-        assert!(message.contains("Nothing was stored"), "{message}");
-    }
-
-    #[test]
-    fn a_rejected_key_is_told_apart_from_an_app_that_does_not_exist() {
-        let message = refusal(
-            reqwest::StatusCode::UNAUTHORIZED,
-            r#"{"message":"A JSON web token could not be decoded"}"#,
-            42,
-        )
-        .to_string();
-
-        assert!(message.contains("did not accept this key"), "{message}");
-        assert!(!message.contains("Installation ID"), "{message}");
-    }
-
-    /// Anything else is unclassified, so GitHub's own message is the most
-    /// useful thing we have and is passed through rather than swallowed.
-    #[test]
-    fn an_unclassified_refusal_carries_githubs_own_message() {
-        let message = refusal(
-            reqwest::StatusCode::SERVICE_UNAVAILABLE,
-            r#"{"message":"Service unavailable"}"#,
-            42,
-        )
-        .to_string();
-
-        assert!(message.contains("503"), "{message}");
-        assert!(message.contains("Service unavailable"), "{message}");
-    }
-
-    #[test]
-    fn a_body_that_is_not_json_still_produces_a_usable_message() {
-        let message = refusal(
-            reqwest::StatusCode::BAD_GATEWAY,
-            "<html>upstream is having a day</html>",
-            42,
-        )
-        .to_string();
-
-        assert!(message.contains("502"), "{message}");
-        assert!(!message.contains("<html>"), "{message}");
     }
 
     #[tokio::test]

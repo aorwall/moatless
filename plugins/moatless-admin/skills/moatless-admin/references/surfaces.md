@@ -32,12 +32,12 @@ takes `user` or `global`.
 | Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | `adapters connections list`, `adapters install --adapter linear` | Admin for `install` |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
 | Provider apps | Forgejo app credentials; Slack and Linear are declared in Helm's `connections` | `app set forgejo <host> --field n=v…`, `app remove` | Admin |
-| GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list`. `github-app register <key> --app-id <n> --key-file <f>`, `rotate`, `remove` only for a key Helm does not declare | Admin |
+| GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list` reads them | Admin |
 
 Area gotchas:
 
 - **`app set` replaces every field.** An omitted field is cleared, except secrets. Nothing is stored when the provider rejects the credentials.
-- **`github-app register` and `rotate` check the key with GitHub first.** `github-app remove` leaves the App's bot users in place, unable to get a token. The sign-in App is the declared App with the reserved key `default`. A key declared in `connections[provider=github].apps` is refused to all three commands, and a stored registration under it is ignored, with a startup WARN naming it.
+- **A GitHub App changes only through Helm.** The sign-in App is the declared App with the reserved key `default`. Removing an App from `connections` leaves its bot users in place, unable to get a token.
 - **`repos sync-config` reclaims overridden workspaces** still declared in `workspaces.json`, replacing their local changes.
 - **A deleted git loop leaves a tombstone.** `reset-git` restores it without its activation, so it needs `activate` again.
 - **A loop's `--node-selector` outranks its workspace's.**

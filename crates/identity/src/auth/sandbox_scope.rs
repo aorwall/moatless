@@ -66,8 +66,6 @@ mod tests {
                 Method::PUT,
                 "/api/v1/admin/settings/apps/slack/signingSecret",
             ),
-            (Method::PUT, "/api/v1/admin/settings/github/apps/k1/key"),
-            (Method::POST, "/api/v1/admin/settings/github/apps"),
             (Method::POST, "/api/v1/admin/settings/codex/config"),
             (Method::PUT, "/api/v1/users/alice/password"),
             (Method::POST, "/api/auth/websocket-ticket"),

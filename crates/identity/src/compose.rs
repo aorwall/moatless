@@ -9,7 +9,8 @@ use moatless_core::db::DbPool;
 use moatless_types::auth::AuthConfig;
 use moatless_types::http::HttpTimeouts;
 
-use crate::adapter_apps::dao::{AdapterAppDao, PgAdapterAppDao};
+use crate::adapter_apps::administration::AppAdministration;
+use crate::adapter_apps::dao::PgAdapterAppDao;
 use crate::auth::api_keys_dao::PgApiKeyDao;
 use crate::auth::github::registry::GitHubAppRegistry;
 use crate::auth::github::service::GitHubAppService;
@@ -177,23 +178,28 @@ pub fn secret_audit(db: DbPool) -> Arc<SecretAudit> {
     Arc::new(SecretAudit::new(Arc::new(PgSecretAuditDao(db))))
 }
 
-/// The registry of configured GitHub Apps: the Apps Helm declares, login App
-/// included, from `config`, plus the admin-registered Apps in the
-/// `adapter_apps` tables.
-///
-/// `db` is `None` in a process with no database, which leaves the declared
-/// Apps as the whole registry. `cipher` opens a stored App's signing key.
-pub fn github_app_registry(
-    config: &moatless_core::config::Config,
-    db: Option<DbPool>,
-    cipher: Option<Arc<dyn SecretCipher>>,
-) -> Arc<GitHubAppRegistry> {
+/// The registry of the GitHub Apps `config` declares, login App included.
+pub fn github_app_registry(config: &moatless_core::config::Config) -> Arc<GitHubAppRegistry> {
     Arc::new(GitHubAppRegistry::new(
         &config.auth.declared_github_apps,
-        db.map(|db| Arc::new(PgAdapterAppDao(db)) as Arc<dyn AdapterAppDao>),
-        cipher,
-        config.github_api_base.clone(),
+        &config.github_api_base,
         config.http.github,
+    ))
+}
+
+/// Installation-wide app administration over the `adapter_apps` tables.
+/// `cipher` is `None` when no encryption is configured, which refuses saves.
+pub fn app_administration(
+    db: DbPool,
+    cipher: Option<Arc<dyn SecretCipher>>,
+    github_apps: Arc<GitHubAppRegistry>,
+    users: Arc<UserDirectory>,
+) -> Arc<AppAdministration> {
+    Arc::new(AppAdministration::new(
+        Arc::new(PgAdapterAppDao(db)),
+        cipher,
+        github_apps,
+        users,
     ))
 }
 

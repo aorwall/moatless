@@ -134,6 +134,8 @@ pub struct Ports {
     /// The `users` table behind the three identity ports peer crates read:
     /// `UserDisplay`, `UserResolver`, `CommitIdentity`.
     pub user_directory: Arc<moatless_identity::ports::UserDirectory>,
+    /// Installation-wide Slack and Linear app saves, and the GitHub App list.
+    pub app_administration: Arc<moatless_identity::adapter_apps::administration::AppAdministration>,
     /// The `provider_tokens` table behind the `HarnessCredentials` port.
     pub harness_credentials: Arc<moatless_identity::ports::HarnessTokens>,
     /// The `adapter_apps` tables behind the `AdapterAppReader` port an Adapter
@@ -216,8 +218,14 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
     let pairing = moatless_identity::compose::device_pairing(pool.clone());
 
-    let github_apps =
-        moatless_identity::compose::github_app_registry(config, Some(pool.clone()), cipher.clone());
+    let github_apps = moatless_identity::compose::github_app_registry(config);
+    let user_directory = moatless_identity::compose::user_directory(pool.clone(), &config.auth);
+    let app_administration = moatless_identity::compose::app_administration(
+        pool.clone(),
+        cipher.clone(),
+        github_apps.clone(),
+        user_directory.clone(),
+    );
     let github_app_service = github_apps.default_service();
 
     let codex_http = Arc::new(codex_http(config.http.codex));
@@ -356,7 +364,8 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         adapter_delivery_worker,
         message_buffer_worker,
 
-        user_directory: moatless_identity::compose::user_directory(pool.clone(), &config.auth),
+        user_directory,
+        app_administration,
         harness_credentials,
         adapter_apps: Arc::new(moatless_identity::ports::AdapterApps::new(Arc::new(
             config.connections.clone(),

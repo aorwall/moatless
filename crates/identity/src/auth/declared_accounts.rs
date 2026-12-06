@@ -49,7 +49,7 @@ async fn ensure_one(
         return Ok(());
     }
     if let Some(bot) = &user.bot {
-        let app = github_apps.require(&bot.app_key).await?;
+        let app = github_apps.require(&bot.app_key)?;
         let identity = app
             .get_bot_identity()
             .await

@@ -100,8 +100,8 @@ const FORGEJO_SPEC: SpecEntry = SpecEntry {
 
 /// Every provider this endpoint registers.
 ///
-/// A GitHub App is absent deliberately: it needs a PEM signing key, not a flat
-/// string field; `moat github-app` and the admin GitHub-apps endpoint own it.
+/// A GitHub App is absent deliberately: every one is declared in Helm's
+/// `connections[provider=github].apps`.
 const SPECS: &[SpecEntry] = &[
     FORGEJO_SPEC,
     SpecEntry {

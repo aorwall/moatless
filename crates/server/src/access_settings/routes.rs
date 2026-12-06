@@ -19,9 +19,6 @@ use crate::state::AppState;
         handlers::delete_github_pat_override,
         handlers::delete_github_config,
         handlers::admin_list_github_apps,
-        handlers::admin_register_github_app,
-        handlers::admin_rotate_github_app_key,
-        handlers::admin_remove_github_app,
         handlers::admin_list_provider_apps,
         handlers::admin_save_provider_app,
         handlers::admin_remove_provider_app,
@@ -57,12 +54,7 @@ pub fn access_settings_router(state: AppState) -> (axum::Router, utoipa::openapi
             handlers::save_github_pat,
             handlers::delete_github_pat_override
         ))
-        .routes(routes!(
-            handlers::admin_list_github_apps,
-            handlers::admin_register_github_app
-        ))
-        .routes(routes!(handlers::admin_remove_github_app))
-        .routes(routes!(handlers::admin_rotate_github_app_key))
+        .routes(routes!(handlers::admin_list_github_apps))
         .routes(routes!(handlers::admin_list_provider_apps))
         .routes(routes!(
             handlers::admin_save_provider_app,

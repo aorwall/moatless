@@ -123,7 +123,7 @@ pub(super) enum SharedCommands {
         #[command(subcommand)]
         action: commands::users::UserAction,
     },
-    /// GitHub App administration — register, rotate a signing key, remove.
+    /// The GitHub Apps this deployment declares in Helm, read-only.
     #[command(name = "github-app")]
     GithubApp {
         #[command(subcommand)]
