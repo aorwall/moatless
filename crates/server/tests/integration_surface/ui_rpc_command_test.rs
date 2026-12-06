@@ -205,6 +205,7 @@ fn turn(task_id: &str, uuid: &str, text: &str) -> ThreadTurn {
         attachments: Vec::new(),
         skills: Vec::new(),
         queue: false,
+        start_fresh: false,
     }
 }
 

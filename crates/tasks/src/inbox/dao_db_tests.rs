@@ -325,6 +325,22 @@ async fn a_queued_item_waits_out_the_turn_until_it_is_steered(pool: PgPool) {
     );
 }
 
+/// A fresh session cannot steer into the running one, so a mid-turn fetch
+/// leaves a `startFresh` item for the turn after.
+#[sqlx::test]
+async fn a_fresh_session_item_waits_out_the_turn(pool: PgPool) {
+    seed_bare_task(&pool, "t1", "open").await;
+    let mut item = user_item("t1", Uuid::new_v4(), "start over");
+    item.options.start_fresh = true;
+    queue_message(&pool, item).await.unwrap();
+
+    let mid_turn = deliverable_user_messages(&pool, "t1", true).await.unwrap();
+    assert!(mid_turn.is_empty(), "took {mid_turn:?} mid-turn");
+    let between_turns = deliverable_user_messages(&pool, "t1", false).await.unwrap();
+    assert_eq!(between_turns.len(), 1);
+    assert!(between_turns[0].start_fresh);
+}
+
 #[sqlx::test]
 async fn disposing_a_subtree_leaves_what_it_sent_to_other_inboxes(pool: PgPool) {
     seed_bare_task(&pool, "t1", "open").await;
@@ -434,6 +450,45 @@ async fn a_waiting_queue_item_can_be_removed_edited_and_moved(pool: PgPool) {
         !inbox.cancel_queued("t1", ids[1]).await.unwrap(),
         "a delivered item is the agent's"
     );
+}
+
+/// A `/clear` send waiting out the turn shows as a queued run, so the queue
+/// commands reach it as they reach a `queue` item.
+#[sqlx::test]
+async fn a_waiting_fresh_session_item_can_be_edited_moved_and_removed(pool: PgPool) {
+    seed_bare_task(&pool, "t1", "open").await;
+    let queued = Uuid::new_v4();
+    let mut item = user_item("t1", queued, "queued");
+    item.options.queue = true;
+    queue_message(&pool, item).await.unwrap();
+    let fresh = Uuid::new_v4();
+    let mut item = user_item("t1", fresh, "start over");
+    item.options.start_fresh = true;
+    queue_message(&pool, item).await.unwrap();
+    let inbox = InboxService::new(pool.clone());
+
+    assert!(
+        inbox
+            .edit_queued("t1", fresh, "start over, again", None)
+            .await
+            .unwrap()
+    );
+    assert!(
+        inbox
+            .reorder_queued("t1", fresh, QueueSlot::First)
+            .await
+            .unwrap()
+    );
+    let order: Vec<String> = inbox
+        .pending("t1", 10, false)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|item| item.text)
+        .collect();
+    assert_eq!(order, ["start over, again", "queued"]);
+    assert!(inbox.cancel_queued("t1", fresh).await.unwrap());
+    assert!(inbox.pending("t1", 10, true).await.unwrap().is_empty());
 }
 
 fn artifact_notice(task_id: &str, external_id: &str) -> NewInboxItem {

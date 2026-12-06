@@ -19,6 +19,20 @@ async fn the_descriptor_advertises_the_sandbox_status_push() {
     );
 }
 
+/// Without it the client offers no `/clear`, and drops `freshContext` from a
+/// send that has it armed.
+#[tokio::test]
+async fn the_descriptor_advertises_fresh_context_sends() {
+    let frame = request("1", "server.getConfig", json!({}));
+    let mut connection = connection();
+    let output = connection.exchange(&frame, &state(), &viewer()).await;
+
+    assert_eq!(
+        output.frames[0]["exit"]["value"]["environment"]["capabilities"]["freshContext"],
+        json!(true)
+    );
+}
+
 /// Without the capability a client polls `pullRequests.linkedThreads` instead
 /// of subscribing to `pullRequests.subscribeLinkedThreadRefreshes`.
 #[tokio::test]

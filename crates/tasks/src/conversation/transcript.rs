@@ -90,6 +90,9 @@ pub struct TranscriptEntry {
     /// The reasoning effort a user Message asked for, in the agent's own
     /// vocabulary. `None` where the sender expressed no preference.
     pub effort: Option<String>,
+    /// A user Message sent to start a new agent session
+    /// (`DeliveryOptions::start_fresh`).
+    pub start_fresh: bool,
 }
 
 /// The rows one transcript read returns.

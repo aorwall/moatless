@@ -149,6 +149,10 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
             // `regenerateTitle` on `thread.meta.update`, which asks the agent
             // to rename the Task. Absent, a client hides the action.
             "threadTitleRegeneration": true,
+            // `freshContext` on `message.dispatch` starts a new agent session
+            // in the same Task, which is what `/clear` sends. Absent, a client
+            // offers no `/clear`.
+            "freshContext": true,
             // A turn's `context` records are understood: folded into its text
             // by `message_context`. Absent, a client folds them itself.
             "inlineMessageContext": true,

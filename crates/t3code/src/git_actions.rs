@@ -147,6 +147,7 @@ pub async fn run_stacked_action(
             // mention in it to activate anything.
             skills: Vec::new(),
             queue: false,
+            start_fresh: false,
         },
     )
     .await

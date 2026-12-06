@@ -19,6 +19,7 @@ async fn a_turn_persists_under_the_id_the_client_minted() {
             attachments: vec![],
             skills: vec![],
             queue: false,
+            start_fresh: false,
         }]
     );
 }
@@ -114,5 +115,23 @@ async fn a_queued_turn_is_steered_by_its_message_id() {
             task_id: "task-1".to_string(),
             message_uuid: "msg-1".to_string(),
         }]
+    );
+}
+
+/// `/clear` arms `freshContext` on the next send.
+#[tokio::test]
+async fn a_fresh_context_turn_reaches_the_sink_as_a_fresh_session() {
+    let mut command = turn(None);
+    command["freshContext"] = json!(true);
+    let (_, calls) = run(command).await;
+    assert!(
+        matches!(
+            calls.as_slice(),
+            [Call::SendTurn {
+                start_fresh: true,
+                ..
+            }]
+        ),
+        "expected a fresh-session turn, got {calls:?}"
     );
 }

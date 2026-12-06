@@ -58,6 +58,7 @@ fn entry(id: i32, kind: MessageType, text: &str) -> TranscriptEntry {
         harness: None,
         model: None,
         effort: None,
+        start_fresh: false,
     }
 }
 

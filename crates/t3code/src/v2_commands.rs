@@ -208,9 +208,9 @@ fn checkpoint_rollback(command: &Value) -> Result<Translated, CommandRefusal> {
 
 /// `message.dispatch` is V1's `thread.turn.start` without the bootstrap. Any
 /// message steers a running turn, so `start_immediately` and `steer_active`
-/// are a plain send. A restart interrupts the thread's open turn, whatever
-/// `targetRunId` names, then queues the message so it waits for that turn to
-/// end. Deferred start has no Moatless counterpart.
+/// are a plain send; `freshContext` waits instead (`inbox::dao::pending`). A
+/// restart interrupts the open turn, whatever `targetRunId` names, then queues
+/// the message. Deferred start has no Moatless counterpart.
 fn message_dispatch(command: &Value) -> Result<Translated, CommandRefusal> {
     let tag = "message.dispatch";
     let mode = command
@@ -230,7 +230,7 @@ fn message_dispatch(command: &Value) -> Result<Translated, CommandRefusal> {
     copy(
         command,
         &mut v1,
-        &["commandId", "threadId", "modelSelection"],
+        &["commandId", "threadId", "modelSelection", "freshContext"],
     );
     v1.insert(
         "message".into(),

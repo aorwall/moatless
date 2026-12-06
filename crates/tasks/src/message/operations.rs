@@ -63,8 +63,9 @@ impl Messages {
         self.pending_deliverable(task_id, false).await
     }
 
-    /// Pending items as Messages, less every `queue` item when `hold_queued`:
-    /// those stay pending until a fetch made between turns takes them.
+    /// Pending items as Messages, less every `queue` and `startFresh` item when
+    /// `hold_queued`: those stay pending until a fetch made between turns takes
+    /// them.
     pub async fn pending_deliverable(
         &self,
         task_id: &str,

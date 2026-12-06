@@ -19,6 +19,7 @@ pub(super) enum Call {
         attachments: Vec<Attached>,
         skills: Vec<String>,
         queue: bool,
+        start_fresh: bool,
     },
     CreateThread {
         task_id: String,
@@ -216,6 +217,7 @@ impl ThreadCommandSink for RecordingSink {
             attachments: turn.attachments.into_iter().map(Attached::from).collect(),
             skills: turn.skills,
             queue: turn.queue,
+            start_fresh: turn.start_fresh,
         });
         Ok(())
     }

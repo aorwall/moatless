@@ -94,22 +94,34 @@ pub(crate) async fn submit(
     InboxItem::try_from(row).map(Some)
 }
 
-/// Oldest first, at most `limit`, less every `queue` item when `hold_queued`.
-/// A reordered `queue` item takes its `queue_order` place ahead of later
-/// arrivals.
+/// An item that waits out a running turn: sent to the queue, or to start a
+/// fresh session, which cannot steer into the running one. What [`pending`]
+/// holds back is what the queue commands may change, so both read this.
+macro_rules! waits {
+    () => {
+        "COALESCE(delivery_options ? 'queue' \
+                  OR (delivery_options ->> 'startFresh')::boolean, false)"
+    };
+}
+
+/// Oldest first, at most `limit`, less every item that `waits!` when
+/// `hold_queued`. A reordered item takes its `queue_order` place ahead of
+/// later arrivals.
 pub(crate) async fn pending(
     pool: &DbPool,
     task_id: &str,
     limit: u32,
     hold_queued: bool,
 ) -> Result<Vec<InboxItem>, sqlx::Error> {
-    let rows: Vec<InboxRow> = sqlx::query_as(
+    let rows: Vec<InboxRow> = sqlx::query_as(concat!(
         r#"SELECT * FROM task_inbox
             WHERE task_id = $1 AND status = 'pending'
-              AND NOT ($3 AND COALESCE(delivery_options ? 'queue', false))
+              AND NOT ($3 AND "#,
+        waits!(),
+        r#")
             ORDER BY queue_order NULLS LAST, created_at, id
             LIMIT $2"#,
-    )
+    ))
     .bind(task_id)
     .bind(i64::from(limit))
     .bind(hold_queued)
@@ -169,13 +181,15 @@ pub(crate) async fn cancel_queued(
     task_id: &str,
     id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let cancelled: Option<Uuid> = sqlx::query_scalar(
+    let cancelled: Option<Uuid> = sqlx::query_scalar(concat!(
         r#"UPDATE task_inbox
               SET status = 'cancelled'
             WHERE task_id = $1 AND id = $2 AND status = 'pending'
-              AND delivery_options ? 'queue'
+              AND "#,
+        waits!(),
+        r#"
         RETURNING id"#,
-    )
+    ))
     .bind(task_id)
     .bind(id)
     .fetch_optional(&mut **tx)
@@ -195,13 +209,15 @@ pub(crate) async fn edit_queued(
     text: &str,
     file_ids: Option<&[String]>,
 ) -> Result<bool, sqlx::Error> {
-    let edited: Option<Uuid> = sqlx::query_scalar(
+    let edited: Option<Uuid> = sqlx::query_scalar(concat!(
         r#"UPDATE task_inbox
               SET text = $3, file_ids = COALESCE($4, file_ids)
             WHERE task_id = $1 AND id = $2 AND status = 'pending'
-              AND delivery_options ? 'queue'
+              AND "#,
+        waits!(),
+        r#"
         RETURNING id"#,
-    )
+    ))
     .bind(task_id)
     .bind(id)
     .bind(text)
@@ -231,12 +247,14 @@ pub(crate) async fn reorder_queued(
     slot: QueueSlot,
 ) -> Result<Vec<Uuid>, sqlx::Error> {
     // Locked, so two reorders of one queue cannot interleave their renumbering.
-    let mut order: Vec<Uuid> = sqlx::query_scalar(
+    let mut order: Vec<Uuid> = sqlx::query_scalar(concat!(
         r#"SELECT id FROM task_inbox
-            WHERE task_id = $1 AND status = 'pending' AND delivery_options ? 'queue'
+            WHERE task_id = $1 AND status = 'pending' AND "#,
+        waits!(),
+        r#"
             ORDER BY queue_order NULLS LAST, created_at, id
             FOR UPDATE"#,
-    )
+    ))
     .bind(task_id)
     .fetch_all(&mut **tx)
     .await?;

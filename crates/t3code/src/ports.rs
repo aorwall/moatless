@@ -152,6 +152,9 @@ pub struct ThreadTurn {
     /// Hold the turn until the active one ends rather than steering into it:
     /// the command's `dispatchMode: "queue"`.
     pub queue: bool,
+    /// Start a new agent session for this turn: T3's `freshContext`, which
+    /// `/clear` arms. Earlier Messages stay in the transcript.
+    pub start_fresh: bool,
 }
 
 /// A new Thread, as this surface understood it.

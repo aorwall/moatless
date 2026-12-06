@@ -51,7 +51,8 @@ macro_rules! transcript_rows {
                   i.delivery_options ->> 'childOutcome' AS child_outcome,
                   m.harness,
                   COALESCE(m.model, m.legacy ->> 'assistant_message_model') AS model,
-                  COALESCE(i.delivery_options ->> 'effort', m.legacy ->> 'effort') AS effort
+                  COALESCE(i.delivery_options ->> 'effort', m.legacy ->> 'effort') AS effort,
+                  COALESCE((i.delivery_options ->> 'startFresh')::boolean, false) AS start_fresh
              FROM conversation_messages m
              LEFT JOIN task_inbox i ON i.id = m.inbox_id
             WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL
@@ -73,7 +74,7 @@ const TRANSCRIPT_COLUMNS: &str = r#"m.id, m.uuid, m.message_type, m.message_role
                       m.external_subject_key, m.external_event_id,
                       m.external_author, m.source_task_id, m.sent_by,
                       files.file_contexts, m.child_outcome,
-                      m.harness, m.model, m.effort"#;
+                      m.harness, m.model, m.effort, m.start_fresh"#;
 
 /// The uploads a Message carries, from its inbox item's `file` contexts.
 const TRANSCRIPT_FILES_JOIN: &str = r#"LEFT JOIN LATERAL (

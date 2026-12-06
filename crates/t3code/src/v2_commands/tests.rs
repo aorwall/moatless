@@ -71,6 +71,20 @@ fn message_dispatch_carries_its_context_onto_the_message() {
     assert_eq!(started["message"]["context"], context);
 }
 
+/// `/clear` arms `freshContext`; dropping it here resumes the old session.
+#[test]
+fn message_dispatch_carries_fresh_context_onto_the_turn_start() {
+    let fresh = v1(json!({
+        "type": "message.dispatch",
+        "threadId": "task-1",
+        "messageId": "m1",
+        "text": "start over",
+        "freshContext": true,
+        "dispatchMode": { "type": "start_immediately" }
+    }));
+    assert_eq!(fresh["freshContext"], json!(true));
+}
+
 #[test]
 fn message_dispatch_refuses_a_deferred_start() {
     let refused = refusal(json!({

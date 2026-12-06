@@ -609,6 +609,12 @@ fn starting_run_id(task_id: &str, message_uuid: &str) -> String {
     format!("{task_id}:starting:{message_uuid}")
 }
 
+fn is_starting_run_of(run_id: &str, message_uuid: &str) -> bool {
+    run_id
+        .strip_suffix(message_uuid)
+        .is_some_and(|prefix| prefix.ends_with(":starting:"))
+}
+
 /// A message the person sent that no turn has taken yet. A child-outcome
 /// notice is a notification, never a queued run.
 fn is_pending(message: &TranscriptMessage) -> bool {
@@ -658,12 +664,18 @@ fn steered_run_id(conversation: &Conversation, transcript: &Transcript) -> Optio
 
 /// The run a pending message is shown under, or `None` for a queued one. Only
 /// a send held for the active turn to end (or one a stopped agent cannot take)
-/// is queued: any other steers into the open turn or opens the next one.
+/// is queued: any other steers into the open turn or opens the next one. A
+/// fresh-session send steers into nothing (`inbox::dao::pending`), so it waits
+/// as queued unless it is the send that opens the next turn.
 fn pending_run(message: &TranscriptMessage, steered: Option<&str>) -> Option<String> {
     if message.held {
         return None;
     }
-    steered.map(str::to_string)
+    let steered = steered?;
+    if message.start_fresh && !is_starting_run_of(steered, &message.uuid) {
+        return None;
+    }
+    Some(steered.to_string())
 }
 
 /// The turns [`runs`] reports as runs of their own: each in the window, plus
@@ -728,7 +740,7 @@ pub(crate) fn runs(
     if let Some(message) = starting {
         last_turn = last_turn.saturating_add(1);
         let at = instant(message_instant(conversation, message));
-        runs.push(json!({
+        let mut run = json!({
             "id": starting_run_id(&conversation.task_id, &message.uuid),
             "threadId": conversation.task_id,
             "ordinal": last_turn,
@@ -744,7 +756,9 @@ pub(crate) fn runs(
             "completedAt": Value::Null,
             "checkpointId": Value::Null,
             "contextHandoffId": Value::Null
-        }));
+        });
+        mark_fresh(&mut run, message.start_fresh);
+        runs.push(run);
     }
     let mut queued: Vec<&TranscriptMessage> = transcript
         .messages
@@ -761,7 +775,7 @@ pub(crate) fn runs(
     for (position, message) in queued.into_iter().enumerate() {
         let at = instant(message_instant(conversation, message));
         let position = i32::try_from(position).unwrap_or(i32::MAX - 1) + 1;
-        runs.push(json!({
+        let mut run = json!({
             "id": queued_run_id(&conversation.task_id, &message.uuid),
             "threadId": conversation.task_id,
             "ordinal": last_turn.saturating_add(position),
@@ -779,7 +793,9 @@ pub(crate) fn runs(
             "completedAt": Value::Null,
             "checkpointId": Value::Null,
             "contextHandoffId": Value::Null
-        }));
+        });
+        mark_fresh(&mut run, message.start_fresh);
+        runs.push(run);
     }
     runs
 }
@@ -859,7 +875,7 @@ fn run_for_turn(
             .map_or(Value::Null, |at| json!(instant(at)))
     };
     let run_id = turn_id(&conversation.task_id, turn_number);
-    json!({
+    let mut run = json!({
         "id": run_id,
         "threadId": conversation.task_id,
         "ordinal": turn_number.max(1),
@@ -875,7 +891,17 @@ fn run_for_turn(
         "completedAt": completed_at,
         "checkpointId": Value::Null,
         "contextHandoffId": Value::Null
-    })
+    });
+    mark_fresh(&mut run, in_turn.iter().any(|message| message.start_fresh));
+    run
+}
+
+/// `freshContext` on a run or user message item that started a new agent
+/// session. Absent rather than false, the way upstream leaves it.
+fn mark_fresh(value: &mut Value, fresh: bool) {
+    if fresh {
+        value["freshContext"] = json!(true);
+    }
 }
 
 fn activity_item_status(activity: &Activity) -> &'static str {
@@ -977,6 +1003,7 @@ pub(crate) fn turn_items_and_messages(
             _ => layered(base, json!({ "type": "system_notice", "message": text })),
         };
         if item["type"] == "user_message" {
+            mark_fresh(&mut item, message.start_fresh);
             let selection = message.turn_number.and_then(|turn| selections.get(&turn));
             if let (Some(from), Some(to)) = (shown_selection, selection)
                 && from != to
