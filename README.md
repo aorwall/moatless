@@ -6,9 +6,10 @@ started by a person or by a Loop that listens to Slack, Linear, GitHub or a
 schedule.
 
 > [!NOTE]
-> An experimental internal tool from Soap Labs, written by agents and not
-> security-audited. No releases, support or stable API. We run on it every
-> day: in November 2026 we opened 3,000 pull requests from Moatless tasks.
+> An experimental internal tool from [Soap Labs](https://soaplabs.com),
+> written by agents and not security-audited. No releases, support or stable
+> API. We run on it every day: in November 2026 we opened 3,000 pull requests
+> from Moatless tasks.
 
 - **Swap the agent mid-task.** A task moves between Claude Code, Codex and
   others between turns, its full session converted into the new CLI's own
