@@ -71,6 +71,14 @@ user_with_token() {
     -d '{"name":"e2e","scopes":["all"]}' | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha1"])'
 }
 
+# A second token for an existing user, carrying only `$2`'s scopes.
+scoped_token() {
+  local user=$1 scopes=$2 password=$1-password
+  curl -sf --cacert "$DIR/certs/ca.pem" -u "$user:$password" -H 'Content-Type: application/json' \
+    -X POST "https://$HOST/api/v1/users/$user/tokens" \
+    -d "{\"name\":\"e2e-scoped\",\"scopes\":$scopes}" | python3 -c 'import json,sys;print(json.load(sys.stdin)["sha1"])'
+}
+
 start() {
   stop
   certificates
@@ -130,6 +138,7 @@ start() {
   # An instance bot that writes, and a reader whose own token cannot push.
   BOT_TOKEN=$(user_with_token moatless-bot write)
   READER_TOKEN=$(user_with_token moatless-reader read)
+  REPOSITORY_TOKEN=$(scoped_token moatless-reader '["read:repository"]')
   # The pull request tests open one from feature-1, which needs a change.
   put_file "notes/pull-request.md" $'A change to open a pull request from.\n' feature-1
 
@@ -142,6 +151,7 @@ start() {
   echo "export FORGEJO_E2E_REMOTE=https://$HOST/$ORG/$REPO.git"
   echo "export FORGEJO_E2E_BOT_TOKEN=$BOT_TOKEN"
   echo "export FORGEJO_E2E_READER_TOKEN=$READER_TOKEN"
+  echo "export FORGEJO_E2E_REPOSITORY_TOKEN=$REPOSITORY_TOKEN"
 }
 
 case "${1:-}" in

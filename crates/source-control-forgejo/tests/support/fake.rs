@@ -21,6 +21,8 @@ pub const BOT_TOKEN: &str = "fake-forgejo-bot-token";
 pub const BOT: &str = "moatless-bot";
 /// Reads the repository but may not push to it.
 pub const READER_TOKEN: &str = "fake-forgejo-reader-token";
+/// The reader's, scoped to `read:repository` alone.
+pub const REPOSITORY_TOKEN: &str = "fake-forgejo-repository-token";
 pub const OWNER: &str = "moatless-e2e";
 pub const REPO: &str = "skills";
 /// The account [`TOKEN`] signs in as.
@@ -85,6 +87,8 @@ pub async fn start(version: Version) -> FakeForgejo {
         .route("/api/forgejo/v1/version", get(forgejo_version))
         .route("/api/v1/user", get(user))
         .route("/api/v1/repos/search", get(search))
+        .route("/api/v1/orgs/{org}/repos", get(org_repos))
+        .route("/api/v1/users/{user}/repos", get(user_repos))
         .route("/api/v1/repos/{owner}/{repo}", get(repository))
         .route("/api/v1/repos/{owner}/{repo}/branches", get(branches))
         .route(
@@ -157,13 +161,16 @@ impl axum::serve::Listener for Tls {
 /// none.
 fn signed_in(headers: &HeaderMap) -> Option<bool> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    Some([TOKEN, BOT_TOKEN, READER_TOKEN].contains(&value.trim_start_matches("token ")))
+    Some(
+        [TOKEN, BOT_TOKEN, READER_TOKEN, REPOSITORY_TOKEN]
+            .contains(&value.trim_start_matches("token ")),
+    )
 }
 
 /// The known token `headers` presents.
 fn signed_in_as(headers: &HeaderMap) -> Option<&'static str> {
     let value = headers.get(header::AUTHORIZATION)?.to_str().ok()?;
-    [TOKEN, BOT_TOKEN, READER_TOKEN]
+    [TOKEN, BOT_TOKEN, READER_TOKEN, REPOSITORY_TOKEN]
         .into_iter()
         .find(|token| value == format!("token {token}"))
 }
@@ -223,25 +230,82 @@ async fn user(headers: HeaderMap) -> Response {
     }
 }
 
-async fn search(headers: HeaderMap) -> Response {
-    match signed_in(&headers) {
-        Some(false) => unauthorized(),
-        _ => axum::Json(json!({"ok": true, "data": []})).into_response(),
-    }
+/// One page holding [`REPO`] for a known token, then an empty one.
+async fn search(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Query(page): Query<Listing>,
+) -> Response {
+    let data = match signed_in(&headers) {
+        Some(false) => return unauthorized(),
+        Some(true) if page.page.unwrap_or(1) == 1 => json!([listed_repository(&fake.base)]),
+        _ => json!([]),
+    };
+    axum::Json(json!({"ok": true, "data": data})).into_response()
 }
 
-async fn repository(headers: HeaderMap, Path((owner, repo)): Path<(String, String)>) -> Response {
+/// Forgejo's refusal of a token lacking the route's scope category.
+fn missing_scope(scope: &str) -> Response {
+    (
+        StatusCode::FORBIDDEN,
+        axum::Json(json!({
+            "message": format!("token does not have at least one of required scope(s): [{scope}]"),
+        })),
+    )
+        .into_response()
+}
+
+async fn repository(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path((owner, repo)): Path<(String, String)>,
+) -> Response {
     if let Some(refused) = gate(&headers, &owner, &repo) {
         return refused;
     }
     let push = signed_in_as(&headers) != Some(READER_TOKEN);
-    axum::Json(json!({
+    let mut body = listed_repository(&fake.base);
+    body["default_delete_branch_after_merge"] = json!(true);
+    body["permissions"] = json!({"admin": false, "push": push, "pull": true});
+    axum::Json(body).into_response()
+}
+
+fn listed_repository(base: &str) -> Value {
+    json!({
         "id": 1, "name": REPO, "full_name": format!("{OWNER}/{REPO}"),
-        "private": true, "default_branch": "main",
-        "default_delete_branch_after_merge": true,
-        "permissions": {"admin": false, "push": push, "pull": true},
-    }))
-    .into_response()
+        "html_url": format!("{base}/{OWNER}/{REPO}"),
+        "owner": {"id": 4, "login": OWNER},
+        "private": true, "archived": false, "default_branch": "main", "description": "",
+    })
+}
+
+/// [`OWNER`] is an organization holding [`REPO`]; any other name is not one.
+async fn org_repos(
+    State(fake): State<Fake>,
+    headers: HeaderMap,
+    Path(org): Path<String>,
+) -> Response {
+    if signed_in_as(&headers) == Some(REPOSITORY_TOKEN) {
+        return missing_scope("read:organization");
+    }
+    match signed_in(&headers) {
+        Some(false) => unauthorized(),
+        _ if org != OWNER => not_found(),
+        Some(true) => axum::Json(json!([listed_repository(&fake.base)])).into_response(),
+        None => axum::Json(json!([])).into_response(),
+    }
+}
+
+/// [`USER`] owns no repository; any other name is no account.
+async fn user_repos(headers: HeaderMap, Path(user): Path<String>) -> Response {
+    if signed_in_as(&headers) == Some(REPOSITORY_TOKEN) {
+        return missing_scope("read:user");
+    }
+    match signed_in(&headers) {
+        Some(false) => unauthorized(),
+        _ if user != USER => not_found(),
+        _ => axum::Json(json!([])).into_response(),
+    }
 }
 
 #[derive(serde::Deserialize)]

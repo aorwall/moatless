@@ -167,7 +167,7 @@ fn judge_unlisted(
             } else if !repo.name.eq_ignore_ascii_case(name) {
                 Unlisted::Gone("renamed")
             } else {
-                Unlisted::Kept("GitHub still serves it; the listing left it out".to_string())
+                Unlisted::Kept("the host still serves it; the listing left it out".to_string())
             }
         }
         Err(e) => Unlisted::Kept(e.to_string()),
