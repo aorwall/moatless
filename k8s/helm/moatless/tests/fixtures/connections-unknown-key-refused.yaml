@@ -1,0 +1,9 @@
+# A misspelt key fails the render, as the backend's deny_unknown_fields would
+# fail the pod.
+# fail: at '/connections/0': additional properties 'signingSecretRef' not allowed
+connections:
+  - key: slack
+    provider: slack
+    workspace: T0123
+    botTokenSecretRef: {key: SLACK_BOT_TOKEN}
+    signingSecretRef: {key: SLACK_SIGNING_SECRET}

@@ -588,7 +588,8 @@ gitlabTokenToPods: true
 # `{key, provider, …}`, where `provider` is github, forgejo, slack or linear.
 # `key` is the connection id; `previousIds` lists ids it replaces. Each
 # `<name>SecretRef` is `{name, key}`, or `{key}` for the chart's Secret.
-# .agents/skills/k8s-install/references/values-schema.md has each provider's fields.
+# values.schema.json closes each entry: an unknown or missing field fails the
+# render. .agents/skills/k8s-install/references/values-schema.md has the fields.
 # A github entry's `apps` declares every GitHub App; `default` is the App people
 # sign in through, and alone may set `clientIdSecretRef` and
 # `clientSecretSecretRef`. `moat github-app` cannot change a declared App.

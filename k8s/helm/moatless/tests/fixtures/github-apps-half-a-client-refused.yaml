@@ -1,4 +1,4 @@
-# fail: needs both clientIdSecretRef and clientSecretSecretRef
+# fail: properties 'clientSecretSecretRef' required, if 'clientIdSecretRef' exists
 connections:
   - key: github
     provider: github

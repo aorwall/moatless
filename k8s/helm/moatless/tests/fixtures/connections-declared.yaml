@@ -12,9 +12,15 @@
 # expect: name: "moatless-slack"
 # expect: name: "test-moatless-secrets"
 # reject: SecretRef
+auth:
+  users:
+    - {identity: "github|1", role: admin}
+    - {bot: {appKey: forgejo-bot}}
 connections:
   - key: github
     provider: github
+    previousIds: [pc_gh_org_old]
+    runAs: {identity: "github|1"}
     organizations: [soaplabs]
     webhookSecretRef: {name: moatless-github, key: webhook-secret}
     apps:

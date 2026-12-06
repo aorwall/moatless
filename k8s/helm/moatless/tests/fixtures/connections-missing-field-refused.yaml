@@ -1,0 +1,6 @@
+# fail: at '/connections/0': missing property 'oauth'
+connections:
+  - key: linear
+    provider: linear
+    organization: soaplabs
+    webhookSecretRef: {key: LINEAR_WEBHOOK_SECRET}

@@ -1,4 +1,4 @@
-# fail: connections[0].apps[0] (`reviewer`) sets clientIdSecretRef or clientSecretSecretRef, which only `default`
+# fail: at '/connections/0/apps/0/key': value must be 'default'
 connections:
   - key: github
     provider: github

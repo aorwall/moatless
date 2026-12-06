@@ -1,0 +1,6 @@
+# fail: connections[0].runAs names "github|2", which auth.users does not declare
+auth:
+  users:
+    - {identity: "github|1", role: admin}
+connections:
+  - {key: github, provider: github, runAs: {identity: "github|2"}}

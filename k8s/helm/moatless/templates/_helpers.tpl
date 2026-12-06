@@ -1303,30 +1303,38 @@ the env var backend-deployment.yaml fills from that Secret.
 {{- end -}}
 
 {{/*
-Fails the render on a flawed App in a `provider: github` entry of
-`connections`; moatless.declaredConnections renders them.
+Fails the render on what values.schema.json cannot express: an id two entries
+share, or a user ref `auth.users` does not declare. The backend refuses both at
+startup.
 */}}
-{{- define "moatless.validateGitHubApps" -}}
+{{- define "moatless.validateConnections" -}}
+{{- $users := list -}}
+{{- range .Values.auth.users -}}
+{{- $users = append $users (include "moatless.signInKey" .) -}}
+{{- end -}}
+{{- $ids := list -}}
 {{- range $c, $connection := .Values.connections -}}
-{{- if eq $connection.provider "github" -}}
-{{- range $i, $app := $connection.apps -}}
-{{- $at := printf "connections[%d].apps[%d]" $c $i -}}
-{{- if not $app.key -}}
-{{- fail (printf "%s needs a key" $at) -}}
+{{- range prepend ($connection.previousIds | default list) $connection.key -}}
+{{- if has . $ids -}}
+{{- fail (printf "connections[%d]: id %q is declared twice" $c .) -}}
 {{- end -}}
-{{- if not (and $app.privateKeySecretRef $app.privateKeySecretRef.key) -}}
-{{- fail (printf "%s (`%s`) needs privateKeySecretRef: {key, name}" $at $app.key) -}}
+{{- $ids = append $ids . -}}
 {{- end -}}
-{{- $client := or $app.clientIdSecretRef $app.clientSecretSecretRef -}}
-{{- if and $client (ne $app.key "default") -}}
-{{- fail (printf "%s (`%s`) sets clientIdSecretRef or clientSecretSecretRef, which only `default`, the App people sign in through, may" $at $app.key) -}}
+{{- $refs := dict "runAs" $connection.runAs -}}
+{{- if $connection.bot -}}
+{{- $_ := set $refs "bot.user" $connection.bot.user -}}
 {{- end -}}
-{{- if and $client (not (and $app.clientIdSecretRef $app.clientIdSecretRef.key $app.clientSecretSecretRef $app.clientSecretSecretRef.key)) -}}
-{{- fail (printf "%s (`default`) needs both clientIdSecretRef and clientSecretSecretRef, or neither" $at) -}}
+{{- range $field, $ref := $refs -}}
+{{- if and $ref (not (has (include "moatless.signInKey" $ref) $users)) -}}
+{{- fail (printf "connections[%d].%s names %q, which auth.users does not declare" $c $field (include "moatless.signInKey" $ref)) -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}
+
+{{/* A user entry's or ref's sign-in key, as DeclaredUser::sign_in_key. */}}
+{{- define "moatless.signInKey" -}}
+{{- if .identity -}}{{ .identity }}{{- else if .bot -}}github_app|bot:{{ .bot.appKey }}{{- end -}}
 {{- end -}}
 
 {{/*
@@ -1365,9 +1373,6 @@ backend-deployment.yaml fills from that ref.
 {{- $m := dict -}}
 {{- range $k, $v := .node -}}
 {{- if hasSuffix "SecretRef" $k -}}
-{{- if not (and (kindIs "map" $v) $v.key) -}}
-{{- fail (printf "connections: %s needs {name, key}" $k) -}}
-{{- end -}}
 {{- $env := printf "DECLARED_CONNECTION_SECRET_%d" (len $st.refs) -}}
 {{- $_ := set $st "refs" (append $st.refs (dict "env" $env "name" ($v.name | default "") "key" $v.key)) -}}
 {{- $_ := set $m (printf "%sEnv" (trimSuffix "SecretRef" $k)) $env -}}

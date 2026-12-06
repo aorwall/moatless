@@ -1,0 +1,4 @@
+# fail: at '/auth/users/0/role': value must be one of 'admin', 'user'
+auth:
+  users:
+    - {identity: "github|1", role: owner}

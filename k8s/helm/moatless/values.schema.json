@@ -1,0 +1,255 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser); change them together. Every other key stays open.",
+  "type": "object",
+  "properties": {
+    "connections": {
+      "description": "The external systems this deployment connects to, rendered as DECLARED_CONNECTIONS_JSON.",
+      "type": "array",
+      "items": { "$ref": "#/definitions/connection" }
+    },
+    "auth": {
+      "type": "object",
+      "properties": {
+        "githubApp": { "$ref": "#/definitions/githubAppSignIn" },
+        "users": {
+          "description": "The only people who may sign in, rendered as DECLARED_USERS_JSON.",
+          "type": "array",
+          "items": { "$ref": "#/definitions/declaredUser" }
+        }
+      }
+    }
+  },
+  "definitions": {
+    "nonBlank": { "type": "string", "pattern": "\\S" },
+    "names": {
+      "type": "array",
+      "items": { "$ref": "#/definitions/nonBlank" }
+    },
+    "numericId": {
+      "$comment": "The chart casts appId and defaultInstallationId with int64, so a quoted number is accepted.",
+      "oneOf": [
+        { "type": "integer", "minimum": 1 },
+        { "type": "string", "pattern": "^[1-9][0-9]*$" }
+      ]
+    },
+    "secretRef": {
+      "description": "A Secret key; without `name` the chart's own Secret.",
+      "type": "object",
+      "required": ["key"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string" },
+        "key": { "$ref": "#/definitions/nonBlank" }
+      }
+    },
+    "namedSecretRef": {
+      "type": "object",
+      "required": ["name", "key"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "$ref": "#/definitions/nonBlank" },
+        "key": { "$ref": "#/definitions/nonBlank" }
+      }
+    },
+    "identity": {
+      "description": "A sign-in key, `provider|subject`.",
+      "type": "string",
+      "pattern": "^[^|]+\\|.+$"
+    },
+    "bot": {
+      "type": "object",
+      "required": ["appKey"],
+      "additionalProperties": false,
+      "properties": { "appKey": { "$ref": "#/definitions/nonBlank" } }
+    },
+    "exactlyOneOfIdentityAndBot": {
+      "oneOf": [{ "required": ["identity"] }, { "required": ["bot"] }]
+    },
+    "userRef": {
+      "description": "A user `auth.users` declares, by its identity or its bot.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity": { "$ref": "#/definitions/identity" },
+        "bot": { "$ref": "#/definitions/bot" }
+      },
+      "allOf": [{ "$ref": "#/definitions/exactlyOneOfIdentityAndBot" }]
+    },
+    "connection": {
+      "type": "object",
+      "required": ["key", "provider"],
+      "properties": {
+        "provider": { "enum": ["github", "forgejo", "slack", "linear"] }
+      },
+      "allOf": [
+        {
+          "if": { "properties": { "provider": { "const": "github" } } },
+          "then": { "$ref": "#/definitions/githubConnection" }
+        },
+        {
+          "if": { "properties": { "provider": { "const": "forgejo" } } },
+          "then": { "$ref": "#/definitions/forgejoConnection" }
+        },
+        {
+          "if": { "properties": { "provider": { "const": "slack" } } },
+          "then": { "$ref": "#/definitions/slackConnection" }
+        },
+        {
+          "if": { "properties": { "provider": { "const": "linear" } } },
+          "then": { "$ref": "#/definitions/linearConnection" }
+        }
+      ]
+    },
+    "githubConnection": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "const": "github" },
+        "key": { "$ref": "#/definitions/nonBlank" },
+        "previousIds": { "$ref": "#/definitions/names" },
+        "runAs": { "$ref": "#/definitions/userRef" },
+        "host": { "$ref": "#/definitions/nonBlank" },
+        "organizations": { "$ref": "#/definitions/names" },
+        "webhookSecretRef": { "$ref": "#/definitions/secretRef" },
+        "apps": {
+          "type": "array",
+          "items": { "$ref": "#/definitions/githubApp" }
+        }
+      }
+    },
+    "githubApp": {
+      "type": "object",
+      "required": ["key", "appId", "privateKeySecretRef"],
+      "additionalProperties": false,
+      "properties": {
+        "key": { "$ref": "#/definitions/nonBlank" },
+        "appId": { "$ref": "#/definitions/numericId" },
+        "privateKeySecretRef": { "$ref": "#/definitions/secretRef" },
+        "clientIdSecretRef": { "$ref": "#/definitions/secretRef" },
+        "clientSecretSecretRef": { "$ref": "#/definitions/secretRef" },
+        "defaultInstallationId": { "$ref": "#/definitions/numericId" }
+      },
+      "dependencies": {
+        "clientIdSecretRef": ["clientSecretSecretRef"],
+        "clientSecretSecretRef": ["clientIdSecretRef"]
+      },
+      "if": { "required": ["clientIdSecretRef"] },
+      "then": {
+        "$comment": "Only `default`, the App people sign in through, has a client.",
+        "properties": { "key": { "const": "default" } }
+      }
+    },
+    "forgejoConnection": {
+      "type": "object",
+      "required": ["host", "webhookSecretRef"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "const": "forgejo" },
+        "key": { "$ref": "#/definitions/nonBlank" },
+        "previousIds": { "$ref": "#/definitions/names" },
+        "runAs": { "$ref": "#/definitions/userRef" },
+        "host": { "$ref": "#/definitions/nonBlank" },
+        "organizations": { "$ref": "#/definitions/names" },
+        "webhookSecretRef": { "$ref": "#/definitions/secretRef" },
+        "caBundle": { "type": "string" },
+        "oauth": {
+          "type": "object",
+          "required": ["clientId", "clientSecretSecretRef"],
+          "additionalProperties": false,
+          "properties": {
+            "clientId": { "$ref": "#/definitions/nonBlank" },
+            "clientSecretSecretRef": { "$ref": "#/definitions/secretRef" }
+          }
+        },
+        "bot": {
+          "type": "object",
+          "required": ["user", "tokenSecretRef"],
+          "additionalProperties": false,
+          "properties": {
+            "user": { "$ref": "#/definitions/userRef" },
+            "tokenSecretRef": { "$ref": "#/definitions/secretRef" }
+          }
+        }
+      }
+    },
+    "slackConnection": {
+      "type": "object",
+      "required": ["workspace", "botTokenSecretRef", "signingSecretSecretRef"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "const": "slack" },
+        "key": { "$ref": "#/definitions/nonBlank" },
+        "previousIds": { "$ref": "#/definitions/names" },
+        "runAs": { "$ref": "#/definitions/userRef" },
+        "workspace": { "$ref": "#/definitions/nonBlank" },
+        "botTokenSecretRef": { "$ref": "#/definitions/secretRef" },
+        "signingSecretSecretRef": { "$ref": "#/definitions/secretRef" }
+      }
+    },
+    "linearConnection": {
+      "type": "object",
+      "required": ["organization", "oauth", "webhookSecretRef"],
+      "additionalProperties": false,
+      "properties": {
+        "provider": { "const": "linear" },
+        "key": { "$ref": "#/definitions/nonBlank" },
+        "previousIds": { "$ref": "#/definitions/names" },
+        "runAs": { "$ref": "#/definitions/userRef" },
+        "organization": { "$ref": "#/definitions/nonBlank" },
+        "webhookSecretRef": { "$ref": "#/definitions/secretRef" },
+        "oauth": {
+          "type": "object",
+          "required": ["callbackUrl", "clientIdSecretRef", "clientSecretSecretRef"],
+          "additionalProperties": false,
+          "properties": {
+            "callbackUrl": { "$ref": "#/definitions/nonBlank" },
+            "clientIdSecretRef": { "$ref": "#/definitions/secretRef" },
+            "clientSecretSecretRef": { "$ref": "#/definitions/secretRef" },
+            "apiBaseUrl": { "type": "string" }
+          }
+        }
+      }
+    },
+    "githubAppSignIn": {
+      "$comment": "The App itself, appId and defaultInstallationId included, is the `default` App of connections[provider=github].apps.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "callbackUrl": { "type": "string" },
+        "requiredOrg": { "type": "string" },
+        "allowAnyGitHubUser": { "type": "boolean" },
+        "patsDisabled": { "type": "boolean" },
+        "appId": { "$comment": "Retired; backend-deployment.yaml refuses it, naming where it moved." },
+        "defaultInstallationId": { "$comment": "Retired, as appId." }
+      }
+    },
+    "declaredUser": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "identity": { "$ref": "#/definitions/identity" },
+        "bot": { "$ref": "#/definitions/bot" },
+        "role": { "enum": ["admin", "user"] },
+        "status": { "enum": ["active", "disabled"] },
+        "email": { "type": "string", "pattern": "@" },
+        "login": { "type": "string" },
+        "name": { "type": "string" },
+        "providerIds": {
+          "type": "object",
+          "propertyNames": { "minLength": 1 },
+          "additionalProperties": { "$ref": "#/definitions/nonBlank" }
+        },
+        "passwordSecretRef": { "$ref": "#/definitions/namedSecretRef" }
+      },
+      "allOf": [{ "$ref": "#/definitions/exactlyOneOfIdentityAndBot" }],
+      "if": { "required": ["passwordSecretRef"] },
+      "then": {
+        "$comment": "Only a `local|…` identity has a password.",
+        "required": ["identity"],
+        "properties": { "identity": { "pattern": "^local\\|" } }
+      }
+    }
+  }
+}

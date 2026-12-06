@@ -1,0 +1,6 @@
+# A user ref names a user by exactly one of identity and bot.
+# fail: at '/connections/0/runAs': 'oneOf' failed, subschemas 0, 1 matched
+connections:
+  - key: github
+    provider: github
+    runAs: {identity: "github|1", bot: {appKey: default}}

@@ -26,6 +26,9 @@ connections:
         privateKeySecretRef: {name: app-secrets, key: REVIEWER_APP_PRIVATE_KEY}
   - key: slack
     provider: slack
+    workspace: T0123
+    botTokenSecretRef: {key: SLACK_BOT_TOKEN}
+    signingSecretSecretRef: {key: SLACK_SIGNING_SECRET}
 externalSecrets:
   enabled: true
   secretName: moatless-secrets
