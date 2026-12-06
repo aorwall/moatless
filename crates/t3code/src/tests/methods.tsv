@@ -79,6 +79,7 @@ pullRequests.setReaction	orchestration:operate	detached
 pullRequests.setThreadResolution	orchestration:operate	detached
 pullRequests.stack	orchestration:read	detached
 pullRequests.submitReview	orchestration:operate	detached
+pullRequests.subscribeLinkedThreadRefreshes	orchestration:read	stream
 pullRequests.subscribeRefreshes	orchestration:read	stream
 pullRequests.summary	orchestration:read	detached
 pullRequests.threadComments	orchestration:read	detached

@@ -311,6 +311,90 @@ pub(crate) async fn watch_pull_request_refreshes(
     }
 }
 
+/// The shortest gap between two linked-thread wakes that a listing move
+/// causes. The listing moves on every Task write, and only a linked Task's
+/// rename or close matters here, so this holds those wakes to the client's
+/// old poll rate.
+const LINKED_THREAD_LISTING_GAP: Duration = Duration::from_secs(10);
+
+/// `pullRequests.subscribeLinkedThreadRefreshes`: a rising revision on each
+/// [`LinkedThreadWakes`] wake.
+pub(crate) async fn watch_linked_thread_refreshes(
+    sink: subscription::StreamSink,
+    links: watch::Receiver<Option<i64>>,
+    listing: watch::Receiver<Option<ListingHead>>,
+) -> StreamResult {
+    let Some(mut wakes) = LinkedThreadWakes::open(links, listing).await else {
+        return Ok(());
+    };
+    let mut revision: u64 = 0;
+    while wakes.next().await.is_some() {
+        revision += 1;
+        if !sink.send(json!(revision)).await {
+            break;
+        }
+    }
+    Ok(())
+}
+
+enum Wake {
+    Links(i64),
+    Listing(ListingHead),
+}
+
+/// When `pullRequests.linkedThreads` may answer differently: at once when a
+/// pull request gains or loses a Task, and at most once per
+/// [`LINKED_THREAD_LISTING_GAP`] when the listing moves, which is how a
+/// linked Task's new title or close arrives.
+pub(crate) struct LinkedThreadWakes {
+    links: watch::Receiver<Option<i64>>,
+    listing: watch::Receiver<Option<ListingHead>>,
+    links_seen: i64,
+    listing_seen: ListingHead,
+    listing_ready: tokio::time::Instant,
+}
+
+impl LinkedThreadWakes {
+    /// `None` when a sender is gone. The first reads are where this client
+    /// starts, not changes.
+    pub(crate) async fn open(
+        mut links: watch::Receiver<Option<i64>>,
+        mut listing: watch::Receiver<Option<ListingHead>>,
+    ) -> Option<Self> {
+        let links_seen = next_change(&mut links, None, |_| true).await?;
+        let listing_seen = next_change(&mut listing, None, |_| true).await?;
+        Some(Self {
+            links,
+            listing,
+            links_seen,
+            listing_seen,
+            listing_ready: tokio::time::Instant::now(),
+        })
+    }
+
+    /// `None` when a sender is gone.
+    pub(crate) async fn next(&mut self) -> Option<()> {
+        let ready = self.listing_ready;
+        let wake = tokio::select! {
+            count = next_change(&mut self.links, Some(&self.links_seen), |_| true) => {
+                Wake::Links(count?)
+            }
+            head = async {
+                tokio::time::sleep_until(ready).await;
+                next_change(&mut self.listing, Some(&self.listing_seen), |_| true).await
+            } => Wake::Listing(head?),
+        };
+        match wake {
+            Wake::Links(count) => self.links_seen = count,
+            Wake::Listing(head) => {
+                self.listing_seen = head;
+                self.listing_ready = tokio::time::Instant::now() + LINKED_THREAD_LISTING_GAP;
+            }
+        }
+        Some(())
+    }
+}
+
 pub(crate) async fn watch_preview_events(
     sink: subscription::StreamSink,
     preview: crate::preview::PreviewState,
@@ -399,3 +483,7 @@ pub(crate) async fn watch_terminal_metadata(
         }
     }
 }
+
+#[cfg(test)]
+#[path = "watch_tests.rs"]
+mod tests;

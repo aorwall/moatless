@@ -225,6 +225,9 @@ pub trait ConversationDao: Send + Sync {
     /// How many times a bound pull request's host state has changed, per
     /// [`moatless_core::change_feed::pull_requests`].
     async fn pull_request_host_changes(&self) -> Result<i64, sqlx::Error>;
+
+    /// How many times a pull request has gained or lost a bound Task.
+    async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error>;
 }
 
 /// [`ConversationDao`] over Postgres; the listing reads go to [`TaskListing`].
@@ -436,6 +439,10 @@ impl ConversationDao for PgConversationDao {
 
     async fn pull_request_host_changes(&self) -> Result<i64, sqlx::Error> {
         moatless_core::change_feed::pull_requests::host_changes(&self.pool).await
+    }
+
+    async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error> {
+        moatless_core::change_feed::pull_requests::link_changes(&self.pool).await
     }
 }
 
