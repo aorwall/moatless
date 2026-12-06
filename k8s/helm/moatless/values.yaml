@@ -1611,8 +1611,6 @@ extraEnv:
   # DECISION_PROVIDER: "jev"
   # DECISION_MODEL: "jev-1.13.0"
   # Feature flags
-  # Shows the Forgejo tab in settings. The Forgejo API routes ignore this flag.
-  FF_FORGEJO_ENABLED: "false"
   # Lets the T3 project settings page edit the workspace behind the project.
   # Off: a Workspace is edited only in git, so the page's writes are refused.
   FF_WORKSPACE_SETTINGS: "false"

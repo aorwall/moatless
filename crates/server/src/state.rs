@@ -578,11 +578,7 @@ impl axum::extract::FromRef<AppState> for crate::access_settings::bot_credential
         Self::new(
             state.user_directory.clone(),
             state.forgejo_access.clone(),
-            Arc::new(moatless_adapter_pull_request::hooks::HookProvisioning::new(
-                state.connection_routing.clone(),
-                state.source_control.clone(),
-            )),
-            state.auth_config.frontend_url.clone(),
+            state.forgejo_instances.clone(),
         )
     }
 }
@@ -609,9 +605,7 @@ impl axum::extract::FromRef<AppState> for ProviderApps {
     fn from_ref(state: &AppState) -> Self {
         ProviderApps {
             forgejo_instances: state.forgejo_instances.clone(),
-            source_control: state.source_control.clone(),
             frontend_url: state.config.auth.frontend_url.clone(),
-            self_hosted_git: state.config.http.self_hosted_git,
         }
     }
 }

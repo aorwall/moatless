@@ -709,6 +709,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         router,
         api,
         feature_flags,
+        config.connections.forgejo().next().is_some(),
         device_pairing,
         sse_state,
         auth_middleware_state,

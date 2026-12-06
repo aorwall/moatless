@@ -57,6 +57,9 @@ pub struct ForgejoConnection {
     /// Hook targets, checked at startup.
     pub organizations: Vec<String>,
     pub ca_bundle_pem: Option<String>,
+    /// The origin Forgejo posts hooks to, when `auth.frontend_url` is not
+    /// reachable from it.
+    pub webhook_base_url: Option<String>,
 }
 
 #[derive(Clone)]
@@ -198,6 +201,8 @@ enum RawEntry {
         organizations: Vec<String>,
         #[serde(default)]
         ca_bundle: Option<String>,
+        #[serde(default)]
+        webhook_base_url: Option<String>,
     },
     Slack {
         key: String,
@@ -354,6 +359,7 @@ fn resolve(
             webhook_env,
             organizations,
             ca_bundle,
+            webhook_base_url,
         } => {
             let oauth = oauth
                 .map(|o| {
@@ -383,6 +389,9 @@ fn resolve(
                 webhook_secret: secret(&key, "webhookSecretRef", &webhook_env, read)?,
                 organizations: names(&key, organizations)?,
                 ca_bundle_pem: ca_bundle.filter(|pem| !pem.trim().is_empty()),
+                webhook_base_url: webhook_base_url
+                    .map(|url| url.trim().trim_end_matches('/').to_owned())
+                    .filter(|url| !url.is_empty()),
             };
             (
                 key,

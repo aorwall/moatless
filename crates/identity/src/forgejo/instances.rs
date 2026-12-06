@@ -1,15 +1,14 @@
-//! The OAuth2 application a deployment registers for one Forgejo instance.
+//! The Forgejo instances a deployment declares in Helm's `connections`.
 //!
 //! Forgejo is self-hostable, so "Forgejo" names no single host and no single
 //! application. A repository's git URL names the host, and that host selects
 //! the application its connect flow runs against.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{PoisonError, RwLock};
 
-use crate::auth::error::AuthError;
-use crate::forgejo::dao::{ForgejoInstanceRecord, PgForgejoInstanceDao};
-use crate::secret::service::SecretCipher;
 use chrono::{DateTime, Utc};
+use moatless_core::declared_connections::DeclaredConnections;
 
 /// A Forgejo instance's OAuth2 application, opened for use.
 ///
@@ -21,21 +20,15 @@ pub struct ForgejoOAuthApp {
     pub client_secret: String,
 }
 
-/// What an admin screen may see about a registered instance.
+/// What an admin screen may see about a declared instance.
 pub struct RegisteredForgejoInstance {
     pub host: String,
-    pub client_id: String,
+    /// `None` for an instance declared without `oauth`: a PAT is the only way
+    /// to connect to it.
+    pub client_id: Option<String>,
     pub ca_bundle_pem: Option<String>,
+    /// When this process read the declaration.
     pub updated_at: DateTime<Utc>,
-}
-
-/// What a registration does to the host's stored CA bundle.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum CaBundleChange<'a> {
-    /// Leave a re-registered host's bundle as stored; a new host gets none.
-    Keep,
-    Clear,
-    Set(&'a str),
 }
 
 /// The base URL every REST and OAuth call against `host` is built on.
@@ -62,7 +55,6 @@ pub fn callback_url(frontend_url: &str) -> String {
 
 /// `host` as it is stored and compared: lowercased, with any scheme, path,
 /// query, fragment or trailing dot removed.
-///
 pub fn normalize_host(host: &str) -> String {
     host.trim()
         .trim_start_matches("https://")
@@ -74,172 +66,185 @@ pub fn normalize_host(host: &str) -> String {
         .to_ascii_lowercase()
 }
 
-/// The registered OAuth2 applications, keyed by host.
+/// One forgejo entry of Helm's `connections`.
+struct DeclaredInstance {
+    oauth: Option<(String, String)>,
+    ca_bundle_pem: Option<String>,
+    bot_token: Option<String>,
+}
+
+/// The Forgejo instances Helm's `connections` declares, keyed by host.
 pub struct ForgejoInstances {
-    instances: PgForgejoInstanceDao,
-    /// Opens a stored client secret. `None` in a deployment with no encryption
-    /// configured, which leaves every registered instance unusable — loudly.
-    cipher: Option<Arc<dyn SecretCipher>>,
+    instances: HashMap<String, DeclaredInstance>,
+    /// Each host's bot user id, resolved from its `bot.user` at startup.
+    bots: RwLock<HashMap<String, String>>,
+    loaded_at: DateTime<Utc>,
 }
 
 impl ForgejoInstances {
-    pub(crate) fn new(
-        instances: PgForgejoInstanceDao,
-        cipher: Option<Arc<dyn SecretCipher>>,
-    ) -> Self {
-        Self { instances, cipher }
-    }
-
-    /// The application registered for `host`, with its secret opened.
-    ///
-    /// `Ok(None)` means no application is registered (a PAT is the only way to
-    /// connect); `Err` means one exists but can't be read — callers must not
-    /// collapse the two.
-    pub async fn app(&self, host: &str) -> Result<Option<ForgejoOAuthApp>, AuthError> {
-        let Some(record) = self.instances.find_by_host(&normalize_host(host)).await? else {
-            return Ok(None);
-        };
-        let cipher = self.cipher.as_deref().ok_or_else(|| {
-            AuthError::Config(format!(
-                "The Forgejo application for '{}' cannot be opened: this deployment configures no \
-                 secret encryption key",
-                record.host
-            ))
-        })?;
-        let client_secret = cipher
-            .decrypt_value(&record.host, &record.client_secret)
-            .map_err(|e| {
-                AuthError::Config(format!(
-                    "Failed to decrypt the Forgejo client secret for '{}': {e}",
-                    record.host
-                ))
-            })?;
-        Ok(Some(ForgejoOAuthApp {
-            host: record.host,
-            client_id: record.client_id,
-            client_secret,
-        }))
-    }
-
-    /// Whether `host` has a registered application, without opening its secret.
-    ///
-    /// With no encryption key configured, every stored secret stays sealed and
-    /// no registration is usable; unlike [`Self::app`] this decrypts nothing,
-    /// so a screen can ask it per listed host.
-    pub async fn app_available(&self, host: &str) -> Result<bool, AuthError> {
-        if self.cipher.is_none() {
-            // Registering needs a cipher, so no row here is usable.
-            tracing::warn!(
-                host,
-                "No secret encryption key: reporting the Forgejo application unavailable"
-            );
-            return Ok(false);
-        }
-        Ok(self
-            .instances
-            .find_by_host(&normalize_host(host))
-            .await?
-            .is_some())
-    }
-
-    /// The PEM bundle `host` is trusted with on top of the platform's roots.
-    pub async fn ca_bundle(&self, host: &str) -> Result<Option<String>, AuthError> {
-        self.instances.ca_bundle(&normalize_host(host)).await
-    }
-
-    pub async fn list(&self) -> Result<Vec<RegisteredForgejoInstance>, AuthError> {
-        Ok(self
-            .instances
-            .list()
-            .await?
-            .into_iter()
-            .map(|row| RegisteredForgejoInstance {
-                host: row.host,
-                client_id: row.client_id,
-                ca_bundle_pem: row.ca_bundle_pem,
-                updated_at: row.updated_at,
+    pub fn from_declared(connections: &DeclaredConnections) -> Self {
+        let instances = connections
+            .forgejo()
+            .map(|(_, forgejo)| {
+                (
+                    normalize_host(&forgejo.host),
+                    DeclaredInstance {
+                        oauth: forgejo
+                            .oauth
+                            .as_ref()
+                            .map(|o| (o.client_id.clone(), o.client_secret.clone())),
+                        ca_bundle_pem: forgejo.ca_bundle_pem.clone(),
+                        bot_token: forgejo.bot.as_ref().map(|bot| bot.token.clone()),
+                    },
+                )
             })
-            .collect())
+            .collect();
+        Self {
+            instances,
+            bots: RwLock::default(),
+            loaded_at: Utc::now(),
+        }
     }
 
-    /// Register `host`'s application, replacing any already registered for
-    /// it, and change its CA bundle as `ca_bundle` says.
-    pub async fn register(
-        &self,
-        host: &str,
-        client_id: &str,
-        client_secret: &str,
-        ca_bundle: CaBundleChange<'_>,
-        actor_id: &str,
-    ) -> Result<RegisteredForgejoInstance, AuthError> {
+    /// Whether `host` is a declared instance.
+    pub fn declared(&self, host: &str) -> bool {
+        self.instances.contains_key(&normalize_host(host))
+    }
+
+    /// The application declared for `host`, `None` when the entry has no
+    /// `oauth` (a PAT is the only way to connect) or no entry names `host`.
+    pub fn app(&self, host: &str) -> Option<ForgejoOAuthApp> {
         let host = normalize_host(host);
-        if host.is_empty() {
-            return Err(AuthError::BadRequest(
-                "A Forgejo instance needs a hostname".to_string(),
-            ));
-        }
-        let cipher = self.cipher.as_deref().ok_or_else(|| {
-            AuthError::Config(
-                "A Forgejo application cannot be stored: this deployment configures no secret \
-                 encryption key"
-                    .to_string(),
-            )
-        })?;
-
-        // `host` is the ciphertext's additional authenticated data, so this
-        // seals without first reading the row: an id read here and written back
-        // is stale the moment a second registration for the same host commits
-        // between the two, and the ciphertext it stores can never be opened.
-        let sealed = cipher.encrypt(&host, client_secret).map_err(|e| {
-            AuthError::Config(format!("Failed to encrypt the Forgejo client secret: {e}"))
-        })?;
-
-        let ca_bundle_pem = match ca_bundle {
-            CaBundleChange::Set(pem) => Some(pem.to_string()),
-            CaBundleChange::Keep | CaBundleChange::Clear => None,
-        };
-        let (updated_at, ca_bundle_pem) = self
-            .instances
-            .upsert(
-                &ForgejoInstanceRecord {
-                    id: format!("fji_{}", uuid::Uuid::new_v4()),
-                    host: host.clone(),
-                    client_id: client_id.trim().to_string(),
-                    client_secret: sealed,
-                    ca_bundle_pem,
-                },
-                ca_bundle == CaBundleChange::Keep,
-                actor_id,
-            )
-            .await?;
-        Ok(RegisteredForgejoInstance {
+        let (client_id, client_secret) = self.instances.get(&host)?.oauth.clone()?;
+        Some(ForgejoOAuthApp {
             host,
-            client_id: client_id.trim().to_string(),
-            ca_bundle_pem,
-            updated_at,
+            client_id,
+            client_secret,
         })
     }
 
-    /// Remove `host`'s application. Returns whether one was registered.
-    ///
-    /// Personal access tokens for `host` are untouched — they authenticate
-    /// without an application, so this only closes the connect flow.
-    pub async fn remove(&self, host: &str) -> Result<bool, AuthError> {
-        self.instances.delete(&normalize_host(host)).await
+    /// Whether `host` has an application to connect through.
+    pub fn app_available(&self, host: &str) -> bool {
+        self.instances
+            .get(&normalize_host(host))
+            .is_some_and(|instance| instance.oauth.is_some())
+    }
+
+    /// The PEM bundle `host` is trusted with on top of the platform's roots.
+    pub fn ca_bundle(&self, host: &str) -> Option<String> {
+        self.instances
+            .get(&normalize_host(host))
+            .and_then(|instance| instance.ca_bundle_pem.clone())
+    }
+
+    /// Every declared instance, sorted by host.
+    pub fn list(&self) -> Vec<RegisteredForgejoInstance> {
+        let mut listed: Vec<_> = self
+            .instances
+            .iter()
+            .map(|(host, instance)| RegisteredForgejoInstance {
+                host: host.clone(),
+                client_id: instance.oauth.as_ref().map(|(id, _)| id.clone()),
+                ca_bundle_pem: instance.ca_bundle_pem.clone(),
+                updated_at: self.loaded_at,
+            })
+            .collect();
+        listed.sort_by(|a, b| a.host.cmp(&b.host));
+        listed
+    }
+
+    /// Records `user_id` as `host`'s bot, whose token is the entry's
+    /// `bot.tokenSecretRef`.
+    pub fn set_bot(&self, host: &str, user_id: &str) {
+        self.bots
+            .write()
+            .unwrap_or_else(PoisonError::into_inner)
+            .insert(normalize_host(host), user_id.to_string());
+    }
+
+    /// Whether `user_id` is `host`'s declared bot.
+    pub fn is_bot(&self, host: &str, user_id: &str) -> bool {
+        self.bots
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(&normalize_host(host))
+            .is_some_and(|bot| bot == user_id)
+    }
+
+    /// The declared token of `host`'s bot when `user_id` is that bot.
+    pub fn bot_token(&self, host: &str, user_id: &str) -> Option<String> {
+        if !self.is_bot(host, user_id) {
+            return None;
+        }
+        self.instances.get(&normalize_host(host))?.bot_token.clone()
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use moatless_core::declared_connections::{
+        DeclaredConnection, DeclaredProvider, ForgejoBot, ForgejoConnection,
+    };
+    use moatless_types::user::UserRef;
+
     use super::*;
+
+    fn with_bot() -> ForgejoInstances {
+        ForgejoInstances::from_declared(&DeclaredConnections {
+            entries: vec![DeclaredConnection {
+                key: "forgejo".into(),
+                previous_ids: vec![],
+                run_as: None,
+                provider: DeclaredProvider::Forgejo(ForgejoConnection {
+                    host: "git.acme.dev".into(),
+                    oauth: None,
+                    bot: Some(ForgejoBot {
+                        user: UserRef::Identity("forgejo|bot".into()),
+                        token: "bot-token".into(),
+                    }),
+                    webhook_secret: "unused".into(),
+                    organizations: vec![],
+                    ca_bundle_pem: None,
+                    webhook_base_url: None,
+                }),
+            }],
+        })
+    }
+
+    #[test]
+    fn no_user_gets_the_bot_token_before_the_bot_is_resolved() {
+        assert_eq!(with_bot().bot_token("git.acme.dev", "user-bot"), None);
+    }
+
+    #[test]
+    fn only_the_resolved_bot_gets_the_declared_token() {
+        let instances = with_bot();
+        instances.set_bot("git.acme.dev", "user-bot");
+        assert_eq!(
+            instances.bot_token("git.acme.dev", "user-bot").as_deref(),
+            Some("bot-token")
+        );
+        assert_eq!(instances.bot_token("git.acme.dev", "user-other"), None);
+    }
+
+    #[test]
+    fn the_bot_token_matches_a_host_written_as_a_url() {
+        let instances = with_bot();
+        instances.set_bot("https://Git.Acme.dev/", "user-bot");
+        assert_eq!(
+            instances
+                .bot_token("https://Git.Acme.dev/", "user-bot")
+                .as_deref(),
+            Some("bot-token")
+        );
+        assert!(instances.is_bot("git.acme.dev", "user-bot"));
+    }
 
     #[test]
     fn a_host_normalizes_to_what_a_remote_url_parses_to() {
         assert_eq!(normalize_host("https://Git.Acme.dev/"), "git.acme.dev");
         assert_eq!(normalize_host(" codeberg.org "), "codeberg.org");
         assert_eq!(normalize_host("git.acme.dev:3000"), "git.acme.dev:3000");
-        // A query or a fragment is dropped like a path: what survives has to
-        // satisfy `forgejo_instances_host_format_chk`, which admits neither.
         assert_eq!(normalize_host("git.acme.dev?next=/x"), "git.acme.dev");
         assert_eq!(normalize_host("https://git.acme.dev#top"), "git.acme.dev");
     }

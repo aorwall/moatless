@@ -51,7 +51,7 @@ pub struct GitHostTokens {
     /// workspace credential store, which resolves every identity to its own
     /// credential.
     credential_overrides: Option<Arc<dyn GitCredentialOverrides>>,
-    /// `None` in a deployment that wires no Forgejo registry, which leaves a
+    /// `None` in a deployment that wires no Forgejo instances, which leaves a
     /// stored Forgejo credential to be presented until its host rejects it.
     forgejo: Option<ForgejoRefresh>,
     /// `AuthConfig::github_pats_disabled`: a PAT row presents the App
@@ -60,7 +60,7 @@ pub struct GitHostTokens {
 }
 
 /// The two handles renewing a Forgejo OAuth credential needs: the instance's
-/// registered application, and the endpoint to exchange against.
+/// declared application, and the endpoint to exchange against.
 struct ForgejoRefresh {
     instances: Arc<ForgejoInstances>,
     oauth: ForgejoOAuth,
@@ -103,7 +103,7 @@ impl GitHostTokens {
         self
     }
 
-    /// Wire the registry a Forgejo OAuth credential is renewed through.
+    /// Wire the instances a Forgejo OAuth credential is renewed through.
     #[must_use]
     pub(crate) fn with_forgejo(
         mut self,
@@ -550,8 +550,16 @@ impl GitHostTokens {
             })
     }
 
-    /// Resolve the credential stored for this Forgejo instance.
+    /// Resolve the credential for this Forgejo instance: the declared
+    /// `bot.tokenSecretRef` when `actor` is its bot, else the stored row.
     async fn forgejo_token(&self, actor: &Actor, host: &str) -> Result<String, GitHostTokenError> {
+        if let Some(token) = self
+            .forgejo
+            .as_ref()
+            .and_then(|forgejo| forgejo.instances.bot_token(host, actor.user_id()))
+        {
+            return Ok(token);
+        }
         let row = self
             .provider_tokens
             .find_provider_token_full(actor.user_id(), &forgejo_provider_key(host))
@@ -642,7 +650,6 @@ impl GitHostTokens {
         let app = refresh
             .instances
             .app(host)
-            .await?
             .ok_or_else(|| AuthError::NotFound(format!("No OAuth application for {host}")))?;
         let renewed = refresh
             .oauth

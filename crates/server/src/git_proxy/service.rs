@@ -440,9 +440,9 @@ impl GitProxy {
         let repo = forgejo_repo(host, owner, name).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
         let allowed = host_placed(&self.workspaces, &caller.workspace, &repo).await?
-            || self.forgejo_registered(repo.host()).await?;
+            || self.forgejo_declared(repo.host());
         if !allowed {
-            warn!(host, workspace_id = %caller.workspace, "Refused a git request to a Forgejo host that is neither registered nor placed");
+            warn!(host, workspace_id = %caller.workspace, "Refused a git request to a Forgejo host that is neither declared nor placed");
             return Err(GitProxyError::NotFound);
         }
         let actor = self.actor(&caller).await;
@@ -462,15 +462,11 @@ impl GitProxy {
         Ok(Upstream::new(&repo, credential, &actor, caller))
     }
 
-    /// Whether an admin registered `host` as a Forgejo instance.
-    async fn forgejo_registered(&self, host: &str) -> Result<bool, GitProxyError> {
-        let Some(instances) = &self.forgejo_instances else {
-            return Ok(false);
-        };
-        instances.app_available(host).await.map_err(|e| {
-            warn!(error = %e, host, "Failed to read the registered Forgejo instances");
-            GitProxyError::Upstream("Failed to read the Forgejo instances".to_string())
-        })
+    /// Whether `connections` declares `host` as a Forgejo instance.
+    fn forgejo_declared(&self, host: &str) -> bool {
+        self.forgejo_instances
+            .as_ref()
+            .is_some_and(|instances| instances.declared(host))
     }
 
     /// The Sandbox and Workspace a task token names.

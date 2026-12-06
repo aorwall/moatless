@@ -10,7 +10,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct FeatureFlagsResponse {
     pub gitlab_enabled: bool,
-    /// Whether the deployment offers Forgejo instances, connections and repos.
+    /// Whether Helm's `connections` declares a Forgejo instance.
     pub forgejo_enabled: bool,
     /// Whether a T3 project's settings page edits the Workspace behind it.
     ///
@@ -26,10 +26,10 @@ pub struct FeatureFlagsResponse {
 }
 
 impl FeatureFlagsResponse {
-    fn new(flags: FeatureFlags, device_pairing: bool) -> Self {
+    fn new(flags: FeatureFlags, forgejo_declared: bool, device_pairing: bool) -> Self {
         Self {
             gitlab_enabled: flags.gitlab_enabled,
-            forgejo_enabled: flags.forgejo_enabled,
+            forgejo_enabled: forgejo_declared,
             workspace_settings: flags.workspace_settings,
             device_pairing,
         }
@@ -39,7 +39,7 @@ impl FeatureFlagsResponse {
 /// GET /api/v1/feature-flags
 ///
 /// Returns all feature flags and their current values, controlled by `FF_*`
-/// environment variables.
+/// environment variables and, for `forgejo_enabled`, by `connections`.
 #[utoipa::path(
     get,
     path = "/api/v1/feature-flags",
@@ -62,9 +62,10 @@ pub struct FeatureFlagsApiDoc;
 /// capabilities.
 pub fn feature_flags_router(
     flags: FeatureFlags,
+    forgejo_declared: bool,
     device_pairing: bool,
 ) -> (axum::Router, utoipa::openapi::OpenApi) {
-    let response = FeatureFlagsResponse::new(flags, device_pairing);
+    let response = FeatureFlagsResponse::new(flags, forgejo_declared, device_pairing);
     OpenApiRouter::with_openapi(FeatureFlagsApiDoc::openapi())
         .routes(routes!(get_feature_flags))
         .with_state(response)
@@ -78,14 +79,13 @@ mod tests {
     fn flags() -> FeatureFlags {
         FeatureFlags {
             gitlab_enabled: true,
-            forgejo_enabled: true,
             workspace_settings: true,
         }
     }
 
     #[test]
     fn response_contains_the_snapshot() {
-        let response = FeatureFlagsResponse::new(flags(), false);
+        let response = FeatureFlagsResponse::new(flags(), true, false);
 
         assert_eq!(
             response,
@@ -100,7 +100,7 @@ mod tests {
 
     #[test]
     fn response_reports_mounted_device_pairing() {
-        let response = FeatureFlagsResponse::new(flags(), true);
+        let response = FeatureFlagsResponse::new(flags(), true, true);
 
         assert!(response.device_pairing);
     }

@@ -1,55 +1,51 @@
-//! Installing a driver-read provider's webhook as its instance bot, and the
-//! connection that verifies it.
+//! Keeping a declared instance's organization webhooks signed with the secret
+//! its `connections` entry declares.
 
 use std::sync::Arc;
 
-use moatless_adapter_model::connections::{ConnectionRouting, INSTANCE_CONNECTION};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_ports::source_control::{HookTarget, InstalledHook, SourceControlError};
 use moatless_source_control::SourceControlDrivers;
-use moatless_types::access_control::{Actor, Scope};
-use moatless_types::adapter::{AdapterConnection, AdapterKind};
+use moatless_types::access_control::Actor;
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
+use sha2::{Digest, Sha256};
 
-use super::webhook::BOT_USER_ID_KEY;
-
-/// What [`HookProvisioning::install`] did.
+/// What [`HookProvisioning::reconcile`] did to one organization.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct HookInstallation {
+pub struct HookReconciliation {
     pub hook: InstalledHook,
-    /// `false` when a hook already delivered to the same URL with every event.
+    /// `false` when the hook already delivered to the current URL.
     pub created: bool,
-    pub connection_id: String,
+    /// Moatless hooks removed: stale ones, and duplicates of the kept one.
+    pub deleted: usize,
 }
 
-/// Installs webhooks and keeps each instance's connection in step with them.
+/// Installs and replaces webhooks as an instance's bot.
 pub struct HookProvisioning {
-    connections: Arc<ConnectionRouting>,
     drivers: Arc<SourceControlDrivers>,
 }
 
 impl HookProvisioning {
-    pub fn new(connections: Arc<ConnectionRouting>, drivers: Arc<SourceControlDrivers>) -> Self {
-        Self {
-            connections,
-            drivers,
-        }
+    pub fn new(drivers: Arc<SourceControlDrivers>) -> Self {
+        Self { drivers }
     }
 
-    /// Make `bot_user_id` the instance bot of `host` and install a hook on
-    /// `target` delivering to `{base_url}/api/v1/adapters/{provider}/{host}/webhook`,
-    /// signed with the connection's secret. Idempotent: a hook already
-    /// delivering there is kept, and recreated when it lacks an event.
-    pub async fn install(
+    /// Leaves `org` with one Moatless hook, delivering to [`webhook_url`] and
+    /// signed with `secret`, read and written as `bot_user_id`. A Moatless
+    /// hook whose URL carries another fingerprint, or that lacks an event, is
+    /// deleted and recreated rather than edited: Forgejo 15's PATCH drops the
+    /// `action_run_*` events a POST keeps.
+    pub async fn reconcile(
         &self,
         provider: SourceControlProviderKind,
         host: &str,
         bot_user_id: &str,
-        target: &HookTarget,
+        org: &str,
         base_url: &str,
-        created_by: &str,
-    ) -> Result<HookInstallation, AdapterError> {
+        secret: &str,
+    ) -> Result<HookReconciliation, AdapterError> {
         let host = host.to_ascii_lowercase();
+        let api = |e: SourceControlError| SharedAdapterError::AdapterApi(e.to_string());
         let driver = self
             .drivers
             .for_host(provider, &host)
@@ -58,158 +54,179 @@ impl HookProvisioning {
         let events = driver.events.clone().ok_or_else(|| {
             SharedAdapterError::BadRequest(format!("{provider} webhooks are not read"))
         })?;
-        let mut connection = self.connection(provider, &host, created_by).await?;
-        let had_secret = connection.webhook_secret.is_some();
-        let secret = connection.webhook_secret.clone().unwrap_or_else(new_secret);
-
-        let token_repo = match target {
-            HookTarget::Repository(repo) => repo.clone(),
-            HookTarget::Organization(org) => SourceControlRepo::new(provider, &host, org, ""),
-        };
         let token = driver
             .credentials
-            .token(&Actor::of(bot_user_id), &token_repo)
+            .token(
+                &Actor::of(bot_user_id),
+                &SourceControlRepo::new(provider, &host, org, ""),
+            )
             .await
             .map_err(|e| {
                 SharedAdapterError::BadRequest(format!(
                     "the bot has no {provider} token for {host}: {e}"
                 ))
             })?;
-        let url = format!(
-            "{}/api/v1/adapters/{provider}/{host}/webhook",
-            base_url.trim_end_matches('/')
-        );
-        let found = events
-            .hooks(target, &token)
-            .await
-            .map_err(|e| SharedAdapterError::AdapterApi(e.to_string()))?
-            .into_iter()
-            .find(|hook| hook.url == url);
-        if found.is_some() && !had_secret {
-            // Its secret is not this one, so every delivery would be refused.
-            return Err(SharedAdapterError::Conflict(format!(
-                "a hook already delivers to {url} with a secret Moatless never held; delete it on {host} and run this again"
-            ))
-            .into());
-        }
-
-        connection.webhook_secret = Some(secret.clone());
-        name(&mut connection, bot_user_id);
-        let connection = self
-            .connections
-            .install(&connection)
-            .await
-            .map_err(SharedAdapterError::from)?;
-
-        let api = |e: SourceControlError| SharedAdapterError::AdapterApi(e.to_string());
-        let (hook, created) = match found {
-            Some(hook) if hook.current => (hook, false),
-            stale => {
-                // Recreated rather than edited: Forgejo 15's PATCH drops the
-                // `action_run_*` events a POST keeps.
-                if let Some(stale) = stale {
-                    events
-                        .delete_hook(target, stale.id, &token)
-                        .await
-                        .map_err(api)?;
-                }
-                (
-                    events
-                        .install_hook(target, &url, &secret, &token)
-                        .await
-                        .map_err(api)?,
-                    true,
-                )
-            }
+        let target = HookTarget::Organization(org.to_string());
+        let url = webhook_url(base_url, provider, &host, secret);
+        let suffix = webhook_path("", provider, &host);
+        let hooks = events.hooks(&target, &token).await.map_err(api)?;
+        let (kept, stale) = plan(hooks, &url, &suffix);
+        // Created before the stale ones go, so a failed create leaves the
+        // old hooks delivering.
+        let (hook, created) = match kept {
+            Some(hook) => (hook, false),
+            None => (
+                events
+                    .install_hook(&target, &url, secret, &token)
+                    .await
+                    .map_err(api)?,
+                true,
+            ),
         };
-        Ok(HookInstallation {
+        for id in &stale {
+            events
+                .delete_hook(&target, *id, &token)
+                .await
+                .map_err(api)?;
+        }
+        Ok(HookReconciliation {
             hook,
             created,
-            connection_id: connection.id,
+            deleted: stale.len(),
         })
     }
-
-    /// Make `bot_user_id` the instance bot of `host` without installing a
-    /// hook, for an instance whose hook was made by hand. Returns the
-    /// connection's id. Refused when the bot holds no token for `host`.
-    pub async fn name_bot(
-        &self,
-        provider: SourceControlProviderKind,
-        host: &str,
-        bot_user_id: &str,
-        created_by: &str,
-    ) -> Result<String, AdapterError> {
-        let host = host.to_ascii_lowercase();
-        let driver = self
-            .drivers
-            .for_host(provider, &host)
-            .await
-            .map_err(|e| SharedAdapterError::AdapterApi(e.to_string()))?;
-        let any_repo = SourceControlRepo::new(provider, &host, "", "");
-        driver
-            .credentials
-            .token(&Actor::of(bot_user_id), &any_repo)
-            .await
-            .map_err(|e| {
-                SharedAdapterError::BadRequest(format!(
-                    "the bot has no {provider} token for {host}: {e}"
-                ))
-            })?;
-        let mut connection = self.connection(provider, &host, created_by).await?;
-        name(&mut connection, bot_user_id);
-        let connection = self
-            .connections
-            .install(&connection)
-            .await
-            .map_err(SharedAdapterError::from)?;
-        Ok(connection.id)
-    }
-
-    /// `host`'s instance connection, or a new one not yet saved.
-    async fn connection(
-        &self,
-        provider: SourceControlProviderKind,
-        host: &str,
-        created_by: &str,
-    ) -> Result<AdapterConnection, AdapterError> {
-        let kind = AdapterKind::parse(provider.as_str()).ok_or_else(|| {
-            SharedAdapterError::BadRequest(format!("{provider} has no connection kind"))
-        })?;
-        let existing = self
-            .connections
-            .by_scope_value(kind.as_str(), host)
-            .await
-            .map_err(SharedAdapterError::from)?;
-        Ok(existing.unwrap_or_else(|| {
-            let now = chrono::Utc::now();
-            AdapterConnection {
-                id: format!("conn_{}", uuid::Uuid::new_v4()),
-                adapter_kind: kind,
-                connection_kind: INSTANCE_CONNECTION.to_string(),
-                scope_value: host.to_string(),
-                credential_ref: None,
-                webhook_secret: None,
-                transport_config: serde_json::json!({}),
-                created_by: created_by.to_string(),
-                scope: Scope::Global,
-                owner_user_id: None,
-                created_at: now,
-                updated_at: now,
-            }
-        }))
-    }
 }
 
-/// Record `bot_user_id` as `connection`'s instance bot.
-fn name(connection: &mut AdapterConnection, bot_user_id: &str) {
-    if !connection.transport_config.is_object() {
-        connection.transport_config = serde_json::json!({});
-    }
-    connection.transport_config[BOT_USER_ID_KEY] = serde_json::json!(bot_user_id);
+/// `{base_url}/api/v1/adapters/{provider}/{host}/webhook?k=<fingerprint>`.
+///
+/// The fingerprint is the first 16 hex digits of `secret`'s SHA-256, so a
+/// hook signed with an older secret has another URL and is replaced, without
+/// the secret appearing anywhere it is read back.
+pub fn webhook_url(
+    base_url: &str,
+    provider: SourceControlProviderKind,
+    host: &str,
+    secret: &str,
+) -> String {
+    let digest = hex::encode(Sha256::digest(secret.as_bytes()));
+    format!(
+        "{}?k={}",
+        webhook_path(base_url, provider, host),
+        &digest[..16]
+    )
 }
 
-/// 32 random bytes as hex.
-fn new_secret() -> String {
-    let bytes: [u8; 32] = rand::random();
-    hex::encode(bytes)
+fn webhook_path(base_url: &str, provider: SourceControlProviderKind, host: &str) -> String {
+    format!(
+        "{}/api/v1/adapters/{provider}/{host}/webhook",
+        base_url.trim_end_matches('/')
+    )
+}
+
+/// The hook to keep, a current one delivering to exactly `url`, and the ids
+/// of every other Moatless hook: one whose path ends in `suffix`, whatever its
+/// origin, so a hook installed through another base URL is replaced too.
+fn plan(hooks: Vec<InstalledHook>, url: &str, suffix: &str) -> (Option<InstalledHook>, Vec<u64>) {
+    let mut kept = None;
+    let mut stale = Vec::new();
+    for hook in hooks {
+        let path = hook.url.split('?').next().unwrap_or_default();
+        if !path.ends_with(suffix) {
+            continue;
+        }
+        if kept.is_none() && hook.url == url && hook.current {
+            kept = Some(hook);
+        } else {
+            stale.push(hook.id);
+        }
+    }
+    (kept, stale)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const BASE: &str = "https://app.example/";
+
+    fn hook(id: u64, url: &str, current: bool) -> InstalledHook {
+        InstalledHook {
+            id,
+            url: url.to_string(),
+            active: true,
+            current,
+        }
+    }
+
+    fn url(secret: &str) -> String {
+        webhook_url(
+            BASE,
+            SourceControlProviderKind::Forgejo,
+            "git.acme.dev",
+            secret,
+        )
+    }
+
+    #[test]
+    fn the_url_names_a_fingerprint_and_not_the_secret() {
+        let url = url("s3cret");
+        assert!(
+            url.starts_with("https://app.example/api/v1/adapters/forgejo/git.acme.dev/webhook?k="),
+            "{url}"
+        );
+        assert!(!url.contains("s3cret"), "{url}");
+        assert_ne!(url, super::tests::url("other"));
+    }
+
+    const SUFFIX: &str = "/api/v1/adapters/forgejo/git.acme.dev/webhook";
+
+    #[test]
+    fn a_hook_on_another_origin_is_moatless_by_its_path_and_replaced() {
+        let current = url("new");
+        let (kept, stale) = plan(
+            vec![
+                hook(
+                    1,
+                    "http://moatless-backend.moatless:8080/api/v1/adapters/forgejo/git.acme.dev/webhook",
+                    true,
+                ),
+                hook(
+                    2,
+                    "http://moatless-backend.moatless:8080/api/v1/adapters/forgejo/other.dev/webhook",
+                    true,
+                ),
+            ],
+            &current,
+            SUFFIX,
+        );
+        assert_eq!(kept, None);
+        assert_eq!(stale, vec![1]);
+    }
+
+    #[test]
+    fn a_current_hook_on_the_url_is_kept_and_every_other_moatless_hook_goes() {
+        let current = url("new");
+        let path = current.split('?').next().unwrap().to_string();
+        let (kept, stale) = plan(
+            vec![
+                hook(1, &path, true),
+                hook(2, &url("old"), true),
+                hook(3, &current, true),
+                hook(4, &current, true),
+                hook(5, "https://ci.example/hook", true),
+            ],
+            &current,
+            SUFFIX,
+        );
+        assert_eq!(kept.map(|h| h.id), Some(3));
+        assert_eq!(stale, vec![1, 2, 4]);
+    }
+
+    #[test]
+    fn a_hook_on_the_url_missing_an_event_is_replaced() {
+        let current = url("new");
+        let (kept, stale) = plan(vec![hook(7, &current, false)], &current, SUFFIX);
+        assert_eq!(kept, None);
+        assert_eq!(stale, vec![7]);
+    }
 }

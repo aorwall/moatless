@@ -275,64 +275,6 @@ pub async fn admin_save_bot_provider_token(
 }
 
 #[utoipa::path(
-    post,
-    path = "/api/v1/admin/users/{user_id}/provider-hooks/{provider}",
-    tag = "git-host-access",
-    params(
-        ("user_id" = String, Path, description = "The bot user's id or login"),
-        ("provider" = BotCredentialProvider, Path, description = "The provider to install the webhook on")
-    ),
-    request_body = InstallBotHookRequest,
-    responses(
-        (status = 200, description = "The webhook, installed or already there", body = InstallBotHookResponse),
-        (status = 400, description = "The user is not a bot, has no token for the instance, or the target is malformed", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "No such user", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_install_bot_hook(
-    State(credentials): State<BotCredentials>,
-    auth: AuthUser,
-    Path((user, provider)): Path<(String, BotCredentialProvider)>,
-    Json(request): Json<InstallBotHookRequest>,
-) -> Result<Json<InstallBotHookResponse>, AccessSettingsError> {
-    Ok(Json(
-        credentials
-            .install_hook(&auth, &user, provider, request)
-            .await?,
-    ))
-}
-
-#[utoipa::path(
-    put,
-    path = "/api/v1/admin/users/{user_id}/provider-bots/{provider}",
-    tag = "git-host-access",
-    params(
-        ("user_id" = String, Path, description = "The bot user's id or login"),
-        ("provider" = BotCredentialProvider, Path, description = "The provider whose instance the bot serves")
-    ),
-    request_body = NameInstanceBotRequest,
-    responses(
-        (status = 200, description = "The instance connection now names the bot", body = NameInstanceBotResponse),
-        (status = 400, description = "The user is not a bot, or has no token for the instance", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "No such user", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_name_instance_bot(
-    State(credentials): State<BotCredentials>,
-    auth: AuthUser,
-    Path((user, provider)): Path<(String, BotCredentialProvider)>,
-    Json(request): Json<NameInstanceBotRequest>,
-) -> Result<Json<NameInstanceBotResponse>, AccessSettingsError> {
-    Ok(Json(
-        credentials
-            .name_instance_bot(&auth, &user, provider, request)
-            .await?,
-    ))
-}
-
-#[utoipa::path(
     delete,
     path = "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
     tag = "git-host-access",
@@ -585,7 +527,7 @@ pub async fn admin_list_provider_apps(
 ) -> Result<Json<ProviderAppsResponse>, AccessSettingsError> {
     Ok(Json(ProviderAppsResponse {
         specs: provider_apps::specs(&apps.frontend_url),
-        apps: provider_apps::list(&apps, &auth.scope_context()).await?,
+        apps: provider_apps::list(&apps, &auth.scope_context())?,
     }))
 }
 
@@ -613,16 +555,13 @@ pub async fn admin_save_provider_app(
     Path((provider, key)): Path<(String, String)>,
     Json(request): Json<SaveProviderAppRequest>,
 ) -> Result<Json<ProviderAppSummary>, AccessSettingsError> {
-    Ok(Json(
-        provider_apps::save(
-            &apps,
-            &auth.scope_context(),
-            &provider,
-            &key,
-            request.fields,
-        )
-        .await?,
-    ))
+    Ok(Json(provider_apps::save(
+        &apps,
+        &auth.scope_context(),
+        &provider,
+        &key,
+        request.fields,
+    )?))
 }
 
 #[utoipa::path(
@@ -645,7 +584,7 @@ pub async fn admin_remove_provider_app(
     auth: AuthUser,
     Path((provider, key)): Path<(String, String)>,
 ) -> Result<axum::http::StatusCode, AccessSettingsError> {
-    if provider_apps::remove(&apps, &auth.scope_context(), &provider, &key).await? {
+    if provider_apps::remove(&apps, &auth.scope_context(), &provider, &key)? {
         Ok(axum::http::StatusCode::NO_CONTENT)
     } else {
         Err(AccessSettingsError::NotFound(format!(

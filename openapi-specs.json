@@ -1734,166 +1734,6 @@
         }
       }
     },
-    "/api/v1/admin/users/{user_id}/provider-bots/{provider}": {
-      "put": {
-        "tags": [
-          "git-host-access"
-        ],
-        "operationId": "admin_name_instance_bot",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "The bot user's id or login",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "The provider whose instance the bot serves",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/BotCredentialProvider"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/NameInstanceBotRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The instance connection now names the bot",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NameInstanceBotResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The user is not a bot, or has no token for the instance",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such user",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/users/{user_id}/provider-hooks/{provider}": {
-      "post": {
-        "tags": [
-          "git-host-access"
-        ],
-        "operationId": "admin_install_bot_hook",
-        "parameters": [
-          {
-            "name": "user_id",
-            "in": "path",
-            "description": "The bot user's id or login",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "The provider to install the webhook on",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/BotCredentialProvider"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/InstallBotHookRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The webhook, installed or already there",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/InstallBotHookResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The user is not a bot, has no token for the instance, or the target is malformed",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such user",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/users/{user_id}/provider-tokens/codex": {
       "post": {
         "tags": [
@@ -3170,7 +3010,7 @@
           "feature-flags"
         ],
         "summary": "GET /api/v1/feature-flags",
-        "description": "Returns all feature flags and their current values, controlled by `FF_*`\nenvironment variables.",
+        "description": "Returns all feature flags and their current values, controlled by `FF_*`\nenvironment variables and, for `forgejo_enabled`, by `connections`.",
         "operationId": "get_feature_flags",
         "responses": {
           "200": {
@@ -12668,7 +12508,7 @@
           },
           "forgejo_enabled": {
             "type": "boolean",
-            "description": "Whether the deployment offers Forgejo instances, connections and repos."
+            "description": "Whether Helm's `connections` declares a Forgejo instance."
           },
           "gitlab_enabled": {
             "type": "boolean"
@@ -13760,70 +13600,6 @@
           "url",
           "unknown"
         ]
-      },
-      "InstallBotHookRequest": {
-        "type": "object",
-        "description": "Where to install a bot's webhook: one organization or one repository of an\ninstance, exactly one of the two.",
-        "required": [
-          "host"
-        ],
-        "properties": {
-          "baseUrl": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Where the instance reaches this backend; the frontend URL when absent."
-          },
-          "host": {
-            "type": "string",
-            "description": "The instance, as a host or a URL."
-          },
-          "organization": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "repository": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "`owner/name`."
-          }
-        }
-      },
-      "InstallBotHookResponse": {
-        "type": "object",
-        "description": "The webhook a bot delivers through.",
-        "required": [
-          "hookId",
-          "url",
-          "active",
-          "created",
-          "connectionId"
-        ],
-        "properties": {
-          "active": {
-            "type": "boolean"
-          },
-          "connectionId": {
-            "type": "string"
-          },
-          "created": {
-            "type": "boolean",
-            "description": "`false` when a hook already delivered to `url`."
-          },
-          "hookId": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "url": {
-            "type": "string"
-          }
-        }
       },
       "LanguageServer": {
         "type": "string",
@@ -15364,35 +15140,6 @@
             "type": "integer",
             "format": "int64",
             "minimum": 0
-          }
-        }
-      },
-      "NameInstanceBotRequest": {
-        "type": "object",
-        "description": "The instance whose bot a bot user becomes.",
-        "required": [
-          "host"
-        ],
-        "properties": {
-          "host": {
-            "type": "string",
-            "description": "The instance, as a host or a URL."
-          }
-        }
-      },
-      "NameInstanceBotResponse": {
-        "type": "object",
-        "description": "The instance connection that now names the bot.",
-        "required": [
-          "host",
-          "connectionId"
-        ],
-        "properties": {
-          "connectionId": {
-            "type": "string"
-          },
-          "host": {
-            "type": "string"
           }
         }
       },

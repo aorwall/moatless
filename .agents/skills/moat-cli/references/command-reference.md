@@ -99,15 +99,9 @@ body. As the password of HTTP Basic auth it works too, for example
 saved during the current turn.
 
 A Forgejo instance's bot user writes for Tasks, crediting their driver, and
-reads its pull request events. An admin sets its token, then names it with a
-webhook (`install-hook`) or without one (`set-bot`); see
-`docs/runbooks/forgejo-pull-request-events.md`:
-
-```bash
-printf '%s' "$TOKEN" | moat user set-token '<bot>' --provider forgejo --host <host>
-moat user install-hook '<bot>' --provider forgejo --host <host> --org <org>
-moat user set-bot '<bot>' --provider forgejo --host <host>
-```
+reads its pull request events. Helm's `connections` declares the bot, its
+token and the organizations whose hooks the backend installs at startup; see
+`docs/runbooks/forgejo-pull-request-events.md`.
 
 ## Diagnostics
 

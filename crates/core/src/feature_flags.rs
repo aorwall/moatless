@@ -4,7 +4,6 @@
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub struct FeatureFlags {
     pub gitlab_enabled: bool,
-    pub forgejo_enabled: bool,
     pub workspace_settings: bool,
 }
 
@@ -13,7 +12,6 @@ impl FeatureFlags {
     pub(crate) fn from_lookup(mut lookup: impl FnMut(&str) -> Option<String>) -> Self {
         Self {
             gitlab_enabled: flag_value(lookup("FF_GITLAB_ENABLED").as_deref(), false),
-            forgejo_enabled: flag_value(lookup("FF_FORGEJO_ENABLED").as_deref(), false),
             workspace_settings: flag_value(lookup("FF_WORKSPACE_SETTINGS").as_deref(), true),
         }
     }
@@ -23,7 +21,6 @@ impl Default for FeatureFlags {
     fn default() -> Self {
         Self {
             gitlab_enabled: false,
-            forgejo_enabled: false,
             workspace_settings: true,
         }
     }
@@ -45,7 +42,6 @@ mod tests {
             FeatureFlags::default(),
             FeatureFlags {
                 gitlab_enabled: false,
-                forgejo_enabled: false,
                 workspace_settings: true,
             }
         );
@@ -54,7 +50,6 @@ mod tests {
     #[test]
     fn parses_configured_values_without_changing_the_process_environment() {
         let values = HashMap::from([
-            ("FF_FORGEJO_ENABLED", "1"),
             ("FF_GITLAB_ENABLED", "TRUE"),
             ("FF_WORKSPACE_SETTINGS", "false"),
         ]);
@@ -65,7 +60,6 @@ mod tests {
             flags,
             FeatureFlags {
                 gitlab_enabled: false,
-                forgejo_enabled: true,
                 workspace_settings: false,
             }
         );

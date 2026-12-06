@@ -253,6 +253,7 @@ pub fn declare_forgejo(config: &mut Config, key: &str, host: &str) {
             webhook_secret: "unused".into(),
             organizations: vec![],
             ca_bundle_pem: None,
+            webhook_base_url: None,
         }),
     );
 }

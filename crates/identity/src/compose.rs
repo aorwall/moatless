@@ -123,15 +123,11 @@ pub fn git_host_tokens(
     })
 }
 
-/// The registered Forgejo OAuth2 applications, one per instance.
+/// The Forgejo instances Helm's `connections` declares.
 pub fn forgejo_instances(
-    db: DbPool,
-    cipher: Option<Arc<dyn SecretCipher>>,
+    connections: &moatless_core::declared_connections::DeclaredConnections,
 ) -> Arc<ForgejoInstances> {
-    Arc::new(ForgejoInstances::new(
-        crate::forgejo::dao::PgForgejoInstanceDao(db),
-        cipher,
-    ))
+    Arc::new(ForgejoInstances::from_declared(connections))
 }
 
 /// One person's Forgejo credential, per instance: connect, disconnect, status.

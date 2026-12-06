@@ -1,5 +1,6 @@
-//! The Forgejo source control driver: one instance per registered host, built
-//! from its `forgejo_instances` row and narrowed to the version it reports.
+//! The Forgejo source control driver: one instance per host, built with the CA
+//! bundle its `connections` entry declares and narrowed to the version it
+//! reports.
 
 #![cfg_attr(test, expect(clippy::unwrap_used, reason = "tests fail by panicking"))]
 

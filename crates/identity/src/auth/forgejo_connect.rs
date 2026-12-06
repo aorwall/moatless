@@ -27,9 +27,8 @@ const OUTCOME_PARAM: &str = "forgejoConnect";
 
 /// Separates the CSRF head, the host and the return URL in the `state`.
 ///
-/// Not `:`, which a nonce, `host:port` and a URL all contain; a Forgejo host
-/// can't contain it since `forgejo_instances_host_format_chk` restricts one to
-/// `[a-z0-9.-]` and an optional numeric port.
+/// Not `:`, which a nonce, `host:port` and a URL all contain. Only a host
+/// declared in `connections` reaches the redirect, and a hostname has no `|`.
 const FIELD: char = '|';
 
 /// What a connect callback carries back from the request that started it.
@@ -64,7 +63,7 @@ pub(super) fn parse_connect_state(state: &str) -> Option<ConnectState<'_>> {
 ///
 /// `NotFound` when `host` has no registered OAuth2 application, leaving a
 /// personal access token as the only way to connect it.
-pub(super) async fn start(
+pub(super) fn start(
     state: &AuthState,
     nonce: &str,
     user_id: Uuid,
@@ -85,7 +84,6 @@ pub(super) async fn start(
             &callback_url(&state.config.auth.frontend_url),
             &csrf_state,
         )
-        .await
         .map_err(access_error)?;
     Ok(redirect(
         &auth_url,

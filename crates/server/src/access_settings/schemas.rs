@@ -240,51 +240,6 @@ pub struct BotProviderTokenStatusResponse {
     pub auth_method: Option<String>,
 }
 
-/// Where to install a bot's webhook: one organization or one repository of an
-/// instance, exactly one of the two.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallBotHookRequest {
-    /// The instance, as a host or a URL.
-    pub host: String,
-    #[serde(default)]
-    pub organization: Option<String>,
-    /// `owner/name`.
-    #[serde(default)]
-    pub repository: Option<String>,
-    /// Where the instance reaches this backend; the frontend URL when absent.
-    #[serde(default)]
-    pub base_url: Option<String>,
-}
-
-/// The webhook a bot delivers through.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct InstallBotHookResponse {
-    pub hook_id: u64,
-    pub url: String,
-    pub active: bool,
-    /// `false` when a hook already delivered to `url`.
-    pub created: bool,
-    pub connection_id: String,
-}
-
-/// The instance whose bot a bot user becomes.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NameInstanceBotRequest {
-    /// The instance, as a host or a URL.
-    pub host: String,
-}
-
-/// The instance connection that now names the bot.
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct NameInstanceBotResponse {
-    pub host: String,
-    pub connection_id: String,
-}
-
 /// Which instance a Forgejo settings request is about.
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema, utoipa::IntoParams)]
 #[serde(rename_all = "camelCase")]

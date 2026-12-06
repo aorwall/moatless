@@ -153,6 +153,7 @@
         "organizations": { "$ref": "#/definitions/names" },
         "webhookSecretRef": { "$ref": "#/definitions/secretRef" },
         "caBundle": { "type": "string" },
+        "webhookBaseUrl": { "type": "string" },
         "oauth": {
           "type": "object",
           "required": ["clientId", "clientSecretSecretRef"],

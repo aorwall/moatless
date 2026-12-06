@@ -155,12 +155,13 @@ pub(crate) fn finish(
     mut router: Router,
     mut api: utoipa::openapi::OpenApi,
     feature_flags: FeatureFlags,
+    forgejo_declared: bool,
     device_pairing: bool,
     sse_state: crate::sse::routes::SseState,
     auth_middleware_state: auth::middleware::AuthMiddlewareState,
 ) -> Router {
     let (feature_flags_router, feature_flags_api) =
-        feature_flags::feature_flags_router(feature_flags, device_pairing);
+        feature_flags::feature_flags_router(feature_flags, forgejo_declared, device_pairing);
     router = router.merge(feature_flags_router);
     api.merge(feature_flags_api);
     router = router.merge(crate::sse::routes::sse_router(sse_state));

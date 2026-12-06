@@ -235,7 +235,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         config.codex_oauth.refresh_url.clone(),
     );
     let harness_credentials = moatless_identity::compose::harness_credentials(pool.clone());
-    let forgejo_instances = moatless_identity::compose::forgejo_instances(pool.clone(), cipher);
+    let forgejo_instances = moatless_identity::compose::forgejo_instances(&config.connections);
     let forgejo_access = moatless_identity::compose::forgejo_access(
         pool.clone(),
         secrets.clone(),

@@ -17,7 +17,7 @@ export interface FeatureFlagsResponse {
      * T3 compatibility routes, so it reports whether those routes are mounted.
      */
   device_pairing: boolean;
-  /** Whether the deployment offers Forgejo instances, connections and repos. */
+  /** Whether Helm's `connections` declares a Forgejo instance. */
   forgejo_enabled: boolean;
   gitlab_enabled: boolean;
   /**

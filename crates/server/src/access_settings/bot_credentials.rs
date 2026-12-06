@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use moatless_core::http_auth::AuthUser;
-use moatless_identity::forgejo::{ForgejoAccess, ForgejoProviderTokenStatus};
+use moatless_identity::forgejo::{ForgejoAccess, ForgejoInstances, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::GitHostPrincipal;
 use moatless_ports::identity::UserResolver;
 use moatless_types::access_control::ScopeContext;
@@ -16,128 +16,28 @@ use tracing::info;
 
 use crate::access_settings::error::AccessSettingsError;
 use crate::access_settings::schemas::{
-    BotCredentialProvider, BotProviderTokenStatusResponse, InstallBotHookRequest,
-    InstallBotHookResponse, NameInstanceBotRequest, NameInstanceBotResponse,
-    SaveBotProviderTokenRequest,
+    BotCredentialProvider, BotProviderTokenStatusResponse, SaveBotProviderTokenRequest,
 };
-use moatless_adapter_pull_request::hooks::HookProvisioning;
-use moatless_ports::source_control::HookTarget;
-use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
 
 /// Reads and writes a bot user's provider credentials.
 #[derive(Clone)]
 pub struct BotCredentials {
     users: Arc<dyn UserResolver>,
     forgejo: Arc<ForgejoAccess>,
-    hooks: Arc<HookProvisioning>,
-    frontend_url: String,
+    forgejo_instances: Arc<ForgejoInstances>,
 }
 
 impl BotCredentials {
     pub(crate) fn new(
         users: Arc<dyn UserResolver>,
         forgejo: Arc<ForgejoAccess>,
-        hooks: Arc<HookProvisioning>,
-        frontend_url: String,
+        forgejo_instances: Arc<ForgejoInstances>,
     ) -> Self {
         Self {
             users,
             forgejo,
-            hooks,
-            frontend_url,
+            forgejo_instances,
         }
-    }
-
-    /// Install the webhook `request` names as the bot, which becomes its
-    /// instance's bot: the one whose token reads what a webhook leaves out.
-    pub async fn install_hook(
-        &self,
-        auth: &AuthUser,
-        user: &str,
-        provider: BotCredentialProvider,
-        request: InstallBotHookRequest,
-    ) -> Result<InstallBotHookResponse, AccessSettingsError> {
-        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
-        let kind = match provider {
-            BotCredentialProvider::Forgejo => SourceControlProviderKind::Forgejo,
-        };
-        let host = moatless_identity::forgejo::instances::normalize_host(&request.host);
-        let target = match (request.organization, request.repository) {
-            (Some(org), None) => HookTarget::Organization(org),
-            (None, Some(full_name)) => {
-                let (owner, name) = full_name.split_once('/').ok_or_else(|| {
-                    AccessSettingsError::BadRequest(format!("`{full_name}` is not owner/name"))
-                })?;
-                HookTarget::Repository(SourceControlRepo::new(kind, &host, owner, name))
-            }
-            _ => {
-                return Err(AccessSettingsError::BadRequest(
-                    "name exactly one of an organization and a repository".into(),
-                ));
-            }
-        };
-        let base_url = request
-            .base_url
-            .unwrap_or_else(|| self.frontend_url.clone());
-        let installed = self
-            .hooks
-            .install(
-                kind,
-                &host,
-                &bot.user_id,
-                &target,
-                &base_url,
-                &auth.user_id.to_string(),
-            )
-            .await?;
-        info!(
-            admin_id = %auth.user_id,
-            bot_user_id = %bot.user_id,
-            provider = provider.as_str(),
-            %host,
-            hook_id = installed.hook.id,
-            created = installed.created,
-            "Installed a bot's webhook"
-        );
-        Ok(InstallBotHookResponse {
-            hook_id: installed.hook.id,
-            url: installed.hook.url,
-            active: installed.hook.active,
-            created: installed.created,
-            connection_id: installed.connection_id,
-        })
-    }
-
-    /// Make the bot its instance's bot without installing a webhook: the one
-    /// a Task's writes go out as, crediting its driver.
-    pub async fn name_instance_bot(
-        &self,
-        auth: &AuthUser,
-        user: &str,
-        provider: BotCredentialProvider,
-        request: NameInstanceBotRequest,
-    ) -> Result<NameInstanceBotResponse, AccessSettingsError> {
-        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
-        let kind = match provider {
-            BotCredentialProvider::Forgejo => SourceControlProviderKind::Forgejo,
-        };
-        let host = moatless_identity::forgejo::instances::normalize_host(&request.host);
-        let connection_id = self
-            .hooks
-            .name_bot(kind, &host, &bot.user_id, &auth.user_id.to_string())
-            .await?;
-        info!(
-            admin_id = %auth.user_id,
-            bot_user_id = %bot.user_id,
-            provider = provider.as_str(),
-            %host,
-            %connection_id,
-            "Named an instance bot"
-        );
-        Ok(NameInstanceBotResponse {
-            host,
-            connection_id,
-        })
     }
 
     pub async fn status(
@@ -169,6 +69,7 @@ impl BotCredentials {
         let status = match provider {
             BotCredentialProvider::Forgejo => {
                 let host = required_host(provider, request.host.as_deref())?;
+                refuse_declared_bot(&self.forgejo_instances, host, &bot.user_id)?;
                 forgejo_status(
                     self.forgejo
                         .save_personal_access_token(&bot, host, request.token)
@@ -240,6 +141,22 @@ async fn bot_principal(
         scope_context: ScopeContext::new(user_id.clone(), false),
         user_id,
     })
+}
+
+/// Refuses a token for `host`'s declared bot: its `bot.tokenSecretRef` is read
+/// before any stored token, so one saved here would never be used.
+fn refuse_declared_bot(
+    instances: &ForgejoInstances,
+    host: &str,
+    user_id: &str,
+) -> Result<(), AccessSettingsError> {
+    if instances.is_bot(host, user_id) {
+        return Err(AccessSettingsError::BadRequest(format!(
+            "This user is {host}'s declared Forgejo bot; its token is the connection's \
+             bot.tokenSecretRef in Helm"
+        )));
+    }
+    Ok(())
 }
 
 /// `host`, for a provider whose credentials are kept per instance.
@@ -333,6 +250,35 @@ mod tests {
             bot_principal(&caller("admin"), &resolving(None), "nobody").await,
             Err(AccessSettingsError::NotFound(_))
         ));
+    }
+
+    #[test]
+    fn a_declared_forgejo_bot_takes_no_stored_token() {
+        use moatless_core::declared_connections::{
+            DeclaredConnection, DeclaredConnections, DeclaredProvider, ForgejoConnection,
+        };
+        let instances = ForgejoInstances::from_declared(&DeclaredConnections {
+            entries: vec![DeclaredConnection {
+                key: "forgejo".into(),
+                previous_ids: vec![],
+                run_as: None,
+                provider: DeclaredProvider::Forgejo(ForgejoConnection {
+                    host: "git.acme.dev".into(),
+                    oauth: None,
+                    bot: None,
+                    webhook_secret: "unused".into(),
+                    organizations: vec![],
+                    ca_bundle_pem: None,
+                    webhook_base_url: None,
+                }),
+            }],
+        });
+        instances.set_bot("git.acme.dev", "user-bot");
+        assert!(matches!(
+            refuse_declared_bot(&instances, "git.acme.dev", "user-bot"),
+            Err(AccessSettingsError::BadRequest(_))
+        ));
+        assert!(refuse_declared_bot(&instances, "git.acme.dev", "user-other").is_ok());
     }
 
     #[test]

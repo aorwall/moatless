@@ -31,7 +31,7 @@ takes `user` or `global`.
 | Personal settings | The caller's own GitHub PAT | `settings github-pat` | Each user |
 | Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | `adapters connections list`, `adapters install --adapter linear` | Admin for `install` |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
-| Provider apps | Forgejo app credentials; Slack and Linear are declared in Helm's `connections` | `app set forgejo <host> --field n=v…`, `app remove` | Admin |
+| Provider apps | Forgejo, Slack and Linear apps, all declared in Helm's `connections`; `app set` and `app remove` refuse them | `app list` | Admin |
 | GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list` reads them | Admin |
 
 Area gotchas:

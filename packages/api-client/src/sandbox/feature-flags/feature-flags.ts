@@ -53,7 +53,7 @@ export const getGetFeatureFlagsUrl = () => {
 
 /**
  * Returns all feature flags and their current values, controlled by `FF_*`
- * environment variables.
+ * environment variables and, for `forgejo_enabled`, by `connections`.
  * @summary GET /api/v1/feature-flags
  */
 export const getFeatureFlags = async ( options?: Parameters<typeof customInstance>[1]): Promise<getFeatureFlagsResponse> => {

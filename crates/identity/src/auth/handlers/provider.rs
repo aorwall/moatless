@@ -111,7 +111,6 @@ pub(in crate::auth) async fn forgejo_connect_handler(
         &query.host,
         query.return_to.as_deref(),
     )
-    .await
 }
 
 pub(in crate::auth) async fn forgejo_callback_handler(

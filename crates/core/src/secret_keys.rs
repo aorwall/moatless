@@ -235,8 +235,7 @@ mod tests {
         }
     }
 
-    /// Two hosts differing only in a separator are both registrable — the
-    /// `forgejo_instances` host check admits the dot and the dash alike — so a
+    /// Two hosts differing only in a separator can both be declared, so a
     /// shared key would hand one instance's holder the other's token.
     #[test]
     fn two_forgejo_hosts_never_share_a_key() {

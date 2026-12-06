@@ -2,19 +2,21 @@
 //! `connections`.
 
 use moatless_adapter_model::connections::ConnectionRouting;
+use moatless_adapter_pull_request::hooks::HookProvisioning;
 use moatless_adapter_pull_request::webhook::BOT_USER_ID_KEY;
 use moatless_core::config::Config;
+use moatless_core::declared_connections::ForgejoConnection;
 use moatless_ports::identity::AppCredentials;
 use moatless_types::adapter::{AdapterConnection, AdapterKind};
+use moatless_types::source_control::SourceControlProviderKind;
 use moatless_types::user::UserRef;
 use serde_json::{Value, json};
 
-/// Brings the declared connections to where the rows they replaced stood:
-/// renames each `previousIds` entry in the tables naming a connection id, then
-/// sets the transport keys an install used to persist.
+/// Renames each `previousIds` id to its key, sets the transport keys an install
+/// used to persist, and starts each Forgejo organization's hook check.
 ///
-/// `rename` is off for a shadow backend, which shares the deployment's
-/// database but not its Helm values.
+/// `rename` is off for a shadow backend: it shares the deployment's database
+/// and Forgejo organizations but not its Helm values.
 pub async fn prepare_declared_connections(
     config: &Config,
     ports: &crate::compose::Ports,
@@ -57,6 +59,10 @@ pub async fn prepare_declared_connections(
         let Some(user_id) = ports.user_directory.user_id_for_sign_in_key(&key).await? else {
             return Err(format!("the forgejo bot `{key}` for {} has no user", forgejo.host).into());
         };
+        ports.forgejo_instances.set_bot(&forgejo.host, &user_id);
+        if rename {
+            reconcile_forgejo_hooks(config, ports, forgejo, user_id.clone());
+        }
         install_transport(
             routing,
             AdapterKind::Forgejo,
@@ -66,6 +72,54 @@ pub async fn prepare_declared_connections(
         .await?;
     }
     linear_agent_viewer(ports).await
+}
+
+/// Recreates each of `forgejo`'s organization hooks that is not signed with
+/// its declared secret, in the background: an unreachable instance is logged
+/// rather than holding up startup.
+fn reconcile_forgejo_hooks(
+    config: &Config,
+    ports: &crate::compose::Ports,
+    forgejo: &ForgejoConnection,
+    bot_user_id: String,
+) {
+    let hooks = HookProvisioning::new(ports.source_control.clone());
+    let base_url = forgejo
+        .webhook_base_url
+        .clone()
+        .unwrap_or_else(|| config.auth.frontend_url.clone());
+    let forgejo = forgejo.clone();
+    tokio::spawn(async move {
+        for org in &forgejo.organizations {
+            match hooks
+                .reconcile(
+                    SourceControlProviderKind::Forgejo,
+                    &forgejo.host,
+                    &bot_user_id,
+                    org,
+                    &base_url,
+                    &forgejo.webhook_secret,
+                )
+                .await
+            {
+                Ok(done) => tracing::info!(
+                    host = %forgejo.host,
+                    org,
+                    hook_id = done.hook.id,
+                    created = done.created,
+                    deleted = done.deleted,
+                    active = done.hook.active,
+                    "Checked the Forgejo organization hook"
+                ),
+                Err(error) => tracing::warn!(
+                    host = %forgejo.host,
+                    org,
+                    %error,
+                    "Failed to check the Forgejo organization hook"
+                ),
+            }
+        }
+    });
 }
 
 /// The Linear install's app user, which session handling compares delegates

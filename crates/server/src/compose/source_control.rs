@@ -20,8 +20,8 @@ use moatless_source_control_gitlab::GitlabDriverFactory;
 use moatless_types::source_control::SourceControlProviderKind;
 
 /// Every kind's factory. A Forgejo instance reads its CA bundle from its
-/// `forgejo_instances` row when it is built, and its bot from its instance
-/// connection on every write, so naming one takes effect without a rebuild.
+/// `connections` entry when it is built, and its bot from its instance
+/// connection on every write.
 pub(crate) fn drivers(
     config: &Config,
     tokens: Arc<dyn GitHostTokenIssuer>,
@@ -33,8 +33,9 @@ pub(crate) fn drivers(
     let configs: HostConfigs = Arc::new(move |host| {
         let instances = forgejo_instances.clone();
         Box::pin(async move {
-            let ca_bundle_pem = instances.ca_bundle(&host).await?;
-            Ok(Some(ForgejoHostConfig { ca_bundle_pem }))
+            Ok(Some(ForgejoHostConfig {
+                ca_bundle_pem: instances.ca_bundle(&host),
+            }))
         })
     });
     let bots: InstanceBots = Arc::new(move |host| {

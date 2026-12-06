@@ -18,7 +18,8 @@ const FULL: &str = r#"[
    "apps":[{"key":"default","appId":1,"privateKeyEnv":"S_KEY"}]},
   {"provider":"forgejo","key":"forgejo","host":"Git.Example.com","webhookEnv":"S_FJ",
    "oauth":{"clientId":"cid","clientSecretEnv":"S_FJC"},
-   "bot":{"user":{"bot":{"appKey":"forgejo-bot"}},"tokenEnv":"S_FJT"},"organizations":["a","b"]},
+   "bot":{"user":{"bot":{"appKey":"forgejo-bot"}},"tokenEnv":"S_FJT"},"organizations":["a","b"],
+   "webhookBaseUrl":"http://moatless.internal:8080/"},
   {"provider":"slack","key":"slack","workspace":"T1","botTokenEnv":"S_SB","signingSecretEnv":"S_SS"},
   {"provider":"linear","key":"linear","organization":"org-1","webhookEnv":"S_LW",
    "oauth":{"callbackUrl":"https://x/cb","clientIdEnv":"S_LI","clientSecretEnv":"S_LS"}}
@@ -36,6 +37,10 @@ fn parses_every_provider_and_reads_its_secrets() {
     assert_eq!(forgejo.host, "git.example.com");
     assert_eq!(forgejo.bot.as_ref().unwrap().token, "value-of-S_FJT");
     assert_eq!(forgejo.oauth.as_ref().unwrap().client_id, "cid");
+    assert_eq!(
+        forgejo.webhook_base_url.as_deref(),
+        Some("http://moatless.internal:8080")
+    );
     let (_, slack) = parsed.slack().next().unwrap();
     assert_eq!(slack.signing_secret, "value-of-S_SS");
     let (_, linear) = parsed.linear().next().unwrap();
