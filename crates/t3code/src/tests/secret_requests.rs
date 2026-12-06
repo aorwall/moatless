@@ -152,3 +152,22 @@ async fn a_malformed_answer_is_refused_without_quoting_it() {
 
     assert!(!exit.to_string().contains("424242"), "{exit}");
 }
+
+/// No Moatless request carries `fields`, so a `values` answer can match none.
+#[tokio::test]
+async fn an_answer_with_several_values_is_a_fields_mismatch() {
+    let mut answerer = MockSecretRequestAnswerer::new();
+    answerer.expect_answer().never();
+
+    let exit = answer(
+        answerer,
+        &format!("item:activity:{ACTIVITY}"),
+        json!({ "type": "save", "values": { "token": "s3cr3t-value" } }),
+    )
+    .await;
+
+    let error = &exit["cause"][0]["error"];
+    assert_eq!(error["_tag"], "SecretRequestError", "{exit}");
+    assert_eq!(error["reason"], "fields_mismatch", "{exit}");
+    assert!(!exit.to_string().contains("s3cr3t-value"), "{exit}");
+}

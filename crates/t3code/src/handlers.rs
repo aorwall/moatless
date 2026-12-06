@@ -158,6 +158,7 @@ pub(crate) struct HistoryPageQuery {
     cursor: Option<String>,
     through_entry_id: Option<String>,
     view: Option<String>,
+    detach: Option<String>,
     compact_ids: Option<String>,
 }
 
@@ -210,6 +211,7 @@ pub(crate) async fn thread_history_http(
         &cursor,
         query.through_entry_id.as_deref(),
         query.view.as_deref() == Some("conversation"),
+        opted_in(query.detach.as_ref()),
     );
     if opted_in(query.compact_ids.as_ref()) {
         projection::with_id_table(&mut page, None);

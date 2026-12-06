@@ -177,19 +177,38 @@ pub(crate) fn bound_projection(projection: &mut Value, snapshot_sequence: u64) -
 /// The page of rows older than `cursor` in a whole projection, as the
 /// contract's `OrchestrationV2ThreadHistoryPage`.
 ///
-/// `through_entry_id` widens the page to reach that entry. `conversation_only`
-/// drops tool rows from the page after numbering, and from the budget only
-/// once the history has a user turn, as upstream's `getThreadHistoryPage`.
+/// `through_entry_id` widens the page to reach that entry, or with `detach`
+/// may answer [`detached_page`]. `conversation_only` drops tool rows after
+/// numbering, and from the budget once the history has a user turn.
 pub(crate) fn history_page(
     projection: &Value,
     snapshot_sequence: u64,
     cursor: &HistoryCursor,
     through_entry_id: Option<&str>,
     conversation_only: bool,
+    detach: bool,
 ) -> Value {
     let rows = array(&projection["visibleTurnItems"]);
     let end = cursor.index_in(rows);
+    if detach
+        && let Some(target_id) = through_entry_id
+        && let Some(page) =
+            detached_page(rows, end, target_id, snapshot_sequence, conversation_only)
+    {
+        return page;
+    }
     let policy = older_page_policy(rows, end, through_entry_id);
+    page_before(rows, end, policy, snapshot_sequence, conversation_only)
+}
+
+/// The page of rows before `end` that `policy` admits.
+fn page_before(
+    rows: &[Value],
+    end: usize,
+    policy: PagePolicy,
+    snapshot_sequence: u64,
+    conversation_only: bool,
+) -> Value {
     // Turns and rows first, bytes after: a row's cost depends on the filter.
     let start = select_older_page(rows, end, policy, |_| 0);
     let has_user_turns = rows[..end].iter().any(|row| is_user_turn(&row["item"]));
@@ -240,11 +259,7 @@ fn older_page_policy(rows: &[Value], anchor: usize, through_entry_id: Option<&st
     let Some(target_id) = through_entry_id else {
         return policy;
     };
-    let target = rows.iter().position(|row| {
-        let item = &row["item"];
-        item.get("messageId").unwrap_or(&item["id"]) == target_id
-    });
-    let Some(target) = target.filter(|target| *target < anchor) else {
+    let Some(target) = entry_index(rows, target_id).filter(|target| *target < anchor) else {
         return policy;
     };
     let turns = rows[target..anchor]
@@ -258,6 +273,89 @@ fn older_page_policy(rows: &[Value], anchor: usize, through_entry_id: Option<&st
         turn_items: policy.turn_items * 2,
         ..policy
     }
+}
+
+/// Where `entry_id`, a message id or a turn item id, sits in `rows`.
+fn entry_index(rows: &[Value], entry_id: &str) -> Option<usize> {
+    rows.iter().position(|row| {
+        let item = &row["item"];
+        item.get("messageId").unwrap_or(&item["id"]) == entry_id
+    })
+}
+
+/// A target closer to the cursor than this many rows pages in with the rows
+/// between them.
+const DETACH_MIN_ROWS: usize = 1_000;
+/// How far past the target a detached page runs; under the page's row bound,
+/// so the page reaches back to it.
+const DETACHED_LEAD_ROWS: usize = 350;
+/// The page's turn bound less the turns it keeps before the target.
+const DETACHED_LEAD_TURNS: usize = OLDER_USER_TURN_LIMIT - 3;
+/// Where the page ends when the lead does not fit.
+const DETACHED_TRAILING_ROWS: usize = 30;
+/// A stretch with no user turn pages by `items`, a screenful; the one page
+/// loaded there holds what a page with a turn does.
+const DETACHED_PAGE_POLICY: PagePolicy = PagePolicy {
+    user_turns: OLDER_USER_TURN_LIMIT,
+    items: PAGE_POLICY.turn_items,
+    ..PAGE_POLICY
+};
+
+/// The page around `target_id` when it lies more than [`DETACH_MIN_ROWS`]
+/// before `end`, marked `detached`: it ends well before `end`, and the client
+/// keeps the gap. `None` sends the caller to the ordinary page.
+///
+/// Matches are stepped through forwards, so the page runs past the target and
+/// keeps little before it, as upstream's `readDetachedHistoryPage`.
+fn detached_page(
+    rows: &[Value],
+    end: usize,
+    target_id: &str,
+    snapshot_sequence: u64,
+    conversation_only: bool,
+) -> Option<Value> {
+    let end = end.min(rows.len());
+    let target = entry_index(rows, target_id).filter(|target| *target < end)?;
+    if end - target - 1 <= DETACH_MIN_ROWS {
+        return None;
+    }
+    let lead = target + 1 + DETACHED_LEAD_ROWS;
+    let near = target + 1 + DETACHED_TRAILING_ROWS;
+    // Ending where a turn starts keeps the gap between turns, unless the turn
+    // sits so close to the target that the page would hold little after it.
+    let turns: Vec<usize> = (target + 1..=lead)
+        .filter(|index| is_user_turn(&rows[*index]["item"]))
+        .take(DETACHED_LEAD_TURNS)
+        .collect();
+    let primary = match turns.last() {
+        Some(&turn)
+            if turns.len() == DETACHED_LEAD_TURNS
+                || (turn - target - 1) * 2 >= DETACHED_LEAD_ROWS =>
+        {
+            turn
+        }
+        _ => lead,
+    };
+    // A page can spend its byte bound before reaching the target; the nearer
+    // end is the retry.
+    [Some(primary), (near != primary).then_some(near)]
+        .into_iter()
+        .flatten()
+        .find_map(|page_end| {
+            let mut page = page_before(
+                rows,
+                page_end,
+                DETACHED_PAGE_POLICY,
+                snapshot_sequence,
+                conversation_only,
+            );
+            entry_index(array(&page["items"]), target_id)
+                .is_some()
+                .then(|| {
+                    page["detached"] = json!(true);
+                    page
+                })
+        })
 }
 
 /// Where the page of rows before `end` starts: newest first until a budget
