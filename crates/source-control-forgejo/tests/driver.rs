@@ -51,6 +51,8 @@ struct Target {
     bot_token: String,
     /// A collaborator's who may read but not push.
     reader_token: String,
+    /// The reader's, scoped to `read:repository` alone.
+    repository_token: String,
     repo: SourceControlRepo,
     branches: usize,
     /// Kept so the fake's port stays bound for the test.
@@ -71,6 +73,7 @@ impl Target {
                 token: var("FORGEJO_E2E_TOKEN"),
                 bot_token: var("FORGEJO_E2E_BOT_TOKEN"),
                 reader_token: var("FORGEJO_E2E_READER_TOKEN"),
+                repository_token: var("FORGEJO_E2E_REPOSITORY_TOKEN"),
                 branches: var("FORGEJO_E2E_BRANCHES").parse().unwrap(),
                 host,
                 _fake: None,
@@ -83,6 +86,7 @@ impl Target {
             token: fake::TOKEN.to_string(),
             bot_token: fake::BOT_TOKEN.to_string(),
             reader_token: fake::READER_TOKEN.to_string(),
+            repository_token: fake::REPOSITORY_TOKEN.to_string(),
             repo: forgejo_repo(&fake.host, fake::OWNER, fake::REPO),
             branches: fake::BRANCHES,
             _fake: Some(fake),
@@ -266,6 +270,75 @@ async fn branches_are_read_across_every_page() {
             Err(SourceControlError::RepositoryForbidden { .. })
         ),
         "{forbidden:?}"
+    );
+}
+
+#[tokio::test]
+async fn an_owner_lists_its_repositories_as_an_organization_or_a_user() {
+    let target = Target::new().await;
+    let sc = target.source_control();
+    let org = sc
+        .list_owner_repositories(target.repo.owner(), &target.token)
+        .await
+        .unwrap();
+    assert!(org.complete);
+    let listed = org
+        .repositories
+        .iter()
+        .find(|repo| repo.name == target.repo.name())
+        .expect("the seeded repository is listed");
+    assert_eq!(listed.owner_login.as_deref(), Some(target.repo.owner()));
+    assert_eq!(listed.default_branch.as_deref(), Some("main"));
+    assert!(!listed.archived);
+    assert!(
+        listed.html_url.ends_with(&format!("/{}", target.repo)),
+        "{}",
+        listed.html_url
+    );
+
+    let one = sc
+        .owner_repository(target.repo.owner(), target.repo.name(), &target.token)
+        .await
+        .unwrap();
+    assert_eq!(one.as_ref(), Some(listed));
+    let none = sc
+        .owner_repository(target.repo.owner(), "no-such-repository", &target.token)
+        .await
+        .unwrap();
+    assert_eq!(none, None);
+
+    let user = sc
+        .list_owner_repositories("moatless-admin", &target.token)
+        .await
+        .unwrap();
+    assert!(user.complete);
+    let missing = sc
+        .list_owner_repositories("no-such-account", &target.token)
+        .await;
+    assert!(
+        matches!(missing, Err(SourceControlError::Status { status: 404, .. })),
+        "{missing:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_token_scoped_to_repositories_lists_an_organization_through_search() {
+    let target = Target::new().await;
+    let sc = target.source_control();
+    let listing = sc
+        .list_owner_repositories(target.repo.owner(), &target.repository_token)
+        .await
+        .unwrap();
+    assert!(listing.complete);
+    let names: Vec<_> = listing
+        .repositories
+        .iter()
+        .map(|r| r.name.as_str())
+        .collect();
+    assert_eq!(names, [target.repo.name()]);
+    assert_eq!(
+        listing.repositories[0].owner_login.as_deref(),
+        Some(target.repo.owner())
     );
 }
 

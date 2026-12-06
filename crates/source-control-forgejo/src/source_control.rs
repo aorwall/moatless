@@ -5,15 +5,15 @@ use moatless_ports::source_control::{
     BranchList, DirectoryEntry, DirectoryEntryKind, OrganizationListing, OrganizationRepository,
     SourceControl, SourceControlError,
 };
-use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
+use moatless_types::source_control::SourceControlRepo;
 use serde::Deserialize;
 use tracing::warn;
 
-use crate::client::{ForgejoClient, repo_api};
+use crate::client::{ForgejoClient, base_url, repo_api};
 
 const JSON: &str = "application/json";
 
-/// The most pages a branch listing reads.
+/// The most pages a branch or repository listing reads.
 const MAX_PAGES: usize = 40;
 
 /// Asked for per page; the host clamps it to its `MAX_RESPONSE_ITEMS`, 50 by
@@ -69,6 +69,42 @@ struct RepoMetadata {
     default_branch: Option<String>,
 }
 
+#[derive(Deserialize)]
+struct Owner {
+    login: String,
+}
+
+#[derive(Deserialize)]
+struct ListedRepo {
+    name: String,
+    html_url: String,
+    #[serde(default)]
+    archived: bool,
+    owner: Option<Owner>,
+    default_branch: Option<String>,
+    description: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct SearchPage {
+    #[serde(default)]
+    data: Vec<ListedRepo>,
+}
+
+impl From<ListedRepo> for OrganizationRepository {
+    fn from(repo: ListedRepo) -> Self {
+        Self {
+            name: repo.name,
+            html_url: repo.html_url,
+            archived: repo.archived,
+            owner_login: repo.owner.map(|owner| owner.login),
+            // Forgejo reports an empty repository's default as `""`.
+            default_branch: repo.default_branch.filter(|branch| !branch.is_empty()),
+            description: repo.description.filter(|text| !text.is_empty()),
+        }
+    }
+}
+
 impl ForgejoSourceControl {
     /// An archive read is bounded by `archive_timeout` rather than the
     /// client's total timeout.
@@ -86,12 +122,63 @@ impl ForgejoSourceControl {
         }
     }
 
-    /// An operation this driver does not serve yet.
-    fn not_yet(operation: &'static str) -> SourceControlError {
-        SourceControlError::Unsupported {
-            provider: SourceControlProviderKind::Forgejo,
-            operation,
+    /// The repositories of `account`, an `orgs/{name}` or `users/{name}`
+    /// path; `None` on a 404.
+    async fn list_repos(
+        &self,
+        account: &str,
+        token: &str,
+    ) -> Result<Option<Vec<ListedRepo>>, SourceControlError> {
+        let url = format!(
+            "{}/api/v1/{account}/repos?limit={PAGE_SIZE}",
+            base_url(self.client.host())
+        );
+        self.client
+            .rest()
+            .get_pages(&url, JSON, Some(token), MAX_PAGES)
+            .await
+    }
+
+    /// Every repository `token` can read on the host, filtered to `owner`'s.
+    /// Search answers a bare `read:repository` token, which the account
+    /// listings refuse.
+    async fn search_owner_repos(
+        &self,
+        owner: &str,
+        token: &str,
+    ) -> Result<Vec<ListedRepo>, SourceControlError> {
+        let base = format!(
+            "{}/api/v1/repos/search?limit={PAGE_SIZE}",
+            base_url(self.client.host())
+        );
+        let mut repos = Vec::new();
+        let mut complete = false;
+        for page in 1..=MAX_PAGES {
+            let url = format!("{base}&page={page}");
+            let found: Option<SearchPage> =
+                self.client.rest().get_json(&url, JSON, Some(token)).await?;
+            let batch = found.map_or_else(Vec::new, |found| found.data);
+            // Not `< PAGE_SIZE`: the host may clamp `limit` lower.
+            if batch.is_empty() {
+                complete = true;
+                break;
+            }
+            repos.extend(batch.into_iter().filter(|repo| {
+                repo.owner
+                    .as_ref()
+                    .is_some_and(|o| o.login.eq_ignore_ascii_case(owner))
+            }));
         }
+        if !complete {
+            warn!(
+                provider = "Forgejo",
+                first = %base,
+                max_pages = MAX_PAGES,
+                owner,
+                "Listing truncated at its page limit"
+            );
+        }
+        Ok(repos)
     }
 }
 
@@ -271,20 +358,59 @@ impl SourceControl for ForgejoSourceControl {
             .map_err(crate::driver::access_error)
     }
 
+    /// Reads `/orgs/{owner}/repos`, else `/users/{owner}/repos`, else
+    /// `/repos/search`. A token without `read:organization` or `read:user`
+    /// gets 403 on the account listings, so it falls through to search. Each
+    /// lists every repository `token` can read, private ones included.
     async fn list_owner_repositories(
         &self,
-        _owner: &str,
-        _token: &str,
+        owner: &str,
+        token: &str,
     ) -> Result<OrganizationListing, SourceControlError> {
-        Err(Self::not_yet("listing an organization's repositories"))
+        let encoded = urlencoding::encode(owner);
+        let mut repos = None;
+        let mut refused = false;
+        for account in [format!("orgs/{encoded}"), format!("users/{encoded}")] {
+            match self.list_repos(&account, token).await {
+                Ok(Some(found)) => {
+                    repos = Some(found);
+                    break;
+                }
+                Ok(None) => {}
+                Err(SourceControlError::Unauthorized { status: 403, .. }) => refused = true,
+                Err(e) => return Err(e),
+            }
+        }
+        let repos = match repos {
+            Some(repos) => repos,
+            None if refused => self.search_owner_repos(owner, token).await?,
+            None => {
+                return Err(SourceControlError::Status {
+                    label: "Forgejo",
+                    status: 404,
+                    body: format!("no Forgejo account {owner} visible"),
+                });
+            }
+        };
+        Ok(OrganizationListing {
+            repositories: repos.into_iter().map(Into::into).collect(),
+            complete: true,
+        })
     }
 
     async fn owner_repository(
         &self,
-        _owner: &str,
-        _name: &str,
-        _token: &str,
+        owner: &str,
+        name: &str,
+        token: &str,
     ) -> Result<Option<OrganizationRepository>, SourceControlError> {
-        Err(Self::not_yet("listing an organization's repositories"))
+        let url = format!(
+            "{}/api/v1/repos/{}/{}",
+            base_url(self.client.host()),
+            urlencoding::encode(owner),
+            urlencoding::encode(name)
+        );
+        let repo: Option<ListedRepo> = self.client.rest().get_json(&url, JSON, Some(token)).await?;
+        Ok(repo.map(Into::into))
     }
 }
