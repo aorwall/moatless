@@ -171,7 +171,7 @@ pub struct WorkspaceResponse {
     pub resources: Option<ResourceConfig>,
     #[serde(default)]
     pub language_servers: Option<Vec<LanguageServer>>,
-    /// The sandbox profile the Workspace's identity grant names. Without one
+    /// The sandbox profile the Workspace's `workspaces` entry names. Without one
     /// its sandboxes take their people's role default.
     #[serde(default)]
     pub profile: Option<String>,
@@ -187,24 +187,21 @@ pub struct WorkspaceResponse {
     /// Key of the Linear team (`SP`) this workspace's issues come from.
     #[serde(default)]
     pub linear_team: Option<String>,
-    /// `manual` or `git`. Git-synced workspaces are read-only in the UI and
-    /// write API — only a re-sync from git changes them.
+    /// `deployment` for a Workspace the catalog serves; `manual` and `git`
+    /// name rows from before Workspaces were declared in Helm.
     #[serde(default)]
     pub source: String,
     /// Convenience flag derived from `source == "git"`.
     #[serde(default)]
     pub synced_from_git: bool,
-    /// Path to the config file within the source repository that declared this
-    /// workspace (`.moatless/workspaces.json`). Retained even after a manual
-    /// override so the origin remains visible.
+    /// Path to the config file that declared a `git` workspace; `None` for a
+    /// `deployment` one.
     #[serde(default)]
     pub source_config_path: Option<String>,
-    /// The repository whose git tree declared this workspace (`source ==
-    /// "git"`).
+    /// The repository a derived default workspace was built for.
     #[serde(default)]
     pub source_repository_id: Option<String>,
-    /// The entry's stable key within the declaring file (its `key`, else the
-    /// slugified name). Retained after an override, like the other provenance.
+    /// The `key` of the Helm `workspaces` entry that declares this workspace.
     #[serde(default)]
     pub source_key: Option<String>,
     pub scope: Scope,

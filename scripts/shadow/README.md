@@ -33,54 +33,54 @@ separate container:
 - All pod containers share the network namespace, so a sibling container
   reaches the backend on `localhost:8080` regardless of whether its port is
   published.
-- `scripts` come from the workspace DB record, synced from
-  **`.moatless/workspaces.json`** (`crates/workspaces/src/workspace/git_sync.rs`).
+- `scripts` come from the Workspace's `workspaces` entry in the deployment's
+  Helm values.
 
 So the shadow backend should be declared as a **Script** with
 `command: "bash scripts/shadow/up.sh"`. Put it on a **dedicated Workspace** —
 **not** whatever workspace the shared/global `moatless` repo already uses.
 Declaring the `backend` Script there would make **every** moatless task
 (agents included) compile Rust on start. Keep it isolated: create a dedicated
-repository record for the git connection, then a dedicated workspace carrying
-the Script:
+repository record for the git connection, then a dedicated `workspaces` entry
+carrying the Script:
 
 ```bash
 # User-scoped dev repo pointing at the same GitHub repo (only you use it) —
 # a repository record is only a git connection; run-configuration lives on
-# the workspace, set separately below:
-REPO_ID=$(moat repos create --name "moatless (shadow)" \
-  --git-url https://github.com/soaplabs/moatless --branch main \
-  --json | jq -r '.id')
-
-moat workspaces create --name "moatless (shadow)" \
-  --docker-access true \
-  --docker-image <ecr-registry>/moatless-dev:latest \
-  --setup-commands-json '[
-    "curl -fsSL https://bun.sh/install | BUN_INSTALL=/opt/moatless/data/.bun bash",
-    "/opt/moatless/data/.bun/bin/bun install"]' \
-  --scripts-json '[
-    {"name":"backend","label":"Shadow Backend","command":"bash scripts/shadow/up.sh",
-     "port":8080,"runOnStart":true}]' \
-  --resources-json '{"storage":"40Gi","s3Enabled":true}' \
-  --repos-json "[{\"repositoryId\":\"$REPO_ID\",\"isPrimary\":true}]"
+# the workspace entry, set below:
+moat repos create --name "moatless (shadow)" \
+  --git-url https://github.com/soaplabs/moatless --branch main
 ```
 
-The elevated identity is **not** part of that command — the sandbox profile
-comes only from the deployment's identity grant for the workspace (see
-[Phase 2](#phase-2--provisioning-powers-rbac-only)).
+```yaml
+workspaces:
+  - key: shadow
+    name: moatless (shadow)
+    repos:
+      - url: https://github.com/soaplabs/moatless
+        primary: true
+    owner: {identity: <your sign-in key>}   # private to you
+    dockerAccess: true
+    dockerImage: <ecr-registry>/moatless-dev:latest
+    profile: dev                            # see Phase 2
+    setupCommands:
+      - curl -fsSL https://bun.sh/install | BUN_INSTALL=/opt/moatless/data/.bun bash
+      - /opt/moatless/data/.bun/bin/bun install
+    scripts:
+      - {name: backend, label: Shadow Backend, command: "bash scripts/shadow/up.sh", port: 8080, runOnStart: true}
+    resources: {storage: 40Gi, s3Enabled: true}
+```
 
-`workspaces.shadow.json` is the equivalent as a committed
-`.moatless/workspaces.json` if
-you'd rather wire it via a shadow branch — for the Script and setup commands
-only; it cannot carry the profile. Provisioning a task on the shadow workspace runs
+The `profile` on the entry is what elevates the sandbox (see
+[Phase 2](#phase-2--provisioning-powers-rbac-only)). The entry applies after a
+redeploy. `workspaces.shadow.json` is unused. Provisioning a task on the shadow workspace runs
 the `backend` Script as a terminal session in the sandbox (start it with
 `moat tasks scripts run backend <task-id>`, or let `runOnStart` do it; read its
 output in that terminal in the T3 UI, not with `moat tasks logs`). Its API
 answers on the `--8080` preview URL.
 
-> Declared the `backend` Script on the wrong workspace by mistake? Revert with
-> `moat repos sync-config <repo_id>`, which restores `scripts` from `main`. The
-> profile goes away only with the workspace's identity grant.
+> Declared the `backend` Script on the wrong workspace by mistake? Remove it
+> from the entry and redeploy.
 
 ## Phase 1 — shadow app (works with today's sandbox permissions)
 
@@ -229,9 +229,8 @@ docker push aorwall/moatless-dev:<tag>
 > registry you push to.
 
 Then point the shadow workspace at it so provisioning uses the warm image —
-`moat workspaces update <workspace-id> --docker-image <ecr-registry>/moatless-dev:latest`
-(or add `"dockerImage": "<ecr-registry>/moatless-dev:latest"` to the workspace
-entry in `workspaces.shadow.json`). Without it, everything still works — just
+`dockerImage: <ecr-registry>/moatless-dev:latest` on the workspace's `workspaces`
+entry. Without it, everything still works — just
 with the cold build. The `backend` Script runs in that same sandbox container,
 so it inherits the image's `CARGO_TARGET_DIR` directly — no separate config
 wiring needed beyond the image itself.
@@ -242,8 +241,8 @@ Give the shadow backend the real backend's Kubernetes rights with a `dev`
 sandbox profile in the Helm values (dev cluster only). Its
 `kubernetes.extraRoles` holds the rules of the backend's Roles (pod-manager,
 ingressroute-manager, observability) in the sandbox namespace; the chart README's
-Shadow-Dev section has the full rule list. An identity grant gives the shadow
-workspace that profile:
+Shadow-Dev section has the full rule list. The shadow
+workspace's `profile` names it:
 
 ```yaml
 sandboxProfiles:
@@ -256,9 +255,9 @@ sandboxProfiles:
           - name: moatless-dev
             namespaces: [moatless]
             rules: []             # the backend's rules, from the chart README
-workspaceSync:
-  identityGrants:
-    - {repository: <shadow repo>, workspace: shadow, profile: dev}
+workspaces:
+  - key: shadow
+    profile: dev   # plus the rest of the entry, as above
 ```
 
 ```bash
@@ -271,9 +270,8 @@ default SA. (You *can* instead set it globally with
 the cluster.)
 
 > **Not settable from git.** A sandbox takes its profile only from the
-> workspace's identity grant, and `.moatless/workspaces.json` has no such key.
-> Repo files are writable by anyone with commit access, a wider set than
-> "admin".
+> workspace's `workspaces` entry in the deployment's values. Repo files are
+> writable by anyone with commit access, a wider set than "admin".
 
 ## Phase 3 — own the control loop (small Rust change)
 
@@ -298,7 +296,7 @@ shadow. To fully act like the backend:
   mounts those two directories. Override with `SHADOW_ENV_FILE`.
 - `up.sh` — sync + build + run the backend, watch for rebuilds
 - `rebuild.sh` — compile + trigger a restart
-- `workspaces.shadow.json` — workspace declaring the backend Script (copy to `.moatless/workspaces.json`)
+- `workspaces.shadow.json` — unused; the `workspaces` entry above replaces it
 - `../../docker/Dockerfile.sandbox-dev` — precompiled image (published on demand
   as `moatless-dev:latest` by the `Build dev sandbox image` workflow) with warm
   caches so `up.sh` rebuilds fast (point the shadow repo's `dockerImage` at it)

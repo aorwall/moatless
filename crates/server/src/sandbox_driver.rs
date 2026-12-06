@@ -220,8 +220,6 @@ mod db_tests {
     /// `owner`'s task `t1`, its own Sandbox, at `visibility`.
     async fn seed(pool: &PgPool, visibility: &str) {
         for statement in [
-            "INSERT INTO workspaces (id, name, scope, owner_user_id, created_by)
-             VALUES ('ws-x', 'X', 'user', 'owner', 'owner')",
             "INSERT INTO sandboxes (sandbox_id, workspace_id, owner_user_id,
                  run_as_user_id, agent_profile)
              VALUES ('t1', 'ws-x', 'owner', 'owner', 'claude-code')",

@@ -46,21 +46,15 @@ pub async fn seed_github_token(pool: &PgPool, user_id: &str) {
     .expect("seed GitHub credential");
 }
 
-/// Seed the workspace required by task and sandbox persistence.
+/// Seed a user-scoped workspace into the catalog the app over `pool` reads.
 #[allow(
     dead_code,
     reason = "shared fixtures are compiled into all integration targets"
 )]
-pub async fn seed_workspace(pool: &PgPool, id: &str, user_id: &str) {
-    sqlx::query(
-        "INSERT INTO workspaces (id, name, scope, owner_user_id) \
-         VALUES ($1, $1, 'user', $2) ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(id)
-    .bind(user_id)
-    .execute(pool)
-    .await
-    .expect("seed workspace");
+pub fn seed_workspace(pool: &PgPool, id: &str, user_id: &str) {
+    let mut workspace = moatless_workspaces::test_support::make_workspace_row(id, user_id);
+    workspace.name = id.to_string();
+    moatless_workspaces::compose::test_catalog(pool.clone()).seed(workspace, Vec::new());
 }
 
 /// Seed a workspace that places `repository_id` as its primary repo, so
@@ -69,17 +63,17 @@ pub async fn seed_workspace(pool: &PgPool, id: &str, user_id: &str) {
     dead_code,
     reason = "shared fixtures are compiled into all integration targets"
 )]
-pub async fn seed_workspace_placing(pool: &PgPool, id: &str, repository_id: &str, user_id: &str) {
-    seed_workspace(pool, id, user_id).await;
-    sqlx::query(
-        "INSERT INTO workspace_repos (id, workspace_id, repository_id, is_primary) \
-         VALUES ($1 || ':' || $2, $1, $2, true) ON CONFLICT (id) DO NOTHING",
-    )
-    .bind(id)
-    .bind(repository_id)
-    .execute(pool)
-    .await
-    .expect("seed workspace placement");
+pub fn seed_workspace_placing(pool: &PgPool, id: &str, repository_id: &str, user_id: &str) {
+    let mut workspace = moatless_workspaces::test_support::make_workspace_row(id, user_id);
+    workspace.name = id.to_string();
+    let placement = moatless_workspaces::test_support::make_workspace_repo_row(
+        &format!("{id}:{repository_id}"),
+        id,
+        repository_id,
+        true,
+        0,
+    );
+    moatless_workspaces::compose::test_catalog(pool.clone()).seed(workspace, vec![placement]);
 }
 
 /// Minimal runtime used by DB-only handler tests.

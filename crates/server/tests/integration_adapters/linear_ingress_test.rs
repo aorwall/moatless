@@ -135,7 +135,7 @@ async fn seed_rule(state: &AppState, pool: &PgPool) {
     compose::seed_repository(pool, &repo)
         .await
         .expect("seed repository");
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1);
 
     let now = Utc::now();
     moatless_loops::loops::test_support::upsert_subscription(

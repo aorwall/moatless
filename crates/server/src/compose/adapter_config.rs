@@ -4,9 +4,9 @@
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_adapter_pull_request::webhook::BOT_USER_ID_KEY;
 use moatless_core::config::Config;
-use moatless_core::declared_connections::UserRef;
 use moatless_ports::identity::AppCredentials;
 use moatless_types::adapter::{AdapterConnection, AdapterKind};
+use moatless_types::user::UserRef;
 use serde_json::{Value, json};
 
 /// Brings the declared connections to where the rows they replaced stood:
@@ -40,7 +40,7 @@ pub async fn prepare_declared_connections(
         }
     }
     for entry in &config.connections.entries {
-        let Some(key) = entry.run_as.as_ref().and_then(UserRef::sign_in_key) else {
+        let Some(key) = entry.run_as.as_ref().map(UserRef::sign_in_key) else {
             continue;
         };
         let Some(user_id) = ports.user_directory.user_id_for_sign_in_key(&key).await? else {
@@ -51,7 +51,7 @@ pub async fn prepare_declared_connections(
         routing.set_run_as(&entry.key, &user_id);
     }
     for (_, forgejo) in config.connections.forgejo() {
-        let Some(key) = forgejo.bot.as_ref().and_then(|bot| bot.user.sign_in_key()) else {
+        let Some(key) = forgejo.bot.as_ref().map(|bot| bot.user.sign_in_key()) else {
             continue;
         };
         let Some(user_id) = ports.user_directory.user_id_for_sign_in_key(&key).await? else {

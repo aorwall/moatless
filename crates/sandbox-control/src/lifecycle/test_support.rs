@@ -10,8 +10,7 @@
 //! Production rows come from
 //! `moatless_tasks::task::operations::TaskCommands::insert_task`, whose own
 //! db-tests assert that shape; this fixture owes only enough of it for the
-//! lifecycle SQL here to run: a Sandbox row, a Task naming it, and its
-//! workspace.
+//! lifecycle SQL here to run: a Sandbox row and a Task naming it.
 
 use sqlx::PgPool;
 
@@ -19,17 +18,6 @@ use sqlx::PgPool;
 /// before any lifecycle operation: converged Stopped at the intent epoch,
 /// owning no volume.
 pub(crate) async fn seed_bare_task(pool: &PgPool, task_id: &str, status: &str) {
-    // `sandboxes_workspace_id_fkey` is ON DELETE RESTRICT, so the workspace
-    // exists before the Sandbox that names it.
-    sqlx::query(
-        "INSERT INTO workspaces (id, name, scope, owner_user_id, created_by)
-         VALUES ('ws_repo-x', 'Repo X', 'user', 'user-1', 'user-1')
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .execute(pool)
-    .await
-    .expect("seed workspace");
-
     sqlx::query(
         r#"INSERT INTO sandboxes (sandbox_id, workspace_id, owner_user_id,
                run_as_user_id, agent_profile, storage_reclaimed_at)

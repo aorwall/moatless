@@ -374,6 +374,32 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         .await;
     }
 
+    // After the declared accounts: an entry's `owner` or `runAs` names one.
+    ports.workspace_catalog.rebuild().await;
+    // Behind the same gate: a shadow backend's Helm values are not the
+    // deployment's, so its renames are not either.
+    if config.database.run_migrations {
+        match ports
+            .workspace_catalog
+            .rewrite_renamed_ids(&ports.pool)
+            .await
+        {
+            Ok(moved) if moved > 0 => info!(moved, "Moved references to renamed workspace ids"),
+            Ok(_) => {}
+            Err(e) => warn!(error = %e, "Failed to move references to renamed workspace ids"),
+        }
+    }
+    supervisor.supervise(
+        "workspace-catalog",
+        // Optional: a stale catalog still serves every Workspace it held; a
+        // repository registered on another replica waits for the next start.
+        Criticality::Optional,
+        crate::compose::workers::spawn_workspace_catalog_rebuild(
+            ports.workspace_catalog.clone(),
+            cancel.clone(),
+        ),
+    );
+
     // Background workers
     // The Adapters that mirror a task's own events back to their provider.
     // Built here for the same reason as the delivery handlers: the
@@ -654,7 +680,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 );
             }
             if let Some(org_sync) = moatless_workspaces::compose::org_sync(
-                app_state.db.clone(),
                 app_state.repositories.clone(),
                 app_state.git_sync.clone(),
                 app_state.git_host_tokens.clone(),

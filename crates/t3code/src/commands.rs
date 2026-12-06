@@ -775,8 +775,8 @@ fn project_meta_update(command: &Value) -> Result<(), CommandRefusal> {
     }
 
     Err(CommandRefusal::Rejected {
-        message: "Workspaces are managed in Git. Edit `.moatless/workspaces.json` in the \
-                  repository to change its scripts."
+        message: "Workspaces are declared in the deployment's Helm `workspaces` values; \
+                  an administrator changes its scripts there."
             .into(),
     })
 }

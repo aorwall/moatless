@@ -4,7 +4,7 @@ A task runs in a sandbox, and the sandbox is set up from a workspace. This guide
 
 ```mermaid
 flowchart LR
-  G[".moatless/workspaces.json<br/>in the repo"] -->|sync| W[Workspace]
+  G["workspaces in the<br/>Helm values"] -->|startup| W[Workspace]
   W --> T[Task]
   S[Secrets and<br/>pinned credentials] --> B
   P[Plugins and<br/>repo skills] --> B
@@ -17,53 +17,47 @@ flowchart LR
 
 ## Workspaces
 
-A Workspace is zero or more repositories plus run configuration. A Task points at a workspace, never at a repository. Every registered repository has a `default` workspace with that repository alone as primary. An entry with `"key": "default"` in the repo's file overrides its settings.
+A Workspace is zero or more repositories plus run configuration. A Task points at a workspace, never at a repository. Every registered repository has a default workspace, `ws_repo_<repository id>`, with that repository alone as primary, built from `workspaceDefaults`.
 
-Workspaces are declared in `.moatless/workspaces.json` at the root of the repository. The backend syncs the file when the repository's default branch moves. To sync by hand:
+Workspaces are declared in the deployment's Helm values, under `workspaces` (entries) and `workspaceDefaults`. The backend builds them in memory at startup and when a repository is registered or removed, so a change applies after a redeploy. An entry gets the id `ws_<key>`. `replacesDefault: true` makes it take over its first repo's default, and the `ws_repo_` id then resolves to it. `previousIds` lists old ids that still resolve to the entry. An entry whose repository is not registered, or whose `owner` has no account, is skipped with a warning. A repository's `.moatless/workspaces.json` is not read.
 
-```bash
-moat repos sync-config <repo>
-```
-
-A key the schema does not know is ignored and reported as a sync warning, so a misspelling does not pass silently. A git-declared workspace is changed by editing its entry. `moat workspaces delete` only removes a legacy manual workspace.
+A key the schema does not know fails the backend's startup. Workspaces cannot be created, updated or deleted through the API or CLI; `DELETE /api/v1/workspaces/{id}` returns 409.
 
 The fields people use most:
 
 | Field | What it sets |
 |---|---|
 | `key`, `name`, `description` | Identity. `key` stays stable when you rename `name` |
-| `repos` | Each entry has `url`, and optionally `branch`, `mountName` and `primary` |
+| `repos` | Each entry has `url`, and optionally `branch`, `mountName` and `primary`. The URL must be a registered repository |
+| `owner`, `runAs` | `{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`. `owner` makes the workspace private to that user |
 | `placeRepository` | `false` on an entry with no `repos` clones nothing |
 | `dockerImage` | The sandbox image |
 | `codeExecution.setupCommands` | Commands to run when the sandbox is set up |
 | `scripts` | Named commands. Each becomes a Run button and can start with the sandbox (`runOnStart`). A script with a `port` gets a preview URL on Kubernetes |
-| `envVars` | Plain environment variables. They are not secret, so keep tokens out. Sync drops the keys the sandbox reserves: `CLAUDE_CODE_*`, the sandbox's own Claude Code defaults such as `DISABLE_TELEMETRY`, and the proxy variables |
+| `envVars` | Plain environment variables. They are not secret, so keep tokens out. The sandbox drops the keys it reserves: `CLAUDE_CODE_*`, the sandbox's own Claude Code defaults such as `DISABLE_TELEMETRY`, and the proxy variables |
 | `resources` | CPU, memory and storage. See [Resources](#resources) |
 | `dockerAccess` | Gives the sandbox Docker |
-| `skills` | `enable` and `disable` lists of plugin skills for this workspace |
 | `languageServers` | Language servers for the agent's code tools |
 | `defaultModel`, `defaultEffort` | Defaults for new tasks |
 
-A trimmed entry from the moatless repo's own file, the workspace its admin tasks run in:
+A trimmed `workspaces` entry, the workspace admin tasks run in:
 
-```json
-{
-  "key": "admin",
-  "name": "moatless-admin",
-  "repos": [
-    { "url": "https://github.com/<org>/moatless.git", "primary": true }
-  ],
-  "dockerAccess": true,
-  "languageServers": ["typescript"],
-  "resources": {
-    "requests": { "cpu": "1", "memory": "1Gi" },
-    "limits": { "cpu": "4", "memory": "14Gi" },
-    "storage": "60Gi"
-  }
-}
+```yaml
+workspaces:
+  - key: admin
+    name: moatless-admin
+    repos:
+      - url: https://github.com/<org>/moatless.git
+        primary: true
+    dockerAccess: true
+    languageServers: [typescript]
+    resources:
+      requests: { cpu: "1", memory: 1Gi }
+      limits: { cpu: "4", memory: 14Gi }
+      storage: 60Gi
 ```
 
-The sandbox profile and `nodeSelector` are admin-only. The deployment's identity grant for that repository and workspace key assigns them. Git cannot declare a profile, and a `nodeSelector` in git that the grant does not name is dropped with a sync warning. A sandbox profile gives the sandbox its Kubernetes service account and its egress zone. When the grant names no profile, the sandbox gets a role default. The `admin` default goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`. `moat workspaces get` shows the granted profile.
+The sandbox `profile` and `nodeSelector` sit on the same entry. `profile` must be an enabled `sandboxProfiles` profile, or the chart render fails. A sandbox profile gives the sandbox its Kubernetes service account and its egress zone. When the entry names no profile, the sandbox gets a role default. The `admin` default goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`. `moat workspaces get` shows the profile. The entry's `githubPolicy`, `services` and `egressHosts` set its GitHub capabilities, granted service proxies and extra egress hosts.
 
 To start a task in a workspace:
 
@@ -91,7 +85,7 @@ The precedence, highest first: a pinned workspace credential, the workspace's `e
 
 ## Skills and plugins
 
-Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugins the run-as identity has turned on, narrowed by the workspace's `skills` lists, and the sandbox fetches them into `.plugins/` when it starts.
+Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugins the run-as identity has turned on, narrowed by the workspace's plugin activations, and the sandbox fetches them into `.plugins/` when it starts.
 
 A repository's own skills, from `.claude/skills` and `.agents/skills`, always load. When a repository skill and a plugin skill share a name, the repository skill wins.
 

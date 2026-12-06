@@ -7,7 +7,6 @@ use axum::Router;
 use axum::routing::any;
 use moatless_core::proxy_rules::ProxyPolicyMode;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
-use moatless_core::workspace_identity_grants::{GitHubPolicyGrant, WorkspaceIdentityGrant};
 use moatless_ports::identity::{
     AppWriteToken, GitHostTokenError, GitHostTokenIssuer, MockGitHostTokenIssuer,
 };
@@ -20,6 +19,7 @@ use moatless_types::source_control::{
     SourceControlRepo,
 };
 use moatless_workspace_ports::{MockWorkspaceResolver, RepoPlacement, WorkspaceResolver};
+use moatless_workspace_types::config::{GitHubPolicy, WorkspaceConfig};
 use moatless_workspace_types::repository::{Repository, RepositoryKind, RepositoryRemote};
 
 use super::*;
@@ -159,12 +159,12 @@ fn proxy_with(
     capabilities: &[PolicyCapability],
     credentials: Arc<dyn Fn() -> MockProviderCredentials + Send + Sync>,
 ) -> ForgejoProxy {
-    let grant = WorkspaceIdentityGrant {
-        github_policy: Some(GitHubPolicyGrant {
+    let grant = WorkspaceConfig {
+        github_policy: Some(GitHubPolicy {
             capabilities: capabilities.to_vec(),
             extra_repos: vec![],
         }),
-        ..WorkspaceIdentityGrant::default()
+        ..WorkspaceConfig::default()
     };
     let drivers = Arc::new(SourceControlDrivers::new([Arc::new(Drivers {
         definition: moatless_source_control_forgejo::definition(),

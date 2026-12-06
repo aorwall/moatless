@@ -66,6 +66,19 @@ impl UserDirectory {
         self.access.clone()
     }
 
+    /// The id of the account that signs in as `key`, a `provider|subject`
+    /// sign-in key; `None` before that account exists.
+    pub async fn user_id_by_sign_in_key(&self, key: &str) -> Result<Option<Uuid>, StoreError> {
+        let Some((provider, subject)) = key.split_once('|') else {
+            return Ok(None);
+        };
+        self.users
+            .find_user_by_sign_in_key(provider, subject)
+            .await
+            .map(|user| user.map(|user| user.id))
+            .map_err(|e| StoreError::with_source(format!("read the user signing in as {key}"), e))
+    }
+
     /// Every bot user's id, keyed by the GitHub App key its `bot:` provider id
     /// names.
     pub async fn bot_users_by_app_key(&self) -> Result<HashMap<String, String>, StoreError> {

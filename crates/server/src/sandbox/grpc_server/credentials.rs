@@ -169,7 +169,7 @@ async fn runs_in_sealed_zone(
         Status::internal("Failed to resolve the workspace's granted profile")
     })?;
     Ok(workspace
-        .and_then(|w| w.granted_profile)
+        .and_then(|w| w.profile)
         .is_some_and(|profile| profiles.zone(&profile).is_some_and(|zone| zone.sealed)))
 }
 
@@ -388,7 +388,7 @@ mod tests {
                 env_vars: None,
                 resources: None,
                 language_servers: None,
-                granted_profile: profile.clone(),
+                profile: profile.clone(),
                 node_selector: None,
                 services: Vec::new(),
                 run_as_user_id: None,
@@ -399,7 +399,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_sealed_granted_profile_withholds_secrets() {
+    async fn only_a_sealed_profile_withholds_secrets() {
         let sealed = |zones: SandboxProfiles, profile: Option<&'static str>| async move {
             runs_in_sealed_zone(&zones, &resolver(profile), "w")
                 .await

@@ -378,6 +378,24 @@ impl TaskCreationService {
             }
         };
 
+        if req.sandbox_id.is_none() {
+            let workspace = self
+                .workspaces
+                .resolve(&req.workspace_id)
+                .await?
+                .ok_or_else(|| {
+                    TaskCreationError::BadRequest(format!(
+                        "workspace {} does not exist",
+                        req.workspace_id
+                    ))
+                })?;
+            let placement = &mut req.sandbox_placement;
+            placement.workspace_run_as_user_id = workspace.run_as_user_id;
+            if placement.node_selector.is_none() {
+                placement.node_selector = workspace.node_selector;
+            }
+        }
+
         // Preflight. On failure persist the row as `Error` and publish a
         // sandbox error event (the `start_task` pattern) so the task surfaces as
         // errored rather than silently proceeding; then surface the typed error.

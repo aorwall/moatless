@@ -1,0 +1,14 @@
+# Declared Workspaces and their defaults reach the backend as JSON.
+# expect: name: DECLARED_WORKSPACES_JSON
+# expect: \"key\":\"bench\"
+# expect: \"previousIds\":[\"ws_old\"]
+# expect: name: WORKSPACE_DEFAULTS_JSON
+# expect: \"dockerImage\":\"img:1\"
+# reject: WORKSPACE_IDENTITY_GRANTS
+workspaceDefaults:
+  dockerImage: img:1
+workspaces:
+  - key: bench
+    owner: {identity: "google|1"}
+    repos: [{url: https://github.com/test/r1.git}]
+    previousIds: [ws_old]

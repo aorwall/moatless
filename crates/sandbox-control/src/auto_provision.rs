@@ -214,9 +214,7 @@ pub(crate) async fn build_provision_request(
         shape.resource_override.as_ref().map(|o| &o.0),
     );
 
-    let granted = workspace
-        .as_ref()
-        .and_then(|ws| ws.granted_profile.as_deref());
+    let granted = workspace.as_ref().and_then(|ws| ws.profile.as_deref());
     apply_profile(
         &mut repo_config,
         profiles,
@@ -612,7 +610,7 @@ mod tests {
             env_vars: Some(env_vars),
             resources: None,
             language_servers: None,
-            granted_profile: None,
+            profile: None,
             node_selector: None,
             services: Vec::new(),
             run_as_user_id: None,
@@ -956,7 +954,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn a_granted_profile_wins_over_the_role_default() {
+        async fn a_profile_wins_over_the_role_default() {
             let mut config = minimal_repo_config("ws");
             apply_profile(
                 &mut config,
@@ -973,7 +971,7 @@ mod tests {
         }
 
         #[tokio::test]
-        async fn an_unknown_granted_profile_is_refused() {
+        async fn an_unknown_profile_is_refused() {
             let mut config = minimal_repo_config("ws");
             let err = apply_profile(
                 &mut config,

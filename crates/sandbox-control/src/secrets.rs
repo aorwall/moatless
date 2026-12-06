@@ -736,7 +736,7 @@ mod tests {
                 env_vars: env_vars.clone(),
                 resources: None,
                 language_servers: None,
-                granted_profile: None,
+                profile: None,
                 node_selector: None,
                 services: Vec::new(),
                 run_as_user_id: run_as.clone(),

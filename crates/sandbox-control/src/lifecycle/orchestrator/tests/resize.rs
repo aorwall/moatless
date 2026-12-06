@@ -55,7 +55,7 @@ fn workspace(resources: Option<ResourceConfig>) -> ResolvedWorkspace {
         env_vars: None,
         resources,
         language_servers: None,
-        granted_profile: None,
+        profile: None,
         node_selector: None,
         services: vec![],
         run_as_user_id: None,

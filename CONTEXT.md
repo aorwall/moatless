@@ -62,21 +62,40 @@ _Avoid_: putting run-config on a Repository
 **Workspace**:
 The composition of zero or more repositories plus run-configuration (docker
 image, setup commands, env vars, scripts, resources, language servers) that a
-Task runs against. One that places none (`"placeRepository": false` in git,
+Task runs against. One that places none (`placeRepository: false`,
 `kind = blank`) runs its Task with nothing cloned and no repository on the Task.
-A Sandbox materializes it on disk under the workspace directory. Every
-Workspace is declared in git and reconciled from its repository (`source =
-git`); a legacy `manual` row is only listed, deleted, or reclaimed by the sync.
+A Sandbox materializes it on disk under the workspace directory. A Workspace
+is never stored or edited through the API: the backend builds the catalog in
+memory from the deployment's `workspaces` and `workspaceDefaults` values
+(`DECLARED_WORKSPACES_JSON`, `WORKSPACE_DEFAULTS_JSON`) at startup and when a
+repository is registered or removed, and a change applies after a redeploy
+(`source = deployment`). A repository's `.moatless/workspaces.json` is not read.
 Not the Sandbox (the pod that runs it).
 
 **Default Workspace**:
-The Workspace with key `default` that every registered repository has, with
-the repository alone as primary. An entry with `"key": "default"` in its
-`.moatless/workspaces.json` overrides its settings.
+The Workspace with id `ws_repo_<repository id>` that every registered
+repository has, with the repository alone as primary, built from
+`workspaceDefaults`. A `workspaces` entry with `replacesDefault: true` takes
+over its first repo's default, and the `ws_repo_` id then resolves to it.
+
+**Declared Workspace**:
+A `workspaces` values entry, with id `ws_<key>`. It takes the Workspace fields
+plus `repos[]` (`url`, `branch`), `previousIds` (old ids that still resolve to
+it), `owner` (makes it private to that user), `runAs`, `profile`,
+`nodeSelector`, `githubPolicy`, `services` and `egressHosts`. Without a
+`profile` its Sandboxes take their **Role default**. `services` opens an
+`availability: granted` **Service proxy** to it. `githubPolicy` adds the GitHub
+writes the proxies otherwise refuse: approving, merging, pushing tags or the
+default branch, and repositories it does not place.
+`GITHUB_PROXY_POLICY_ORGS` opens every repository of an org to all Workspaces,
+and `GITHUB_PROXY_POLICY_RUN_AS` gives a run-as user capabilities in every
+Workspace. `egressHosts` add to the allowed hosts of its profile's **Egress
+zone**. An entry whose repository is not registered, or whose `owner` has no
+account, is skipped with a warning.
 
 **Role default**:
-The **Sandbox profile** a Sandbox runs as when its Workspace's **Identity
-grant** names none, picked by its people's role from `SANDBOX_ROLE_DEFAULTS`.
+The **Sandbox profile** a Sandbox runs as when its Workspace's entry names
+none, picked by its people's role from `SANDBOX_ROLE_DEFAULTS`.
 `admin` goes only to a private Sandbox no Loop opened, whose owner and run-as user
 are platform admins; every other Sandbox gets `user`. A role default is never
 `sealed`.
@@ -85,33 +104,18 @@ _Avoid_: role identity
 **Sandbox profile**:
 The one name for a Sandbox's ServiceAccount, Kubernetes access and **Egress
 zone**. The chart defines it as a `sandboxProfiles.profiles` entry and passes
-the backend its ServiceAccount and zone in `SANDBOX_PROFILES`. An **Identity
-grant** or a **Role default** names it; the backend resolves it when a pod
+the backend its ServiceAccount and zone in `SANDBOX_PROFILES`. A `workspaces`
+entry's `profile` or a **Role default** names it; the backend resolves it when a pod
 starts, and the pod carries it as its network profile label. Nothing stores it
 on the Workspace.
 _Avoid_: access profile, network profile (the pod label only)
-
-**Identity grant**:
-A deployment's `WORKSPACE_IDENTITY_GRANTS` entry that assigns one repository's
-Workspace its **Sandbox profile** (`profile`) and the admin-only
-`nodeSelector`, and optionally makes it private to one user. Without a
-`profile` the Workspace's Sandboxes take their **Role default**; a
-`nodeSelector` the git entry declares and the grant does not name is dropped
-with a sync warning. Its `services` list
-opens an `availability: granted` **Service proxy** to that Workspace. Its
-`githubPolicy` adds the GitHub writes the proxies otherwise refuse: approving,
-merging, pushing tags or the default branch, and repositories it does not
-place. `GITHUB_PROXY_POLICY_ORGS` opens every repository of an org to all
-Workspaces, and `GITHUB_PROXY_POLICY_RUN_AS` gives a run-as user capabilities
-in every Workspace. Its `egressHosts` add to the allowed hosts of its
-profile's **Egress zone**.
 
 **Service proxy**:
 An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
 `http://127.0.0.1:7781/{name}` through the backend, which checks the request
 against the definition's rules and injects the credential. An
 `availability: all` service is on in every Workspace; a `granted` one only in a
-Workspace that lists it in `services` and whose **Identity grant** lists it too.
+Workspace that lists it in `services` and whose `workspaces` entry lists it too.
 A rule naming `serviceAccounts` or `users` applies only to a pod running as one
 of those accounts or acting for one of those Moatless users. A rule naming
 `zones` applies only to a request one of those **Egress zone**s' **Zone
@@ -125,11 +129,11 @@ gateway, the hosts the gateway terminates TLS for, and the backend. A
 `CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
 unless a zone that is not `sealed` sets `observe`: it then opens and is logged
 as one the zone would refuse, until the zone's `observeUntil` date.
-Every zone admits a pod only when its profile is its Workspace's granted one,
-or a **Role default** when the grant names none. A `sealed` zone's gateway
+Every zone admits a pod only when its profile is its Workspace's `profile`,
+or a **Role default** when the entry names none. A `sealed` zone's gateway
 holds credentials, so its pods have no DNS, no `CONNECT` tunnel, no
 `dockerAccess` and no user secrets, it shares its gateway with no unsealed
-zone, and only a grant names it. Any other zone sets `dns`: `cluster`
+zone, and only a `workspaces` entry names it. Any other zone sets `dns`: `cluster`
 resolves through the cluster DNS, and `gateway` resolves every outside name to
 the zone's gateway, which forwards TLS by its SNI and plain HTTP by its
 `Host`, so a tool needs no proxy setting.
@@ -492,7 +496,7 @@ data.
 **Loop**:
 A standing, named definition of recurring agent work — the umbrella over automated
 Task creation. Declared in a repo (`.moatless/loops/<name>/LOOP.md`), and synced
-when that repo's default branch moves or an admin runs `sync-config`, or
+when that repo's default branch moves or an admin runs `moat repos sync-config`, or
 authored directly. A Loop fires on a Schedule or a Subscription and drives one or more
 Tasks. Manual one-off Tasks are created directly and are not part of a Loop.
 _Avoid_: trigger (as a noun / umbrella) — a Loop is *triggered*, but the thing is
@@ -682,11 +686,7 @@ Writing any other takes the reach's own authority: your own or an admin acting
 for you for a person's, and write to that one Workspace — its
 owner, or an admin — for a Workspace's. Write and not read, because a global
 Workspace reads to everybody signed in while its records decide what loads for
-everybody working in it. A git-declared Workspace's own records come from the
-`skills` key of its `.moatless/workspaces.json` entry when it has one, which then
-replaces them on every sync. Without the key the sync leaves them alone, so
-deleting it keeps git's last records; commit `"skills": {}` first to clear them.
-
+everybody working in it. 
 Only Plugin Skills have Activations. A Repository's own Skills always load in
 work on that Repository; there is no record that withholds them.
 

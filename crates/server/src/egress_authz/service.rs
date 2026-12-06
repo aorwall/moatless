@@ -9,13 +9,13 @@ use async_trait::async_trait;
 use moatless_core::egress_zones::{EgressZone, host_matches};
 use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_core::service_proxies::Injection;
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
+use moatless_workspace_types::config::WorkspaceConfig;
 use tracing::{info, warn};
 
 use super::network_secrets::{NetworkSecrets, SwapError};
 use super::pods::CachedPods;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
-use crate::proxy::grants::GrantReader;
+use crate::proxy::grants::EntryReader;
 use crate::service_proxy::{ServiceProxyError, ServiceProxyGateway, injected_headers};
 
 /// One request as the gateway's `CheckRequest` describes it.
@@ -88,7 +88,7 @@ enum Refusal {
     #[error("{0}")]
     Caller(CallerError),
     #[error(
-        "Neither a WORKSPACE_IDENTITY_GRANTS entry nor a role default gives this Workspace the `{0}` profile"
+        "Neither its `workspaces` entry nor a role default gives this Workspace the `{0}` profile"
     )]
     NotGranted(String),
     #[error("The `{zone}` zone does not reach {host}")]
@@ -189,7 +189,7 @@ pub(crate) struct EgressAuthz {
     profiles: SandboxProfiles,
     pods: Arc<CachedPods>,
     callers: Arc<dyn ZoneCallers>,
-    grants: Arc<dyn GrantReader>,
+    grants: Arc<dyn EntryReader>,
     /// `None` refuses every `/proxy/{service}` route.
     services: Option<Arc<ServiceProxyGateway>>,
     /// `None` refuses every request that carries a network secret placeholder.
@@ -216,7 +216,7 @@ impl EgressAuthz {
         profiles: SandboxProfiles,
         pods: Arc<CachedPods>,
         callers: Arc<dyn ZoneCallers>,
-        grants: Arc<dyn GrantReader>,
+        grants: Arc<dyn EntryReader>,
         services: Option<Arc<ServiceProxyGateway>>,
         network_secrets: Option<Arc<NetworkSecrets>>,
     ) -> Self {
@@ -325,7 +325,7 @@ impl EgressAuthz {
         );
         let grant = self
             .grants
-            .grant_for(&scope.workspace)
+            .entry_for(&scope.workspace)
             .await
             .map_err(Refusal::Lookup)?;
         // The same rule `apply_profile` chose the pod's profile by, so a pod
@@ -359,7 +359,8 @@ impl EgressAuthz {
                     host: host.to_string(),
                 });
             }
-            if let Some(refusal) = self.tunnel_refusal(zone, &name, request, host, grant.as_ref()) {
+            if let Some(refusal) = self.tunnel_refusal(zone, &name, request, host, grant.as_deref())
+            {
                 if !zone.observes(chrono::Utc::now().date_naive()) {
                     return Err(refusal);
                 }
@@ -432,7 +433,7 @@ impl EgressAuthz {
         name: &str,
         request: &ZoneRequest,
         host: &str,
-        grant: Option<&WorkspaceIdentityGrant>,
+        grant: Option<&WorkspaceConfig>,
     ) -> Option<Refusal> {
         if !request
             .port

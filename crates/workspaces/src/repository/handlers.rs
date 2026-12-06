@@ -7,7 +7,6 @@ use crate::workspace::git_sync::GitSyncService;
 use axum::Json;
 use axum::extract::{Path, State};
 use axum::http::StatusCode;
-use moatless_core::db::DbPool;
 use moatless_core::http_auth::AuthUser;
 use std::sync::Arc;
 
@@ -129,13 +128,13 @@ pub async fn update_repository(
 )]
 pub async fn delete_repository(
     State(repositories): State<Arc<Repositories>>,
-    State(db): State<DbPool>,
+    State(git_sync): State<Arc<GitSyncService>>,
     auth: AuthUser,
     Path(repository_id): Path<String>,
 ) -> Result<StatusCode, RepositoryError> {
     super::mutations::delete_repository(
         repositories.store(),
-        &db,
+        &git_sync,
         &auth.scope_context(),
         repository_id,
     )

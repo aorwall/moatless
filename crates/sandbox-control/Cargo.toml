@@ -71,4 +71,4 @@ moatless-sandbox-runtime = { workspace = true, features = ["test-support"] }
 # reaches the workspace domain only through `WorkspaceResolver` and
 # `WorkspaceCredentialReader`, so this edge must never appear under
 # `[dependencies]`.
-moatless-workspaces = { workspace = true }
+moatless-workspaces = { workspace = true, features = ["test-support"] }

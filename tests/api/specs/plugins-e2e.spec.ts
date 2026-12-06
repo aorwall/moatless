@@ -57,7 +57,7 @@ test.describe('Chain: Plugins E2E', () => {
   })
 
   test.afterAll(async ({ api }) => {
-    // The repository's default Workspace is shared and git-synced, so it stays.
+    // The repository's default Workspace is derived from the repository and shared, so it stays.
     await discardTask(api, ctx.taskId)
   })
 

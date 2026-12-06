@@ -1,7 +1,6 @@
 //! Workspace HTTP handlers.
 //!
-//! Read-only but for deleting a legacy manual Workspace: git is the only
-//! writer, through `GitSyncService`.
+//! Read-only: every Workspace is declared in the deployment's Helm values.
 
 use std::sync::Arc;
 
@@ -29,7 +28,7 @@ async fn load_response(
         .await?
         .ok_or_else(|| WorkspaceError::NotFound(workspace_id.to_string()))?;
     let repos = store.find_repos(workspace_id).await?;
-    let profile = workspaces.granted_profile(&ws).await?;
+    let profile = workspaces.profile(&ws.id);
     Ok(workspace_response(ws, repos, profile))
 }
 
@@ -50,8 +49,6 @@ pub async fn list_workspaces(
     let ids: Vec<String> = rows.iter().map(|w| w.id.clone()).collect();
     let all_repos = store.find_repos_for_workspaces(&ids).await?;
 
-    let mut profiles = workspaces.granted_profiles(&rows).await?;
-
     let responses: Vec<WorkspaceResponse> = rows
         .into_iter()
         .map(|w| {
@@ -60,7 +57,7 @@ pub async fn list_workspaces(
                 .filter(|r| r.workspace_id == w.id)
                 .cloned()
                 .collect();
-            let profile = profiles.remove(&w.id);
+            let profile = workspaces.profile(&w.id);
             workspace_response(w, repos, profile)
         })
         .collect();
@@ -92,9 +89,7 @@ pub async fn get_workspace(
     tag = "workspaces",
     params(("workspace_id" = String, Path, description = "Workspace id")),
     responses(
-        (status = 204, description = "Workspace deleted"),
-        (status = 409, description = "Workspace is synced from Git", body = moatless_types::http::ErrorBody),
-        (status = 403, description = "Forbidden", body = moatless_types::http::ErrorBody),
+        (status = 409, description = "Workspace is declared in Helm", body = moatless_types::http::ErrorBody),
         (status = 404, description = "Not found", body = moatless_types::http::ErrorBody)
     )
 )]
@@ -103,7 +98,8 @@ pub async fn delete_workspace(
     auth: AuthUser,
     Path(workspace_id): Path<String>,
 ) -> Result<StatusCode, WorkspaceError> {
-    super::mutations::delete_workspace(workspaces.store(), &auth.scope_context(), workspace_id)
-        .await?;
-    Ok(StatusCode::NO_CONTENT)
+    load_response(&workspaces, &auth, &workspace_id).await?;
+    Err(WorkspaceError::Conflict(format!(
+        "Workspace {workspace_id} is declared in the deployment's Helm values; remove it there"
+    )))
 }

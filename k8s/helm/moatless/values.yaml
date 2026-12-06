@@ -522,31 +522,44 @@ workspaceSync:
   # -- The user whose GitHub credential lists `githubOrgs`, recorded as each
   # registered repository's creator. Required with `githubOrgs`.
   orgSyncUserId: ""
-  # -- Admin-only fields of a git-declared Workspace. The grant for that
-  # repository and Workspace key assigns `sandboxServiceAccount`,
-  # `networkProfile` and `nodeSelector`; a git value it does not name is
-  # dropped. `ownerUserId` makes the Workspace private to that user.
-  # `services: [grafana]` opens an
-  # `availability: granted` service proxy (see `serviceProxies`).
-  # `githubPolicy: {capabilities: [approve, merge, pushTags, pushDefaultBranch],
-  # extraRepos: [owner/name]}` relaxes `githubProxyPolicyMode` for the Workspace.
-  # e.g. [{repository: soaplabs/soap-specs, workspace: default,
-  #        sandboxServiceAccount: moatless-soap-nonprod-admin}]
-  identityGrants: []
   # -- `log` logs a sandbox's GitHub API or git push write outside its policy
   # (`Proxy request outside its policy`); `enforce` refuses it. A write must
-  # name a placed repository or a grant's `githubPolicy.extraRepos`; approving,
-  # merging, pushing tags and pushing the default branch need a grant
-  # capability. Set `log` while auditing which callers still lack a grant.
+  # name a placed repository or a Workspace's `githubPolicy.extraRepos`;
+  # approving, merging, pushing tags and pushing the default branch need a
+  # `githubPolicy` capability. Set `log` while auditing which callers lack one.
   githubProxyPolicyMode: enforce
   # -- `host/owner` pairs whose every repository any Workspace may push a
   # branch or open a pull request to, as if placed. Default branch, tags,
-  # approving and merging still need a grant capability.
+  # approving and merging still need a `githubPolicy` capability.
   # e.g. [github.com/soaplabs, git.example.com/config-dev]
   githubProxyPolicyOrgs: []
   # -- Grant capabilities by run-as user id, for every Workspace that user
   # drives. e.g. {"<user-id>": [approve]}
   githubProxyPolicyRunAs: {}
+
+# The deployment's Workspaces: the only source of them. Every registered
+# repository gets a default Workspace, `ws_repo_<repository id>`, built from
+# `workspaceDefaults`; each `workspaces` entry adds `ws_<key>`, or takes over
+# its first repo's default with `replacesDefault: true`. An entry's `repos[].url`
+# must name a registered repository (a global one, else the `owner`'s), or the
+# entry is left out with a warning. `previousIds` keeps old ids resolving.
+# `owner` and `runAs` name a user as `{identity: <sign-in key>}` or
+# `{bot: {appKey: <key>}}`; `owner` makes the Workspace private to them.
+# `profile` must name an enabled `sandboxProfiles` profile. Unknown fields fail
+# the backend's startup.
+# e.g. workspaces:
+#   - key: soap-config-bench
+#     name: soap-config bench
+#     owner: {identity: "google-oauth2|123"}
+#     repos: [{url: https://github.com/soaplabs/soap-config.git, branch: main}]
+#     dockerAccess: true
+#     profile: nonprod
+#     previousIds: [ws_929249a0-96ca-4155-94f6-6b8a6e196d43]
+workspaces: []
+# -- Fields every derived default Workspace starts from, written as a
+# `workspaces` entry without `key`, `repos`, `owner` or `previousIds`.
+# e.g. {dockerImage: aorwall/moatless-sandbox-recipe:latest, dockerAccess: true}
+workspaceDefaults: {}
 
 # How the agent is told about the messages it receives.
 agent:
@@ -558,8 +571,8 @@ agent:
 
 # Upstream APIs a pod reaches through the backend, which injects the credential.
 # An `availability: all` service is on in every Workspace. A `granted` one (the
-# default) needs `services: [name]` in the Workspace's `.moatless/workspaces.json`
-# entry and in its `workspaceSync.identityGrants` entry. A pod reaches one at
+# default) needs `services: [name]` in the Workspace's `workspaces` entry. A pod
+# reaches one at
 # `http://127.0.0.1:7781/{name}`, handed under `expose.urlEnv`. A rule with
 # `serviceAccounts: [name]` admits only a pod running as one of them, and
 # `users: [id]` only a sandbox acting for one of those Moatless user ids; with
@@ -1391,8 +1404,8 @@ rbac:
 
 # Sandbox profiles: what a sandbox may reach and as whom. One entry per
 # profile. Its key is the pod's network profile label; a Workspace gets it from
-# a `workspaceSync.identityGrants` entry's `profile`, or a sandbox with no grant
-# from `roleDefaults`. Each enabled profile gets a ServiceAccount, by default
+# its `workspaces` entry's `profile`, or a sandbox without one from
+# `roleDefaults`. Each enabled profile gets a ServiceAccount, by default
 # `moatless-<name>` (the name itself when it starts with `moatless-`). The
 # backend receives the enabled profiles as `SANDBOX_PROFILES`.
 sandboxProfiles:
@@ -1403,7 +1416,7 @@ sandboxProfiles:
   # -- Port the kube-apiserver listens on.
   apiServerPort: 443
   # -- The profile (a key of `profiles`, enabled and not sealed) a sandbox runs
-  # as when its Workspace has no grant naming one. `admin` applies only to a
+  # as when its Workspace's `workspaces` entry names none. `admin` applies only to a
   # private sandbox no Loop opened, whose owner and run-as user are platform
   # admins; every other sandbox gets `user`. Empty leaves that role on the
   # default service account, with no cluster access.
@@ -1454,7 +1467,7 @@ sandboxProfiles:
   # `egress.sealed: true` is for a zone whose gateway holds credentials: it
   # takes no `defaults`, needs `dns: none`, `kubernetes.access: none` and a
   # gateway no unsealed zone names, refuses `observe` and `dockerAccess`, gets
-  # no `proxyUrl`, and only a grant gives
+  # no `proxyUrl`, and only a `workspaces` entry's `profile` gives
   # it. `egress.observeUntil: YYYY-MM-DD` ends `observe` on that date (UTC)
   # with no redeploy. Every other `egress` key goes to the backend.
   profiles: {}
@@ -1579,7 +1592,7 @@ sandboxProfiles:
 # An entry's `activation` (the whole plugin) and `skills.<name>` are its
 # records for everyone, each `{enabled, always?, frontload?}`: every start makes
 # them exactly what is declared, and the API refuses to write one. Personal and
-# Workspace records stay in the Plugins admin UI and `.moatless/workspaces.json`.
+# Workspace records stay in the Plugins admin UI.
 plugins:
   # -- e.g. `[{name: general, gitUrl: "https://github.com/acme/plugins",
   # activation: {enabled: true}, skills: {linear: {enabled: true, always: true}}}]`

@@ -23,7 +23,7 @@ use moatless_workspace_types::repository::{
 };
 
 use moatless_core::proxy_rules::ProxyPolicyMode;
-use moatless_core::workspace_identity_grants::{GitHubPolicyGrant, WorkspaceIdentityGrant};
+use moatless_workspace_types::config::{GitHubPolicy, WorkspaceConfig};
 
 use super::*;
 use crate::proxy::caller::SandboxCallers;
@@ -124,7 +124,7 @@ fn proxy(
 /// [`proxy`] under `mode`, with `grant` as every Workspace's grant.
 fn proxy_under(
     mode: ProxyPolicyMode,
-    grant: Option<WorkspaceIdentityGrant>,
+    grant: Option<WorkspaceConfig>,
     (workspaces, credentials): (
         Arc<dyn WorkspaceResolver>,
         Arc<dyn WorkspaceCredentialReader>,
@@ -591,15 +591,13 @@ async fn send(proxy: &GitHubProxy, method: Method, path: &str, body: &str) -> Re
     .await
 }
 
-fn approving_grant() -> WorkspaceIdentityGrant {
-    WorkspaceIdentityGrant {
-        repository: "owner/repo".to_string(),
-        workspace: "default".to_string(),
-        github_policy: Some(GitHubPolicyGrant {
+fn approving_grant() -> WorkspaceConfig {
+    WorkspaceConfig {
+        github_policy: Some(GitHubPolicy {
             capabilities: vec![moatless_types::source_control::PolicyCapability::Approve],
             extra_repos: Vec::new(),
         }),
-        ..WorkspaceIdentityGrant::default()
+        ..WorkspaceConfig::default()
     }
 }
 

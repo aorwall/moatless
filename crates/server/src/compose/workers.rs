@@ -118,3 +118,26 @@ pub(crate) fn spawn_pull_request_reconcile(
         }
     })
 }
+
+/// How often each replica rebuilds its workspace catalog, which bounds how
+/// late it sees a repository another replica registered or removed.
+const CATALOG_REBUILD_INTERVAL: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Rebuilds `catalog` every [`CATALOG_REBUILD_INTERVAL`] on every replica.
+pub(crate) fn spawn_workspace_catalog_rebuild(
+    catalog: Arc<moatless_workspaces::workspace::catalog::WorkspaceCatalog>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = tokio::time::sleep(CATALOG_REBUILD_INTERVAL) => {}
+            }
+            tokio::select! {
+                () = cancel.cancelled() => return,
+                () = catalog.rebuild() => {}
+            }
+        }
+    })
+}

@@ -44,9 +44,6 @@ pub(crate) trait RepositoryDao: Send + Sync {
     ) -> Result<Option<Repository>, sqlx::Error>;
     async fn find_names_by_ids(&self, ids: &[String])
     -> Result<Vec<(String, String)>, sqlx::Error>;
-    /// The non-deleted repositories among `ids`, unscoped: the caller has
-    /// already authorized what it reads them for.
-    async fn find_by_ids(&self, ids: &[String]) -> Result<Vec<Repository>, sqlx::Error>;
     /// Check for a canonical URL within an access owner, including soft-deleted
     /// rows.
     async fn exists_by_normalized_remote_url_including_deleted(
@@ -274,21 +271,6 @@ impl RepositoryDao for PgRepositoryDao {
         .bind(ids)
         .fetch_all(&self.0)
         .await
-    }
-
-    async fn find_by_ids(&self, ids: &[String]) -> Result<Vec<Repository>, sqlx::Error> {
-        if ids.is_empty() {
-            return Ok(Vec::new());
-        }
-        let sql = format!(
-            "SELECT {REPOSITORY_COLUMNS} FROM repositories \
-             WHERE id = ANY($1) AND (deleted IS NULL OR deleted = false)"
-        );
-        let rows: Vec<RepositoryRow> = sqlx::query_as(AssertSqlSafe(sql))
-            .bind(ids)
-            .fetch_all(&self.0)
-            .await?;
-        Ok(rows.into_iter().map(Repository::from).collect())
     }
 
     async fn exists_by_normalized_remote_url_including_deleted(

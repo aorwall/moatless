@@ -8,8 +8,8 @@ use super::contract::assert_decodable_item;
 use super::feed::{Held, delivered, one_item, one_row, recorded_after, watcher, watching};
 use super::harness::{head, project, reads, thread_shell_row, viewer};
 use super::seeding::{
-    follow, seed_agent_message, seed_live_project, seed_task, seed_user_message, seed_workspaces,
-    unfollow,
+    declare, follow, redeclare, seed_agent_message, seed_live_project, seed_task,
+    seed_user_message, seed_workspaces, unfollow,
 };
 use crate::common::USER_1;
 use crate::common::authed_request;
@@ -31,8 +31,6 @@ use moatless_types::access_control::Scope;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspaces::compose;
 use moatless_workspaces::repository::routes::repository_router;
-use moatless_workspaces::workspace::UpdateOutcome;
-use moatless_workspaces::workspace::models::WorkspacePatch;
 use serde_json::Value;
 use serde_json::json;
 use sqlx::PgPool;
@@ -559,20 +557,7 @@ async fn renaming_a_project_sends_the_project(pool: PgPool) {
     assert_eq!(held.projects, ["ws-live"]);
     let watched_from = head(&pool).await.position;
 
-    assert_eq!(
-        compose::workspaces(pool.clone())
-            .update(
-                "ws-live",
-                &WorkspacePatch {
-                    name: Some("Renamed project".into()),
-                    ..WorkspacePatch::default()
-                },
-                &viewer,
-            )
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
+    redeclare(&pool, "ws-live", |w| w.name = "Renamed project".into()).await;
 
     assert_eq!(recorded_after(&pool, watched_from).await, 1);
     let items = delivered(&pool, &mut feed, &viewer).await;
@@ -598,64 +583,50 @@ async fn a_project_created_and_deleted_between_polls_sends_nothing(pool: PgPool)
     assert_eq!(held.projects, ["ws-live"]);
     let watched_from = head(&pool).await.position;
 
-    compose::workspaces(pool.clone())
-        .insert_workspace(&make_workspace_row("ws-new", "user-1"))
-        .await
-        .unwrap();
-
-    assert!(
-        compose::workspaces(pool.clone())
-            .soft_delete("ws-new", &viewer)
-            .await
-            .unwrap()
-    );
+    declare(&pool, make_workspace_row("ws-new", "user-1")).await;
+    redeclare(&pool, "ws-new", |w| w.deleted = true).await;
 
     assert_eq!(recorded_after(&pool, watched_from).await, 2);
     assert!(delivered(&pool, &mut feed, &viewer).await.is_empty());
     assert_eq!(Held::opening(&pool, &viewer).await.projects, ["ws-live"]);
 }
 
-/// Tombstoning a git-declared workspace keeps the row but leaves it out of
-/// `list_readable_including`, so a client holding it is sent a listing
-/// without it.
+/// A Workspace a redeploy removes leaves `list_readable_including`, so a
+/// client holding it is sent a listing without it.
 #[sqlx::test]
-async fn tombstoning_a_git_declared_project_takes_it_off_the_listing(pool: PgPool) {
+async fn removing_a_declared_project_takes_it_off_the_listing(pool: PgPool) {
     let repo = compose::workspaces(pool.clone());
-    let mut declared = make_workspace_row("ws-git", "user-1");
-    declared.source = moatless_workspace_types::workspace::WorkspaceSource::Git;
-    declared.source_repository_id = Some("repo-1".to_string());
-    declared.source_key = Some("api".to_string());
-    repo.insert_workspace(&declared).await.unwrap();
+    repo.insert_workspace(&make_workspace_row("ws-git", "user-1"))
+        .await
+        .unwrap();
 
     let viewer = viewer("user-1");
     let (mut feed, mut held) = watcher(&pool, &viewer).await;
     assert_eq!(held.projects, ["ws-git"]);
     let watched_from = head(&pool).await.position;
 
-    assert!(repo.soft_delete("ws-git", &viewer).await.unwrap());
+    redeclare(&pool, "ws-git", |w| w.deleted = true).await;
     assert_eq!(recorded_after(&pool, watched_from).await, 1);
     let items = held.poll(&pool, &mut feed, &viewer).await;
     assert_eq!(items.len(), 1, "expected one rebuild, got {items:#?}");
     assert!(held.projects.is_empty());
 }
 
-/// Tombstoning a Workspace leaves any Task running in it untouched.
+/// Removing a Workspace leaves any Task running in it untouched.
 ///
 /// Both listings group a conversation under a project the client already holds,
-/// so if the tombstone took the group with it, the row would vanish from the
+/// so if the removal took the group with it, the row would vanish from the
 /// sidebar and refuse its link with no explanation.
 #[sqlx::test]
-async fn a_tombstoned_project_keeps_the_conversations_still_running_in_it(pool: PgPool) {
-    let repo = compose::workspaces(pool.clone());
-    let mut declared = make_workspace_row("ws-git", "user-1");
-    declared.source = moatless_workspace_types::workspace::WorkspaceSource::Git;
-    declared.source_repository_id = Some("repo-1".to_string());
-    declared.source_key = Some("api".to_string());
-    repo.insert_workspace(&declared).await.unwrap();
+async fn a_removed_project_keeps_the_conversations_still_running_in_it(pool: PgPool) {
+    compose::workspaces(pool.clone())
+        .insert_workspace(&make_workspace_row("ws-git", "user-1"))
+        .await
+        .unwrap();
     seed_task(&pool, "t-running", "user-1", Some("ws-git")).await;
 
     let viewer = viewer("user-1");
-    assert!(repo.soft_delete("ws-git", &viewer).await.unwrap());
+    redeclare(&pool, "ws-git", |w| w.deleted = true).await;
 
     let held = Held::opening(&pool, &viewer).await;
     assert_eq!(held.projects, ["ws-git"]);
@@ -673,9 +644,8 @@ async fn a_tombstoned_project_keeps_the_conversations_still_running_in_it(pool: 
     );
 }
 
-/// Deleting a repository bulk-deletes every workspace its git tree declared,
-/// one recorded change each, and a client holding them is sent a listing
-/// without them.
+/// Deleting a repository takes its default Workspace out of the catalog, one
+/// recorded change, and a client holding it is sent a listing without it.
 ///
 /// Driven through the mounted HTTP route, not the query underneath, since the
 /// delete statement lives in the handler and a direct call would miss it.
@@ -685,17 +655,10 @@ async fn deleting_a_repository_takes_its_workspaces_off_the_listing(pool: PgPool
         .await
         .unwrap();
 
-    let workspaces = compose::workspaces(pool.clone());
-    for key in ["api", "web"] {
-        let mut declared = make_workspace_row(&format!("ws-{key}"), USER_1);
-        declared.source = moatless_workspace_types::workspace::WorkspaceSource::Git;
-        declared.source_repository_id = Some("repo-gone".to_string());
-        declared.source_key = Some(key.to_string());
-        workspaces.insert_workspace(&declared).await.unwrap();
-    }
-    // A workspace of the viewer's that the repository did not declare, so the
-    // assertion below is "the declared ones went" rather than "everything went".
-    workspaces
+    compose::test_catalog(pool.clone()).rebuild().await;
+    // A workspace of the viewer's that the repository does not place, so the
+    // assertion below is "its default went" rather than "everything went".
+    compose::workspaces(pool.clone())
         .insert_workspace(&make_workspace_row("ws-kept", USER_1))
         .await
         .unwrap();
@@ -703,7 +666,7 @@ async fn deleting_a_repository_takes_its_workspaces_off_the_listing(pool: PgPool
     let viewer = viewer(USER_1);
     let (mut feed, mut held) = watcher(&pool, &viewer).await;
     held.projects.sort();
-    assert_eq!(held.projects, ["ws-api", "ws-kept", "ws-web"]);
+    assert_eq!(held.projects, ["ws-kept", "ws_repo_repo-gone"]);
     let watched_from = head(&pool).await.position;
 
     let (router, _api) = repository_router(test_app_state(pool.clone()));
@@ -716,7 +679,7 @@ async fn deleting_a_repository_takes_its_workspaces_off_the_listing(pool: PgPool
         .await
         .unwrap();
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    assert_eq!(recorded_after(&pool, watched_from).await, 2);
+    assert_eq!(recorded_after(&pool, watched_from).await, 1);
 
     let items = held.poll(&pool, &mut feed, &viewer).await;
     assert_eq!(items.len(), 1, "expected one rebuild, got {items:#?}");
@@ -738,26 +701,8 @@ async fn a_project_change_reaches_only_the_clients_holding_it(pool: PgPool) {
     );
     let watched_from = reads(&pool).listing_head().await.unwrap().position;
 
-    assert_eq!(
-        compose::workspaces(pool.clone())
-            .update(
-                "ws-other",
-                &WorkspacePatch {
-                    name: Some("Someone else's".into()),
-                    ..WorkspacePatch::default()
-                },
-                &viewer("user-2"),
-            )
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
-    assert!(
-        compose::workspaces(pool.clone())
-            .soft_delete("ws-other", &viewer("user-2"))
-            .await
-            .unwrap()
-    );
+    redeclare(&pool, "ws-other", |w| w.name = "Someone else's".into()).await;
+    redeclare(&pool, "ws-other", |w| w.deleted = true).await;
 
     assert_eq!(recorded_after(&pool, watched_from).await, 2);
     assert_eq!(
@@ -783,23 +728,13 @@ async fn a_referenced_project_change_is_sent_as_a_snapshot(pool: PgPool) {
     follow(&pool, "user-1", "t-theirs").await;
     // Something for the narrowing to withhold: a `scripts` assertion against a
     // workspace with no scripts passes whatever the projection does.
-    assert_eq!(
-        compose::workspaces(pool.clone())
-            .update(
-                "ws-other",
-                &WorkspacePatch {
-                    scripts: Some(Some(run_config(json!([{
-                        "name": "dev",
-                        "command": "bun run secret-thing"
-                    }])))),
-                    ..WorkspacePatch::default()
-                },
-                &viewer("user-2"),
-            )
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
+    redeclare(&pool, "ws-other", |w| {
+        w.scripts = Some(run_config(json!([{
+            "name": "dev",
+            "command": "bun run secret-thing"
+        }])));
+    })
+    .await;
 
     let watcher_viewer = viewer("user-1");
     let (mut feed, mut held) = watcher(&pool, &watcher_viewer).await;
@@ -809,32 +744,13 @@ async fn a_referenced_project_change_is_sent_as_a_snapshot(pool: PgPool) {
     );
     let watched_from = head(&pool).await.position;
 
-    assert_eq!(
-        compose::workspaces(pool.clone())
-            .update(
-                "ws-other",
-                &WorkspacePatch {
-                    name: Some("Renamed elsewhere".into()),
-                    ..WorkspacePatch::default()
-                },
-                &viewer("user-2"),
-            )
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
-
-    assert!(
-        compose::workspaces(pool.clone())
-            .soft_delete("ws-other", &viewer("user-2"))
-            .await
-            .unwrap()
-    );
+    redeclare(&pool, "ws-other", |w| w.name = "Renamed elsewhere".into()).await;
+    redeclare(&pool, "ws-other", |w| w.deleted = true).await;
     assert_eq!(recorded_after(&pool, watched_from).await, 2);
     let items = held.poll(&pool, &mut feed, &watcher_viewer).await;
     assert_eq!(items.len(), 1, "expected one rebuild, got {items:#?}");
     assert_eq!(items[0]["kind"], "snapshot");
-    // Still listed after the delete: the conversation user-1 follows names it.
+    // Still listed after the removal: the conversation user-1 follows names it.
     assert!(held.projects.contains(&"ws-other".to_string()));
     let sent = items[0]["snapshot"]["projects"]
         .as_array()
@@ -842,7 +758,10 @@ async fn a_referenced_project_change_is_sent_as_a_snapshot(pool: PgPool) {
         .iter()
         .find(|project| project["id"] == "ws-other")
         .unwrap();
-    assert_eq!(sent["title"], "Renamed elsewhere");
+    assert_eq!(
+        sent["title"], "ws-other",
+        "a removed Workspace is listed by its id"
+    );
     assert_eq!(
         sent["scripts"],
         json!([]),

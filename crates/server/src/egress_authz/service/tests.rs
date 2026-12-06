@@ -1,8 +1,8 @@
 //! The zone decision against fake pods, Sandboxes and grants.
 
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use moatless_sandbox_k8s::sandbox_resources::SandboxPod;
 use moatless_types::attribution::Attribution;
+use moatless_workspace_types::config::WorkspaceConfig;
 
 use super::super::pods::SandboxPods;
 use super::*;
@@ -82,12 +82,12 @@ impl ZoneCallers for Callers {
     }
 }
 
-struct Grants(Option<WorkspaceIdentityGrant>);
+struct Grants(Option<WorkspaceConfig>);
 
 #[async_trait]
-impl GrantReader for Grants {
-    async fn grant_for(&self, _: &str) -> Result<Option<WorkspaceIdentityGrant>, String> {
-        Ok(self.0.clone())
+impl EntryReader for Grants {
+    async fn entry_for(&self, _: &str) -> Result<Option<std::sync::Arc<WorkspaceConfig>>, String> {
+        Ok(self.0.clone().map(std::sync::Arc::new))
     }
 }
 
@@ -125,13 +125,13 @@ fn zones() -> SandboxProfiles {
 
 /// A grant naming `profile`.
 fn authz(profile: Option<&'static str>) -> EgressAuthz {
-    authz_with(Some(WorkspaceIdentityGrant {
+    authz_with(Some(WorkspaceConfig {
         profile: profile.map(str::to_string),
         ..Default::default()
     }))
 }
 
-fn authz_with(grant: Option<WorkspaceIdentityGrant>) -> EgressAuthz {
+fn authz_with(grant: Option<WorkspaceConfig>) -> EgressAuthz {
     EgressAuthz::new(
         zones(),
         Arc::new(CachedPods::new(Arc::new(Pods))),
@@ -333,7 +333,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
 
     let upstream = fake_upstream(Seen::default()).await;
     let services = Arc::new(gateway(&upstream, &[], &[("ZONED_TOKEN", "zoned-secret")]));
-    let authz = |grant: WorkspaceIdentityGrant| {
+    let authz = |grant: WorkspaceConfig| {
         EgressAuthz::new(
             zones(),
             Arc::new(CachedPods::new(Arc::new(Pods))),
@@ -343,7 +343,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
             None,
         )
     };
-    let smoke = authz(WorkspaceIdentityGrant {
+    let smoke = authz(WorkspaceConfig {
         profile: Some("smoke".into()),
         ..Default::default()
     });
@@ -360,7 +360,7 @@ async fn a_zoned_rule_admits_only_its_own_zones_relay() {
         "{verdict:?}"
     );
 
-    let user = authz(WorkspaceIdentityGrant::default());
+    let user = authz(WorkspaceConfig::default());
     let mut through_user = relay(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
     through_user.gateway = "shared".into();
     let (status, message) = denied(user.check(&through_user).await);
@@ -464,7 +464,7 @@ async fn a_shared_zone_tunnels_to_the_workspace_bucket_and_no_other() {
 #[tokio::test]
 async fn a_grant_adds_egress_hosts_to_its_own_zone_only() {
     let grant = |profile: &str| {
-        authz_with(Some(WorkspaceIdentityGrant {
+        authz_with(Some(WorkspaceConfig {
             profile: Some(profile.into()),
             egress_hosts: vec![".example.com".into()],
             ..Default::default()
@@ -607,7 +607,7 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
         zones(),
         Arc::new(CachedPods::new(Arc::new(Pods))),
         Arc::new(Callers),
-        Arc::new(Grants(Some(WorkspaceIdentityGrant {
+        Arc::new(Grants(Some(WorkspaceConfig {
             profile: Some("smoke".into()),
             ..Default::default()
         }))),

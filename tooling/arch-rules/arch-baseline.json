@@ -77,7 +77,6 @@
   "single-implementation-trait::moatless_tasks::message::send::SelfEchoGuard implemented by moatless_loops::bindings::own_events::OwnEvents",
   "table-ownership::moatless_loops::bindings::dao::impl  for PgTaskBindingDao -> tasks (moatless-tasks)",
   "table-ownership::moatless_sandbox_control::lifecycle::dao::impl LifecycleDao for PgLifecycleDao -> task_events (moatless-tasks)",
-  "table-ownership::moatless_tasks::task::dao::impl TaskDao for PgTaskDao -> workspaces (moatless-workspaces)",
   "wildcard-projection::moatless_core::file_storage::dao::impl FileDao for PgFileDao::find_by_id uses SELECT * x1",
   "wildcard-projection::moatless_core::file_storage::dao::impl FileDao for PgFileDao::find_by_ids uses SELECT * x1",
   "wildcard-projection::moatless_identity::auth::api_keys_dao::impl ApiKeyDao for PgApiKeyDao::get_api_key_by_hash uses SELECT * x1",
@@ -108,8 +107,5 @@
   "wildcard-projection::moatless_tasks::task::dao::impl TaskDao for PgTaskDao::list_tasks uses SELECT * x2",
   "wildcard-projection::moatless_tasks::task_listing::listed_dao::statement uses SELECT * x2",
   "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::find_by_id uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_primary_repo uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_repos uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::workspace::dao::impl WorkspaceDao for PgWorkspaceDao::find_repos_for_workspaces uses SELECT * x1"
+  "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1"
 ]

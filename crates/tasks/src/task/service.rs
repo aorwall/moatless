@@ -374,11 +374,6 @@ pub async fn normalize(
         .describe(scope_ctx, &workspace_id)
         .await?
         .ok_or_else(|| TaskError::NotFound(format!("workspace {workspace_id}")))?;
-    if workspace.deleted {
-        return Err(TaskError::BadRequest(format!(
-            "Workspace {workspace_id} has been deleted; restore it from Git before creating tasks"
-        )));
-    }
 
     // A Workspace that places no repository runs its Task in an empty
     // workspace directory, so there is nothing to check access to.
@@ -990,7 +985,7 @@ mod tests {
                 env_vars: None,
                 resources: None,
                 language_servers: None,
-                granted_profile: None,
+                profile: None,
                 node_selector: None,
                 services: Vec::new(),
                 run_as_user_id: run_as.map(str::to_string),

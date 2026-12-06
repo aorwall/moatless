@@ -200,7 +200,7 @@ pub(super) async fn seed_local_repository(pool: &PgPool) {
     compose::seed_repository(pool, &repo)
         .await
         .expect("seed repository");
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1);
 }
 
 /// A GitHub-backed repository with no reachable credentials: creating a task
@@ -209,7 +209,7 @@ async fn seed_preflight_failing_repository(pool: &PgPool) {
     compose::seed_repository(pool, &make_repository_row("repo-1", USER_1))
         .await
         .expect("seed repository");
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1);
 }
 
 /// An active Linear Subscription for the team.

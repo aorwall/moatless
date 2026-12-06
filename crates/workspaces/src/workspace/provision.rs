@@ -44,9 +44,9 @@ pub enum Provisioned {
 
 #[derive(Debug, thiserror::Error)]
 pub enum ProvisionError {
-    /// The git sync registering the repository ran gave it no Workspace, as
-    /// when its host could not be read.
-    #[error("repository `{0}` has no workspace after its git sync")]
+    /// The catalog holds no Workspace placing the repository, as when a
+    /// `replacesDefault` entry for it was left out.
+    #[error("repository `{0}` has no workspace in the catalog")]
     NoWorkspace(String),
     #[error(transparent)]
     Repository(#[from] RepositoryError),
@@ -132,18 +132,15 @@ async fn provision_locked(
         repository
     };
 
-    // The git sync `create_repository` ran declared at least the default one;
-    // a repository registered before every repository had one syncs it here.
+    // A repository another replica registered has no Workspace here until
+    // this replica's catalog is rebuilt.
     let mut holding = stores
         .workspaces
         .store()
         .find_by_repository(&repository.id)
         .await?;
     if holding.is_empty() {
-        stores
-            .git_sync
-            .sync_repo_workspaces_for(&repository, ctx)
-            .await?;
+        stores.git_sync.catalog().rebuild().await;
         holding = stores
             .workspaces
             .store()

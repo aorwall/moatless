@@ -157,8 +157,13 @@ mod db_tests {
 
     /// Assemble deps over a test pool through the crate's own composition root.
     fn deps_from_pool(pool: &PgPool) -> ProvisionDeps {
+        let catalog = moatless_workspaces::compose::test_catalog(pool.clone());
+        catalog.seed(
+            moatless_workspaces::test_support::make_workspace_row("ws_repo-x", "user-1"),
+            Vec::new(),
+        );
         crate::compose::sandbox_graph(pool.clone()).provision_deps(
-            moatless_workspaces::compose::workspace_resolver(pool.clone(), Default::default()),
+            moatless_workspaces::compose::workspace_resolver(pool.clone(), catalog),
             // The seeded task is user-scoped and owned by its creator, so the
             // control gate never reaches for the platform-admin flag.
             Arc::new(non_admin()),
@@ -177,14 +182,17 @@ mod db_tests {
     #[sqlx::test]
     async fn bad_plan_is_permanent_rejected(pool: PgPool) {
         seed_task_with(&pool, "t1", "open", "running").await;
-        sqlx::query(
-            "INSERT INTO workspace_repos (id, workspace_id, repository_id, is_primary)
-             VALUES ('wr-gone', 'ws_repo-x', 'repo-gone', true)",
-        )
-        .execute(&pool)
-        .await
-        .expect("seed a placement whose repository is gone");
-        let error = deps_from_pool(&pool)
+        let deps = deps_from_pool(&pool);
+        moatless_workspaces::compose::test_catalog(pool.clone()).seed_repo(
+            moatless_workspaces::test_support::make_workspace_repo_row(
+                "wr-gone",
+                "ws_repo-x",
+                "repo-gone",
+                true,
+                0,
+            ),
+        );
+        let error = deps
             .build_request("t1")
             .await
             .expect_err("a placement naming a missing repository is an unbuildable plan");

@@ -5,9 +5,7 @@
 //! in-memory stub used by the sync unit tests.
 
 use crate::plugin::dao::{PgPluginDao, PluginDao};
-use crate::plugin::models::{
-    ActivationRow, ActivationWrite, DeclaredActivation, Plugin, PluginSkill,
-};
+use crate::plugin::models::{ActivationRow, ActivationWrite, Plugin, PluginSkill};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -304,24 +302,12 @@ async fn a_skill_record_and_a_plugin_record_coexist(pool: PgPool) {
     );
 }
 
-/// A real workspace row: an activation record's `workspace_id` is a foreign
-/// key, so a Workspace record cannot be written for one that does not exist.
-async fn workspace(pool: &PgPool, id: &str) -> String {
-    sqlx::query("INSERT INTO workspaces (id, name, scope) VALUES ($1, $2, 'global')")
-        .bind(id)
-        .bind(format!("workspace-{id}"))
-        .execute(pool)
-        .await
-        .expect("insert workspace");
-    id.to_string()
-}
-
 #[sqlx::test]
 async fn a_workspace_record_sits_beside_the_global_and_personal_ones(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
     seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
-    let ws = workspace(&pool, "ws1").await;
+    let ws = "ws1".to_string();
 
     for row in [
         write(None, None, None, true),
@@ -347,8 +333,8 @@ async fn a_workspace_record_sits_beside_the_global_and_personal_ones(pool: PgPoo
 async fn one_workspace_does_not_see_another_workspaces_records(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
     seed(&pool, &plugin("p1")).await;
-    let mine = workspace(&pool, "ws1").await;
-    let theirs = workspace(&pool, "ws2").await;
+    let mine = "ws1".to_string();
+    let theirs = "ws2".to_string();
 
     dao.set_activation(&write(None, None, Some(&theirs), false))
         .await
@@ -368,7 +354,7 @@ async fn clearing_a_workspace_record_leaves_the_personal_one_alone(pool: PgPool)
     let dao = PgPluginDao(pool.clone());
     seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
-    let ws = workspace(&pool, "ws1").await;
+    let ws = "ws1".to_string();
 
     for row in [
         write(None, Some(alice_id), None, true),
@@ -399,7 +385,7 @@ async fn a_record_cannot_name_both_a_person_and_a_workspace(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
     seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
-    let ws = workspace(&pool, "ws1").await;
+    let ws = "ws1".to_string();
 
     let both = dao
         .set_activation(&ActivationWrite {
@@ -415,32 +401,6 @@ async fn a_record_cannot_name_both_a_person_and_a_workspace(pool: PgPool) {
         both.is_err(),
         "a row naming two subjects has no place in the precedence order, so \
          the database refuses it rather than leaving resolution to pick"
-    );
-}
-
-#[sqlx::test]
-async fn deleting_a_workspace_takes_its_activations_with_it(pool: PgPool) {
-    let dao = PgPluginDao(pool.clone());
-    seed(&pool, &plugin("p1")).await;
-    let ws = workspace(&pool, "ws1").await;
-
-    dao.set_activation(&write(None, None, Some(&ws), true))
-        .await
-        .expect("set");
-
-    sqlx::query("DELETE FROM workspaces WHERE id = $1")
-        .bind(&ws)
-        .execute(&pool)
-        .await
-        .expect("delete workspace");
-
-    assert!(
-        dao.list_activations_for(None, Some(&ws))
-            .await
-            .expect("list")
-            .is_empty(),
-        "records outliving the workspace they narrow would apply to whatever \
-         reused the id"
     );
 }
 
@@ -492,72 +452,6 @@ async fn a_write_that_says_nothing_about_a_flag_leaves_it_standing(pool: PgPool)
 
 /// Git's declaration is the whole of a Workspace's reach: an API-written
 /// record it does not name goes, and no other subject's record is touched.
-#[sqlx::test]
-async fn replacing_a_workspaces_records_leaves_every_other_subject_alone(pool: PgPool) {
-    use crate::plugin::dao::replace_workspace_activations;
-
-    let dao = PgPluginDao(pool.clone());
-    seed(&pool, &plugin("p1")).await;
-    let alice_id = user(&pool, "alice").await;
-    let mine = workspace(&pool, "ws1").await;
-    let theirs = workspace(&pool, "ws2").await;
-    for row in [
-        write(None, None, None, true),
-        write(None, Some(alice_id), None, false),
-        write(Some("build-check"), None, Some(&mine), true),
-        write(None, None, Some(&theirs), false),
-    ] {
-        dao.set_activation(&row).await.expect("seed");
-    }
-    dao.set_activation(&ActivationWrite {
-        frontload: Some(true),
-        ..write(Some("code-review"), None, Some(&mine), true)
-    })
-    .await
-    .expect("seed flagged record");
-
-    replace_workspace_activations(
-        &pool,
-        &mine,
-        &[DeclaredActivation {
-            plugin_id: "p1".to_string(),
-            skill_name: Some("code-review".to_string()),
-            enabled: false,
-        }],
-    )
-    .await
-    .expect("replace");
-
-    let mine_now: Vec<ActivationRow> = dao
-        .list_activations_for(None, Some(&mine))
-        .await
-        .expect("list")
-        .into_iter()
-        .filter(|r| r.workspace_id.is_some())
-        .collect();
-    assert_eq!(mine_now.len(), 1, "{mine_now:?}");
-    assert_eq!(mine_now[0].skill_name.as_deref(), Some("code-review"));
-    assert!(!mine_now[0].enabled);
-    assert!(
-        !mine_now[0].frontload,
-        "git declares no flags, so it does not inherit the API's"
-    );
-
-    let all: Vec<ActivationRow> = sqlx::query_as(
-        r#"SELECT plugin_id, skill_name, user_id, workspace_id, enabled, "always", frontload
-           FROM plugin_activations WHERE workspace_id IS DISTINCT FROM $1"#,
-    )
-    .bind(&mine)
-    .fetch_all(&pool)
-    .await
-    .expect("others");
-    assert_eq!(
-        all.len(),
-        3,
-        "global, personal and the other Workspace's stay"
-    );
-}
-
 fn declared(name: &str, url: &str) -> moatless_core::config::DeclaredPlugin {
     moatless_core::config::DeclaredPlugin {
         name: name.to_string(),

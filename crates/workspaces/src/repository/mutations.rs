@@ -7,9 +7,7 @@ use crate::repository::remote::{
     ensure_no_provider_mismatch, ensure_remote_url_scheme_allowed, normalize_remote_url,
 };
 use crate::workspace::git_sync::{GitSyncService, log_workspace_sync_for};
-use moatless_core::db::DbPool;
 use moatless_types::access_control::{Scope, ScopeContext, resolve_scope_for_create};
-use tracing::warn;
 
 async fn ensure_unique_remote_url(
     repositories: &dyn super::dao::RepositoryDao,
@@ -202,7 +200,7 @@ pub async fn update_repository(
 /// Apply the repository mutation with caller scope and existing write policy.
 pub async fn delete_repository(
     repositories: &dyn RepositoryDao,
-    db: &DbPool,
+    git_sync: &GitSyncService,
     ctx: &ScopeContext,
     repository_id: String,
 ) -> Result<(), RepositoryError> {
@@ -215,11 +213,7 @@ pub async fn delete_repository(
         return Err(RepositoryError::NotFound(repository_id.clone()));
     }
 
-    // Soft-delete workspaces this repo declared in git — once the source repo is
-    // gone no future sync will prune them. Best-effort; the repo is already deleted.
-    if let Err(e) = crate::workspace::dao::delete_declared_workspaces(db, &repository_id).await {
-        warn!(repository_id = %repository_id, error = %e, "Failed to soft-delete git workspaces for deleted repo");
-    }
+    git_sync.catalog().rebuild_after_change().await;
 
     Ok(())
 }

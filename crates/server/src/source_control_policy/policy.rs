@@ -5,7 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_core::proxy_rules::ProxyPolicyMode;
-use moatless_core::workspace_identity_grants::GitHubPolicyDefaults;
+use moatless_core::workspace_sync::GitHubPolicyDefaults;
 use moatless_ports::source_control::{
     PolicyScope, PullRequestApiWrite, Refusal, SourceControlPolicy,
 };
@@ -15,7 +15,7 @@ use moka::future::Cache;
 use tracing::warn;
 
 use super::{push, scope};
-use crate::proxy::grants::GrantReader;
+use crate::proxy::grants::EntryReader;
 
 /// Where a request came from and what it asked, for the would-deny line.
 pub(crate) struct Request<'a> {
@@ -37,7 +37,7 @@ pub struct WorkspacePolicy {
     mode: ProxyPolicyMode,
     defaults: GitHubPolicyDefaults,
     workspaces: Arc<dyn WorkspaceResolver>,
-    grants: Arc<dyn GrantReader>,
+    grants: Arc<dyn EntryReader>,
     cache: Cache<String, Arc<PolicyScope>>,
 }
 
@@ -46,7 +46,7 @@ impl WorkspacePolicy {
         mode: ProxyPolicyMode,
         defaults: GitHubPolicyDefaults,
         workspaces: Arc<dyn WorkspaceResolver>,
-        grants: Arc<dyn GrantReader>,
+        grants: Arc<dyn EntryReader>,
     ) -> Self {
         Self {
             mode,
@@ -81,7 +81,7 @@ impl WorkspacePolicy {
             .map_err(|e| unreadable(e.to_string()))?;
         let grant = self
             .grants
-            .grant_for(workspace_id)
+            .entry_for(workspace_id)
             .await
             .map_err(unreadable)?;
         let scope = Arc::new(scope::build(

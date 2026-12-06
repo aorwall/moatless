@@ -28,7 +28,6 @@ use moatless_ports::identity::{HarnessCredentials, SecretCatalog, UserResolver};
 use moatless_ports::sandbox::PreflightPort;
 use moatless_ports::sandbox::SandboxLifecycle;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
-use moatless_workspaces::workspace::git_sync::GitSyncService;
 
 #[derive(OpenApi)]
 #[openapi(
@@ -85,7 +84,6 @@ where
     Arc<dyn HarnessCredentials>: FromRef<S>,
     Arc<MessageSendService>: FromRef<S>,
     Arc<CredentialSync>: FromRef<S>,
-    Arc<GitSyncService>: FromRef<S>,
     Arc<Config>: FromRef<S>,
     Option<Arc<dyn EventPublisher>>: FromRef<S>,
 {

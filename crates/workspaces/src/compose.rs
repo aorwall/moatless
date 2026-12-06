@@ -7,7 +7,7 @@ use std::sync::Arc;
 
 use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::db::DbPool;
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrants;
+use moatless_core::declared_workspaces::DeclaredWorkspaces;
 use moatless_identity::secret::audit::SecretAudit;
 use moatless_identity::secret::service::SecretCipher;
 use moatless_ports::identity::GitHostTokenIssuer;
@@ -25,11 +25,10 @@ use crate::repository::operations::Repositories;
 use crate::repository::org_sync::OrgSync;
 use crate::skill::fetcher::SkillFetcher;
 use crate::skill::service::SkillService;
+use crate::workspace::catalog::{AccountLookup, WorkspaceCatalog};
 use crate::workspace::credentials::dao::PgWorkspaceCredentialDao;
 use crate::workspace::credentials::service::WorkspaceCredentialService;
-use crate::workspace::dao::PgWorkspaceDao;
 use crate::workspace::git_sync::GitSyncService;
-use crate::workspace::grants::WorkspaceGrants;
 use crate::workspace::operations::Workspaces;
 
 /// The `repositories` table, as a host and the repository routes reach it.
@@ -37,21 +36,91 @@ pub fn repositories(db: DbPool) -> Arc<Repositories> {
     Arc::new(Repositories::new(Arc::new(PgRepositoryDao(db))))
 }
 
-/// The `workspaces` and `workspace_repos` tables.
-pub fn workspaces(db: DbPool) -> Arc<Workspaces> {
-    Arc::new(Workspaces::new(Arc::new(PgWorkspaceDao(db)), None))
+/// The catalog of every Workspace `declared` makes over the registered
+/// repositories, built empty: call [`WorkspaceCatalog::rebuild`] before
+/// serving.
+#[cfg(not(any(test, feature = "test-support")))]
+pub fn workspace_catalog(
+    db: DbPool,
+    declared: DeclaredWorkspaces,
+    accounts: Arc<dyn AccountLookup>,
+) -> Arc<WorkspaceCatalog> {
+    Arc::new(WorkspaceCatalog::new(
+        declared,
+        Arc::new(PgRepositoryDao(db.clone())),
+        accounts,
+        Some(db),
+    ))
 }
 
-/// [`workspaces`], reporting each Workspace's granted sandbox profile from
-/// `identity_grants`.
-pub fn granting_workspaces(
+/// The catalog a test's database holds, so every handle a test builds over
+/// one pool sees what any of them seeded.
+#[cfg(any(test, feature = "test-support"))]
+pub fn workspace_catalog(
     db: DbPool,
-    identity_grants: WorkspaceIdentityGrants,
-) -> Arc<Workspaces> {
-    Arc::new(Workspaces::new(
-        Arc::new(PgWorkspaceDao(db.clone())),
-        Some(workspace_grants(db, identity_grants)),
-    ))
+    declared: DeclaredWorkspaces,
+    accounts: Arc<dyn AccountLookup>,
+) -> Arc<WorkspaceCatalog> {
+    use std::collections::HashMap;
+    use std::sync::{LazyLock, Mutex};
+
+    static CATALOGS: LazyLock<Mutex<HashMap<String, Arc<WorkspaceCatalog>>>> =
+        LazyLock::new(Mutex::default);
+    let key = db
+        .connect_options()
+        .get_database()
+        .unwrap_or_default()
+        .to_string();
+    let mut catalogs = CATALOGS
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    // A finished test's pool is closed but still holds `#[sqlx::test]`'s
+    // shared connection permits until dropped; keeping it starves later tests
+    // into `PoolTimedOut`.
+    catalogs.retain(|_, catalog| !catalog.pool_closed());
+    catalogs
+        .entry(key)
+        .or_insert_with(|| {
+            Arc::new(WorkspaceCatalog::new(
+                declared,
+                Arc::new(PgRepositoryDao(db.clone())),
+                accounts,
+                Some(db),
+            ))
+        })
+        .clone()
+}
+
+/// The workspace capability over `catalog`.
+pub fn catalog_workspaces(catalog: Arc<WorkspaceCatalog>) -> Arc<Workspaces> {
+    Arc::new(Workspaces::new(catalog))
+}
+
+/// The workspace capability over the catalog `db`'s test seeds.
+#[cfg(any(test, feature = "test-support"))]
+pub fn workspaces(db: DbPool) -> Arc<Workspaces> {
+    catalog_workspaces(test_catalog(db))
+}
+
+/// The catalog `db`'s test seeds, with no Helm entries.
+#[cfg(any(test, feature = "test-support"))]
+pub fn test_catalog(db: DbPool) -> Arc<WorkspaceCatalog> {
+    workspace_catalog(db, DeclaredWorkspaces::default(), Arc::new(NoAccounts))
+}
+
+/// Resolves no account, for a catalog whose entries name none.
+#[cfg(any(test, feature = "test-support"))]
+pub struct NoAccounts;
+
+#[cfg(any(test, feature = "test-support"))]
+#[async_trait::async_trait]
+impl AccountLookup for NoAccounts {
+    async fn account_id(
+        &self,
+        _key: &str,
+    ) -> Result<Option<String>, moatless_types::store::StoreError> {
+        Ok(None)
+    }
 }
 
 /// The plugin, skill and activation tables, as a host and the plugin routes
@@ -60,18 +129,14 @@ pub fn plugins(db: DbPool) -> Arc<Plugins> {
     Arc::new(Plugins::new(Arc::new(PgPluginDao(db))))
 }
 
-/// The workspace, placement and plugin stores behind the `WorkspaceResolver`
+/// The catalog, placement and plugin stores behind the `WorkspaceResolver`
 /// port, delivering the plugin skills last stored without syncing them.
-pub fn workspace_resolver(
-    db: DbPool,
-    identity_grants: WorkspaceIdentityGrants,
-) -> Arc<WorkspaceProjection> {
+pub fn workspace_resolver(db: DbPool, catalog: Arc<WorkspaceCatalog>) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
-        Arc::new(PgWorkspaceDao(db.clone())),
+        catalog,
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db.clone()),
+        plugins(db),
         None,
-        workspace_grants(db, identity_grants),
     ))
 }
 
@@ -79,15 +144,14 @@ pub fn workspace_resolver(
 /// before it resolves a sandbox's plugin deliveries.
 pub fn syncing_workspace_resolver(
     db: DbPool,
+    catalog: Arc<WorkspaceCatalog>,
     plugin_sync: Arc<PluginSyncService>,
-    identity_grants: WorkspaceIdentityGrants,
 ) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
-        Arc::new(PgWorkspaceDao(db.clone())),
+        catalog,
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db.clone()),
+        plugins(db),
         Some(plugin_sync),
-        workspace_grants(db, identity_grants),
     ))
 }
 
@@ -96,59 +160,38 @@ pub fn repository_reader(db: DbPool) -> Arc<dyn RepositoryReader> {
     Arc::new(RepositoryProjection::new(Arc::new(PgRepositoryDao(db))))
 }
 
-/// The `WORKSPACE_IDENTITY_GRANTS` entry each Workspace holds.
-pub fn workspace_grants(
-    db: DbPool,
-    identity_grants: WorkspaceIdentityGrants,
-) -> Arc<WorkspaceGrants> {
-    Arc::new(WorkspaceGrants::new(
-        Arc::new(PgWorkspaceDao(db.clone())),
-        Arc::new(PgRepositoryDao(db)),
-        identity_grants,
-    ))
-}
-
-/// Reconciles a repository's git-declared workspaces, reading files through
-/// `drivers`.
+/// Warns about retired `.moatless/` files and rebuilds `catalog` on a
+/// repository's sync, reading files through `drivers`.
 pub fn git_sync(
-    db: DbPool,
+    catalog: Arc<WorkspaceCatalog>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
-    identity_grants: WorkspaceIdentityGrants,
 ) -> Arc<GitSyncService> {
-    Arc::new(GitSyncService::new(
-        db.clone(),
-        Arc::new(PgWorkspaceDao(db.clone())),
-        Arc::new(PgRepositoryDao(db.clone())),
-        Arc::new(PgPluginDao(db)),
-        git_host_tokens,
-        drivers,
-        identity_grants,
-    ))
+    Arc::new(GitSyncService::new(catalog, git_host_tokens, drivers))
 }
 
 /// Mirrors the GitHub organizations `config` names into the registry; `None`
 /// when it names none.
 pub fn org_sync(
-    db: DbPool,
     repositories: Arc<Repositories>,
     git_sync: Arc<GitSyncService>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
     config: &WorkspaceSyncConfig,
 ) -> Option<OrgSync> {
-    OrgSync::new(repositories, git_sync, db, git_host_tokens, drivers, config)
+    OrgSync::new(repositories, git_sync, git_host_tokens, drivers, config)
 }
 
 /// Lists the branches of a repository the caller may read.
 pub fn repository_branches(
     db: DbPool,
+    catalog: Arc<WorkspaceCatalog>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
 ) -> Arc<RepositoryBranchService> {
     Arc::new(RepositoryBranchService::new(
-        Arc::new(PgRepositoryDao(db.clone())),
-        Arc::new(PgWorkspaceDao(db)),
+        Arc::new(PgRepositoryDao(db)),
+        catalog,
         git_host_tokens,
         drivers,
     ))
@@ -160,12 +203,13 @@ pub fn repository_branches(
 /// instead of an unencrypted write.
 pub fn workspace_credentials(
     db: DbPool,
+    catalog: Arc<WorkspaceCatalog>,
     audits: Arc<SecretAudit>,
     cipher: Option<Arc<dyn SecretCipher>>,
 ) -> Arc<WorkspaceCredentialService> {
     Arc::new(WorkspaceCredentialService::new(
-        Arc::new(PgWorkspaceCredentialDao(db.clone())),
-        Arc::new(PgWorkspaceDao(db)),
+        Arc::new(PgWorkspaceCredentialDao(db)),
+        catalog,
         audits,
         cipher,
     ))
@@ -195,6 +239,7 @@ pub fn plugin_archives(
 /// Skill discovery across a workspace and the plugins its activations name.
 pub fn skills(
     db: DbPool,
+    catalog: Arc<WorkspaceCatalog>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     fetcher: Arc<dyn SkillFetcher>,
     plugin_sync: Arc<PluginSyncService>,
@@ -202,7 +247,7 @@ pub fn skills(
 ) -> Arc<SkillService> {
     Arc::new(SkillService::new(
         Arc::new(PgRepositoryDao(db.clone())),
-        Arc::new(PgWorkspaceDao(db.clone())),
+        catalog,
         plugins(db),
         git_host_tokens,
         fetcher,

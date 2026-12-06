@@ -19,6 +19,7 @@ mod decision_config;
 pub mod declared_connections;
 pub mod declared_github_apps;
 pub mod declared_users;
+pub mod declared_workspaces;
 pub mod egress_zones;
 pub mod error;
 pub mod events;
@@ -47,7 +48,7 @@ pub mod sandbox_profiles;
 pub mod service_proxies;
 pub mod token_keys;
 mod user_agent;
-pub mod workspace_identity_grants;
 pub mod workspace_repository;
+pub mod workspace_sync;
 
 pub use user_agent::USER_AGENT;

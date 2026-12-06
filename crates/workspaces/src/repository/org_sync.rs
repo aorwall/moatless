@@ -13,7 +13,6 @@ use std::sync::Arc;
 use tracing::{info, warn};
 
 use moatless_core::config::WorkspaceSyncConfig;
-use moatless_core::db::DbPool;
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::source_control::{OrganizationRepository, SourceControlError};
 use moatless_source_control::SourceControlDrivers;
@@ -178,7 +177,6 @@ fn judge_unlisted(
 pub struct OrgSync {
     repositories: Arc<Repositories>,
     git_sync: Arc<GitSyncService>,
-    db: DbPool,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
     orgs: Vec<SourceControlOwner>,
@@ -193,7 +191,6 @@ impl OrgSync {
     pub(crate) fn new(
         repositories: Arc<Repositories>,
         git_sync: Arc<GitSyncService>,
-        db: DbPool,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         drivers: Arc<SourceControlDrivers>,
         config: &WorkspaceSyncConfig,
@@ -217,7 +214,6 @@ impl OrgSync {
         Some(Self {
             repositories,
             git_sync,
-            db,
             git_host_tokens,
             drivers,
             orgs,
@@ -291,7 +287,7 @@ impl OrgSync {
         for id in plan.remove {
             let deleted = super::mutations::delete_repository(
                 self.repositories.store(),
-                &self.db,
+                &self.git_sync,
                 &system,
                 id.clone(),
             )

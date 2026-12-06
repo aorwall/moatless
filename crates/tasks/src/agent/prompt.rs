@@ -500,7 +500,8 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
              rounded up to whole Gi.\n\
              - `--storage`, `--docker` and a decrease rebuild the sandbox and need `--yes`.\n\
              - A resize lasts for this task. When the repository needs the size every time, \
-             set `resources` in its `.moatless/workspaces.json`: `requests.memory` near typical \
+             ask an admin to set `resources` in its Workspace's Helm `workspaces` entry: \
+             `requests.memory` near typical \
              use (512Mi to 2Gi for most repositories), `limits.memory` at the peak times 1.5, \
              and `storage` for the workspace volume.",
             task = inputs.task_id
@@ -640,7 +641,7 @@ mod tests {
             sized.contains("`moat tasks resize t1 --memory <size>` (up to memory 32Gi, cpu 8)."),
             "{sized}"
         );
-        assert!(sized.contains("`.moatless/workspaces.json`"), "{sized}");
+        assert!(sized.contains("Helm `workspaces` entry"), "{sized}");
     }
 
     #[test]

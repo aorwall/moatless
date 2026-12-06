@@ -536,13 +536,16 @@ pub struct Config {
     pub declared_plugins: Vec<DeclaredPlugin>,
     /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
     pub connections: crate::declared_connections::DeclaredConnections,
+    /// `DECLARED_WORKSPACES_JSON` and `WORKSPACE_DEFAULTS_JSON`: every
+    /// Workspace there is.
+    pub declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces,
     pub service_proxies: ServiceProxyConfig,
     /// `GITHUB_PROXY_POLICY_MODE`: whether the GitHub and git proxies refuse
-    /// a write outside `crate::workspace_identity_grants`' policy or only log it.
+    /// a write outside a Workspace's `githubPolicy` or only log it.
     pub github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode,
     /// `GITHUB_PROXY_POLICY_ORGS` and `GITHUB_PROXY_POLICY_RUN_AS`: what the
-    /// proxies' policy allows in every Workspace, beside its grant.
-    pub github_proxy_policy_defaults: crate::workspace_identity_grants::GitHubPolicyDefaults,
+    /// proxies' policy allows in every Workspace, beside its `githubPolicy`.
+    pub github_proxy_policy_defaults: crate::workspace_sync::GitHubPolicyDefaults,
     /// `GITLAB_TOKEN_TO_PODS`: whether pods are still handed a GitLab token.
     /// Off once no running sandbox image predates GitLab through the git proxy.
     pub gitlab_token_to_pods: bool,
@@ -842,6 +845,10 @@ impl Config {
 
             declared_plugins: parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))?,
             connections,
+            declared_workspaces: crate::declared_workspaces::parse(
+                env_opt("DECLARED_WORKSPACES_JSON"),
+                env_opt("WORKSPACE_DEFAULTS_JSON"),
+            )?,
             service_proxies: ServiceProxyConfig {
                 services: crate::service_proxies::ServiceProxies::parse(
                     env_opt("SERVICE_PROXIES_JSON").as_deref(),
@@ -860,12 +867,11 @@ impl Config {
                     .map_err(|e| ConfigError::Invalid(format!("GITHUB_PROXY_POLICY_MODE: {e}")))?,
                 None => crate::proxy_rules::ProxyPolicyMode::default(),
             },
-            github_proxy_policy_defaults:
-                crate::workspace_identity_grants::GitHubPolicyDefaults::parse(
-                    env_opt("GITHUB_PROXY_POLICY_ORGS").as_deref(),
-                    env_opt("GITHUB_PROXY_POLICY_RUN_AS").as_deref(),
-                )
-                .map_err(ConfigError::Invalid)?,
+            github_proxy_policy_defaults: crate::workspace_sync::GitHubPolicyDefaults::parse(
+                env_opt("GITHUB_PROXY_POLICY_ORGS").as_deref(),
+                env_opt("GITHUB_PROXY_POLICY_RUN_AS").as_deref(),
+            )
+            .map_err(ConfigError::Invalid)?,
             secrets: SecretsConfig {
                 encryption_key: env_opt("SECRETS_ENCRYPTION_KEY"),
                 kms_key_id: env_opt("SECRETS_KMS_KEY_ID").or_else(|| env_opt("AWS_KMS_KEY_ID")),
@@ -887,7 +893,6 @@ impl Config {
             workspace_sync: WorkspaceSyncConfig::parse(
                 env_csv("GITHUB_ORG_SYNC_ORGS"),
                 env_opt("GITHUB_ORG_SYNC_USER_ID"),
-                env_opt("WORKSPACE_IDENTITY_GRANTS"),
             )
             .map_err(ConfigError::Invalid)?,
             model_gateway: model_gateway_from_env(),
@@ -907,18 +912,11 @@ impl Config {
     ///
     /// Made `pub(crate)` so tests can call it directly without env vars.
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
-        self.workspace_sync
-            .identity_grants
-            .check(&self.sandbox.profiles)
-            .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
-        self.workspace_sync
-            .identity_grants
-            .check_services(|name| self.service_proxies.services.get(name).is_some())
-            .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
-        self.workspace_sync
-            .identity_grants
-            .check_github_policy()
-            .map_err(|e| ConfigError::Invalid(format!("WORKSPACE_IDENTITY_GRANTS: {e}")))?;
+        self.declared_workspaces
+            .check(&self.sandbox.profiles, |name| {
+                self.service_proxies.services.get(name).is_some()
+            })
+            .map_err(|e| ConfigError::Invalid(format!("DECLARED_WORKSPACES_JSON: {e}")))?;
 
         if self
             .sandbox
@@ -1339,6 +1337,7 @@ impl Config {
             skill: SkillConfig { cache_ttl_secs: 60 },
             declared_plugins: vec![],
             connections: Default::default(),
+            declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces::default(),
             service_proxies: ServiceProxyConfig::default(),
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
             github_proxy_policy_defaults: Default::default(),
@@ -1373,4 +1372,4 @@ impl Config {
 #[cfg(test)]
 mod tests;
 
-pub use crate::workspace_identity_grants::WorkspaceSyncConfig;
+pub use crate::workspace_sync::WorkspaceSyncConfig;

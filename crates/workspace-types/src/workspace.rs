@@ -47,12 +47,17 @@ crate::string_enum!(
 
 crate::string_enum!(
     /// Who declared a Workspace.
+    ///
+    /// arch-allow(floor-type-admission): part of the `Workspace` contract.
     WorkspaceSource {
         /// Created through the API. Editable from the UI and the write API.
         Manual => "manual",
-        /// Reconciled from a repository's `.moatless/workspaces.json`.
-        /// Read-only until it is overridden.
+        /// Reconciled from a repository's git tree, before Workspaces were
+        /// declared in Helm.
         Git => "git",
+        /// Declared in the deployment's Helm values, or derived there from a
+        /// registered repository. Read-only.
+        Deployment => "deployment",
     }
 );
 

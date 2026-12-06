@@ -66,8 +66,8 @@ fn loop_task(workspace_id: &str) -> NewTask {
 #[sqlx::test]
 async fn a_loop_opens_its_task_in_the_workspace_it_names(pool: PgPool) {
     seed_local_repository(&pool, "repo-1").await;
-    common::seed_workspace_placing(&pool, "ws-other", "repo-1", common::USER_1).await;
-    common::seed_workspace_placing(&pool, "ws-named", "repo-1", common::USER_1).await;
+    common::seed_workspace_placing(&pool, "ws-other", "repo-1", common::USER_1);
+    common::seed_workspace_placing(&pool, "ws-named", "repo-1", common::USER_1);
     insert_manual_loop(&pool, "loop-1", "loop", "ws-named")
         .await
         .unwrap();
@@ -88,49 +88,16 @@ async fn a_loop_opens_its_task_in_the_workspace_it_names(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_loop_naming_a_git_tombstone_is_refused(pool: PgPool) {
-    seed_local_repository(&pool, "repo-1").await;
-    common::seed_workspace_placing(&pool, "ws-gone", "repo-1", common::USER_1).await;
-    // The provenance columns are what make this row reach the `deleted`
-    // refusal: `ACTIVE_OR_GIT_TOMBSTONE` admits one kind of deleted Workspace,
-    // and `seed_workspace_placing` leaves both of them `NULL`.
-    sqlx::query(
-        "UPDATE workspaces SET deleted = true, source_repository_id = $2, source_key = $3 \
-         WHERE id = $1",
-    )
-    .bind("ws-gone")
-    .bind("repo-1")
-    .bind("ws-gone")
-    .execute(&pool)
-    .await
-    .unwrap();
-    let state = common::test_app_state(pool.clone());
-
-    let error = state
-        .task_creation
-        .open(loop_task("ws-gone"))
-        .await
-        .expect_err("a deleted workspace cannot open a task");
-    assert!(
-        matches!(&error, TaskOpenError::BadRequest(message) if message.contains("has been deleted")),
-        "unexpected error: {error}"
-    );
-}
-
-#[sqlx::test]
 async fn a_loop_naming_a_workspace_it_cannot_read_is_refused(pool: PgPool) {
     seed_local_repository(&pool, "repo-1").await;
-    common::seed_workspace_placing(&pool, "ws-gone", "repo-1", common::USER_1).await;
-    sqlx::query("UPDATE workspaces SET deleted = true WHERE id = $1")
-        .bind("ws-gone")
-        .execute(&pool)
-        .await
-        .unwrap();
+    common::seed_workspace_placing(&pool, "ws-gone", "repo-1", common::USER_1);
+    let catalog = moatless_workspaces::compose::test_catalog(pool.clone());
+    let mut removed = catalog.get("ws-gone").unwrap().workspace.clone();
+    removed.deleted = true;
+    catalog.redeclare(removed).await;
     let state = common::test_app_state(pool.clone());
 
-    // An ordinary soft-deleted Workspace is unreadable rather than deleted:
-    // `find_by_id` returns it to nobody, so this is the arm every non-git
-    // deletion takes, and an id that never existed takes it too.
+    // A Workspace a redeploy removed reads as one that never existed.
     for workspace_id in ["ws-gone", "ws-never-existed"] {
         let error = state
             .task_creation
@@ -146,7 +113,7 @@ async fn a_loop_naming_a_workspace_it_cannot_read_is_refused(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_workspace_that_places_no_repository_opens_a_task_with_none(pool: PgPool) {
-    common::seed_workspace(&pool, "ws-empty", common::USER_1).await;
+    common::seed_workspace(&pool, "ws-empty", common::USER_1);
     insert_manual_loop(&pool, "loop-1", "loop", "ws-empty")
         .await
         .unwrap();

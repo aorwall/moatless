@@ -88,7 +88,6 @@ pub struct Ports {
     pub repositories: Arc<Repositories>,
     /// The narrowed read the task and loop bands take, over the same store.
     pub repository_reader: Arc<dyn moatless_workspace_ports::RepositoryReader>,
-    /// Workspace composition + run-config (`workspaces` / `workspace_repos`).
     /// The `tasks` table behind the published `TaskReader` seam.
     pub task_reader: Arc<moatless_tasks::ports::TaskProjection>,
     /// The conversation behind the published `TranscriptAppend` seam.
@@ -98,6 +97,8 @@ pub struct Ports {
     /// The `tags` table behind the published `TagResolver` seam.
     pub tag_resolver: Arc<moatless_tasks::ports::TagCatalog>,
     pub workspaces: Arc<Workspaces>,
+    /// Every Workspace, from the deployment's Helm values.
+    pub workspace_catalog: Arc<moatless_workspaces::workspace::catalog::WorkspaceCatalog>,
     /// The workspace, placement, and plugin stores behind the
     /// `WorkspaceResolver` port.
     pub workspace_resolver: Arc<moatless_workspaces::ports::WorkspaceProjection>,
@@ -199,12 +200,15 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let secret_audits = moatless_identity::compose::secret_audit(pool.clone());
     let secrets = moatless_identity::compose::secret_service(pool.clone(), cipher.clone());
 
-    let workspaces = moatless_workspaces::compose::granting_workspaces(
+    let workspace_catalog = moatless_workspaces::compose::workspace_catalog(
         pool.clone(),
-        config.workspace_sync.identity_grants.clone(),
+        config.declared_workspaces.clone(),
+        moatless_identity::compose::user_directory(pool.clone(), &config.auth),
     );
+    let workspaces = moatless_workspaces::compose::catalog_workspaces(workspace_catalog.clone());
     let workspace_credentials = moatless_workspaces::compose::workspace_credentials(
         pool.clone(),
+        workspace_catalog.clone(),
         secret_audits.clone(),
         cipher.clone(),
     );
@@ -264,17 +268,14 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     );
     let workspace_resolver = moatless_workspaces::compose::syncing_workspace_resolver(
         pool.clone(),
+        workspace_catalog.clone(),
         plugin_sync.clone(),
-        config.workspace_sync.identity_grants.clone(),
     );
     let service_access = Arc::new(crate::service_proxy::ServiceAccess::new(
         Arc::new(config.service_proxies.services.clone()),
         config.service_proxies.broker_secrets,
         workspace_resolver.clone(),
-        moatless_workspaces::compose::workspace_grants(
-            pool.clone(),
-            config.workspace_sync.identity_grants.clone(),
-        ),
+        workspace_catalog.clone(),
     ));
 
     // The tasks band's own construction root owns its stores; this process takes
@@ -313,7 +314,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let tag_resolver = task_graph.tag_catalog();
     // The T3 band's own construction root owns its read model; this process
     // supplies the Task band's reads it projects.
-    let t3_graph = moatless_t3code::t3_graph(pool.clone(), &task_graph);
+    let t3_graph = moatless_t3code::t3_graph(pool.clone(), &task_graph, workspaces.clone());
 
     Ports {
         tasks: task_graph.tasks(),
@@ -339,6 +340,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         repositories,
         repository_reader,
         workspaces,
+        workspace_catalog,
         workspace_resolver,
         skill_fetcher,
         plugin_sync,

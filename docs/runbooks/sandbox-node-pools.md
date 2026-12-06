@@ -41,9 +41,9 @@ is resolved once when the `sandboxes` row is written
 (`crates/tasks/src/task/dao.rs`), so rebuilding a pod keeps the placement its
 Sandbox started with.
 
-Both columns are admin-API-only. Neither `.moatless/workspaces.json` nor
-`LOOP.md` can set one — commit access would otherwise be enough to move a
-repository's work onto more expensive capacity.
+Both columns are admin-API-only. `LOOP.md` cannot set one — commit access
+would otherwise be enough to move a repository's work onto more expensive
+capacity.
 
 ## An example pool
 
@@ -89,26 +89,22 @@ moat loops update <loop-id> \
   --stop-when-done true
 ```
 
-Or for every sandbox in a Workspace:
+Or for every sandbox in a Workspace, set `nodeSelector` on its `workspaces`
+entry in the deployment's Helm values:
 
-```bash
-moat workspaces update <workspace-id> \
-  --node-selector-json '{"workload":"moatless-od"}'
+```yaml
+workspaces:
+  - key: <key>
+    nodeSelector: {workload: moatless-od}
 ```
 
-`--clear-node-selector` (loops) and `--node-selector-json '{}'` (workspaces)
-put the sandboxes back on whatever the deployment-wide selector resolves to.
+A change applies after a redeploy. `--clear-node-selector` (loops) and an empty
+`nodeSelector` (workspaces) put the sandboxes back on whatever the
+deployment-wide selector resolves to.
 
-A Git-synced Loop rejects both flags, and `LOOP.md` has no field for a selector.
-The Workspace command above is the way out **only while that Workspace is
-`source: manual`** — `moat workspaces update` refuses a Git-synced one for the
-same reason (`ensure_workspace_mutable`). Check with
-`moat workspaces get <id> --json`.
-
-When both are Git-owned, nothing sets the selector without taking one of them
-off Git sync. Prefer `moat workspaces override`: it keeps the provenance fields
-and `moat workspaces reset-git` puts it back, whereas `moat loops override`
-freezes the Loop's prompt and schedule as well.
+A Git-synced Loop rejects the loop flags, and `LOOP.md` has no field for a
+selector. Take the Loop off Git sync with `moat loops override`, which also
+freezes the Loop's prompt and schedule, or set the selector on the Workspace.
 
 ## `stopWhenDone`
 

@@ -4,8 +4,8 @@ Sandbox-access identities: ServiceAccount + RBAC, one set per enabled profile.
 
 Opt-in Kubernetes access for sandboxes that need it — cluster inspection, deep
 troubleshooting — while every other sandbox keeps the default identity with no
-API access at all. A sandbox runs as a profile through a Workspace's identity
-grant or its people's `roleDefaults`, which give it both the SA below (what it
+API access at all. A sandbox runs as a profile through its Workspace's
+`workspaces` entry or its people's `roleDefaults`, which give it both the SA below (what it
 may do) and the profile's network label (whether it can reach the API server,
 see sandbox-access-networkpolicy.yaml).
 

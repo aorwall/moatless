@@ -7,8 +7,8 @@
  * A second instruction changes the page, and the change must reach the Script
  * that is already running. Last, it archives the thread.
  *
- * `beforeAll` requires the project's Workspace to declare the Script in its
- * repository's `.moatless/workspaces.json`; the API cannot add one.
+ * `beforeAll` requires the project's Workspace to declare the Script in the
+ * deployment's `workspaces` values; the API cannot add one.
  *
  * Chain:
  *   T3UI-01 → T3UI-02 → T3UI-03 → T3UI-04 → T3UI-05 → T3UI-06

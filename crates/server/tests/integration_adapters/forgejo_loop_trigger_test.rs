@@ -66,7 +66,7 @@ async fn a_forgejo_loop_resolves_against_its_hosts_instance_connection(pool: PgP
         )),
     });
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, USER).await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, USER);
     let state = state(&pool);
 
     let loops = vec![
@@ -111,7 +111,7 @@ async fn seed_local_workspace(pool: &PgPool) {
     repo.provider = None;
     repo.remote = None;
     compose::seed_repository(pool, &repo).await.unwrap();
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-local", USER).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-local", USER);
 }
 
 async fn seed_loop(state: &AppState, id: &str, repository: &str, config: serde_json::Value) {

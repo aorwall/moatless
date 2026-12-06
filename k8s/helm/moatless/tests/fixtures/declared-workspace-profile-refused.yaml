@@ -1,0 +1,5 @@
+# A declared Workspace may only name an enabled profile.
+# fail: workspaces[0] names profile "missing"
+workspaces:
+  - key: bench
+    profile: missing

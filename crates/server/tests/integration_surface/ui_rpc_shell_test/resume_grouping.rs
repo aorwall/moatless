@@ -10,9 +10,11 @@ use super::feed::{
     Held, delivered, ingress, one_item, one_row, other_peoples_work, reconnect, recorded_after,
     start_turn, watching,
 };
-use super::harness::{head, reads, viewer};
+use super::harness::{head, viewer};
 use super::restore::back_up_and_restore;
-use super::seeding::{follow, seed_live_project, seed_task, seed_workspaces, unfollow};
+use super::seeding::{
+    declare, follow, redeclare, seed_live_project, seed_task, seed_workspaces, unfollow,
+};
 use crate::common::make_task_row;
 use crate::common::make_workspace_row;
 use moatless_core::change_feed::listing::record_change;
@@ -20,8 +22,6 @@ use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::models::TaskStatus;
 use moatless_tasks::task::models::Visibility;
 use moatless_workspaces::compose;
-use moatless_workspaces::workspace::UpdateOutcome;
-use moatless_workspaces::workspace::models::WorkspacePatch;
 use serde_json::Value;
 use sqlx::PgPool;
 
@@ -236,73 +236,6 @@ async fn a_removal_after_a_resume_names_only_ids_that_client_was_sent(pool: PgPo
     assert_eq!(items[0]["threadId"], "t-mine");
 }
 
-/// Criterion 6: the held set is what the client was *shown*, not what the
-/// viewer may *read*.
-///
-/// The two differ when a followed, readable conversation names a workspace
-/// with no row: it's projected out but still in `list_followed`, so a held set
-/// built from the latter would send a removal for a row never shown.
-#[sqlx::test]
-async fn a_removal_never_names_a_row_the_listing_did_not_show(pool: PgPool) {
-    seed_workspaces(&pool).await;
-    seed_task(&pool, "t-shown", "user-1", Some("ws-own")).await;
-    // Followed, readable, and not listable: `tasks.workspace_id` has no foreign
-    // key, so it can name a row that is gone. Seeded first against `ws-own`
-    // because the Sandbox row creation writes does have one. A soft-deleted
-    // workspace would not do: a readable Task naming it keeps it listed.
-    seed_task(&pool, "t-orphan", "user-1", Some("ws-own")).await;
-    sqlx::query("UPDATE tasks SET workspace_id = 'ws-gone' WHERE task_id = 't-orphan'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    let watcher_viewer = viewer("user-1");
-
-    // The premise, stated against the query a reconstruction would use.
-    let followed = reads(&pool)
-        .followed_task_ids(&watcher_viewer)
-        .await
-        .unwrap();
-    assert!(
-        followed.iter().any(|task_id| task_id == "t-orphan"),
-        "the premise failed: the orphan is not among what this viewer may read"
-    );
-    // Opened through `shell_subscription`, not through this file's helpers, so
-    // the seeding under test is the one the server actually does.
-    let (opening, mut fresh) = reconnect(&pool, &watcher_viewer, None).await;
-    let mut held = Held::default();
-    assert_eq!(opening.len(), 1);
-    held.apply(&opening[0]);
-    assert_eq!(
-        held.threads,
-        ["t-shown"],
-        "the premise failed: the orphan was shown after all"
-    );
-
-    let resumed_from = head(&pool).await.position;
-    let (values, mut resumed) = reconnect(&pool, &watcher_viewer, Some(resumed_from)).await;
-    assert!(values.is_empty());
-
-    // It leaves. Neither feed may name it, because neither client ever saw it.
-    assert!(
-        moatless_tasks::task::test_support::remove_task(&pool, "t-orphan", &watcher_viewer)
-            .await
-            .unwrap()
-    );
-    assert_eq!(
-        recorded_after(&pool, resumed_from).await,
-        1,
-        "the premise failed: the deletion recorded nothing to deliver"
-    );
-    for (what, feed) in [("opening", &mut fresh), ("resumed", &mut resumed)] {
-        assert_eq!(
-            delivered(&pool, feed, &watcher_viewer).await,
-            Vec::<Value>::new(),
-            "the {what} subscription took its held set from what this viewer \
-             may read rather than from what its client was shown"
-        );
-    }
-}
-
 /// Criterion 5: `rebuild` must replace what the feed believes — identity,
 /// cursor, and the `threads`/grouping sets together — not just the
 /// client's copy.
@@ -385,12 +318,7 @@ async fn a_rebuilt_feed_describes_the_listing_it_sent_not_the_one_it_replaced(po
 
     // A project only the rebuild introduced, deleted: the rebuilt feed holds
     // it, so it sends a listing without it.
-    assert!(
-        compose::workspaces(restored.pool.clone())
-            .soft_delete("ws-restore-only", &watcher_viewer)
-            .await
-            .unwrap()
-    );
+    redeclare(&restored.pool, "ws-restore-only", |w| w.deleted = true).await;
     let items = delivered(&restored.pool, &mut feed, &watcher_viewer).await;
     assert_eq!(items.len(), 1, "expected one rebuild, got {items:#?}");
     held.apply(&items[0]);
@@ -408,10 +336,7 @@ async fn a_resumed_v2_client_is_replayed_a_project_created_while_away(pool: PgPo
     let viewer = viewer("user-1");
     let held = head(&pool).await.position;
 
-    compose::workspaces(pool.clone())
-        .insert_workspace(&make_workspace_row("ws-new", "user-1"))
-        .await
-        .unwrap();
+    declare(&pool, make_workspace_row("ws-new", "user-1")).await;
     seed_task(&pool, "t-new", "user-1", Some("ws-new")).await;
 
     let (values, _feed) = reconnect(&pool, &viewer, Some(held)).await;
@@ -425,27 +350,17 @@ async fn a_resumed_v2_client_is_replayed_a_project_created_while_away(pool: PgPo
     assert!(values[0]["sequence"].as_i64() < values[1]["sequence"].as_i64());
 }
 
-/// A rename reaches a watching V2 client as one `project.updated`; the same
-/// patch applied again, as every git re-sync does, records and sends nothing.
+/// A rename reaches a watching V2 client as one `project.updated`; a rebuild
+/// that changes nothing, as the periodic one is, records and sends nothing.
 #[sqlx::test]
 async fn a_renamed_project_reaches_a_v2_client_once(pool: PgPool) {
     seed_live_project(&pool).await;
     let viewer = viewer("user-1");
     let (_, mut feed) = reconnect(&pool, &viewer, Some(head(&pool).await.position)).await;
-    let rename = WorkspacePatch {
-        name: Some("Renamed".to_string()),
-        ..WorkspacePatch::default()
-    };
-
-    for _ in 0..2 {
-        assert_eq!(
-            compose::workspaces(pool.clone())
-                .update("ws-live", &rename, &viewer)
-                .await
-                .unwrap(),
-            UpdateOutcome::Applied
-        );
-    }
+    redeclare(&pool, "ws-live", |w| w.name = "Renamed".to_string()).await;
+    compose::test_catalog(pool.clone())
+        .rebuild_after_change()
+        .await;
 
     let items = delivered(&pool, &mut feed, &viewer).await;
     assert_eq!(items.len(), 1, "{items:#?}");

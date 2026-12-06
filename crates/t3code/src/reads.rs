@@ -102,16 +102,6 @@ mod refusal {
             }
         }
 
-        /// The same reads with the workspace listing taken from `other`, for a
-        /// caller that fails one half of a poll and not the other.
-        #[must_use]
-        pub fn with_workspaces_from(&self, other: &Self) -> Self {
-            Self {
-                workspaces: other.workspaces.clone(),
-                ..self.clone()
-            }
-        }
-
         /// The ids of the conversations one viewer follows, off the query the
         /// shell listing is assembled from.
         pub async fn followed_task_ids(

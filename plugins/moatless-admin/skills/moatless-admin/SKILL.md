@@ -16,14 +16,14 @@ refused. Look the area up in `references/surfaces.md` before changing it.
 
 | Owner | Covers | How a change takes effect |
 |---|---|---|
-| **API and CLI** | Repositories, secrets, workspace credentials, skill activations not declared in git, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
-| **Git**, in each repository | `.moatless/workspaces.json` (workspaces, scripts, declared skills), `.moatless/loops/<name>/LOOP.md` | A PR to the repository's default branch. The backend checks the branch every 2 minutes, from webhook `push` events or by polling; `moat repos sync-config <repo>` syncs at once |
-| **Deployment** | Sign-in, users and their roles and provider ids (`auth.users`), sandbox defaults, network profiles, identity grants, org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
+| **API and CLI** | Repositories, secrets, workspace credentials, skill activations, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
+| **Git**, in each repository | `.moatless/loops/<name>/LOOP.md` | A PR to the repository's default branch. The backend checks the branch every 2 minutes, from webhook `push` events or by polling; `moat repos sync-config <repo>` syncs at once |
+| **Deployment** | Sign-in, users and their roles and provider ids (`auth.users`), sandbox defaults, network profiles, workspaces (`workspaces`, `workspaceDefaults`), org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
 
-Git wins over the API for anything it declares: a git-synced workspace cannot
-be edited through the API, and a git-synced loop refuses edits until it is
-overridden. Plugins exist only as the deployment declares them: one dropped
-from Helm (`PLUGIN_REPOSITORIES_JSON` on Compose) is disabled on the next start.
+Git wins over the API for anything it declares: a git-synced loop refuses edits
+until it is overridden. Plugins and Workspaces exist only as the deployment
+declares them: a plugin dropped from Helm (`PLUGIN_REPOSITORIES_JSON` on
+Compose) is disabled on the next start.
 
 Where the deployment's values live depends on the deployment: load the
 deployment skill your organisation's plugins provide, if any, or ask.
@@ -54,7 +54,7 @@ sign-in settings.
    - **Git or deployment:** open a PR with `moat gh pr create`. The PR is the change record and the review; give the person its link.
 3. **Read the value back.**
 
-   After a git change merges, run `moat repos sync-config <repo>` and read the synced object. After a deployment change, check it once the rollout finishes.
+   After a git change merges, run `moat repos sync-config <repo>` and read the synced loop. After a deployment change, check it once the rollout finishes.
 4. **Report what changed from what, and log it:** `moat memory append admin:changes --scope global --text "<who>: <what> <from> -> <to>"`.
 
 ## 4. The admin page
@@ -102,9 +102,9 @@ The page renders all four prefixes from one `subscribe()` call.
 ## Gotchas
 
 - **`moat api` exits 0 on every HTTP status.** It prints `{"body": …, "status": 404}`. Read `status`; a script that checks only the exit code reports a refused change as applied.
-- **Workspaces are configured only in `.moatless/workspaces.json`.** `moat workspaces` reads and deletes; it has no `update` or `override`.
+- **Workspaces are configured only in the deployment's `workspaces` values.** `moat workspaces` reads and manages credentials; its delete returns 409. A repository's `.moatless/workspaces.json` is not read.
 - **A git-synced loop arrives inactive.** An admin runs `moat loops activate --id <id> --run-as-user-id <user>`; git cannot set either field.
-- **Privileged workspace fields need a grant.** Only the Helm `workspaceSync.identityGrants` entry for that repository and workspace key sets the sandbox `profile`; `workspaces.json` cannot. Without one, the sandbox takes the `sandboxProfiles.roleDefaults` profile for its people's role. A `nodeSelector` there is dropped with a sync warning unless the grant names it.
+- **The sandbox `profile` is set on the `workspaces` entry** and must be an enabled `sandboxProfiles` profile, or the chart render fails. Without one, the sandbox takes the `sandboxProfiles.roleDefaults` profile for its people's role.
 - **Secret values are write-only.** Never put a secret on a page, in a record or in a PR. Ask the person to run `moat secret set` or `moat workspaces credentials set` themselves, or to pass a file.
 - **Rules cannot say "admins only".** Any reader of the page can create a request or an approval. The plan and apply steps check that the submitter and the approver are admins, and that they are different people when the person asked for a second approver.
 - **Every publish sets the rules again.** A publish without `--rules` leaves the page rule-free, and then any reader can write a plan or a result.

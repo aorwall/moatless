@@ -11,6 +11,6 @@
 | Stops after inactivity | Lifecycle events and configured idle timeout | Confirm idle policy before treating an intentional stop as a crash. |
 | CLI and pod disagree | Timestamps, pod UID, all matching sandbox pods | Trace watcher and status resolver in the code map; do not assume the newest Running pod is ready. |
 
-Resource changes belong to the Workspace's `resources` in its repository's
-`.moatless/workspaces.json`, then `moat repos sync-config <repo>`. Existing
+Resource changes belong to the `resources` of the Workspace's `workspaces` entry
+in the deployment's Helm values, then a redeploy. Existing
 containers require reprovisioning to receive changed container limits.

@@ -315,8 +315,7 @@ impl TaskOpener for crate::task::creation::TaskCreationService {
         let metadata = req.event_metadata.clone();
         let workspace_id = req.workspace_id;
         // A Loop outlives the Workspace it names, so the liveness `create_loop`
-        // checked can be stale by the time this fires. `service::normalize`
-        // refuses a tombstone the same way on the HTTP path.
+        // checked can be stale by the time this fires.
         let workspace = self
             .workspaces
             .resolve(&workspace_id)
@@ -324,11 +323,6 @@ impl TaskOpener for crate::task::creation::TaskCreationService {
             .ok_or_else(|| {
                 TaskOpenError::BadRequest(format!("workspace {workspace_id} does not exist"))
             })?;
-        if workspace.deleted {
-            return Err(TaskOpenError::BadRequest(format!(
-                "workspace {workspace_id} has been deleted; restore it from Git before firing"
-            )));
-        }
         let repository_id =
             crate::task::service::primary_repository_id(self.workspaces.as_ref(), &workspace_id)
                 .await?;
@@ -369,6 +363,7 @@ impl TaskOpener for crate::task::creation::TaskCreationService {
                     sandbox_placement: crate::task::models::SandboxPlacement {
                         node_selector: req.node_selector,
                         stop_when_done: req.stop_when_done,
+                        workspace_run_as_user_id: None,
                     },
                     tag_ids: req.tag_ids,
                     skills: req.skills,

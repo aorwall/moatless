@@ -65,6 +65,7 @@ impl AppState {
             repositories,
             repository_reader,
             workspaces,
+            workspace_catalog,
             workspace_resolver,
             skill_fetcher,
             plugin_sync,
@@ -105,16 +106,16 @@ impl AppState {
 
         let repository_branches = moatless_workspaces::compose::repository_branches(
             pool.clone(),
+            workspace_catalog.clone(),
             git_host_tokens.clone(),
             source_control.clone(),
         );
         let credential_sync = task_graph.credential_sync(credentials.clone());
 
         let git_sync = moatless_workspaces::compose::git_sync(
-            pool.clone(),
+            workspace_catalog.clone(),
             git_host_tokens.clone(),
             source_control.clone(),
-            config.workspace_sync.identity_grants.clone(),
         );
 
         let loop_sync = loop_graph.loop_sync(
@@ -130,6 +131,7 @@ impl AppState {
 
         let skills = moatless_workspaces::compose::skills(
             pool.clone(),
+            workspace_catalog.clone(),
             git_host_tokens.clone(),
             skill_fetcher,
             plugin_sync.clone(),
@@ -214,10 +216,7 @@ impl AppState {
             config.github_proxy_policy_mode,
             config.github_proxy_policy_defaults.clone(),
             workspace_resolver.clone(),
-            moatless_workspaces::compose::workspace_grants(
-                pool.clone(),
-                config.workspace_sync.identity_grants.clone(),
-            ),
+            workspace_catalog.clone(),
         ));
         let git_proxy = Arc::new(
             crate::git_proxy::GitProxy::new(

@@ -36,7 +36,6 @@ use moatless_ports::sandbox::SandboxLifecycle;
 use moatless_types::sandbox::ArchiveRetention;
 use moatless_types::task::TaskSubType;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
-use moatless_workspaces::workspace::git_sync::GitSyncService;
 use std::sync::{Arc, Mutex};
 
 /// Create a new task.
@@ -725,17 +724,12 @@ pub use super::service::reopen_task_for;
         (status = 404, description = "Task not found, or the caller has no write access to it", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
-#[expect(
-    clippy::too_many_arguments,
-    reason = "six ports: starting a task touches the task row, its repository, preflight, events, the sandbox and git-sync; each is read here, none forwarded"
-)]
 pub async fn start_task(
     State(tasks): State<Arc<TaskCommands>>,
     State(repositories): State<Arc<dyn RepositoryReader>>,
     State(preflight): State<Arc<dyn PreflightPort>>,
     State(events): State<Option<Arc<dyn EventPublisher>>>,
     State(sandbox): State<Arc<dyn SandboxLifecycle>>,
-    State(git_sync): State<Arc<GitSyncService>>,
     auth: AuthUser,
     Path(task_id): Path<String>,
 ) -> Result<axum::http::StatusCode, TaskError> {
@@ -746,7 +740,6 @@ pub async fn start_task(
             preflight: preflight.as_ref(),
             events: events.as_deref(),
             sandbox: sandbox.as_ref(),
-            git_sync: git_sync.as_ref(),
         },
         &auth.scope_context(),
         task_id,

@@ -29,7 +29,7 @@ impl Refusal {
     pub fn repo_scope(host: &str, owner: &str, name: &str) -> Self {
         // `githubPolicy.extraRepos` places github.com repositories only.
         let extra = if host.eq_ignore_ascii_case(GITHUB_HOST) {
-            "add it to `githubPolicy.extraRepos` in its WORKSPACE_IDENTITY_GRANTS entry, "
+            "add it to `githubPolicy.extraRepos` in its `workspaces` entry, "
         } else {
             ""
         };
@@ -106,7 +106,7 @@ impl PolicyScope {
             capability.rule(),
             format!(
                 "{what} needs the `{}` capability in `githubPolicy.capabilities` of this \
-                 workspace's WORKSPACE_IDENTITY_GRANTS entry",
+                 workspace's `workspaces` entry",
                 capability.as_str()
             ),
         ))

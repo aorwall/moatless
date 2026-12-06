@@ -223,17 +223,7 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
       > => {
       return useMutation(getGetWorkspaceMutationOptions(options), queryClient);
     }
-    export type deleteWorkspaceResponse204 = {
-  data: void
-  status: 204
-}
-
-export type deleteWorkspaceResponse403 = {
-  data: ErrorBody
-  status: 403
-}
-
-export type deleteWorkspaceResponse404 = {
+    export type deleteWorkspaceResponse404 = {
   data: ErrorBody
   status: 404
 }
@@ -243,14 +233,12 @@ export type deleteWorkspaceResponse409 = {
   status: 409
 }
 
-export type deleteWorkspaceResponseSuccess = (deleteWorkspaceResponse204) & {
-  headers: Headers;
-};
-export type deleteWorkspaceResponseError = (deleteWorkspaceResponse403 | deleteWorkspaceResponse404 | deleteWorkspaceResponse409) & {
+;
+export type deleteWorkspaceResponseError = (deleteWorkspaceResponse404 | deleteWorkspaceResponse409) & {
   headers: Headers;
 };
 
-export type deleteWorkspaceResponse = (deleteWorkspaceResponseSuccess | deleteWorkspaceResponseError)
+export type deleteWorkspaceResponse = (deleteWorkspaceResponseError)
 
 export const getDeleteWorkspaceUrl = (workspaceId: string,) => {
 

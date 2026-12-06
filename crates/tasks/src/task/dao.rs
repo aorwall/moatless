@@ -407,18 +407,15 @@ impl TaskDao for PgTaskDao {
             .unwrap_or_else(|| row.task_id.clone());
         if row.sandbox_id.is_none() {
             let owner = row.owner_user_id.as_deref().or(row.created_by.as_deref());
-            let inserted = sqlx::query(
+            sqlx::query(
                 r#"INSERT INTO sandboxes (
                        sandbox_id, workspace_id, owner_user_id, run_as_user_id,
                        branch, headless, agent_profile, use_tmux, storage_reclaimed_at,
                        node_selector, stop_when_done
                    )
-                   SELECT $1, w.id, $2,
-                          COALESCE(NULLIF($8, ''), NULLIF(w.run_as_user_id, ''), $2),
-                          $3, $4, $5, $6, NOW(),
-                          COALESCE($9, w.node_selector), $10
-                   FROM workspaces w
-                   WHERE w.id = $7"#,
+                   VALUES ($1, $7, $2,
+                          COALESCE(NULLIF($8, ''), NULLIF($11, ''), $2),
+                          $3, $4, $5, $6, NOW(), $9, $10)"#,
             )
             .bind(&sandbox_id)
             .bind(owner)
@@ -432,15 +429,9 @@ impl TaskDao for PgTaskDao {
             .bind(&row.run_as_user_id)
             .bind(placement.node_selector.as_ref().map(sqlx::types::Json))
             .bind(placement.stop_when_done)
+            .bind(&placement.workspace_run_as_user_id)
             .execute(&mut *tx)
             .await?;
-            if inserted.rows_affected() == 0 {
-                return Err(sqlx::Error::Protocol(format!(
-                    "workspace {workspace_id} does not exist; \
-                     cannot create sandbox {sandbox_id} for task {}",
-                    row.task_id
-                )));
-            }
         }
 
         sqlx::query(

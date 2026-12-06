@@ -43,12 +43,10 @@ use moatless_tasks::task_turn::models::TurnTransition;
 use moatless_tasks::task_turn::test_support as turn_fixtures;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspaces::compose;
-use moatless_workspaces::workspace::UpdateOutcome;
-use moatless_workspaces::workspace::models::WorkspacePatch;
 use sqlx::PgPool;
 use sqlx::postgres::PgPoolOptions;
 
-use common::{USER_1, make_task_row, make_workspace_row};
+use common::{USER_1, make_task_row};
 
 /// Writers and mutations for the contention measurement at the end of the file.
 const WRITERS: usize = 32;
@@ -354,40 +352,27 @@ async fn a_childs_change_is_read_for_its_parent(pool: PgPool) {
     );
 }
 
-/// Each Workspace mutation a project row shows records one Workspace change on
-/// the shared counter; an update that leaves every projected column alone, as
-/// a git re-sync does, records nothing.
+/// A catalog rebuild after a change records one Workspace change per project
+/// row it moved; a rebuild that moves none, or a silent one, records nothing.
 #[sqlx::test]
-async fn workspace_mutations_record_workspace_changes(pool: PgPool) {
-    let workspaces = compose::workspaces(pool.clone());
-    let viewer = owner();
-    let rename = |name: &str| WorkspacePatch {
-        name: Some(name.to_string()),
-        ..WorkspacePatch::default()
-    };
+async fn catalog_rebuilds_record_workspace_changes(pool: PgPool) {
+    let catalog = compose::test_catalog(pool.clone());
+    catalog.rebuild().await;
+    let repository = moatless_workspaces::test_support::make_repository_row("repo-a", USER_1);
+    compose::seed_repository(&pool, &repository).await.unwrap();
 
-    workspaces
-        .insert_workspace(&make_workspace_row("ws-manual", USER_1))
+    catalog.rebuild_after_change().await;
+    catalog.rebuild_after_change().await;
+    sqlx::query("UPDATE repositories SET name = 'Renamed' WHERE id = 'repo-a'")
+        .execute(&pool)
         .await
         .unwrap();
-    assert_eq!(
-        workspaces
-            .update("ws-manual", &rename("Renamed"), &viewer)
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
-    // Same name again: applied, and nothing a client would see moved.
-    assert_eq!(
-        workspaces
-            .update("ws-manual", &rename("Renamed"), &viewer)
-            .await
-            .unwrap(),
-        UpdateOutcome::Applied
-    );
-    assert!(workspaces.soft_delete("ws-manual", &viewer).await.unwrap());
-    // Already deleted: refused, and not recorded twice.
-    assert!(!workspaces.soft_delete("ws-manual", &viewer).await.unwrap());
+    catalog.rebuild().await;
+    sqlx::query("UPDATE repositories SET deleted = true WHERE id = 'repo-a'")
+        .execute(&pool)
+        .await
+        .unwrap();
+    catalog.rebuild_after_change().await;
 
     let subjects: Vec<(i64, ListingSubject)> = changes_after(&pool, 0, 10)
         .await
@@ -395,12 +380,8 @@ async fn workspace_mutations_record_workspace_changes(pool: PgPool) {
         .into_iter()
         .map(|change| (change.position, change.subject))
         .collect();
-    let workspace = || ListingSubject::Workspace("ws-manual".to_string());
-    assert_eq!(
-        subjects,
-        vec![(1, workspace()), (2, workspace()), (3, workspace())]
-    );
-    assert_eq!(current_position(&pool).await.unwrap(), 3);
+    let workspace = || ListingSubject::Workspace("ws_repo_repo-a".to_string());
+    assert_eq!(subjects, vec![(1, workspace()), (2, workspace())]);
 }
 
 /// Task and Workspace changes share one numbering, read back in one order.
@@ -694,7 +675,7 @@ struct Mutation {
 
 /// A Task already in the deployment, owned by the user the mutations run as.
 async fn seed_subject(pool: &PgPool, subject: &str) {
-    crate::common::seed_workspace(pool, crate::common::FIXTURE_WORKSPACE, USER_1).await;
+    crate::common::seed_workspace(pool, crate::common::FIXTURE_WORKSPACE, USER_1);
     moatless_tasks::task::test_support::seed_task(pool, &make_task_row(subject, USER_1))
         .await
         .unwrap();

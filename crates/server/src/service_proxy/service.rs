@@ -228,9 +228,8 @@ impl ServiceProxyGateway {
             return Ok(());
         }
         Err(ServiceProxyError::NotEnabled(format!(
-            "Workspace {} does not use the {name} service proxy: list \"{name}\" in `services` \
-             in its .moatless/workspaces.json entry, and an administrator must add it to \
-             `services` in this workspace's WORKSPACE_IDENTITY_GRANTS entry",
+            "Workspace {} does not use the {name} service proxy: an administrator must list \
+             \"{name}\" in `services` in its entry in the deployment's `workspaces` values",
             scope.workspace,
             name = service.name,
         )))

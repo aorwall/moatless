@@ -31,12 +31,9 @@ const WEEKLY: &str = "---\non: schedule\nname: Weekly\nschedule:\n  cron: \"0 0 
 /// What the stub's default branch holds.
 struct Branch {
     head: String,
-    docker_image: String,
     loops: BTreeMap<String, String>,
     /// Answers the `.moatless/loops` listing instead of `loops` when set.
     listing_status: Option<StatusCode>,
-    /// Answers `.moatless/workspaces.json` instead of the declaration when set.
-    workspaces_status: Option<StatusCode>,
     repo_visible: bool,
     head_reads: usize,
 }
@@ -55,24 +52,13 @@ async fn github_stub(branch: Shared) -> String {
             return StatusCode::NOT_FOUND.into_response();
         };
         match rest {
-            "" if branch.repo_visible => Json(serde_json::json!({"default_branch": "main"})).into_response(),
+            "" if branch.repo_visible => {
+                Json(serde_json::json!({"default_branch": "main"})).into_response()
+            }
             "/commits/main" => {
                 branch.head_reads += 1;
                 branch.head.clone().into_response()
             }
-            "/contents/.moatless/workspaces.json" if branch.workspaces_status.is_some() => {
-                branch.workspaces_status.unwrap().into_response()
-            }
-            "/contents/.moatless/workspaces.json" => serde_json::json!({
-                "workspaces": [{
-                    "key": "app",
-                    "name": "App",
-                    "dockerImage": branch.docker_image,
-                    "repos": [{"url": format!("https://github.com/test/{REPO}.git"), "primary": true}]
-                }]
-            })
-            .to_string()
-            .into_response(),
             "/contents/.moatless/loops" => match branch.listing_status {
                 Some(status) => status.into_response(),
                 None => Json(
@@ -134,10 +120,8 @@ async fn watched_without_credential(
 fn nightly_only() -> Branch {
     Branch {
         head: "sha-1".into(),
-        docker_image: "app:1".into(),
         loops: BTreeMap::from([("nightly".to_string(), NIGHTLY.to_string())]),
         listing_status: None,
-        workspaces_status: None,
         repo_visible: true,
         head_reads: 0,
     }
@@ -167,9 +151,7 @@ async fn loop_id(pool: &PgPool, source_key: &str) -> String {
 }
 
 #[sqlx::test]
-async fn a_moved_default_branch_syncs_new_loops_keeps_approval_and_reclaims_workspaces(
-    pool: PgPool,
-) {
+async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool) {
     let (state, watch, branch) = watched(&pool, nightly_only()).await;
 
     watch.tick(&CancellationToken::new()).await;
@@ -179,8 +161,7 @@ async fn a_moved_default_branch_syncs_new_loops_keeps_approval_and_reclaims_work
         "a Loop synced without an admin lands inactive with no run-as user"
     );
 
-    // An admin approves the Loop, and a legacy manual override holds the
-    // git-declared workspace.
+    // An admin approves the Loop.
     let nightly = loop_id(&pool, "nightly").await;
     activate_loop(
         &state.loops,
@@ -190,20 +171,11 @@ async fn a_moved_default_branch_syncs_new_loops_keeps_approval_and_reclaims_work
     )
     .await
     .unwrap();
-    sqlx::query(
-        "UPDATE workspaces SET source = 'manual', docker_image = 'override:1' \
-         WHERE source_repository_id = $1 AND source_key = 'app'",
-    )
-    .bind(REPO)
-    .execute(&pool)
-    .await
-    .unwrap();
 
-    // A merge adds a Loop and changes the declared workspace.
+    // A merge adds a Loop.
     {
         let mut branch = branch.lock().unwrap();
         branch.head = "sha-2".into();
-        branch.docker_image = "app:2".into();
         branch.loops.insert("weekly".into(), WEEKLY.into());
     }
     watch.tick(&CancellationToken::new()).await;
@@ -213,18 +185,6 @@ async fn a_moved_default_branch_syncs_new_loops_keeps_approval_and_reclaims_work
         loop_approval(&pool, "nightly").await,
         Some((true, Some("approved-user".to_string()))),
         "an approved Loop keeps running as its approved user"
-    );
-    let (source, image): (String, Option<String>) = sqlx::query_as(
-        "SELECT source, docker_image FROM workspaces WHERE source_repository_id = $1 AND source_key = 'app'",
-    )
-    .bind(REPO)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(
-        (source.as_str(), image.as_deref()),
-        ("git", Some("app:2")),
-        "git owns every declared workspace, so a manual override is reclaimed"
     );
 }
 
@@ -280,26 +240,6 @@ async fn a_failed_fetch_keeps_every_loop_and_retries(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn a_failed_workspace_sync_retries_the_same_head(pool: PgPool) {
-    const NAMES_APP: &str = "---\non: schedule\nname: Uses App\nworkspace: App\nschedule:\n  cron: \"0 0 3 * * * *\"\n  timezone: UTC\n---\n\nRun.\n";
-    let mut branch = nightly_only();
-    branch.loops = BTreeMap::from([("uses-app".to_string(), NAMES_APP.to_string())]);
-    branch.workspaces_status = Some(StatusCode::INTERNAL_SERVER_ERROR);
-    let (_state, watch, branch) = watched(&pool, branch).await;
-
-    watch.tick(&CancellationToken::new()).await;
-    assert_eq!(
-        loop_approval(&pool, "uses-app").await,
-        None,
-        "the Loop names a workspace the failed sync never created"
-    );
-
-    branch.lock().unwrap().workspaces_status = None;
-    watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "uses-app").await, Some((false, None)));
-}
-
-#[sqlx::test]
 async fn a_repository_read_without_a_credential_is_read_less_often(pool: PgPool) {
     let (_state, watch, branch) = watched_without_credential(&pool, nightly_only()).await;
 
@@ -347,14 +287,19 @@ async fn an_owner_whose_webhook_delivers_pushes_syncs_from_the_push_alone(pool: 
     );
 }
 
-/// One commit adds a workspace and a Loop naming it: an administrator's
-/// sync-config binds the Loop on the first sync.
+/// A Loop naming a declared workspace by name: an administrator's sync-config
+/// binds the Loop on the first sync.
 #[sqlx::test]
-async fn sync_config_binds_a_loop_to_a_workspace_the_same_commit_adds(pool: PgPool) {
+async fn sync_config_binds_a_loop_to_a_declared_workspace(pool: PgPool) {
     const NAMES_APP: &str = "---\non: schedule\nname: Uses App\nworkspace: App\nschedule:\n  cron: \"0 0 3 * * * *\"\n  timezone: UTC\n---\n\nRun.\n";
     let mut branch = nightly_only();
     branch.loops = BTreeMap::from([("uses-app".to_string(), NAMES_APP.to_string())]);
     let (state, _watch, _branch) = watched(&pool, branch).await;
+    common::seed_workspace_placing(&pool, "ws_app", REPO, "user-1");
+    let catalog = compose::test_catalog(pool.clone());
+    let mut app = catalog.get("ws_app").unwrap().workspace.clone();
+    app.name = "App".to_string();
+    catalog.redeclare(app).await;
 
     let admin = moatless_core::http_auth::AuthUser {
         user_id: uuid::Uuid::new_v5(&uuid::Uuid::NAMESPACE_OID, b"admin"),
@@ -380,13 +325,12 @@ async fn sync_config_binds_a_loop_to_a_workspace_the_same_commit_adds(pool: PgPo
         response.loops.skipped
     );
     let bound: String = sqlx::query_scalar(
-        "SELECT w.source_key FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         JOIN workspaces w ON w.id = r.workspace_id \
+        "SELECT r.workspace_id FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
          WHERE t.source_repository_id = $1 AND t.source_key = 'uses-app'",
     )
     .bind(REPO)
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(bound, "app");
+    assert_eq!(bound, "ws_app");
 }

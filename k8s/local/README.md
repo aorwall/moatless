@@ -150,8 +150,8 @@ on "Still connecting": `curl` cannot show whether the UI connects.
   `"kind": "template"`. Preflight skips the credential check and the sandbox
   clones anonymously; pushing is still refused.
 - **A preview needs a Script with a `port`.** A Workspace takes its Scripts
-  from the repository's `.moatless/workspaces.json`; a repository without one
-  can declare a Script on a single task (below).
+  from its `workspaces` entry in the Helm values; a default Workspace can
+  declare a Script on a single task (below).
 
 ### Through the API
 

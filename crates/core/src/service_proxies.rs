@@ -56,7 +56,7 @@ pub const BROKERED_PLACEHOLDER: &str = "moatless-brokered";
 pub enum Availability {
     /// Every Workspace, with no opt-in.
     All,
-    /// Only a Workspace whose `WORKSPACE_IDENTITY_GRANTS` entry also lists it.
+    /// Only a Workspace whose Helm entry also lists it in `services`.
     #[default]
     Granted,
 }

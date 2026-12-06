@@ -13,7 +13,7 @@ use crate::fake_github::FakeGithub;
 use crate::repository::dao::PgRepositoryDao;
 use crate::repository::dao::RepositoryDao;
 use crate::test_support::{make_repository_row, make_workspace_repo_row, make_workspace_row};
-use crate::workspace::dao::{PgWorkspaceDao, WorkspaceDao};
+use crate::workspace::dao::WorkspaceDao;
 
 /// Refusing every token makes the git sync read the fake GitHub
 /// unauthenticated.
@@ -56,10 +56,9 @@ impl Fixture {
             workspaces: crate::compose::workspaces(pool.clone()),
             repositories: crate::compose::repositories(pool.clone()),
             git_sync: crate::compose::git_sync(
-                pool.clone(),
+                crate::compose::test_catalog(pool.clone()),
                 Arc::new(NoGitTokens),
                 crate::fake_github::drivers(&github.base),
-                Default::default(),
             ),
             pool,
         }
@@ -103,11 +102,12 @@ async fn seed_repository(pool: &PgPool) -> String {
     repo.id
 }
 
-async fn workspace_count(pool: &PgPool) -> i64 {
-    sqlx::query_scalar("SELECT count(*) FROM workspaces WHERE NOT deleted")
-        .fetch_one(pool)
+async fn workspace_count(pool: &PgPool) -> usize {
+    crate::compose::test_catalog(pool.clone())
+        .list(&admin())
         .await
         .unwrap()
+        .len()
 }
 
 #[sqlx::test]
@@ -130,7 +130,7 @@ async fn an_unknown_repository_is_registered_with_its_default_workspace(pool: Pg
     assert_eq!(repository.default_branch.as_deref(), Some("trunk"));
     assert_eq!(repository.description.as_deref(), Some("Widgets"));
 
-    let workspace = PgWorkspaceDao(pool.clone())
+    let workspace = crate::compose::test_catalog(pool.clone())
         .find_by_id(&workspace_id, &admin())
         .await
         .unwrap()
@@ -138,7 +138,7 @@ async fn an_unknown_repository_is_registered_with_its_default_workspace(pool: Pg
     assert_eq!(workspace.name, "widgets");
     assert_eq!(workspace.scope, Scope::Global);
     assert_eq!(workspace.source_key.as_deref(), Some("default"));
-    let primary = PgWorkspaceDao(pool)
+    let primary = crate::compose::test_catalog(pool)
         .find_primary_repo(&workspace_id)
         .await
         .unwrap()
@@ -146,14 +146,14 @@ async fn an_unknown_repository_is_registered_with_its_default_workspace(pool: Pg
     assert_eq!(primary.repository_id, repository.id);
 }
 
-/// The repository's own `default` entry overrides the synthesized one.
+/// A `.moatless/workspaces.json` the repository still carries is not read.
 #[sqlx::test]
-async fn a_default_entry_in_git_overrides_the_default_workspace(pool: PgPool) {
+async fn a_workspaces_file_in_git_is_not_applied(pool: PgPool) {
     let github = FakeGithub::start().await;
     github.put_file(
         "soaplabs/widgets",
         ".moatless/workspaces.json",
-        r#"{"workspaces":[{"key":"default","dockerImage":"img:1","codeExecution":{"setupCommands":["bun install"]}}]}"#,
+        r#"{"workspaces":[{"key":"default","dockerImage":"img:1"}]}"#,
     );
     let fixture = Fixture::new(pool.clone(), &github);
 
@@ -165,23 +165,18 @@ async fn a_default_entry_in_git_overrides_the_default_workspace(pool: PgPool) {
         panic!("expected a workspace");
     };
 
-    let workspace = PgWorkspaceDao(pool.clone())
+    let workspace = crate::compose::test_catalog(pool.clone())
         .find_by_id(&workspace_id, &admin())
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(workspace.name, "widgets");
-    assert_eq!(workspace.docker_image.as_deref(), Some("img:1"));
-    assert_eq!(
-        workspace.setup_commands,
-        Some(vec!["bun install".to_string()])
-    );
+    assert_eq!(workspace.docker_image, None);
     assert_eq!(workspace_count(&pool).await, 1);
 }
 
-/// A repository registered before every repository had a default Workspace.
+/// A repository another replica registered, which this catalog has not seen.
 #[sqlx::test]
-async fn a_known_repository_without_a_workspace_is_synced_once(pool: PgPool) {
+async fn a_known_repository_without_a_workspace_is_found_by_a_rebuild(pool: PgPool) {
     let repository_id = seed_repository(&pool).await;
     let github = FakeGithub::start().await;
     let fixture = Fixture::new(pool.clone(), &github);
@@ -196,7 +191,7 @@ async fn a_known_repository_without_a_workspace_is_synced_once(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(repositories, 1);
-    let placed = PgWorkspaceDao(pool)
+    let placed = crate::compose::test_catalog(pool)
         .find_by_repository(&repository_id)
         .await
         .unwrap();
@@ -206,16 +201,16 @@ async fn a_known_repository_without_a_workspace_is_synced_once(pool: PgPool) {
 #[sqlx::test]
 async fn an_existing_workspace_is_reused(pool: PgPool) {
     let repository_id = seed_repository(&pool).await;
-    let dao = PgWorkspaceDao(pool.clone());
-    dao.insert_workspace(&make_workspace_row("ws-existing", "admin-1"))
-        .await
-        .unwrap();
-    dao.add_repo(
-        &make_workspace_repo_row("wsr-1", "ws-existing", &repository_id, true, 0),
-        &admin(),
-    )
-    .await
-    .unwrap();
+    crate::compose::test_catalog(pool.clone()).seed(
+        make_workspace_row("ws-existing", "admin-1"),
+        vec![make_workspace_repo_row(
+            "wsr-1",
+            "ws-existing",
+            &repository_id,
+            true,
+            0,
+        )],
+    );
     let github = FakeGithub::start().await;
     let fixture = Fixture::new(pool, &github);
 
@@ -231,17 +226,18 @@ async fn an_existing_workspace_is_reused(pool: PgPool) {
 #[sqlx::test]
 async fn the_preferred_workspace_wins_when_it_holds_the_repository(pool: PgPool) {
     let repository_id = seed_repository(&pool).await;
-    let dao = PgWorkspaceDao(pool.clone());
+    let catalog = crate::compose::test_catalog(pool.clone());
     for (n, id) in ["ws-first", "ws-loop"].into_iter().enumerate() {
-        dao.insert_workspace(&make_workspace_row(id, "admin-1"))
-            .await
-            .unwrap();
-        dao.add_repo(
-            &make_workspace_repo_row(&format!("wsr-{n}"), id, &repository_id, true, 0),
-            &admin(),
-        )
-        .await
-        .unwrap();
+        catalog.seed(
+            make_workspace_row(id, "admin-1"),
+            vec![make_workspace_repo_row(
+                &format!("wsr-{n}"),
+                id,
+                &repository_id,
+                true,
+                0,
+            )],
+        );
     }
     let github = FakeGithub::start().await;
     let fixture = Fixture::new(pool, &github);

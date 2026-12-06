@@ -1,7 +1,6 @@
-//! Workspace commands: list, get, delete, credentials and scripts.
+//! Workspace commands: list, get, credentials and scripts.
 //!
-//! A Workspace is created and edited only through git, in a repository's
-//! `.moatless/workspaces.json`.
+//! A Workspace is declared only in the deployment's Helm `workspaces` values.
 
 use clap::Subcommand;
 use clap::builder::PossibleValuesParser;
@@ -17,14 +16,6 @@ pub enum WorkspaceAction {
     List,
     /// Get workspace details
     Get { workspace_id: String },
-    /// Delete a legacy manual workspace (soft-delete). A git-synced one is
-    /// removed by deleting its entry from `.moatless/workspaces.json`
-    Delete {
-        workspace_id: String,
-        /// Skip confirmation prompt
-        #[arg(long)]
-        yes: bool,
-    },
     /// Manage provider credentials pinned to a workspace.
     ///
     /// A workspace credential (e.g. a GitHub PAT) overrides the run-as user's
@@ -37,7 +28,7 @@ pub enum WorkspaceAction {
     },
     /// Show a workspace's scripts; each becomes a Run button in the chat
     /// header's Project actions, or runs via `moat tasks scripts run`.
-    /// Declare them under `scripts` in `.moatless/workspaces.json`.
+    /// Declare them under `scripts` in the Workspace's Helm `workspaces` entry.
     Scripts {
         #[command(subcommand)]
         action: WorkspaceScriptAction,
@@ -95,42 +86,6 @@ pub async fn run(
         WorkspaceAction::Get { workspace_id } => {
             let ws = client.api().get_workspace(&workspace_id).await?;
             output::emit(json, &ws, || format_workspace_detail(&ws));
-        }
-        WorkspaceAction::Delete { workspace_id, yes } => {
-            let ws = client.api().get_workspace(&workspace_id).await?;
-            let name = ws.name.clone();
-            let id = ws.id.clone();
-
-            if !yes {
-                use std::io::{IsTerminal, Write};
-                if !std::io::stdin().is_terminal() {
-                    return Err(ClientError::Other(
-                        "Refusing to delete without --yes in non-interactive mode".to_string(),
-                    ));
-                }
-                print!("Delete workspace '{name}' ({id})? This cannot be undone. [y/N] ");
-                std::io::stdout()
-                    .flush()
-                    .map_err(|e| ClientError::Other(format!("Failed to flush stdout: {e}")))?;
-                let mut line = String::new();
-                std::io::stdin()
-                    .read_line(&mut line)
-                    .map_err(|e| ClientError::Other(format!("Failed to read stdin: {e}")))?;
-                let answer = line.trim().to_lowercase();
-                if answer != "y" && answer != "yes" {
-                    return Err(ClientError::Other("Aborted.".to_string()));
-                }
-            }
-
-            client.api().delete_workspace(&id).await?;
-            output::emit(
-                json,
-                &serde_json::json!({
-                    "id": id,
-                    "deleted": true,
-                }),
-                || println!("Deleted workspace {name} ({id})"),
-            );
         }
         WorkspaceAction::Credentials { action } => {
             run_credentials(client, action, json).await?;
@@ -298,14 +253,12 @@ fn format_workspace_list(workspaces: &[WorkspaceResponse]) {
     let rows: Vec<Vec<String>> = workspaces
         .iter()
         .map(|w| {
-            let source = if w.synced_from_git {
-                "git".to_string()
-            } else if w.source_repository_id.is_some() {
-                "manual (was git)".to_string()
-            } else {
-                "manual".to_string()
-            };
-            vec![w.id.clone(), w.name.clone(), w.kind.clone(), source]
+            vec![
+                w.id.clone(),
+                w.name.clone(),
+                w.kind.clone(),
+                w.source.clone(),
+            ]
         })
         .collect();
     output::print_table(&["ID", "NAME", "KIND", "SOURCE"], &rows);
@@ -323,14 +276,7 @@ fn format_workspace_detail(w: &WorkspaceResponse) {
         println!("Owner:       {owner}");
     }
 
-    let source_label = if w.synced_from_git {
-        "git".to_string()
-    } else if w.source_repository_id.is_some() {
-        "manual (was git — overridden)".to_string()
-    } else {
-        "manual".to_string()
-    };
-    println!("Source:      {source_label}");
+    println!("Source:      {}", w.source);
     if let Some(ref path) = w.source_config_path {
         println!("Config path: {path}");
     }

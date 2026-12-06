@@ -1,9 +1,8 @@
 //! Workspace implementations of cross-crate capabilities.
 //!
-//! `WorkspaceProjection` folds the three stores a Sandbox plan reads — the
-//! workspace row, its repository placements, and the plugin activations — into
-//! the projection the port publishes, converting `sqlx::Error` into a
-//! `StoreError` that boxes it.
+//! `WorkspaceProjection` folds what a Sandbox plan reads — the catalog's
+//! Workspace and placements, the placed repositories and the plugin
+//! activations — into the projection the port publishes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -23,37 +22,34 @@ use crate::plugin::activation;
 use crate::plugin::models::Plugin;
 use crate::plugin::sync::PluginSyncService;
 use crate::repository::dao::RepositoryDao;
+use crate::workspace::catalog::{CatalogWorkspace, WorkspaceCatalog};
 use crate::workspace::credentials::WorkspaceCredentialService;
 use crate::workspace::dao::WorkspaceDao;
-use crate::workspace::grants::WorkspaceGrants;
 use crate::workspace::models::Workspace;
 
-/// The workspace, placement, and plugin stores behind the `WorkspaceResolver`
+/// The catalog, repository and plugin stores behind the `WorkspaceResolver`
 /// port.
 pub struct WorkspaceProjection {
-    workspaces: Arc<dyn WorkspaceDao>,
+    workspaces: Arc<WorkspaceCatalog>,
     repositories: Arc<dyn RepositoryDao>,
     plugins: Arc<Plugins>,
     /// Refreshes stored skill names before a delivery reads them; `None` only
     /// where nothing delivers to a sandbox.
     plugin_sync: Option<Arc<PluginSyncService>>,
-    grants: Arc<WorkspaceGrants>,
 }
 
 impl WorkspaceProjection {
     pub(crate) fn new(
-        workspaces: Arc<dyn WorkspaceDao>,
+        workspaces: Arc<WorkspaceCatalog>,
         repositories: Arc<dyn RepositoryDao>,
         plugins: Arc<Plugins>,
         plugin_sync: Option<Arc<PluginSyncService>>,
-        grants: Arc<WorkspaceGrants>,
     ) -> Self {
         Self {
             workspaces,
             repositories,
             plugins,
             plugin_sync,
-            grants,
         }
     }
 
@@ -80,7 +76,8 @@ impl WorkspaceProjection {
     }
 }
 
-fn project(workspace: Workspace, granted_profile: Option<String>) -> ResolvedWorkspace {
+fn project(catalog: &CatalogWorkspace) -> ResolvedWorkspace {
+    let workspace = catalog.workspace.clone();
     ResolvedWorkspace {
         id: workspace.id,
         name: workspace.name,
@@ -91,7 +88,7 @@ fn project(workspace: Workspace, granted_profile: Option<String>) -> ResolvedWor
         env_vars: workspace.env_vars,
         resources: workspace.resources,
         language_servers: workspace.language_servers,
-        granted_profile,
+        profile: catalog.config.profile.clone(),
         node_selector: workspace.node_selector,
         services: workspace.services.unwrap_or_default(),
         run_as_user_id: workspace.run_as_user_id,
@@ -102,25 +99,7 @@ fn project(workspace: Workspace, granted_profile: Option<String>) -> ResolvedWor
 #[async_trait]
 impl WorkspaceResolver for WorkspaceProjection {
     async fn resolve(&self, workspace_id: &str) -> Result<Option<ResolvedWorkspace>, StoreError> {
-        #[expect(
-            clippy::disallowed_methods,
-            reason = "the caller's authorization already admitted the Workspace"
-        )]
-        let sys = ScopeContext::system();
-        let workspace = self
-            .workspaces
-            .find_by_id(workspace_id, &sys)
-            .await
-            .map_err(|e| StoreError::with_source(format!("read workspace {workspace_id}"), e))?;
-        let Some(workspace) = workspace else {
-            return Ok(None);
-        };
-        let grant = self
-            .grants
-            .grant_for_row(&workspace)
-            .await
-            .map_err(|e| StoreError::with_source(format!("read grant of {workspace_id}"), e))?;
-        Ok(Some(project(workspace, grant.and_then(|g| g.profile))))
+        Ok(self.workspaces.get(workspace_id).as_deref().map(project))
     }
 
     async fn placements(&self, workspace_id: &str) -> Result<Vec<RepoPlacement>, StoreError> {

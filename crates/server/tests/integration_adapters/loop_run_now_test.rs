@@ -77,7 +77,7 @@ async fn seeded(pool: &PgPool, kind: &str) -> AppState {
     moatless_workspaces::compose::seed_repository(pool, &repo)
         .await
         .expect("seed repository");
-    common::seed_workspace_placing(pool, FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, FIXTURE_WORKSPACE, "repo-1", USER_1);
     sqlx::query(
         "INSERT INTO loops (id, name, kind, active, scope, created_by, owner_user_id) \
          VALUES ($1, 'Run now', $2, false, 'user', $3, $3)",

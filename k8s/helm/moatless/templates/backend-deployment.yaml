@@ -119,16 +119,20 @@ spec:
               value: {{ .Values.backend.backtrace | default "1" | quote }}
             - name: TASK_RETENTION_DAYS
               value: {{ .Values.backend.taskRetentionDays | int | toString | quote }}
+            {{- if .Values.workspaces }}
+            - name: DECLARED_WORKSPACES_JSON
+              value: {{ include "moatless.declaredWorkspacesJson" . | quote }}
+            {{- end }}
+            {{- with .Values.workspaceDefaults }}
+            - name: WORKSPACE_DEFAULTS_JSON
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- with .Values.workspaceSync }}
             {{- if .githubOrgs }}
             - name: GITHUB_ORG_SYNC_ORGS
               value: {{ join "," .githubOrgs | quote }}
             - name: GITHUB_ORG_SYNC_USER_ID
               value: {{ required "workspaceSync.orgSyncUserId is required with workspaceSync.githubOrgs" .orgSyncUserId | quote }}
-            {{- end }}
-            {{- if .identityGrants }}
-            - name: WORKSPACE_IDENTITY_GRANTS
-              value: {{ include "moatless.identityGrantsJson" $ | quote }}
             {{- end }}
             {{- with .githubProxyPolicyMode }}
             - name: GITHUB_PROXY_POLICY_MODE

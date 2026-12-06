@@ -8,9 +8,7 @@ use super::scalar::timestamp;
 use crate::nominal_path;
 use crate::task_folders;
 use moatless_workspace_types::schemas::workspace::ScriptConfig;
-use moatless_workspaces::workspace::models::{
-    ListedWorkspace, Workspace, WorkspaceIcon, WorkspaceSource,
-};
+use moatless_workspaces::workspace::models::{ListedWorkspace, Workspace, WorkspaceIcon};
 
 /// The icons the contract accepts, and the one anything else becomes.
 ///
@@ -64,12 +62,9 @@ pub(crate) fn project(listed: &ListedWorkspace) -> Value {
         // Required by the contract, so the narrowed shape is an empty list
         // rather than an absent field.
         "scripts": if listed.readable { scripts(workspace) } else { Vec::new() },
-        // Reported, not left for the write to refuse: a git-synced run config
-        // is reconciled from `.moatless/workspaces.json`, so an edit here
-        // would be undone by the next sync — the client hides the controls
-        // instead. The widened half of the union isn't editable either (no
-        // scripts projected), nor is a deleted one.
-        "scriptsEditable": listed.readable && !is_git_synced(workspace) && !workspace.deleted,
+        // Reported, not left for the write to refuse: scripts come from the
+        // deployment's values, so the client hides the controls.
+        "scriptsEditable": false,
         "createdAt": timestamp(workspace.created_at),
         "updatedAt": timestamp(workspace.updated_at)
     });
@@ -140,10 +135,6 @@ fn is_lucide_icon_name(name: &str) -> bool {
 /// The same rule the REST surface's `ensure_workspace_mutable` tests: a
 /// git-synced Workspace is read-only everywhere, since the file it reconciles
 /// from is the thing to edit.
-fn is_git_synced(workspace: &Workspace) -> bool {
-    workspace.source == WorkspaceSource::Git
-}
-
 /// The workspace's declared Scripts.
 ///
 /// Not a *server*: the Sandbox already runs it as a container, so a runnable

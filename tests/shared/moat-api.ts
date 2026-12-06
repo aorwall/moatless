@@ -249,10 +249,10 @@ export class MoatApi {
   /**
    * The repository's default Workspace.
    *
-   * Registering a repository with a GitHub remote creates a git-synced
-   * Workspace with source key `default`. When none is found, the repository's
-   * `.moatless/` config is synced once before giving up, because the
-   * Workspace may predate the repository's remote or its config.
+   * Registering a repository with a GitHub remote derives a Workspace with id
+   * `ws_repo_<repository id>`, or a declared entry takes it over. When none is
+   * found, the repository is synced once, which rebuilds the catalog, before
+   * giving up.
    */
   async ensureWorkspaceFor(repositoryId: string): Promise<WorkspaceResponse> {
     const find = async (): Promise<WorkspaceResponse | undefined> => {
@@ -260,7 +260,8 @@ export class MoatApi {
       return (
         live.find(
           (workspace) =>
-            workspace.sourceKey === 'default' && workspace.sourceRepositoryId === repositoryId,
+            workspace.id === `ws_repo_${repositoryId}` ||
+            (workspace.sourceRepositoryId === repositoryId && workspace.repos.length === 1),
         ) ??
         live.find(
           (workspace) =>
@@ -278,7 +279,7 @@ export class MoatApi {
       throw new Error(
         `Repository ${repositoryId} has no default Workspace, even after \`moat repos sync-config\`. ` +
           'A default Workspace exists only for a repository with a GitHub remote; a template ' +
-          'repository on another host needs a `.moatless/workspaces.json` entry with key "default".',
+          "repository on another host needs an entry in the deployment's `workspaces` values.",
       )
     }
     return synced

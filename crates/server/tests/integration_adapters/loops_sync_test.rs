@@ -63,7 +63,7 @@ async fn count_manual_loops(pool: &PgPool) -> i64 {
 async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     let repo = make_repository_row("repo-loops", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     // make_repository_row uses https://github.com/test/{id}.git -> org "test".
     insert_manual_loop(&pool, "tr_manual_1", "manual one", "ws-1")
         .await
@@ -232,7 +232,7 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
 async fn github_pr_loop_without_connection_is_skipped(pool: PgPool) {
     let repo = make_repository_row("repo-noconn", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     // No github connection inserted for org "test".
 
     let state = test_app_state(pool.clone());
@@ -303,7 +303,7 @@ async fn loop_whose_repository_is_placed_nowhere_is_skipped(pool: PgPool) {
 async fn sync_creates_slack_loop(pool: PgPool) {
     let repo = make_repository_row("repo-slack", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| {
         common::declare_slack(c, "conn_T0000000001", "T0000000001");
@@ -359,7 +359,7 @@ async fn sync_creates_slack_loop(pool: PgPool) {
 async fn sync_creates_linear_loop(pool: PgPool) {
     let repo = make_repository_row("repo-linear", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     // Single linear connection — resolved without an explicit teamId.
 
     let state = state_declaring(&pool, |c| {
@@ -422,7 +422,7 @@ async fn sync_creates_linear_loop(pool: PgPool) {
 async fn linear_loop_without_connection_is_skipped(pool: PgPool) {
     let repo = make_repository_row("repo-linear-noconn", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     // No linear connection inserted.
 
     let state = test_app_state(pool.clone());
@@ -448,7 +448,7 @@ async fn linear_loop_without_connection_is_skipped(pool: PgPool) {
 async fn slack_loop_without_connection_is_skipped(pool: PgPool) {
     let repo = make_repository_row("repo-slack-noconn", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     // No slack connection inserted for team T0000000001.
 
     let state = test_app_state(pool.clone());
@@ -488,7 +488,7 @@ async fn slack_loop_without_connection_is_skipped(pool: PgPool) {
 async fn resync_preserves_ongoing_task_id(pool: PgPool) {
     let repo = make_repository_row("repo-ongoing", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
@@ -546,7 +546,7 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
 
     let repo = make_repository_row("repo-reapprove", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
@@ -615,7 +615,7 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
 async fn reset_to_git_keeps_the_execution_approval(pool: PgPool) {
     let repo = make_repository_row("repo-reset", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = test_app_state(pool.clone());
     let auth = auth("user-1");
@@ -713,7 +713,7 @@ fn schedule_upsert(repo: &Repository) -> ManagedLoopUpsert {
 async fn resync_flags_an_override_whose_directory_is_gone(pool: PgPool) {
     let repo = make_repository_row("repo-override-gone", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
@@ -753,7 +753,7 @@ async fn resync_flags_an_override_whose_directory_is_gone(pool: PgPool) {
 async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     let repo = make_repository_row("repo-override", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
@@ -810,7 +810,7 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
 async fn concurrent_activation_and_resync_finish_in_a_serial_state(pool: PgPool) {
     let repo = make_repository_row("repo-concurrent", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
 
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
     let auth = auth("user-1");
@@ -871,7 +871,7 @@ const AUTO_WORKSPACE_WITHOUT_CREATE_ON: &str =
 async fn an_org_trigger_loop_syncs_only_with_create_on_check_run(pool: PgPool) {
     let repo = make_repository_row("repo-org-review", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
 
     let summary = state
@@ -942,7 +942,7 @@ async fn resync_keeps_schedule_firing_state_until_the_cron_changes(pool: PgPool)
     const HOURLY_LOOP: &str = "---\non: schedule\nname: Daily Health Check\nschedule:\n  cron: \"0 0 * * * * *\"\n  timezone: Europe/Stockholm\n  message: \"Run the daily check.\"\n---\n\nDaily health check.\n";
     let repo = make_repository_row("repo-schedule-state", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
     let state = test_app_state(pool.clone());
     let auth = auth("user-1");
     let sync = |content: &'static str| {

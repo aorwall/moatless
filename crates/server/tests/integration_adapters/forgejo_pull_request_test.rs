@@ -331,7 +331,7 @@ async fn comment(
 #[sqlx::test]
 async fn a_task_comment_goes_out_as_the_instance_bot_crediting_its_driver(pool: PgPool) {
     seed(&pool, "ws-fj").await;
-    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1");
 
     let (commented, posted) = comment(pool, true, Some("t-fj")).await;
 
@@ -361,7 +361,7 @@ async fn a_person_s_own_comment_goes_out_as_them_not_the_bot(pool: PgPool) {
 #[sqlx::test]
 async fn a_task_comment_on_a_repository_its_workspace_does_not_place_is_refused(pool: PgPool) {
     seed(&pool, "ws-elsewhere").await;
-    common::seed_workspace(&pool, "ws-elsewhere", "user-1").await;
+    common::seed_workspace(&pool, "ws-elsewhere", "user-1");
 
     let (commented, posted) = comment(pool, true, Some("t-fj")).await;
 
@@ -378,7 +378,7 @@ async fn a_task_comment_on_a_repository_its_workspace_does_not_place_is_refused(
 #[sqlx::test]
 async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
     seed(&pool, "ws-fj").await;
-    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1").await;
+    common::seed_workspace_placing(&pool, "ws-fj", "repo-fj", "user-1");
     let mut config = common::test_config();
     common::declare_forgejo(&mut config, "fj", HOST);
     let mut state = common::test_app_state_with_config(pool.clone(), config, false);

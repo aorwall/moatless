@@ -7,7 +7,6 @@ use moatless_ports::sandbox::{PreflightPort, SandboxLifecycle};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::sandbox::{SandboxEventPayload, SandboxStatus};
 use moatless_workspace_ports::RepositoryReader;
-use moatless_workspaces::workspace::git_sync::GitSyncService;
 
 /// Collaborators needed to validate and start a task.
 pub struct StartTaskPorts<'a> {
@@ -16,11 +15,9 @@ pub struct StartTaskPorts<'a> {
     pub preflight: &'a dyn PreflightPort,
     pub events: Option<&'a dyn EventPublisher>,
     pub sandbox: &'a dyn SandboxLifecycle,
-    pub git_sync: &'a GitSyncService,
 }
 
-/// Validate task access and preflight before synchronizing config and starting
-/// resources.
+/// Validate task access and preflight before starting resources.
 pub async fn start_task(
     ports: StartTaskPorts<'_>,
     scope_ctx: &ScopeContext,
@@ -32,7 +29,6 @@ pub async fn start_task(
         preflight,
         events,
         sandbox,
-        git_sync,
     } = ports;
 
     let row = tasks
@@ -99,15 +95,6 @@ pub async fn start_task(
                 .await;
         }
         return Err(TaskError::BadRequest(e.user_message));
-    }
-
-    // Best-effort: if the repo ships a `.moatless/` directory, reconcile its
-    // workspace config before provisioning. Loops are never synchronized as a
-    // side effect of task start.
-    if let Some(repo) = &repo {
-        git_sync
-            .sync_repo_config_on_start_for(scope_ctx, repo)
-            .await;
     }
 
     sandbox.start(&task_id).await?;

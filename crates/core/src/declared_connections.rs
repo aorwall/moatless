@@ -7,7 +7,7 @@
 
 use std::collections::HashSet;
 
-use moatless_types::user::DeclaredUser;
+use moatless_types::user::{DeclaredUser, UserRef};
 use serde::Deserialize;
 
 use crate::config::ConfigError;
@@ -29,28 +29,6 @@ pub struct DeclaredConnection {
     /// Who a task opened by an event with no Loop runs as.
     pub run_as: Option<UserRef>,
     pub provider: DeclaredProvider,
-}
-
-/// A user an entry names, matched against `auth.users`.
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "camelCase", deny_unknown_fields)]
-pub struct UserRef {
-    #[serde(default)]
-    pub identity: Option<String>,
-    #[serde(default)]
-    pub bot: Option<moatless_types::user::DeclaredBot>,
-}
-
-impl UserRef {
-    /// The `auth.users` sign-in key this ref names.
-    pub fn sign_in_key(&self) -> Option<String> {
-        DeclaredUser {
-            identity: self.identity.clone(),
-            bot: self.bot.clone(),
-            ..Default::default()
-        }
-        .sign_in_key()
-    }
 }
 
 /// A provider's own fields.
@@ -310,12 +288,7 @@ pub fn parse(
             }
         }
         for user in user_refs(&entry) {
-            let key = user.sign_in_key().ok_or_else(|| {
-                invalid(format!(
-                    "`{}` names a user ref with neither or both of identity and bot",
-                    entry.key
-                ))
-            })?;
+            let key = user.sign_in_key();
             if !declared_users.contains(&key) {
                 return Err(invalid(format!(
                     "`{}` names `{key}`, which auth.users does not declare",

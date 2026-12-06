@@ -14,6 +14,7 @@ use moatless_tasks::task::models::Task;
 use moatless_tasks::task::models::Visibility;
 use moatless_types::access_control::Scope;
 use moatless_workspaces::compose;
+use moatless_workspaces::workspace::models::Workspace;
 use sqlx::PgPool;
 
 // =========================================================================
@@ -265,6 +266,26 @@ pub(super) async fn seed_conversation_matrix(pool: &PgPool) {
 
 /// The project the delivery tests run in. Owned by `user-1`, so `user-1` reads
 /// it and follows what they create in it.
+/// Change the declared Workspace `id` as a redeploy would, recording its
+/// listing change.
+pub(super) async fn redeclare(pool: &PgPool, id: &str, change: impl FnOnce(&mut Workspace)) {
+    let catalog = compose::test_catalog(pool.clone());
+    let mut workspace = catalog
+        .get(id)
+        .expect("a declared Workspace")
+        .workspace
+        .clone();
+    change(&mut workspace);
+    catalog.redeclare(workspace).await;
+}
+
+/// Declare `workspace` as a redeploy adding it would.
+pub(super) async fn declare(pool: &PgPool, workspace: Workspace) {
+    compose::test_catalog(pool.clone())
+        .redeclare(workspace)
+        .await;
+}
+
 pub(super) async fn seed_live_project(pool: &PgPool) {
     compose::workspaces(pool.clone())
         .insert_workspace(&make_workspace_row("ws-live", "user-1"))

@@ -153,7 +153,7 @@ fn distinct_identities(messages: &[(String, String)]) -> usize {
 /// pointing at both the session and its issue.
 async fn seed_bound_session(state: &AppState, pool: &PgPool) {
     let _ = compose::seed_repository(pool, &make_repository_row("repo-1", USER_1)).await;
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1);
     task_fixtures::seed_task(pool, &make_task_row(TASK, USER_1))
         .await
         .expect("seed task");

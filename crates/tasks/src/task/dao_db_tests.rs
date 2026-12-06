@@ -1026,24 +1026,6 @@ async fn insert_task_refuses_a_task_with_no_workspace(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn insert_task_refuses_a_workspace_that_does_not_exist(pool: PgPool) {
-    let user = "user-1";
-    seed_repo(&pool, "repo-1", user).await;
-
-    let mut task = make_task_row("task-1", user);
-    task.workspace_id = Some("ws-absent".to_string());
-
-    let error = store_over(&pool)
-        .insert_task(&task, &SandboxPlacement::default())
-        .await
-        .expect_err("a task naming an absent workspace is refused");
-    assert!(
-        error.to_string().contains("does not exist"),
-        "unexpected error: {error}"
-    );
-}
-
-#[sqlx::test]
 async fn insert_task_persists_the_workspace_it_was_given(pool: PgPool) {
     let user = "user-1";
     seed_repo(&pool, "repo-1", user).await;

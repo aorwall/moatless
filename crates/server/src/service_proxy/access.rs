@@ -8,12 +8,12 @@ use std::time::Duration;
 use moatless_core::service_proxies::{
     Availability, BROKERED_PLACEHOLDER, ServiceProxies, ServiceProxy,
 };
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use moatless_types::credential_key::SERVICE_RELAY_ORIGIN;
 use moatless_workspace_ports::WorkspaceResolver;
+use moatless_workspace_types::config::WorkspaceConfig;
 use moka::future::Cache;
 
-pub use crate::proxy::grants::GrantReader;
+pub use crate::proxy::grants::EntryReader;
 
 /// How long a Workspace's enabled services are reused, which bounds how late a
 /// withdrawn grant or opt-in takes effect.
@@ -25,7 +25,7 @@ pub struct ServiceAccess {
     services: Arc<ServiceProxies>,
     broker_secrets: bool,
     workspaces: Arc<dyn WorkspaceResolver>,
-    grants: Arc<dyn GrantReader>,
+    grants: Arc<dyn EntryReader>,
     cache: Cache<String, Arc<Vec<String>>>,
 }
 
@@ -34,7 +34,7 @@ impl ServiceAccess {
         services: Arc<ServiceProxies>,
         broker_secrets: bool,
         workspaces: Arc<dyn WorkspaceResolver>,
-        grants: Arc<dyn GrantReader>,
+        grants: Arc<dyn EntryReader>,
     ) -> Self {
         Self {
             services,
@@ -69,12 +69,12 @@ impl ServiceAccess {
         let grant = if opted_in.is_empty() {
             None
         } else {
-            self.grants.grant_for(workspace_id).await?
+            self.grants.entry_for(workspace_id).await?
         };
         let enabled = Arc::new(
             self.services
                 .iter()
-                .filter(|service| available(service, &opted_in, grant.as_ref()))
+                .filter(|service| available(service, &opted_in, grant.as_deref()))
                 .map(|service| service.name.clone())
                 .collect::<Vec<_>>(),
         );
@@ -119,16 +119,16 @@ impl ServiceAccess {
 }
 
 /// Whether `service` is on for a Workspace listing `opted_in`, given its grant.
-fn available(
-    service: &ServiceProxy,
-    opted_in: &[String],
-    grant: Option<&WorkspaceIdentityGrant>,
-) -> bool {
+fn available(service: &ServiceProxy, opted_in: &[String], grant: Option<&WorkspaceConfig>) -> bool {
     match service.availability {
         Availability::All => true,
         Availability::Granted => {
             opted_in.contains(&service.name)
-                && grant.is_some_and(|g| g.services.contains(&service.name))
+                && grant.is_some_and(|g| {
+                    g.services
+                        .as_ref()
+                        .is_some_and(|s| s.contains(&service.name))
+                })
         }
     }
 }
@@ -140,12 +140,15 @@ mod tests {
 
     use super::*;
 
-    struct FixedGrant(Option<WorkspaceIdentityGrant>);
+    struct FixedGrant(Option<WorkspaceConfig>);
 
     #[async_trait]
-    impl GrantReader for FixedGrant {
-        async fn grant_for(&self, _: &str) -> Result<Option<WorkspaceIdentityGrant>, String> {
-            Ok(self.0.clone())
+    impl EntryReader for FixedGrant {
+        async fn entry_for(
+            &self,
+            _: &str,
+        ) -> Result<Option<std::sync::Arc<WorkspaceConfig>>, String> {
+            Ok(self.0.clone().map(std::sync::Arc::new))
         }
     }
 
@@ -183,7 +186,7 @@ mod tests {
                 env_vars: None,
                 resources: None,
                 language_servers: None,
-                granted_profile: None,
+                profile: None,
                 node_selector: None,
                 services: services.clone(),
                 run_as_user_id: None,
@@ -193,12 +196,10 @@ mod tests {
         Arc::new(resolver)
     }
 
-    fn grant(services: &[&str]) -> Arc<dyn GrantReader> {
-        Arc::new(FixedGrant(Some(WorkspaceIdentityGrant {
-            repository: "a/b".to_string(),
-            workspace: "default".to_string(),
-            services: services.iter().map(|s| (*s).to_string()).collect(),
-            ..WorkspaceIdentityGrant::default()
+    fn grant(services: &[&str]) -> Arc<dyn EntryReader> {
+        Arc::new(FixedGrant(Some(WorkspaceConfig {
+            services: Some(services.iter().map(|s| (*s).to_string()).collect()),
+            ..WorkspaceConfig::default()
         })))
     }
 

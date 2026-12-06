@@ -58,25 +58,20 @@ so a send binding a task into a thread another task holds is refused with
 Repository commands configure git connection fields: name, URL, branch, provider,
 kind, description, and scope as supported by each command. A Workspace owns
 image, setup commands, scripts, environment, resources, language servers, and
-sandbox identity, and is edited only in git: `moat workspaces` lists, shows and
-deletes legacy manual rows, and edits nothing.
+sandbox identity, and is declared only in the deployment's Helm values:
+`moat workspaces` lists, shows and pins credentials, and edits nothing. Its
+delete returns 409.
 
-Every repository has a `default` Workspace. To change it, or to add another,
-edit `.moatless/workspaces.json` in the owning repository: an entry with
-`"key": "default"` overrides the default and needs neither `name` nor `repos`.
-An entry with no `repos` places the owning repository alone; add
-`"placeRepository": false` to place none, so its Tasks start with nothing
-cloned.
+Every repository has a default Workspace, `ws_repo_<repository id>`, built from
+`workspaceDefaults`. To change one, or to add another, edit `workspaces` in the
+values: an entry with `replacesDefault: true` takes over its first repo's
+default. An entry with no `repos` places no repository; add
+`placeRepository: false` to say so, so its Tasks start with nothing cloned.
 An entry also takes `icon`, `defaultModel`, `defaultEffort`, `linearTeam` (the
-Linear team key, such as `SP`, whose issues T3 lists for the Workspace), and
-`"skills": {"enable": [...], "disable": [...]}` naming `<plugin>` or
-`<plugin>:<skill>`, which replaces the Workspace's activation records on every
-sync (deleting the key keeps the last ones, so commit `{}` to clear).
-The sandbox `profile` comes only from the deployment's
-`workspaceSync.identityGrants` entry for that repository and key; the file
-cannot declare it. `nodeSelector` comes from the grant too, and a declared
-value the grant does not name is dropped with a sync warning. The sync runs
-when a GitHub default branch moves; `moat repos sync-config` runs it at once.
+Linear team key, such as `SP`, whose issues T3 lists for the Workspace),
+`profile`, `nodeSelector`, `githubPolicy`, `services` and `egressHosts`. A
+change applies after a redeploy. A repository's `.moatless/workspaces.json` is
+not read. `moat repos sync-config` syncs Loops only.
 
 Secrets use the singular `moat secret` group. Automation uses `moat loops`.
 

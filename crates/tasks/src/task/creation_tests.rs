@@ -146,6 +146,9 @@ fn service_with(
         .returning(|_, _| Ok(Some(sample_repo())));
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces.expect_placements().returning(|_| Ok(vec![]));
+    workspaces
+        .expect_resolve()
+        .returning(|id| Ok(Some(resolved(id))));
     let mut task_repositories = MockTaskRepositoryDao::new();
     task_repositories
         .expect_record()
@@ -165,6 +168,26 @@ fn service_with(
         Arc::new(joiner),
         preflight,
     )
+}
+
+/// A declared Workspace `id` with nothing set.
+fn resolved(id: &str) -> moatless_workspace_ports::ResolvedWorkspace {
+    moatless_workspace_ports::ResolvedWorkspace {
+        id: id.to_string(),
+        name: id.to_string(),
+        docker_image: None,
+        docker_access: None,
+        system_prompt: None,
+        setup_commands: None,
+        env_vars: None,
+        resources: None,
+        language_servers: None,
+        profile: None,
+        node_selector: None,
+        services: Vec::new(),
+        run_as_user_id: None,
+        deleted: false,
+    }
 }
 
 fn joiner_never() -> MockSandboxJoiner {
@@ -1022,6 +1045,9 @@ async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
         .expect_describe()
         .returning(|_, _| Ok(Some(sample_repo())));
     let mut workspaces = MockWorkspaceResolver::new();
+    workspaces
+        .expect_resolve()
+        .returning(|id| Ok(Some(resolved(id))));
     workspaces.expect_placements().returning(|_| {
         Ok(["repo2", "repo3"]
             .into_iter()
@@ -1066,4 +1092,39 @@ async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
     svc.create(req, empty_payload, no_message)
         .await
         .expect("creation succeeds");
+}
+
+#[tokio::test]
+async fn a_workspace_no_entry_declares_is_refused_before_persistence() {
+    let mut tasks = MockTaskDao::new();
+    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+    tasks.expect_insert_task().never();
+    let mut workspaces = MockWorkspaceResolver::new();
+    workspaces.expect_resolve().returning(|_| Ok(None));
+    let mut repos = MockRepositoryReader::new();
+    repos
+        .expect_describe()
+        .returning(|_, _| Ok(Some(sample_repo())));
+    let svc = TaskCreationService::new(
+        Arc::new(tasks),
+        Arc::new(MockTagDao::new()),
+        Arc::new(MockTaskRelationDao::new()),
+        Arc::new(MockTaskRepositoryDao::new()),
+        Arc::new(crate::task::fork::MockTaskForkDao::new()),
+        Arc::new(repos),
+        Arc::new(workspaces),
+        Arc::new(moatless_ports::identity::MockUserResolver::new()),
+        None,
+        Arc::new(MockStarter::new()),
+        Arc::new(joiner_never()),
+        preflight_ok(),
+    );
+    let err = svc
+        .create(sample_request(), empty_payload, no_message)
+        .await
+        .expect_err("an undeclared workspace is refused");
+    assert!(matches!(
+        err,
+        TaskCreationError::BadRequest(msg) if msg.contains("does not exist")
+    ));
 }

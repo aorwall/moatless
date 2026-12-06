@@ -23,15 +23,6 @@ use sqlx::PgPool;
 /// intent epoch, owning no volume.
 pub async fn seed_bare_task(pool: &PgPool, task_id: &str, status: &str) {
     sqlx::query(
-        "INSERT INTO workspaces (id, name, scope, owner_user_id, created_by)
-         VALUES ('ws_repo-x', 'Repo X', 'user', 'user-1', 'user-1')
-         ON CONFLICT (id) DO NOTHING",
-    )
-    .execute(pool)
-    .await
-    .expect("seed workspace");
-
-    sqlx::query(
         r#"INSERT INTO sandboxes (sandbox_id, workspace_id, owner_user_id,
                run_as_user_id, storage_reclaimed_at)
            VALUES ($1, 'ws_repo-x', 'user-1', 'user-1', NOW())"#,
@@ -79,20 +70,8 @@ fn tasks(pool: &DbPool) -> PgTaskDao {
     store_over(pool)
 }
 
-/// Insert a Task, creating `row.workspace_id` first if absent. A fixture rarely
-/// seeds its own Workspace, and [`TaskDao::insert_task`] refuses an absent one;
-/// [`store_over`] tests that refusal.
+/// Insert a Task and the Sandbox row task creation writes beside it.
 pub async fn seed_task(pool: &DbPool, row: &Task) -> Result<(), sqlx::Error> {
-    if let Some(workspace_id) = row.workspace_id.as_deref() {
-        sqlx::query(
-            "INSERT INTO workspaces (id, name, scope, owner_user_id) \
-             VALUES ($1, $1, 'user', $2) ON CONFLICT (id) DO NOTHING",
-        )
-        .bind(workspace_id)
-        .bind(row.owner_user_id.as_deref().or(row.created_by.as_deref()))
-        .execute(pool)
-        .await?;
-    }
     tasks(pool)
         .insert_task(row, &crate::task::models::SandboxPlacement::default())
         .await

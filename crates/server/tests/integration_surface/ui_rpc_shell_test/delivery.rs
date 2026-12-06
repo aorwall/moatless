@@ -7,16 +7,12 @@
 //! test helper proves only that the helper works. What is asserted is what a
 //! client watching the feed is handed.
 
-use super::feed::{
-    delivered, ingress, one_item, one_row, recorded_after, start_turn, watcher, watching,
-};
+use super::feed::{delivered, ingress, one_row, recorded_after, start_turn, watcher, watching};
 use super::harness::{defaults, head, reads, viewer};
 use super::seeding::{seed_live_project, seed_task, unfollow};
 use moatless_t3code::ShellFeed;
 use moatless_t3code::shell_snapshot;
-use moatless_tasks::task::models::TaskPatch;
 use sqlx::PgPool;
-use sqlx::postgres::PgPoolOptions;
 
 #[sqlx::test]
 async fn starting_a_turn_moves_the_row_in_a_watching_client(pool: PgPool) {
@@ -166,24 +162,8 @@ async fn a_caught_up_watcher_is_told_nothing(pool: PgPool) {
     assert!(delivered(&pool, &mut feed, &viewer).await.is_empty());
 }
 
-/// A second pool onto the same database, closed. Every query through it fails,
-/// which is the workspace half of the same injection with no stub to write.
-async fn a_pool_that_has_gone_away(pool: &PgPool) -> PgPool {
-    let closed = PgPoolOptions::new()
-        .max_connections(1)
-        .connect_with(pool.connect_options().as_ref().clone())
-        .await
-        .unwrap();
-    closed.close().await;
-    closed
-}
-
 /// A poll that fails after reading its change records still delivers them on
-/// the next poll.
-///
-/// The cursor must not advance until after both the conversation and workspace
-/// reads succeed; advancing between them would pass only half this test while
-/// still losing every batch whose workspace read failed.
+/// the next poll: the cursor advances only once the conversation read succeeds.
 #[sqlx::test]
 async fn a_poll_that_fails_after_reading_its_changes_delivers_them_on_the_next_one(pool: PgPool) {
     seed_live_project(&pool).await;
@@ -193,7 +173,7 @@ async fn a_poll_that_fails_after_reading_its_changes_delivers_them_on_the_next_o
     let turn = start_turn(&pool, "t-live", "run-1").await;
     one_row(&pool, &mut feed, &viewer).await;
 
-    // (1) The conversation re-read fails.
+    // The conversation re-read fails.
     let watched_from = head(&pool).await.position;
     ingress(&pool, "t-live", turn, "agent", "completed").await;
     assert_eq!(
@@ -217,38 +197,6 @@ async fn a_poll_that_fails_after_reading_its_changes_delivers_them_on_the_next_o
          failed after moving past it"
     );
     held.apply(&row);
-
-    // (2) The workspace read fails, one statement further on.
-    let watched_from = head(&pool).await.position;
-    moatless_tasks::task::test_support::patch_task(
-        &pool,
-        "t-live",
-        &TaskPatch {
-            name: Some("Renamed".to_string()),
-            ..TaskPatch::default()
-        },
-        &viewer,
-    )
-    .await
-    .unwrap();
-    assert_eq!(recorded_after(&pool, watched_from).await, 1);
-    let gone = a_pool_that_has_gone_away(&pool).await;
-    let refused = feed
-        .poll(
-            &reads(&pool).with_workspaces_from(&reads(&gone)),
-            &defaults(),
-            &viewer,
-        )
-        .await;
-    assert!(
-        refused.is_err(),
-        "the premise failed: the read did not fail"
-    );
-
-    let item = one_item(&pool, &mut feed, &viewer).await;
-    assert_eq!(item["kind"], "thread.updated");
-    assert_eq!(item["thread"]["title"], "Renamed");
-    held.apply(&item);
 }
 
 #[sqlx::test]

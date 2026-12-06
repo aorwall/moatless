@@ -85,7 +85,7 @@ fn config() -> moatless_core::config::Config {
 /// events for `window` seconds.
 async fn seed_bound_thread(state: &AppState, pool: &PgPool, window: i32) {
     let _ = compose::seed_repository(pool, &make_repository_row("repo-1", USER_1)).await;
-    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1).await;
+    common::seed_workspace_placing(pool, common::FIXTURE_WORKSPACE, "repo-1", USER_1);
     task_fixtures::seed_task(pool, &make_task_row(TASK, USER_1))
         .await
         .expect("seed task");

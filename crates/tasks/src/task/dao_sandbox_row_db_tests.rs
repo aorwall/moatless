@@ -117,6 +117,14 @@ async fn insert_task_writes_the_sandbox_row_from_the_task(pool: PgPool) {
     assert_eq!(bound.as_deref(), Some("t1"), "the Task names its Sandbox");
 }
 
+/// A placement whose Workspace runs as `bot-9`.
+fn bot_9() -> SandboxPlacement {
+    SandboxPlacement {
+        workspace_run_as_user_id: Some("bot-9".to_string()),
+        ..SandboxPlacement::default()
+    }
+}
+
 /// `run_as_user_id` follows `Actor::run_as`: the Workspace's account outranks
 /// the owner of the work, and falls back to that owner.
 #[sqlx::test]
@@ -137,13 +145,7 @@ async fn the_workspace_run_as_account_outranks_the_task_owner(pool: PgPool) {
         "no workspace account: the owner of the work"
     );
 
-    sqlx::query("UPDATE workspaces SET run_as_user_id = 'bot-9' WHERE id = 'ws_repo-x'")
-        .execute(&pool)
-        .await
-        .unwrap();
-    dao.insert_task(&task_row("t2"), &SandboxPlacement::default())
-        .await
-        .unwrap();
+    dao.insert_task(&task_row("t2"), &bot_9()).await.unwrap();
     assert_eq!(
         sandbox_shape(&pool, "t2")
             .await
@@ -162,16 +164,10 @@ async fn the_workspace_run_as_account_outranks_the_task_owner(pool: PgPool) {
 async fn the_task_run_as_account_outranks_the_workspace(pool: PgPool) {
     seed_bare_task(&pool, "seed", "open").await;
     let dao = store_over(&pool);
-    sqlx::query("UPDATE workspaces SET run_as_user_id = 'bot-9' WHERE id = 'ws_repo-x'")
-        .execute(&pool)
-        .await
-        .unwrap();
 
     let mut row = task_row("t1");
     row.run_as_user_id = Some("bot-3".to_string());
-    dao.insert_task(&row, &SandboxPlacement::default())
-        .await
-        .unwrap();
+    dao.insert_task(&row, &bot_9()).await.unwrap();
 
     assert_eq!(
         sandbox_shape(&pool, "t1")
@@ -192,31 +188,17 @@ async fn sandbox_placement(pool: &PgPool, sandbox_id: &str) -> (Option<serde_jso
         .expect("read placement")
 }
 
-/// A Loop's placement reaches the Sandbox row, and its selector outranks the
-/// Workspace's. Resolved here at creation rather than read back at pod build,
-/// so a later rebuild keeps the placement the Sandbox started with.
+/// A placement reaches the Sandbox row as creation resolved it, so a later
+/// rebuild keeps the placement the Sandbox started with.
 #[sqlx::test]
-async fn the_loop_placement_outranks_the_workspace_selector(pool: PgPool) {
+async fn the_placement_reaches_the_sandbox_row(pool: PgPool) {
     seed_bare_task(&pool, "seed", "open").await;
     let dao = store_over(&pool);
-    sqlx::query(
-        r#"UPDATE workspaces SET node_selector = '{"moatless.io/pool":"spot"}'::jsonb
-           WHERE id = 'ws_repo-x'"#,
-    )
-    .execute(&pool)
-    .await
-    .unwrap();
 
     dao.insert_task(&task_row("t1"), &SandboxPlacement::default())
         .await
         .unwrap();
-    let (selector, stop_when_done) = sandbox_placement(&pool, "t1").await;
-    assert_eq!(
-        selector,
-        Some(serde_json::json!({"moatless.io/pool": "spot"})),
-        "no Loop selector: the Workspace's"
-    );
-    assert!(!stop_when_done);
+    assert_eq!(sandbox_placement(&pool, "t1").await, (None, false));
 
     let placement = SandboxPlacement {
         node_selector: Some(BTreeMap::from([(
@@ -224,15 +206,16 @@ async fn the_loop_placement_outranks_the_workspace_selector(pool: PgPool) {
             "on-demand".to_string(),
         )])),
         stop_when_done: true,
+        workspace_run_as_user_id: None,
     };
     dao.insert_task(&task_row("t2"), &placement).await.unwrap();
-    let (selector, stop_when_done) = sandbox_placement(&pool, "t2").await;
     assert_eq!(
-        selector,
-        Some(serde_json::json!({"moatless.io/pool": "on-demand"})),
-        "the Loop's selector wins over the Workspace's"
+        sandbox_placement(&pool, "t2").await,
+        (
+            Some(serde_json::json!({"moatless.io/pool": "on-demand"})),
+            true
+        )
     );
-    assert!(stop_when_done);
 }
 
 async fn seed_stop_when_done(pool: &PgPool, task_id: &str) {

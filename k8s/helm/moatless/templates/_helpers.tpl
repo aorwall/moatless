@@ -588,20 +588,20 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- end -}}
 
 {{/*
-WORKSPACE_IDENTITY_GRANTS: workspaceSync.identityGrants as written. Fails on a
-grant whose `profile` is not an enabled profile.
+DECLARED_WORKSPACES_JSON: `workspaces` as written. Fails on an entry whose
+`profile` is not an enabled profile; the backend checks every other field.
 */}}
-{{- define "moatless.identityGrantsJson" -}}
+{{- define "moatless.declaredWorkspacesJson" -}}
 {{- include "moatless.normalizeProfiles" . -}}
-{{- range $i, $g := .Values.workspaceSync.identityGrants }}
-{{- with $g.profile }}
+{{- range $i, $w := .Values.workspaces }}
+{{- with $w.profile }}
 {{- $p := index $.Values.sandboxAccess.profiles . | default dict }}
 {{- if not $p.enabled }}
-{{- fail (printf "workspaceSync.identityGrants[%d] names profile %q, which is not an enabled sandboxProfiles profile" $i .) }}
+{{- fail (printf "workspaces[%d] names profile %q, which is not an enabled sandboxProfiles profile" $i .) }}
 {{- end }}
 {{- end }}
 {{- end -}}
-{{- .Values.workspaceSync.identityGrants | default list | toJson -}}
+{{- .Values.workspaces | default list | toJson -}}
 {{- end -}}
 
 {{/*
@@ -633,7 +633,7 @@ backend.
 SANDBOX_ROLE_DEFAULTS from sandboxProfiles.roleDefaults, or empty when no role
 names a profile. Fails on a profile that is not enabled, since the backend
 would mount a ServiceAccount that does not exist, and on a sealed one, which
-only a grant may give.
+only a `workspaces` entry may give.
 */}}
 {{- define "moatless.sandboxRoleDefaultsJson" -}}
 {{- include "moatless.normalizeProfiles" . -}}
@@ -647,7 +647,7 @@ only a grant may give.
 {{- end }}
 {{- $zone := index $.Values.egressZones.zones . | default dict }}
 {{- if $zone.sealed }}
-{{- fail (printf "sandboxProfiles.roleDefaults.%s names %q, whose zone is sealed: only an identity grant may give a sealed profile" $role .) }}
+{{- fail (printf "sandboxProfiles.roleDefaults.%s names %q, whose zone is sealed: only a workspaces entry may give a sealed profile" $role .) }}
 {{- end }}
 {{- $_ := set $out $role . }}
 {{- end }}

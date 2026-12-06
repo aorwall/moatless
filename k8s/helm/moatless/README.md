@@ -196,17 +196,21 @@ account-connect flow.
 | `auth.githubApp.allowAnyGitHubUser` | Render `github_app` sign-in without `requiredOrg`, so any GitHub account can sign in and read every public task | `false` |
 | `connections[provider=github].apps` | Every GitHub App, under the `connections` entry with `provider: github`, as `{key, appId, privateKeySecretRef}`. The `default` entry is the App people sign in and link their account through, and alone sets `clientIdSecretRef` and `clientSecretSecretRef`. `auth.githubApp.appId` and `defaultInstallationId`, and `auth.githubApps`, fail the render: move them here | `[]` |
 
-### Workspace sync
+### Workspaces
 
-A Workspace is declared only in git, in a repository's
-`.moatless/workspaces.json`, and every repository gets a `default` Workspace an
-entry with `"key": "default"` overrides.
+A Workspace is declared only in these values. Every registered repository gets
+a default Workspace, `ws_repo_<repository id>`, built from `workspaceDefaults`;
+each `workspaces` entry adds `ws_<key>`, or takes over its first repo's default
+with `replacesDefault: true`. A repository's `.moatless/workspaces.json` is not
+read: sync logs a warning while one remains. The backend reads both values at
+startup, so a change applies after a redeploy.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
+| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `previousIds` (old ids that still resolve to it), `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `nodeSelector` and `githubPolicy`. An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
+| `workspaceDefaults` | The fields every derived default Workspace starts from | `{}` |
 | `workspaceSync.githubOrgs` | GitHub organizations whose repositories are registered as global repositories every ten minutes; one the listing leaves out is soft-deleted only once GitHub confirms it archived, renamed, transferred or deleted | `[]` |
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |
-| `workspaceSync.identityGrants` | Grants that assign a repository's Workspace its sandbox `profile` and `nodeSelector`, and optionally make it private to `ownerUserId` | `[]` |
 
 ### Adapters
 
@@ -491,8 +495,8 @@ grows `target/` past several Gi, so a sandbox on the deployment defaults is
 prone to two evictions: node-pressure eviction (the pod has a low memory
 request) and `Usage of EmptyDir volume 'workspace-data' exceeds the limit`
 (build artifacts fill the workspace volume). Give such a repository its own
-`resources` block, in its `.moatless/workspaces.json` entry or through the
-workspace API, with a raised memory request and limit and a sized `storage`:
+`resources` block in its `workspaces` entry, with a raised memory request and
+limit and a sized `storage`:
 
 ```json
 "resources": {
@@ -677,25 +681,18 @@ Deployment and retained-archive ConfigMap are absent. When node archives are
 disabled, no janitor is deployed and stale hostPath directories require
 operator cleanup.
 
-Declaratively via `.moatless/workspaces.json`, then sync:
+In the Workspace's `workspaces` entry (or `workspaceDefaults`), then redeploy:
 
-```json
-{
-  "resources": {
-    "pvcEnabled": true,
-    "s3Enabled": true,
-    "storage": "30Gi",
-    "dockerStorageMode": "node",
-    "dockerStorage": "30Gi"
-  }
-}
+```yaml
+resources:
+  pvcEnabled: true
+  s3Enabled: true
+  storage: 30Gi
+  dockerStorageMode: node
+  dockerStorage: 30Gi
 ```
 
-```bash
-moat repos sync-config <repo-id>
-```
-
-Imperatively via the CLI (a resources update **replaces** the whole `resources`
+For a repository, imperatively via the CLI (a resources update **replaces** the whole `resources`
 object, so pass all resource flags you want to keep together):
 
 ```bash
@@ -745,9 +742,8 @@ sandboxProfiles:
               - apiGroups: [metrics.k8s.io]
                 resources: [pods]
                 verbs: [get, list]
-workspaceSync:
-  identityGrants:
-    - {repository: acme/app, workspace: shadow, profile: dev}
+workspaces:
+  - {key: shadow, repos: [{url: https://github.com/acme/app.git}], profile: dev}
 ```
 
 Only that workspace's sandboxes run as `moatless-dev`. See
@@ -761,13 +757,13 @@ A `sandboxProfiles.profiles` entry says what a sandbox may reach and as whom:
 its ServiceAccount, its Kubernetes RBAC (`kubernetes`) and its egress zone
 (`egress`, see [Egress zones](#egress-zones)). The key is the pod's network
 profile label, so no selector can drift from the name. A Workspace gets a
-profile from a `workspaceSync.identityGrants` entry's `profile`. A sandbox
-whose Workspace has no grant naming one gets `sandboxProfiles.roleDefaults`,
+profile from its `workspaces` entry's `profile`. A sandbox
+whose Workspace names none gets `sandboxProfiles.roleDefaults`,
 or else the default service account with no profile.
 
 The chart passes the enabled profiles to the backend as `SANDBOX_PROFILES`
 (each profile's ServiceAccount and zone) and the role defaults as
-`SANDBOX_ROLE_DEFAULTS`. The render fails on a grant or role default that
+`SANDBOX_ROLE_DEFAULTS`. The render fails on a `workspaces` entry or role default that
 names a profile that is not enabled, and on a role default that names a
 sealed one.
 
@@ -812,8 +808,8 @@ API server.
 |-----------|-------------|---------|
 | `sandboxProfiles.apiServerCidrs` | kube-apiserver ClusterIP(s). **Required once a profile has Kubernetes access** | `[]` |
 | `sandboxProfiles.apiServerPort` | kube-apiserver port | `443` |
-| `sandboxProfiles.roleDefaults.admin` | Enabled, not sealed profile key for a private sandbox no Loop opened, whose owner and run-as user are platform admins, when its Workspace has no grant naming a profile | `""` |
-| `sandboxProfiles.roleDefaults.user` | Enabled, not sealed profile key for every other sandbox whose Workspace has no grant naming a profile | `""` |
+| `sandboxProfiles.roleDefaults.admin` | Enabled, not sealed profile key for a private sandbox no Loop opened, whose owner and run-as user are platform admins, when its Workspace's entry names no profile | `""` |
+| `sandboxProfiles.roleDefaults.user` | Enabled, not sealed profile key for every other sandbox whose Workspace's entry names no profile | `""` |
 | `sandboxProfiles.hostSets.<name>` | A named host list a profile's `egress.hostSets` adds to its `allowedHosts` | `{}` |
 | `sandboxProfiles.defaults.egress` | Merged under the `egress` of every zone that is not sealed. A profile's own key wins; `hostSets` and `allowedHosts` add up | `{}` |
 | `sandboxProfiles.defaults.extraEgress` | Added to the `extraEgress` of every zone that is not sealed | `[]` |
@@ -856,16 +852,12 @@ sandboxProfiles:
         dns: cluster
         hostSets: [python]
         allowedHosts: [api.anthropic.com, .github.com]
-workspaceSync:
-  identityGrants:
-    - {repository: acme/ops, workspace: default, profile: nonprod}
+workspaces:
+  - {key: ops, replacesDefault: true, repos: [{url: https://github.com/acme/ops.git}], profile: nonprod}
 ```
 
-A grant is the only way a Workspace gets a profile. Neither the API, the CLI
-nor `.moatless/workspaces.json` sets one: repo files are writable by anyone
-with commit access, a wider set than "admin". The backend reads the grant when
-a sandbox starts, so a changed grant applies to the next sandbox after a
-redeploy.
+The values are the only way a Workspace gets a profile: neither the API nor the
+CLI sets one. A changed `profile` applies to the next sandbox after a redeploy.
 
 Verify from inside a sandbox of that workspace:
 
@@ -978,17 +970,17 @@ refused as `terminating`. A pod whose profile is no
 zone is refused as `not_zoned`, and one whose zone names another gateway as
 `wrong_gateway`. Then:
 
-- Every gateway admits a pod whose profile its Workspace's grant names, or,
-  when the Workspace has no grant naming a profile, one of the
+- Every gateway admits a pod whose profile its Workspace's entry names, or,
+  when the entry names no profile, one of the
   `roleDefaults` profiles. Anything else is refused as `not_granted`, so a
-  revoked grant takes effect at the next request.
+  removed profile takes effect at the next request.
 - A `sealed` zone is for a gateway that holds credentials. It takes no
   `defaults`, needs `dns: none` and a gateway no unsealed zone names, gets no
   `proxyUrl`, and refuses `observe`,
   `dockerAccess` and Kubernetes access. Its sandboxes get no user secrets and
   no `K8S_SANDBOX_EXTRA_ENV`, and no role default may name it.
 - A `CONNECT` tunnel opens only to a port in `allowedPorts` (default `[443]`)
-  and a host in `allowedHosts` or the grant's `egressHosts`. An entry is an
+  and a host in `allowedHosts` or the Workspace entry's `egressHosts`. An entry is an
   exact host, or `.domain` for the domain and its subdomains. Every zone
   also reaches the workspace bucket's virtual-hosted name, so workspace
   sync needs no entry; another bucket stays refused. A bucket name with a dot
@@ -997,7 +989,7 @@ zone is refused as `not_zoned`, and one whose zone names another gateway as
   `host_not_allowed` or `port_not_allowed`.
 - A zone with `observe: true` opens such a tunnel anyway, to learn its
   allowlist. The log line `Allowed an egress zone request` carries
-  `would_refuse`, and the outcome is `observed`. The caller and grant checks
+  `would_refuse`, and the outcome is `observed`. The caller and profile checks
   still apply. `observeUntil: YYYY-MM-DD` ends observing on that date (UTC),
   with no redeploy. `observed` does not mean the tunnel works: the gateway's
   egress policy still bounds it, so a port outside it times out.

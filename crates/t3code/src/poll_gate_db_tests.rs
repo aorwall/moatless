@@ -47,6 +47,7 @@ async fn a_reconnect_wave_leaves_connections_for_workers_and_readiness(pool: PgP
     let reads = t3_graph(
         small.clone(),
         &moatless_tasks::compose::task_graph(small.clone()),
+        moatless_workspaces::compose::workspaces(small.clone()),
     )
     .reads()
     .clone();

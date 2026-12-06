@@ -99,9 +99,8 @@ export class Backend {
 
   /**
    * Requires the named project's workspace to declare a Script named
-   * `script.name`. The API can no longer write Scripts: the project's
-   * repository declares them in `.moatless/workspaces.json`, synced with
-   * `moat repos sync-config <repo>`.
+   * `script.name`. The API cannot write Scripts: the deployment's `workspaces`
+   * values declare them.
    */
   async requireWorkspaceScript(project: string, script: WorkspaceScript): Promise<void> {
     const workspaces = await this.json<{ id: string; name: string }[]>('/api/v1/workspaces')
@@ -113,8 +112,7 @@ export class Backend {
     if (scripts.some((s) => s.name === script.name)) return
     throw new Error(
       `Workspace ${project} declares no "${script.name}" Script. Add ${JSON.stringify(script)} ` +
-        "to its entry in the repository's .moatless/workspaces.json, commit it, and run " +
-        '`moat repos sync-config <repo>`.',
+        "to its entry in the deployment's `workspaces` values and redeploy.",
     )
   }
 

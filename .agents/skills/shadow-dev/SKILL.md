@@ -12,19 +12,20 @@ an extra backend or inherit its elevated service account.
 
 ## Workspace setup
 
-Read [shadow configuration](../../../scripts/shadow/workspaces.shadow.json) and
-[the shadow runbook](../../../scripts/shadow/README.md), then declare a
-Workspace entry in `.moatless/workspaces.json` with the repository and the
+Read [the shadow runbook](../../../scripts/shadow/README.md), then declare a
+`workspaces` entry in the deployment's Helm values with the repository and the
 backend Script. Run configuration
 belongs to the workspace, not the repository git record.
+[workspaces.shadow.json](../../../scripts/shadow/workspaces.shadow.json) is
+unused.
 
 - Backend Script: name `backend`, command `bash scripts/shadow/up.sh`, port 8080,
   `runOnStart: true` so it starts as soon as the sandbox is ready.
 - Set `SHADOW_CARGO_PROFILE=dev` in the backend Script's `envVars` and in the shell
   running rebuilds. Both scripts default to release; mismatching profiles makes
   the Script start a different binary from the one rebuilt.
-- Set resources in the Workspace's `.moatless/workspaces.json` entry, for example
-  `"resources": {"storage":"40Gi","pvcEnabled":false,"s3Enabled":true}` when
+- Set resources in the Workspace's `workspaces` entry, for example
+  `resources: {storage: 40Gi, pvcEnabled: false, s3Enabled: true}` when
   snapshot-backed ephemeral storage matches the cluster. Check available disk
   before compiling.
 - Image selection is the entry's `dockerImage`. The optional dev image comes from
@@ -32,7 +33,7 @@ belongs to the workspace, not the repository git record.
 - `sync-env.sh` needs access to the source backend deployment and Secrets.
   Provisioning child sandboxes additionally needs a `dev` sandbox profile with
   the backend's rights as `kubernetes.extraRoles` (see the chart's
-  `values.yaml`), granted to the shadow workspace. Verify the actual permissions.
+  `values.yaml`), set as the shadow workspace's `profile`. Verify the actual permissions.
 
 ```bash
 moat tasks create --workspace <shadow-workspace-id> --agent-profile claude-code \

@@ -42,7 +42,7 @@ The page lists each account with its role, status and last sign-in, and highligh
 
 ### Workspaces
 
-The page puts each workspace's resources, scripts and plugin activations side by side. Workspaces are configured in `.moatless/workspaces.json` in the repository, so a change to resources or scripts is a pull request, which the agent opens with `moat gh pr create`. After it merges, `moat repos sync-config <repo>` syncs at once. Plugin activations are an API change:
+The page puts each workspace's resources, scripts and plugin activations side by side. Workspaces are declared in the deployment's Helm values, so a change to resources or scripts is a pull request to the values, which the agent opens with `moat gh pr create`, and it applies after a redeploy. Plugin activations are an API change:
 
 ```bash
 moat plugins enable <plugin-id> --reach workspace --workspace <workspace> --skill <skill>

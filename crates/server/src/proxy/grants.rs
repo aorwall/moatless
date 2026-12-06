@@ -1,23 +1,19 @@
-//! The `WORKSPACE_IDENTITY_GRANTS` entry a proxy reads per request.
+//! The Helm entry a proxy reads per request.
+
+use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
+use moatless_workspace_types::config::WorkspaceConfig;
 
-/// Reads the `WORKSPACE_IDENTITY_GRANTS` entry a Workspace holds.
+/// Reads the Helm entry a Workspace was built from.
 #[async_trait]
-pub trait GrantReader: Send + Sync {
-    async fn grant_for(&self, workspace_id: &str)
-    -> Result<Option<WorkspaceIdentityGrant>, String>;
+pub trait EntryReader: Send + Sync {
+    async fn entry_for(&self, workspace_id: &str) -> Result<Option<Arc<WorkspaceConfig>>, String>;
 }
 
 #[async_trait]
-impl GrantReader for moatless_workspaces::workspace::grants::WorkspaceGrants {
-    async fn grant_for(
-        &self,
-        workspace_id: &str,
-    ) -> Result<Option<WorkspaceIdentityGrant>, String> {
-        Self::grant_for(self, workspace_id)
-            .await
-            .map_err(|e| e.to_string())
+impl EntryReader for moatless_workspaces::workspace::catalog::WorkspaceCatalog {
+    async fn entry_for(&self, workspace_id: &str) -> Result<Option<Arc<WorkspaceConfig>>, String> {
+        Ok(self.get(workspace_id).map(|w| w.config.clone()))
     }
 }

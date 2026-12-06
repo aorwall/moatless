@@ -222,8 +222,13 @@ pub struct T3Graph {
 /// Build the T3 read projections over `db`.
 ///
 /// `tasks` supplies the Task band's reads this crate projects and does not own:
-/// activity rows, transcripts and Turn totals.
-pub fn t3_graph(db: UiRpcDbPool, tasks: &TaskGraph) -> T3Graph {
+/// activity rows, transcripts and Turn totals. `workspaces` is the catalog the
+/// projects come from.
+pub fn t3_graph(
+    db: UiRpcDbPool,
+    tasks: &TaskGraph,
+    workspaces: Arc<moatless_workspaces::workspace::Workspaces>,
+) -> T3Graph {
     let conversations = Arc::new(PgConversationDao::new(
         db.clone(),
         tasks.activities(),
@@ -236,7 +241,7 @@ pub fn t3_graph(db: UiRpcDbPool, tasks: &TaskGraph) -> T3Graph {
         pool: db.clone(),
         reads: T3Reads::new(
             conversations,
-            moatless_workspaces::compose::workspaces(db.clone()),
+            workspaces,
             tasks.task_reader(),
             PollGate::for_pool(&db),
         ),

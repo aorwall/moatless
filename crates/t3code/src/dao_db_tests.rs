@@ -282,6 +282,10 @@ async fn a_message_carries_the_uploads_attached_to_it(pool: PgPool) {
 /// Seed closed Tasks `archived-{from}` to `archived-{to - 1}`, owned and so
 /// followed by `USER_1`, each a minute older than the one before it.
 async fn seed_archived(pool: &PgPool, from: i64, to: i64) {
+    moatless_workspaces::compose::test_catalog(pool.clone()).seed(
+        moatless_workspaces::test_support::make_workspace_row("ws-archive", USER_1),
+        Vec::new(),
+    );
     for index in from..to {
         let mut task = make_task_row(&format!("archived-{index:03}"), USER_1);
         task.workspace_id = Some("ws-archive".to_string());
@@ -309,7 +313,11 @@ async fn the_archive_pages_through_every_closed_task_newest_first(pool: PgPool) 
     let limit = crate::dao::ARCHIVED_LIMIT;
     seed_archived(&pool, 0, limit).await;
     let tasks = moatless_tasks::compose::task_graph(pool.clone());
-    let graph = crate::compose::t3_graph(pool.clone(), &tasks);
+    let graph = crate::compose::t3_graph(
+        pool.clone(),
+        &tasks,
+        moatless_workspaces::compose::workspaces(pool.clone()),
+    );
     let defaults = crate::config::AgentModelDefaults::default();
     let viewer = ScopeContext::user(USER_1.to_string());
     let page = |before: Option<crate::dao::ArchiveCursor>| {

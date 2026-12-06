@@ -108,13 +108,13 @@ mod tests {
             moatless_adapter_model::compose::adapter_connections(pool.clone(), &Default::default())
                 .routing(),
             moatless_tasks::compose::task_graph(pool.clone()).tag_catalog(),
-            compose::workspace_resolver(pool.clone(), Default::default()),
+            compose::workspace_resolver(pool.clone(), compose::test_catalog(pool.clone())),
             tokens.clone(),
             drivers.clone(),
         );
         (
             loops,
-            compose::git_sync(pool, tokens, drivers, Default::default()),
+            compose::git_sync(compose::test_catalog(pool), tokens, drivers),
         )
     }
 

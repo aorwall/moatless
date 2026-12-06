@@ -91,12 +91,18 @@ pub(super) async fn back_up_and_restore(pool: PgPool) -> RestoredDatabase {
             .await
             .unwrap()
     };
-    RestoredDatabase {
+    let restored = RestoredDatabase {
         origin: reopen(options.clone()).await,
         pool: reopen(options.database(&name)).await,
         name,
         cluster,
-    }
+    };
+    // The Workspaces come from the deployment, not the database, so the
+    // restored copy is served the same ones.
+    moatless_workspaces::compose::test_catalog(restored.pool.clone()).seed_from(
+        &moatless_workspaces::compose::test_catalog(restored.origin.clone()),
+    );
+    restored
 }
 
 /// The cluster and the database a pool is connected to, read straight from

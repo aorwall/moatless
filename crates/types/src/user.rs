@@ -81,3 +81,42 @@ impl DeclaredUser {
         self.status.unwrap_or(UserStatus::Active)
     }
 }
+
+/// A user named in Helm values: `{identity: "provider|subject"}` or
+/// `{bot: {appKey: …}}`. Never a user id, which differs per database.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub enum UserRef {
+    Identity(String),
+    Bot(DeclaredBot),
+}
+
+impl UserRef {
+    /// The sign-in key the account is found by, as [`DeclaredUser::sign_in_key`].
+    pub fn sign_in_key(&self) -> String {
+        match self {
+            Self::Identity(identity) => identity.clone(),
+            Self::Bot(bot) => format!("github_app|bot:{}", bot.app_key),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_user_ref_is_an_identity_or_a_bot() {
+        let parse = |json: &str| serde_json::from_str::<UserRef>(json);
+        assert_eq!(
+            parse(r#"{"identity":"google|1"}"#).unwrap().sign_in_key(),
+            "google|1"
+        );
+        assert_eq!(
+            parse(r#"{"bot":{"appKey":"ops"}}"#).unwrap().sign_in_key(),
+            "github_app|bot:ops"
+        );
+        assert!(parse(r#"{"bot":{"appKey":"ops","x":1}}"#).is_err());
+        assert!(parse(r#""google|1""#).is_err());
+    }
+}

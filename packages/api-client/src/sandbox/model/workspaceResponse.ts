@@ -63,7 +63,7 @@ export interface WorkspaceResponse {
   /** @nullable */
   ownerUserId?: string | null;
   /**
-     * The sandbox profile the Workspace's identity grant names. Without one
+     * The sandbox profile the Workspace's `workspaces` entry names. Without one
      * its sandboxes take their people's role default.
      * @nullable
      */
@@ -80,26 +80,23 @@ export interface WorkspaceResponse {
   /** @nullable */
   setupCommands?: string[] | null;
   /**
-     * `manual` or `git`. Git-synced workspaces are read-only in the UI and
-     * write API — only a re-sync from git changes them.
+     * `deployment` for a Workspace the catalog serves; `manual` and `git`
+     * name rows from before Workspaces were declared in Helm.
      */
   source?: string;
   /**
-     * Path to the config file within the source repository that declared this
-     * workspace (`.moatless/workspaces.json`). Retained even after a manual
-     * override so the origin remains visible.
+     * Path to the config file that declared a `git` workspace; `None` for a
+     * `deployment` one.
      * @nullable
      */
   sourceConfigPath?: string | null;
   /**
-     * The entry's stable key within the declaring file (its `key`, else the
-     * slugified name). Retained after an override, like the other provenance.
+     * The `key` of the Helm `workspaces` entry that declares this workspace.
      * @nullable
      */
   sourceKey?: string | null;
   /**
-     * The repository whose git tree declared this workspace (`source ==
-     * "git"`).
+     * The repository a derived default workspace was built for.
      * @nullable
      */
   sourceRepositoryId?: string | null;

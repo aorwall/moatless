@@ -19,7 +19,7 @@ async fn a_scripts_update_is_rejected_toward_the_git_file() {
     let Err(CommandRefusal::Rejected { message }) = result else {
         panic!("expected rejection: {result:?}")
     };
-    assert!(message.contains(".moatless/workspaces.json"), "{message}");
+    assert!(message.contains("`workspaces` values"), "{message}");
     assert!(calls.is_empty());
 }
 

@@ -7,15 +7,15 @@ use axum::Router;
 use axum::routing::any;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
 use moatless_core::service_proxies::ServiceProxies;
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use moatless_ports::identity::{MockSecretResolver, SecretValue};
 use moatless_workspace_ports::{
     MockWorkspaceCredentialReader, MockWorkspaceResolver, ResolvedWorkspace,
 };
+use moatless_workspace_types::config::WorkspaceConfig;
 
 use super::*;
 use crate::proxy::caller::SandboxCallers;
-use crate::service_proxy::access::{GrantReader, ServiceAccess};
+use crate::service_proxy::access::{EntryReader, ServiceAccess};
 
 const SECRET: &str = "service-proxy-test-secret";
 const GRAFANA_SECRET: &str = "glsa-test-value";
@@ -23,8 +23,8 @@ const GRAFANA_SECRET: &str = "glsa-test-value";
 struct NoGrant;
 
 #[async_trait::async_trait]
-impl GrantReader for NoGrant {
-    async fn grant_for(&self, _: &str) -> Result<Option<WorkspaceIdentityGrant>, String> {
+impl EntryReader for NoGrant {
+    async fn entry_for(&self, _: &str) -> Result<Option<std::sync::Arc<WorkspaceConfig>>, String> {
         Ok(None)
     }
 }
@@ -145,7 +145,7 @@ pub(crate) fn gateway(
             env_vars: None,
             resources: None,
             language_servers: None,
-            granted_profile: None,
+            profile: None,
             node_selector: None,
             services: opted_in.clone(),
             run_as_user_id: None,
@@ -429,10 +429,7 @@ async fn an_ungranted_workspace_is_told_the_setting() {
     let response = send(&gateway, "gated", Method::GET, "/api/health", "").await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let body = text(response).await;
-    assert!(
-        body.contains("workspaces.json") && body.contains("WORKSPACE_IDENTITY_GRANTS"),
-        "{body}"
-    );
+    assert!(body.contains("`workspaces` values"), "{body}");
 }
 
 #[tokio::test]

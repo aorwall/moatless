@@ -46,10 +46,7 @@ pub(crate) fn egress_authz(
         config.sandbox.profiles.clone(),
         pods.clone(),
         callers,
-        moatless_workspaces::compose::workspace_grants(
-            ports.pool.clone(),
-            config.workspace_sync.identity_grants.clone(),
-        ),
+        ports.workspace_catalog.clone(),
         Some(services),
         Some(network_secrets),
     )

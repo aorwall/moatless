@@ -1,8 +1,9 @@
 //! The [`PolicyScope`] a Workspace writes with: its placed repositories, its
 //! grant's `githubPolicy`, and what the request's run-as user adds.
 
-use moatless_core::workspace_identity_grants::{GitHubPolicyDefaults, GitHubPolicyGrant};
+use moatless_core::workspace_sync::GitHubPolicyDefaults;
 use moatless_ports::source_control::{PolicyScope, repo_key};
+use moatless_workspace_types::config::GitHubPolicy;
 use moatless_workspace_types::repository::{GITHUB_HOST, Repository};
 
 /// `placed` are the Workspace's repositories, `grant` its `githubPolicy`,
@@ -10,7 +11,7 @@ use moatless_workspace_types::repository::{GITHUB_HOST, Repository};
 /// GitHub's; an org in `defaults` names its host.
 pub(crate) fn build<'a>(
     placed: impl IntoIterator<Item = &'a Repository>,
-    grant: Option<&GitHubPolicyGrant>,
+    grant: Option<&GitHubPolicy>,
     defaults: &GitHubPolicyDefaults,
     run_as: &str,
 ) -> PolicyScope {
@@ -44,7 +45,7 @@ pub(crate) fn build<'a>(
 
 #[cfg(test)]
 mod tests {
-    use moatless_core::workspace_identity_grants::GitHubPolicyDefaults;
+    use moatless_core::workspace_sync::GitHubPolicyDefaults;
     use moatless_types::source_control::PolicyCapability;
 
     use crate::source_control_policy::test_support::scope;

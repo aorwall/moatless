@@ -23,7 +23,7 @@ takes `user` or `global`.
 |---|---|---|---|
 | Users | Reading accounts and their provider ids; every change is `auth.users` in the deployment's values | None: `user list`, `get-provider-ids` read | See `users.md` |
 | Repositories | The repository registry | `repos create`, `update`, `import --org <org> [--dry-run]`, `sync-config <repo>`, `delete <id> --yes` | Admin for global repositories and `sync-config` |
-| Workspaces | Listing and removing legacy manual rows only; configured in git | `workspaces delete <id> --yes` | Admin for global workspaces |
+| Workspaces | Listing and reading; declared in the deployment's values | None: `workspaces list`, `get` read; `delete` returns 409 | See Deployment config |
 | Workspace credentials | A provider token pinned to a workspace, used instead of the run-as user's | `workspaces credentials set <ws> <provider> --value-file <file>`, `credentials remove` | Whoever may write the workspace; every attempt is audited |
 | Loops | Scheduled and subscription automations | `loops create-schedule`, `create-subscription`, `update`, `activate --id <id> --run-as-user-id <user>`, `pause`, `resume`, `override`, `reset-git`, `delete --yes` | Admin, for every command |
 | Plugins | Where each skill is on; the plugins themselves are declared in Helm `plugins.repositories` (Compose: `PLUGIN_REPOSITORIES_JSON`) | `plugins enable` and `disable <id> --reach personal\|workspace [--skill --workspace --user]`, `clear`; `plugins list` and `plugins effective` read. The default for everyone is each entry's `activation` and `skills` in `plugins.repositories` | Admin for another user; workspace reach needs control of the workspace |
@@ -38,7 +38,6 @@ Area gotchas:
 
 - **`app set` replaces every field.** An omitted field is cleared, except secrets. Nothing is stored when the provider rejects the credentials.
 - **A GitHub App changes only through Helm.** The sign-in App is the declared App with the reserved key `default`. Removing an App from `connections` leaves its bot users in place, unable to get a token.
-- **`repos sync-config` reclaims overridden workspaces** still declared in `workspaces.json`, replacing their local changes.
 - **A deleted git loop leaves a tombstone.** `reset-git` restores it without its activation, so it needs `activate` again.
 - **A loop's `--node-selector` outranks its workspace's.**
 
@@ -63,14 +62,10 @@ GitHub (every 30 minutes for a repository read without a credential).
 
 | File | Controls |
 |---|---|
-| `.moatless/workspaces.json` | `{version, workspaces: [...]}`. Per workspace: `key`, `name`, `repos`, `dockerImage`, `codeExecution.setupCommands`, `scripts`, `systemPrompt`, `resources`, `envVars` (no secrets), `languageServers`, `defaultModel`, `defaultEffort`, and the privileged `nodeSelector`, which needs a grant. The sandbox identity comes only from the grant. A `"key": "default"` entry replaces the workspace every repository gets |
-| `skills` in a `workspaces.json` entry | When present, git owns that workspace's skill activations and replaces them on every sync. `"skills": {}` clears them; leaving the key out leaves them to the API |
 | `.moatless/loops/<name>/LOOP.md` | A loop: trigger, prompt, model. It lands inactive; `active` and the run-as user come only from `moat loops activate` |
 | `.agents/skills/*`, `.claude/skills/*` | The repository's own skills, loaded for any work on it with no activation record |
 
-Read the sync warnings after a change: an unknown key, a secret in `envVars`,
-a reserved `envVars` key and an ungranted privileged field are each dropped
-with a warning, not an error.
+A repository's `.moatless/workspaces.json` and `.moatless/config.json` are not read; sync logs a warning while one remains.
 
 ## Deployment config
 
@@ -88,7 +83,8 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 | Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users`, `connections[provider=github].apps` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_CALLBACK_URL`, `DECLARED_USERS_JSON`, `DECLARED_CONNECTIONS_JSON` |
 | Sandboxes | `kubernetes.sandboxResources`, `sandboxStorage`, `inactivityTimeoutMinutes`, `sandboxNodeSelector`, `sandboxEnv`, `allowedSandboxServiceAccounts` | `K8S_*`, `SANDBOX_*` |
 | Network | `networkPolicy.sandbox`, `sandboxProfiles` (profiles with `kubernetes` and an `egress` zone, `roleDefaults`), `egressZones` (shared gateway, gateways, CA, authz) | `SANDBOX_PROFILES`, `SANDBOX_ROLE_DEFAULTS` |
-| Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |
+| Workspaces | `workspaces`, `workspaceDefaults` | `DECLARED_WORKSPACES_JSON`, `WORKSPACE_DEFAULTS_JSON` |
+| Org sync | `workspaceSync.githubOrgs`, `orgSyncUserId` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID` |
 | Plugins | `plugins.repositories` | `PLUGIN_REPOSITORIES_JSON` |
 | Defaults and flags | `extraEnv` | `FF_*`, `DEFAULT_TASK_VISIBILITY`, `DEFAULT_REPOSITORY_VISIBILITY`, `TASK_CLOSE_AFTER_SETTLED_DAYS` |
 | Task retention | `backend.taskRetentionDays` | `TASK_RETENTION_DAYS` |
@@ -98,7 +94,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 Deployment gotchas:
 
 - **`plugins.repositories` is the only source of plugins.** Each start creates it if missing, and disables, without deleting, one that left the list. Its `activation` and `skills` become the plugin's records for everyone on every start. There is no API to add or delete a plugin or write a record for everyone; Docker Compose sets the same list as `PLUGIN_REPOSITORIES_JSON` in `.env`.
-- **`WORKSPACE_IDENTITY_GRANTS` entries name a repository and a workspace key exactly,** with the privileged values that workspace may declare, and optionally an `ownerUserId` that makes it private. Unknown fields fail the backend's start.
+- **A `workspaces` entry gets id `ws_<key>`;** every registered repository also has `ws_repo_<repository id>`, built from `workspaceDefaults`. `replacesDefault: true` takes over its first repo's default, and `previousIds` keeps old ids resolving. The entry takes the Workspace fields plus `repos[]`, `owner`, `runAs`, `profile`, `nodeSelector`, `githubPolicy`, `services` and `egressHosts`. Unknown fields fail the backend's start. An entry whose repository is not registered, or whose `owner` has no account, is skipped with a warning.
 - **`GITHUB_ORG_SYNC_ORGS` needs `GITHUB_ORG_SYNC_USER_ID`.** Org sync then registers each org repository, and soft-deletes archived or missing ones, as soon as the org webhook reports a `repository` event, else hourly when the webhook is live and every 10 minutes when it is not.
 - **Network profiles, service accounts and network policies are chart resources,** so changing one may need a chart change in this repository before the values can use it.
 

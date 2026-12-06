@@ -110,26 +110,18 @@ the number, unnecessary for a routine pass.
 
 Confirm the change set with the operator before mutating anything.
 
-**`--resources-json` replaces the entire resources block.** `ResourceConfig`
-doubles as the *storage* config — it carries `storage`, `buildCacheMode`,
+Resources are set on the Workspace's `workspaces` entry in the deployment's
+Helm values (or in `workspaceDefaults` for every default Workspace), then a
+redeploy. `moat workspaces` cannot change them.
+
+**The `resources` block replaces the whole one.** `ResourceConfig` doubles as
+the *storage* config — it carries `storage`, `buildCacheMode`,
 `buildCacheScope`, `dockerStorage` and `dockerStorageMode` alongside
-`requests`/`limits`. Sending only the fields you want to change silently wipes
-the rest. Always read-modify-write the whole block:
+`requests`/`limits`. Keep those fields in the entry when you change a request
+or limit.
 
-```bash
-NEW=$(jq -c --arg id "$ID" '.[] | select(.id==$id) | .resources
-        | .requests.memory="512Mi"' workspaces.json)
-moat workspaces update "$ID" --resources-json "$NEW"
-```
-
-**`update` only works on `source=manual` workspaces.** Git-synced ones need
-`moat workspaces override`. Check `source` and `syncedFromGit` first.
-
-**Verify by re-reading the API.** The CLI reports success in cases that did not
-take effect, so confirm the new values — and confirm the storage fields survived
-— with a fresh `moat workspaces list --json`. Soft-deleted duplicates reject
-updates with `409 Workspace has been deleted`; they can't spawn sandboxes, so
-they're harmless to skip, but they do inflate any fleet-wide total you report.
+**Verify by re-reading the API** after the rollout: confirm the new values and
+that the storage fields survived, with a fresh `moat workspaces list --json`.
 
 ## 5. Redeploy — the step that's easy to miss
 

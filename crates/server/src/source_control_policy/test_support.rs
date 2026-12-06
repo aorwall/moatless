@@ -3,18 +3,18 @@
 use std::sync::Arc;
 
 use moatless_core::proxy_rules::ProxyPolicyMode;
-use moatless_core::workspace_identity_grants::WorkspaceIdentityGrant;
 use moatless_workspace_ports::WorkspaceResolver;
+use moatless_workspace_types::config::WorkspaceConfig;
 
 use super::policy::WorkspacePolicy;
-use crate::proxy::grants::GrantReader;
+use crate::proxy::grants::EntryReader;
 
-struct FixedGrant(Option<WorkspaceIdentityGrant>);
+struct FixedGrant(Option<WorkspaceConfig>);
 
 #[async_trait::async_trait]
-impl GrantReader for FixedGrant {
-    async fn grant_for(&self, _: &str) -> Result<Option<WorkspaceIdentityGrant>, String> {
-        Ok(self.0.clone())
+impl EntryReader for FixedGrant {
+    async fn entry_for(&self, _: &str) -> Result<Option<std::sync::Arc<WorkspaceConfig>>, String> {
+        Ok(self.0.clone().map(std::sync::Arc::new))
     }
 }
 
@@ -22,7 +22,7 @@ impl GrantReader for FixedGrant {
 pub(crate) fn policy(
     mode: ProxyPolicyMode,
     workspaces: Arc<dyn WorkspaceResolver>,
-    grant: Option<WorkspaceIdentityGrant>,
+    grant: Option<WorkspaceConfig>,
 ) -> Arc<WorkspacePolicy> {
     Arc::new(WorkspacePolicy::new(
         mode,
@@ -32,9 +32,9 @@ pub(crate) fn policy(
     ))
 }
 
-use moatless_core::workspace_identity_grants::GitHubPolicyGrant;
 use moatless_ports::source_control::PolicyScope;
 use moatless_types::source_control::PolicyCapability;
+use moatless_workspace_types::config::GitHubPolicy;
 use moatless_workspace_types::repository::{
     Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
@@ -68,7 +68,7 @@ pub(crate) fn scope(capabilities: &[PolicyCapability]) -> PolicyScope {
     let placed = github_repository("soaplabs/moatless", Some("develop"));
     super::scope::build(
         [&placed],
-        Some(&GitHubPolicyGrant {
+        Some(&GitHubPolicy {
             capabilities: capabilities.to_vec(),
             extra_repos: vec!["soaplabs/extra".to_string()],
         }),

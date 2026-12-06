@@ -6,63 +6,36 @@ use std::sync::Arc;
 use moatless_types::access_control::ScopeContext;
 use moatless_workspace_types::workspace::{ScriptConfig, checkout_mount_names};
 
+use super::catalog::WorkspaceCatalog;
 use super::dao::WorkspaceDao;
-use super::grants::WorkspaceGrants;
 use super::models::{CheckoutPlacementRow, ListedWorkspace, PlacedCheckout, WorkspaceRepo};
-#[cfg(any(test, feature = "test-support"))]
-use super::models::{UpdateOutcome, Workspace, WorkspacePatch};
 
-/// The `workspaces` and `workspace_repos` tables, as a host and this crate's
-/// own routes reach them.
+/// The workspace catalog, as a host and this crate's own routes reach it.
 ///
-/// The store stays private to this crate; a peer band that resolves a workspace
-/// to run a Sandbox takes [`moatless_workspace_ports::WorkspaceResolver`]
-/// instead.
+/// A peer band that resolves a workspace to run a Sandbox takes
+/// [`moatless_workspace_ports::WorkspaceResolver`] instead.
 pub struct Workspaces {
-    store: Arc<dyn WorkspaceDao>,
-    /// `None` reports no Workspace's granted profile.
-    grants: Option<Arc<WorkspaceGrants>>,
+    catalog: Arc<WorkspaceCatalog>,
 }
 
 impl Workspaces {
-    pub(crate) fn new(store: Arc<dyn WorkspaceDao>, grants: Option<Arc<WorkspaceGrants>>) -> Self {
-        Self { store, grants }
+    pub(crate) fn new(catalog: Arc<WorkspaceCatalog>) -> Self {
+        Self { catalog }
     }
 
-    /// The store, for this crate's own handlers and mutations.
+    /// The store, for this crate's own handlers.
     pub(crate) fn store(&self) -> &dyn WorkspaceDao {
-        self.store.as_ref()
+        self.catalog.as_ref()
     }
 
-    /// The sandbox profile each of `workspaces`' identity grants names, by
-    /// Workspace id; an id with none is absent.
-    pub(crate) async fn granted_profiles(
-        &self,
-        workspaces: &[super::models::Workspace],
-    ) -> Result<std::collections::HashMap<String, String>, sqlx::Error> {
-        let Some(grants) = &self.grants else {
-            return Ok(std::collections::HashMap::new());
-        };
-        Ok(grants
-            .grants_for_rows(workspaces)
-            .await?
-            .into_iter()
-            .filter_map(|(id, grant)| Some((id, grant?.profile?)))
-            .collect())
+    /// The catalog itself.
+    pub fn catalog(&self) -> &Arc<WorkspaceCatalog> {
+        &self.catalog
     }
 
-    /// The sandbox profile `workspace`'s identity grant names, if any.
-    pub(crate) async fn granted_profile(
-        &self,
-        workspace: &super::models::Workspace,
-    ) -> Result<Option<String>, sqlx::Error> {
-        let Some(grants) = &self.grants else {
-            return Ok(None);
-        };
-        Ok(grants
-            .grant_for_row(workspace)
-            .await?
-            .and_then(|grant| grant.profile))
+    /// The sandbox profile the Workspace `id`'s entry names, if any.
+    pub(crate) fn profile(&self, id: &str) -> Option<String> {
+        self.catalog.get(id)?.config.profile.clone()
     }
 
     /// The workspace's primary repo placement, falling back to the
@@ -71,7 +44,7 @@ impl Workspaces {
         &self,
         workspace_id: &str,
     ) -> Result<Option<WorkspaceRepo>, sqlx::Error> {
-        self.store.find_primary_repo(workspace_id).await
+        self.catalog.find_primary_repo(workspace_id).await
     }
 
     /// The repository a Workspace's branch picker lists. See
@@ -81,7 +54,7 @@ impl Workspaces {
         ctx: &ScopeContext,
         workspace_id: &str,
     ) -> Result<Option<String>, sqlx::Error> {
-        self.store
+        self.catalog
             .readable_primary_repository(ctx, workspace_id)
             .await
     }
@@ -92,7 +65,7 @@ impl Workspaces {
         ctx: &ScopeContext,
         workspace_id: &str,
     ) -> Result<Vec<String>, sqlx::Error> {
-        self.store.readable_repositories(ctx, workspace_id).await
+        self.catalog.readable_repositories(ctx, workspace_id).await
     }
 
     /// See [`WorkspaceDao::scripts_unscoped`], whose precondition binds every
@@ -101,7 +74,7 @@ impl Workspaces {
         &self,
         workspace_id: &str,
     ) -> Result<Option<Vec<ScriptConfig>>, sqlx::Error> {
-        self.store.scripts_unscoped(workspace_id).await
+        self.catalog.scripts_unscoped(workspace_id).await
     }
 
     /// Where a sandbox clones each repository the Workspace places, primary
@@ -113,7 +86,7 @@ impl Workspaces {
         workspace_id: &str,
     ) -> Result<Vec<PlacedCheckout>, sqlx::Error> {
         if self
-            .store
+            .catalog
             .readable_repositories(ctx, workspace_id)
             .await?
             .is_empty()
@@ -121,7 +94,7 @@ impl Workspaces {
             return Ok(Vec::new());
         }
         let rows = self
-            .store
+            .catalog
             .find_checkout_placements(&[workspace_id.to_string()])
             .await?;
         Ok(placed_checkouts(rows)
@@ -138,7 +111,7 @@ impl Workspaces {
         also_include: &[String],
     ) -> Result<Vec<ListedWorkspace>, sqlx::Error> {
         let mut listed = self
-            .store
+            .catalog
             .list_readable_including(ctx, also_include)
             .await?;
         let readable: Vec<String> = listed
@@ -146,7 +119,8 @@ impl Workspaces {
             .filter(|row| row.readable)
             .map(|row| row.workspace.id.clone())
             .collect();
-        let mut checkouts = placed_checkouts(self.store.find_checkout_placements(&readable).await?);
+        let mut checkouts =
+            placed_checkouts(self.catalog.find_checkout_placements(&readable).await?);
         for row in listed.iter_mut().filter(|row| row.readable) {
             row.checkouts = checkouts.remove(&row.workspace.id).unwrap_or_default();
         }
@@ -187,39 +161,41 @@ fn placed_checkouts(rows: Vec<CheckoutPlacementRow>) -> HashMap<String, Vec<Plac
         .collect()
 }
 
-/// The surface a consumer's PostgreSQL tests seed and read a workspace through.
+/// The surface a consumer's tests seed and read a workspace through.
 #[cfg(any(test, feature = "test-support"))]
 impl Workspaces {
-    pub async fn insert_workspace(&self, row: &Workspace) -> Result<(), sqlx::Error> {
-        self.store.insert_workspace(row).await
+    /// See [`WorkspaceCatalog::seed`].
+    #[expect(
+        clippy::unused_async,
+        reason = "keeps the shape of the store write it replaced"
+    )]
+    pub async fn insert_workspace(
+        &self,
+        row: &super::models::Workspace,
+    ) -> Result<(), sqlx::Error> {
+        self.catalog.seed(row.clone(), Vec::new());
+        Ok(())
     }
 
     pub async fn find_by_id(
         &self,
         id: &str,
         ctx: &ScopeContext,
-    ) -> Result<Option<Workspace>, sqlx::Error> {
-        self.store.find_by_id(id, ctx).await
+    ) -> Result<Option<super::models::Workspace>, sqlx::Error> {
+        self.catalog.find_by_id(id, ctx).await
     }
 
+    /// See [`WorkspaceCatalog::seed_repo`].
+    #[expect(
+        clippy::unused_async,
+        reason = "keeps the shape of the store write it replaced"
+    )]
     pub async fn add_repo(
         &self,
         row: &WorkspaceRepo,
-        ctx: &ScopeContext,
+        _ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
-        self.store.add_repo(row, ctx).await
-    }
-
-    pub async fn update(
-        &self,
-        id: &str,
-        patch: &WorkspacePatch,
-        ctx: &ScopeContext,
-    ) -> Result<UpdateOutcome, sqlx::Error> {
-        self.store.update(id, patch, ctx).await
-    }
-
-    pub async fn soft_delete(&self, id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
-        self.store.soft_delete(id, ctx).await
+        self.catalog.seed_repo(row.clone());
+        Ok(true)
     }
 }
