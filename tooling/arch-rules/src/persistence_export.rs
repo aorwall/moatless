@@ -187,12 +187,7 @@ pub const CONCERNS: &[Concern] = &[
         name: "adapter apps",
         owner: "moatless-identity",
         roots: &[],
-        tables: &[
-            "adapter_app_audit_events",
-            "adapter_app_migrations",
-            "adapter_app_secrets",
-            "adapter_apps",
-        ],
+        tables: &["adapter_app_audit_events", "adapter_app_migrations"],
         slice: 6,
     },
     Concern {
