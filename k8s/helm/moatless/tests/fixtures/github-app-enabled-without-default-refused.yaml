@@ -1,0 +1,11 @@
+# fail: auth.githubApp.enabled needs the `default` App
+auth:
+  githubApp:
+    enabled: true
+connections:
+  - key: github
+    provider: github
+    apps:
+      - key: reviewer
+        appId: 1
+        privateKeySecretRef: {key: K}

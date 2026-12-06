@@ -1301,3 +1301,89 @@ the env var backend-deployment.yaml fills from that Secret.
 {{- end -}}
 {{- toJson $users -}}
 {{- end -}}
+
+{{/*
+The `apps` of every `connections` entry with `provider: github`, as
+DECLARED_GITHUB_APPS_JSON: each `*SecretRef` becomes the name of the env var
+"moatless.declaredGitHubAppsEnv" fills from that Secret.
+*/}}
+{{- define "moatless.declaredGitHubAppsJson" -}}
+{{- $apps := list -}}
+{{- range $c, $connection := .Values.connections -}}
+{{- if eq $connection.provider "github" -}}
+{{- range $i, $app := $connection.apps -}}
+{{- $at := printf "connections[%d].apps[%d]" $c $i -}}
+{{- if not $app.key -}}
+{{- fail (printf "%s needs a key" $at) -}}
+{{- end -}}
+{{- if not (and $app.privateKeySecretRef $app.privateKeySecretRef.key) -}}
+{{- fail (printf "%s (`%s`) needs privateKeySecretRef: {key, name}" $at $app.key) -}}
+{{- end -}}
+{{- $client := or $app.clientIdSecretRef $app.clientSecretSecretRef -}}
+{{- if and $client (ne $app.key "default") -}}
+{{- fail (printf "%s (`%s`) sets clientIdSecretRef or clientSecretSecretRef, which only `default`, the App people sign in through, may" $at $app.key) -}}
+{{- end -}}
+{{- if and $client (not (and $app.clientIdSecretRef $app.clientIdSecretRef.key $app.clientSecretSecretRef $app.clientSecretSecretRef.key)) -}}
+{{- fail (printf "%s (`default`) needs both clientIdSecretRef and clientSecretSecretRef, or neither" $at) -}}
+{{- end -}}
+{{- $suffix := printf "%d_%d" $c $i -}}
+{{- $entry := dict "key" $app.key "appId" (int64 $app.appId) "privateKeyEnv" (printf "DECLARED_GITHUB_APP_KEY_%s" $suffix) -}}
+{{- if $client -}}
+{{- $_ := set $entry "clientIdEnv" (printf "DECLARED_GITHUB_APP_CLIENT_ID_%s" $suffix) -}}
+{{- $_ := set $entry "clientSecretEnv" (printf "DECLARED_GITHUB_APP_CLIENT_SECRET_%s" $suffix) -}}
+{{- end -}}
+{{- with $app.defaultInstallationId -}}
+{{- $_ := set $entry "defaultInstallationId" (int64 .) -}}
+{{- end -}}
+{{- $apps = append $apps $entry -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- toJson $apps -}}
+{{- end -}}
+
+{{/*
+The env vars DECLARED_GITHUB_APPS_JSON names, one per secret ref. A ref
+without `name` reads the chart's own Secret.
+*/}}
+{{- define "moatless.declaredGitHubAppsEnv" -}}
+{{- $secret := include "moatless.secretsName" . -}}
+{{- range $c, $connection := .Values.connections -}}
+{{- if eq $connection.provider "github" -}}
+{{- range $i, $app := $connection.apps -}}
+{{- range $prefix, $ref := dict "KEY" $app.privateKeySecretRef "CLIENT_ID" $app.clientIdSecretRef "CLIENT_SECRET" $app.clientSecretSecretRef }}
+{{- if $ref }}
+- name: {{ printf "DECLARED_GITHUB_APP_%s_%d_%d" $prefix $c $i }}
+  valueFrom:
+    secretKeyRef:
+      name: {{ $ref.name | default $secret | quote }}
+      key: {{ $ref.key | quote }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- end -}}
+
+{{/*
+Whether any `connections` entry with `provider: github` declares an App.
+*/}}
+{{- define "moatless.hasGitHubApps" -}}
+{{- range .Values.connections -}}
+{{- if and (eq .provider "github") .apps -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+Whether the `provider: github` entry of `connections` declares the `default`
+App with a client, which sign-in and account linking use.
+*/}}
+{{- define "moatless.hasLoginGitHubApp" -}}
+{{- range .Values.connections -}}
+{{- if eq .provider "github" -}}
+{{- range .apps -}}
+{{- if and (eq .key "default") .clientIdSecretRef -}}true{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}
+{{- end -}}

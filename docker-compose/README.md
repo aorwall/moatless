@@ -212,10 +212,17 @@ API key.
 Or enable GitHub App login:
 ```bash
 AUTH_PROVIDER=github_app
+DECLARED_GITHUB_APPS_JSON=[{"key":"default","appId":123456,"privateKeyEnv":"GITHUB_APP_PRIVATE_KEY","clientIdEnv":"GITHUB_APP_CLIENT_ID","clientSecretEnv":"GITHUB_APP_CLIENT_SECRET"}]
+GITHUB_APP_PRIVATE_KEY="<the App's PEM private key, newlines written as \n>"
 GITHUB_APP_CLIENT_ID=your_client_id
 GITHUB_APP_CLIENT_SECRET=your_client_secret
 GITHUB_APP_CALLBACK_URL=http://localhost:8080/api/v1/auth/github-app/callback
 ```
+
+Every GitHub App is an entry in `DECLARED_GITHUB_APPS_JSON`; `default` is the
+one people sign in through. `GITHUB_APP_ID` and
+`GITHUB_APP_DEFAULT_INSTALLATION_ID` are retired: the backend refuses to start
+while either is set, and names the entry that replaces them.
 
 Create a GitHub App at: https://github.com/settings/apps/new
 

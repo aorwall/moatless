@@ -547,6 +547,8 @@ impl Config {
 
         let declared_users = crate::declared_users::parse(env_opt("DECLARED_USERS_JSON"))?;
         let declared_passwords = crate::declared_users::passwords(&declared_users, env_opt)?;
+        let declared_github_apps =
+            crate::declared_github_apps::parse(env_opt("DECLARED_GITHUB_APPS_JSON"), env_opt)?;
 
         let config = Self {
             server: ServerConfig {
@@ -729,19 +731,13 @@ impl Config {
                 admin_password: env_opt("ADMIN_PASSWORD"),
                 declared_users,
                 declared_passwords,
+                declared_github_apps,
                 break_glass_enabled: env_bool("AUTH_BREAK_GLASS_ENABLED", false),
                 cache_ttl_secs: env_or("AUTH_CACHE_TTL_SECS", 30),
                 session_jwt_secret: env_opt("SESSION_JWT_SECRET"),
                 test_api_key: env_opt("TEST_API_KEY").map(|s| s.trim().to_string()),
 
-                github_app_client_id: env_opt("GITHUB_APP_CLIENT_ID"),
-                github_app_client_secret: env_opt("GITHUB_APP_CLIENT_SECRET"),
                 github_app_callback_url: env_opt("GITHUB_APP_CALLBACK_URL"),
-                github_app_id: env_opt("GITHUB_APP_ID").and_then(|v| v.parse().ok()),
-                github_app_private_key: env_opt("GITHUB_APP_PRIVATE_KEY")
-                    .map(|s| s.replace("\\n", "\n")),
-                github_app_default_installation_id: env_opt("GITHUB_APP_DEFAULT_INSTALLATION_ID")
-                    .and_then(|v| v.parse().ok()),
             },
 
             s3: S3Config {
@@ -897,14 +893,15 @@ impl Config {
         }
 
         if self.auth.provider == AuthProvider::GitHubApp {
-            if self.auth.github_app_client_id.is_none() {
+            if self
+                .auth
+                .login_github_app()
+                .is_none_or(|app| app.client_id.is_none())
+            {
                 return Err(ConfigError::Invalid(
-                    "GITHUB_APP_CLIENT_ID required when AUTH_PROVIDER=github_app".into(),
-                ));
-            }
-            if self.auth.github_app_client_secret.is_none() {
-                return Err(ConfigError::Invalid(
-                    "GITHUB_APP_CLIENT_SECRET required when AUTH_PROVIDER=github_app".into(),
+                    "AUTH_PROVIDER=github_app needs a `default` entry in DECLARED_GITHUB_APPS_JSON \
+                     (Helm: connections[provider=github].apps) with clientIdEnv and clientSecretEnv"
+                        .into(),
                 ));
             }
             if self.auth.github_app_callback_url.is_none() {
@@ -1232,16 +1229,12 @@ impl Config {
                 admin_password: None,
                 declared_users: Vec::new(),
                 declared_passwords: Default::default(),
+                declared_github_apps: Vec::new(),
                 break_glass_enabled: false,
                 cache_ttl_secs: 0,
                 session_jwt_secret: Some("test-session-secret".into()),
                 test_api_key: None,
-                github_app_client_id: None,
-                github_app_client_secret: None,
                 github_app_callback_url: None,
-                github_app_id: None,
-                github_app_private_key: None,
-                github_app_default_installation_id: None,
             },
             s3: S3Config {
                 bucket_name: None,

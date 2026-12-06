@@ -1,0 +1,4 @@
+# fail: auth.githubApp.defaultInstallationId moved: move it to the `default` App
+auth:
+  githubApp:
+    defaultInstallationId: "121329575"

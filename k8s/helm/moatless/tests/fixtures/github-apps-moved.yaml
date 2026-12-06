@@ -1,0 +1,6 @@
+# fail: auth.githubApps is connections[].apps
+auth:
+  githubApps:
+    - key: reviewer
+      appId: 1
+      privateKeySecretRef: {key: K}

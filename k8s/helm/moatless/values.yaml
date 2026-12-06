@@ -653,7 +653,8 @@ auth:
     autoProvision: true
     autoLinkVerifiedEmail: true
     allowedDomains: []
-  # -- GitHub App settings (fine-grained permissions and refreshable user tokens)
+  # -- GitHub App sign-in and account-link route. The App itself, its id and
+  # its secrets, is the `default` App of the github entry in `connections`.
   githubApp:
     enabled: false
     callbackUrl: ""
@@ -667,10 +668,6 @@ auth:
     allowAnyGitHubUser: false
     # -- Refuse GitHub personal access tokens, so every GitHub call goes through the App.
     patsDisabled: false
-    # -- GitHub App numeric ID (from App settings page)
-    appId: ""
-    # -- Default installation ID for server-to-server operations
-    defaultInstallationId: ""
   # -- Auth0 OAuth settings
   auth0:
     enabled: false
@@ -689,6 +686,18 @@ auth:
   # sign-in or break-glass.
   # Example: [{identity: "github|12345", role: admin, providerIds: {slack: U012AB}}]
   users: []
+
+# -- External systems Moatless talks to, one entry each. Today only a
+# `provider: github` entry's `apps` is read, rendered as
+# DECLARED_GITHUB_APPS_JSON. Each App sets `key` (what `bot: {appKey}` and
+# loop config name), `appId`, `privateKeySecretRef: {key, name}` holding its
+# PEM signing key, and optional `defaultInstallationId`; a ref without `name`
+# reads the chart's Secret. `default` is the App people sign in and link their
+# account through, and alone may set `clientIdSecretRef` and
+# `clientSecretSecretRef`. `moat github-app` cannot register, rotate or remove
+# a declared App.
+# Example: [{key: github, provider: github, apps: [{key: default, appId: 123456, privateKeySecretRef: {key: GITHUB_APP_PRIVATE_KEY}, clientIdSecretRef: {key: GITHUB_APP_CLIENT_ID}, clientSecretSecretRef: {key: GITHUB_APP_CLIENT_SECRET}}]}]
+connections: []
 
 # Database configuration (PostgreSQL required)
 database:

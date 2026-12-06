@@ -180,8 +180,8 @@ const GITHUB_APP_AUTH_KEYS: &[KeySpec] = &[
     },
     KeySpec {
         key: "GITHUB_APP_PRIVATE_KEY",
-        required: false,
-        hint: "GitHub App private key PEM for installation access",
+        required: true,
+        hint: "GitHub App private key PEM, which the github connection's `default` App names",
         secret: true,
     },
 ];

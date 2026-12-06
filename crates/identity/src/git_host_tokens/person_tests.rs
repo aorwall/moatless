@@ -12,7 +12,6 @@ use axum::routing::{get, post};
 
 use super::*;
 use crate::auth::github::registry::GitHubAppRegistry;
-use crate::auth::github::service::GitHubAppService;
 use crate::auth::provider_token_auth_dao::MockProviderTokenAuthDao;
 use crate::auth::test_support::{StubProviderTokens, github_row};
 use crate::secret::test_support::service_with;
@@ -106,14 +105,13 @@ async fn issuer(people: &[(&str, ProviderToken)]) -> (GitHostTokens, Requests) {
         client_secret: None,
         default_installation_id: None,
     };
-    let app = GitHubAppService::from_app_config(
-        &config,
-        &base,
-        moatless_core::config::HttpConfig::default().github,
-    )
-    .expect("test key parses");
+    // People sign in through `default`; `bot` is installed as `review-bot`.
+    let login = GitHubAppConfig {
+        key: moatless_types::auth::GITHUB_LOGIN_APP_KEY.to_string(),
+        ..config.clone()
+    };
     let registry = GitHubAppRegistry::new(
-        Some(Arc::new(app)),
+        &[login, config],
         None,
         None,
         base,

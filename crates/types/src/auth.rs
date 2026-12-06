@@ -121,6 +121,9 @@ pub struct AuthConfig {
     /// The password each `passwordEnv` names, by the entry's sign-in key. Set
     /// only when that account is first created.
     pub declared_passwords: std::collections::BTreeMap<String, String>,
+    /// The GitHub Apps Helm's `connections[provider=github].apps` declares
+    /// (env: `DECLARED_GITHUB_APPS_JSON`), each with its secrets read.
+    pub declared_github_apps: Vec<GitHubAppConfig>,
     /// Register the unadvertised administrator-only password login route.
     pub break_glass_enabled: bool,
     /// Auth cache TTL in seconds (default: 30).
@@ -133,21 +136,9 @@ pub struct AuthConfig {
     /// No OAuth login required.
     pub test_api_key: Option<String>,
 
-    // --- GitHub App (user authorization flow) ---
-    /// GitHub App client ID (from App settings, different from OAuth App).
-    pub github_app_client_id: Option<String>,
-    /// GitHub App client secret.
-    pub github_app_client_secret: Option<String>,
-    /// GitHub App OAuth callback URL.
+    /// GitHub App OAuth callback URL. The client credentials it pairs with
+    /// are the [`GITHUB_LOGIN_APP_KEY`] entry's in `declared_github_apps`.
     pub github_app_callback_url: Option<String>,
-
-    // --- GitHub App (installation token flow) ---
-    /// GitHub App numeric ID.
-    pub github_app_id: Option<u64>,
-    /// PEM-encoded private key for signing App JWTs.
-    pub github_app_private_key: Option<String>,
-    /// Default installation ID for server-to-server operations.
-    pub github_app_default_installation_id: Option<u64>,
 }
 
 impl AuthConfig {
@@ -172,11 +163,19 @@ impl AuthConfig {
     /// *login* and *connect* go through it, so a deployment using another
     /// sign-in method can still offer GitHub access without a PAT.
     pub fn github_app_oauth(&self) -> Option<(&str, &str, &str)> {
+        let app = self.login_github_app()?;
         Some((
-            self.github_app_client_id.as_deref()?,
-            self.github_app_client_secret.as_deref()?,
+            app.client_id.as_deref()?,
+            app.client_secret.as_deref()?,
             self.github_app_callback_url.as_deref()?,
         ))
+    }
+
+    /// The declared App under [`GITHUB_LOGIN_APP_KEY`], if any.
+    pub fn login_github_app(&self) -> Option<&GitHubAppConfig> {
+        self.declared_github_apps
+            .iter()
+            .find(|app| app.key == GITHUB_LOGIN_APP_KEY)
     }
 }
 
@@ -208,6 +207,10 @@ impl fmt::Debug for OidcConfig {
             .finish()
     }
 }
+
+/// The App key of the GitHub App people sign in and connect their account
+/// through; only this App carries OAuth client credentials.
+pub const GITHUB_LOGIN_APP_KEY: &str = "default";
 
 /// One GitHub App registration, used by the `GitHubAppRegistry`.
 #[derive(Clone, Deserialize)]
@@ -334,6 +337,7 @@ impl fmt::Debug for AuthConfig {
             )
             .field("declared_users", &self.declared_users.len())
             .field("declared_passwords", &self.declared_passwords.len())
+            .field("declared_github_apps", &self.declared_github_apps)
             .field("break_glass_enabled", &self.break_glass_enabled)
             .field(
                 "session_jwt_secret",
@@ -343,21 +347,7 @@ impl fmt::Debug for AuthConfig {
                 "test_api_key",
                 &self.test_api_key.as_ref().map(|_| "[REDACTED]"),
             )
-            .field("github_app_client_id", &self.github_app_client_id)
-            .field(
-                "github_app_client_secret",
-                &self.github_app_client_secret.as_ref().map(|_| "[REDACTED]"),
-            )
             .field("github_app_callback_url", &self.github_app_callback_url)
-            .field("github_app_id", &self.github_app_id)
-            .field(
-                "github_app_private_key",
-                &self.github_app_private_key.as_ref().map(|_| "[REDACTED]"),
-            )
-            .field(
-                "github_app_default_installation_id",
-                &self.github_app_default_installation_id,
-            )
             .finish()
     }
 }

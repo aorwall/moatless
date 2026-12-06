@@ -1,0 +1,5 @@
+# fail: auth.githubApp.appId moved: move it to the `default` App of the `provider: github` entry in connections
+auth:
+  githubApp:
+    enabled: true
+    appId: "3272279"

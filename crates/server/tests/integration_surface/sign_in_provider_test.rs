@@ -27,8 +27,14 @@ fn router(pool: &PgPool, provider: AuthProvider) -> Router {
     let mut config = crate::common::test_config();
     config.auth.provider = provider;
     config.auth.break_glass_enabled = true;
-    config.auth.github_app_client_id = Some("Iv1.test".into());
-    config.auth.github_app_client_secret = Some("test-secret".into());
+    config.auth.declared_github_apps = vec![moatless_types::auth::GitHubAppConfig {
+        key: "default".into(),
+        app_id: 1,
+        private_key: "not parsed by this test".into(),
+        client_id: Some("Iv1.test".into()),
+        client_secret: Some("test-secret".into()),
+        default_installation_id: None,
+    }];
     config.auth.github_app_callback_url =
         Some("http://localhost:8080/api/v1/auth/github-app/callback".into());
     compose(pool.clone(), &config, None)

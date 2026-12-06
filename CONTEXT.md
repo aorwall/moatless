@@ -383,10 +383,12 @@ _Avoid_: provider settings, integration App, bare "App"
 **GitHub App**:
 A machine identity registered at GitHub, holding a signing key this installation
 stores, from which short-lived tokens are minted per account it is installed on.
-One is configured by the deployment and used for signing in; the rest are
-registered by admins so work can run as a bot. Referenced by its App key — the
-short stable name chosen at registration, which an Adapter connection and a Bot
-user both point at.
+The deployment declares them in its Helm values (`connections[provider=github].apps`), and admins
+may register more. The one under App key `default` is the one people sign in
+and link their account through; the rest let work run as a bot. A declared
+App key wins over a registered one. Referenced by its
+App key — the short stable name chosen at declaration or registration, which
+an Adapter connection and a Bot user both point at.
 A driver signed in through the configured App writes as it: every push, commit,
 `gh` write and adapter write a Task makes to a repository the App is installed
 on shows the App as its actor, with the driver credited, and falls back to the

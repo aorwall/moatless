@@ -48,6 +48,16 @@ auth:
     enabled: true
     callbackUrl: https://moatless.example.com/api/v1/auth/github-app/callback
 
+connections:
+  - key: github
+    provider: github
+    apps:
+      - key: default
+        appId: "123456"
+        privateKeySecretRef: {key: GITHUB_APP_PRIVATE_KEY}
+        clientIdSecretRef: {key: GITHUB_APP_CLIENT_ID}
+        clientSecretSecretRef: {key: GITHUB_APP_CLIENT_SECRET}
+
 postgres:
   enabled: false
 

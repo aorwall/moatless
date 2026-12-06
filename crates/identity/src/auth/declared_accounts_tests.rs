@@ -31,7 +31,7 @@ fn oidc_auth(users: &str) -> AuthConfig {
 
 fn no_apps() -> GitHubAppRegistry {
     GitHubAppRegistry::new(
-        None,
+        &[],
         None,
         None,
         moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),

@@ -1,0 +1,10 @@
+# fail: connections[0].apps[0] (`reviewer`) sets clientIdSecretRef or clientSecretSecretRef, which only `default`
+connections:
+  - key: github
+    provider: github
+    apps:
+      - key: reviewer
+        appId: 1
+        privateKeySecretRef: {key: K}
+        clientIdSecretRef: {key: C}
+        clientSecretSecretRef: {key: S}

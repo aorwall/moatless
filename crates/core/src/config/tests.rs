@@ -176,13 +176,37 @@ fn declare_admin(config: &mut Config, identity: &str) {
     }];
 }
 
+fn login_app() -> moatless_types::auth::GitHubAppConfig {
+    moatless_types::auth::GitHubAppConfig {
+        key: "default".into(),
+        app_id: 1,
+        private_key: "pem".into(),
+        client_id: Some("id".into()),
+        client_secret: Some("super_secret_123".into()),
+        default_installation_id: None,
+    }
+}
+
+fn declare_login_app(config: &mut Config) {
+    config.auth.declared_github_apps = vec![login_app()];
+}
+
+#[test]
+fn validate_github_app_sign_in_without_a_login_app_fails() {
+    let mut config = minimal_config();
+    config.auth.provider = AuthProvider::GitHubApp;
+    config.auth.github_app_callback_url = Some("https://example.com/callback".into());
+    declare_admin(&mut config, "github|1");
+    let err = config.validate().unwrap_err();
+    assert!(err.to_string().contains("`default` entry"), "{err}");
+}
+
 #[test]
 fn validate_production_with_auth_provider_passes() {
     let mut config = minimal_config();
     config.auth.is_production = true;
     config.auth.provider = AuthProvider::GitHubApp;
-    config.auth.github_app_client_id = Some("id".into());
-    config.auth.github_app_client_secret = Some("secret".into());
+    declare_login_app(&mut config);
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
     config.sandbox.task_token_keys = Some("task-secret".into());
     declare_admin(&mut config, "github|1");
@@ -215,8 +239,7 @@ fn validate_without_task_token_secret_fails_outside_production_too() {
 fn validate_github_app_missing_callback_url_fails() {
     let mut config = minimal_config();
     config.auth.provider = AuthProvider::GitHubApp;
-    config.auth.github_app_client_id = Some("id".into());
-    config.auth.github_app_client_secret = Some("secret".into());
+    declare_login_app(&mut config);
     config.auth.github_app_callback_url = None;
     let err = config.validate().unwrap_err();
     assert!(err.to_string().contains("GITHUB_APP_CALLBACK_URL"));
@@ -226,8 +249,7 @@ fn validate_github_app_missing_callback_url_fails() {
 fn validate_github_app_complete_passes() {
     let mut config = minimal_config();
     config.auth.provider = AuthProvider::GitHubApp;
-    config.auth.github_app_client_id = Some("id".into());
-    config.auth.github_app_client_secret = Some("secret".into());
+    declare_login_app(&mut config);
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
     declare_admin(&mut config, "github|1");
     assert!(config.validate().is_ok());
@@ -396,7 +418,7 @@ fn validate_test_api_key_valid_passes() {
 fn auth_config_debug_redacts_secrets() {
     let config = minimal_config();
     let mut auth = config.auth;
-    auth.github_app_client_secret = Some("super_secret_123".into());
+    auth.declared_github_apps = vec![login_app()];
     auth.auth0_client_secret = Some("another_secret".into());
     auth.test_api_key = Some(format!("mvk_{}", "x".repeat(32)));
     let debug = format!("{auth:?}");

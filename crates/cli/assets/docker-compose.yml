@@ -103,12 +103,16 @@ services:
       OIDC_AUTO_LINK_VERIFIED_EMAIL: ${OIDC_AUTO_LINK_VERIFIED_EMAIL:-true}
       OIDC_ALLOWED_DOMAINS: ${OIDC_ALLOWED_DOMAINS:-}
 
-      # GitHub App user auth and installation access (optional)
+      # GitHub Apps (optional): DECLARED_GITHUB_APPS_JSON lists every App, and
+      # its `default` entry names the GITHUB_APP_* secrets below.
+      DECLARED_GITHUB_APPS_JSON: ${DECLARED_GITHUB_APPS_JSON:-}
       GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
       GITHUB_APP_CALLBACK_URL: ${GITHUB_APP_CALLBACK_URL:-}
-      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_PRIVATE_KEY: ${GITHUB_APP_PRIVATE_KEY:-}
+      # Retired: forwarded only so the backend refuses them with the
+      # DECLARED_GITHUB_APPS_JSON line that replaces them.
+      GITHUB_APP_ID: ${GITHUB_APP_ID:-}
       GITHUB_APP_DEFAULT_INSTALLATION_ID: ${GITHUB_APP_DEFAULT_INSTALLATION_ID:-}
       GITHUB_REQUIRED_ORG: ${GITHUB_REQUIRED_ORG:-}
       GITHUB_PATS_DISABLED: ${GITHUB_PATS_DISABLED:-false}

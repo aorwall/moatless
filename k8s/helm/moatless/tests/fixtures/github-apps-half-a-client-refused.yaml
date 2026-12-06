@@ -1,0 +1,9 @@
+# fail: needs both clientIdSecretRef and clientSecretSecretRef
+connections:
+  - key: github
+    provider: github
+    apps:
+      - key: default
+        appId: 1
+        privateKeySecretRef: {key: K}
+        clientIdSecretRef: {key: C}

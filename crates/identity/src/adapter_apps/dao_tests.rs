@@ -69,7 +69,7 @@ fn cipher() -> Arc<dyn SecretCipher> {
 /// A registry with no login App, so every lookup goes to storage.
 fn registry(pool: &PgPool) -> GitHubAppRegistry {
     GitHubAppRegistry::new(
-        None,
+        &[],
         Some(Arc::new(PgAdapterAppDao(pool.clone()))),
         Some(cipher()),
         stub_github(),

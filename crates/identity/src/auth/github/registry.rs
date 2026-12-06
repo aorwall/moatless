@@ -1,10 +1,11 @@
 //! Lookup for configured GitHub Apps, keyed by App key.
 //!
-//! The login App is registered under [`GitHubAppService::DEFAULT_KEY`]. Bot
-//! Apps live in [`crate::adapter_apps::dao`]; this registry reads them fresh
-//! on each use and caches only what an App *has obtained from GitHub* (tokens,
-//! installation ids, bot identity) against its stored record — editing an App
-//! discards only that App's tokens.
+//! Apps are declared in Helm (`connections[provider=github].apps`), the login App among them
+//! under [`GITHUB_LOGIN_APP_KEY`], or live in [`crate::adapter_apps::dao`]; a
+//! declared key always wins over a stored row.
+//! Stored Apps are read fresh on each use, caching only what an App *has
+//! obtained from GitHub* (tokens, installation ids, bot identity) against its
+//! stored record — editing an App discards only that App's tokens.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -16,6 +17,7 @@ use crate::adapter_apps::dao::{AdapterAppDao, GitHubAppRecord};
 use crate::auth::error::AuthError;
 use crate::auth::github::service::GitHubAppService;
 use crate::secret::service::SecretCipher;
+use moatless_types::auth::{GITHUB_LOGIN_APP_KEY, GitHubAppConfig};
 use moatless_types::http::HttpTimeouts;
 
 /// A live App service, and which stored record it was built from.
@@ -32,8 +34,10 @@ struct CachedApp {
 
 /// Lookup for every GitHub App this installation can use.
 pub struct GitHubAppRegistry {
-    /// The deployment-configured login App, if configured.
-    login_app: Option<Arc<GitHubAppService>>,
+    /// Apps declared in Helm, by key. `None` is a declared App whose signing
+    /// key does not parse: it answers with an error rather than falling
+    /// through to a stored row under the same key.
+    declared: HashMap<String, Option<Arc<GitHubAppService>>>,
     /// Durable state for admin-registered Apps. Absent in minimal wiring (no
     /// database), where only the login App exists.
     store: Option<Arc<dyn AdapterAppDao>>,
@@ -54,7 +58,7 @@ pub struct GitHubAppRegistry {
 impl Default for GitHubAppRegistry {
     fn default() -> Self {
         Self::new(
-            None,
+            &[],
             None,
             None,
             moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
@@ -64,25 +68,70 @@ impl Default for GitHubAppRegistry {
 }
 
 impl GitHubAppRegistry {
-    /// Builds the registry.
-    ///
-    /// The login App is supplied by the caller since it's deployment
-    /// configuration that can't change afterward; everything else comes from
-    /// `store` at the moment it's asked for.
+    /// Builds the registry over the Apps `declared` in
+    /// `AuthConfig::declared_github_apps`, which can't change afterward, and
+    /// `store`, read at the moment an App is asked for.
     pub(crate) fn new(
-        login_app: Option<Arc<GitHubAppService>>,
+        declared: &[GitHubAppConfig],
         store: Option<Arc<dyn AdapterAppDao>>,
         cipher: Option<Arc<dyn SecretCipher>>,
         api_base: String,
         http: HttpTimeouts,
     ) -> Self {
-        Self {
-            login_app,
+        let mut registry = Self {
+            declared: HashMap::new(),
             store,
             cipher,
             cache: RwLock::new(HashMap::new()),
             api_base,
             http,
+        };
+        for app in declared {
+            let service = GitHubAppService::from_app_config(app, &registry.api_base, registry.http);
+            if service.is_none() {
+                tracing::error!(
+                    app_key = %app.key,
+                    "The signing key declared for this GitHub App in connections[provider=github].apps does not parse; \
+                     the App will refuse every use"
+                );
+            }
+            registry
+                .declared
+                .insert(app.key.clone(), service.map(Arc::new));
+        }
+        registry
+    }
+
+    /// Whether `key` names an App declared in Helm, which no admin command
+    /// may register, rotate or remove.
+    pub fn is_declared(&self, key: &str) -> bool {
+        self.declared.contains_key(key)
+    }
+
+    /// Warn once per stored registration whose key Helm now declares: the row
+    /// is ignored, and stays in the database until someone removes it by
+    /// hand.
+    pub async fn warn_shadowed_registrations(&self) {
+        let Some(store) = &self.store else {
+            return;
+        };
+        if self.declared.is_empty() {
+            return;
+        }
+        match store.list_github_apps().await {
+            Ok(records) => {
+                for record in records.iter().filter(|r| self.is_declared(&r.app_key)) {
+                    warn!(
+                        app_key = %record.app_key,
+                        stored_app_id = record.app_id,
+                        "A stored GitHub App registration is ignored because connections[provider=github].apps \
+                         declares the same key; delete its adapter_apps row"
+                    );
+                }
+            }
+            Err(error) => {
+                warn!(%error, "Could not check stored GitHub Apps against connections[provider=github].apps");
+            }
         }
     }
 
@@ -92,10 +141,12 @@ impl GitHubAppRegistry {
     /// durable state couldn't be read — an unhealthy installation, not a
     /// missing registration. Callers must not collapse the two.
     pub async fn get(&self, key: &str) -> Result<Option<Arc<GitHubAppService>>, AuthError> {
-        if let Some(login_app) = &self.login_app
-            && login_app.key() == key
-        {
-            return Ok(Some(Arc::clone(login_app)));
+        if let Some(declared) = self.declared.get(key) {
+            return declared.clone().map(Some).ok_or_else(|| {
+                AuthError::Config(format!(
+                    "The signing key declared for GitHub App '{key}' in connections[provider=github].apps does not parse"
+                ))
+            });
         }
 
         let Some(store) = &self.store else {
@@ -158,20 +209,16 @@ impl GitHubAppRegistry {
         })
     }
 
-    /// The deployment-configured login App, if configured. This is what the
-    /// sign-in path and user token refresh use.
+    /// The login App under [`GITHUB_LOGIN_APP_KEY`], when declared with a
+    /// signing key that parses. This is what the sign-in path and user token
+    /// refresh use.
     pub fn default_service(&self) -> Option<Arc<GitHubAppService>> {
-        self.login_app.clone()
+        self.declared.get(GITHUB_LOGIN_APP_KEY).cloned().flatten()
     }
 
     /// Every key currently available, login App included.
     pub async fn keys(&self) -> Result<Vec<String>, AuthError> {
-        let mut keys: Vec<String> = self
-            .login_app
-            .as_ref()
-            .map(|app| app.key().to_string())
-            .into_iter()
-            .collect();
+        let mut keys: Vec<String> = self.declared.keys().cloned().collect();
         if let Some(store) = &self.store {
             keys.extend(
                 store
@@ -193,11 +240,21 @@ impl GitHubAppRegistry {
     /// rest from the admin who needs to fix it.
     pub async fn entries(&self) -> Result<Vec<(String, Arc<GitHubAppService>)>, AuthError> {
         let mut entries: Vec<(String, Arc<GitHubAppService>)> = Vec::new();
-        if let Some(login_app) = &self.login_app {
-            entries.push((login_app.key().to_string(), Arc::clone(login_app)));
+        for (key, service) in &self.declared {
+            if let Some(service) = service {
+                entries.push((key.clone(), Arc::clone(service)));
+            } else {
+                warn!(
+                    app_key = %key,
+                    "Skipping declared GitHub App whose signing key does not parse"
+                );
+            }
         }
         if let Some(store) = &self.store {
             for record in store.list_github_apps().await? {
+                if self.is_declared(&record.app_key) {
+                    continue;
+                }
                 match self.get(&record.app_key).await {
                     Ok(Some(service)) => entries.push((record.app_key, service)),
                     Ok(None) => {}
@@ -274,7 +331,7 @@ mod tests {
         cipher: Arc<dyn SecretCipher>,
     ) -> GitHubAppRegistry {
         GitHubAppRegistry {
-            login_app: None,
+            declared: HashMap::new(),
             store: Some(store),
             cipher: Some(cipher),
             cache: RwLock::new(HashMap::new()),
@@ -390,7 +447,7 @@ mod tests {
         let cipher = cipher();
         store.put(record("reviewer", cipher.as_ref()));
         let registry = GitHubAppRegistry {
-            login_app: None,
+            declared: HashMap::new(),
             store: Some(store),
             cipher: None,
             cache: RwLock::new(HashMap::new()),
@@ -415,5 +472,59 @@ mod tests {
             panic!("an unregistered key must not resolve");
         };
         assert!(err.to_string().contains("reviewer"));
+    }
+
+    fn declared(key: &str, pem: &str) -> GitHubAppConfig {
+        GitHubAppConfig {
+            key: key.to_string(),
+            app_id: 7,
+            private_key: pem.to_string(),
+            client_id: None,
+            client_secret: None,
+            default_installation_id: None,
+        }
+    }
+
+    #[tokio::test]
+    async fn a_declared_app_wins_over_a_stored_row_under_its_key() {
+        let store = Arc::new(InMemoryAdapterAppDao::default());
+        let cipher = cipher();
+        store.put(record("reviewer", cipher.as_ref()));
+        let registry = GitHubAppRegistry::new(
+            &[declared("reviewer", TEST_PEM)],
+            Some(Arc::clone(&store) as Arc<dyn AdapterAppDao>),
+            Some(Arc::clone(&cipher)),
+            moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
+            moatless_core::config::HttpConfig::default().github,
+        );
+
+        let entries = registry.entries().await.expect("entries");
+        assert_eq!(entries.len(), 1, "the stored row is not listed beside it");
+        assert_eq!(registry.keys().await.expect("keys"), vec!["reviewer"]);
+        assert!(registry.is_declared("reviewer"));
+
+        // Served without reading the store at all.
+        *store.fail_reads.lock().expect("lock") = true;
+        assert!(registry.get("reviewer").await.expect("get").is_some());
+    }
+
+    #[tokio::test]
+    async fn a_declared_app_with_a_broken_key_refuses_rather_than_falling_through() {
+        let store = Arc::new(InMemoryAdapterAppDao::default());
+        let cipher = cipher();
+        store.put(record("reviewer", cipher.as_ref()));
+        let registry = GitHubAppRegistry::new(
+            &[declared("reviewer", "not a pem")],
+            Some(Arc::clone(&store) as Arc<dyn AdapterAppDao>),
+            Some(Arc::clone(&cipher)),
+            moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
+            moatless_core::config::HttpConfig::default().github,
+        );
+
+        let Err(err) = registry.get("reviewer").await else {
+            panic!("a declared App with a broken key must not resolve");
+        };
+        assert!(err.to_string().contains("declared"));
+        assert!(registry.entries().await.expect("entries").is_empty());
     }
 }

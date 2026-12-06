@@ -109,9 +109,12 @@ pub(super) async fn run(args: InitArgs, json_out: bool) -> Result<(), ClientErro
             .map_or("latest", |value| value.image_tag.as_str()),
     )?;
     let auth_choice = resolve_auth(args.auth)?;
-    let github_org = match auth_choice {
-        AuthChoice::GithubApp => Some(resolve_github_org(args.github_org)?),
-        AuthChoice::LocalPassword | AuthChoice::Auth0 => None,
+    let (github_org, github_app_id) = match auth_choice {
+        AuthChoice::GithubApp => (
+            Some(resolve_github_org(args.github_org)?),
+            Some(resolve_github_app_id(args.github_app_id)?),
+        ),
+        AuthChoice::LocalPassword | AuthChoice::Auth0 => (None, None),
     };
 
     let values = build_values(&ValuesInput {
@@ -123,6 +126,7 @@ pub(super) async fn run(args: InitArgs, json_out: bool) -> Result<(), ClientErro
         tag: &tag,
         auth: auth_choice,
         github_org: github_org.as_deref(),
+        github_app_id,
         handoff: handoff.as_ref(),
     });
 
@@ -252,6 +256,10 @@ struct ValuesInput<'a> {
     /// Rendered as `auth.githubApp.requiredOrg`; set whenever `auth` is
     /// [`AuthChoice::GithubApp`].
     github_org: Option<&'a str>,
+    /// Rendered as the `default` App of the github entry in `connections`; set
+    /// whenever
+    /// `auth` is [`AuthChoice::GithubApp`].
+    github_app_id: Option<u64>,
     handoff: Option<&'a InfrastructureHandoff>,
 }
 
@@ -312,6 +320,16 @@ fn resolve_github_org(explicit: Option<String>) -> Result<String, ClientError> {
         ));
     }
     Ok(org.to_string())
+}
+
+fn resolve_github_app_id(explicit: Option<u64>) -> Result<u64, ClientError> {
+    match explicit {
+        Some(id) => Ok(id),
+        None => Input::<u64>::with_theme(&ColorfulTheme::default())
+            .with_prompt("GitHub App id (from the App's settings page)")
+            .interact_text()
+            .map_err(|e| ClientError::Other(format!("Prompt failed: {e}"))),
+    }
 }
 
 async fn resolve_provider(
@@ -394,6 +412,7 @@ fn build_values(input: &ValuesInput<'_>) -> serde_json::Value {
         Provider::Generic => ("nginx", json!({})),
     };
 
+    let mut connections = json!([]);
     let mut auth_block = json!({
         "provider": "",
         "frontendUrl": format!("https://{}", input.domain),
@@ -409,6 +428,17 @@ fn build_values(input: &ValuesInput<'_>) -> serde_json::Value {
                 "callbackUrl": format!("https://{}/api/v1/auth/github-app/callback", input.domain),
                 "requiredOrg": input.github_org,
             });
+            connections = json!([{
+                "key": "github",
+                "provider": "github",
+                "apps": [{
+                    "key": "default",
+                    "appId": input.github_app_id,
+                    "privateKeySecretRef": {"key": "GITHUB_APP_PRIVATE_KEY"},
+                    "clientIdSecretRef": {"key": "GITHUB_APP_CLIENT_ID"},
+                    "clientSecretSecretRef": {"key": "GITHUB_APP_CLIENT_SECRET"},
+                }],
+            }]);
         }
         AuthChoice::Auth0 => {
             auth_block["provider"] = json!("auth0");
@@ -454,6 +484,7 @@ fn build_values(input: &ValuesInput<'_>) -> serde_json::Value {
             "traefikMiddleware": { "enabled": true },
         },
         "auth": auth_block,
+        "connections": connections,
         "database": { "urlSecretKey": "DATABASE_URL" },
         "kubernetes": {
             "enabled": true,
@@ -596,6 +627,7 @@ mod tests {
             tag: &handoff.image_tag,
             auth: AuthChoice::LocalPassword,
             github_org: None,
+            github_app_id: None,
             handoff: Some(&handoff),
         });
 
@@ -654,12 +686,23 @@ mod tests {
             tag: "latest",
             auth: AuthChoice::GithubApp,
             github_org: Some("acme"),
+            github_app_id: Some(42),
             handoff: None,
         });
 
         assert_eq!(
             values.pointer("/auth/githubApp/requiredOrg"),
             Some(&json!("acme"))
+        );
+        assert_eq!(
+            values.pointer("/connections/0/apps/0"),
+            Some(&json!({
+                "key": "default",
+                "appId": 42,
+                "privateKeySecretRef": {"key": "GITHUB_APP_PRIVATE_KEY"},
+                "clientIdSecretRef": {"key": "GITHUB_APP_CLIENT_ID"},
+                "clientSecretSecretRef": {"key": "GITHUB_APP_CLIENT_SECRET"},
+            }))
         );
     }
 

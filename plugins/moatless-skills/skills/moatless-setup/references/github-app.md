@@ -15,9 +15,11 @@ Use this path for a shared or production installation. Create a repository-acces
 4. Generate a private key from the App settings and keep the downloaded PEM in a protected local file. Do not put the PEM in chat, a shell argument, logs, screenshots, a deployment value, or a commit.
 5. Install the App on the intended personal account or organization. Prefer **Only select repositories** and select the real repository used for verification. GitHub's [installation guidance](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party) explains that the installation owner chooses the repository set. Grant access to all repositories only when the user explicitly requests that scope.
 
-## Register and bind it in Moatless
+## Declare, or register, and bind it in Moatless
 
-Use the signed-in administrator's browser at `/admin/integrations/github`:
+Declare the App in the deployment's configuration when you can: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an entry in `DECLARED_GITHUB_APPS_JSON` naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). A declared App needs no registration below, and `moat github-app` refuses to register, rotate or remove it. Then bind its installation as in step 3.
+
+Otherwise use the signed-in administrator's browser at `/admin/integrations/github`:
 
 1. Register the App with its stable Moatless key, GitHub App ID, and PEM signing key. The admin endpoint is `POST /api/v1/admin/settings/github/apps`; the server proves the key against GitHub before storing an encrypted copy and never returns the key.
 2. Refresh installations after the GitHub installation is complete. The page's **Refresh installations** action reads `GET /api/v1/admin/settings/github/apps` and lists the accounts and installation ids GitHub reports.

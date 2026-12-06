@@ -177,18 +177,19 @@ pub fn secret_audit(db: DbPool) -> Arc<SecretAudit> {
     Arc::new(SecretAudit::new(Arc::new(PgSecretAuditDao(db))))
 }
 
-/// The registry of configured GitHub Apps: the deployment's login App from
-/// `config`, plus the admin-registered Apps in the `adapter_apps` tables.
+/// The registry of configured GitHub Apps: the Apps Helm declares, login App
+/// included, from `config`, plus the admin-registered Apps in the
+/// `adapter_apps` tables.
 ///
-/// `db` is `None` in a process with no database, which leaves the login App as
-/// the whole registry. `cipher` opens a stored App's signing key.
+/// `db` is `None` in a process with no database, which leaves the declared
+/// Apps as the whole registry. `cipher` opens a stored App's signing key.
 pub fn github_app_registry(
     config: &moatless_core::config::Config,
     db: Option<DbPool>,
     cipher: Option<Arc<dyn SecretCipher>>,
 ) -> Arc<GitHubAppRegistry> {
     Arc::new(GitHubAppRegistry::new(
-        GitHubAppService::from_config(config).map(Arc::new),
+        &config.auth.declared_github_apps,
         db.map(|db| Arc::new(PgAdapterAppDao(db)) as Arc<dyn AdapterAppDao>),
         cipher,
         config.github_api_base.clone(),

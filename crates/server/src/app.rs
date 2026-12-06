@@ -352,6 +352,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     ));
 
     auth::jwt::warn_on_jwt_secret_fallback(&config);
+    ports.github_apps.warn_shadowed_registrations().await;
 
     // Seed the bootstrap admin for local password auth. Unlike the other
     // startup seeds this aborts on failure: a local-auth instance with no

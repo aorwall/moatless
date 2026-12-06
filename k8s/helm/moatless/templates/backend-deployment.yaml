@@ -472,26 +472,15 @@ spec:
             {{- end }}
             - name: NODE_ENV
               value: {{ .Values.env | default "production" | quote }}
-            # OAuth credentials from secret
+            {{- range $retired := list "appId" "defaultInstallationId" }}
+            {{- if index $.Values.auth.githubApp $retired }}
+            {{- fail (printf "auth.githubApp.%s moved: move it to the `default` App of the `provider: github` entry in connections, with privateKeySecretRef, clientIdSecretRef and clientSecretSecretRef naming GITHUB_APP_PRIVATE_KEY, GITHUB_APP_CLIENT_ID and GITHUB_APP_CLIENT_SECRET" $retired) }}
+            {{- end }}
+            {{- end }}
+            {{- if and .Values.auth.githubApp.enabled (not (include "moatless.hasLoginGitHubApp" .)) }}
+            {{- fail "auth.githubApp.enabled needs the `default` App, with clientIdSecretRef and clientSecretSecretRef, in the `provider: github` entry of connections" }}
+            {{- end }}
             {{- if .Values.auth.githubApp.enabled }}
-            - name: GITHUB_APP_CLIENT_ID
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "moatless.secretsName" . }}
-                  key: GITHUB_APP_CLIENT_ID
-                  optional: true
-            - name: GITHUB_APP_CLIENT_SECRET
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "moatless.secretsName" . }}
-                  key: GITHUB_APP_CLIENT_SECRET
-                  optional: true
-            - name: GITHUB_APP_PRIVATE_KEY
-              valueFrom:
-                secretKeyRef:
-                  name: {{ include "moatless.secretsName" . }}
-                  key: GITHUB_APP_PRIVATE_KEY
-                  optional: true
             {{- with .Values.auth.githubApp.callbackUrl }}
             - name: GITHUB_APP_CALLBACK_URL
               value: {{ . | quote }}
@@ -503,14 +492,6 @@ spec:
             {{- if .Values.auth.githubApp.patsDisabled }}
             - name: GITHUB_PATS_DISABLED
               value: "true"
-            {{- end }}
-            {{- with .Values.auth.githubApp.appId }}
-            - name: GITHUB_APP_ID
-              value: {{ . | quote }}
-            {{- end }}
-            {{- with .Values.auth.githubApp.defaultInstallationId }}
-            - name: GITHUB_APP_DEFAULT_INSTALLATION_ID
-              value: {{ . | quote }}
             {{- end }}
             {{- end }}
             {{- if .Values.auth.oidc.enabled }}
@@ -606,6 +587,14 @@ spec:
                   name: {{ .name | quote }}
                   key: {{ .key | quote }}
             {{- end }}
+            {{- end }}
+            {{- if .Values.auth.githubApps }}
+            {{- fail "auth.githubApps is connections[].apps: move each App under the `provider: github` entry of connections" }}
+            {{- end }}
+            {{- if include "moatless.hasGitHubApps" . }}
+            - name: DECLARED_GITHUB_APPS_JSON
+              value: {{ include "moatless.declaredGitHubAppsJson" $ | quote }}
+            {{- include "moatless.declaredGitHubAppsEnv" $ | trim | nindent 12 }}
             {{- end }}
             {{- with .Values.plugins.repositories }}
             - name: PLUGIN_REPOSITORIES_JSON

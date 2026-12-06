@@ -143,6 +143,11 @@ pub struct InitArgs {
     #[arg(long)]
     pub github_org: Option<String>,
 
+    /// Numeric id of the GitHub App people sign in through under `github_app`
+    /// auth, from the App's settings page
+    #[arg(long)]
+    pub github_app_id: Option<u64>,
+
     /// Overwrite an existing output file without prompting
     #[arg(long)]
     pub force: bool,

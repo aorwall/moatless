@@ -32,12 +32,12 @@ takes `user` or `global`.
 | Adapters | Inbound Slack, Linear, GitHub and webhook connections | `adapters connections create …` (an upsert), `adapters install --adapter linear` | Admin for global connections |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
 | Provider apps | Forgejo, Slack and Linear app credentials | `app set <provider> <key> --field n=v…`, `app remove` | Admin |
-| GitHub Apps | Apps that back bot users | `github-app register <key> --app-id <n> --key-file <f>`, `rotate`, `remove` | Admin |
+| GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list`. `github-app register <key> --app-id <n> --key-file <f>`, `rotate`, `remove` only for a key Helm does not declare | Admin |
 
 Area gotchas:
 
 - **`app set` replaces every field.** An omitted field is cleared, except secrets. Nothing is stored when the provider rejects the credentials.
-- **`github-app register` and `rotate` check the key with GitHub first.** `github-app remove` leaves the App's bot users in place, unable to get a token. The sign-in App is the deployment's `GITHUB_APP_*` and holds the reserved key `default`.
+- **`github-app register` and `rotate` check the key with GitHub first.** `github-app remove` leaves the App's bot users in place, unable to get a token. The sign-in App is the declared App with the reserved key `default`. A key declared in `connections[provider=github].apps` is refused to all three commands, and a stored registration under it is ignored, with a startup WARN naming it.
 - **`repos sync-config` reclaims overridden workspaces** still declared in `workspaces.json`, replacing their local changes.
 - **A deleted git loop leaves a tombstone.** `reset-git` restores it without its activation, so it needs `activate` again.
 - **A loop's `--node-selector` outranks its workspace's.**
@@ -86,7 +86,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 
 | Concern | Chart values | Env vars |
 |---|---|---|
-| Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_*`, `DECLARED_USERS_JSON` |
+| Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users`, `connections[provider=github].apps` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_CALLBACK_URL`, `DECLARED_USERS_JSON`, `DECLARED_GITHUB_APPS_JSON` |
 | Sandboxes | `kubernetes.sandboxResources`, `sandboxStorage`, `inactivityTimeoutMinutes`, `sandboxNodeSelector`, `sandboxEnv`, `allowedSandboxServiceAccounts` | `K8S_*`, `SANDBOX_*` |
 | Network | `networkPolicy.sandbox`, `sandboxProfiles` (profiles with `kubernetes` and an `egress` zone, `roleDefaults`), `egressZones` (shared gateway, gateways, CA, authz) | `SANDBOX_PROFILES`, `SANDBOX_ROLE_DEFAULTS` |
 | Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |

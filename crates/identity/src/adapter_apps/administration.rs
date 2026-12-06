@@ -9,11 +9,12 @@ use crate::adapter_apps::{
 };
 use crate::auth::error::AuthError;
 use crate::auth::github::registry::GitHubAppRegistry;
-use crate::auth::github::service::{GitHubAppService, ProvedApp};
+use crate::auth::github::service::ProvedApp;
 use crate::ports::UserDirectory;
 use crate::secret::service::SecretCipher;
 use async_trait::async_trait;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::auth::GITHUB_LOGIN_APP_KEY;
 
 #[derive(Clone, Debug)]
 pub enum AdapterAppSave {
@@ -231,7 +232,9 @@ impl AppAdministration {
                     permissions: installation.permissions,
                 })
                 .collect();
-            let stored = stored_apps.get(&github_app_key);
+            let stored = stored_apps
+                .get(&github_app_key)
+                .filter(|_| !self.github_apps.is_declared(&github_app_key));
             apps.push(GitHubAppView {
                 github_app_key: github_app_key.clone(),
                 name,
@@ -254,7 +257,9 @@ impl AppAdministration {
         require_admin(ctx, "register")?;
         let actor_id = ctx.user_id.as_str();
         let (store, cipher) = self.administration()?;
-        if let Err(error) = validate_app_key(&input.github_app_key) {
+        if let Err(error) = validate_app_key(&input.github_app_key)
+            .and_then(|()| self.refuse_declared(&input.github_app_key))
+        {
             self.record_refusal(
                 store.as_ref(),
                 &input.github_app_key,
@@ -337,6 +342,7 @@ impl AppAdministration {
         ctx: &ScopeContext,
     ) -> Result<GitHubAppRegistration, AppAdministrationError> {
         require_admin(ctx, "rotate a key for")?;
+        self.refuse_declared(github_app_key)?;
         let actor_id = ctx.user_id.as_str();
         let (store, cipher) = self.administration()?;
         let existing = store
@@ -400,6 +406,7 @@ impl AppAdministration {
         ctx: &ScopeContext,
     ) -> Result<RemovedGitHubApp, AppAdministrationError> {
         require_admin(ctx, "remove")?;
+        self.refuse_declared(github_app_key)?;
         let actor_id = ctx.user_id.as_str();
         let store = self.store()?;
         let existing = store
@@ -437,6 +444,15 @@ impl AppAdministration {
             github_app_key: github_app_key.to_string(),
             orphaned_bot_users,
         })
+    }
+
+    fn refuse_declared(&self, github_app_key: &str) -> Result<(), AppAdministrationError> {
+        if self.github_apps.is_declared(github_app_key) {
+            return Err(AppAdministrationError::Conflict(format!(
+                "GitHub App '{github_app_key}' is declared in Helm's connections; change it there"
+            )));
+        }
+        Ok(())
     }
 
     fn store(&self) -> Result<Arc<dyn AdapterAppDao>, AppAdministrationError> {
@@ -581,10 +597,9 @@ pub fn adapter_app_input(
 }
 
 fn validate_app_key(app_key: &str) -> Result<(), AppAdministrationError> {
-    if app_key == GitHubAppService::DEFAULT_KEY {
+    if app_key == GITHUB_LOGIN_APP_KEY {
         return Err(AppAdministrationError::BadRequest(format!(
-            "'{}' names the App this deployment signs in with and cannot be registered",
-            GitHubAppService::DEFAULT_KEY
+            "'{GITHUB_LOGIN_APP_KEY}' names the App this deployment signs in with and cannot be registered"
         )));
     }
     let valid = !app_key.is_empty()
@@ -718,7 +733,7 @@ mod tests {
             })
             .expect("test cipher");
         let registry = Arc::new(GitHubAppRegistry::new(
-            None,
+            &[],
             Some(store_port),
             Some(cipher),
             moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
@@ -780,7 +795,7 @@ mod tests {
         store.put(record);
         let store_port: Arc<dyn AdapterAppDao> = store.clone();
         let registry = Arc::new(GitHubAppRegistry::new(
-            None,
+            &[],
             Some(store_port),
             Some(cipher),
             moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
@@ -798,6 +813,62 @@ mod tests {
             .expect("registered app should be removed");
 
         assert_eq!(removed.orphaned_bot_users, vec!["bot-user-id"]);
+        assert_eq!(store.github_app_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn a_declared_app_is_refused_to_every_admin_write() {
+        let store = Arc::new(InMemoryAdapterAppDao::default());
+        let store_port: Arc<dyn AdapterAppDao> = store.clone();
+        let cipher =
+            LocalEnvelopeSecretCipher::from_config(&moatless_types::secret::SecretsConfig {
+                encryption_key: Some("0123456789abcdef0123456789abcdef".to_string()),
+                kms_key_id: None,
+            })
+            .expect("test cipher");
+        let registry = GitHubAppRegistry::new(
+            &[moatless_types::auth::GitHubAppConfig {
+                key: "reviewer".to_string(),
+                app_id: 42,
+                private_key: "not parsed by this test".to_string(),
+                client_id: None,
+                client_secret: None,
+                default_installation_id: None,
+            }],
+            Some(store_port),
+            Some(cipher),
+            moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
+            moatless_core::config::HttpConfig::default().github,
+        );
+        let administration = AppAdministration::new(
+            Arc::new(registry),
+            user_directory_over_bot_users(HashMap::new()),
+            Arc::new(RefusingProver),
+        );
+        let admin = ScopeContext::admin("admin");
+
+        let register = administration
+            .register_github_app(
+                GitHubAppRegistrationInput {
+                    github_app_key: "reviewer".to_string(),
+                    app_id: 42,
+                    private_key_pem: "key".to_string(),
+                    default_installation_id: None,
+                },
+                &admin,
+            )
+            .await;
+        assert!(matches!(register, Err(AppAdministrationError::Conflict(_))));
+        assert!(matches!(
+            administration
+                .rotate_github_app_key("reviewer", "key".into(), &admin)
+                .await,
+            Err(AppAdministrationError::Conflict(_))
+        ));
+        assert!(matches!(
+            administration.remove_github_app("reviewer", &admin).await,
+            Err(AppAdministrationError::Conflict(_))
+        ));
         assert_eq!(store.github_app_count(), 0);
     }
 }

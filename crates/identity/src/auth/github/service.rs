@@ -18,7 +18,6 @@ use crate::adapter_apps::dao::GitHubAppRecord;
 use crate::auth::error::AuthError;
 use crate::auth::github::repository_role::RepositoryRole;
 use crate::auth::models::OAuthTokens;
-use moatless_core::config::Config;
 use moatless_types::auth::GitHubAppConfig;
 use moatless_types::http::HttpTimeouts;
 
@@ -200,30 +199,6 @@ struct OwnerInstallation {
 }
 
 impl GitHubAppService {
-    /// Default registry key used by the implicit single-App config (the
-    /// `GITHUB_APP_*` env vars). Code paths that operate on "the user-auth App"
-    /// resolve via `GitHubAppRegistry::default_service()` which targets this
-    /// key.
-    pub const DEFAULT_KEY: &'static str = "default";
-
-    /// Create from the legacy single-App env-var config. Returns `None` if
-    /// `github_app_id` or `github_app_private_key` is not set.
-    pub fn from_config(config: &Config) -> Option<Self> {
-        let app_id = config.auth.github_app_id?;
-        let pem = config.auth.github_app_private_key.as_ref()?;
-
-        Self::build(
-            Self::DEFAULT_KEY.to_string(),
-            app_id,
-            pem,
-            config.auth.github_app_client_id.clone(),
-            config.auth.github_app_client_secret.clone(),
-            config.auth.github_app_default_installation_id,
-            config.github_api_base.clone(),
-            config.http.github,
-        )
-    }
-
     /// Create from a structured `GitHubAppConfig` entry. Returns `None` if the
     /// PEM private key fails to parse — the caller logs and continues with the
     /// remaining apps.

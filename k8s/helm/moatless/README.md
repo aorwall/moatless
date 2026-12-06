@@ -194,6 +194,7 @@ account-connect flow.
 |-----------|-------------|---------|
 | `auth.githubApp.requiredOrg` | GitHub organization whose members may sign in through the GitHub App. Required when `auth.provider` is `github_app`: the chart refuses to render without it | `""` |
 | `auth.githubApp.allowAnyGitHubUser` | Render `github_app` sign-in without `requiredOrg`, so any GitHub account can sign in and read every public task | `false` |
+| `connections[provider=github].apps` | Every GitHub App, under the `connections` entry with `provider: github`, as `{key, appId, privateKeySecretRef}`. The `default` entry is the App people sign in and link their account through, and alone sets `clientIdSecretRef` and `clientSecretSecretRef`. `auth.githubApp.appId` and `defaultInstallationId`, and `auth.githubApps`, fail the render: move them here | `[]` |
 
 ### Workspace sync
 
