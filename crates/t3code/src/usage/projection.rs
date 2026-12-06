@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::model_filter::UsageModelFilter;
 use crate::ports::{UsageBucket, UsageWindow};
 use crate::providers;
 
@@ -147,11 +148,15 @@ fn source_for(provider: &str, sessions: i64, records: i64) -> Value {
 /// keeping this function pure and testable.
 pub(crate) fn summary(
     window: &UsageWindow,
+    filter: Option<&UsageModelFilter>,
     rows: &[UsageBucket],
     read_at: &str,
     scan_duration_ms: u64,
 ) -> Value {
-    let rows = by_usage_kind(rows);
+    let mut rows = by_usage_kind(rows);
+    if let Some(filter) = filter {
+        rows.retain(|(kind, row)| filter.keeps(kind, &row.model));
+    }
     let kinds: BTreeSet<&str> = rows.iter().map(|(kind, _)| *kind).collect();
     let mut sources: Vec<Value> = Vec::new();
     for kind in kinds {
@@ -168,7 +173,7 @@ pub(crate) fn summary(
         sources.push(source_for(kind, sessions, records));
     }
 
-    json!({
+    let mut out = json!({
         "contractVersion": CONTRACT_VERSION,
         "readAt": read_at,
         "timeZone": window.time_zone,
@@ -185,7 +190,12 @@ pub(crate) fn summary(
             "knownModels": ClaudeModel::ALL.len() + CodexModel::ALL.len(),
         },
         "scanDurationMs": scan_duration_ms,
-    })
+    });
+    // Absent when unfiltered: the contract reads absence as "no filter".
+    if let Some(filter) = filter {
+        out["modelFilter"] = json!(filter);
+    }
+    out
 }
 
 /// The contract's `UsageSummaryInput`, as far as a window is read from it.
@@ -199,6 +209,16 @@ pub(crate) struct UsageSummaryInput {
     until_day: Option<String>,
     time_zone: Option<String>,
     resolution: Option<String>,
+    model_filter: Option<UsageModelFilter>,
+}
+
+impl UsageSummaryInput {
+    /// The filter to apply and echo, `None` when it would keep every bucket.
+    pub(crate) fn model_filter(&self) -> Option<UsageModelFilter> {
+        self.model_filter
+            .clone()
+            .and_then(UsageModelFilter::canonical)
+    }
 }
 
 /// Read the requested window off the payload.
@@ -334,7 +354,13 @@ mod tests {
     fn a_summary_reports_one_source_per_provider_present() {
         let mut codex = row("gpt-5-codex", 500);
         codex.agent_profile = AgentProfile::Codex;
-        let value = summary(&window(), &[row("claude-opus-4-8", 1_000), codex], "now", 7);
+        let value = summary(
+            &window(),
+            None,
+            &[row("claude-opus-4-8", 1_000), codex],
+            "now",
+            7,
+        );
         let sources = value["sources"].as_array().expect("sources");
         assert_eq!(sources.len(), 2);
         assert_eq!(sources[0]["fingerprint"]["provider"], "claude");
@@ -347,7 +373,7 @@ mod tests {
     fn an_antigravity_task_reports_under_the_antigravity_kind() {
         let mut neon = row("gemini-4-neon-xhigh", 500);
         neon.agent_profile = AgentProfile::Antigravity;
-        let value = summary(&window(), &[neon], "now", 1);
+        let value = summary(&window(), None, &[neon], "now", 1);
         assert_eq!(value["buckets"][0]["provider"], "antigravity");
         assert_eq!(
             value["sources"][0]["fingerprint"]["provider"],
@@ -359,7 +385,7 @@ mod tests {
     fn a_profile_with_no_usage_kind_is_left_out() {
         let mut swe = row("gemini-3-flash", 0);
         swe.agent_profile = AgentProfile::MiniSwe;
-        let value = summary(&window(), &[swe], "now", 1);
+        let value = summary(&window(), None, &[swe], "now", 1);
         assert_eq!(value["buckets"].as_array().expect("buckets").len(), 0);
         assert_eq!(value["sources"].as_array().expect("sources").len(), 0);
     }
@@ -368,7 +394,13 @@ mod tests {
     fn claude_transports_merge_into_one_claude_bucket() {
         let mut tui = row("claude-opus-4-8", 1_000);
         tui.agent_profile = AgentProfile::ClaudeCodeTui;
-        let value = summary(&window(), &[row("claude-opus-4-8", 1_000), tui], "now", 1);
+        let value = summary(
+            &window(),
+            None,
+            &[row("claude-opus-4-8", 1_000), tui],
+            "now",
+            1,
+        );
         let buckets = value["buckets"].as_array().expect("buckets");
         assert_eq!(buckets.len(), 1);
         assert_eq!(buckets[0]["records"], 6);
@@ -377,8 +409,45 @@ mod tests {
     }
 
     #[test]
+    fn a_filtered_summary_keeps_only_matching_buckets_and_echoes_the_filter() {
+        let mut codex = row("gpt-5-codex", 500);
+        codex.agent_profile = AgentProfile::Codex;
+        let rows = [row("claude-opus-4-8", 1_000), codex];
+        let payload = input(json!({
+            "sinceDay": "2026-09-01", "untilDay": "2026-09-04", "timeZone": "UTC",
+            "modelFilter": {"exclude": [{"provider": "claude", "model": "claude-opus-4-8"}]}
+        }));
+        let value = summary(&window(), payload.model_filter().as_ref(), &rows, "now", 1);
+        let buckets = value["buckets"].as_array().expect("buckets");
+        assert_eq!(buckets.len(), 1);
+        assert_eq!(buckets[0]["model"], "gpt-5-codex");
+        assert_eq!(value["sources"].as_array().expect("sources").len(), 1);
+        assert_eq!(
+            value["modelFilter"],
+            json!({"exclude": [{"provider": "claude", "model": "claude-opus-4-8"}]})
+        );
+    }
+
+    #[test]
+    fn a_filter_that_keeps_everything_is_not_echoed() {
+        let payload = input(json!({
+            "sinceDay": "2026-09-01", "untilDay": "2026-09-04", "timeZone": "UTC",
+            "modelFilter": {"exclude": []}
+        }));
+        let value = summary(
+            &window(),
+            payload.model_filter().as_ref(),
+            &[row("claude-opus-4-8", 1_000)],
+            "now",
+            1,
+        );
+        assert_eq!(value["buckets"].as_array().expect("buckets").len(), 1);
+        assert!(value.get("modelFilter").is_none());
+    }
+
+    #[test]
     fn a_provider_with_no_rows_reports_no_source() {
-        let value = summary(&window(), &[row("claude-opus-4-8", 1_000)], "now", 1);
+        let value = summary(&window(), None, &[row("claude-opus-4-8", 1_000)], "now", 1);
         assert_eq!(value["sources"].as_array().expect("sources").len(), 1);
     }
 

@@ -56,6 +56,7 @@ projects.remove	orchestration:operate	declared
 projects.searchContents	orchestration:read	detached
 projects.searchEntries	orchestration:read	detached
 projects.writeFile	orchestration:operate	session
+provider.consumeResetCredit	orchestration:operate	detached
 pullRequests.activity	orchestration:read	detached
 pullRequests.changeBreakdown	orchestration:read	detached
 pullRequests.checks	orchestration:read	detached

@@ -36,6 +36,11 @@ pub(super) fn server_methods() -> MethodTable {
             cloud_get_relay_client_status,
         )
         .detached(
+            "provider.consumeResetCredit",
+            Scope::OrchestrationOperate,
+            provider_consume_reset_credit,
+        )
+        .detached(
             "server.discoverSourceControl",
             Scope::OrchestrationRead,
             server_discover_source_control,
@@ -252,7 +257,13 @@ pub(super) async fn server_get_usage_summary(request: Request<UsageSummaryInput>
             let elapsed = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX);
             vec![success_exit(
                 &id,
-                usage::summary(&window, &rows, &now_rfc3339(), elapsed),
+                usage::summary(
+                    &window,
+                    payload.model_filter().as_ref(),
+                    &rows,
+                    &now_rfc3339(),
+                    elapsed,
+                ),
             )]
         }
         // The cause is logged, not sent: it names tables and columns, and the
@@ -268,6 +279,58 @@ pub(super) async fn server_get_usage_summary(request: Request<UsageSummaryInput>
                 }),
             )]
         }
+    }
+}
+
+/// The contract's `ProviderConsumeResetCreditInput`: a provider instance's own
+/// credit, or one on a usage-limit source's account.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+#[expect(
+    clippy::struct_field_names,
+    reason = "the contract's field names, each an id"
+)]
+pub(super) struct ConsumeResetCreditInput {
+    instance_id: Option<String>,
+    source_id: Option<String>,
+    account_id: Option<String>,
+    credit_id: Option<String>,
+}
+
+/// Only a hub account banks credits here: no provider instance reads its
+/// own provider account, so an `instanceId` credit is refused as T3 refuses
+/// one for a provider that banks none.
+pub(super) async fn provider_consume_reset_credit(
+    request: Request<ConsumeResetCreditInput>,
+) -> Vec<Value> {
+    let Request {
+        id, payload, state, ..
+    } = request;
+    let (Some(source_id), Some(account_id), Some(credit_id)) = (
+        payload.source_id.as_deref(),
+        payload.account_id.as_deref(),
+        payload.credit_id.as_deref(),
+    ) else {
+        return vec![typed_failure_exit(
+            &id,
+            json!({
+                "_tag": "ProviderSetupError",
+                "instanceId": payload.instance_id.unwrap_or_default(),
+                "operation": "consume-reset-credit",
+                "detail": "This provider does not bank reset credits.",
+            }),
+        )];
+    };
+    match state
+        .usage_limit_sources
+        .consume_reset_credit(source_id, account_id, credit_id)
+        .await
+    {
+        Ok(result) => vec![success_exit(&id, result)],
+        Err(detail) => vec![typed_failure_exit(
+            &id,
+            json!({ "_tag": "UsageLimitSourceError", "detail": detail }),
+        )],
     }
 }
 
