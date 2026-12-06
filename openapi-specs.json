@@ -1454,7 +1454,7 @@
           {
             "name": "key",
             "in": "path",
-            "description": "A Forgejo host, or an adapter's app key",
+            "description": "A Forgejo host",
             "required": true,
             "schema": {
               "type": "string"
@@ -1552,7 +1552,7 @@
           {
             "name": "key",
             "in": "path",
-            "description": "A Forgejo host, or an adapter's app key",
+            "description": "A Forgejo host",
             "required": true,
             "schema": {
               "type": "string"

@@ -1,11 +1,10 @@
-//! The deployment-wide Adapter app record, and the seam an Adapter reads it
-//! through.
+//! The deployment-wide Adapter app, and the seam an Adapter reads it through.
 //!
-//! An Adapter needs one thing from the stored app: the secrets and settings a
-//! deployment saved under its `app_key`. What the Adapter makes of them — a bot
-//! token, a signing secret, an OAuth client pair — is that Adapter's own shape,
-//! so each one reads the fields it needs out of [`AdapterAppSecrets`]. The
-//! crate that stores the rows names no provider.
+//! An Adapter needs one thing from the app: the secrets and settings Helm's
+//! `connections` declares under its `app_key`. What the Adapter makes of them
+//! — a bot token, a signing secret, an OAuth client pair — is that Adapter's
+//! own shape, so each one reads the fields it needs out of
+//! [`AdapterAppSecrets`].
 
 use std::collections::HashMap;
 
@@ -26,19 +25,19 @@ pub fn app_key_from_transport_config(transport_config: &Value) -> &str {
         .unwrap_or(DEFAULT_APP_KEY)
 }
 
-/// One stored Adapter app, decrypted.
+/// One declared Adapter app, with its secrets resolved.
 #[derive(Clone, Debug)]
 pub struct AdapterAppSecrets {
-    /// The key that selects this app among the ones stored for its provider.
+    /// The key that selects this app among the ones declared for its provider.
     pub app_key: String,
-    /// The decrypted secret values, by name.
+    /// The resolved secret values, by name.
     pub secrets: HashMap<String, String>,
     /// The non-secret half of the app's configuration.
     pub config: Value,
 }
 
 impl AdapterAppSecrets {
-    /// A decrypted secret by name.
+    /// A resolved secret by name.
     #[must_use]
     pub fn secret(&self, name: &str) -> Option<String> {
         self.secrets.get(name).cloned()
@@ -54,14 +53,35 @@ impl AdapterAppSecrets {
     }
 }
 
-/// The stored Adapter apps, narrowed to the one read an Adapter makes.
+/// The declared Adapter apps, narrowed to the one read an Adapter makes.
 #[async_trait]
 pub trait AdapterAppReader: Send + Sync {
-    /// The enabled app of this kind stored under `app_key`, or `None` when the
-    /// deployment stored none.
+    /// The app of this kind declared under `app_key`, or `None` when the
+    /// deployment declares none.
     async fn app(
         &self,
         adapter_kind: &str,
         app_key: &str,
     ) -> Result<Option<AdapterAppSecrets>, StoreError>;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{DEFAULT_APP_KEY, app_key_from_transport_config};
+
+    #[test]
+    fn transport_config_app_key_defaults_when_absent_or_blank() {
+        assert_eq!(
+            app_key_from_transport_config(&serde_json::json!({})),
+            DEFAULT_APP_KEY
+        );
+        assert_eq!(
+            app_key_from_transport_config(&serde_json::json!({ "app_key": "   " })),
+            DEFAULT_APP_KEY
+        );
+        assert_eq!(
+            app_key_from_transport_config(&serde_json::json!({ "app_key": "enterprise" })),
+            "enterprise"
+        );
+    }
 }

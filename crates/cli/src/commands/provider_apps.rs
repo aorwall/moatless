@@ -46,7 +46,7 @@ pub enum ProviderAppAction {
         /// A provider named by `moat app list`, e.g. `forgejo`.
         provider: String,
 
-        /// What the app is keyed by: a Forgejo host, or an adapter's app key.
+        /// What the app is keyed by: a Forgejo host.
         key: String,
 
         /// `name=value`, repeated once per field. `name=@path` reads the value

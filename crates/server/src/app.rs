@@ -69,7 +69,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.database.run_migrations,
     )
     .await?;
-    crate::compose::adapter_config::require_declared_adapter_apps(&config, &db_pool).await?;
     let feature_flags = config.feature_flags;
     // Set only if `ui_rpc` below mounts the T3 compatibility routes; reported
     // as-is in the feature-flags response.

@@ -220,12 +220,8 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
     let github_apps = moatless_identity::compose::github_app_registry(config);
     let user_directory = moatless_identity::compose::user_directory(pool.clone(), &config.auth);
-    let app_administration = moatless_identity::compose::app_administration(
-        pool.clone(),
-        cipher.clone(),
-        github_apps.clone(),
-        user_directory.clone(),
-    );
+    let app_administration =
+        moatless_identity::compose::app_administration(github_apps.clone(), user_directory.clone());
     let github_app_service = github_apps.default_service();
 
     let codex_http = Arc::new(codex_http(config.http.codex));

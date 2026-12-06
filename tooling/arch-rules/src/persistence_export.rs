@@ -104,7 +104,7 @@ pub const CONCERNS: &[Concern] = &[
         name: "adapter connections",
         owner: "moatless-adapter-model",
         roots: &["crates/adapter-model/src/connections/dao"],
-        tables: &["adapter_connections", "adapter_connection_events"],
+        tables: &["adapter_connection_events"],
         slice: 2,
     },
     Concern {
@@ -186,10 +186,7 @@ pub const CONCERNS: &[Concern] = &[
     Concern {
         name: "adapter apps",
         owner: "moatless-identity",
-        roots: &[
-            "crates/identity/src/adapter_apps/app_dao",
-            "crates/identity/src/adapter_apps/dao",
-        ],
+        roots: &[],
         tables: &[
             "adapter_app_audit_events",
             "adapter_app_migrations",

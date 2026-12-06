@@ -10,7 +10,6 @@ use moatless_types::auth::AuthConfig;
 use moatless_types::http::HttpTimeouts;
 
 use crate::adapter_apps::administration::AppAdministration;
-use crate::adapter_apps::dao::PgAdapterAppDao;
 use crate::auth::api_keys_dao::PgApiKeyDao;
 use crate::auth::github::registry::GitHubAppRegistry;
 use crate::auth::github::service::GitHubAppService;
@@ -187,20 +186,12 @@ pub fn github_app_registry(config: &moatless_core::config::Config) -> Arc<GitHub
     ))
 }
 
-/// Installation-wide app administration over the `adapter_apps` tables.
-/// `cipher` is `None` when no encryption is configured, which refuses saves.
+/// The admin's read-only view of the GitHub Apps Helm declares.
 pub fn app_administration(
-    db: DbPool,
-    cipher: Option<Arc<dyn SecretCipher>>,
     github_apps: Arc<GitHubAppRegistry>,
     users: Arc<UserDirectory>,
 ) -> Arc<AppAdministration> {
-    Arc::new(AppAdministration::new(
-        Arc::new(PgAdapterAppDao(db)),
-        cipher,
-        github_apps,
-        users,
-    ))
+    Arc::new(AppAdministration::new(github_apps, users))
 }
 
 /// Mints and redeems the codes that pair a client on another device.

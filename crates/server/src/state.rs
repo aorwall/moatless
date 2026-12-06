@@ -239,8 +239,8 @@ pub struct AppState {
     pub credentials: Arc<moatless_identity::credentials::CredentialService>,
     /// The `provider_tokens` table behind the `HarnessCredentials` port.
     pub harness_credentials: Arc<moatless_identity::ports::HarnessTokens>,
-    /// The `adapter_apps` tables behind the `AdapterAppReader` port an Adapter
-    /// resolves its provider credentials through.
+    /// The apps Helm's `connections` declares, behind the `AdapterAppReader`
+    /// port an Adapter resolves its provider credentials through.
     pub adapter_apps: Arc<dyn moatless_adapter_model::apps::AdapterAppReader>,
     pub secrets: Arc<SecretService>,
     pub task_events: Arc<TaskEvents>,
@@ -610,7 +610,6 @@ impl axum::extract::FromRef<AppState> for ProviderApps {
         ProviderApps {
             forgejo_instances: state.forgejo_instances.clone(),
             source_control: state.source_control.clone(),
-            app_administration: state.app_administration.clone(),
             frontend_url: state.config.auth.frontend_url.clone(),
             self_hosted_git: state.config.http.self_hosted_git,
         }

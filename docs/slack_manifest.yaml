@@ -6,10 +6,11 @@
 #   2. Go to https://api.slack.com/apps → "Create New App" → "From a manifest",
 #      pick your workspace, and paste this file.
 #   3. After the app is created, click "Install to Workspace" and approve scopes.
-#   4. Register the credentials as the Slack app in Moatless admin settings
-#      (or `moat app set slack default --field ...`):
-#        - "Bot User OAuth Token" (xoxb-...)  -> bot_token
-#        - "Signing Secret"                   -> signing_secret
+#   4. Store the credentials in a Kubernetes Secret and declare a `slack` entry
+#      in Helm's `connections` that names them:
+#        - "Bot User OAuth Token" (xoxb-...)  -> botTokenSecretRef
+#        - "Signing Secret"                   -> signingSecretSecretRef
+#      .agents/skills/k8s-install/references/values-schema.md has the fields.
 #
 # The scopes and bot events below match what the Slack adapter in
 # crates/adapter-slack/ uses. When that adapter starts calling a new

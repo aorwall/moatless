@@ -378,8 +378,9 @@ _Avoid_: integration connection, bare "connection"
 
 **Adapter App**:
 Installation-wide credentials and configuration that let an Adapter connect to
-its external system. An Adapter App is identified by Adapter kind and App key;
-many Adapter connections may use it.
+its external system, declared in Helm's `connections` and never stored. An
+Adapter App is identified by Adapter kind and App key; many Adapter connections
+may use it.
 _Avoid_: provider settings, integration App, bare "App"
 
 **GitHub App**:

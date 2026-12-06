@@ -30,8 +30,10 @@ connections:
       key: secret
 ```
 
-Deploy. The backend refuses to start when the Secret is missing, or when an
-organization appears in two entries. Confirm the connection is there:
+`webhookSecretRef` is the only place the backend reads the hook secret from;
+the database holds no copy. Deploy. The backend refuses to start when the
+Secret is missing, or when an organization appears in two entries. Confirm the
+connection is there:
 
 ```bash
 moat adapters connections list --adapter github

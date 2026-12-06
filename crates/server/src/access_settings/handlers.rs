@@ -595,7 +595,7 @@ pub async fn admin_list_provider_apps(
     tag = "app-administration",
     params(
         ("provider" = String, Path, description = "A provider named by GET /api/v1/admin/settings/apps"),
-        ("key" = String, Path, description = "A Forgejo host, or an adapter's app key")
+        ("key" = String, Path, description = "A Forgejo host")
     ),
     request_body = SaveProviderAppRequest,
     responses(
@@ -631,7 +631,7 @@ pub async fn admin_save_provider_app(
     tag = "app-administration",
     params(
         ("provider" = String, Path, description = "A provider named by GET /api/v1/admin/settings/apps"),
-        ("key" = String, Path, description = "A Forgejo host, or an adapter's app key")
+        ("key" = String, Path, description = "A Forgejo host")
     ),
     responses(
         (status = 204, description = "App removed"),
