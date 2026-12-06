@@ -1215,29 +1215,6 @@
         }
       }
     },
-    "/api/v1/adapters/connections": {
-      "get": {
-        "tags": [
-          "adapters"
-        ],
-        "operationId": "list_adapter_connections",
-        "responses": {
-          "200": {
-            "description": "Adapter connections",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/AdapterConnectionResponse"
-                  }
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/adapters/forgejo/{host}/webhook": {
       "post": {
         "tags": [
@@ -1391,207 +1368,6 @@
         "responses": {
           "200": {
             "description": "Webhook processed"
-          }
-        }
-      }
-    },
-    "/api/v1/admin/settings/apps": {
-      "get": {
-        "tags": [
-          "app-administration"
-        ],
-        "operationId": "admin_list_provider_apps",
-        "responses": {
-          "200": {
-            "description": "Every provider spec, and every app registered",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProviderAppsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/admin/settings/apps/{provider}/{key}": {
-      "put": {
-        "tags": [
-          "app-administration"
-        ],
-        "operationId": "admin_save_provider_app",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "A provider named by GET /api/v1/admin/settings/apps",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "key",
-            "in": "path",
-            "description": "A Forgejo host",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SaveProviderAppRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "App registered",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ProviderAppSummary"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "A field is unknown, missing, or the provider rejected the credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such provider",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "502": {
-            "description": "The provider could not be reached to check the credentials",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "app-administration"
-        ],
-        "operationId": "admin_remove_provider_app",
-        "parameters": [
-          {
-            "name": "provider",
-            "in": "path",
-            "description": "A provider named by GET /api/v1/admin/settings/apps",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "key",
-            "in": "path",
-            "description": "A Forgejo host",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "App removed"
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Nothing is registered under that provider and key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
           }
         }
       }
@@ -6706,7 +6482,7 @@
           "git-host-access"
         ],
         "summary": "Lists registered instances and the caller's connected hosts, with its connection to each.",
-        "description": "Any signed-in caller may read this, unlike [`admin_list_provider_apps`],\nsince a hostname isn't a secret.",
+        "description": "Any signed-in caller may read this, since a hostname isn't a secret.",
         "operationId": "list_forgejo_connections",
         "responses": {
           "200": {
@@ -10138,52 +9914,6 @@
           }
         }
       },
-      "AdapterConnectionResponse": {
-        "type": "object",
-        "description": "One adapter connection, describing a transport/auth scope.",
-        "required": [
-          "id",
-          "adapterKind",
-          "connectionKind",
-          "externalAccountId",
-          "createdBy",
-          "scope",
-          "createdAt",
-          "updatedAt"
-        ],
-        "properties": {
-          "adapterKind": {
-            "$ref": "#/components/schemas/AdapterKind"
-          },
-          "connectionKind": {
-            "type": "string"
-          },
-          "createdAt": {
-            "type": "string"
-          },
-          "createdBy": {
-            "type": "string"
-          },
-          "externalAccountId": {
-            "type": "string"
-          },
-          "id": {
-            "type": "string"
-          },
-          "ownerUserId": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "scope": {
-            "$ref": "#/components/schemas/Scope"
-          },
-          "updatedAt": {
-            "type": "string"
-          }
-        }
-      },
       "AdapterKind": {
         "type": "string",
         "description": "Canonical external adapter identifier.",
@@ -12857,7 +12587,7 @@
       },
       "ForgejoConnectionsResponse": {
         "type": "object",
-        "description": "Every registered instance and every host the caller holds a credential for,\neach carrying the caller's own connection to it.\n\nNot an admin-only view that names a `client_id`: `GET /api/v1/admin/settings/apps`\nowns that (`moatless_api_schemas::provider_apps::ProviderAppsResponse`).",
+        "description": "Every registered instance and every host the caller holds a credential for,\neach carrying the caller's own connection to it.",
         "required": [
           "instances"
         ],
@@ -15653,144 +15383,6 @@
           "1h"
         ]
       },
-      "ProviderAppField": {
-        "type": "object",
-        "description": "One field a provider's app takes.",
-        "required": [
-          "name",
-          "label",
-          "description",
-          "secret",
-          "required"
-        ],
-        "properties": {
-          "description": {
-            "type": "string"
-          },
-          "label": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string",
-            "description": "Its name on the wire, and the name `moat app set --field <name>=` takes."
-          },
-          "required": {
-            "type": "boolean"
-          },
-          "secret": {
-            "type": "boolean",
-            "description": "Whether the stored value is sealed and never returned by a read path."
-          }
-        }
-      },
-      "ProviderAppSpec": {
-        "type": "object",
-        "description": "What one provider needs before its app credentials can be stored.",
-        "required": [
-          "provider",
-          "displayName",
-          "keyLabel",
-          "keyDescription",
-          "fields"
-        ],
-        "properties": {
-          "callbackUrl": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The URL an admin must register at the provider itself. `None` where the\nprovider needs none."
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "fields": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderAppField"
-            }
-          },
-          "keyDescription": {
-            "type": "string"
-          },
-          "keyLabel": {
-            "type": "string",
-            "description": "What the `{key}` path segment names here — a Forgejo host, an adapter's\napp key."
-          },
-          "provider": {
-            "type": "string",
-            "description": "The `{provider}` path segment: `forgejo`, `slack`, `linear`."
-          }
-        }
-      },
-      "ProviderAppSummary": {
-        "type": "object",
-        "description": "One registered app, carrying no secret value.",
-        "required": [
-          "provider",
-          "key",
-          "displayName",
-          "config",
-          "secretFingerprints",
-          "updatedAt"
-        ],
-        "properties": {
-          "config": {
-            "type": "object",
-            "description": "The non-secret fields, as stored.",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "displayName": {
-            "type": "string"
-          },
-          "key": {
-            "type": "string"
-          },
-          "provider": {
-            "type": "string"
-          },
-          "secretFingerprints": {
-            "type": "object",
-            "description": "A digest per stored secret, enough to tell two values apart and\nrevealing neither. Empty where the store keeps no digest.",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
-          },
-          "updatedAt": {
-            "type": "string"
-          }
-        }
-      },
-      "ProviderAppsResponse": {
-        "type": "object",
-        "description": "`GET /api/v1/admin/settings/apps` — every spec, and everything registered.",
-        "required": [
-          "specs",
-          "apps"
-        ],
-        "properties": {
-          "apps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderAppSummary"
-            }
-          },
-          "specs": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/ProviderAppSpec"
-            }
-          }
-        }
-      },
       "ProviderConnection": {
         "type": "object",
         "description": "Connection state for an external provider (OAuth app, GitHub App, PAT, …).\n\n`connected = false` means the frontend should prompt reconnect: no token is\nstored, or the most recent refresh failed.",
@@ -17288,24 +16880,6 @@
         "properties": {
           "token": {
             "type": "string"
-          }
-        }
-      },
-      "SaveProviderAppRequest": {
-        "type": "object",
-        "description": "`PUT /api/v1/admin/settings/apps/{provider}/{key}`.\n\nEvery value is a field named by the provider's spec; an unknown name is\nrejected rather than dropped, so a mistyped secret cannot register an app\nthat authenticates against nothing.",
-        "required": [
-          "fields"
-        ],
-        "properties": {
-          "fields": {
-            "type": "object",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
           }
         }
       },

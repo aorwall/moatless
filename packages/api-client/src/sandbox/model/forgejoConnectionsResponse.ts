@@ -10,9 +10,6 @@ import type { ForgejoProviderTokenStatusResponse } from './forgejoProviderTokenS
 /**
  * Every registered instance and every host the caller holds a credential for,
  * each carrying the caller's own connection to it.
- *
- * Not an admin-only view that names a `client_id`: `GET /api/v1/admin/settings/apps`
- * owns that (`moatless_api_schemas::provider_apps::ProviderAppsResponse`).
  */
 export interface ForgejoConnectionsResponse {
   instances: ForgejoProviderTokenStatusResponse[];

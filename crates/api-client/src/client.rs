@@ -648,15 +648,6 @@ impl ApiClient {
         self.get("/api/v1/adapters").await
     }
 
-    /// GET /api/v1/adapters/connections
-    pub async fn list_adapter_connections(
-        &self,
-        adapter_kind: Option<&str>,
-    ) -> Result<Vec<moatless_api_schemas::adapters::AdapterConnectionResponse>, ApiError> {
-        let qs = adapter_kind.map_or_default(|p| format!("?adapterKind={}", urlenc(p)));
-        self.get(&format!("/api/v1/adapters/connections{qs}")).await
-    }
-
     /// POST /api/v1/adapters/send
     pub async fn adapter_send(
         &self,

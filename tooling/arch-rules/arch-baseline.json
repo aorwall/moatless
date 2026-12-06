@@ -1,5 +1,4 @@
 [
-  "composition-root::moatless_backend::adapters::handlers::list_adapter_connections names AppState",
   "composition-root::moatless_backend::adapters::handlers::list_adapters names AppState",
   "composition-root::moatless_backend::adapters::handlers::use crate::state::AppState as AppState names AppState",
   "composition-root::moatless_backend::event_handler::agent_handlers::handle_agent_completed names AppState",
@@ -35,7 +34,6 @@
   "duplicate-type-name::ErrorClass in moatless-sandbox, moatless-sandbox-runtime",
   "duplicate-type-name::Outcome in moatless-adapter-model, moatless-sandbox",
   "duplicate-type-name::SandboxError in moatless-sandbox, moatless-sandbox-runtime, moatless-types",
-  "floor-type-admission::moatless_types::access_control::ResolvedScope read by moatless-adapter-model",
   "floor-type-admission::moatless_types::adapter::SlackBlock read by moatless-adapter-slack",
   "floor-type-admission::moatless_types::adapter::SlackPlainText read by moatless-adapter-slack",
   "floor-type-admission::moatless_types::adapter::SlackRichTextElement read by moatless-adapter-slack",

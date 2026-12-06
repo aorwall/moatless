@@ -2,23 +2,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::enums::{AdapterKind, Scope};
-
-/// One adapter connection, describing a transport/auth scope.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct AdapterConnectionResponse {
-    pub id: String,
-    pub adapter_kind: AdapterKind,
-    pub connection_kind: String,
-    pub external_account_id: String,
-    pub created_by: String,
-    pub scope: Scope,
-    pub owner_user_id: Option<String>,
-    pub created_at: String,
-    pub updated_at: String,
-}
+use crate::enums::AdapterKind;
 
 /// Request body for `POST /api/v1/adapters/send` — generic adapter pass-through
 /// send.

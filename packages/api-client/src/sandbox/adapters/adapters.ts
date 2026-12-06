@@ -25,7 +25,6 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
-  AdapterConnectionResponse,
   AdapterSendRequest,
   AdapterSendResponse,
   ErrorBody,
@@ -138,85 +137,6 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
         TContext
       > => {
       return useMutation(getListAdaptersMutationOptions(options), queryClient);
-    }
-    export type listAdapterConnectionsResponse200 = {
-  data: AdapterConnectionResponse[]
-  status: 200
-}
-
-export type listAdapterConnectionsResponseSuccess = (listAdapterConnectionsResponse200) & {
-  headers: Headers;
-};
-;
-
-export type listAdapterConnectionsResponse = (listAdapterConnectionsResponseSuccess)
-
-export const getListAdapterConnectionsUrl = () => {
-
-
-
-
-  return `/api/v1/adapters/connections`
-}
-
-export const listAdapterConnections = async ( options?: Parameters<typeof customInstance>[1]): Promise<listAdapterConnectionsResponse> => {
-
-  return customInstance<listAdapterConnectionsResponse>(getListAdapterConnectionsUrl(),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListAdapterConnectionsMutationKey = () => ['listAdapterConnections'] as const;
-
-export const getListAdapterConnectionsMutationOptions = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listAdapterConnections>>, TError,void, TContext>, request?: SecondParameter<typeof customInstance>}
-): UseMutationOptions<Awaited<ReturnType<typeof listAdapterConnections>>, TError,void, TContext> => {
-
-const mutationKey = getListAdapterConnectionsMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof listAdapterConnections>>, void> = () => {
-
-
-          return  listAdapterConnections(requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ListAdapterConnectionsMutationResult = NonNullable<Awaited<ReturnType<typeof listAdapterConnections>>>
-
-    export type ListAdapterConnectionsMutationError = ErrorType<unknown>
-
-
-    export const useListAdapterConnections = <TError = ErrorType<unknown>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listAdapterConnections>>, TError,void, TContext>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof listAdapterConnections>>,
-        TError,
-        void,
-        TContext
-      > => {
-      return useMutation(getListAdapterConnectionsMutationOptions(options), queryClient);
     }
     export type forgejoWebhookResponse200 = {
   data: void

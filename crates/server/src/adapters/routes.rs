@@ -21,7 +21,6 @@ use moatless_loops::bindings;
     ),
     paths(
         handlers::list_adapters,
-        handlers::list_adapter_connections,
         handlers::adapter_send,
         handlers::send_user_dm,
         handlers::open_task_room,
@@ -57,7 +56,6 @@ pub struct AdapterApiDoc;
 pub fn adapter_router(state: AppState) -> (axum::Router, utoipa::openapi::OpenApi) {
     let (router, api) = OpenApiRouter::with_openapi(AdapterApiDoc::openapi())
         .routes(routes!(handlers::list_adapters))
-        .routes(routes!(handlers::list_adapter_connections))
         .routes(routes!(handlers::adapter_send))
         .routes(routes!(handlers::send_user_dm))
         .routes(routes!(handlers::open_task_room))

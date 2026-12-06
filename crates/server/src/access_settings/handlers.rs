@@ -7,13 +7,9 @@ use axum::extract::{Path, Query, State};
 
 use crate::access_settings::bot_credentials::BotCredentials;
 use crate::access_settings::error::AccessSettingsError;
-use crate::access_settings::provider_apps::{self, ProviderApps};
 use crate::access_settings::schemas::*;
 use crate::agent_harness_access::{
     AgentHarnessAccess, AgentHarnessCredentialStatus, DeviceLoginPoll,
-};
-use moatless_api_schemas::provider_apps::{
-    ProviderAppSummary, ProviderAppsResponse, SaveProviderAppRequest,
 };
 use moatless_core::http_auth::AuthUser;
 use moatless_identity::adapter_apps::administration::{AppAdministration, GitHubAppView};
@@ -131,8 +127,7 @@ pub async fn get_forgejo_config(
 
 /// Lists registered instances and the caller's connected hosts, with its connection to each.
 ///
-/// Any signed-in caller may read this, unlike [`admin_list_provider_apps`],
-/// since a hostname isn't a secret.
+/// Any signed-in caller may read this, since a hostname isn't a secret.
 #[utoipa::path(
     get,
     path = "/api/v1/settings/forgejo/instances",
@@ -509,88 +504,6 @@ pub async fn poll_codex_device_login(
         },
     };
     Ok(Json(response))
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/admin/settings/apps",
-    tag = "app-administration",
-    responses(
-        (status = 200, description = "Every provider spec, and every app registered", body = ProviderAppsResponse),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_list_provider_apps(
-    State(apps): State<ProviderApps>,
-    auth: AuthUser,
-) -> Result<Json<ProviderAppsResponse>, AccessSettingsError> {
-    Ok(Json(ProviderAppsResponse {
-        specs: provider_apps::specs(&apps.frontend_url),
-        apps: provider_apps::list(&apps, &auth.scope_context())?,
-    }))
-}
-
-#[utoipa::path(
-    put,
-    path = "/api/v1/admin/settings/apps/{provider}/{key}",
-    tag = "app-administration",
-    params(
-        ("provider" = String, Path, description = "A provider named by GET /api/v1/admin/settings/apps"),
-        ("key" = String, Path, description = "A Forgejo host")
-    ),
-    request_body = SaveProviderAppRequest,
-    responses(
-        (status = 200, description = "App registered", body = ProviderAppSummary),
-        (status = 400, description = "A field is unknown, missing, or the provider rejected the credentials", body = moatless_api_schemas::error::ErrorBody),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "No such provider", body = moatless_api_schemas::error::ErrorBody),
-        (status = 502, description = "The provider could not be reached to check the credentials", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_save_provider_app(
-    State(apps): State<ProviderApps>,
-    auth: AuthUser,
-    Path((provider, key)): Path<(String, String)>,
-    Json(request): Json<SaveProviderAppRequest>,
-) -> Result<Json<ProviderAppSummary>, AccessSettingsError> {
-    Ok(Json(provider_apps::save(
-        &apps,
-        &auth.scope_context(),
-        &provider,
-        &key,
-        request.fields,
-    )?))
-}
-
-#[utoipa::path(
-    delete,
-    path = "/api/v1/admin/settings/apps/{provider}/{key}",
-    tag = "app-administration",
-    params(
-        ("provider" = String, Path, description = "A provider named by GET /api/v1/admin/settings/apps"),
-        ("key" = String, Path, description = "A Forgejo host")
-    ),
-    responses(
-        (status = 204, description = "App removed"),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "Nothing is registered under that provider and key", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_remove_provider_app(
-    State(apps): State<ProviderApps>,
-    auth: AuthUser,
-    Path((provider, key)): Path<(String, String)>,
-) -> Result<axum::http::StatusCode, AccessSettingsError> {
-    if provider_apps::remove(&apps, &auth.scope_context(), &provider, &key)? {
-        Ok(axum::http::StatusCode::NO_CONTENT)
-    } else {
-        Err(AccessSettingsError::NotFound(format!(
-            "No {provider} app is registered as '{key}'"
-        )))
-    }
 }
 
 #[utoipa::path(

@@ -5,10 +5,6 @@
 //! a run, and what a single check decided. Used by the chat providers
 //! (Slack, and future ones) that gate inbound traffic per source.
 
-use crate::error::AdapterError;
-use moatless_types::access_control::{
-    ResolvedScope, Scope, ScopeContext, resolve_scope_for_create,
-};
 use serde::{Deserialize, Serialize};
 
 /// Access policy for an external source (DM, group, or Slack channel).
@@ -46,11 +42,4 @@ pub enum AccessDecision {
     Allowed,
     /// Message is blocked (silently dropped).
     Blocked,
-}
-
-pub fn resolve_scope_for_adapter_create(
-    ctx: &ScopeContext,
-    requested_scope: Option<Scope>,
-) -> Result<ResolvedScope, AdapterError> {
-    Ok(resolve_scope_for_create(ctx, requested_scope)?)
 }

@@ -84,11 +84,19 @@ export interface LoopResponse {
   updatedAt: string
 }
 
+/** One account of an entry in Helm's `connections`, as the backend declares it. */
+export interface DeclaredConnection {
+  /** The entry's `key`: the connection id Loops name. */
+  id: string
+  provider: string
+  /** The organization, workspace or host the entry declares first. */
+  account: string
+}
+
 // Re-exported so a test imports every response shape from one place.
 export type {
   ActivationReach,
   ActivationResponse,
-  AdapterConnectionResponse,
   AgentStatus,
   CreateRepositoryRequest,
   EffectivePluginResponse,

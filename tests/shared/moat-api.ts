@@ -11,6 +11,8 @@
  * type error rather than as a failed assertion.
  */
 
+import { readFileSync } from 'node:fs'
+import { resolve } from 'node:path'
 import type {
   ArtifactRecordResponse,
   ArtifactResponse,
@@ -47,8 +49,8 @@ import { scopedName, scopedSlug } from './run-scope'
 import type {
   ActivationReach,
   ActivationResponse,
-  AdapterConnectionResponse,
   AdapterEventSubscriptionSourceResponse,
+  DeclaredConnection,
   EffectivePluginResponse,
   FileTreeResponse,
   ListTasksFilters,
@@ -1047,25 +1049,26 @@ export class MoatApi {
     )
   }
 
-  async listAdapterConnections(): Promise<AdapterConnectionResponse[]> {
-    return this.expect<AdapterConnectionResponse[]>(
-      await this.moat.raw('GET', '/api/v1/adapters/connections'),
-    )
-  }
-
   /**
-   * The first connection of `adapterKind` the backend declares. A trigger
-   * fixture hangs off it: connections come from Helm's `connections`, which
-   * `scripts/local-e2e/run.sh` fills from `tests/shared/declared-connections.json`.
+   * The first connection of `provider` the backend declares. A trigger fixture
+   * hangs off it. The backend serves no list of them, so this reads the
+   * `connections` it was started with: `DECLARED_CONNECTIONS_JSON` when set,
+   * else `tests/shared/declared-connections.json`, which
+   * `scripts/local-e2e/run.sh` passes it.
    */
-  async declaredConnection(adapterKind: string): Promise<AdapterConnectionResponse> {
-    const connection = (await this.listAdapterConnections()).find(
-      (candidate) => candidate.adapterKind === adapterKind,
-    )
-    if (!connection) {
-      throw new Error(`this backend declares no ${adapterKind} connection`)
+  declaredConnection(provider: string): DeclaredConnection {
+    const entries = JSON.parse(
+      process.env.DECLARED_CONNECTIONS_JSON ??
+        readFileSync(resolve(__dirname, 'declared-connections.json'), 'utf8'),
+    ) as Record<string, unknown>[]
+    const entry = entries.find((candidate) => candidate.provider === provider)
+    const account = [entry?.organizations, entry?.workspace, entry?.organization, entry?.host]
+      .flat()
+      .find((value): value is string => typeof value === 'string')
+    if (!entry || account === undefined) {
+      throw new Error(`this backend declares no ${provider} connection`)
     }
-    return connection
+    return { id: String(entry.key), provider, account }
   }
 
   /** Create one and report how the API answered, for a rejection assertion. */
@@ -1079,7 +1082,7 @@ export class MoatApi {
     // An active Loop impersonates a real user when it spawns tasks; the backend
     // rejects activation without one. Default to the authenticated caller.
     const runAsUserId = config.runAsUserId ?? (await this.userId())
-    const connection = await this.declaredConnection(adapterKind)
+    const connection = this.declaredConnection(adapterKind)
 
     return this.moat.raw('POST', '/api/v1/loops', {
       name: sourceName,

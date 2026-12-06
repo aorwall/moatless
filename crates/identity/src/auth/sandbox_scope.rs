@@ -93,7 +93,7 @@ mod tests {
             (Method::POST, "/api/v1/loops/l1/activate"),
             (Method::PATCH, "/api/v1/workspaces/w1"),
             (Method::DELETE, "/api/v1/workspaces/w1"),
-            (Method::GET, "/api/v1/admin/settings/apps"),
+            (Method::GET, "/api/v1/admin/settings/github/apps"),
             (Method::GET, "/api/v1/settings/forgejo/instances"),
             (Method::GET, "/api/v1/unlisted"),
         ] {

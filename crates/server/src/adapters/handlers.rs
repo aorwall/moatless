@@ -1,11 +1,9 @@
-use super::projection::{AdapterFilter, adapter_connection_response};
 use crate::state::AppState;
 use axum::Json;
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, State};
 use moatless_adapter_model::error::AdapterError;
 use moatless_api_schemas::adapters::{
-    AdapterConnectionResponse, AdapterSendRequest, AdapterSendResponse, OpenTaskRoomRequest,
-    OpenTaskRoomResponse,
+    AdapterSendRequest, AdapterSendResponse, OpenTaskRoomRequest, OpenTaskRoomResponse,
 };
 use moatless_api_schemas::user::{SendDmRequest, SendDmResponse};
 use moatless_core::http_auth::AuthUser;
@@ -36,25 +34,6 @@ pub async fn list_adapters(State(state): State<AppState>) -> Json<Vec<String>> {
         .collect();
 
     Json(adapters)
-}
-
-#[utoipa::path(
-    get,
-    path = "/api/v1/adapters/connections",
-    tag = "adapters",
-    responses((status = 200, description = "Adapter connections", body = Vec<AdapterConnectionResponse>))
-)]
-pub async fn list_adapter_connections(
-    State(state): State<AppState>,
-    auth: AuthUser,
-    Query(query): Query<AdapterFilter>,
-) -> Result<Json<Vec<AdapterConnectionResponse>>, AdapterError> {
-    let ctx = auth.scope_context();
-    let rows = state
-        .adapter_connections
-        .list(&ctx, query.adapter_kind)
-        .await?;
-    Ok(Json(rows.iter().map(adapter_connection_response).collect()))
 }
 
 #[utoipa::path(

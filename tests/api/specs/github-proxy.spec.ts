@@ -102,7 +102,7 @@ test.describe('Standalone: GitHub proxy binds the task', () => {
 
     // The proxy resolves a token from the connection that owns the org, and
     // the trigger is what matches events for `owner/repo` back to it.
-    const owner = (await api.declaredConnection('github')).externalAccountId
+    const owner = api.declaredConnection('github').account
     const repo = 'mockrepo'
     const fixture = await api.createTaskTriggerFixture({
       adapterKind: 'github',

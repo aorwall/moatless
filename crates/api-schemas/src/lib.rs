@@ -27,7 +27,6 @@ pub mod loops;
 pub mod memory;
 pub mod message;
 pub mod patch;
-pub mod provider_apps;
 pub mod pull_requests;
 pub mod sandbox;
 pub mod setup;

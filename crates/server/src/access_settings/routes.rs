@@ -19,9 +19,6 @@ use crate::state::AppState;
         handlers::delete_github_pat_override,
         handlers::delete_github_config,
         handlers::admin_list_github_apps,
-        handlers::admin_list_provider_apps,
-        handlers::admin_save_provider_app,
-        handlers::admin_remove_provider_app,
         handlers::get_forgejo_config,
         handlers::list_forgejo_connections,
         handlers::save_forgejo_pat,
@@ -53,11 +50,6 @@ pub fn access_settings_router(state: AppState) -> (axum::Router, utoipa::openapi
             handlers::delete_github_pat_override
         ))
         .routes(routes!(handlers::admin_list_github_apps))
-        .routes(routes!(handlers::admin_list_provider_apps))
-        .routes(routes!(
-            handlers::admin_save_provider_app,
-            handlers::admin_remove_provider_app
-        ))
         .routes(routes!(
             handlers::get_forgejo_config,
             handlers::delete_forgejo_config

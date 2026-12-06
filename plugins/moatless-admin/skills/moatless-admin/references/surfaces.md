@@ -29,14 +29,13 @@ takes `user` or `global`.
 | Plugins | Where each skill is on; the plugins themselves are declared in Helm `plugins.repositories` (Compose: `PLUGIN_REPOSITORIES_JSON`) | `plugins enable` and `disable <id> --reach personal\|workspace [--skill --workspace --user]`, `clear`; `plugins list` and `plugins effective` read. The default for everyone is each entry's `activation` and `skills` in `plugins.repositories` | Admin for another user; workspace reach needs control of the workspace |
 | Secrets | Env vars, provider tokens, runtime files delivered to agents or servers | `secret set <KEY> --value-file <file> [-s user\|global] [-t agent\|all\|backend\|server:<name>] [-k env\|provider_token\|runtime_file]`, `remove`, `disable`, `enable` | Owner for user scope, admin for global; values are write-only |
 | Personal settings | The caller's own GitHub PAT | `settings github-pat` | Each user |
-| Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | `adapters connections list`, `adapters install --adapter linear` | Admin for `install` |
+| Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | Read in Helm; `adapters install --adapter linear` | Admin for `install` |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
-| Provider apps | Forgejo, Slack and Linear apps, all declared in Helm's `connections`; `app set` and `app remove` refuse them | `app list` | Admin |
+| Provider apps | Forgejo, Slack and Linear apps, all declared in Helm's `connections` | Read in Helm | Admin |
 | GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list` reads them | Admin |
 
 Area gotchas:
 
-- **`app set` replaces every field.** An omitted field is cleared, except secrets. Nothing is stored when the provider rejects the credentials.
 - **A GitHub App changes only through Helm.** The sign-in App is the declared App with the reserved key `default`. Removing an App from `connections` leaves its bot users in place, unable to get a token.
 - **A deleted git loop leaves a tombstone.** `reset-git` restores it without its activation, so it needs `activate` again.
 - **A loop's `--node-selector` outranks its workspace's.**

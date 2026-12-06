@@ -585,6 +585,10 @@ unowned public  admin read=allow write=allow owner=allow";
     }
 }
 
+/// The scope and owner a new row is created with.
+///
+/// arch-allow(floor-type-admission): consumers reach it only through
+/// `resolve_scope_for_create`'s result and never name it.
 #[derive(Debug, Clone)]
 pub struct ResolvedScope {
     pub scope: Scope,

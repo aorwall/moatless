@@ -14,7 +14,6 @@ use super::models::{
 use super::schedule::next_fire_at;
 use super::sync::LoopSyncService;
 use chrono::Utc;
-use moatless_adapter_model::access::resolve_scope_for_adapter_create;
 use moatless_adapter_model::connections::AdapterConnections;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_api_schemas::loops::{
@@ -24,6 +23,7 @@ use moatless_ports::identity::UserResolver;
 use moatless_ports::task::TaskOpenError;
 use moatless_tasks::agent::catalog;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::resolve_scope_for_create;
 use moatless_types::agent::AgentProfile;
 use moatless_types::loops::LoopKind as DomainLoopKind;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
@@ -217,7 +217,7 @@ impl Loops {
             None
         };
 
-        let resolved = resolve_scope_for_adapter_create(ctx, req.scope)?;
+        let resolved = resolve_scope_for_create(ctx, req.scope)?;
         let id = format!("tr_{}", uuid::Uuid::new_v4());
         let now = Utc::now();
 
@@ -327,7 +327,7 @@ impl Loops {
         }
 
         let (next_scope, next_owner) = if let Some(requested) = req.scope {
-            let resolved = resolve_scope_for_adapter_create(ctx, Some(requested))?;
+            let resolved = resolve_scope_for_create(ctx, Some(requested))?;
             (resolved.scope, resolved.owner_user_id)
         } else {
             (current.loop_.scope, current.loop_.owner_user_id.clone())

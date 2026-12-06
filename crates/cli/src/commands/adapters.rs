@@ -9,11 +9,6 @@ use crate::output;
 
 #[derive(Subcommand)]
 pub enum AdaptersAction {
-    /// Manage adapter connections
-    Connections {
-        #[command(subcommand)]
-        action: ConnectionAction,
-    },
     /// List supported adapters configured on the backend
     List,
     /// Launch the OAuth install flow for an adapter.
@@ -26,15 +21,6 @@ pub enum AdaptersAction {
         /// Print the install URL instead of trying to open it in a browser.
         #[arg(long, default_value_t = false)]
         print: bool,
-    },
-}
-
-#[derive(Subcommand)]
-pub enum ConnectionAction {
-    /// List the adapter connections Helm's `connections` declares
-    List {
-        #[arg(long)]
-        adapter: Option<String>,
     },
 }
 
@@ -75,7 +61,6 @@ pub async fn run_adapters(
     json: bool,
 ) -> Result<(), ClientError> {
     match action {
-        AdaptersAction::Connections { action } => run_connections(client, action, json).await,
         AdaptersAction::List => {
             let adapters = client.api().list_adapters().await?;
             output::emit(json, &adapters, || {
@@ -108,30 +93,6 @@ fn run_install(client: &MoatClient, adapter: &str, print_only: bool) -> Result<(
     println!("Opening {url} in your browser…");
     if let Err(e) = open::that(&url) {
         println!("Could not open browser automatically ({e}). Visit this URL manually:\n  {url}");
-    }
-    Ok(())
-}
-
-async fn run_connections(
-    client: &MoatClient,
-    action: ConnectionAction,
-    json: bool,
-) -> Result<(), ClientError> {
-    match action {
-        ConnectionAction::List { adapter } => {
-            let items = client
-                .api()
-                .list_adapter_connections(adapter.as_deref())
-                .await?;
-            output::emit(json, &items, || {
-                for item in &items {
-                    println!(
-                        "{}\t{}\t{}\t{}",
-                        item.id, item.adapter_kind, item.connection_kind, item.external_account_id
-                    );
-                }
-            });
-        }
     }
     Ok(())
 }
