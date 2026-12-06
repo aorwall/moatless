@@ -297,8 +297,6 @@ export * from './saveCodexAgentHarnessCredentialRequest';
 export * from './saveForgejoProviderTokenRequest';
 export * from './saveGitHubProviderTokenRequest';
 export * from './saveLinearAdapterAppRequest';
-export * from './saveProviderAppRequest';
-export * from './saveProviderAppRequestFields';
 export * from './saveSlackAdapterAppRequest';
 export * from './schedule';
 export * from './scheduledJobInfo';
