@@ -154,6 +154,23 @@ pub(crate) async fn auto_settle(
     Ok(moved)
 }
 
+/// See [`super::dao::TaskDao::is_settled_for`].
+pub(crate) async fn is_settled_for(
+    pool: &DbPool,
+    user_id: &str,
+    task_id: &str,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar(
+        r#"SELECT EXISTS (SELECT 1 FROM task_follows
+                           WHERE user_id = $1 AND task_id = $2
+                             AND settled_override = 'settled')"#,
+    )
+    .bind(user_id)
+    .bind(task_id)
+    .fetch_one(pool)
+    .await
+}
+
 /// See [`super::dao::TaskDao::get_settled_since_map`].
 pub(crate) async fn settled_since(
     pool: &DbPool,

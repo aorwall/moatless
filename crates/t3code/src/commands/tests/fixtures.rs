@@ -360,7 +360,12 @@ impl ThreadCommandSink for RecordingSink {
         });
         Ok(())
     }
-    async fn settle(&self, _viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
+    async fn settle(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+        _scripts: std::sync::Arc<dyn crate::ports::SettleScripts>,
+    ) -> Result<(), CommandRefusal> {
         self.0.lock().unwrap().push(Call::Settle {
             task_id: task_id.to_string(),
         });
@@ -806,6 +811,7 @@ pub(super) async fn dispatch_against(
         conversations: &dao,
         agents: &agents,
         sink: &sink,
+        settle_scripts: std::sync::Arc::new(crate::ports::NoSettleScripts),
         skills: &skills,
         caller: Uuid::nil(),
     };

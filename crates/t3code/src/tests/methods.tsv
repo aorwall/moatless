@@ -46,6 +46,7 @@ preview.navigate	orchestration:operate	session
 preview.open	orchestration:operate	session
 preview.reportStatus	orchestration:operate	session
 preview.resize	orchestration:operate	session
+preview.stopLocalServer	terminal:operate	session
 projects.add	orchestration:operate	declared
 projects.ensureScratch	orchestration:read	detached
 projects.goToDefinition	orchestration:read	detached
@@ -120,6 +121,7 @@ shell.openInEditor	orchestration:operate	declared
 sourceControl.cloneRepository	orchestration:operate	declared
 sourceControl.publishRepository	orchestration:operate	declared
 subscribeAuthAccess	access:read	stream
+subscribeDiscoveredLocalServers	orchestration:read	stream
 subscribePreviewEvents	orchestration:read	stream
 subscribeServerConfig	orchestration:read	stream
 subscribeServerLifecycle	orchestration:read	stream

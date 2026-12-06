@@ -74,6 +74,7 @@ async fn a_stopped_sandbox_leaves_the_workspace_scripts_listed_and_says_so() {
             port: None,
             env_vars: None,
             run_on_start: false,
+            ..Default::default()
         }]))
     });
     let state = scripts_state(tasks);
@@ -110,6 +111,7 @@ async fn listing_a_threads_scripts_answers_over_an_unreachable_sandbox() {
             port: Some(3000),
             env_vars: None,
             run_on_start: false,
+            ..Default::default()
         }]))
     });
     let mut state = state();
@@ -172,6 +174,7 @@ async fn a_startup_run_says_when_a_tasks_own_scripts_were_not_read() {
             port: None,
             env_vars: None,
             run_on_start: true,
+            ..Default::default()
         }]))
     });
     let startup = StartupScripts::new(

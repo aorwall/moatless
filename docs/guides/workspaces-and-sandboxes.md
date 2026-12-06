@@ -33,7 +33,7 @@ The fields people use most:
 | `placeRepository` | `false` on an entry with no `repos` clones nothing |
 | `dockerImage` | The sandbox image |
 | `codeExecution.setupCommands` | Commands to run when the sandbox is set up |
-| `scripts` | Named commands. Each becomes a Run button and can start with the sandbox (`runOnStart`). A script with a `port` gets a preview URL on Kubernetes |
+| `scripts` | Named commands. Each becomes a Run button and can start with the sandbox (`runOnStart`). `runOnSettle` runs one when a person settles the task, before its sandbox stops; `stopOnSettle` ends one then. A script with a `port` gets a preview URL on Kubernetes |
 | `envVars` | Plain environment variables. They are not secret, so keep tokens out. The sandbox drops the keys it reserves: `CLAUDE_CODE_*`, the sandbox's own Claude Code defaults such as `DISABLE_TELEMETRY`, and the proxy variables |
 | `resources` | CPU, memory and storage. See [Resources](#resources) |
 | `dockerAccess` | Gives the sandbox Docker |

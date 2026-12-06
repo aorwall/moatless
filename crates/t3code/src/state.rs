@@ -55,6 +55,8 @@ pub(crate) struct UiRpcState {
     /// a script's port. The terminal it runs in is reached through `reads`,
     /// `sandboxes` and `terminal`, the same handles `terminal.open` uses.
     pub(crate) scripts: ScriptsState,
+    /// The Scripts a `thread.settle` acts on; the same handles as `scripts`.
+    pub(crate) settle_scripts: Arc<dyn ports::SettleScripts>,
     /// What a Task's Sandbox lifecycle is doing, and lifecycle commands.
     pub(crate) sandbox: SandboxState,
     /// The Tasks a Task spawned. A second fleet beside its subagents, and not

@@ -7,8 +7,8 @@ use crate::state::AppState;
 use async_trait::async_trait;
 use axum::extract::FromRef;
 use moatless_t3code::ports::{
-    CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, ThreadCommandSink,
-    ThreadIssueRef, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
+    CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, SettleScripts,
+    ThreadCommandSink, ThreadIssueRef, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
 };
 use moatless_tasks::message::error::MessageError;
 use moatless_tasks::message::service as message_service;
@@ -30,6 +30,25 @@ use std::sync::Arc;
 pub struct AppStateCommands(pub AppState);
 
 impl AppStateCommands {
+    /// Release a settled Task's Sandbox rather than leave it for the reaper,
+    /// which keeps a shared one (`task_service::stop_task`). Best-effort: the
+    /// settlement is durable, and a viewer who can't write the sandbox has none
+    /// to stop. New activity clears it (`clear_settled_for_all_followers`).
+    async fn release_settled(&self, viewer: &ScopeContext, task_id: &str) {
+        if let Err(error) = task_service::stop_task(
+            self.0.tasks.as_ref(),
+            self.0.task_turns.as_ref(),
+            self.0.sandbox.as_ref(),
+            self.0.events.as_deref(),
+            viewer,
+            task_id,
+        )
+        .await
+        {
+            tracing::warn!(%error, task_id, "Sandbox stop on settle failed");
+        }
+    }
+
     pub fn new(state: AppState) -> Arc<Self> {
         Arc::new(Self(state))
     }
@@ -629,31 +648,51 @@ impl ThreadCommandSink for AppStateCommands {
         Ok(())
     }
 
-    async fn settle(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
+    async fn settle(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        scripts: Arc<dyn SettleScripts>,
+    ) -> Result<(), CommandRefusal> {
         self.ensure_followed_open(viewer, task_id).await?;
         self.0
             .tasks
             .settle_task(&viewer.user_id, task_id, chrono::Utc::now())
             .await
             .map_err(|e| Self::state_refusal(task_id, e))?;
-        // Settling means nobody is waiting on this thread, so its sandbox
-        // is released rather than left for the idle reaper. A shared one is
-        // left to the reaper: see `task_service::stop_task`. Best-effort:
-        // the settlement is already durable, and a viewer who doesn't
-        // write the sandbox has none to stop — neither fails the settle.
-        // New activity clears it (`clear_settled_for_all_followers`).
-        if let Err(error) = task_service::stop_task(
-            self.0.tasks.as_ref(),
-            self.0.task_turns.as_ref(),
-            self.0.sandbox.as_ref(),
-            self.0.events.as_deref(),
-            viewer,
-            task_id,
-        )
-        .await
-        {
-            tracing::warn!(%error, task_id, "Sandbox stop on settle failed");
+        // Unknown counts as shared: a cleanup Script must not run where it
+        // could tear down another member's work.
+        let shared = task_service::shares_sandbox(self.0.tasks.as_ref(), viewer, task_id)
+            .await
+            .unwrap_or(true);
+        let started = scripts.on_settle(viewer, task_id, shared).await;
+        if started.is_empty() {
+            self.release_settled(viewer, task_id).await;
+            return Ok(());
         }
+        // The settle answers now and the release follows the Scripts, so a
+        // slow cleanup does not hold the person's settle open. Detached
+        // deliberately: a release lost to a restart leaves the idle reaper to
+        // stop the Sandbox.
+        let commands = Self(self.0.clone());
+        let (viewer, task_id) = (viewer.clone(), task_id.to_string());
+        tokio::spawn(async move {
+            scripts.wait_settled(&task_id, &started).await;
+            // A message or an unsettle meanwhile means the Sandbox is in use
+            // again; a message clears every follower's settle.
+            match commands
+                .0
+                .tasks
+                .is_settled_for(&viewer.user_id, &task_id)
+                .await
+            {
+                Ok(true) => commands.release_settled(&viewer, &task_id).await,
+                Ok(false) => {}
+                Err(error) => {
+                    tracing::warn!(%error, task_id, "A settled task was not re-read");
+                }
+            }
+        });
         Ok(())
     }
 

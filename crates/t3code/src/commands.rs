@@ -9,6 +9,8 @@
 //! `thread.interaction-mode.set`, and
 //! `bootstrap.prepareWorktree`/`runSetupScript` (the Sandbox's business).
 
+use std::sync::Arc;
+
 use chrono::{DateTime, Utc};
 use serde_json::{Value, json};
 use tracing::warn;
@@ -20,8 +22,8 @@ use base64::Engine;
 use super::dao::{Conversation, ConversationDao};
 use super::ports::{
     AgentCatalogSource, AttachmentKind, CommandRefusal, ForkThread, NewThread, QuestionAnswer,
-    QueueChange, SkillCatalog, ThreadCommandSink, ThreadIssueRef, ThreadMeta, ThreadPullRequestRef,
-    ThreadTurn, TurnAttachment,
+    QueueChange, SettleScripts, SkillCatalog, ThreadCommandSink, ThreadIssueRef, ThreadMeta,
+    ThreadPullRequestRef, ThreadTurn, TurnAttachment,
 };
 use super::providers;
 use crate::message_context::inline_message_text;
@@ -36,6 +38,8 @@ pub struct CommandContext<'a> {
     pub conversations: &'a dyn ConversationDao,
     pub agents: &'a dyn AgentCatalogSource,
     pub sink: &'a dyn ThreadCommandSink,
+    /// What a `thread.settle` runs and stops before the Sandbox is released.
+    pub settle_scripts: Arc<dyn SettleScripts>,
     /// The skills of the Workspace a turn runs in, for resolving the `$name`
     /// mentions the composer leaves in the prompt.
     pub skills: &'a dyn SkillCatalog,
@@ -128,7 +132,9 @@ pub async fn dispatch(
             ctx.sink.mark_unread(viewer, thread_id(command)?).await?;
         }
         "thread.settle" => {
-            ctx.sink.settle(viewer, thread_id(command)?).await?;
+            ctx.sink
+                .settle(viewer, thread_id(command)?, ctx.settle_scripts.clone())
+                .await?;
         }
         "thread.unsettle" => {
             ctx.sink.unsettle(viewer, thread_id(command)?).await?;

@@ -184,6 +184,8 @@ pub(crate) fn ui_script(script: &ScriptConfig, scope: Option<&str>) -> Option<Va
         // itself when the Sandbox reports Ready (`startup_scripts`), and the
         // client only labels it "(setup)".
         "runOnWorktreeCreate": script.run_on_start,
+        "runOnSettle": script.run_on_settle,
+        "stopOnSettle": script.stop_on_settle,
         // A script that serves a port is worth auto-opening a preview for; one
         // that prints to a console is not.
         "autoOpenPreview": script.port.is_some(),

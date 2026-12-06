@@ -808,6 +808,38 @@ pub trait SecretRequestAnswerer: Send + Sync {
     ) -> Result<(), SecretRequestAnswerError>;
 }
 
+/// The Scripts a settle acts on, between the settle and the Sandbox's release.
+#[async_trait]
+pub trait SettleScripts: Send + Sync {
+    /// End the Task's running `stop_on_settle` Scripts and, unless
+    /// `shares_sandbox`, start its `run_on_settle` ones. Returns the terminals
+    /// it started, for [`Self::wait_settled`]. Never starts a Sandbox.
+    async fn on_settle(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        shares_sandbox: bool,
+    ) -> Vec<String>;
+
+    /// Return once every terminal in `started` has exited, or a bounded wait
+    /// has passed: a cleanup that hangs must not keep the Sandbox up for good.
+    async fn wait_settled(&self, task_id: &str, started: &[String]);
+}
+
+/// A [`SettleScripts`] that has nothing to run or stop.
+#[cfg(test)]
+pub(crate) struct NoSettleScripts;
+
+#[cfg(test)]
+#[async_trait]
+impl SettleScripts for NoSettleScripts {
+    async fn on_settle(&self, _: &ScopeContext, _: &str, _: bool) -> Vec<String> {
+        Vec::new()
+    }
+
+    async fn wait_settled(&self, _: &str, _: &[String]) {}
+}
+
 /// Everything a T3 command can ask Moatless to do.
 #[async_trait]
 pub trait ThreadCommandSink: Send + Sync {
@@ -918,7 +950,14 @@ pub trait ThreadCommandSink: Send + Sync {
     /// anyone else sees.
     async fn unfollow(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal>;
 
-    async fn settle(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal>;
+    /// Settle for the viewer, then release the Sandbox. `scripts` runs in
+    /// between: the release waits on the Scripts it started.
+    async fn settle(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        scripts: std::sync::Arc<dyn SettleScripts>,
+    ) -> Result<(), CommandRefusal>;
 
     /// Steer a turn sent with `dispatchMode: "queue"` into the active turn. A
     /// turn the agent has already taken is left as it is.

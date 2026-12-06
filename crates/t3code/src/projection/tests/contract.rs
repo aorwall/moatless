@@ -38,7 +38,13 @@ pub(super) const PROJECT_OPTIONAL: &[&str] =
 const SCRIPT_REQUIRED: &[&str] = &["id", "name", "command", "icon", "runOnWorktreeCreate"];
 // `port` is a fork addition to `ProjectScript`: it stands in for upstream's
 // `previewUrl`, which a Moatless script cannot carry (see the projection).
-const SCRIPT_OPTIONAL: &[&str] = &["previewUrl", "autoOpenPreview", "port"];
+const SCRIPT_OPTIONAL: &[&str] = &[
+    "previewUrl",
+    "autoOpenPreview",
+    "port",
+    "runOnSettle",
+    "stopOnSettle",
+];
 
 /// Trimmed-non-empty strings in the transcribed types above. An empty value is
 /// refused by the contract exactly as a missing key would be.

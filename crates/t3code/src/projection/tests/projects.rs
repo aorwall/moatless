@@ -201,6 +201,25 @@ fn declared_scripts_become_scripts() {
     );
 }
 
+#[test]
+fn settle_flags_reach_the_client_and_default_off() {
+    let mut ws = workspace("ws-a", "Alpha");
+    ws.workspace.scripts = decoded(json!([
+        { "name": "cleanup", "command": "./cleanup.sh", "runOnSettle": true },
+        { "name": "dev", "command": "bun run dev", "stopOnSettle": true },
+        { "name": "test", "command": "bun test" }
+    ]));
+
+    let scripts = project(&ws)["scripts"].as_array().unwrap().clone();
+
+    assert_eq!(scripts[0]["runOnSettle"], true);
+    assert_eq!(scripts[0]["stopOnSettle"], false);
+    assert_eq!(scripts[1]["runOnSettle"], false);
+    assert_eq!(scripts[1]["stopOnSettle"], true);
+    assert_eq!(scripts[2]["runOnSettle"], false);
+    assert_eq!(scripts[2]["stopOnSettle"], false);
+}
+
 /// Every write path requires `command`, so only a hand-edited row lacks one;
 /// the workspaces decoder then reads the whole column as unset.
 #[test]

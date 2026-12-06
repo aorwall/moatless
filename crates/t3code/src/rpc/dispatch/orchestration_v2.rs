@@ -74,6 +74,7 @@ pub(super) fn command_context<'a>(
         conversations: state.reads.conversations(),
         agents: state.agents.as_ref(),
         sink: state.commands.as_ref(),
+        settle_scripts: state.settle_scripts.clone(),
         skills: state.skills.as_ref(),
         caller: identity.user_id,
     }

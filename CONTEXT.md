@@ -169,9 +169,10 @@ organization as a global repository, and soft-deletes one archived or gone.
 
 **Script**:
 A named command (`ScriptConfig`: name, command, optional label/icon/port/envVars/
-runOnStart) a Workspace declares, run as a terminal session inside a Task's
-Sandbox. A Script with a `port` earns a preview URL, published on the fly under
-Kubernetes; Docker never publishes it, so a Docker Task's Script has no preview.
+runOnStart/runOnSettle/stopOnSettle) a Workspace declares, run as a terminal
+session inside a Task's Sandbox. A Script with a `port` earns a preview URL,
+published on the fly under Kubernetes; Docker never publishes it, so a Docker
+Task's Script has no preview.
 _Avoid_: server, preview server
 
 **WorkspaceRepo**:

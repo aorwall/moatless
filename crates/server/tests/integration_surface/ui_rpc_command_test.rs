@@ -20,8 +20,8 @@ use chrono::{DateTime, Duration, Utc};
 use moatless_backend::t3code::backend::{AppStateAttachments, AppStateCommands};
 use moatless_loops::bindings::test_support as binding_fixtures;
 use moatless_t3code::ports::{
-    AttachmentKind, AttachmentStore, CommandRefusal, ForkThread, NewThread, ThreadCommandSink,
-    ThreadMeta, ThreadPullRequestRef, ThreadTurn,
+    AttachmentKind, AttachmentStore, CommandRefusal, ForkThread, NewThread, SettleScripts,
+    ThreadCommandSink, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
 };
 use moatless_t3code::{AgentModelDefaults, Deployment, thread_snapshot};
 use moatless_tasks::agent::catalog;
@@ -37,10 +37,18 @@ use common::{
     make_workspace_row, test_app_state,
 };
 
+mod settle_scripts;
+
+use settle_scripts::SettleRecorder;
+
 const WS: &str = "ws-t3";
 
 fn viewer(user_id: &str) -> ScopeContext {
     ScopeContext::user(user_id)
+}
+
+fn no_scripts() -> Arc<dyn SettleScripts> {
+    Arc::new(SettleRecorder::default())
 }
 
 fn defaults() -> AgentModelDefaults {
@@ -1165,7 +1173,7 @@ async fn settling_as_one_follower_leaves_another_followers_row_untouched(pool: P
     follow(&pool, USER_2, "t-settle-one").await;
 
     sink(&pool)
-        .settle(&viewer(USER_1), "t-settle-one")
+        .settle(&viewer(USER_1), "t-settle-one", no_scripts())
         .await
         .expect("settle is accepted");
 
@@ -1258,7 +1266,7 @@ async fn settling_stops_the_sandbox(pool: PgPool) {
     follow(&pool, USER_1, "t-settle-stops").await;
 
     sink(&pool)
-        .settle(&viewer(USER_1), "t-settle-stops")
+        .settle(&viewer(USER_1), "t-settle-stops", no_scripts())
         .await
         .expect("settle is accepted");
 
@@ -1276,7 +1284,7 @@ async fn settling_a_public_thread_stops_the_sandbox_for_its_follower(pool: PgPoo
     follow(&pool, USER_2, "t-settle-unowned").await;
 
     sink(&pool)
-        .settle(&viewer(USER_2), "t-settle-unowned")
+        .settle(&viewer(USER_2), "t-settle-unowned", no_scripts())
         .await
         .expect("settle is accepted");
 
@@ -1301,7 +1309,7 @@ async fn settling_twice_keeps_the_first_timestamp_and_records_one_change(pool: P
     let before = listing_change_count(&pool, "t-settle-idempotent").await;
 
     let sink = sink(&pool);
-    sink.settle(&viewer(USER_1), "t-settle-idempotent")
+    sink.settle(&viewer(USER_1), "t-settle-idempotent", no_scripts())
         .await
         .expect("first settle is accepted");
     let first = follow_state(&pool, USER_1, "t-settle-idempotent")
@@ -1318,7 +1326,7 @@ async fn settling_twice_keeps_the_first_timestamp_and_records_one_change(pool: P
         "the first settle is announced to the listing"
     );
 
-    sink.settle(&viewer(USER_1), "t-settle-idempotent")
+    sink.settle(&viewer(USER_1), "t-settle-idempotent", no_scripts())
         .await
         .expect("second settle is accepted");
 
@@ -1401,7 +1409,7 @@ async fn unsettle_writes_active_rather_than_null(pool: PgPool) {
     follow(&pool, USER_1, "t-unsettle").await;
 
     let sink = sink(&pool);
-    sink.settle(&viewer(USER_1), "t-unsettle")
+    sink.settle(&viewer(USER_1), "t-unsettle", no_scripts())
         .await
         .expect("settle is accepted");
     sink.unsettle(&viewer(USER_1), "t-unsettle")
@@ -1420,7 +1428,7 @@ async fn settle_on_a_task_the_viewer_cannot_read_is_not_writable(pool: PgPool) {
     follow(&pool, USER_1, "t-settle-private").await;
 
     let refusal = sink(&pool)
-        .settle(&viewer(USER_2), "t-settle-private")
+        .settle(&viewer(USER_2), "t-settle-private", no_scripts())
         .await
         .expect_err("unreadable task refuses");
     assert!(matches!(refusal, CommandRefusal::NotWritable { .. }));

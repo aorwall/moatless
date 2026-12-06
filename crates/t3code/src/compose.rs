@@ -160,6 +160,7 @@ pub async fn mount(
         sandboxes,
         snapshots,
         scripts,
+        settle_scripts: Arc::new(startup_scripts.clone()),
         sandbox: SandboxState {
             observer,
             tasks: reads.tasks_arc(),

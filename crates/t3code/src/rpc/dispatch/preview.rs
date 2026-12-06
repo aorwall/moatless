@@ -1,10 +1,14 @@
 //! The `preview.*` methods.
 
 use crate::authentication::viewer_scope;
+use crate::local_servers;
+use crate::local_servers::StopInput;
 use crate::oauth::Scope;
 use crate::preview;
 use crate::preview::PreviewInput;
+use crate::rpc::envelope::success_exit;
 use crate::rpc::errors::preview_answer;
+use crate::rpc::errors::stop_local_server_failure_exit;
 use crate::rpc::table::MethodTable;
 use crate::rpc::table::Request;
 use serde_json::Value;
@@ -29,6 +33,35 @@ pub(super) fn preview_methods() -> MethodTable {
             Scope::OrchestrationOperate,
             preview_resize,
         )
+        .session(
+            "preview.stopLocalServer",
+            Scope::TerminalOperate,
+            preview_stop_local_server,
+        )
+}
+
+/// Ends the Script serving a listed port; see [`local_servers::stop`].
+pub(super) async fn preview_stop_local_server(request: Request<StopInput>) -> Vec<Value> {
+    let Request {
+        id,
+        payload,
+        state,
+        identity,
+        ..
+    } = request;
+    match local_servers::stop(
+        &state.scripts,
+        state.reads.conversations(),
+        state.sandboxes.as_ref(),
+        &state.terminal,
+        &viewer_scope(&identity),
+        &payload,
+    )
+    .await
+    {
+        Ok(()) => vec![success_exit(&id, Value::Null)],
+        Err(error) => vec![stop_local_server_failure_exit(&id, &error, &identity)],
+    }
 }
 
 pub(super) async fn preview_list(request: Request<PreviewInput>) -> Vec<Value> {

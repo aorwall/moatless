@@ -14,9 +14,12 @@ use sandbox_proto::terminal_attach_stream_event::Event as ProtoEvent;
 use sandbox_proto::{TerminalAttachRequest, TerminalAttachStreamEvent, TerminalSessionStatus};
 use tracing::{debug, warn};
 
+use async_trait::async_trait;
+
+use crate::ports::SettleScripts;
 use crate::reads::T3Reads;
 use crate::scripts::{self, ScriptsError, ScriptsState};
-use crate::terminal::TerminalHub;
+use crate::terminal::{self, TerminalHub};
 use moatless_types::access_control::ScopeContext;
 use sandbox_proto::client::SandboxConnector;
 
@@ -116,6 +119,7 @@ impl StartupScripts {
             let input = scripts::ScriptsRunInput {
                 thread_id: task_id.to_string(),
                 script_id: script.name.clone(),
+                command: None,
             };
             match scripts::run(
                 &self.scripts,
@@ -172,6 +176,109 @@ impl StartupScripts {
         }
     }
 }
+
+#[async_trait]
+impl SettleScripts for StartupScripts {
+    async fn on_settle(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        shares_sandbox: bool,
+    ) -> Vec<String> {
+        // Checked before anything resolves: `scripts::run` on a stopped Sandbox
+        // is refused anyway, but a settle must never be what starts one.
+        if self.sandboxes.sandbox_client(task_id).await.is_err() {
+            return Vec::new();
+        }
+        // A follower who can't write the Task settles it too; each Script would
+        // then be refused, which is expected rather than worth a warning.
+        if terminal::written_thread(self.reads.conversations(), viewer, task_id)
+            .await
+            .is_err()
+        {
+            return Vec::new();
+        }
+        let resolved =
+            match scripts::resolve(&self.scripts, self.sandboxes.as_ref(), viewer, task_id).await {
+                Ok(resolved) => resolved.scripts,
+                Err(error) => {
+                    warn!(task_id, %error, "Settle scripts were not read; none ran");
+                    return Vec::new();
+                }
+            };
+        for script in resolved
+            .iter()
+            .filter(|script| script.config.stop_on_settle)
+        {
+            let name = &script.config.name;
+            if let Err(error) = scripts::stop(
+                self.reads.conversations(),
+                self.sandboxes.as_ref(),
+                &self.terminal,
+                viewer,
+                task_id,
+                name,
+            )
+            .await
+            {
+                warn!(task_id, script = %name, ?error, "A stop_on_settle script was not stopped");
+            }
+        }
+        // A cleanup run in a Sandbox other members still work in could tear
+        // down what they are using, as upstream skips a shared worktree.
+        if shares_sandbox {
+            return Vec::new();
+        }
+        let mut started = Vec::new();
+        for script in resolved.iter().filter(|script| script.config.run_on_settle) {
+            let input = scripts::ScriptsRunInput {
+                thread_id: task_id.to_string(),
+                script_id: script.config.name.clone(),
+                command: None,
+            };
+            match scripts::run(
+                &self.scripts,
+                self.reads.conversations(),
+                self.sandboxes.as_ref(),
+                &self.terminal,
+                viewer,
+                &input,
+            )
+            .await
+            {
+                Ok(run) if run["started"] == true => {
+                    if let Some(terminal_id) = run["terminalId"].as_str() {
+                        started.push(terminal_id.to_string());
+                    }
+                }
+                Ok(_) => {}
+                Err(error) => {
+                    warn!(task_id, script = %script.config.name, %error, "A run_on_settle script did not start");
+                }
+            }
+        }
+        started
+    }
+
+    async fn wait_settled(&self, task_id: &str, started: &[String]) {
+        let waits = started
+            .iter()
+            .map(|terminal_id| self.watch_exit(task_id, terminal_id));
+        if tokio::time::timeout(SETTLE_SCRIPT_TIMEOUT, futures::future::join_all(waits))
+            .await
+            .is_err()
+        {
+            warn!(
+                task_id,
+                ?started,
+                "Settle scripts still running; releasing the sandbox"
+            );
+        }
+    }
+}
+
+/// How long a settle holds the Sandbox for its `run_on_settle` Scripts.
+const SETTLE_SCRIPT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
 /// Read a Script's attach stream until it exits; see
 /// [`StartupScripts::watch_exit`].

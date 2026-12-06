@@ -389,6 +389,15 @@ pub struct ScriptConfig {
     /// `runOnWorktreeCreate`.
     #[serde(default)]
     pub run_on_start: bool,
+    /// Run this Script when a person settles a Task whose Sandbox is running
+    /// and not shared, before the settle stops that Sandbox. Reported to the
+    /// T3 client as `runOnSettle`.
+    #[serde(default)]
+    pub run_on_settle: bool,
+    /// End this Script's running session when a person settles the Task.
+    /// Reported to the T3 client as `stopOnSettle`.
+    #[serde(default)]
+    pub stop_on_settle: bool,
 }
 
 crate::string_enum!(

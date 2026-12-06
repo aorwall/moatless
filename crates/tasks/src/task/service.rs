@@ -234,6 +234,22 @@ pub async fn force_stop_agent(
     Ok(ForceStop::Released)
 }
 
+/// Whether other Tasks share this one's Sandbox, so stopping it would stop
+/// their work too. A Task the viewer cannot read is [`TaskError::NotFound`].
+pub async fn shares_sandbox(
+    tasks: &TaskCommands,
+    scope_ctx: &ScopeContext,
+    task_id: &str,
+) -> Result<bool, TaskError> {
+    let task = tasks
+        .find_by_id(task_id, scope_ctx)
+        .await?
+        .ok_or_else(|| TaskError::NotFound(task_id.to_string()))?;
+    Ok(!other_sandbox_members(tasks, &task, task_id)
+        .await?
+        .is_empty())
+}
+
 /// The active members of `task`'s sandbox other than `task_id` itself.
 async fn other_sandbox_members(
     tasks: &TaskCommands,

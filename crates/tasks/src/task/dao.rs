@@ -193,6 +193,8 @@ pub(crate) trait TaskDao: Send + Sync {
         &self,
         task_ids: &[String],
     ) -> Result<HashMap<String, DateTime<Utc>>, sqlx::Error>;
+    /// Whether `user_id` follows `task_id` and has it settled now.
+    async fn is_settled_for(&self, user_id: &str, task_id: &str) -> Result<bool, sqlx::Error>;
     /// Settle `task_id` for every follower who has not pinned it, unsettled it
     /// by hand, opted it out, or had it asleep since `idle_since`, and stamp
     /// the task's own `auto_settled_at`. Returns whether any row moved.
@@ -1193,6 +1195,10 @@ impl TaskDao for PgTaskDao {
         task_ids: &[String],
     ) -> Result<HashMap<String, DateTime<Utc>>, sqlx::Error> {
         settle_dao::settled_since(&self.pool, task_ids).await
+    }
+
+    async fn is_settled_for(&self, user_id: &str, task_id: &str) -> Result<bool, sqlx::Error> {
+        settle_dao::is_settled_for(&self.pool, user_id, task_id).await
     }
 
     async fn auto_settle_task(

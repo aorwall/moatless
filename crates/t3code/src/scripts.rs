@@ -109,6 +109,10 @@ fn nonblank<'a>(value: &'a str, field: &'static str) -> Result<&'a str, ScriptsE
 pub(crate) struct ScriptsRunInput {
     pub(crate) thread_id: String,
     pub(crate) script_id: String,
+    /// A command to type into a shell of its own instead of resolving
+    /// `script_id`: the chat code block's Run. See [`run_command`].
+    #[serde(default)]
+    pub(crate) command: Option<String>,
 }
 
 /// Where `script` was declared, under the name both wire surfaces give it.
@@ -193,6 +197,9 @@ fn stored_script(script: TaskScript) -> ScriptConfig {
         port: script.port.and_then(|port| u16::try_from(port).ok()),
         env_vars: None,
         run_on_start: script.run_on_start,
+        // `TaskScript` carries neither: only a Workspace Script acts on settle.
+        run_on_settle: false,
+        stop_on_settle: false,
     }
 }
 
@@ -222,6 +229,8 @@ pub fn public_script_list(scripts: &[ResolvedScript]) -> Vec<Value> {
                 "icon": script.config.icon,
                 "port": script.config.port,
                 "runOnStart": script.config.run_on_start,
+                "runOnSettle": script.config.run_on_settle,
+                "stopOnSettle": script.config.stop_on_settle,
                 "scope": scope(script),
             })
         })
@@ -260,6 +269,10 @@ pub(crate) async fn run(
     terminal::written_thread(conversations, viewer, task_id)
         .await
         .map_err(ScriptsError::Terminal)?;
+    if let Some(command) = &input.command {
+        let command = nonblank(command, "command")?;
+        return run_command(conversations, sandboxes, hub, viewer, task_id, command).await;
+    }
 
     let resolved = resolve(state, sandboxes, viewer, task_id).await?;
     let script = match resolved
@@ -354,6 +367,54 @@ pub(crate) async fn run(
     }))
 }
 
+/// Type `command` into a new shell, as a person typing it there would.
+///
+/// Not `exec`'d and not resolved as a Script: the shell outlives the command
+/// and shows the line it ran, so a person pressing Run sees exactly what they
+/// would have typed. A new session per run, deliberately, rather than reusing
+/// one: a session still running the last command would read this as its stdin.
+async fn run_command(
+    conversations: &dyn ConversationDao,
+    sandboxes: &dyn SandboxConnector,
+    hub: &TerminalHub,
+    viewer: &ScopeContext,
+    task_id: &str,
+    command: &str,
+) -> Result<Value, ScriptsError> {
+    let terminal_id = command_terminal_id();
+    let open = terminal::TerminalInput {
+        thread_id: Some(task_id.to_string()),
+        terminal_id: Some(terminal_id.clone()),
+        cwd: Some(nominal_path::nominal_worktree(task_id)),
+        ..Default::default()
+    };
+    terminal::open_from_environment(conversations, sandboxes, hub, viewer, &open)
+        .await
+        .map_err(ScriptsError::Terminal)?;
+    let write = terminal::TerminalInput {
+        thread_id: Some(task_id.to_string()),
+        terminal_id: Some(terminal_id.clone()),
+        data: Some(format!("{command}\r")),
+        ..Default::default()
+    };
+    terminal::write_from_environment(conversations, sandboxes, viewer, &write)
+        .await
+        .map_err(ScriptsError::Terminal)?;
+    Ok(json!({
+        "terminalId": terminal_id,
+        "started": true,
+        "command": command,
+        "url": Value::Null,
+        "previewTabId": Value::Null,
+    }))
+}
+
+/// A fresh session id for [`run_command`], never a Script's `script-` one.
+fn command_terminal_id() -> String {
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    format!("chat-{}", &id[..8])
+}
+
 /// Declare `name` on this Task alone, replacing whatever it held under that
 /// name.
 ///
@@ -385,7 +446,7 @@ pub(crate) async fn declare(
 }
 
 /// The terminal session a Script runs in, the same id on every run.
-fn terminal_id(name: &str) -> String {
+pub(crate) fn terminal_id(name: &str) -> String {
     format!("script-{name}")
 }
 
@@ -415,9 +476,26 @@ pub(crate) async fn remove(
         true,
     )
     .await?;
-    // The declaration is gone by now, so a sandbox that stopped in between is
-    // success: it holds no session to close, and an error would make a retry
-    // report a removal that already happened. An unknown id closes as `Ok`.
+    // The declaration is gone by now, so `stop`'s stopped-sandbox success is
+    // what keeps a retry from reporting a removal that already happened.
+    stop(conversations, sandboxes, hub, viewer, task_id, name)
+        .await
+        .map_err(ScriptsError::Terminal)
+}
+
+/// End the session the Script `name` runs in, under the write gate it was
+/// started under.
+///
+/// A Sandbox that is not running holds no session, so that is success, as is
+/// an id with no session: there is nothing left running either way.
+pub(crate) async fn stop(
+    conversations: &dyn ConversationDao,
+    sandboxes: &dyn SandboxConnector,
+    hub: &TerminalHub,
+    viewer: &ScopeContext,
+    task_id: &str,
+    name: &str,
+) -> Result<(), TerminalError> {
     match terminal::close_from_environment(
         conversations,
         sandboxes,
@@ -429,7 +507,7 @@ pub(crate) async fn remove(
     .await
     {
         Ok(()) | Err(TerminalError::Workspace(WorkspaceAccessError::NotRunning(_))) => Ok(()),
-        Err(error) => Err(ScriptsError::Terminal(error)),
+        Err(error) => Err(error),
     }
 }
 
@@ -602,7 +680,7 @@ mod tests {
             icon: None,
             port: None,
             env_vars: None,
-            run_on_start: false,
+            ..ScriptConfig::default()
         }
     }
 

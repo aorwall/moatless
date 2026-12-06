@@ -116,6 +116,10 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
             // project's listing therefore cannot show; a client without this
             // key lists the project's alone and never asks.
             "taskScripts": true,
+            // Whether `preview.stopLocalServer` is understood. The servers a
+            // Thread lists are its running Scripts with a port, so each one
+            // stops by ending its Script's session.
+            "localServerStop": true,
             // Whether `thread.pull-request.link` and `.unlink` are understood,
             // and whether a conversation row carries `pullRequests`. One flag
             // for the set: a client that cannot read the current links has

@@ -592,6 +592,7 @@ mod tests {
             &self,
             _viewer: &ScopeContext,
             _task_id: &str,
+            _scripts: std::sync::Arc<dyn crate::ports::SettleScripts>,
         ) -> Result<(), crate::ports::CommandRefusal> {
             unreachable!("a git action never settles a thread")
         }

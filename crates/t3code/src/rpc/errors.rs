@@ -3,6 +3,7 @@
 
 use crate::dao::ListingError;
 use crate::git_actions;
+use crate::local_servers;
 use crate::oauth::Scope;
 use crate::ports;
 use crate::preview;
@@ -401,6 +402,24 @@ fn terminal_access_refusal(error: &terminal::TerminalError, scope: Scope) -> Opt
         ) => Some(authorization_error(scope, access.message())),
         _ => None,
     }
+}
+
+/// A `preview.stopLocalServer` refusal as the tags its contract declares.
+pub(crate) fn stop_local_server_failure_exit(
+    request_id: &RequestId,
+    error: &local_servers::StopError,
+    identity: &UiRpcAuthIdentity,
+) -> Value {
+    let typed = match error {
+        local_servers::StopError::NotFound => local_servers::stop_error("not-found"),
+        local_servers::StopError::Unsupported => local_servers::stop_error("unsupported"),
+        local_servers::StopError::Terminal(error) => {
+            log_terminal_failure(error, identity);
+            terminal_access_refusal(error, Scope::TerminalOperate)
+                .unwrap_or_else(|| local_servers::stop_error("signal-failed"))
+        }
+    };
+    typed_failure_exit(request_id, typed)
 }
 
 fn log_terminal_failure(error: &terminal::TerminalError, identity: &UiRpcAuthIdentity) {

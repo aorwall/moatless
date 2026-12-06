@@ -5,6 +5,8 @@
 use super::sandbox::SandboxStatusInput;
 use crate::authentication::viewer_scope;
 use crate::config::T3_ENVIRONMENT_LABEL;
+use crate::local_servers;
+use crate::local_servers::DiscoverInput;
 use crate::oauth::Scope;
 use crate::rpc::config::descriptor;
 use crate::rpc::config::server_config;
@@ -30,10 +32,11 @@ use tokio::sync::broadcast;
 
 pub(super) fn stream_methods() -> MethodTable {
     MethodTable::new()
-        // `subscribeDiscoveredLocalServers` is deliberately absent and answers
-        // `UnsupportedMethodError`: there is no local-server discovery, and a
-        // stream that never says anything reads to a client as "connected,
-        // nothing to report".
+        .stream(
+            "subscribeDiscoveredLocalServers",
+            Scope::OrchestrationRead,
+            |session, request| Box::pin(session.subscribe_discovered_local_servers(request)),
+        )
         .stream(
             "orchestration.subscribeShell",
             Scope::OrchestrationRead,
@@ -118,6 +121,35 @@ pub(super) struct VcsStatusSubscriptionInput {
 }
 
 impl ProtocolSession {
+    /// One Thread's running Script servers; see [`local_servers::watch`].
+    #[expect(
+        clippy::unused_async,
+        reason = "the dispatch table boxes every handler as a future"
+    )]
+    pub(super) async fn subscribe_discovered_local_servers(
+        &mut self,
+        request: Request<DiscoverInput>,
+    ) -> Vec<Value> {
+        let Request {
+            id,
+            payload,
+            state,
+            identity,
+            ..
+        } = request;
+        let Some(task_id) = payload.thread_id else {
+            return self
+                .streams
+                .start(&id, Some(vec![local_servers::empty_list()]));
+        };
+        let viewer = viewer_scope(&identity);
+        let scripts = state.scripts.clone();
+        let sandboxes = state.sandboxes.clone();
+        self.streams.start_produced(&id, None, move |sink| {
+            local_servers::watch(sink, scripts, sandboxes, viewer, task_id)
+        })
+    }
+
     pub(super) async fn terminal_attach(&mut self, request: Request<TerminalInput>) -> Vec<Value> {
         let Request {
             id,

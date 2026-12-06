@@ -30,6 +30,7 @@ mod handlers;
 pub mod hub_models;
 mod issues;
 mod lineage;
+mod local_servers;
 mod message_context;
 mod nominal_path;
 mod oauth;

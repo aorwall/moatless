@@ -861,6 +861,14 @@ of its own.
 | `sandboxes.running_commands` is no longer written or read | `crates/core/migrations/0256_task_running_commands.sql` — each Member's count lives in `task_running_commands`, and `sandbox_to_stop_when_done` sums it. The column stays so a replica still on the old code can write it during the rollout | Once no deployed backend predates `0256`. Drop the column in a migration |
 | A co-Member's row is not told when its Sandbox's intent moves | `crates/sandbox-control/src/lifecycle/dao.rs::persist_intent` records a change only for the owning Task and for Members whose running count it clears; another Member's sidebar row shows the old Sandbox state until its own next change | When someone sees a child thread in a shared Sandbox show a stale running or stopped state. Record a change for every Task whose `sandbox_id` is the Sandbox, ahead of the listing allocation |
 
+## Scripts and settle in T3
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Task Script cannot run or stop on settle | `crates/t3code/src/scripts.rs::stored_script` sets `run_on_settle` and `stop_on_settle` to false, because `sandbox_proto::TaskScript` has no fields for them; only a Workspace Script declared in Helm carries them. The T3 editor shows both switches either way | When someone sets a settle switch on a Task Script and expects it to act. Add the fields to `TaskScript` and the sandbox's script store |
+| A settle the reaper makes runs no settle Script | `crates/t3code/src/startup_scripts.rs::StartupScripts::on_settle` is reached only from `crates/server/src/t3code/backend/commands.rs::settle`, a person's settle; the reaper's auto-settle (`crates/server/src/reaper.rs`, via `auto_settle_task`) runs none | When a Script has to clean up after a Task nobody settles by hand |
+| Each code-block Run leaves its terminal session behind | `crates/t3code/src/scripts.rs::run_command` opens a fresh `chat-<id>` terminal per click and nothing closes it until the Sandbox stops | When a Sandbox is seen holding many idle `chat-*` sessions. Reuse one terminal per Thread, or close the session once its shell exits |
+
 ## Find in thread and workflow scripts in T3
 
 | Deferred | Anchor | Entry condition |

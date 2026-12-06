@@ -700,6 +700,7 @@ impl ports::ThreadCommandSink for UnreachableCommands {
         &self,
         _viewer: &ScopeContext,
         _task_id: &str,
+        _scripts: Arc<dyn ports::SettleScripts>,
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file settles a thread")
     }
@@ -990,6 +991,7 @@ fn state_from(
                 relay: preview_relay::PreviewRelay::disabled(),
             },
         },
+        settle_scripts: Arc::new(ports::NoSettleScripts),
         sandbox: SandboxState {
             observer: Arc::new(UnreachableSandboxes),
             tasks: Arc::new(MockTaskReader::new()),

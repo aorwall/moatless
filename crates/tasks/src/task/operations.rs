@@ -227,6 +227,11 @@ impl TaskCommands {
         self.store.get_settled_since_map(task_ids).await
     }
 
+    /// See [`TaskDao::is_settled_for`].
+    pub async fn is_settled_for(&self, user_id: &str, task_id: &str) -> Result<bool, sqlx::Error> {
+        self.store.is_settled_for(user_id, task_id).await
+    }
+
     /// See [`TaskDao::auto_settle_task`].
     pub async fn auto_settle_task(
         &self,
