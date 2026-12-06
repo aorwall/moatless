@@ -1,0 +1,43 @@
+# Every provider's connection, with secret refs at each depth: each becomes an
+# `…Env` in DECLARED_CONNECTIONS_JSON and a secretKeyRef env var, numbered in
+# key order. A ref with no name reads the chart's Secret.
+# expect: name: DECLARED_CONNECTIONS_JSON
+# expect: \"apps\":[{\"appId\":123,\"key\":\"default\",\"privateKeyEnv\":\"DECLARED_CONNECTION_SECRET_0\"}]
+# expect: \"webhookEnv\":\"DECLARED_CONNECTION_SECRET_1\"
+# expect: \"bot\":{\"tokenEnv\":\"DECLARED_CONNECTION_SECRET_2\",\"user\":{\"bot\":{\"appKey\":\"forgejo-bot\"}}}
+# expect: \"botTokenEnv\":\"DECLARED_CONNECTION_SECRET_5\"
+# expect: \"signingSecretEnv\":\"DECLARED_CONNECTION_SECRET_6\"
+# expect: \"clientIdEnv\":\"DECLARED_CONNECTION_SECRET_7\"
+# expect: name: DECLARED_CONNECTION_SECRET_9
+# expect: name: "moatless-slack"
+# expect: name: "test-moatless-secrets"
+# reject: SecretRef
+connections:
+  - key: github
+    provider: github
+    organizations: [soaplabs]
+    webhookSecretRef: {name: moatless-github, key: webhook-secret}
+    apps:
+      - {key: default, appId: 123, privateKeySecretRef: {name: moatless-github, key: private-key}}
+  - key: forgejo
+    provider: forgejo
+    host: git.example.com
+    organizations: [platform]
+    webhookSecretRef: {key: FORGEJO_WEBHOOK_SECRET}
+    oauth: {clientId: cid, clientSecretSecretRef: {key: FORGEJO_CLIENT_SECRET}}
+    bot:
+      user: {bot: {appKey: forgejo-bot}}
+      tokenSecretRef: {key: FORGEJO_BOT_TOKEN}
+  - key: slack
+    provider: slack
+    workspace: T0123
+    botTokenSecretRef: {name: moatless-slack, key: bot-token}
+    signingSecretSecretRef: {name: moatless-slack, key: signing-secret}
+  - key: linear
+    provider: linear
+    organization: soaplabs
+    webhookSecretRef: {name: moatless-linear, key: webhook-secret}
+    oauth:
+      callbackUrl: https://moatless.example.com/api/v1/adapters/linear/oauth/callback
+      clientIdSecretRef: {name: moatless-linear, key: client-id}
+      clientSecretSecretRef: {name: moatless-linear, key: client-secret}

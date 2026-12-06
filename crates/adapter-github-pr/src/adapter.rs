@@ -22,8 +22,8 @@ use moatless_core::config::GithubSenderGate;
 
 /// GitHub PR adapter.
 pub struct GithubPrAdapter {
-    /// Global webhook secret from env (`GITHUB_CHANNEL_WEBHOOK_SECRET`). Used
-    /// as a fallback when the org connection has no `webhook_secret` set.
+    /// The github connection's `webhookSecretRef`, used when the org
+    /// connection has no `webhook_secret` set.
     global_webhook_secret: Option<String>,
     /// Frontend base URL (`config.auth.frontend_url`). Used to render the
     /// `Moatless task:` footer link on outbound comments and to recover the

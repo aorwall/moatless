@@ -24,13 +24,20 @@ use sqlx::PgPool;
 use sqlx::Row;
 use tokio_util::sync::CancellationToken;
 
-use common::{seed_linear_app, test_app_state_with_adapters, test_config};
+use common::{declare_linear_app, test_app_state_with_adapters};
 
 /// Where a Linear API client would point if one of these handlers made a call.
 ///
-/// Handlers resolve their client from `adapter_apps` before looking for work;
+/// Handlers resolve their client from the declared app before looking for work;
 /// nothing listens here, so an unexpected call fails fast instead of hanging.
 const UNREACHABLE_LINEAR_API: &str = "http://127.0.0.1:1";
+
+/// A test config declaring the Linear app every Linear handler needs.
+fn test_config() -> moatless_core::config::Config {
+    let mut config = common::test_config();
+    declare_linear_app(&mut config, UNREACHABLE_LINEAR_API);
+    config
+}
 
 const CONNECTION_ID: &str = "conn-github-1";
 const LINEAR_CONNECTION_ID: &str = "conn-linear-1";
@@ -41,8 +48,8 @@ const GITHUB_POST_MERGE: &str = "github.post_merge";
 const GITHUB_MERGE_CONFLICT: &str = "github.merge_conflict";
 
 /// The tenant fixtures every handler needs to get past its "does this still
-/// exist?" guards: the `adapter_connections` row, plus — for Linear — the
-/// `adapter_apps` row its client is resolved from.
+/// exist?" guards: the `adapter_connections` row; [`test_config`] declares
+/// Linear's app.
 async fn seed_connection(pool: &PgPool, id: &str, adapter_kind: &str, account: &str) {
     sqlx::query(
         // `owner_user_id` is not decoration: a user-scoped connection without
@@ -59,10 +66,6 @@ async fn seed_connection(pool: &PgPool, id: &str, adapter_kind: &str, account: &
     .execute(pool)
     .await
     .expect("seed integration connection");
-
-    if adapter_kind == "linear" {
-        seed_linear_app(pool, UNREACHABLE_LINEAR_API).await;
-    }
 }
 
 fn github_context(connection_id: &str) -> serde_json::Value {

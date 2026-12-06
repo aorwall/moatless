@@ -186,25 +186,32 @@ pub fn linear_config(webhook_secret: Option<&str>, api_base_url: Option<&str>) -
     }
 }
 
-/// The `adapter_apps` row every Linear API call resolves its client from.
+/// Declares the Linear connection every Linear API call resolves its client
+/// from, pointed at `api_base_url`.
 ///
-/// Seed alongside the connection: `api_for_connection` returns `None` when
-/// missing and every Linear emitter skips the call best-effort, so a test
-/// seeding only [`linear_config`] makes no calls and any API-call budget it
-/// asserts is vacuous.
+/// Without it `api_for_connection` returns `None` and every Linear emitter
+/// skips the call best-effort, so a test setting only [`linear_config`] makes
+/// no calls and any API-call budget it asserts is vacuous.
 #[allow(dead_code, reason = "not every test binary uses it")]
-pub async fn seed_linear_app(pool: &sqlx::PgPool, api_base_url: &str) {
-    sqlx::query(
-        "INSERT INTO adapter_apps \
-         (id, adapter_kind, app_key, display_name, enabled, config_json, created_by, updated_by) \
-         VALUES ('aa_linear_test', 'linear', 'default', 'Linear (test)', true, $1, $2, $2) \
-         ON CONFLICT (adapter_kind, app_key) DO UPDATE SET config_json = $1",
-    )
-    .bind(serde_json::json!({ "api_base_url": api_base_url }))
-    .bind(USER_1)
-    .execute(pool)
-    .await
-    .expect("seed Linear adapter app");
+pub fn declare_linear_app(config: &mut Config, api_base_url: &str) {
+    use moatless_core::declared_connections::{
+        DeclaredConnection, DeclaredProvider, LinearConnection, LinearOAuth,
+    };
+    config.connections.entries.push(DeclaredConnection {
+        key: "linear".into(),
+        previous_ids: vec![],
+        run_as: None,
+        provider: DeclaredProvider::Linear(LinearConnection {
+            organization: "linear-test".into(),
+            oauth: LinearOAuth {
+                callback_url: "http://localhost/callback".into(),
+                client_id: "client-id".into(),
+                client_secret: "client-secret".into(),
+                api_base_url: Some(api_base_url.into()),
+            },
+            webhook_secret: "unused".into(),
+        }),
+    });
 }
 
 /// Minimal Config for tests — no env vars needed.

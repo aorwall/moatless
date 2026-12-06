@@ -40,8 +40,8 @@ use moatless_types::loops::SubscriptionMatch;
 use moatless_workspaces::compose;
 
 use common::{
-    USER_1, drain_linear_adapter_delivery, linear_config, make_repository_row, make_task_row,
-    seed_linear_app, test_app_state_with_linear, test_config,
+    USER_1, declare_linear_app, drain_linear_adapter_delivery, linear_config, make_repository_row,
+    make_task_row, test_app_state_with_linear, test_config,
 };
 
 const SECRET: &str = "linear-webhook-secret";
@@ -60,6 +60,10 @@ type HmacSha256 = Hmac<Sha256>;
 fn replica(pool: &PgPool) -> AppState {
     let mut config = test_config();
     config.linear = linear_config(Some(SECRET), None);
+    // Every Linear handler resolves its client from this app before it looks
+    // for work; without it no delivery reaches the forward. Nothing listens
+    // on the address, the unreachable API this file is written against.
+    declare_linear_app(&mut config, "http://127.0.0.1:1");
     test_app_state_with_linear(pool.clone(), config)
 }
 
@@ -166,12 +170,6 @@ async fn seed_bound_session(state: &AppState, pool: &PgPool) {
     .execute(pool)
     .await
     .expect("seed Linear connection");
-    // Every Linear handler resolves its client from this row before it looks
-    // for work, so without it no delivery ever reaches the forward: the record
-    // fails on "linear app 'default' not configured" and retries. The address
-    // is one nothing listens on, which is the unreachable API this file is
-    // written against.
-    seed_linear_app(pool, "http://127.0.0.1:1").await;
 
     let binding = TaskBinding {
         id: "tb-linear-1".to_string(),

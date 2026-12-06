@@ -122,7 +122,7 @@ pub struct AuthConfig {
     /// only when that account is first created.
     pub declared_passwords: std::collections::BTreeMap<String, String>,
     /// The GitHub Apps Helm's `connections[provider=github].apps` declares
-    /// (env: `DECLARED_GITHUB_APPS_JSON`), each with its secrets read.
+    /// (env: `DECLARED_CONNECTIONS_JSON`), each with its secrets read.
     pub declared_github_apps: Vec<GitHubAppConfig>,
     /// Register the unadvertised administrator-only password login route.
     pub break_glass_enabled: bool,

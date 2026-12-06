@@ -1,68 +1,37 @@
-//! Provider configuration assembled from stored Adapter registrations.
+//! The startup check that Adapter apps once stored in `adapter_apps` moved to
+//! Helm's `connections`.
 
-use moatless_core::{
-    config::{Config, SlackConfig},
-    db::DbPool,
-};
-use moatless_identity::{
-    adapter_apps::{DEFAULT_APP_KEY, LoadedAdapterApp, load_adapter_app},
-    auth::error::AuthError,
-};
-use moatless_types::adapter::LinearConfig;
-use serde_json::Value;
-use tracing::info;
+use moatless_core::{config::Config, db::DbPool};
+use moatless_identity::adapter_apps::{DEFAULT_APP_KEY, stored_app_keys};
 
-/// `config` with each Adapter's default app, as stored in `adapter_apps`.
-pub async fn load_adapter_app_config(config: &Config, db: &DbPool) -> Result<Config, AuthError> {
-    let mut next = config.clone();
-    if let Some((row, secrets)) = default_app_secrets(db, config, "slack").await? {
-        next.slack = SlackConfig {
-            bot_token: secrets.get("bot_token").cloned(),
-            signing_secret: secrets.get("signing_secret").cloned(),
-            bot_user_id: row
-                .config_json
-                .get("bot_user_id")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        };
-        info!(
-            revision = row.revision,
-            "Loaded Slack Adapter app config from DB"
-        );
-    }
-    if let Some((row, secrets)) = default_app_secrets(db, config, "linear").await? {
-        next.linear = LinearConfig {
-            webhook_secret: secrets.get("webhook_secret").cloned(),
-            oauth_client_id: secrets.get("oauth_client_id").cloned(),
-            oauth_client_secret: secrets.get("oauth_client_secret").cloned(),
-            oauth_callback_url: row
-                .config_json
-                .get("oauth_callback_url")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-            api_base_url: row
-                .config_json
-                .get("api_base_url")
-                .and_then(Value::as_str)
-                .map(str::to_string),
-        };
-        info!(
-            revision = row.revision,
-            "Loaded Linear Adapter app config from DB"
-        );
-    }
-    Ok(next)
-}
+const MOVED_KINDS: [&str; 2] = ["slack", "linear"];
 
-async fn default_app_secrets(
-    db: &DbPool,
+/// Fails when `adapter_apps` holds a Slack or Linear app whose key no
+/// `connections` entry resolves (see `AdapterApps::app`), rather than starting
+/// with the connections naming it silently unconfigured.
+pub async fn require_declared_adapter_apps(
     config: &Config,
-    kind: &str,
-) -> Result<Option<(LoadedAdapterApp, std::collections::HashMap<String, String>)>, AuthError> {
-    Ok(load_adapter_app(db, config, kind, DEFAULT_APP_KEY)
+    db: &DbPool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let declared = |kind: &str, key: &str| {
+        config.connections.entries.iter().any(|entry| {
+            entry.provider_name() == kind && (key == DEFAULT_APP_KEY || entry.key == key)
+        })
+    };
+    let missing: Vec<String> = stored_app_keys(db)
         .await?
-        .map(|mut app| {
-            let secrets = std::mem::take(&mut app.secrets);
-            (app, secrets)
-        }))
+        .into_iter()
+        .filter(|(kind, key)| MOVED_KINDS.contains(&kind.as_str()) && !declared(kind, key))
+        .map(|(kind, key)| format!("{kind} `{key}`"))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    Err(format!(
+        "adapter_apps holds {} that Helm's `connections` does not declare; declare each \
+         under that key, or delete its `adapter_apps` row (see \
+         .agents/skills/k8s-install/references/values-schema.md)",
+        missing.join(", ")
+    )
+    .into())
 }

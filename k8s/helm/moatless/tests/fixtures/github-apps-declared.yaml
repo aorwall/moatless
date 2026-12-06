@@ -1,13 +1,12 @@
-# expect: name: DECLARED_GITHUB_APPS_JSON
-# expect: "[{\"appId\":3272279,\"clientIdEnv\":\"DECLARED_GITHUB_APP_CLIENT_ID_0_0\",\"clientSecretEnv\":\"DECLARED_GITHUB_APP_CLIENT_SECRET_0_0\",\"key\":\"default\",\"privateKeyEnv\":\"DECLARED_GITHUB_APP_KEY_0_0\"},{\"appId\":123456,\"defaultInstallationId\":789,\"key\":\"reviewer\",\"privateKeyEnv\":\"DECLARED_GITHUB_APP_KEY_0_1\"}]"
-# expect: name: DECLARED_GITHUB_APP_CLIENT_SECRET_0_0
+# expect: name: DECLARED_CONNECTIONS_JSON
+# expect: \"apps\":[{\"appId\":3272279,\"clientIdEnv\":\"DECLARED_CONNECTION_SECRET_0\",\"clientSecretEnv\":\"DECLARED_CONNECTION_SECRET_1\",\"key\":\"default\",\"privateKeyEnv\":\"DECLARED_CONNECTION_SECRET_2\"},{\"appId\":123456,\"defaultInstallationId\":789,\"key\":\"reviewer\",\"privateKeyEnv\":\"DECLARED_CONNECTION_SECRET_3\"}]
 # expect: key: "GITHUB_APP_CLIENT_SECRET"
 # expect: name: "moatless-secrets"
 # expect: key: "REVIEWER_APP_PRIVATE_KEY"
 # expect: name: "app-secrets"
 # reject: name: GITHUB_APP_ID
 # reject: name: GITHUB_APP_CLIENT_ID
-# reject: name: DECLARED_GITHUB_APP_CLIENT_ID_0_1
+# reject: DECLARED_GITHUB_APPS_JSON
 auth:
   githubApp:
     enabled: true

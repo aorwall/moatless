@@ -1,8 +1,6 @@
 //! Adapter app rows and their encrypted secrets.
 
-use crate::adapter_apps::models::{
-    AdapterAppRow, AdapterAppSecretRow, SealedAdapterApp, StoredAdapterApp,
-};
+use crate::adapter_apps::models::{AdapterAppRow, SealedAdapterApp, StoredAdapterApp};
 use crate::adapter_apps::service::app_id;
 use crate::auth::error::AuthError;
 use moatless_core::db::DbPool;
@@ -152,32 +150,12 @@ pub(in crate::adapter_apps) async fn upsert(
         .ok_or_else(|| AuthError::Internal("saved Adapter app was not readable".to_string()))
 }
 
-pub(in crate::adapter_apps) async fn read_secrets(
+pub(in crate::adapter_apps) async fn stored_keys(
     db: &DbPool,
-    adapter_kind: &str,
-    app_key: &str,
-) -> Result<Option<(AdapterAppRow, Vec<AdapterAppSecretRow>)>, AuthError> {
-    let row: Option<AdapterAppRow> = sqlx::query_as(
-        r#"SELECT id, adapter_kind, app_key, display_name, config_json, revision, updated_at
-           FROM adapter_apps
-           WHERE adapter_kind = $1 AND app_key = $2 AND enabled = true"#,
+) -> Result<Vec<(String, String)>, AuthError> {
+    Ok(
+        sqlx::query_as("SELECT adapter_kind, app_key FROM adapter_apps ORDER BY 1, 2")
+            .fetch_all(db)
+            .await?,
     )
-    .bind(adapter_kind)
-    .bind(app_key)
-    .fetch_optional(db)
-    .await?;
-    let Some(row) = row else {
-        return Ok(None);
-    };
-
-    let secret_rows: Vec<AdapterAppSecretRow> = sqlx::query_as(
-        r#"SELECT name, value_ciphertext, value_nonce, encrypted_data_key,
-                  kms_key_id, encryption_version
-           FROM adapter_app_secrets
-           WHERE adapter_app_id = $1"#,
-    )
-    .bind(&row.id)
-    .fetch_all(db)
-    .await?;
-    Ok(Some((row, secret_rows)))
 }

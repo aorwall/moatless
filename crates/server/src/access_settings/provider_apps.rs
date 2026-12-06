@@ -333,6 +333,13 @@ pub async fn save(
 ) -> Result<ProviderAppSummary, AccessSettingsError> {
     require_admin(ctx, "save")?;
     let entry = registered(provider)?;
+    if matches!(entry.provider, SLACK | LINEAR) {
+        return Err(AccessSettingsError::BadRequest(format!(
+            "The {} app is declared in Helm's `connections`; this deployment reads it only \
+             from there",
+            entry.display_name
+        )));
+    }
     let spec = spec_of(entry, &apps_state.frontend_url);
     // `validate` drops an empty value, which for `caBundle` is the clear.
     let clears_ca_bundle = fields

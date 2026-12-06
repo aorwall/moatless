@@ -213,15 +213,15 @@ API key.
 Or enable GitHub App login:
 ```bash
 AUTH_PROVIDER=github_app
-DECLARED_GITHUB_APPS_JSON=[{"key":"default","appId":123456,"privateKeyEnv":"GITHUB_APP_PRIVATE_KEY","clientIdEnv":"GITHUB_APP_CLIENT_ID","clientSecretEnv":"GITHUB_APP_CLIENT_SECRET"}]
+DECLARED_CONNECTIONS_JSON=[{"key":"github","provider":"github","apps":[{"key":"default","appId":123456,"privateKeyEnv":"GITHUB_APP_PRIVATE_KEY","clientIdEnv":"GITHUB_APP_CLIENT_ID","clientSecretEnv":"GITHUB_APP_CLIENT_SECRET"}]}]
 GITHUB_APP_PRIVATE_KEY="<the App's PEM private key, newlines written as \n>"
 GITHUB_APP_CLIENT_ID=your_client_id
 GITHUB_APP_CLIENT_SECRET=your_client_secret
 GITHUB_APP_CALLBACK_URL=http://localhost:8080/api/v1/auth/github-app/callback
 ```
 
-Every GitHub App is an entry in `DECLARED_GITHUB_APPS_JSON`; `default` is the
-one people sign in through. `GITHUB_APP_ID` and
+Every GitHub App is in the `apps` of a github entry in
+`DECLARED_CONNECTIONS_JSON`; `default` is the one people sign in through. `GITHUB_APP_ID` and
 `GITHUB_APP_DEFAULT_INSTALLATION_ID` are retired: the backend refuses to start
 while either is set, and names the entry that replaces them.
 
@@ -275,7 +275,7 @@ working default; `crates/core/src/config.rs` is where they are read.
 | `AGENT_TRUST_LINKED_SENDERS` | `true` | Agent prompts | `true` wraps an adapter message in `<untrusted>` unless its writer is linked to a Moatless user; `false` wraps every adapter message. |
 | `GITHUB_SENDER_GATE` | `off` | GitHub PR adapter | `linked` admits a webhook only from a sender linked to a Moatless user or listed in `GITHUB_ALLOWED_SENDERS`; `check_run`, `check_suite` and `workflow_run` always pass. |
 | `GITHUB_ALLOWED_SENDERS` | unset | GitHub PR adapter | Comma-separated GitHub logins `GITHUB_SENDER_GATE=linked` admits without a linked user. |
-| `GITHUB_CHANNEL_WEBHOOK_SECRET` | unset | GitHub PR adapter | Webhook signing secret used when the org connection has none of its own. With neither, every GitHub webhook is refused. |
+| `DECLARED_CONNECTIONS_JSON` | unset | Adapters | The external systems the deployment connects to, as the chart renders Helm's `connections`: each `<name>SecretRef` there is a `<name>Env` here, naming the env var that holds the secret. See `.agents/skills/k8s-install/references/values-schema.md`. |
 | `K8S_SANDBOX_DOCKER_DIND_CPU_REQUEST` | `500m` | Kubernetes | CPU request of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_CPU_LIMIT` | `2` | Kubernetes | CPU limit of the `dind` sidecar. |
 | `K8S_SANDBOX_DOCKER_DIND_MEMORY_REQUEST` | `1Gi` | Kubernetes | Memory request of the `dind` sidecar. |

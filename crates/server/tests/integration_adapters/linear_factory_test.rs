@@ -68,7 +68,7 @@ async fn inbox_texts(pool: &PgPool, task_id: &str) -> Vec<String> {
 async fn adding_a_trigger_label_creates_a_task_bound_to_the_issue(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -106,7 +106,7 @@ async fn adding_a_trigger_label_creates_a_task_bound_to_the_issue(pool: PgPool) 
 async fn an_issue_created_with_a_trigger_label_creates_a_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -133,7 +133,7 @@ async fn an_issue_created_with_a_trigger_label_creates_a_task(pool: PgPool) {
 async fn a_label_trigger_respects_trigger_states_and_exclude_labels(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_with_id(
@@ -165,7 +165,7 @@ async fn an_excluded_label_stops_a_status_entry_and_declines_a_mention(pool: PgP
     let stub =
         linear_stub_with_labels(serde_json::json!([{"id": "l-no", "name": "no-agent"}])).await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -204,7 +204,7 @@ async fn an_excluded_label_stops_a_status_entry_and_declines_a_mention(pool: PgP
 async fn an_ongoing_loop_delivers_every_issue_event_to_its_one_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule_routed(
@@ -253,7 +253,7 @@ async fn an_ongoing_loop_delivers_every_issue_event_to_its_one_task(pool: PgPool
 async fn a_state_change_reaches_an_issue_binding_but_not_a_comment_binding(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(&state, None).await;
@@ -302,7 +302,7 @@ async fn a_state_change_reaches_an_issue_binding_but_not_a_comment_binding(pool:
 async fn re_entering_a_trigger_state_tells_the_active_task(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -343,7 +343,7 @@ async fn re_entering_a_trigger_state_tells_the_active_task(pool: PgPool) {
 async fn an_unbound_loop_starts_a_task_per_firing_that_hears_nothing_after(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(
@@ -394,7 +394,7 @@ async fn an_unbound_loop_starts_a_task_per_firing_that_hears_nothing_after(pool:
 async fn an_unbound_loop_fires_once_for_a_state_and_label_in_one_update(pool: PgPool) {
     let stub = linear_stub().await;
     let state = replica(&pool, &stub);
-    seed_connection(&pool, &stub).await;
+    seed_connection(&pool).await;
     seed_workspace_token(&pool).await;
     seed_local_repository(&pool).await;
     seed_rule(

@@ -1,22 +1,14 @@
 //! Adapter app validation and encryption operations.
 
-use super::models::{
-    AdapterAppInput, AdapterAppRow, LoadedAdapterApp, SealedAdapterApp, StoredAdapterApp,
-};
+use super::models::{AdapterAppInput, SealedAdapterApp, StoredAdapterApp};
 use crate::{
     auth::error::AuthError,
-    secret::{
-        models::EncryptedSecretValue,
-        service::{LocalEnvelopeSecretCipher, SecretCipher},
-    },
+    secret::service::{LocalEnvelopeSecretCipher, SecretCipher},
 };
-use moatless_adapter_model::apps::AdapterAppSecrets;
-use moatless_core::{config::Config, db::DbPool};
+use moatless_core::db::DbPool;
 use moatless_types::secret::SecretsConfig;
 use serde_json::Value;
 use sha2::{Digest, Sha256};
-use std::collections::HashMap;
-use tracing::warn;
 
 pub(super) fn secret_fingerprint(plaintext: &str) -> String {
     let digest = Sha256::digest(plaintext.trim().as_bytes());
@@ -131,77 +123,6 @@ fn seal(input: AdapterAppInput, cipher: &dyn SecretCipher) -> Result<SealedAdapt
     })
 }
 
-async fn app_secrets(
-    db: &DbPool,
-    config: &Config,
-    adapter_kind: &str,
-    app_key: &str,
-) -> Result<Option<(AdapterAppRow, HashMap<String, String>)>, AuthError> {
-    let Some(cipher) = LocalEnvelopeSecretCipher::from_config(&config.secrets) else {
-        warn!(
-            adapter_kind,
-            "Cannot read DB-backed Adapter app config without SECRETS_ENCRYPTION_KEY"
-        );
-        return Ok(None);
-    };
-    let Some((row, secret_rows)) = super::app_dao::read_secrets(db, adapter_kind, app_key).await?
-    else {
-        return Ok(None);
-    };
-    let mut secrets = HashMap::new();
-    for secret in secret_rows {
-        let value = cipher
-            .decrypt_value(
-                secret_aad(&row.id),
-                &EncryptedSecretValue {
-                    value_ciphertext: secret.value_ciphertext,
-                    encryption_nonce: secret.value_nonce,
-                    encrypted_data_key: secret.encrypted_data_key,
-                    kms_key_id: secret.kms_key_id,
-                    encryption_version: secret.encryption_version,
-                },
-            )
-            .map_err(|e| {
-                AuthError::Config(format!(
-                    "Failed to decrypt {adapter_kind} Adapter app secret '{}': {e}",
-                    secret.name
-                ))
-            })?;
-        secrets.insert(secret.name, value);
-    }
-    Ok(Some((row, secrets)))
-}
-
-pub(crate) async fn stored_app(
-    db: &DbPool,
-    config: &Config,
-    adapter_kind: &str,
-    app_key: &str,
-) -> Result<Option<AdapterAppSecrets>, AuthError> {
-    Ok(app_secrets(db, config, adapter_kind, app_key)
-        .await?
-        .map(|(row, secrets)| AdapterAppSecrets {
-            app_key: row.app_key,
-            secrets,
-            config: row.config_json,
-        }))
-}
-
-pub async fn load_adapter_app(
-    db: &DbPool,
-    config: &Config,
-    adapter_kind: &str,
-    app_key: &str,
-) -> Result<Option<LoadedAdapterApp>, AuthError> {
-    Ok(app_secrets(db, config, adapter_kind, app_key)
-        .await?
-        .map(|(row, secrets)| LoadedAdapterApp {
-            config_json: row.config_json,
-            revision: row.revision,
-            secrets,
-        }))
-}
-
 /// Validate and seal an app before handing it to persistence.
 pub(crate) async fn save_adapter_app(
     dao: &dyn super::dao::AdapterAppDao,
@@ -210,4 +131,9 @@ pub(crate) async fn save_adapter_app(
     actor_id: &str,
 ) -> Result<StoredAdapterApp, AuthError> {
     dao.upsert_adapter_app(seal(input, cipher)?, actor_id).await
+}
+
+/// Every stored app, as `(adapter_kind, app_key)`.
+pub async fn stored_app_keys(db: &DbPool) -> Result<Vec<(String, String)>, AuthError> {
+    super::app_dao::stored_keys(db).await
 }

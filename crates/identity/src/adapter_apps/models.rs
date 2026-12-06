@@ -38,15 +38,6 @@ pub(super) struct AdapterAppRow {
     pub revision: i32,
     pub updated_at: DateTime<Utc>,
 }
-#[derive(sqlx::FromRow)]
-pub(super) struct AdapterAppSecretRow {
-    pub name: String,
-    pub value_ciphertext: Vec<u8>,
-    pub value_nonce: Vec<u8>,
-    pub encrypted_data_key: Vec<u8>,
-    pub kms_key_id: String,
-    pub encryption_version: i32,
-}
 
 /// Validated app configuration with secrets sealed for persistence.
 pub struct SealedAdapterApp {
@@ -61,13 +52,4 @@ pub struct SealedAdapterApp {
     pub(crate) fingerprints: Value,
 
     pub(crate) secrets: Vec<(&'static str, crate::secret::models::EncryptedSecretValue)>,
-}
-
-/// Decrypted runtime configuration for one registered app.
-pub struct LoadedAdapterApp {
-    pub config_json: Value,
-
-    pub secrets: HashMap<String, String>,
-
-    pub revision: i32,
 }

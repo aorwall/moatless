@@ -69,18 +69,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         config.database.run_migrations,
     )
     .await?;
-    let config = match crate::compose::adapter_config::load_adapter_app_config(&config, &db_pool)
-        .await
-    {
-        Ok(config) => config,
-        Err(e) => {
-            warn!(
-                error = %e,
-                "Failed to load Adapter app config from the DB; Slack and Linear stay unconfigured"
-            );
-            config
-        }
-    };
+    crate::compose::adapter_config::require_declared_adapter_apps(&config, &db_pool).await?;
     let feature_flags = config.feature_flags;
     // Set only if `ui_rpc` below mounts the T3 compatibility routes; reported
     // as-is in the feature-flags response.

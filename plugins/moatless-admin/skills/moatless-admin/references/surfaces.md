@@ -31,7 +31,7 @@ takes `user` or `global`.
 | Personal settings | The caller's own GitHub PAT | `settings github-pat` | Each user |
 | Adapters | Inbound Slack, Linear, GitHub and webhook connections | `adapters connections create …` (an upsert), `adapters install --adapter linear` | Admin for global connections |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
-| Provider apps | Forgejo, Slack and Linear app credentials | `app set <provider> <key> --field n=v…`, `app remove` | Admin |
+| Provider apps | Forgejo app credentials; Slack and Linear are declared in Helm's `connections` | `app set forgejo <host> --field n=v…`, `app remove` | Admin |
 | GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list`. `github-app register <key> --app-id <n> --key-file <f>`, `rotate`, `remove` only for a key Helm does not declare | Admin |
 
 Area gotchas:
@@ -86,7 +86,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 
 | Concern | Chart values | Env vars |
 |---|---|---|
-| Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users`, `connections[provider=github].apps` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_CALLBACK_URL`, `DECLARED_USERS_JSON`, `DECLARED_GITHUB_APPS_JSON` |
+| Sign-in and users | `auth.provider`, `auth.oidc`, `auth.githubApp`, `auth.local`, `auth.users`, `connections[provider=github].apps` | `AUTH_PROVIDER`, `OIDC_*`, `GITHUB_APP_CALLBACK_URL`, `DECLARED_USERS_JSON`, `DECLARED_CONNECTIONS_JSON` |
 | Sandboxes | `kubernetes.sandboxResources`, `sandboxStorage`, `inactivityTimeoutMinutes`, `sandboxNodeSelector`, `sandboxEnv`, `allowedSandboxServiceAccounts` | `K8S_*`, `SANDBOX_*` |
 | Network | `networkPolicy.sandbox`, `sandboxProfiles` (profiles with `kubernetes` and an `egress` zone, `roleDefaults`), `egressZones` (shared gateway, gateways, CA, authz) | `SANDBOX_PROFILES`, `SANDBOX_ROLE_DEFAULTS` |
 | Workspace sync | `workspaceSync.githubOrgs`, `orgSyncUserId`, `identityGrants` | `GITHUB_ORG_SYNC_ORGS`, `GITHUB_ORG_SYNC_USER_ID`, `WORKSPACE_IDENTITY_GRANTS` |

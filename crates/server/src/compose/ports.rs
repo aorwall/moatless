@@ -357,10 +357,9 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
         user_directory: moatless_identity::compose::user_directory(pool.clone(), &config.auth),
         harness_credentials,
-        adapter_apps: Arc::new(moatless_identity::ports::AdapterApps::new(
-            pool.clone(),
-            Arc::new(config.clone()),
-        )),
+        adapter_apps: Arc::new(moatless_identity::ports::AdapterApps::new(Arc::new(
+            config.connections.clone(),
+        ))),
         credentials,
         token_verifier: Arc::new(moatless_core::sandbox_jwt::JwtUserTokenVerifier::new(
             config.sandbox.task_token_keys.clone(),

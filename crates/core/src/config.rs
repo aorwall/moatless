@@ -194,6 +194,46 @@ fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, Co
         .map_err(|e| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}")))
 }
 
+/// The first declared Slack entry, which a connection naming no `app_key`
+/// reads.
+fn slack_config(connections: &crate::declared_connections::DeclaredConnections) -> SlackConfig {
+    connections
+        .slack()
+        .next()
+        .map_or_else(SlackConfig::default, |(_, slack)| SlackConfig {
+            bot_token: Some(slack.bot_token.clone()),
+            signing_secret: Some(slack.signing_secret.clone()),
+            bot_user_id: None,
+        })
+}
+
+/// The first declared Linear entry; see [`slack_config`].
+fn linear_config(connections: &crate::declared_connections::DeclaredConnections) -> LinearConfig {
+    connections
+        .linear()
+        .next()
+        .map_or_else(LinearConfig::default, |(_, linear)| LinearConfig {
+            webhook_secret: Some(linear.webhook_secret.clone()),
+            oauth_client_id: Some(linear.oauth.client_id.clone()),
+            oauth_client_secret: Some(linear.oauth.client_secret.clone()),
+            oauth_callback_url: Some(linear.oauth.callback_url.clone()),
+            api_base_url: linear.oauth.api_base_url.clone(),
+        })
+}
+
+/// Fails on an env var `connections` replaced, rather than ignoring it: the
+/// deployment would then refuse every webhook it signs.
+fn refuse_retired_adapter_env(read: impl Fn(&str) -> Option<String>) -> Result<(), ConfigError> {
+    if read("GITHUB_CHANNEL_WEBHOOK_SECRET").is_some() {
+        return Err(ConfigError::Invalid(
+            "GITHUB_CHANNEL_WEBHOOK_SECRET was replaced by the github entry's webhookSecretRef \
+             in Helm's `connections` (`webhookEnv` in DECLARED_CONNECTIONS_JSON)"
+                .into(),
+        ));
+    }
+    Ok(())
+}
+
 /// Unset or empty is `public`. A typo fails the load: read as the default, it
 /// would publish the Tasks a deployment asked to keep private.
 fn parse_adapter_task_visibility(
@@ -474,6 +514,8 @@ pub struct Config {
     pub skill: SkillConfig,
     /// The Plugins the deployment owns; see `Plugins::reconcile_declared`.
     pub declared_plugins: Vec<DeclaredPlugin>,
+    /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
+    pub connections: crate::declared_connections::DeclaredConnections,
     pub service_proxies: ServiceProxyConfig,
     /// `GITHUB_PROXY_POLICY_MODE`: whether the GitHub and git proxies refuse
     /// a write outside `crate::workspace_identity_grants`' policy or only log it.
@@ -547,8 +589,20 @@ impl Config {
 
         let declared_users = crate::declared_users::parse(env_opt("DECLARED_USERS_JSON"))?;
         let declared_passwords = crate::declared_users::passwords(&declared_users, env_opt)?;
-        let declared_github_apps =
-            crate::declared_github_apps::parse(env_opt("DECLARED_GITHUB_APPS_JSON"), env_opt)?;
+        let connections_json = env_opt("DECLARED_CONNECTIONS_JSON");
+        let connections = crate::declared_connections::parse(
+            connections_json.as_deref(),
+            &declared_users,
+            env_opt,
+        )?;
+        refuse_retired_adapter_env(env_opt)?;
+        let github_webhook_secret = connections
+            .github()
+            .find_map(|(_, github)| github.webhook_secret.clone());
+        let declared_github_apps = crate::declared_github_apps::resolve(
+            crate::declared_connections::github_apps(connections_json.as_deref())?,
+            env_opt,
+        )?;
 
         let config = Self {
             server: ServerConfig {
@@ -749,18 +803,16 @@ impl Config {
                 region: env_str("S3_REGION", "us-east-1"),
             },
 
-            // Adapter app credentials load from `adapter_apps` after the DB is
-            // up; see `moatless_server::compose::adapter_config`.
-            slack: SlackConfig::default(),
+            slack: slack_config(&connections),
 
             github_pr: GithubPrConfig {
-                webhook_secret: env_opt("GITHUB_CHANNEL_WEBHOOK_SECRET"),
+                webhook_secret: github_webhook_secret,
                 sender_gate: parse_github_sender_gate(env_opt("GITHUB_SENDER_GATE").as_deref())?,
                 allowed_senders: env_csv("GITHUB_ALLOWED_SENDERS"),
             },
             github_api_base: github_api_base_from_env(),
 
-            linear: LinearConfig::default(),
+            linear: linear_config(&connections),
 
             decision: DecisionConfig::from_env()?,
 
@@ -769,6 +821,7 @@ impl Config {
             },
 
             declared_plugins: parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))?,
+            connections,
             service_proxies: ServiceProxyConfig {
                 services: crate::service_proxies::ServiceProxies::parse(
                     env_opt("SERVICE_PROXIES_JSON").as_deref(),
@@ -899,7 +952,7 @@ impl Config {
                 .is_none_or(|app| app.client_id.is_none())
             {
                 return Err(ConfigError::Invalid(
-                    "AUTH_PROVIDER=github_app needs a `default` entry in DECLARED_GITHUB_APPS_JSON \
+                    "AUTH_PROVIDER=github_app needs a `default` App in a github entry of DECLARED_CONNECTIONS_JSON \
                      (Helm: connections[provider=github].apps) with clientIdEnv and clientSecretEnv"
                         .into(),
                 ));
@@ -1265,6 +1318,7 @@ impl Config {
             decision: DecisionConfig { provider: None },
             skill: SkillConfig { cache_ttl_secs: 60 },
             declared_plugins: vec![],
+            connections: Default::default(),
             service_proxies: ServiceProxyConfig::default(),
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
             github_proxy_policy_defaults: Default::default(),

@@ -591,10 +591,18 @@ spec:
             {{- if .Values.auth.githubApps }}
             {{- fail "auth.githubApps is connections[].apps: move each App under the `provider: github` entry of connections" }}
             {{- end }}
-            {{- if include "moatless.hasGitHubApps" . }}
-            - name: DECLARED_GITHUB_APPS_JSON
-              value: {{ include "moatless.declaredGitHubAppsJson" $ | quote }}
-            {{- include "moatless.declaredGitHubAppsEnv" $ | trim | nindent 12 }}
+            {{- include "moatless.validateGitHubApps" . }}
+            {{- if .Values.connections }}
+            {{- $declared := include "moatless.declaredConnections" $ | fromJson }}
+            - name: DECLARED_CONNECTIONS_JSON
+              value: {{ $declared.connections | toJson | quote }}
+            {{- range $declared.refs }}
+            - name: {{ .env }}
+              valueFrom:
+                secretKeyRef:
+                  name: {{ .name | default (include "moatless.secretsName" $) | quote }}
+                  key: {{ .key | quote }}
+            {{- end }}
             {{- end }}
             {{- with .Values.plugins.repositories }}
             - name: PLUGIN_REPOSITORIES_JSON

@@ -1,5 +1,6 @@
 //! The GitHub Apps a deployment declares in Helm's
-//! `connections[provider=github].apps`, read from `DECLARED_GITHUB_APPS_JSON`.
+//! `connections[provider=github].apps`, read from the github entries of
+//! `DECLARED_CONNECTIONS_JSON`.
 
 use std::collections::HashSet;
 
@@ -8,9 +9,13 @@ use serde::Deserialize;
 
 use crate::config::ConfigError;
 
-/// Variables that configured the login App before `DECLARED_GITHUB_APPS_JSON`,
-/// refused at startup rather than read.
-const RETIRED: [&str; 2] = ["GITHUB_APP_ID", "GITHUB_APP_DEFAULT_INSTALLATION_ID"];
+/// Variables that configured Apps before `connections`, refused at startup
+/// rather than read.
+const RETIRED: [&str; 3] = [
+    "GITHUB_APP_ID",
+    "GITHUB_APP_DEFAULT_INSTALLATION_ID",
+    "DECLARED_GITHUB_APPS_JSON",
+];
 
 /// One declared App as the chart renders it, each secret named by the env var
 /// that holds it.
@@ -26,19 +31,6 @@ pub struct DeclaredGitHubApp {
     pub client_secret_env: Option<String>,
     #[serde(default)]
     pub default_installation_id: Option<u64>,
-}
-
-/// Parse `DECLARED_GITHUB_APPS_JSON` and [`resolve`] it.
-pub fn parse(
-    raw: Option<String>,
-    read: impl Fn(&str) -> Option<String>,
-) -> Result<Vec<GitHubAppConfig>, ConfigError> {
-    let declared: Vec<DeclaredGitHubApp> = match raw.filter(|r| !r.trim().is_empty()) {
-        Some(raw) => serde_json::from_str(raw.trim())
-            .map_err(|e| invalid(format!("not a list of GitHub Apps: {e}")))?,
-        None => Vec::new(),
-    };
-    resolve(declared, read)
 }
 
 /// Validate all of a deployment's declared Apps in one call.
@@ -111,8 +103,8 @@ pub fn resolve(
     Ok(apps)
 }
 
-/// The error for a retired variable, naming the `DECLARED_GITHUB_APPS_JSON`
-/// line that replaces it, rather than ignoring it and losing the App it
+/// The error for a retired variable, naming the `DECLARED_CONNECTIONS_JSON`
+/// entry that replaces it, rather than ignoring it and losing the App it
 /// configured.
 fn retired(set: &[&str], read: &impl Fn(&str) -> Option<String>) -> ConfigError {
     let mut entry = serde_json::json!({
@@ -131,19 +123,33 @@ fn retired(set: &[&str], read: &impl Fn(&str) -> Option<String>) -> ConfigError 
     }
     ConfigError::Invalid(format!(
         "{} set, which no longer configure the GitHub App: unset them and declare it \
-         instead, for example DECLARED_GITHUB_APPS_JSON=[{entry}] \
-         (on Helm: the `default` App in connections[provider=github].apps)",
+         instead, for example DECLARED_CONNECTIONS_JSON=[{{\"provider\":\"github\",\
+         \"key\":\"github\",\"apps\":[{entry}]}}] (on Helm: the `default` App in \
+         connections[provider=github].apps)",
         set.join(" and ")
     ))
 }
 
 fn invalid(message: String) -> ConfigError {
-    ConfigError::Invalid(format!("DECLARED_GITHUB_APPS_JSON: {message}"))
+    ConfigError::Invalid(format!("connections[provider=github].apps: {message}"))
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A bare list of Apps, as one github entry's `apps` renders.
+    fn parse(
+        raw: Option<String>,
+        read: impl Fn(&str) -> Option<String>,
+    ) -> Result<Vec<GitHubAppConfig>, ConfigError> {
+        let declared = match raw.filter(|r| !r.trim().is_empty()) {
+            Some(raw) => serde_json::from_str(raw.trim())
+                .map_err(|e| invalid(format!("not a list of GitHub Apps: {e}")))?,
+            None => Vec::new(),
+        };
+        resolve(declared, read)
+    }
 
     fn env(name: &str) -> Option<String> {
         match name {
@@ -242,7 +248,7 @@ mod tests {
         let error = parse(None, legacy).expect_err("retired").to_string();
         assert!(
             error.contains(
-                r#"DECLARED_GITHUB_APPS_JSON=[{"appId":3272279,"clientIdEnv":"GITHUB_APP_CLIENT_ID","clientSecretEnv":"GITHUB_APP_CLIENT_SECRET","defaultInstallationId":99,"key":"default","privateKeyEnv":"GITHUB_APP_PRIVATE_KEY"}]"#
+                r#""apps":[{"appId":3272279,"clientIdEnv":"GITHUB_APP_CLIENT_ID","clientSecretEnv":"GITHUB_APP_CLIENT_SECRET","defaultInstallationId":99,"key":"default","privateKeyEnv":"GITHUB_APP_PRIVATE_KEY"}]"#
             ),
             "{error}"
         );

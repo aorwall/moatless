@@ -17,7 +17,7 @@ Use this path for a shared or production installation. Create a repository-acces
 
 ## Declare, or register, and bind it in Moatless
 
-Declare the App in the deployment's configuration when you can: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an entry in `DECLARED_GITHUB_APPS_JSON` naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). A declared App needs no registration below, and `moat github-app` refuses to register, rotate or remove it. Then bind its installation as in step 3.
+Declare the App in the deployment's configuration when you can: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an App in a github entry's `apps` in `DECLARED_CONNECTIONS_JSON`, naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). A declared App needs no registration below, and `moat github-app` refuses to register, rotate or remove it. Then bind its installation as in step 3.
 
 Otherwise use the signed-in administrator's browser at `/admin/integrations/github`:
 

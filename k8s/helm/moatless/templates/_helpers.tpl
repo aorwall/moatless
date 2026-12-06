@@ -1303,12 +1303,10 @@ the env var backend-deployment.yaml fills from that Secret.
 {{- end -}}
 
 {{/*
-The `apps` of every `connections` entry with `provider: github`, as
-DECLARED_GITHUB_APPS_JSON: each `*SecretRef` becomes the name of the env var
-"moatless.declaredGitHubAppsEnv" fills from that Secret.
+Fails the render on a flawed App in a `provider: github` entry of
+`connections`; moatless.declaredConnections renders them.
 */}}
-{{- define "moatless.declaredGitHubAppsJson" -}}
-{{- $apps := list -}}
+{{- define "moatless.validateGitHubApps" -}}
 {{- range $c, $connection := .Values.connections -}}
 {{- if eq $connection.provider "github" -}}
 {{- range $i, $app := $connection.apps -}}
@@ -1326,51 +1324,8 @@ DECLARED_GITHUB_APPS_JSON: each `*SecretRef` becomes the name of the env var
 {{- if and $client (not (and $app.clientIdSecretRef $app.clientIdSecretRef.key $app.clientSecretSecretRef $app.clientSecretSecretRef.key)) -}}
 {{- fail (printf "%s (`default`) needs both clientIdSecretRef and clientSecretSecretRef, or neither" $at) -}}
 {{- end -}}
-{{- $suffix := printf "%d_%d" $c $i -}}
-{{- $entry := dict "key" $app.key "appId" (int64 $app.appId) "privateKeyEnv" (printf "DECLARED_GITHUB_APP_KEY_%s" $suffix) -}}
-{{- if $client -}}
-{{- $_ := set $entry "clientIdEnv" (printf "DECLARED_GITHUB_APP_CLIENT_ID_%s" $suffix) -}}
-{{- $_ := set $entry "clientSecretEnv" (printf "DECLARED_GITHUB_APP_CLIENT_SECRET_%s" $suffix) -}}
-{{- end -}}
-{{- with $app.defaultInstallationId -}}
-{{- $_ := set $entry "defaultInstallationId" (int64 .) -}}
-{{- end -}}
-{{- $apps = append $apps $entry -}}
 {{- end -}}
 {{- end -}}
-{{- end -}}
-{{- toJson $apps -}}
-{{- end -}}
-
-{{/*
-The env vars DECLARED_GITHUB_APPS_JSON names, one per secret ref. A ref
-without `name` reads the chart's own Secret.
-*/}}
-{{- define "moatless.declaredGitHubAppsEnv" -}}
-{{- $secret := include "moatless.secretsName" . -}}
-{{- range $c, $connection := .Values.connections -}}
-{{- if eq $connection.provider "github" -}}
-{{- range $i, $app := $connection.apps -}}
-{{- range $prefix, $ref := dict "KEY" $app.privateKeySecretRef "CLIENT_ID" $app.clientIdSecretRef "CLIENT_SECRET" $app.clientSecretSecretRef }}
-{{- if $ref }}
-- name: {{ printf "DECLARED_GITHUB_APP_%s_%d_%d" $prefix $c $i }}
-  valueFrom:
-    secretKeyRef:
-      name: {{ $ref.name | default $secret | quote }}
-      key: {{ $ref.key | quote }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end }}
-{{- end -}}
-
-{{/*
-Whether any `connections` entry with `provider: github` declares an App.
-*/}}
-{{- define "moatless.hasGitHubApps" -}}
-{{- range .Values.connections -}}
-{{- if and (eq .provider "github") .apps -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
 
@@ -1385,5 +1340,53 @@ App with a client, which sign-in and account linking use.
 {{- if and (eq .key "default") .clientIdSecretRef -}}true{{- end -}}
 {{- end -}}
 {{- end -}}
+{{- end -}}
+{{- end -}}
+
+{{/*
+connections as DECLARED_CONNECTIONS_JSON, returned as JSON {connections, refs}.
+At any depth a `<name>SecretRef` becomes `<name>Env`, naming the env var
+backend-deployment.yaml fills from that ref.
+*/}}
+{{- define "moatless.declaredConnections" -}}
+{{- $st := dict "refs" (list) "out" nil -}}
+{{- $out := list -}}
+{{- range .Values.connections -}}
+{{- $_ := include "moatless.connectionNode" (dict "node" . "st" $st) -}}
+{{- $out = append $out $st.out -}}
+{{- end -}}
+{{- toJson (dict "connections" $out "refs" $st.refs) -}}
+{{- end -}}
+
+{{/* One node of moatless.declaredConnections; the result lands in .st.out. */}}
+{{- define "moatless.connectionNode" -}}
+{{- $st := .st -}}
+{{- if kindIs "map" .node -}}
+{{- $m := dict -}}
+{{- range $k, $v := .node -}}
+{{- if hasSuffix "SecretRef" $k -}}
+{{- if not (and (kindIs "map" $v) $v.key) -}}
+{{- fail (printf "connections: %s needs {name, key}" $k) -}}
+{{- end -}}
+{{- $env := printf "DECLARED_CONNECTION_SECRET_%d" (len $st.refs) -}}
+{{- $_ := set $st "refs" (append $st.refs (dict "env" $env "name" ($v.name | default "") "key" $v.key)) -}}
+{{- $_ := set $m (printf "%sEnv" (trimSuffix "SecretRef" $k)) $env -}}
+{{- else if has $k (list "appId" "defaultInstallationId") -}}
+{{- $_ := set $m $k (int64 $v) -}}
+{{- else -}}
+{{- $_ := include "moatless.connectionNode" (dict "node" $v "st" $st) -}}
+{{- $_ := set $m $k $st.out -}}
+{{- end -}}
+{{- end -}}
+{{- $_ := set $st "out" $m -}}
+{{- else if kindIs "slice" .node -}}
+{{- $l := list -}}
+{{- range .node -}}
+{{- $_ := include "moatless.connectionNode" (dict "node" . "st" $st) -}}
+{{- $l = append $l $st.out -}}
+{{- end -}}
+{{- $_ := set $st "out" $l -}}
+{{- else -}}
+{{- $_ := set $st "out" .node -}}
 {{- end -}}
 {{- end -}}

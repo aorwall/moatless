@@ -9,8 +9,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use moatless_adapter_model::apps::{AdapterAppReader, AdapterAppSecrets};
-use moatless_core::config::Config;
-use moatless_core::db::DbPool;
+use moatless_core::declared_connections::{DeclaredConnection, DeclaredConnections};
 use moatless_ports::identity::{
     AppCredentials, AppToken, CodexScopeReader, CommitIdentity, GitIdentity, HarnessCredentials,
     LinkedUser, ProviderIdentityLink, RunAsUser, SecretCatalog, SecretResolver, SecretValue,
@@ -476,17 +475,29 @@ impl SecretCatalog for SecretService {
     }
 }
 
-/// The `adapter_apps` and `adapter_app_secrets` tables, narrowed to the one
-/// read an Adapter makes. Holds `Config` because the envelope key that decrypts
-/// a stored secret comes off it.
+/// The Slack and Linear credentials Helm's `connections` declares, as the
+/// one read an Adapter makes.
+///
+/// An `app_key` names an entry by its key; `default`, which a connection naming
+/// none reads, is the provider's first entry.
 pub struct AdapterApps {
-    db: DbPool,
-    config: Arc<Config>,
+    connections: Arc<DeclaredConnections>,
 }
 
 impl AdapterApps {
-    pub fn new(db: DbPool, config: Arc<Config>) -> Self {
-        Self { db, config }
+    pub fn new(connections: Arc<DeclaredConnections>) -> Self {
+        Self { connections }
+    }
+
+    fn pick<'a, T>(
+        mut entries: impl Iterator<Item = (&'a DeclaredConnection, &'a T)>,
+        app_key: &str,
+    ) -> Option<(&'a DeclaredConnection, &'a T)> {
+        if app_key == moatless_adapter_model::apps::DEFAULT_APP_KEY {
+            entries.next()
+        } else {
+            entries.find(|(entry, _)| entry.key == app_key)
+        }
     }
 }
 
@@ -497,10 +508,38 @@ impl AdapterAppReader for AdapterApps {
         adapter_kind: &str,
         app_key: &str,
     ) -> Result<Option<AdapterAppSecrets>, StoreError> {
-        crate::adapter_apps::stored_app(&self.db, &self.config, adapter_kind, app_key)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(format!("read the {adapter_kind} app '{app_key}'"), e)
-            })
+        let app = |secrets: &[(&str, &str)], config: serde_json::Value| AdapterAppSecrets {
+            app_key: app_key.to_string(),
+            secrets: secrets
+                .iter()
+                .map(|(name, value)| ((*name).to_string(), (*value).to_string()))
+                .collect::<HashMap<_, _>>(),
+            config,
+        };
+        Ok(match adapter_kind {
+            "slack" => Self::pick(self.connections.slack(), app_key).map(|(_, slack)| {
+                app(
+                    &[
+                        ("bot_token", &slack.bot_token),
+                        ("signing_secret", &slack.signing_secret),
+                    ],
+                    serde_json::json!({}),
+                )
+            }),
+            "linear" => Self::pick(self.connections.linear(), app_key).map(|(_, linear)| {
+                app(
+                    &[
+                        ("webhook_secret", &linear.webhook_secret),
+                        ("oauth_client_id", &linear.oauth.client_id),
+                        ("oauth_client_secret", &linear.oauth.client_secret),
+                    ],
+                    serde_json::json!({
+                        "oauth_callback_url": linear.oauth.callback_url,
+                        "api_base_url": linear.oauth.api_base_url,
+                    }),
+                )
+            }),
+            _ => None,
+        })
     }
 }

@@ -198,7 +198,7 @@ fn validate_github_app_sign_in_without_a_login_app_fails() {
     config.auth.github_app_callback_url = Some("https://example.com/callback".into());
     declare_admin(&mut config, "github|1");
     let err = config.validate().unwrap_err();
-    assert!(err.to_string().contains("`default` entry"), "{err}");
+    assert!(err.to_string().contains("`default` App"), "{err}");
 }
 
 #[test]
