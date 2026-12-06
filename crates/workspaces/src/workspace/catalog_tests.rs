@@ -124,6 +124,28 @@ async fn a_replacing_entry_takes_the_default_and_its_old_ids() {
 }
 
 #[tokio::test]
+async fn a_replacing_entry_with_several_repos_takes_its_primarys_default() {
+    let catalog = catalog(
+        vec![global("r1"), global("r2")],
+        vec![entry(serde_json::json!({
+            "key": "app", "replacesDefault": true,
+            "repos": [
+                {"url": "https://github.com/test/r1"},
+                {"url": "https://github.com/test/r2", "primary": true}
+            ]
+        }))],
+        &[],
+    )
+    .await;
+
+    assert_eq!(catalog.get("ws_repo_r2").unwrap().workspace.id, "ws_app");
+    assert_eq!(
+        catalog.get("ws_repo_r1").unwrap().workspace.id,
+        "ws_repo_r1"
+    );
+}
+
+#[tokio::test]
 async fn an_owner_makes_an_entry_private_and_places_their_own_repository() {
     let catalog = catalog(
         vec![make_repository_row("r9", "u-albert")],

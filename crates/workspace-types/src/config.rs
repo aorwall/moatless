@@ -22,8 +22,8 @@ pub struct WorkspaceConfig {
     /// references one, so their Tasks keep resolving.
     #[serde(default)]
     pub previous_ids: Vec<String>,
-    /// Stands in for its one repository's default Workspace, which is then not
-    /// derived.
+    /// Stands in for its primary repository's default Workspace, which is then
+    /// not derived.
     #[serde(default)]
     pub replaces_default: bool,
     /// Defaults to `key`.

@@ -540,7 +540,7 @@ workspaceSync:
 # The deployment's Workspaces: the only source of them. Every registered
 # repository gets a default Workspace, `ws_repo_<repository id>`, built from
 # `workspaceDefaults`; each `workspaces` entry adds `ws_<key>`, or takes over
-# its first repo's default with `replacesDefault: true`. An entry's `repos[].url`
+# its primary repo's default with `replacesDefault: true`. An entry's `repos[].url`
 # must name a registered repository (a global one, else the `owner`'s), or the
 # entry is left out with a warning. `previousIds` keeps old ids resolving.
 # `owner` and `runAs` name a user as `{identity: <sign-in key>}` or

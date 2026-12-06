@@ -136,10 +136,8 @@ fn check_entries(entries: &[WorkspaceConfig]) -> Result<(), String> {
                 ));
             }
         }
-        if entry.replaces_default && entry.repos.len() != 1 {
-            return Err(format!(
-                "`{key}`: replacesDefault needs exactly one repository"
-            ));
+        if entry.replaces_default && entry.repos.is_empty() {
+            return Err(format!("`{key}`: replacesDefault needs a repository"));
         }
         if let Some(repo) = entry.repos.iter().find(|r| !absolute_url(&r.url)) {
             return Err(format!(
@@ -384,7 +382,7 @@ mod tests {
             ),
             (
                 r#"[{"key":"a","replacesDefault":true}]"#,
-                "exactly one repository",
+                "needs a repository",
             ),
             (
                 r#"[{"key":"a","repos":[{"url":"acme/web"}]}]"#,

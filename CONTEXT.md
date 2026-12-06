@@ -76,7 +76,7 @@ Not the Sandbox (the pod that runs it).
 The Workspace with id `ws_repo_<repository id>` that every registered
 repository has, with the repository alone as primary, built from
 `workspaceDefaults`. A `workspaces` entry with `replacesDefault: true` takes
-over its first repo's default, and the `ws_repo_` id then resolves to it.
+over its primary repo's default, and the `ws_repo_` id then resolves to it.
 
 **Declared Workspace**:
 A `workspaces` values entry, with id `ws_<key>`. It takes the Workspace fields

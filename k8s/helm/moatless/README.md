@@ -200,7 +200,7 @@ account-connect flow.
 
 A Workspace is declared only in these values. Every registered repository gets
 a default Workspace, `ws_repo_<repository id>`, built from `workspaceDefaults`;
-each `workspaces` entry adds `ws_<key>`, or takes over its first repo's default
+each `workspaces` entry adds `ws_<key>`, or takes over its primary repo's default
 with `replacesDefault: true`. A repository's `.moatless/workspaces.json` is not
 read: sync logs a warning while one remains. The backend reads both values at
 startup, so a change applies after a redeploy.
