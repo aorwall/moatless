@@ -1,109 +1,167 @@
 # Moatless
 
-> Moatless is an internal tool we run every day at
-> [Soap Labs](https://soaplabs.com). I built it as an experiment, so
-> interfaces, configuration and the database schema may change without notice,
-> and there are no plans for proper releases.
+Run Claude Code, Codex and other coding agents unattended on your own
+Kubernetes cluster. Each task gets its own sandbox with no credentials in it,
+started by a person or by a Loop that listens to Slack, Linear, GitHub or a
+schedule.
 
-Moatless runs coding agents (Claude Code, Codex and others) in on-demand
-sandboxes in a Kubernetes cluster, each with one or more of your git
-repositories checked out.
+> [!NOTE]
+> An experimental internal tool from Soap Labs, written by agents and not
+> security-audited. No releases, support or stable API. We run on it every
+> day: in November 2026 we opened 3,000 pull requests from Moatless tasks.
+
+- **Swap the agent mid-task.** A task moves between Claude Code, Codex and
+  others between turns, its full session converted into the new CLI's own
+  format. When a provider hits a limit, the turn reruns on another.
+- **Loops.** Agent work declared in git and fired by a schedule, Slack, Linear
+  or a GitHub PR. Each PR, alert or thread keeps one task.
+- **Orchestration.** Tasks start child tasks, sleep until they finish, and
+  message each other.
+- **No credentials in the sandbox.** Model and GitHub calls go through proxies
+  that add the key. An egress zone sends all other traffic through a gateway
+  with an allowlist.
+- **Interactive Artifacts.** Agents publish pages people answer on, and each
+  answer comes back to the agent.
+- **Self-improvement.** Agents report what slowed them down; a Loop triages it
+  and opens the fixes.
+- **T3 Code as the UI.** Work with tasks in
+  [T3 Code](https://github.com/pingdotgg/t3code), the open-source coding-agent
+  client: each thread is a task, with the agent picker, the sandbox, a preview
+  tab and the task's Artifacts. Moatless replaces the T3 Code server; the
+  client is a fork kept close to upstream by a Loop.
 
 ## How it works
 
-| Guide | What it covers |
-| --- | --- |
-| [Loops and routing](docs/guides/loops.md) | Recurring agent work fired by a schedule, Slack, Linear or GitHub, and how events reach tasks |
-| [Harnesses](docs/guides/harnesses.md) | The coding agents Moatless runs, bringing your own credentials, and fallback between providers |
-| [Workspaces and sandboxes](docs/guides/workspaces-and-sandboxes.md) | Declaring repositories and run settings, and the pod each task runs in |
-| [Orchestration](docs/guides/orchestration.md) | When to start a new task, parent and child tasks, and agents messaging each other |
-| [Artifacts](docs/guides/artifacts.md) | Pages an agent publishes for reports and specs, interactive pages, and forking from one |
-| [Self-improvement](docs/guides/self-improvement.md) | Feedback from agents, weekday triage into fix tasks, and memory between runs |
-| [The T3 Code UI](docs/guides/t3-code.md) | The browser client, what the Moatless fork adds, and how it connects to the backend |
+```mermaid
+flowchart LR
+  P[Person: T3 Code · CLI · Slack] --> K[Task]
+  E[Schedule · Slack · Linear · GitHub] --> L[Loop] --> K
+  K --> S[Sandbox pod] --> O[PR · Artifact · reply]
+  O -. feedback .-> L
+```
 
-| Use case | What it shows |
-| --- | --- |
-| [PR reviews](docs/use-cases/pr-reviews.md) | An agent that reviews every pull request on a repository |
-| [Moatless fixing itself](docs/use-cases/moatless-fixing-itself.md) | An alert monitor that explains alerts or starts fix tasks that open PRs |
-| [On-demand admin UIs](docs/use-cases/admin-uis-with-artifacts.md) | Managing users and configuration through pages an agent builds on request |
+1. **Something starts a task.** A person in the T3 Code UI, the `moat` CLI or
+   Slack, or a Loop: a `LOOP.md` file in a repository that names its trigger
+   (schedule, Slack channel, Linear, GitHub PR), its skills and the user it
+   runs as.
+2. **The task gets a sandbox.** A pod with the Workspace's repositories checked
+   out, its tools and scripts, and a preview URL for any app it starts. It
+   stops after 15 idle minutes and restarts from its saved files on the next
+   event.
+3. **An agent CLI runs in it.** Claude Code, Codex, Pi, mini-swe-agent or
+   Antigravity, unmodified, each turn recorded in one harness-neutral
+   trajectory. The task can switch CLI between turns or fall back to another
+   when a provider refuses.
+4. **The agent works through the backend.** Model, git and GitHub calls go
+   through proxies that hold the credentials. It can start child tasks, message
+   other tasks, publish Artifacts and keep notes in shared memory.
+5. **The result goes back where the work came from.** A pull request, a reply in
+   the Slack thread or on the Linear issue, or an Artifact. A person reviews and
+   merges. Anything that slowed the agent down becomes feedback.
 
 ## How we use it at Soap Labs
 
-We are a team of six, and we ran more than 6,000 Tasks in the last month.
-On a typical working day about 17 Tasks have a running sandbox at any moment,
-peaking at over 50, and roughly half of them were started by Loops and bots
-rather than people.
-At least one sandbox is running at any time of day or night.
+In November 2026 we opened 3,000 pull requests from Moatless tasks. About half
+were opened by bot accounts rather than a person's. The count has grown every
+month: about 1,000 in September and more than 1,500 in October. About 17
+sandboxes run at any moment on a working day, peaking above 50. These numbers
+count work, not whether it was right; we don't measure success rate or cost per
+task here.
 
-- **Non-developers.** People outside engineering refine requirements and do real
-  development: they ask for a change, follow the agent's work in the T3 Code
-  interface and check the result in a running preview of the app.
-- **Linear tickets.** Mention or assign the agent on a ticket and a triage Loop
-  reads it. It answers the question, asks what is unclear, or does the work and
-  opens the pull requests.
-- **Software factory.** A Loop takes a ticket from refined requirement to design
-  spec to implementation across several repositories, checked by tests and
-  preview environments. People approve the requirement and the design, and
-  merge the pull requests.
-- **Alert triage.** One Loop per alert channel and environment reads every alert
-  in Slack, checks the logs, traces and metrics behind it, and reproduces it
-  outside production. It then proposes a fix or opens a pull request, and
-  escalates to another channel when an alert is more serious than its current
-  one.
-- **Scheduled maintenance.** Loops run recurring checks and chores on
-  a timer: health and cost reports, security reviews, keeping docs and
-  guidance current, and paying down test and lint debt.
-- **Pull request review.** A review Loop reviews each pull request against
-  that repository's own rules with the
-  [`pr-review` skill](plugins/moatless-skills/skills/pr-review/SKILL.md), and
-  approves once no finding holds it.
+- **Pull request review.** A Loop reviews every PR against the repository's own
+  rules and approves once nothing holds it. [Use case](docs/use-cases/pr-reviews.md).
+- **Tickets to pull requests.** A Loop refines a Linear ticket with product,
+  writes the design and implements it across repositories, checked by tests
+  and preview environments. People approve the requirement and the design,
+  and merge.
+- **Alert triage.** A Loop per alert channel investigates each Grafana alert,
+  explains it or opens a fix. Moatless's own alerts are handled this way.
+  [Use case](docs/use-cases/moatless-fixing-itself.md).
+- **Maintenance.** Scheduled Loops upgrade the agent CLIs daily behind an
+  end-to-end test, write health and cost reports, and pay down test and lint
+  debt.
+- **Non-developers.** People outside engineering ask for a change, follow the
+  agent in T3 Code and check the result in a preview of the running app.
+- **Admin pages on request.** Agents build Artifacts for managing users and
+  configuration. [Use case](docs/use-cases/admin-uis-with-artifacts.md).
+
+## What it is not
+
+- **Not an agent.** It runs agent CLIs you already use, with your own sign-in.
+- **Not a hosted service.** You run it on your own cluster or machine.
+- **Not multi-tenant.** It assumes everyone with access is trusted; it is not
+  hardened against hostile users.
+- **Not stable.** No releases, no migration path, and the schema changes.
 
 ## Getting started
 
-Follow the [k8s-install skill](.agents/skills/k8s-install/SKILL.md) to install
-Moatless with the Helm chart in
-[k8s/helm/moatless](k8s/helm/moatless/README.md). It covers a local cluster in
-Docker Desktop, and AKS or EKS, which need DNS, TLS and Traefik for the app and
-its preview URLs. The skill is written for an agent, so you can point Claude
-Code or Codex at this repository and ask it to install Moatless for you.
+Fork this repository, open your fork in Claude Code or Codex, and ask it to
+install Moatless with the [k8s-install](.agents/skills/k8s-install/SKILL.md)
+skill. The skill takes the agent through the
+[Helm chart](k8s/helm/moatless/README.md) on Docker Desktop, k3d, AKS or EKS.
+A cloud cluster needs DNS, TLS and Traefik for the app and its preview URLs.
+
+To try it on one machine without Kubernetes, ask for the
+[docker-install](.agents/skills/docker-install/SKILL.md) skill instead.
+Preview URLs are not available that way.
 
 ## Security
 
 All of Moatless's code is written by agents, and it has not had a security
-audit. There is no guarantee that it is secure. Agents run code
-you did not write, with your repositories and every credential you give a
-Workspace. Run it in isolation: its own cluster or cloud account, credentials
-scoped to what the agents need and that you can afford to lose, and nothing
-exposed to the internet that you have not put authentication in front of.
+audit. Agents run code you did not write, with your repositories and every
+credential you give a Workspace. Run it in its own cluster or cloud account,
+with credentials you can afford to lose, and keep it away from production.
 
-Each sandbox is its own pod or container and runs as a non-root user with its
-Linux capabilities dropped. The Helm chart by default limits its network to
-HTTPS out (no private address ranges). Sandboxes hold no GitHub token or model
-API key: git, `gh`, Claude Code and Codex traffic goes through the backend,
-which refuses GitHub writes outside the Workspace's repositories. Secrets are
-encrypted at rest.
+**The sandbox.** Each task runs in its own pod as a non-root user, with Linux
+capabilities dropped and the default seccomp profile. The Helm chart can harden
+it further: `kubernetes.sandboxRuntimeClassName` runs every sandbox under a
+`RuntimeClass` such as gVisor or Kata, so sandboxes don't share the node's
+kernel; `kubernetes.sandboxUserNamespace` maps root in the pod to an
+unprivileged user on the node; and `kubernetes.sandboxReadOnlyRoot` makes the
+root filesystem read-only.
 
-You can tighten it in the Helm chart: run sandboxes in their own namespace with
-quotas, and limit their outbound traffic with an egress allowlist or proxy.
-These are off by default. You can also loosen it, for example by giving a
-Workspace a Kubernetes service account or Docker access, and a careless setting
-there can give agents access to your whole cluster. Keep Moatless well away from
-any production workload.
+**Credentials.** Sandboxes hold no model API keys or GitHub tokens. Git, `gh`,
+Claude Code and Codex traffic goes through the backend, which adds the
+credential. The GitHub proxy refuses writes outside the Workspace's
+repositories, and refuses approving, merging and pushing to the default branch
+unless the Workspace's identity grant allows it.
+
+**Network.** By default a NetworkPolicy lets sandboxes reach HTTPS on the
+public internet, but not private address ranges or other pods. For tighter
+control, give a Workspace an egress zone: every outbound request goes through a
+gateway that checks it against the zone's allowlist and logs it. Secrets for
+other APIs then reach the pod only as placeholders, which the gateway replaces
+with the real value for the hosts a person bound them to.
+
+**What you can loosen.** Kubernetes access and Docker are off by default. A
+Workspace can be given either, and a careless setting there can expose your
+whole cluster.
+
+## Documentation
+
+| I want to… | Read |
+| --- | --- |
+| Run agent work on a schedule, or on Slack, Linear or GitHub events | [Loops and routing](docs/guides/loops.md) |
+| Choose an agent, bring my own credentials, switch or fall back | [Harnesses](docs/guides/harnesses.md) |
+| Declare repositories, tools and resources for a sandbox | [Workspaces and sandboxes](docs/guides/workspaces-and-sandboxes.md) |
+| Split work across tasks that wait for and message each other | [Orchestration](docs/guides/orchestration.md) |
+| Publish a report, or a page people answer on | [Artifacts](docs/guides/artifacts.md) |
+| Turn agent feedback into fixes, and keep memory between runs | [Self-improvement](docs/guides/self-improvement.md) |
+| Understand the UI and how it connects | [The T3 Code UI](docs/guides/t3-code.md) |
 
 ## Status and support
 
-This is shared in case it is useful to others. There is no promise of support, a
-stable API or a migration path between versions, and pull requests might be
-ignored.
+Shared in case it is useful. There is no promise of support, a stable API or a
+migration path, and pull requests may be ignored. AI policy: the code is
+written and reviewed by agents, and a person merges almost every pull request.
 
 The name comes from [moatless-tools](https://github.com/aorwall/moatless-tools),
-an earlier research project I built on agent-based code editing. This repository
-is a separate codebase: it runs existing agent harnesses rather than its own
-agent.
+an earlier research project on agent-based code editing. This is a separate
+codebase that runs existing agents rather than its own.
 
 ## License
 
-Licensed under the [Apache License, Version 2.0](LICENSE).
+[Apache License, Version 2.0](LICENSE).
 
 ## Third-party software and trademarks
 

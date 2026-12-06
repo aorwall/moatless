@@ -997,3 +997,9 @@ Advisories `deny.toml` ignores, each with its reason there.
 | The T3 fork's `moatless-logo.png` still contains a T3-style mark | `soaplabs/t3code` `apps/web/public/moatless-logo.png`; T3's `TRADEMARK.md` requires replacing T3 logos | When the logo is next redrawn, or when T3 Tools objects |
 | A loop's "could not start" comment repeats on every trigger | `crates/adapter-github-pr/src/pickup.rs::announce_pickup` posts with no dedup key, and `check_run_trigger.rs::open_trigger_task` releases the creation claim on a refusal or a missing workspace, so a review-gate check that re-runs on every push posts one identical comment per push until the cause is fixed | When a PR is seen carrying several identical failure comments. Then record the posted failure on the loop's creation claim for the subject and post once per distinct reason |
 | Some failures to start a loop's Task on a PR reach only the log | `crates/adapter-github-pr/src/delivery/registration.rs::announce_if_terminal` sees only a failure the handler returns, so a handler that times out or panics on its last attempt posts no comment. `pickup.rs::announce_pickup` posts as the loop's run-as identity, so a preflight refusal caused by that identity lacking GitHub access fails to post too | When a PR is reported with neither 👀 nor a failure comment. Then announce from the worker's terminal path through a per-kind hook, and post a refusal through the GitHub App installation rather than the run-as identity |
+
+## README
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| The README has no screenshot | `README.md` first screen, between the `> [!NOTE]` block and the feature list; no `docs/images/` exists yet | Before the repository is shared outside Soap Labs. Then add one T3 Code screenshot of a task with its sandbox preview and a child task |
