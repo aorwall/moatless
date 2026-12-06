@@ -5,7 +5,6 @@
  * Sandbox orchestration and authentication for Moatless
  * OpenAPI spec version: 0.1.0
  */
-import type { PluginSource } from './pluginSource';
 import type { SourceControlProviderKind } from './sourceControlProviderKind';
 
 /**
@@ -22,7 +21,6 @@ export interface PluginResponse {
   id: string;
   name: string;
   provider: SourceControlProviderKind;
-  source: PluginSource;
   /**
      * What the source called its current state at the last successful sync.
      * Absent until a first sync succeeds.

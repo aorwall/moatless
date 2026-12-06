@@ -13,6 +13,5 @@ pub mod schemas;
 pub mod sync;
 
 pub(crate) mod activation_access;
-pub(crate) mod registry;
 
 pub use operations::Plugins;

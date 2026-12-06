@@ -5210,55 +5210,6 @@
             }
           }
         }
-      },
-      "post": {
-        "tags": [
-          "plugins"
-        ],
-        "summary": "Create a new plugin.",
-        "operationId": "create_plugin",
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreatePluginRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "Created plugin",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/PluginResponse"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Name already exists",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/plugins/effective": {
@@ -5316,61 +5267,6 @@
           },
           "404": {
             "description": "No such workspace",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/plugins/{id}": {
-      "delete": {
-        "tags": [
-          "plugins"
-        ],
-        "summary": "Delete a plugin.",
-        "operationId": "delete_plugin",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Plugin ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Deleted"
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Declared by the deployment",
             "content": {
               "application/json": {
                 "schema": {
@@ -12185,33 +12081,6 @@
           }
         }
       },
-      "CreatePluginRequest": {
-        "type": "object",
-        "description": "Request to register a new plugin.",
-        "required": [
-          "name",
-          "gitUrl"
-        ],
-        "properties": {
-          "gitUrl": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "provider": {
-            "oneOf": [
-              {
-                "type": "null"
-              },
-              {
-                "$ref": "#/components/schemas/SourceControlProviderKind",
-                "description": "The source control provider `git_url` is read through; GitHub when\nomitted."
-              }
-            ]
-          }
-        }
-      },
       "CreatePullRequestRequest": {
         "type": "object",
         "description": "`POST …/pull-requests`: open a pull request.",
@@ -15965,8 +15834,7 @@
           "id",
           "name",
           "gitUrl",
-          "provider",
-          "source"
+          "provider"
         ],
         "properties": {
           "disabledAt": {
@@ -15988,9 +15856,6 @@
           },
           "provider": {
             "$ref": "#/components/schemas/SourceControlProviderKind"
-          },
-          "source": {
-            "$ref": "#/components/schemas/PluginSource"
           },
           "syncedVersion": {
             "type": [
@@ -16021,14 +15886,6 @@
             "description": "Path of the `SKILL.md` inside the plugin repository. Same contract as\n`SkillResponse::path`, which states what a reader does with it."
           }
         }
-      },
-      "PluginSource": {
-        "type": "string",
-        "description": "Who declared a Plugin.",
-        "enum": [
-          "manual",
-          "deployment"
-        ]
       },
       "PreviewUrlContextData": {
         "type": "object",

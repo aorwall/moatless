@@ -25,13 +25,8 @@ impl Plugins {
     /// Reconcile the deployment's Plugins; see [`PluginDao::reconcile_declared`].
     /// Writes no activation, fetches no git, and only logs a failure.
     pub async fn reconcile_declared(&self, declared: &[DeclaredPlugin]) {
-        match self.store.reconcile_declared(declared).await {
-            Ok(shadowed) => {
-                for name in shadowed {
-                    warn!(plugin = %name, "Declared plugin name is held by an admin-registered plugin; leaving it alone");
-                }
-            }
-            Err(e) => warn!(error = %e, "Could not reconcile declared plugins"),
+        if let Err(e) = self.store.reconcile_declared(declared).await {
+            warn!(error = %e, "Could not reconcile declared plugins");
         }
     }
 

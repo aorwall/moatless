@@ -1,25 +1,26 @@
 /**
  * Chain: Plugins E2E
  *
- * Verifies the full plugin flow: register a plugin, sync its skills, turn it on
+ * Verifies the full plugin flow: find the declared plugin, sync its skills, turn it on
  * for everyone, escape it with a personal record, put it back, narrow it in one
  * workspace and put that back too, then provision a sandbox and verify the
  * agent has access to the plugin's skill — and only to the skills that were
  * picked.
  *
  * Uses: https://github.com/amekala/adspirer-mcp-plugin.git
- * Which contains skill: ad-campaign-best-practices
+ * Which contains skill: ad-campaign-best-practices. The backend declares it
+ * through `PLUGIN_REPOSITORIES_JSON` (tests/shared/declared-plugins.json); the
+ * chain skips on a backend that does not.
  *
  * Requires Claude authentication (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY).
  *
  * Chain:
- *   PLUGIN-01 -> PLUGIN-01.1 -> PLUGIN-02 -> PLUGIN-03 -> PLUGIN-04 -> PLUGIN-04.1 ->
+ *   PLUGIN-02 -> PLUGIN-03 -> PLUGIN-04 -> PLUGIN-04.1 ->
  *   PLUGIN-05 -> PLUGIN-05.1 -> PLUGIN-05.2 ->
  *   TASK-01 -> SANDBOX-01 -> SANDBOX-01.1 -> AGENT-01 -> AGENT-01.1 -> CLEANUP
  */
 
 import { budget, missingCapability } from '../../shared/profile'
-import { scopedName } from '../../shared/run-scope'
 import { ChainContext } from '../context/chain-context'
 import { chainEvents } from '../context/chain-events'
 import { expect, test } from '../fixtures/api-fixtures'
@@ -47,42 +48,22 @@ test.describe('Chain: Plugins E2E', () => {
     const repo = await api.ensureTemplateRepository()
     ctx.repositoryId = repo.id
     ctx.repository = repo
+    const declared = (await api.listPlugins()).find(
+      (p) => p.name === PLUGIN_NAME && p.gitUrl === PLUGIN_GIT_URL && !p.disabledAt,
+    )
+    test.skip(!declared, `this backend does not declare ${PLUGIN_NAME}`)
+    pluginId = declared!.id
+    progress(`Declared plugin: ${pluginId}`)
   })
 
   test.afterAll(async ({ api }) => {
-    // Deleting the plugin cascades its skills and activation records away. The
+    // The plugin is the deployment's and outlives the chain, so its global
+    // record goes: left on, a rerun's PLUGIN-02.1 finds it delivered. The
     // repository's default Workspace is shared and git-synced, so it stays.
     if (pluginId) {
-      await api.deletePlugin(pluginId).catch(() => {})
+      await api.clearPluginActivation(pluginId, 'everyone').catch(() => {})
     }
-    // Stop + delete task
     await discardTask(api, ctx.taskId)
-  })
-
-  // --- PLUGIN-01: Register plugin -------------------------------------------
-
-  test('PLUGIN-01: Register plugin', async ({ api }) => {
-    const plugin = await api.createPlugin({
-      name: PLUGIN_NAME,
-      gitUrl: PLUGIN_GIT_URL,
-    })
-
-    expect(plugin.id).toBeTruthy()
-    expect(plugin.name).toBe(scopedName(PLUGIN_NAME))
-    expect(plugin.gitUrl).toBe(PLUGIN_GIT_URL)
-
-    pluginId = plugin.id
-    progress(`Registered plugin: ${plugin.id}`)
-  })
-
-  // --- PLUGIN-01.1: List shows new plugin -----------------------------------
-
-  test('PLUGIN-01.1: List plugins includes new plugin', async ({ api }) => {
-    const plugins = await api.listPlugins()
-    const found = plugins.find((p) => p.id === pluginId)
-
-    expect(found).toBeDefined()
-    expect(found!.name).toBe(scopedName(PLUGIN_NAME))
   })
 
   // --- PLUGIN-02: Reading skills syncs the plugin ---------------------------

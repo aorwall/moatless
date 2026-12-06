@@ -2,7 +2,6 @@ use super::activation;
 use super::dao::PluginDao;
 use super::error::PluginError;
 use super::models::{ActivationRow, ActivationWrite, Plugin};
-use super::registry::ensure_admin;
 use super::schemas::{
     ActivationReach, ActivationSubjectParams, ClearActivationParams, SetActivationRequest,
 };
@@ -10,6 +9,16 @@ use crate::workspace::dao::WorkspaceDao;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
 
 type Subject = (Option<uuid::Uuid>, Option<String>);
+
+fn ensure_admin(auth: &ScopeContext, action: &str) -> Result<(), PluginError> {
+    if auth.is_admin {
+        Ok(())
+    } else {
+        Err(PluginError::Forbidden(format!(
+            "Admin role required to {action}"
+        )))
+    }
+}
 
 fn unknown_user_or(e: sqlx::Error, user_id: Option<uuid::Uuid>) -> PluginError {
     let violated_user_fk = matches!(

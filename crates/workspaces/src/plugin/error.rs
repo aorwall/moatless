@@ -10,9 +10,6 @@ pub enum PluginError {
     #[error("Not found: {0}")]
     NotFound(String),
 
-    #[error("Conflict: {0}")]
-    Conflict(String),
-
     #[error("Forbidden: {0}")]
     Forbidden(String),
 
@@ -37,7 +34,6 @@ impl IntoResponse for PluginError {
     fn into_response(self) -> Response {
         let (status, message) = match &self {
             PluginError::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
-            PluginError::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             PluginError::Forbidden(_) => (StatusCode::FORBIDDEN, self.to_string()),
             PluginError::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             PluginError::Db(e) => {

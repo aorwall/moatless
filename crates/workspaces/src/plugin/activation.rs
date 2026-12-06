@@ -858,7 +858,6 @@ mod tests {
             name: id.to_string(),
             git_url: format!("https://github.com/acme/{id}"),
             provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
-            source: moatless_workspace_types::plugin::PluginSource::Manual,
             synced_version: None,
             synced_at: None,
             disabled_at: None,

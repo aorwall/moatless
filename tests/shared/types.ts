@@ -90,7 +90,6 @@ export type {
   ActivationResponse,
   AdapterConnectionResponse,
   AgentStatus,
-  CreatePluginRequest,
   CreateRepositoryRequest,
   EffectivePluginResponse,
   FileTreeNodeDto,

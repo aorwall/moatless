@@ -26,7 +26,7 @@ takes `user` or `global`.
 | Workspaces | Listing and removing legacy manual rows only; configured in git | `workspaces delete <id> --yes` | Admin for global workspaces |
 | Workspace credentials | A provider token pinned to a workspace, used instead of the run-as user's | `workspaces credentials set <ws> <provider> --value-file <file>`, `credentials remove` | Whoever may write the workspace; every attempt is audited |
 | Loops | Scheduled and subscription automations | `loops create-schedule`, `create-subscription`, `update`, `activate --id <id> --run-as-user-id <user>`, `pause`, `resume`, `override`, `reset-git`, `delete --yes` | Admin, for every command |
-| Plugins | Skill plugins and where each skill is on | `plugins create --name <n> --git-url <url>`, `delete`, `enable` and `disable <id> --reach everyone\|personal\|workspace [--skill --workspace --user]`, `clear`; `plugins effective` shows what someone gets | Admin for create, delete, `--reach everyone` and another user; workspace reach needs control of the workspace |
+| Plugins | Where each skill is on; the plugins themselves are declared in Helm `plugins.repositories` (Compose: `PLUGIN_REPOSITORIES_JSON`) | `plugins enable` and `disable <id> --reach everyone\|personal\|workspace [--skill --workspace --user]`, `clear`; `plugins list` and `plugins effective` read | Admin for `--reach everyone` and another user; workspace reach needs control of the workspace |
 | Secrets | Env vars, provider tokens, runtime files delivered to agents or servers | `secret set <KEY> --value-file <file> [-s user\|global] [-t agent\|all\|backend\|server:<name>] [-k env\|provider_token\|runtime_file]`, `remove`, `disable`, `enable` | Owner for user scope, admin for global; values are write-only |
 | Personal settings | The caller's own GitHub PAT | `settings github-pat` | Each user |
 | Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | `adapters connections list`, `adapters install --adapter linear` | Admin for `install` |
@@ -97,7 +97,7 @@ provide, if any, names where. On Docker Compose the values are `~/.moatless/comp
 
 Deployment gotchas:
 
-- **A plugin in `plugins.repositories` is a `deployment` plugin.** Each start creates it if missing, and disables, without deleting, one that left the list. The API refuses to delete it while the values still declare it. Plugins an admin registered through the API are never touched.
+- **`plugins.repositories` is the only source of plugins.** Each start creates it if missing, and disables, without deleting, one that left the list. There is no API to add or delete a plugin; Docker Compose sets the same list as `PLUGIN_REPOSITORIES_JSON` in `.env`.
 - **`WORKSPACE_IDENTITY_GRANTS` entries name a repository and a workspace key exactly,** with the privileged values that workspace may declare, and optionally an `ownerUserId` that makes it private. Unknown fields fail the backend's start.
 - **`GITHUB_ORG_SYNC_ORGS` needs `GITHUB_ORG_SYNC_USER_ID`.** Org sync then registers each org repository, and soft-deletes archived or missing ones, as soon as the org webhook reports a `repository` event, else hourly when the webhook is live and every 10 minutes when it is not.
 - **Network profiles, service accounts and network policies are chart resources,** so changing one may need a chart change in this repository before the values can use it.

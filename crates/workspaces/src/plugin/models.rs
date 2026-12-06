@@ -1,7 +1,6 @@
 //! Plugin domain types — DB row structs.
 
 use chrono::{DateTime, Utc};
-use moatless_workspace_types::plugin::PluginSource;
 use moatless_workspace_types::repository::SourceControlProviderKind;
 use uuid::Uuid;
 
@@ -14,14 +13,12 @@ pub struct Plugin {
     /// The provider `git_url` is read through.
     #[sqlx(try_from = "String")]
     pub provider: SourceControlProviderKind,
-    #[sqlx(try_from = "String")]
-    pub source: PluginSource,
     /// What the source called its current state at the last successful sync —
     /// for GitHub, the default branch's head commit SHA. `None` until a first
     /// sync succeeds.
     pub synced_version: Option<String>,
     pub synced_at: Option<DateTime<Utc>>,
-    /// Set while a `Deployment` plugin is no longer declared. A disabled
+    /// Set while the plugin is no longer declared. A disabled
     /// plugin resolves to no skills; its own skills and activations are kept.
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: Option<DateTime<Utc>>,

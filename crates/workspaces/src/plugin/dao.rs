@@ -12,18 +12,13 @@ use moatless_core::db::DbPool;
 pub(crate) trait PluginDao: Send + Sync {
     async fn list_all(&self) -> Result<Vec<Plugin>, sqlx::Error>;
     async fn find_by_id(&self, id: &str) -> Result<Option<Plugin>, sqlx::Error>;
-    async fn insert(&self, row: &Plugin) -> Result<(), sqlx::Error>;
-    async fn delete(&self, id: &str) -> Result<bool, sqlx::Error>;
 
-    /// Make the `deployment` rows match `declared`, in one transaction: create
+    /// Make the `plugins` table match `declared`, in one transaction: create
     /// the missing, re-enable a disabled one, update a changed `git_url`
     /// (clearing its stored skills and synced version so the next read
-    /// refetches), and disable the rest. Never touches a `manual` row or an
-    /// activation; returns the declared names a `manual` row already holds.
-    async fn reconcile_declared(
-        &self,
-        declared: &[DeclaredPlugin],
-    ) -> Result<Vec<String>, sqlx::Error>;
+    /// refetches), and disable the rest. Never deletes a row or touches an
+    /// activation, so a row keeps its id and records across a redeclaration.
+    async fn reconcile_declared(&self, declared: &[DeclaredPlugin]) -> Result<(), sqlx::Error>;
 
     /// The skills stored for a plugin, by name.
     async fn list_skills(&self, plugin_id: &str) -> Result<Vec<PluginSkill>, sqlx::Error>;
@@ -88,33 +83,11 @@ impl PluginDao for PgPluginDao {
             .await
     }
 
-    async fn insert(&self, row: &Plugin) -> Result<(), sqlx::Error> {
-        sqlx::query("INSERT INTO plugins (id, name, git_url, provider) VALUES ($1, $2, $3, $4)")
-            .bind(&row.id)
-            .bind(&row.name)
-            .bind(&row.git_url)
-            .bind(row.provider.as_str())
-            .execute(&self.0)
-            .await?;
-        Ok(())
-    }
-
-    async fn delete(&self, id: &str) -> Result<bool, sqlx::Error> {
-        let result = sqlx::query("DELETE FROM plugins WHERE id = $1")
-            .bind(id)
-            .execute(&self.0)
-            .await?;
-        Ok(result.rows_affected() > 0)
-    }
-
-    async fn reconcile_declared(
-        &self,
-        declared: &[DeclaredPlugin],
-    ) -> Result<Vec<String>, sqlx::Error> {
+    async fn reconcile_declared(&self, declared: &[DeclaredPlugin]) -> Result<(), sqlx::Error> {
         let names: Vec<&str> = declared.iter().map(|d| d.name.as_str()).collect();
         let mut tx = self.0.begin().await?;
         sqlx::query(
-            "UPDATE plugins SET disabled_at = now() WHERE source = 'deployment' AND disabled_at IS NULL AND NOT (name = ANY($1))",
+            "UPDATE plugins SET disabled_at = now() WHERE disabled_at IS NULL AND NOT (name = ANY($1))",
         )
             .bind(&names)
             .execute(&mut *tx)
@@ -125,8 +98,7 @@ impl PluginDao for PgPluginDao {
             // the old repository's skills, since a sync never stores none.
             sqlx::query(
                 r#"DELETE FROM plugin_skills USING plugins
-                   WHERE plugin_skills.plugin_id = plugins.id AND plugins.source = 'deployment'
-                     AND plugins.name = $1
+                   WHERE plugin_skills.plugin_id = plugins.id AND plugins.name = $1
                      AND (plugins.git_url <> $2 OR plugins.provider <> $3)"#,
             )
             .bind(&plugin.name)
@@ -135,8 +107,8 @@ impl PluginDao for PgPluginDao {
             .execute(&mut *tx)
             .await?;
             sqlx::query(
-                r#"INSERT INTO plugins (id, name, git_url, provider, source)
-                   VALUES ($1, $2, $3, $4, 'deployment')
+                r#"INSERT INTO plugins (id, name, git_url, provider)
+                   VALUES ($1, $2, $3, $4)
                    ON CONFLICT (name) DO UPDATE
                    SET git_url = EXCLUDED.git_url,
                        provider = EXCLUDED.provider,
@@ -147,10 +119,9 @@ impl PluginDao for PgPluginDao {
                                              AND plugins.provider = EXCLUDED.provider
                                         THEN plugins.synced_at END,
                        disabled_at = NULL, updated_at = now()
-                   WHERE plugins.source = 'deployment'
-                     AND (plugins.git_url <> EXCLUDED.git_url
-                          OR plugins.provider <> EXCLUDED.provider
-                          OR plugins.disabled_at IS NOT NULL)"#,
+                   WHERE plugins.git_url <> EXCLUDED.git_url
+                      OR plugins.provider <> EXCLUDED.provider
+                      OR plugins.disabled_at IS NOT NULL"#,
             )
             .bind(Uuid::new_v4().to_string())
             .bind(&plugin.name)
@@ -159,14 +130,7 @@ impl PluginDao for PgPluginDao {
             .execute(&mut *tx)
             .await?;
         }
-        let shadowed: Vec<String> = sqlx::query_scalar(
-            "SELECT name FROM plugins WHERE source = 'manual' AND name = ANY($1) ORDER BY name",
-        )
-        .bind(&names)
-        .fetch_all(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(shadowed)
+        tx.commit().await
     }
 
     async fn list_skills(&self, plugin_id: &str) -> Result<Vec<PluginSkill>, sqlx::Error> {

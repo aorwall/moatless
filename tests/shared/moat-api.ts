@@ -49,7 +49,6 @@ import type {
   ActivationResponse,
   AdapterConnectionResponse,
   AdapterEventSubscriptionSourceResponse,
-  CreatePluginRequest,
   EffectivePluginResponse,
   FileTreeResponse,
   ListTasksFilters,
@@ -1189,23 +1188,8 @@ export class MoatApi {
   // Plugins
   // =========================================================================
 
-  async createPlugin(req: CreatePluginRequest): Promise<PluginResponse> {
-    return this.moat.json<PluginResponse>([
-      'plugins',
-      'create',
-      '--git-url',
-      req.gitUrl,
-      '--name',
-      scopedName(req.name),
-    ])
-  }
-
   async listPlugins(): Promise<PluginResponse[]> {
     return this.moat.json<PluginResponse[]>(['plugins', 'list'])
-  }
-
-  async deletePlugin(pluginId: string): Promise<void> {
-    this.expect(await this.moat.raw('DELETE', `/api/v1/plugins/${pluginId}`))
   }
 
   async listPluginSkills(pluginId: string): Promise<PluginSkillResponse[]> {

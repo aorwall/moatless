@@ -365,18 +365,10 @@ mod tests {
             Ok(self.plugin.lock().unwrap().clone())
         }
 
-        async fn insert(&self, _row: &Plugin) -> Result<(), sqlx::Error> {
-            unimplemented!()
-        }
-
-        async fn delete(&self, _id: &str) -> Result<bool, sqlx::Error> {
-            unimplemented!()
-        }
-
         async fn reconcile_declared(
             &self,
             _declared: &[moatless_core::config::DeclaredPlugin],
-        ) -> Result<Vec<String>, sqlx::Error> {
+        ) -> Result<(), sqlx::Error> {
             unimplemented!()
         }
 
@@ -527,7 +519,6 @@ mod tests {
             name: "moatless-skills".to_string(),
             git_url: "https://github.com/acme/plugins".to_string(),
             provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
-            source: moatless_workspace_types::plugin::PluginSource::Manual,
             synced_version: synced_version.map(str::to_string),
             synced_at: None,
             disabled_at: None,

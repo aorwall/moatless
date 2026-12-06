@@ -997,19 +997,6 @@ impl ApiClient {
         self.get("/api/v1/plugins").await
     }
 
-    /// POST /api/v1/plugins
-    pub async fn create_plugin(
-        &self,
-        req: &moatless_workspace_types::schemas::plugin::CreatePluginRequest,
-    ) -> Result<moatless_workspace_types::schemas::plugin::PluginResponse, ApiError> {
-        self.post("/api/v1/plugins", req).await
-    }
-
-    /// DELETE /api/v1/plugins/{id}
-    pub async fn delete_plugin(&self, id: &str) -> Result<(), ApiError> {
-        self.delete_request(&format!("/api/v1/plugins/{id}")).await
-    }
-
     /// GET /api/v1/plugins/{id}/skills
     pub async fn list_plugin_skills(
         &self,

@@ -288,6 +288,7 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   DECLARED_CONNECTIONS_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-connections.json")"
   E2E_SLACK_BOT_TOKEN=e2e-placeholder
   E2E_SLACK_SIGNING_SECRET=e2e-placeholder
+  PLUGIN_REPOSITORIES_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-plugins.json")"
   set +a
   exec "${BIN_DIR}/moatless-backend"
 ) > "${RUN_DIR}/backend.log" 2>&1 &

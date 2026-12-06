@@ -1,9 +1,9 @@
-//! Plugin commands: list, create, delete, skills, enable, disable, clear,
-//! effective.
+//! Plugin commands: list, skills, enable, disable, clear, effective. A
+//! deployment declares its plugins in Helm (`plugins.repositories`).
 
 use clap::{Subcommand, ValueEnum};
 use moatless_workspace_types::schemas::plugin::{
-    ActivationReach, CreatePluginRequest, PluginResponse, SetActivationRequest,
+    ActivationReach, PluginResponse, SetActivationRequest,
 };
 
 use crate::client::{ClientError, MoatClient};
@@ -33,20 +33,8 @@ impl From<Reach> for ActivationReach {
 
 #[derive(Subcommand)]
 pub enum PluginAction {
-    /// List all registered plugins
+    /// List the deployment's plugins
     List,
-    /// Register a new plugin
-    Create {
-        #[arg(long)]
-        name: String,
-        #[arg(long)]
-        git_url: String,
-        /// Hosting provider (github, gitlab, forgejo); defaults to github
-        #[arg(long)]
-        provider: Option<String>,
-    },
-    /// Delete a plugin
-    Delete { plugin_id: String },
     /// List a plugin's skills, syncing from its source first
     Skills { plugin_id: String },
     /// Turn a plugin, or one skill inside it, on
@@ -129,31 +117,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
         PluginAction::List => {
             let plugins = client.api().list_plugins().await?;
             output::emit(json, &plugins, || format_plugin_list(&plugins));
-        }
-        PluginAction::Create {
-            name,
-            git_url,
-            provider,
-        } => {
-            let provider = provider
-                .map(|p| {
-                    p.parse()
-                        .map_err(|_| ClientError::Other(format!("Invalid --provider '{p}'")))
-                })
-                .transpose()?;
-            let req = CreatePluginRequest {
-                name,
-                git_url,
-                provider,
-            };
-            let created = client.api().create_plugin(&req).await?;
-            output::emit(json, &created, || {
-                println!("Plugin created: {}", created.id);
-            });
-        }
-        PluginAction::Delete { plugin_id } => {
-            client.api().delete_plugin(&plugin_id).await?;
-            println!("Plugin {plugin_id} deleted.");
         }
         PluginAction::Skills { plugin_id } => {
             let skills = client.api().list_plugin_skills(&plugin_id).await?;

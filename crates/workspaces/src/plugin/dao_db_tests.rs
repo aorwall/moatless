@@ -8,7 +8,6 @@ use crate::plugin::dao::{PgPluginDao, PluginDao};
 use crate::plugin::models::{
     ActivationRow, ActivationWrite, DeclaredActivation, Plugin, PluginSkill,
 };
-use moatless_workspace_types::plugin::PluginSource;
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -36,13 +35,24 @@ fn plugin(id: &str) -> Plugin {
         name: format!("plugin-{id}"),
         git_url: format!("https://github.com/acme/{id}"),
         provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
-        source: PluginSource::Manual,
         synced_version: None,
         synced_at: None,
         disabled_at: None,
         created_at: None,
         updated_at: None,
     }
+}
+
+/// A plugin row, as `reconcile_declared` would have written it.
+async fn seed(pool: &PgPool, row: &Plugin) {
+    sqlx::query("INSERT INTO plugins (id, name, git_url, provider) VALUES ($1, $2, $3, $4)")
+        .bind(&row.id)
+        .bind(&row.name)
+        .bind(&row.git_url)
+        .bind(row.provider.as_str())
+        .execute(pool)
+        .await
+        .expect("seed plugin");
 }
 
 fn skill(plugin_id: &str, name: &str) -> PluginSkill {
@@ -57,7 +67,7 @@ fn skill(plugin_id: &str, name: &str) -> PluginSkill {
 #[sqlx::test]
 async fn stored_skills_outlive_the_reader_that_fetched_them(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
 
     dao.replace_skills(
         "p1",
@@ -96,8 +106,8 @@ async fn stored_skills_outlive_the_reader_that_fetched_them(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_resync_replaces_the_previous_snapshot_rather_than_adding_to_it(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    let dao = PgPluginDao(pool.clone());
+    seed(&pool, &plugin("p1")).await;
 
     dao.replace_skills(
         "p1",
@@ -125,30 +135,10 @@ async fn a_resync_replaces_the_previous_snapshot_rather_than_adding_to_it(pool: 
 }
 
 #[sqlx::test]
-async fn deleting_a_plugin_takes_its_skills_with_it(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
-    dao.replace_skills(
-        "p1",
-        Some("sha-1".to_string()),
-        &[skill("p1", "build-check")],
-    )
-    .await
-    .expect("store skills");
-
-    assert!(dao.delete("p1").await.expect("delete"));
-
-    assert!(
-        dao.list_skills("p1").await.expect("read skills").is_empty(),
-        "orphaned skill rows would outlive the plugin they describe"
-    );
-}
-
-#[sqlx::test]
 async fn skills_are_scoped_to_their_own_plugin(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert p1");
-    dao.insert(&plugin("p2")).await.expect("insert p2");
+    let dao = PgPluginDao(pool.clone());
+    seed(&pool, &plugin("p1")).await;
+    seed(&pool, &plugin("p2")).await;
 
     dao.replace_skills("p1", Some("a".to_string()), &[skill("p1", "shared-name")])
         .await
@@ -193,8 +183,8 @@ async fn user(pool: &PgPool, login: &str) -> Uuid {
 
 #[sqlx::test]
 async fn one_plugin_holds_at_most_one_global_record(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    let dao = PgPluginDao(pool.clone());
+    seed(&pool, &plugin("p1")).await;
 
     dao.set_activation(&write(None, None, None, true))
         .await
@@ -223,7 +213,7 @@ async fn one_plugin_holds_at_most_one_global_record(pool: PgPool) {
 #[sqlx::test]
 async fn resolution_sees_global_records_plus_only_its_own(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
     let bob_id = user(&pool, "bob").await;
 
@@ -249,7 +239,7 @@ async fn resolution_sees_global_records_plus_only_its_own(pool: PgPool) {
 #[sqlx::test]
 async fn clearing_a_record_is_not_the_same_as_turning_it_off(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
 
     dao.set_activation(&write(None, Some(alice_id), None, false))
@@ -280,8 +270,8 @@ async fn clearing_a_record_is_not_the_same_as_turning_it_off(pool: PgPool) {
 
 #[sqlx::test]
 async fn a_skill_record_and_a_plugin_record_coexist(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    let dao = PgPluginDao(pool.clone());
+    seed(&pool, &plugin("p1")).await;
 
     dao.set_activation(&write(None, None, None, true))
         .await
@@ -329,7 +319,7 @@ async fn workspace(pool: &PgPool, id: &str) -> String {
 #[sqlx::test]
 async fn a_workspace_record_sits_beside_the_global_and_personal_ones(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
     let ws = workspace(&pool, "ws1").await;
 
@@ -356,7 +346,7 @@ async fn a_workspace_record_sits_beside_the_global_and_personal_ones(pool: PgPoo
 #[sqlx::test]
 async fn one_workspace_does_not_see_another_workspaces_records(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let mine = workspace(&pool, "ws1").await;
     let theirs = workspace(&pool, "ws2").await;
 
@@ -376,7 +366,7 @@ async fn one_workspace_does_not_see_another_workspaces_records(pool: PgPool) {
 #[sqlx::test]
 async fn clearing_a_workspace_record_leaves_the_personal_one_alone(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
     let ws = workspace(&pool, "ws1").await;
 
@@ -407,7 +397,7 @@ async fn clearing_a_workspace_record_leaves_the_personal_one_alone(pool: PgPool)
 #[sqlx::test]
 async fn a_record_cannot_name_both_a_person_and_a_workspace(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
     let ws = workspace(&pool, "ws1").await;
 
@@ -431,7 +421,7 @@ async fn a_record_cannot_name_both_a_person_and_a_workspace(pool: PgPool) {
 #[sqlx::test]
 async fn deleting_a_workspace_takes_its_activations_with_it(pool: PgPool) {
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let ws = workspace(&pool, "ws1").await;
 
     dao.set_activation(&write(None, None, Some(&ws), true))
@@ -455,27 +445,9 @@ async fn deleting_a_workspace_takes_its_activations_with_it(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn deleting_a_plugin_takes_its_activations_with_it(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
-    dao.set_activation(&write(None, None, None, true))
-        .await
-        .expect("set");
-
-    assert!(dao.delete("p1").await.expect("delete"));
-    assert!(
-        dao.list_activations_for(None, None)
-            .await
-            .expect("list")
-            .is_empty(),
-        "a removed plugin must stop being delivered, records and all"
-    );
-}
-
-#[sqlx::test]
 async fn a_write_that_says_nothing_about_a_flag_leaves_it_standing(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    let dao = PgPluginDao(pool.clone());
+    seed(&pool, &plugin("p1")).await;
 
     let stored = dao
         .set_activation(&ActivationWrite {
@@ -525,7 +497,7 @@ async fn replacing_a_workspaces_records_leaves_every_other_subject_alone(pool: P
     use crate::plugin::dao::replace_workspace_activations;
 
     let dao = PgPluginDao(pool.clone());
-    dao.insert(&plugin("p1")).await.expect("insert plugin");
+    seed(&pool, &plugin("p1")).await;
     let alice_id = user(&pool, "alice").await;
     let mine = workspace(&pool, "ws1").await;
     let theirs = workspace(&pool, "ws2").await;
@@ -596,7 +568,7 @@ fn declared(name: &str, url: &str) -> moatless_core::config::DeclaredPlugin {
 
 #[sqlx::test]
 async fn reconcile_updates_a_changed_url_in_place(pool: PgPool) {
-    let dao = PgPluginDao(pool);
+    let dao = PgPluginDao(pool.clone());
     dao.reconcile_declared(&[declared("general", "https://github.com/acme/general")])
         .await
         .expect("first reconcile");
@@ -617,7 +589,6 @@ async fn reconcile_updates_a_changed_url_in_place(pool: PgPool) {
     assert_eq!(stored.len(), 1);
     assert_eq!(stored[0].id, general.id, "a changed url keeps the row");
     assert_eq!(stored[0].git_url, "https://github.com/acme/moved");
-    assert_eq!(stored[0].source, PluginSource::Deployment);
     assert_eq!(stored[0].disabled_at, None);
     assert_eq!(stored[0].synced_version, None, "the next read refetches");
     assert!(
@@ -711,50 +682,30 @@ async fn a_redeclared_plugin_is_enabled_with_its_activations(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn reconcile_never_touches_an_admin_registered_plugin(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    let mut manual = plugin("p1");
-    manual.name = "general".to_string();
-    dao.insert(&manual).await.expect("insert plugin");
-    dao.insert(&plugin("p2")).await.expect("insert plugin");
+async fn reconcile_takes_over_a_same_named_row_and_disables_an_undeclared_one(pool: PgPool) {
+    let dao = PgPluginDao(pool.clone());
+    let mut general = plugin("p1");
+    general.name = "general".to_string();
+    seed(&pool, &general).await;
+    seed(&pool, &plugin("p2")).await;
+    dao.set_activation(&write(Some("a"), None, None, true))
+        .await
+        .expect("activate");
 
-    let shadowed = dao
-        .reconcile_declared(&[declared("general", "https://github.com/other/url")])
+    dao.reconcile_declared(&[declared("general", &general.git_url)])
         .await
         .expect("reconcile");
 
-    assert_eq!(shadowed, vec!["general".to_string()]);
-    let stored = dao.list_all().await.expect("list");
+    let stored = dao.find_by_id("p1").await.expect("read").expect("kept");
+    assert_eq!(stored.disabled_at, None);
     assert_eq!(
-        stored.len(),
-        2,
-        "an undeclared manual plugin is not removed"
+        dao.list_activations_for(None, None)
+            .await
+            .expect("activations")
+            .len(),
+        1,
+        "taking the row over keeps its id, so its activations still apply"
     );
-    let general = stored.iter().find(|p| p.name == "general").expect("kept");
-    assert_eq!(general.git_url, manual.git_url);
-    assert_eq!(general.source, PluginSource::Manual);
-}
-
-#[sqlx::test]
-async fn the_admin_api_deletes_a_declared_plugin_only_once_disabled(pool: PgPool) {
-    let dao = PgPluginDao(pool);
-    dao.reconcile_declared(&[declared("general", "https://github.com/acme/general")])
-        .await
-        .expect("reconcile");
-    let id = dao.list_all().await.expect("list")[0].id.clone();
-
-    let admin = moatless_types::access_control::ScopeContext::admin("root");
-
-    let refused = crate::plugin::registry::delete_plugin(&dao, &admin, id.clone()).await;
-    assert!(matches!(
-        refused,
-        Err(crate::plugin::error::PluginError::Conflict(_))
-    ));
-    assert_eq!(dao.list_all().await.expect("list").len(), 1);
-
-    dao.reconcile_declared(&[]).await.expect("remove");
-    crate::plugin::registry::delete_plugin(&dao, &admin, id)
-        .await
-        .expect("a disabled plugin is the admin's to delete");
-    assert!(dao.list_all().await.expect("list").is_empty());
+    let undeclared = dao.find_by_id("p2").await.expect("read").expect("kept");
+    assert!(undeclared.disabled_at.is_some());
 }

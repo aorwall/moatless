@@ -351,7 +351,6 @@ fn skills_resolve_against_the_registry_and_stray_keys_inside_are_named() {
             name: "general".to_string(),
             git_url: "https://github.com/acme/general".to_string(),
             provider: moatless_workspace_types::repository::SourceControlProviderKind::Github,
-            source: moatless_workspace_types::plugin::PluginSource::Manual,
             synced_version: None,
             synced_at: None,
             disabled_at: None,

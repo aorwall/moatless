@@ -106,6 +106,8 @@ services:
       # External systems (optional): a github entry's `apps` lists every App,
       # and its `default` App names the GITHUB_APP_* secrets below.
       DECLARED_CONNECTIONS_JSON: ${DECLARED_CONNECTIONS_JSON:-}
+      # The only source of plugins: one left out is disabled on start.
+      PLUGIN_REPOSITORIES_JSON: ${PLUGIN_REPOSITORIES_JSON:-}
       GITHUB_APP_CLIENT_ID: ${GITHUB_APP_CLIENT_ID:-}
       GITHUB_APP_CLIENT_SECRET: ${GITHUB_APP_CLIENT_SECRET:-}
       GITHUB_APP_CALLBACK_URL: ${GITHUB_APP_CALLBACK_URL:-}

@@ -13,8 +13,8 @@ use super::error::PluginError;
 use super::models::{ActivationRow, Plugin};
 use super::operations::Plugins;
 use super::schemas::{
-    ActivationReach, ActivationResponse, CreatePluginRequest, EffectivePluginResponse,
-    PluginResponse, PluginSkillResponse, SetActivationRequest,
+    ActivationReach, ActivationResponse, EffectivePluginResponse, PluginResponse,
+    PluginSkillResponse, SetActivationRequest,
 };
 use super::sync::PluginSyncService;
 use crate::workspace::Workspaces;
@@ -36,49 +36,6 @@ pub async fn list_plugins(
     let rows = plugins.store().list_all().await?;
     let items = rows.into_iter().map(to_response).collect();
     Ok(Json(items))
-}
-
-/// Create a new plugin.
-#[utoipa::path(
-    post,
-    path = "/api/v1/plugins",
-    tag = "plugins",
-    request_body = CreatePluginRequest,
-    responses(
-        (status = 200, description = "Created plugin", body = PluginResponse),
-        (status = 409, description = "Name already exists", body = moatless_types::http::ErrorBody),
-        (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
-    )
-)]
-pub async fn create_plugin(
-    State(plugins): State<Arc<Plugins>>,
-    auth: AuthUser,
-    Json(req): Json<CreatePluginRequest>,
-) -> Result<Json<PluginResponse>, PluginError> {
-    let row = super::registry::create_plugin(plugins.store(), &auth.scope_context(), req).await?;
-    Ok(Json(to_response(row)))
-}
-
-/// Delete a plugin.
-#[utoipa::path(
-    delete,
-    path = "/api/v1/plugins/{id}",
-    tag = "plugins",
-    params(("id" = String, Path, description = "Plugin ID")),
-    responses(
-        (status = 204, description = "Deleted"),
-        (status = 404, description = "Not found", body = moatless_types::http::ErrorBody),
-        (status = 409, description = "Declared by the deployment", body = moatless_types::http::ErrorBody),
-        (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
-    )
-)]
-pub async fn delete_plugin(
-    State(plugins): State<Arc<Plugins>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<axum::http::StatusCode, PluginError> {
-    super::registry::delete_plugin(plugins.store(), &auth.scope_context(), id).await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
 }
 
 /// List a plugin's skills, syncing from its source first.
@@ -324,7 +281,6 @@ fn to_response(r: Plugin) -> PluginResponse {
         name: r.name,
         git_url: r.git_url,
         provider: r.provider,
-        source: r.source,
         synced_version: r.synced_version,
         disabled_at: r.disabled_at,
     }

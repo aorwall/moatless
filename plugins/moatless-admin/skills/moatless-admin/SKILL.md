@@ -16,14 +16,14 @@ refused. Look the area up in `references/surfaces.md` before changing it.
 
 | Owner | Covers | How a change takes effect |
 |---|---|---|
-| **API and CLI** | Repositories, secrets, workspace credentials, plugins, skill activations not declared in git, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
+| **API and CLI** | Repositories, secrets, workspace credentials, skill activations not declared in git, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
 | **Git**, in each repository | `.moatless/workspaces.json` (workspaces, scripts, declared skills), `.moatless/loops/<name>/LOOP.md` | A PR to the repository's default branch. The backend checks the branch every 2 minutes, from webhook `push` events or by polling; `moat repos sync-config <repo>` syncs at once |
 | **Deployment** | Sign-in, users and their roles and provider ids (`auth.users`), sandbox defaults, network profiles, identity grants, org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
 
 Git wins over the API for anything it declares: a git-synced workspace cannot
 be edited through the API, and a git-synced loop refuses edits until it is
-overridden. The deployment wins over both: a plugin declared in Helm comes back
-on the next start.
+overridden. Plugins exist only as the deployment declares them: one dropped
+from Helm (`PLUGIN_REPOSITORIES_JSON` on Compose) is disabled on the next start.
 
 Where the deployment's values live depends on the deployment: load the
 deployment skill your organisation's plugins provide, if any, or ask.

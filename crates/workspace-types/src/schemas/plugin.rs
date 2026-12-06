@@ -3,19 +3,6 @@
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
-/// Request to register a new plugin.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreatePluginRequest {
-    pub name: String,
-    pub git_url: String,
-    /// The source control provider `git_url` is read through; GitHub when
-    /// omitted.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub provider: Option<crate::repository::SourceControlProviderKind>,
-}
-
 /// Plugin response.
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -25,7 +12,6 @@ pub struct PluginResponse {
     pub name: String,
     pub git_url: String,
     pub provider: crate::repository::SourceControlProviderKind,
-    pub source: crate::plugin::PluginSource,
     /// What the source called its current state at the last successful sync.
     /// Absent until a first sync succeeds.
     #[serde(skip_serializing_if = "Option::is_none")]
