@@ -1,0 +1,10 @@
+# Only a profile with Kubernetes access tells the backend so, and only its
+# pods mount the ServiceAccount token.
+# expect: \"reader\":{\"kubernetesAccess\":true,\"serviceAccount\":\"moatless-reader\"}
+# expect: \"plain\":{\"serviceAccount\":\"moatless-plain\"}
+sandboxProfiles:
+  apiServerCidrs: [172.20.0.1/32]
+  profiles:
+    reader:
+      kubernetes: {access: cluster-read}
+    plain: {}

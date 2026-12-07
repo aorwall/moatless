@@ -605,7 +605,8 @@ DECLARED_WORKSPACES_JSON: `workspaces` as written. Fails on an entry whose
 {{- end -}}
 
 {{/*
-SANDBOX_PROFILES: each enabled profile's ServiceAccount and, with `egress`, its
+SANDBOX_PROFILES: each enabled profile's ServiceAccount, whether it has
+Kubernetes access (only then its pods mount its token), and, with `egress`, its
 zone without the chart-only `extraEgress`. Every
 other zone key goes to the backend. Empty when no profile is enabled. Fails on
 a zone without backend.serviceClusterIP, since its pods could not reach the
@@ -617,6 +618,9 @@ backend.
 {{- range $name, $p := .Values.sandboxAccess.profiles }}
 {{- if $p.enabled }}
 {{- $entry := dict "serviceAccount" $p.serviceAccount }}
+{{- if ne $p.access "none" }}
+{{- $_ := set $entry "kubernetesAccess" true }}
+{{- end }}
 {{- with index $.Values.egressZones.zones $name }}
 {{- $_ := set $entry "zone" (omit . "extraEgress") }}
 {{- end }}

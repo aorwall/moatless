@@ -32,38 +32,44 @@ fn a_plan_sandbox_service_account_overrides_global() {
     );
 }
 
-/// A repo with no `sandboxServiceAccount` refuses the `ServiceAccount` token
-/// outright, and one that opted in leaves the field unset so that its own SA
-/// decides — a global default SA alone earns no token either way.
+/// Only a profile whose `ServiceAccount` has Kubernetes access mounts its
+/// token, and no pod gets the namespace's service links, whatever its profile.
 #[test]
-fn a_repo_that_did_not_opt_in_mounts_no_service_account_token() {
-    let automounts = |config: &_, plan: &_| {
-        build_pod(config, "task-1", plan, None, None)
-            .unwrap()
-            .spec
-            .unwrap()
-            .automount_service_account_token
-    };
-
+fn every_profile_runs_without_service_links_and_only_kubernetes_access_mounts_a_token() {
     let mut config = test_config();
-    config.sandbox.service_account_name = Some("global-default-sa".to_string());
+    config.sandbox.service_account_name = Some("moatless-sandbox".to_string());
     let config = with_profiles(
         config,
-        r#"{"reader":{"serviceAccount":"moatless-cluster-reader"}}"#,
+        r#"{"reader":{"serviceAccount":"moatless-cluster-reader","kubernetesAccess":true},
+            "plain":{"serviceAccount":"moatless-plain"},
+            "smoke":{"serviceAccount":"moatless-smoke","zone":{
+            "gateway":"gw","gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
+            "clusterIp":"172.20.200.10","sealed":true}}}"#,
     );
-    assert_eq!(
-        automounts(&config, &test_plan()),
-        Some(false),
-        "the global default SA carries no token"
-    );
-
-    let mut plan = test_plan();
-    plan.repo_config.sandbox_service_account = Some("moatless-cluster-reader".to_string());
-    assert_eq!(
-        automounts(&config, &plan),
-        None,
-        "an opted-in repo defers to its ServiceAccount rather than forcing the token on"
-    );
+    let cases = [
+        (None, None, Some(false)),
+        (Some("moatless-plain"), None, Some(false)),
+        (Some("moatless-smoke"), Some("smoke"), Some(false)),
+        (Some("moatless-cluster-reader"), None, None),
+    ];
+    for (account, zone, automount) in cases {
+        let mut plan = test_plan();
+        plan.repo_config.sandbox_service_account = account.map(str::to_string);
+        plan.repo_config.network_profile = zone.map(str::to_string);
+        let spec = build_pod(&config, "task-1", &plan, None, None)
+            .unwrap()
+            .spec
+            .unwrap();
+        assert_eq!(
+            spec.automount_service_account_token, automount,
+            "token for {account:?}"
+        );
+        assert_eq!(
+            spec.enable_service_links,
+            Some(false),
+            "service links for {account:?}"
+        );
+    }
 }
 
 /// Per-repo `networkProfile` adds the `moatless.io/network-profile` pod label

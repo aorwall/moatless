@@ -763,7 +763,8 @@ whose Workspace names none gets `sandboxProfiles.roleDefaults`,
 or else the default service account with no profile.
 
 The chart passes the enabled profiles to the backend as `SANDBOX_PROFILES`
-(each profile's ServiceAccount and zone) and the role defaults as
+(each profile's ServiceAccount, `kubernetesAccess` when its `kubernetes.access` is
+not `none`, and its zone) and the role defaults as
 `SANDBOX_ROLE_DEFAULTS`. The render fails on a `workspaces` entry or role default that
 names a profile that is not enabled, and on a role default that names a
 sealed one.
@@ -779,8 +780,8 @@ is not `none`:
 
 The RBAC gate holds even where something outside the chart binds a Role to the
 default SA: a sandbox pod is built with `automountServiceAccountToken: false`
-unless it runs as a profile, so there is no token for `kubectl` to present.
-A profile's pod leaves the field unset rather than forcing it true, so a
+unless it runs as a profile whose `kubernetes.access` is not `none`, so there
+is no token for `kubectl` to present. That profile's pod leaves the field unset rather than forcing it true, so a
 ServiceAccount carrying `automountServiceAccountToken: false` still wins. AWS
 Pod Identity and IRSA project their own token volumes and are unaffected
 either way.

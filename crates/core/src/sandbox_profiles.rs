@@ -15,6 +15,10 @@ pub struct SandboxProfile {
     pub service_account: String,
     #[serde(default)]
     pub zone: Option<EgressZone>,
+    /// The chart gives the account RBAC (`kubernetes.access` other than
+    /// `none`), so its pods mount its token.
+    #[serde(default)]
+    pub kubernetes_access: bool,
 }
 
 /// The profile a sandbox without a grant takes from its people's role.
@@ -194,6 +198,13 @@ impl SandboxProfiles {
         self.profiles.values().map(|p| p.service_account.as_str())
     }
 
+    /// True iff a profile running as `account` has Kubernetes access.
+    pub fn kubernetes_access(&self, account: &str) -> bool {
+        self.profiles
+            .values()
+            .any(|p| p.kubernetes_access && p.service_account == account)
+    }
+
     pub fn role_defaults(&self) -> &RoleDefaults {
         &self.role_defaults
     }
@@ -225,7 +236,7 @@ mod tests {
             "gateway":"gw","gatewayHost":"obs-gateway.gw.svc.cluster.local","clusterIp":"172.20.0.50",
             "hostAliases":["logs.eu-north-1.amazonaws.com"],"caConfigMap":"moatless-zone-ca",
             "sealed":true}},
-        "reader":{"serviceAccount":"moatless-cluster-reader"}}"#;
+        "reader":{"serviceAccount":"moatless-cluster-reader","kubernetesAccess":true}}"#;
 
     fn parse(vars: &[(&str, &str)]) -> Result<SandboxProfiles, String> {
         SandboxProfiles::from_env(|key| {
@@ -266,6 +277,8 @@ mod tests {
                 "moatless-cluster-reader"
             ]
         );
+        assert!(profiles.kubernetes_access("moatless-cluster-reader"));
+        assert!(!profiles.kubernetes_access("moatless-nonprod"));
         assert_eq!(profiles.role_defaults().for_role(true), Some("nonprod"));
         assert_eq!(profiles.role_defaults().for_role(false), Some("reader"));
         assert!(profiles.role_defaults().contains("reader"));

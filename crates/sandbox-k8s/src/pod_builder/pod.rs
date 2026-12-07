@@ -269,15 +269,19 @@ pub fn build_pod(
                     .sandbox_service_account
                     .clone()
                     .or_else(|| config.sandbox.service_account_name.clone()),
-                // The global default SA could get cluster RBAC bound to it; a
-                // mounted token would hand that to every sandbox. Left unset
-                // (not `true`) for an opted-in repo, so its own SA can still
-                // refuse the token; AWS pod identity is unaffected either way.
+                // Only an account with Kubernetes access may mount its token: a
+                // mounted token is RBAC every process in the pod can use. Unset
+                // rather than `true`, so its ServiceAccount can still refuse it.
                 automount_service_account_token: plan
                     .repo_config
                     .sandbox_service_account
-                    .is_none()
+                    .as_deref()
+                    .is_none_or(|account| !config.sandbox.profiles.kubernetes_access(account))
                     .then_some(false),
+                // Service links put every Service in the namespace, ~170 other
+                // sandboxes included, into the env. `KUBERNETES_SERVICE_HOST`
+                // is set regardless.
+                enable_service_links: Some(false),
                 security_context: pod_security_context(config),
                 // `dind_security_context` is root with capabilities; a user
                 // namespace keeps both off the node.
