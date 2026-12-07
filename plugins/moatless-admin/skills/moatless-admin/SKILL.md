@@ -16,9 +16,9 @@ refused. Look the area up in `references/surfaces.md` before changing it.
 
 | Owner | Covers | How a change takes effect |
 |---|---|---|
-| **API and CLI** | Repositories, secrets, workspace credentials, skill activations, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
+| **API and CLI** | Repositories, secrets, workspace credentials, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
 | **Git**, in each repository | `.moatless/loops/<name>/LOOP.md` | A PR to the repository's default branch. The backend checks the branch every 2 minutes, from webhook `push` events or by polling; `moat repos sync-config <repo>` syncs at once |
-| **Deployment** | Sign-in, users and their roles and provider ids (`auth.users`), sandbox defaults, network profiles, workspaces (`workspaces`, `workspaceDefaults`), org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
+| **Deployment** | Sign-in, users and their roles, provider ids and skills (`auth.users`), sandbox defaults, network profiles, workspaces (`workspaces`, `workspaceDefaults`), org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
 
 Git wins over the API for anything it declares: a git-synced loop refuses edits
 until it is overridden. Plugins and Workspaces exist only as the deployment

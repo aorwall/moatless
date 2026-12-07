@@ -240,6 +240,16 @@
         "defaultInstallationId": { "$comment": "Retired, as appId." }
       }
     },
+    "activationFlags": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["enabled"],
+      "properties": {
+        "enabled": { "type": "boolean" },
+        "always": { "type": "boolean" },
+        "frontload": { "type": "boolean" }
+      }
+    },
     "declaredUser": {
       "type": "object",
       "additionalProperties": false,
@@ -256,7 +266,22 @@
           "propertyNames": { "minLength": 1 },
           "additionalProperties": { "$ref": "#/definitions/nonBlank" }
         },
-        "passwordSecretRef": { "$ref": "#/definitions/namedSecretRef" }
+        "passwordSecretRef": { "$ref": "#/definitions/namedSecretRef" },
+        "plugins": {
+          "description": "This user's own records by plugin name; every start makes their records for each named plugin exactly these.",
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "activation": { "$ref": "#/definitions/activationFlags" },
+              "skills": {
+                "type": "object",
+                "additionalProperties": { "$ref": "#/definitions/activationFlags" }
+              }
+            }
+          }
+        }
       },
       "allOf": [{ "$ref": "#/definitions/exactlyOneOfIdentityAndBot" }],
       "if": { "required": ["passwordSecretRef"] },

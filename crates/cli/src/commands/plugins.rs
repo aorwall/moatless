@@ -1,30 +1,14 @@
-//! Plugin commands: list, skills, enable, disable, clear, effective. A
-//! deployment declares its plugins in Helm (`plugins.repositories`).
+//! Plugin commands: list, skills, effective.
+//!
+//! A deployment declares its plugins
+//! and every activation record in Helm (`plugins.repositories`, each
+//! `auth.users` entry's `plugins`, each `workspaces` entry's `plugins`).
 
-use clap::{Subcommand, ValueEnum};
-use moatless_workspace_types::schemas::plugin::{
-    ActivationReach, PluginResponse, SetActivationRequest,
-};
+use clap::Subcommand;
+use moatless_workspace_types::schemas::plugin::PluginResponse;
 
 use crate::client::{ClientError, MoatClient};
 use crate::output;
-
-/// Who a change applies to: the one reach of [`ActivationReach`] the API
-/// writes. The default for everyone is declared in the deployment's
-/// `plugins.repositories`, and a Workspace's in its `workspaces` entry.
-#[derive(Copy, Clone, Debug, ValueEnum)]
-pub enum Reach {
-    /// Just you, overriding the default.
-    Personal,
-}
-
-impl From<Reach> for ActivationReach {
-    fn from(r: Reach) -> Self {
-        match r {
-            Reach::Personal => ActivationReach::Personal,
-        }
-    }
-}
 
 #[derive(Subcommand)]
 pub enum PluginAction {
@@ -32,60 +16,6 @@ pub enum PluginAction {
     List,
     /// List a plugin's skills, syncing from its source first
     Skills { plugin_id: String },
-    /// Turn a plugin, or one skill inside it, on
-    Enable {
-        plugin_id: String,
-        #[arg(long, value_enum)]
-        reach: Reach,
-        /// Omit to mean the whole plugin
-        #[arg(long)]
-        skill: Option<String>,
-        /// Keep this record's say even where a workspace record disagrees.
-        /// `--always=false` gives it up; omit to leave the record as it is
-        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-        always: Option<bool>,
-        /// Frontload these skills into every fresh agent session instead of
-        /// waiting to be picked for a turn. Omit to leave the record as it is
-        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-        frontload: Option<bool>,
-        /// Whose personal record, with `--reach personal`. Naming somebody else
-        /// is an administrator's call; omit for your own
-        #[arg(long)]
-        user: Option<uuid::Uuid>,
-    },
-    /// Turn a plugin, or one skill inside it, off
-    Disable {
-        plugin_id: String,
-        #[arg(long, value_enum)]
-        reach: Reach,
-        /// Omit to mean the whole plugin
-        #[arg(long)]
-        skill: Option<String>,
-        /// Keep this record's say even where a workspace record disagrees —
-        /// here, keeping the skills out
-        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-        always: Option<bool>,
-        /// Frontloading, for whenever the record is turned back on
-        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
-        frontload: Option<bool>,
-        /// Whose personal record, with `--reach personal`. Naming somebody else
-        /// is an administrator's call; omit for your own
-        #[arg(long)]
-        user: Option<uuid::Uuid>,
-    },
-    /// Remove a record, handing it back to whatever the next reach down says
-    Clear {
-        plugin_id: String,
-        #[arg(long, value_enum)]
-        reach: Reach,
-        /// Omit to mean the whole-plugin record
-        #[arg(long)]
-        skill: Option<String>,
-        /// Whose personal record, with `--reach personal`. Naming somebody else
-        /// is an administrator's call; omit for your own
-        #[arg(long)]
-        user: Option<uuid::Uuid>,
-    },
     /// What somebody actually gets, once defaults and their own records resolve
     Effective {
         /// Resolve as it would be in this workspace
@@ -114,60 +44,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
                 output::print_table(&["NAME", "PATH", "DESCRIPTION"], &rows);
             });
         }
-        PluginAction::Enable {
-            plugin_id,
-            reach,
-            skill,
-            always,
-            frontload,
-            user,
-        } => {
-            let set = Set {
-                reach,
-                skill,
-                user,
-                always,
-                frontload,
-                enabled: true,
-            };
-            set_activation(client, &plugin_id, set, json).await?;
-        }
-        PluginAction::Disable {
-            plugin_id,
-            reach,
-            skill,
-            always,
-            frontload,
-            user,
-        } => {
-            let set = Set {
-                reach,
-                skill,
-                user,
-                always,
-                frontload,
-                enabled: false,
-            };
-            set_activation(client, &plugin_id, set, json).await?;
-        }
-        PluginAction::Clear {
-            plugin_id,
-            reach,
-            skill,
-            user,
-        } => {
-            client
-                .api()
-                .clear_plugin_activation(
-                    &plugin_id,
-                    reach.into(),
-                    skill.as_deref(),
-                    None,
-                    user.map(|id| id.to_string()).as_deref(),
-                )
-                .await?;
-            println!("Activation record cleared.");
-        }
         PluginAction::Effective { workspace, user } => {
             let plugins = client
                 .api()
@@ -190,58 +66,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
                     .collect();
                 output::print_table(&["ID", "NAME", "SKILLS", "FRONTLOADED"], &rows);
             });
-        }
-    }
-    Ok(())
-}
-
-/// One activation write, as the command line spells it. The two flags are
-/// `None` when the command did not mention them, which leaves the stored record
-/// alone rather than clearing what somebody else set.
-struct Set {
-    reach: Reach,
-    skill: Option<String>,
-    /// Whose personal record. `None` is the caller's own, which is the only one
-    /// anybody but an administrator may write.
-    user: Option<uuid::Uuid>,
-    always: Option<bool>,
-    frontload: Option<bool>,
-    enabled: bool,
-}
-
-async fn set_activation(
-    client: &MoatClient,
-    plugin_id: &str,
-    set: Set,
-    json: bool,
-) -> Result<(), ClientError> {
-    let req = SetActivationRequest {
-        reach: set.reach.into(),
-        skill_name: set.skill,
-        // `None` is the caller's own record, which is what `--reach personal`
-        // reads as when nobody is named.
-        user_id: set.user,
-        workspace_id: None,
-        enabled: set.enabled,
-        always: set.always,
-        frontload: set.frontload,
-    };
-    let named_user = req.user_id;
-    let stored = client.api().set_plugin_activation(plugin_id, &req).await?;
-    if json {
-        output::print_json_typed(&stored);
-    } else {
-        let what = stored.skill_name.as_deref().unwrap_or("(whole plugin)");
-        let state = if stored.enabled { "on" } else { "off" };
-        // Whose record only when the command named somebody: on one's own it
-        // adds an id the caller did not type and does not need.
-        let whose = named_user.map_or_default(|id| format!(" (user {id})"));
-        println!("{what} is now {state} for {:?}{whose}.", stored.reach);
-        if stored.always {
-            println!("  always: a workspace record cannot overturn this one.");
-        }
-        if stored.frontload {
-            println!("  frontload: the body leads every fresh agent session.");
         }
     }
     Ok(())
@@ -275,98 +99,12 @@ mod tests {
         action: PluginAction,
     }
 
-    /// `(always, frontload)` off a parsed `enable`.
-    fn flags_of(extra: &[&str]) -> (Option<bool>, Option<bool>) {
-        let mut argv = vec!["moat", "enable", "p1", "--reach", "personal"];
-        argv.extend_from_slice(extra);
-        match <TestCli as clap::Parser>::try_parse_from(argv)
-            .expect("parse")
-            .action
-        {
-            PluginAction::Enable {
-                always, frontload, ..
-            } => (always, frontload),
-            _ => unreachable!("the argv above only builds Enable"),
-        }
-    }
-
-    #[test]
-    fn a_personal_record_can_name_somebody_other_than_the_caller() {
-        // Left off, the request carries no subject and the server reads it as
-        // the caller — which is why this has to be an `Option`, not a default.
-        let bare = <TestCli as clap::Parser>::try_parse_from([
-            "moat", "enable", "p1", "--reach", "personal",
-        ])
-        .expect("parse")
-        .action;
-        let named = <TestCli as clap::Parser>::try_parse_from([
-            "moat",
-            "enable",
-            "p1",
-            "--reach",
-            "personal",
-            "--user",
-            "00000000-0000-0000-0000-000000000001",
-            "--frontload",
-        ])
-        .expect("parse")
-        .action;
-
-        match (bare, named) {
-            (
-                PluginAction::Enable { user: None, .. },
-                PluginAction::Enable {
-                    user: Some(id),
-                    frontload,
-                    ..
-                },
-            ) => {
-                assert_eq!(id, uuid::Uuid::from_u128(1));
-                assert_eq!(frontload, Some(true));
-            }
-            _ => unreachable!("the argv above only builds Enable"),
-        }
-    }
-
     #[test]
     fn a_user_that_is_not_a_uuid_is_refused_before_the_request() {
         assert!(
-            <TestCli as clap::Parser>::try_parse_from([
-                "moat", "enable", "p1", "--reach", "personal", "--user", "alice",
-            ])
-            .is_err(),
+            <TestCli as clap::Parser>::try_parse_from(["moat", "effective", "--user", "alice"])
+                .is_err(),
             "a login is not a user id; catching it here saves a round trip"
         );
-    }
-
-    #[test]
-    fn a_flag_has_three_states_on_the_command_line() {
-        // Unsaid is not the same as false: one leaves the stored record alone,
-        // the other gives the flag up.
-        assert_eq!(flags_of(&[]), (None, None));
-        assert_eq!(flags_of(&["--always"]), (Some(true), None));
-        assert_eq!(flags_of(&["--always=false"]), (Some(false), None));
-        assert_eq!(
-            flags_of(&["--always", "--frontload=true"]),
-            (Some(true), Some(true))
-        );
-    }
-
-    #[test]
-    fn a_bare_flag_does_not_swallow_what_follows_it() {
-        let mut argv = vec!["moat", "enable", "--always", "p1"];
-        argv.extend_from_slice(&["--reach", "personal"]);
-        let action = <TestCli as clap::Parser>::try_parse_from(argv)
-            .expect("parse")
-            .action;
-        match action {
-            PluginAction::Enable {
-                plugin_id, always, ..
-            } => {
-                assert_eq!(plugin_id, "p1", "the plugin id is not read as a flag value");
-                assert_eq!(always, Some(true));
-            }
-            _ => unreachable!("the argv above only builds Enable"),
-        }
     }
 }

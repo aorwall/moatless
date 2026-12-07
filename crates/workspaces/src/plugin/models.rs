@@ -2,7 +2,6 @@
 
 use chrono::{DateTime, Utc};
 use moatless_workspace_types::repository::SourceControlProviderKind;
-use uuid::Uuid;
 
 /// Row from the `plugins` table.
 #[derive(sqlx::FromRow, Debug, Clone)]
@@ -35,40 +34,4 @@ pub struct PluginSkill {
     /// Plugin-relative path of the `SKILL.md`. Empty for a row written before
     /// the column existed, until the plugin next syncs.
     pub path: String,
-}
-
-/// Row from the `plugin_activations` table.
-///
-/// Names at most one subject — `user_id`, `workspace_id`, or neither (the
-/// deployment default). `skill_name: None` means the whole plugin; see
-/// [`crate::plugin::activation`] for how the axes combine.
-#[derive(sqlx::FromRow, Debug, Clone, PartialEq, Eq)]
-pub struct ActivationRow {
-    pub plugin_id: String,
-    pub skill_name: Option<String>,
-    pub user_id: Option<Uuid>,
-    pub workspace_id: Option<String>,
-    pub enabled: bool,
-    /// Outranks every record that is not `always`, whatever reach either of
-    /// them carries.
-    pub always: bool,
-    /// Frontload the skill's body into every fresh agent session it reaches,
-    /// rather than waiting to be picked for a turn.
-    pub frontload: bool,
-}
-
-/// A write to one activation record.
-///
-/// The decision is stated outright; the two flags are `None` when unmentioned,
-/// leaving whatever is stored alone — so a control that knows only on/off can
-/// toggle a record without clearing flags it cannot see.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
-pub struct ActivationWrite {
-    pub plugin_id: String,
-    pub skill_name: Option<String>,
-    pub user_id: Option<Uuid>,
-    pub workspace_id: Option<String>,
-    pub enabled: bool,
-    pub always: Option<bool>,
-    pub frontload: Option<bool>,
 }

@@ -197,7 +197,7 @@ fn notice(missing: &[Missing]) -> String {
         "Named but not delivered to this sandbox: the activation records for this Workspace and \
          run-as user leave these plugin skills out, so the Skill tool will not find them. Where a \
          path is given, read that `SKILL.md` and follow it as the Skill tool would have loaded \
-         it. Tell the user which were missing; an admin turns one on with `moat plugins enable`.\n",
+         it. Tell the user which were missing; an admin turns one on in the Helm values (`plugins.repositories`, or the user's `auth.users` entry's `plugins`).\n",
     );
     for m in missing {
         let _ = match &m.unpicked {

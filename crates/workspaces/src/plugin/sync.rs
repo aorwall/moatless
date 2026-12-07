@@ -324,7 +324,6 @@ mod tests {
     use async_trait::async_trait;
     use std::sync::Mutex as StdMutex;
 
-    use super::super::models::ActivationRow;
     use super::*;
     use crate::skill::fetcher::FetchedSkillFile;
     use moatless_identity::auth::test_support::StubProviderTokens;
@@ -389,33 +388,7 @@ mod tests {
             Ok(())
         }
 
-        // Activation is resolved elsewhere; these tests are about fetching.
         async fn list_all_skills(&self) -> Result<Vec<PluginSkill>, sqlx::Error> {
-            unimplemented!()
-        }
-
-        async fn list_activations_for(
-            &self,
-            _user_id: Option<uuid::Uuid>,
-            _workspace_id: Option<&str>,
-        ) -> Result<Vec<ActivationRow>, sqlx::Error> {
-            unimplemented!()
-        }
-
-        async fn set_activation(
-            &self,
-            _write: &crate::plugin::models::ActivationWrite,
-        ) -> Result<ActivationRow, sqlx::Error> {
-            unimplemented!()
-        }
-
-        async fn clear_activation(
-            &self,
-            _plugin_id: &str,
-            _skill_name: Option<String>,
-            _user_id: Option<uuid::Uuid>,
-            _workspace_id: Option<&str>,
-        ) -> Result<bool, sqlx::Error> {
             unimplemented!()
         }
     }

@@ -45,7 +45,6 @@ import { MoatError } from './moat'
 import type { Profile } from './profile'
 import { scopedName } from './run-scope'
 import type {
-  ActivationReach,
   ActivationResponse,
   DeclaredConnection,
   EffectivePluginResponse,
@@ -988,36 +987,6 @@ export class MoatApi {
     const qs = workspaceId === undefined ? '' : `?workspaceId=${workspaceId}`
     return this.expect<EffectivePluginResponse[]>(
       await this.moat.raw('GET', `/api/v1/plugins/effective${qs}`),
-    )
-  }
-
-  async setPluginActivation(
-    pluginId: string,
-    body: {
-      reach: ActivationReach
-      skillName?: string | null
-      workspaceId?: string
-      enabled: boolean
-    },
-  ): Promise<void> {
-    this.expect(await this.moat.raw('PUT', `/api/v1/plugins/${pluginId}/activation`, body))
-  }
-
-  async clearPluginActivation(
-    pluginId: string,
-    reach: ActivationReach,
-    skillName?: string,
-    workspaceId?: string,
-  ): Promise<void> {
-    const params = new URLSearchParams({ reach })
-    if (skillName !== undefined) {
-      params.set('skillName', skillName)
-    }
-    if (workspaceId !== undefined) {
-      params.set('workspaceId', workspaceId)
-    }
-    this.expect(
-      await this.moat.raw('DELETE', `/api/v1/plugins/${pluginId}/activation?${params.toString()}`),
     )
   }
 

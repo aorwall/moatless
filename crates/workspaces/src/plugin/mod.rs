@@ -3,6 +3,7 @@
 pub mod activation;
 pub mod archive;
 pub(crate) mod dao;
+pub mod declared;
 pub mod error;
 mod files;
 pub(crate) mod handlers;

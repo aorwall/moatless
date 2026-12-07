@@ -4535,7 +4535,7 @@
         "tags": [
           "plugins"
         ],
-        "summary": "What one person actually gets, once global defaults, their own records, and\n— when `workspaceId` names one — that Workspace's are resolved against each\nother.",
+        "summary": "What one person actually gets: global defaults and their own records\nresolved against each other, or when `workspaceId` names a Workspace that\ndeclares `plugins`, exactly those.",
         "description": "The same read whoever it's asked about, so an administrator sees what a bot\nuser's records add up to for the bot, not for themselves.",
         "operationId": "list_effective_plugins",
         "parameters": [
@@ -4606,197 +4606,13 @@
         }
       }
     },
-    "/api/v1/plugins/{id}/activation": {
-      "put": {
-        "tags": [
-          "plugins"
-        ],
-        "summary": "Turn a plugin, or one skill inside it, on or off.",
-        "description": "The global default and somebody else's record need an administrator; one's\nown is anybody's; a Workspace's needs whoever the Workspace resolves for.\nEach reach wins over the one below it either direction, so this is how\nsomebody escapes a default and how a Workspace adds one nobody turned on.",
-        "operationId": "set_plugin_activation",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Plugin ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/SetActivationRequest"
-              }
-            }
-          },
-          "required": true
-        },
-        "responses": {
-          "200": {
-            "description": "The stored record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ActivationResponse"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin required for somebody else's record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      },
-      "delete": {
-        "tags": [
-          "plugins"
-        ],
-        "summary": "Remove an activation record.",
-        "description": "Not the same as setting it to off: clearing hands the subject back to\nwhatever the next reach down says.",
-        "operationId": "clear_plugin_activation",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Plugin ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "reach",
-            "in": "query",
-            "description": "Whose record to clear",
-            "required": true,
-            "schema": {
-              "$ref": "#/components/schemas/ActivationReach"
-            }
-          },
-          {
-            "name": "skillName",
-            "in": "query",
-            "description": "Omit to clear the whole-plugin record",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "userId",
-            "in": "query",
-            "description": "Whose personal record; omit for your own",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          },
-          {
-            "name": "workspaceId",
-            "in": "query",
-            "description": "Which Workspace's record; required with the workspace reach",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "204": {
-            "description": "Cleared"
-          },
-          "400": {
-            "description": "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin required for somebody else's record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No such record",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/plugins/{id}/activations": {
       "get": {
         "tags": [
           "plugins"
         ],
-        "summary": "The activation records that bear on one person for one plugin — global,\ntheirs, and one Workspace's when `workspaceId` names one.",
-        "description": "The read half of the write endpoints below: without it, \"turn off my\noverride\" and \"the default is already off\" look identical.",
+        "summary": "The declared activation records that bear on one person for one plugin:\neveryone's and theirs. A Workspace's are its Helm entry's `plugins`.",
+        "description": "Without it, \"my own record turns it off\" and \"the default is already off\"\nlook identical.",
         "operationId": "list_plugin_activations",
         "parameters": [
           {
@@ -4816,15 +4632,6 @@
             "schema": {
               "type": "string",
               "format": "uuid"
-            }
-          },
-          {
-            "name": "workspaceId",
-            "in": "query",
-            "description": "Also include this Workspace's records",
-            "required": false,
-            "schema": {
-              "type": "string"
             }
           }
         ],
@@ -4853,7 +4660,7 @@
             }
           },
           "404": {
-            "description": "No such workspace",
+            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -9517,7 +9324,7 @@
       },
       "ActivationResponse": {
         "type": "object",
-        "description": "One stored activation record.",
+        "description": "One declared activation record.",
         "required": [
           "pluginId",
           "reach",
@@ -16712,58 +16519,6 @@
                 "$ref": "#/components/schemas/UserInfo"
               }
             ]
-          }
-        }
-      },
-      "SetActivationRequest": {
-        "type": "object",
-        "description": "Turn a plugin, or one skill inside it, on or off.",
-        "required": [
-          "reach",
-          "enabled"
-        ],
-        "properties": {
-          "always": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Lift this record above every other record regardless of reach, so it\nkeeps applying even in a Workspace that overrides or disables it.\n\nOmit to leave the existing value — a control that only knows on/off\ncannot clear it."
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "frontload": {
-            "type": [
-              "boolean",
-              "null"
-            ],
-            "description": "Frontload the skill's body into every fresh agent session it reaches,\nrather than waiting to be picked for a turn. Omitted the same way."
-          },
-          "reach": {
-            "$ref": "#/components/schemas/ActivationReach"
-          },
-          "skillName": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Omit to mean the whole plugin."
-          },
-          "userId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Whose record, with `personal` reach: the caller's own when omitted, or\n(admin only) somebody else's — how a bot user gets one set."
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Which Workspace's record, with `workspace` reach. Required there and\nrejected with any other reach, where it would read as a record scoped to\nthat Workspace and write a broader one instead."
           }
         }
       },

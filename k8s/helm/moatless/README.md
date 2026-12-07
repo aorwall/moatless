@@ -182,7 +182,7 @@ helm install moatless ./k8s/helm/moatless -n moatless -f k8s/local/values-local.
 | `sandboxImage.repository` | Sandbox image repository | `aorwall/moatless-sandbox` |
 | `sandboxImage.tag` | Sandbox image tag | `latest` |
 | `sandboxImage.pullPolicy` | Sandbox image pull policy | `Always` |
-| `plugins.repositories` | Plugins (`{name, gitUrl}`) reconciled on every backend start: created, updated, or disabled (keeping their activations) when removed. Read-only to the admin API while declared; activations are not set | `[]` |
+| `plugins.repositories` | Plugins (`{name, gitUrl}`) reconciled on every backend start: created, updated, or disabled when removed. Read-only to the admin API. An entry's `activation` and `skills` are its records for everyone; a person's are their `auth.users` entry's `plugins` | `[]` |
 | `loops` | Loops to activate, `[{repo, loop, runAs}]`: `repo` the git URL of a global repository, `loop` the `.moatless/loops/<dir>` name, `runAs` a bot user's login (only bots run Loops; a person is refused). Each start and repository sync deactivates every unlisted Loop and deletes API-authored ones. Unset keeps stored activation; `[]` deactivates all | unset |
 
 ### Sign-in

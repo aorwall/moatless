@@ -320,7 +320,6 @@ export * from './serverStatus';
 export * from './serverStatusResponse';
 export * from './serverSubType';
 export * from './sessionResponse';
-export * from './setActivationRequest';
 export * from './setArtifactVisibilityRequest';
 export * from './setTagsRequest';
 export * from './setupAction';

@@ -85,7 +85,19 @@ The precedence, highest first: a pinned workspace credential, the workspace's `e
 
 ## Skills and plugins
 
-Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugins the run-as identity has turned on, narrowed by the workspace's plugin activations, and the sandbox fetches them into `.plugins/` when it starts.
+Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugin skills the run-as identity gets from the activation records Helm declares, narrowed by the workspace's `plugins`, and the sandbox fetches them into `.plugins/` when it starts.
+
+Everyone's records are each `plugins.repositories` entry's `activation` and `skills`. A person's, which beat everyone's, are their `auth.users` entry's `plugins`, in the same shape. `frontload: true` pastes the skill's body into every fresh session:
+
+```yaml
+auth:
+  users:
+    - identity: "google|123"
+      plugins:
+        soaplabs:
+          skills:
+            my-preferences: {enabled: true, frontload: true}
+```
 
 A workspace entry's `plugins` lists the plugin skills its tasks get, by plugin name, with `"*"` for every skill of a plugin:
 

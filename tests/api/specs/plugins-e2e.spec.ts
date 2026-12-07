@@ -2,10 +2,8 @@
  * Chain: Plugins E2E
  *
  * Verifies the full plugin flow: find the declared plugin, sync its skills, see
- * the deployment's default for everyone deliver it, escape it with a personal
- * record, put it back, narrow it in one workspace and put that back too, then
- * provision a sandbox and verify the agent has access to the plugin's skill —
- * and only to the skills that were picked.
+ * the deployment's default for everyone deliver it, then provision a sandbox
+ * and verify the agent has access to the plugin's skill.
  *
  * Uses: https://github.com/amekala/adspirer-mcp-plugin.git
  * Which contains skill: ad-campaign-best-practices. The backend declares it
@@ -15,8 +13,7 @@
  * Requires Claude authentication (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY).
  *
  * Chain:
- *   PLUGIN-02 -> PLUGIN-03 -> PLUGIN-04 -> PLUGIN-04.1 ->
- *   PLUGIN-05 -> PLUGIN-05.1 -> PLUGIN-05.2 ->
+ *   PLUGIN-02 -> PLUGIN-03 ->
  *   TASK-01 -> SANDBOX-01 -> SANDBOX-01.1 -> AGENT-01 -> AGENT-01.1 -> CLEANUP
  */
 
@@ -42,7 +39,6 @@ test.describe('Chain: Plugins E2E', () => {
   const ctx = new ChainContext()
   const events = chainEvents()
   let pluginId: string
-  let workspaceId: string
 
   test.beforeAll(async ({ api }) => {
     const repo = await api.ensureTemplateRepository()
@@ -96,78 +92,6 @@ test.describe('Chain: Plugins E2E', () => {
       "the effective set is not the plugin's full skill list",
     ).toEqual(ctx.get<string[]>('skillNames'))
     expect(found!.skillNames).toContain(PLUGIN_SKILL)
-  })
-
-  // --- PLUGIN-04: A personal record overrides the global default -----------
-
-  test('PLUGIN-04: A personal record switches the global default off', async ({ api }) => {
-    await api.setPluginActivation(pluginId, {
-      reach: 'personal',
-      enabled: false,
-    })
-
-    const effective = await api.listEffectivePlugins()
-    expect(effective.find((p) => p.pluginId === pluginId)).toBeUndefined()
-  })
-
-  // --- PLUGIN-04.1: Clearing it hands you back to the default ---------------
-
-  test('PLUGIN-04.1: Clearing a personal record restores the default', async ({ api }) => {
-    await api.clearPluginActivation(pluginId, 'personal')
-
-    const records = await api.listPluginActivations(pluginId)
-    expect(records.every((r) => r.reach === 'everyone')).toBe(true)
-
-    const effective = await api.listEffectivePlugins()
-    expect(effective.find((p) => p.pluginId === pluginId)).toBeDefined()
-  })
-
-  // --- PLUGIN-05: A workspace narrows what loads in it ----------------------
-
-  test('PLUGIN-05: A workspace record keeps a globally-on plugin out of it', async ({ api }) => {
-    const ws = await api.ensureWorkspaceFor(ctx.repositoryId!)
-    workspaceId = ws.id
-
-    await api.setPluginActivation(pluginId, {
-      reach: 'workspace',
-      workspaceId,
-      enabled: false,
-    })
-
-    const here = await api.listEffectivePlugins(workspaceId)
-    expect(
-      here.find((p) => p.pluginId === pluginId),
-      'the workspace record must outrank the global default',
-    ).toBeUndefined()
-
-    const elsewhere = await api.listEffectivePlugins()
-    expect(
-      elsewhere.find((p) => p.pluginId === pluginId),
-      'narrowing one workspace must not follow the caller out of it',
-    ).toBeDefined()
-  })
-
-  test('PLUGIN-05.1: A personal record cannot re-admit what the workspace excluded', async ({
-    api,
-  }) => {
-    await api.setPluginActivation(pluginId, { reach: 'personal', enabled: true })
-
-    const here = await api.listEffectivePlugins(workspaceId)
-    expect(here.find((p) => p.pluginId === pluginId)).toBeUndefined()
-
-    await api.clearPluginActivation(pluginId, 'personal')
-  })
-
-  test('PLUGIN-05.2: Clearing the workspace record hands it back to the default', async ({
-    api,
-  }) => {
-    await api.clearPluginActivation(pluginId, 'workspace', undefined, workspaceId)
-
-    const records = await api.listPluginActivations(pluginId, workspaceId)
-    expect(records.every((r) => r.reach === 'everyone')).toBe(true)
-
-    const here = await api.listEffectivePlugins(workspaceId)
-    expect(here.find((p) => p.pluginId === pluginId)).toBeDefined()
   })
 
   // --- TASK-01: Create task asking agent about the skill ---------------------

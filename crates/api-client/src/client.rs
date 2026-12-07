@@ -939,42 +939,6 @@ impl ApiClient {
         self.get(&format!("/api/v1/plugins/effective{qs}")).await
     }
 
-    /// PUT /api/v1/plugins/{id}/activation
-    pub async fn set_plugin_activation(
-        &self,
-        plugin_id: &str,
-        req: &moatless_workspace_types::schemas::plugin::SetActivationRequest,
-    ) -> Result<moatless_workspace_types::schemas::plugin::ActivationResponse, ApiError> {
-        self.put(&format!("/api/v1/plugins/{plugin_id}/activation"), req)
-            .await
-    }
-
-    /// DELETE /api/v1/plugins/{id}/activation
-    ///
-    /// `user_id` clears somebody else's personal record (server allows an
-    /// administrator); omitted, it clears the caller's own.
-    pub async fn clear_plugin_activation(
-        &self,
-        plugin_id: &str,
-        reach: moatless_workspace_types::schemas::plugin::ActivationReach,
-        skill_name: Option<&str>,
-        workspace_id: Option<&str>,
-        user_id: Option<&str>,
-    ) -> Result<(), ApiError> {
-        let reach = match reach {
-            moatless_workspace_types::schemas::plugin::ActivationReach::Everyone => "everyone",
-            moatless_workspace_types::schemas::plugin::ActivationReach::Personal => "personal",
-            moatless_workspace_types::schemas::plugin::ActivationReach::Workspace => "workspace",
-        };
-        let skill_qs = skill_name.map_or_default(|skill| format!("&skillName={skill}"));
-        let workspace_qs = workspace_id.map_or_default(|id| format!("&workspaceId={id}"));
-        let user_qs = user_id.map_or_default(|id| format!("&userId={id}"));
-        let path = format!(
-            "/api/v1/plugins/{plugin_id}/activation?reach={reach}{skill_qs}{workspace_qs}{user_qs}"
-        );
-        self.delete_request(&path).await
-    }
-
     // ========================================================================
     // Linear
     // ========================================================================

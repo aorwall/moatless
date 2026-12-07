@@ -1,4 +1,5 @@
-//! What a person actually gets: activation records in, picked skills out.
+//! What a person actually gets: declared activation records in, picked skills
+//! out.
 //!
 //! Resolution is pure — it takes the records and the stored skills and returns
 //! the effective set, touching neither the database, the network nor the
@@ -9,6 +10,8 @@
 use std::collections::BTreeMap;
 
 use moatless_workspace_types::config::DeclaredPlugins;
+
+use super::declared::{RecordsByPlugin, activations};
 
 /// Who an activation record applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
@@ -22,7 +25,7 @@ pub enum Reach {
     Workspace,
 }
 
-/// One stored activation record.
+/// One declared activation record, at the reach it was declared for.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Activation {
     pub plugin_id: String,
@@ -172,13 +175,14 @@ pub fn resolve(plugins: &[PluginSkills], activations: &[Activation]) -> Vec<Reso
     resolved
 }
 
-/// Group stored skills and records into the shape [`resolve`] wants, then
-/// resolve. Kept next to the rules it feeds so the grouping cannot drift from
-/// them.
-pub fn resolve_rows(
+/// Group stored skills and declared records into the shape [`resolve`]
+/// wants, then resolve. Kept next to the rules it feeds so the grouping cannot
+/// drift from them.
+pub fn resolve_declared(
     plugins: &[crate::plugin::models::Plugin],
     skills: &[crate::plugin::models::PluginSkill],
-    rows: &[crate::plugin::models::ActivationRow],
+    everyone: &RecordsByPlugin,
+    personal: Option<&RecordsByPlugin>,
     declared: Option<&DeclaredPlugins>,
 ) -> Vec<ResolvedPlugin> {
     let plugin_skills: Vec<PluginSkills> = plugins
@@ -193,17 +197,14 @@ pub fn resolve_rows(
         })
         .collect();
 
-    let mut activations: Vec<Activation> = rows
-        .iter()
-        .map(|r| Activation {
-            plugin_id: r.plugin_id.clone(),
-            skill_name: r.skill_name.clone(),
-            reach: reach_of(r),
-            enabled: r.enabled,
-            always: r.always,
-            frontload: r.frontload,
-        })
-        .collect();
+    let mut activations = activations(plugins, everyone, Reach::Everyone);
+    if let Some(personal) = personal {
+        activations.extend(super::declared::activations(
+            plugins,
+            personal,
+            Reach::Personal,
+        ));
+    }
     let mut resolved = match declared {
         None => resolve(&plugin_skills, &activations),
         Some(declared) => {
@@ -248,8 +249,8 @@ fn declared_activations(
     out
 }
 
-/// Frontload each delivered skill the stored records alone would frontload,
-/// deliberately: the declared records carry no frontloading, so a review
+/// Frontload each delivered skill the records alone would frontload,
+/// deliberately: a Workspace's list carries no frontloading, so a review
 /// skill frontloaded for everyone would otherwise stop being frontloaded.
 fn keep_stored_frontloading(stored: &[ResolvedPlugin], resolved: &mut [ResolvedPlugin]) {
     for plugin in resolved {
@@ -313,21 +314,6 @@ fn with_prompt_skills(
     }
 }
 
-/// Which reach a stored row speaks with.
-///
-/// A row carries at most one subject (enforced by the
-/// `plugin_activations_one_subject` constraint), so reach follows from which
-/// column is filled in.
-pub fn reach_of(row: &crate::plugin::models::ActivationRow) -> Reach {
-    if row.workspace_id.is_some() {
-        Reach::Workspace
-    } else if row.user_id.is_some() {
-        Reach::Personal
-    } else {
-        Reach::Everyone
-    }
-}
-
 /// Read what one person gets, under a Workspace's declared `plugins` when given.
 ///
 /// The one read the effective-plugins endpoint, skill list and provisioning
@@ -355,14 +341,14 @@ pub async fn resolve_with_deselected_for(
     ),
     sqlx::Error,
 > {
-    let plugins = plugins.store();
-    let registered = plugins.list_all().await?;
+    let store = plugins.store();
+    let registered = store.list_all().await?;
     if registered.is_empty() {
         return Ok((Vec::new(), Vec::new()));
     }
 
-    let skills = plugins.list_all_skills().await?;
-    let rows = plugins.list_activations_for(user_id, None).await?;
+    let skills = store.list_all_skills().await?;
+    let personal = user_id.and_then(|user| plugins.catalog().personal_plugin_records(user));
 
     // Resolved over the live plugins but deselected over all of them, so a
     // sandbox already holding a disabled plugin is told to remove it.
@@ -371,7 +357,13 @@ pub async fn resolve_with_deselected_for(
         .filter(|p| p.disabled_at.is_none())
         .cloned()
         .collect();
-    let resolved = resolve_rows(&live, &skills, &rows, declared);
+    let resolved = resolve_declared(
+        &live,
+        &skills,
+        plugins.catalog().everyone_plugin_records(),
+        personal.as_deref(),
+        declared,
+    );
     let removed = deselected(&registered, &skills, &resolved)
         .into_iter()
         .cloned()
@@ -408,6 +400,7 @@ pub fn deselected<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moatless_types::plugin::{DeclaredActivationFlags, DeclaredPluginRecords};
 
     fn plugin(id: &str, skills: &[&str]) -> PluginSkills {
         PluginSkills {
@@ -718,26 +711,6 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_row_reaches_by_whichever_subject_column_it_fills_in() {
-        let row = |user_id, workspace_id: Option<&str>| crate::plugin::models::ActivationRow {
-            plugin_id: "p1".to_string(),
-            skill_name: None,
-            user_id,
-            workspace_id: workspace_id.map(str::to_string),
-            enabled: true,
-            always: false,
-            frontload: false,
-        };
-
-        assert_eq!(reach_of(&row(None, None)), Reach::Everyone);
-        assert_eq!(
-            reach_of(&row(Some(uuid::Uuid::from_u128(1)), None)),
-            Reach::Personal
-        );
-        assert_eq!(reach_of(&row(None, Some("ws1"))), Reach::Workspace);
-    }
-
     // ---- Always ----
 
     #[test]
@@ -948,16 +921,26 @@ mod tests {
             .collect()
     }
 
-    fn global_on(plugin_id: &str) -> crate::plugin::models::ActivationRow {
-        crate::plugin::models::ActivationRow {
-            plugin_id: plugin_id.to_string(),
-            skill_name: None,
-            user_id: None,
-            workspace_id: None,
-            enabled: true,
-            always: true,
-            frontload: false,
+    fn flags(enabled: bool, always: bool, frontload: bool) -> DeclaredActivationFlags {
+        DeclaredActivationFlags {
+            enabled,
+            always,
+            frontload,
         }
+    }
+
+    /// Records turning each of `plugins` wholly on, pinned with `always`.
+    fn global_on(plugins: &[&str]) -> RecordsByPlugin {
+        plugins
+            .iter()
+            .map(|p| {
+                let records = DeclaredPluginRecords {
+                    activation: Some(flags(true, true, false)),
+                    ..DeclaredPluginRecords::default()
+                };
+                ((*p).to_string(), records)
+            })
+            .collect()
     }
 
     #[test]
@@ -972,10 +955,11 @@ mod tests {
             &["artifact-design", "artifacts", "code-review", "pr-review"],
         ));
 
-        let only_linear = resolve_rows(
+        let only_linear = resolve_declared(
             &registered,
             &skills,
-            &[],
+            &RecordsByPlugin::new(),
+            None,
             Some(&declared(&[("general", &["linear"])])),
         );
         assert_eq!(names(&only_linear, "general"), vec!["linear"]);
@@ -984,10 +968,11 @@ mod tests {
             vec!["artifact-design", "artifacts"]
         );
 
-        let with_review = resolve_rows(
+        let with_review = resolve_declared(
             &registered,
             &skills,
-            &[],
+            &RecordsByPlugin::new(),
+            None,
             Some(&declared(&[(PROMPT_SKILLS_PLUGIN, &["pr-review"])])),
         );
         assert_eq!(
@@ -1001,16 +986,17 @@ mod tests {
         let registered = vec![registered_plugin("general"), registered_plugin("extra")];
         let mut skills = stored("general", &["linear", "notion"]);
         skills.extend(stored("extra", &["a", "b"]));
-        let defaults = [global_on("general"), global_on("extra")];
+        let defaults = global_on(&["general", "extra"]);
 
-        let unset = resolve_rows(&registered, &skills, &defaults, None);
+        let unset = resolve_declared(&registered, &skills, &defaults, None, None);
         assert_eq!(names(&unset, "general"), vec!["linear", "notion"]);
         assert_eq!(names(&unset, "extra"), vec!["a", "b"]);
 
-        let narrowed = resolve_rows(
+        let narrowed = resolve_declared(
             &registered,
             &skills,
             &defaults,
+            None,
             Some(&declared(&[("general", &["notion"])])),
         );
         assert_eq!(
@@ -1023,10 +1009,11 @@ mod tests {
             "a plugin left out is not delivered"
         );
 
-        let every = resolve_rows(
+        let every = resolve_declared(
             &registered,
             &skills,
-            &[],
+            &RecordsByPlugin::new(),
+            None,
             Some(&declared(&[("extra", &["*"])])),
         );
         assert_eq!(names(&every, "extra"), vec!["a", "b"]);
@@ -1036,20 +1023,17 @@ mod tests {
     fn a_personal_record_still_adds_to_a_declared_list() {
         let registered = vec![registered_plugin("general")];
         let skills = stored("general", &["linear", "notion", "build"]);
-        let rows = [
-            global_on("general"),
-            crate::plugin::models::ActivationRow {
-                skill_name: Some("build".to_string()),
-                user_id: Some(uuid::Uuid::nil()),
-                always: false,
-                ..global_on("general")
-            },
-        ];
+        let mut personal = DeclaredPluginRecords::default();
+        personal
+            .skills
+            .insert("build".to_string(), flags(true, false, false));
+        let personal = RecordsByPlugin::from([("general".to_string(), personal)]);
 
-        let resolved = resolve_rows(
+        let resolved = resolve_declared(
             &registered,
             &skills,
-            &rows,
+            &global_on(&["general"]),
+            Some(&personal),
             Some(&declared(&[("general", &["notion"])])),
         );
 
@@ -1060,18 +1044,41 @@ mod tests {
     fn a_declared_skill_keeps_the_frontloading_its_default_gives_it() {
         let registered = vec![registered_plugin("general")];
         let skills = stored("general", &["linear", "notion"]);
-        let defaults = [crate::plugin::models::ActivationRow {
-            frontload: true,
-            ..global_on("general")
-        }];
+        let mut defaults = global_on(&["general"]);
+        defaults.get_mut("general").unwrap().activation = Some(flags(true, true, true));
 
-        let resolved = resolve_rows(
+        let resolved = resolve_declared(
             &registered,
             &skills,
             &defaults,
+            None,
             Some(&declared(&[("general", &["notion"])])),
         );
 
         assert_eq!(frontloaded(&resolved, "general"), vec!["notion"]);
+    }
+
+    #[test]
+    fn a_personal_record_frontloads_a_skill_only_for_that_person() {
+        let registered = vec![registered_plugin("general")];
+        let skills = stored("general", &["prefs", "linear"]);
+        let mut personal = DeclaredPluginRecords::default();
+        personal
+            .skills
+            .insert("prefs".to_string(), flags(true, false, true));
+        let personal = RecordsByPlugin::from([("general".to_string(), personal)]);
+
+        let theirs = resolve_declared(
+            &registered,
+            &skills,
+            &RecordsByPlugin::new(),
+            Some(&personal),
+            None,
+        );
+        let anyone = resolve_declared(&registered, &skills, &RecordsByPlugin::new(), None, None);
+
+        assert_eq!(names(&theirs, "general"), vec!["prefs"]);
+        assert_eq!(frontloaded(&theirs, "general"), vec!["prefs"]);
+        assert!(names(&anyone, "general").is_empty());
     }
 }

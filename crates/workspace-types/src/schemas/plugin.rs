@@ -46,10 +46,10 @@ pub struct PluginSkillResponse {
 #[serde(rename_all = "camelCase")]
 pub enum ActivationReach {
     /// The default position for everybody, declared in the deployment's
-    /// `plugins.repositories`. Read here; a write with it is refused.
+    /// `plugins.repositories`.
     Everyone,
-    /// One person's own setting, which overrides the default. Which person is
-    /// carried alongside as `userId`, and is the caller when that is absent.
+    /// One person's own setting, declared in their `auth.users` entry, which
+    /// overrides the default. Which person is carried alongside as `userId`.
     Personal,
     /// One Workspace's setting, which overrides both the default and a person's
     /// own — a Workspace can add a skill nobody turned on, or keep out one
@@ -59,39 +59,7 @@ pub enum ActivationReach {
     Workspace,
 }
 
-/// Turn a plugin, or one skill inside it, on or off.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct SetActivationRequest {
-    pub reach: ActivationReach,
-    /// Omit to mean the whole plugin.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub skill_name: Option<String>,
-    /// Whose record, with `personal` reach: the caller's own when omitted, or
-    /// (admin only) somebody else's — how a bot user gets one set.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_id: Option<Uuid>,
-    /// Which Workspace's record, with `workspace` reach. Required there and
-    /// rejected with any other reach, where it would read as a record scoped to
-    /// that Workspace and write a broader one instead.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub workspace_id: Option<String>,
-    pub enabled: bool,
-    /// Lift this record above every other record regardless of reach, so it
-    /// keeps applying even in a Workspace that overrides or disables it.
-    ///
-    /// Omit to leave the existing value — a control that only knows on/off
-    /// cannot clear it.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub always: Option<bool>,
-    /// Frontload the skill's body into every fresh agent session it reaches,
-    /// rather than waiting to be picked for a turn. Omitted the same way.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub frontload: Option<bool>,
-}
-
-/// One stored activation record.
+/// One declared activation record.
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]

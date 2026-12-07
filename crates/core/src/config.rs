@@ -178,24 +178,10 @@ pub struct DeclaredPlugin {
     pub provider: moatless_types::source_control::SourceControlProviderKind,
     /// The whole-plugin record for everyone; none when unsaid.
     #[serde(default)]
-    pub activation: Option<DeclaredActivationFlags>,
+    pub activation: Option<moatless_types::plugin::DeclaredActivationFlags>,
     /// One record for everyone per named skill.
     #[serde(default)]
-    pub skills: std::collections::BTreeMap<String, DeclaredActivationFlags>,
-}
-
-/// One activation record for everyone, as `plugins.repositories` declares it.
-///
-/// Unknown fields fail the load: a misspelt `always` read as false would quietly
-/// let a workspace record override it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct DeclaredActivationFlags {
-    pub enabled: bool,
-    #[serde(default)]
-    pub always: bool,
-    #[serde(default)]
-    pub frontload: bool,
+    pub skills: std::collections::BTreeMap<String, moatless_types::plugin::DeclaredActivationFlags>,
 }
 
 /// Every plugin declared before plugins named a provider was a GitHub one.

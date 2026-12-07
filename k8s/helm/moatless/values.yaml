@@ -710,7 +710,9 @@ auth:
   # `role` (admin|user), `status` (active|disabled), `email`, `login` and
   # `name` (an entry with an email gets its account before first sign-in),
   # `providerIds` ({slack, linear, github}) and, for a `local|…` identity,
-  # `passwordSecretRef: {name, key}` holding its first password. The bootstrap
+  # `passwordSecretRef: {name, key}` holding its first password, and
+  # `plugins: {<plugin>: {activation?, skills?}}`, the person's own activation
+  # records, each `{enabled, always?, frontload?}`, which beat everyone's. The bootstrap
   # admin (`local.adminEmail`) is admitted without an entry under local
   # sign-in or break-glass.
   # Example: [{identity: "github|12345", role: admin, providerIds: {slack: U012AB}}]
@@ -1606,13 +1608,12 @@ sandboxProfiles:
 # Plugins (git repositories of skills) the deployment owns, rendered as
 # PLUGIN_REPOSITORIES_JSON and reconciled on every backend start: a missing
 # one is created and a changed gitUrl updated. One removed from this list is
-# disabled, delivering no skills, and keeps its activations until it is
-# declared again. This list is the only way to add a plugin.
+# disabled, delivering no skills. This list is the only way to add a plugin.
 #
 # An entry's `activation` (the whole plugin) and `skills.<name>` are its
-# records for everyone, each `{enabled, always?, frontload?}`: every start makes
-# them exactly what is declared, and the API refuses to write one. Personal and
-# Workspace records stay in the Plugins admin UI.
+# records for everyone, each `{enabled, always?, frontload?}`. A person's are
+# their `auth.users` entry's `plugins`, and a Workspace's list its `workspaces`
+# entry's `plugins`. Records are read from here alone; no API writes one.
 plugins:
   # -- e.g. `[{name: general, gitUrl: "https://github.com/acme/plugins",
   # activation: {enabled: true}, skills: {linear: {enabled: true, always: true}}}]`

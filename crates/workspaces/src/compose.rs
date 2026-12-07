@@ -16,6 +16,7 @@ use moatless_workspace_ports::RepositoryReader;
 
 use crate::plugin::archive::PluginArchives;
 use crate::plugin::dao::PgPluginDao;
+use crate::plugin::declared::DeclaredActivations;
 use crate::plugin::operations::Plugins;
 use crate::plugin::sync::PluginSyncService;
 use crate::ports::{RepositoryProjection, WorkspaceProjection};
@@ -43,10 +44,12 @@ pub fn repositories(db: DbPool) -> Arc<Repositories> {
 pub fn workspace_catalog(
     db: DbPool,
     declared: DeclaredWorkspaces,
+    activations: DeclaredActivations,
     accounts: Arc<dyn AccountLookup>,
 ) -> Arc<WorkspaceCatalog> {
     Arc::new(WorkspaceCatalog::new(
         declared,
+        activations,
         Arc::new(PgRepositoryDao(db.clone())),
         accounts,
         Some(db),
@@ -59,6 +62,7 @@ pub fn workspace_catalog(
 pub fn workspace_catalog(
     db: DbPool,
     declared: DeclaredWorkspaces,
+    activations: DeclaredActivations,
     accounts: Arc<dyn AccountLookup>,
 ) -> Arc<WorkspaceCatalog> {
     use std::collections::HashMap;
@@ -83,6 +87,7 @@ pub fn workspace_catalog(
         .or_insert_with(|| {
             Arc::new(WorkspaceCatalog::new(
                 declared,
+                activations,
                 Arc::new(PgRepositoryDao(db.clone())),
                 accounts,
                 Some(db),
@@ -105,7 +110,12 @@ pub fn workspaces(db: DbPool) -> Arc<Workspaces> {
 /// The catalog `db`'s test seeds, with no Helm entries.
 #[cfg(any(test, feature = "test-support"))]
 pub fn test_catalog(db: DbPool) -> Arc<WorkspaceCatalog> {
-    workspace_catalog(db, DeclaredWorkspaces::default(), Arc::new(NoAccounts))
+    workspace_catalog(
+        db,
+        DeclaredWorkspaces::default(),
+        DeclaredActivations::default(),
+        Arc::new(NoAccounts),
+    )
 }
 
 /// Resolves no account, for a catalog whose entries name none.
@@ -123,19 +133,19 @@ impl AccountLookup for NoAccounts {
     }
 }
 
-/// The plugin, skill and activation tables, as a host and the plugin routes
-/// reach them.
-pub fn plugins(db: DbPool) -> Arc<Plugins> {
-    Arc::new(Plugins::new(Arc::new(PgPluginDao(db))))
+/// The plugin and skill tables, with `catalog`'s declared activation records,
+/// as a host and the plugin routes reach them.
+pub fn plugins(db: DbPool, catalog: Arc<WorkspaceCatalog>) -> Arc<Plugins> {
+    Arc::new(Plugins::new(Arc::new(PgPluginDao(db)), catalog))
 }
 
 /// The catalog, placement and plugin stores behind the `WorkspaceResolver`
 /// port, delivering the plugin skills last stored without syncing them.
 pub fn workspace_resolver(db: DbPool, catalog: Arc<WorkspaceCatalog>) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
-        catalog,
+        catalog.clone(),
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db),
+        plugins(db, catalog),
         None,
     ))
 }
@@ -148,9 +158,9 @@ pub fn syncing_workspace_resolver(
     plugin_sync: Arc<PluginSyncService>,
 ) -> Arc<WorkspaceProjection> {
     Arc::new(WorkspaceProjection::new(
-        catalog,
+        catalog.clone(),
         Arc::new(PgRepositoryDao(db.clone())),
-        plugins(db),
+        plugins(db, catalog),
         Some(plugin_sync),
     ))
 }
@@ -247,8 +257,8 @@ pub fn skills(
 ) -> Arc<SkillService> {
     Arc::new(SkillService::new(
         Arc::new(PgRepositoryDao(db.clone())),
-        catalog,
-        plugins(db),
+        catalog.clone(),
+        plugins(db, catalog),
         git_host_tokens,
         fetcher,
         plugin_sync,

@@ -8,6 +8,7 @@ use moatless_types::store::StoreError;
 use moatless_workspace_types::config::{WorkspaceConfig, WorkspaceDefaults};
 
 use super::{AccountLookup, WorkspaceCatalog};
+use crate::plugin::declared::DeclaredActivations;
 use crate::repository::dao::MockRepositoryDao;
 use crate::repository::models::Repository;
 use crate::test_support::make_repository_row;
@@ -55,6 +56,7 @@ async fn catalog(
             },
             entries,
         },
+        DeclaredActivations::default(),
         Arc::new(dao),
         Arc::new(Accounts(accounts)),
         None,

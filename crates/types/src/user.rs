@@ -50,6 +50,10 @@ pub struct DeclaredUser {
     /// The environment variable holding a local user's first password.
     #[serde(default)]
     pub password_env: Option<String>,
+    /// This user's personal activation records, by plugin name; they beat
+    /// everyone's records.
+    #[serde(default)]
+    pub plugins: std::collections::BTreeMap<String, crate::plugin::DeclaredPluginRecords>,
 }
 
 /// A bot user backed by a registered GitHub App.
@@ -118,5 +122,21 @@ mod tests {
         );
         assert!(parse(r#"{"bot":{"appKey":"ops","x":1}}"#).is_err());
         assert!(parse(r#""google|1""#).is_err());
+    }
+
+    #[test]
+    fn a_user_declares_frontloaded_skills_by_plugin() {
+        let parse = |json: &str| serde_json::from_str::<DeclaredUser>(json);
+        let user = parse(
+            r#"{"identity":"google|1","plugins":{"soaplabs":{"skills":
+                {"albert-preferences":{"enabled":true,"frontload":true}}}}}"#,
+        )
+        .unwrap();
+        let flags = user.plugins["soaplabs"].skills["albert-preferences"];
+        assert!(flags.enabled && flags.frontload && !flags.always);
+        assert!(
+            parse(r#"{"identity":"google|1","plugins":{"soaplabs":{"skill":{}}}}"#).is_err(),
+            "a misspelt `skills` would declare no records and wipe the person's"
+        );
     }
 }

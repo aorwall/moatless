@@ -577,7 +577,7 @@ fn declared_plugins_carry_their_records_for_everyone() {
             .to_string(),
     ))
     .expect("valid JSON");
-    let flags = |enabled, always| crate::config::DeclaredActivationFlags {
+    let flags = |enabled, always| moatless_types::plugin::DeclaredActivationFlags {
         enabled,
         always,
         frontload: false,

@@ -10,7 +10,7 @@ use super::handlers;
 use super::operations::Plugins;
 use super::schemas::{
     ActivationReach, ActivationResponse, EffectivePluginResponse, PluginResponse,
-    PluginSkillResponse, SetActivationRequest,
+    PluginSkillResponse,
 };
 use super::sync::PluginSyncService;
 use crate::workspace::Workspaces;
@@ -25,8 +25,6 @@ use moatless_core::http_auth::UserTokenVerifier;
         handlers::list_plugins,
         handlers::list_plugin_skills,
         handlers::list_plugin_activations,
-        handlers::set_plugin_activation,
-        handlers::clear_plugin_activation,
         handlers::list_effective_plugins,
     ),
     components(
@@ -36,7 +34,6 @@ use moatless_core::http_auth::UserTokenVerifier;
             EffectivePluginResponse,
             PluginResponse,
             PluginSkillResponse,
-            SetActivationRequest,
         )
     )
 )]
@@ -60,10 +57,6 @@ where
         .routes(routes!(handlers::list_plugins))
         .routes(routes!(handlers::list_plugin_skills))
         .routes(routes!(handlers::list_plugin_activations))
-        .routes(routes!(
-            handlers::set_plugin_activation,
-            handlers::clear_plugin_activation
-        ))
         .routes(routes!(handlers::list_effective_plugins))
         .with_state(state)
         .split_for_parts();

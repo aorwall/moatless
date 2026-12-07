@@ -671,27 +671,17 @@ named before Repository and Workspace were separated. It means Repository. Renam
 it when the surrounding rename debt is paid.
 
 **Activation**:
-One record in `plugin_activations` saying a Plugin, or one Skill inside it, is on
-or off, for one of three **reaches** — everyone (no subject column, declared in Helm),
-one person (`user_id`), or one Workspace (`workspace_id`). A row names at most one
-subject; the `plugin_activations_one_subject` constraint is what makes that true.
-Each reach beats the one below it in both directions — Workspace, then personal,
-then everyone, the same order run configuration and credentials resolve in — so a
-Workspace can add a Skill nobody turned on and keep out one everybody has, and a
-person cannot re-admit what their Workspace excluded. Clearing a record hands the
-subject back to the next reach down, which is not the same as setting it off.
-Nothing is delivered without a record, except `moatless-skills`' `artifacts`,
-`artifact-design` and `artifact-diagramming`, which every task gets whatever the
-records say because its system prompt names them
-(`plugin::activation::with_prompt_skills`).
-
-Everyone's records come from each `plugins.repositories` entry's `activation`
-and `skills`, which replace them on every start; the API refuses to write one.
-Writing any other takes the reach's own authority: your own or an admin acting
-for you for a person's, and write to that one Workspace — its
-owner, or an admin — for a Workspace's. Write and not read, because a global
-Workspace reads to everybody signed in while its records decide what loads for
-everybody working in it. 
+One record saying a Plugin, or one Skill inside it, is on or off, declared in
+Helm and held in memory (`plugin::declared`); nothing stores one, and the API
+only reads them. It has one of two **reaches**: everyone (each
+`plugins.repositories` entry's `activation` and `skills`) or one person (their
+`auth.users` entry's `plugins`). A person's record beats everyone's in both
+directions, skill over plugin, and a record marked `always` beats any record
+without it. A Workspace's own `plugins` list stands in for everyone's records in
+that Workspace, so a person's records still add to it. Nothing is delivered
+without a record, except `moatless-skills`' `artifacts`, `artifact-design` and
+`artifact-diagramming`, which every task gets whatever the records say because
+its system prompt names them (`plugin::activation::with_prompt_skills`).
 Only Plugin Skills have Activations. A Repository's own Skills always load in
 work on that Repository; there is no record that withholds them.
 

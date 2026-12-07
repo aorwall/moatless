@@ -54,8 +54,8 @@ impl WorkspaceProjection {
         }
     }
 
-    /// The registered plugins `declared` names, or without it those an
-    /// activation record for `user_id` names, global records included.
+    /// The registered plugins `declared` names, or without it those a
+    /// declared record for everyone or for `user_id` names.
     async fn activated_plugins(
         &self,
         user_id: Uuid,
@@ -72,13 +72,14 @@ impl WorkspaceProjection {
                 .filter(|p| declared.contains_key(&p.name))
                 .collect());
         }
-        let rows = store
-            .list_activations_for(Some(user_id), None)
-            .await
-            .map_err(|e| StoreError::with_source("list plugin activations", e))?;
+        let catalog = self.plugins.catalog();
+        let personal = catalog.personal_plugin_records(user_id);
         Ok(registered
             .into_iter()
-            .filter(|p| rows.iter().any(|r| r.plugin_id == p.id))
+            .filter(|p| {
+                catalog.everyone_plugin_records().contains_key(&p.name)
+                    || personal.as_ref().is_some_and(|r| r.contains_key(&p.name))
+            })
             .collect())
     }
 }

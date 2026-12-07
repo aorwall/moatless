@@ -6,34 +6,23 @@
  * OpenAPI spec version: 0.1.0
  */
 import {
-  useMutation,
-  useQuery
+  useMutation
 } from '@tanstack/react-query';
 import type {
-  DataTag,
-  DefinedInitialDataOptions,
-  DefinedUseQueryResult,
   MutationFunction,
   QueryClient,
-  QueryFunction,
-  QueryKey,
-  UndefinedInitialDataOptions,
   UseMutationOptions,
-  UseMutationResult,
-  UseQueryOptions,
-  UseQueryResult
+  UseMutationResult
 } from '@tanstack/react-query';
 
 import type {
   ActivationResponse,
-  ClearPluginActivationParams,
   EffectivePluginResponse,
   ErrorBody,
   ListEffectivePluginsParams,
   ListPluginActivationsParams,
   PluginResponse,
-  PluginSkillResponse,
-  SetActivationRequest
+  PluginSkillResponse
 } from '../model';
 
 import { customInstance } from '../../../custom-instance';
@@ -47,21 +36,6 @@ type AwaitedInput<T> = PromiseLike<T> | T;
 type SecondParameter<T extends (...args: never) => unknown> = Parameters<T>[1];
 
 
-
-const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKey: K } => {
-  const result = { queryKey } as T & { queryKey: K };
-  for (const key of Object.keys(query)) {
-    // The explicit queryKey always wins, matching the previous
-    // `{ ...query, queryKey }` spread where it was set last.
-    if (key === 'queryKey') continue;
-    Object.defineProperty(result, key, {
-      enumerable: true,
-      configurable: true,
-      get: () => (query as Record<string, unknown>)[key],
-    });
-  }
-  return result;
-};
 
 export type listPluginsResponse200 = {
   data: PluginResponse[]
@@ -202,9 +176,9 @@ export const getListEffectivePluginsUrl = (params?: ListEffectivePluginsParams,)
 /**
  * The same read whoever it's asked about, so an administrator sees what a bot
  * user's records add up to for the bot, not for themselves.
- * @summary What one person actually gets, once global defaults, their own records, and
-— when `workspaceId` names one — that Workspace's are resolved against each
-other.
+ * @summary What one person actually gets: global defaults and their own records
+resolved against each other, or when `workspaceId` names a Workspace that
+declares `plugins`, exactly those.
  */
 export const listEffectivePlugins = async (params?: ListEffectivePluginsParams, options?: Parameters<typeof customInstance>[1]): Promise<listEffectivePluginsResponse> => {
 
@@ -256,9 +230,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ListEffectivePluginsMutationVariables = {params?: ListEffectivePluginsParams}
 
     /**
- * @summary What one person actually gets, once global defaults, their own records, and
-— when `workspaceId` names one — that Workspace's are resolved against each
-other.
+ * @summary What one person actually gets: global defaults and their own records
+resolved against each other, or when `workspaceId` names a Workspace that
+declares `plugins`, exactly those.
  */
 export const useListEffectivePlugins = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listEffectivePlugins>>, TError,ListEffectivePluginsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
@@ -270,347 +244,7 @@ export const useListEffectivePlugins = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getListEffectivePluginsMutationOptions(options), queryClient);
     }
-    export type setPluginActivationResponse200 = {
-  data: ActivationResponse
-  status: 200
-}
-
-export type setPluginActivationResponse400 = {
-  data: ErrorBody
-  status: 400
-}
-
-export type setPluginActivationResponse403 = {
-  data: ErrorBody
-  status: 403
-}
-
-export type setPluginActivationResponse404 = {
-  data: ErrorBody
-  status: 404
-}
-
-export type setPluginActivationResponse500 = {
-  data: ErrorBody
-  status: 500
-}
-
-export type setPluginActivationResponseSuccess = (setPluginActivationResponse200) & {
-  headers: Headers;
-};
-export type setPluginActivationResponseError = (setPluginActivationResponse400 | setPluginActivationResponse403 | setPluginActivationResponse404 | setPluginActivationResponse500) & {
-  headers: Headers;
-};
-
-export type setPluginActivationResponse = (setPluginActivationResponseSuccess | setPluginActivationResponseError)
-
-export const getSetPluginActivationUrl = (id: string,) => {
-
-
-
-
-  return `/api/v1/plugins/${id}/activation`
-}
-
-/**
- * The global default and somebody else's record need an administrator; one's
- * own is anybody's; a Workspace's needs whoever the Workspace resolves for.
- * Each reach wins over the one below it either direction, so this is how
- * somebody escapes a default and how a Workspace adds one nobody turned on.
- * @summary Turn a plugin, or one skill inside it, on or off.
- */
-export const setPluginActivation = async (id: string,
-    setActivationRequest: SetActivationRequest, options?: Parameters<typeof customInstance>[1]): Promise<setPluginActivationResponse> => {
-
-    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
-    if (!h) return {};
-    if (h instanceof Headers) return Object.fromEntries(h.entries());
-    if (Symbol.iterator in h) {
-      return Object.fromEntries(
-        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
-      );
-    }
-    const headers: Record<string, string | readonly string[]> = {};
-    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
-      if (value !== undefined) headers[name] = value;
-    }
-    return headers;
-  };
-return customInstance<setPluginActivationResponse>(getSetPluginActivationUrl(id),
-  {
-    ...options,
-    method: 'PUT',
-    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
-    body: JSON.stringify(setActivationRequest)
-  }
-);}
-
-
-
-
-
-export const getSetPluginActivationQueryKey = (id: string,
-    setActivationRequest?: SetActivationRequest,) => {
-    return [
-    'PUT', `/api/v1/plugins/${id}/activation`, setActivationRequest
-    ] as const;
-    }
-
-
-export const getSetPluginActivationQueryOptions = <TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(id: string,
-    setActivationRequest: SetActivationRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getSetPluginActivationQueryKey(id,setActivationRequest);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof setPluginActivation>>> = ({ signal }) => setPluginActivation(id,setActivationRequest, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type SetPluginActivationQueryResult = NonNullable<Awaited<ReturnType<typeof setPluginActivation>>>
-export type SetPluginActivationQueryError = ErrorType<ErrorBody>
-
-
-export function useSetPluginActivation<TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    setActivationRequest: SetActivationRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof setPluginActivation>>,
-          TError,
-          Awaited<ReturnType<typeof setPluginActivation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useSetPluginActivation<TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    setActivationRequest: SetActivationRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof setPluginActivation>>,
-          TError,
-          Awaited<ReturnType<typeof setPluginActivation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useSetPluginActivation<TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    setActivationRequest: SetActivationRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Turn a plugin, or one skill inside it, on or off.
- */
-
-export function useSetPluginActivation<TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    setActivationRequest: SetActivationRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getSetPluginActivationQueryOptions(id,setActivationRequest,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-/**
- * @summary Turn a plugin, or one skill inside it, on or off.
- */
-export const prefetchSetPluginActivationQuery = async <TData = Awaited<ReturnType<typeof setPluginActivation>>, TError = ErrorType<ErrorBody>>(
- queryClient: QueryClient, id: string,
-    setActivationRequest: SetActivationRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof setPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
-
-  ): Promise<QueryClient> => {
-
-  const queryOptions = getSetPluginActivationQueryOptions(id,setActivationRequest,options)
-
-  await queryClient.query(queryOptions).catch(() => {});
-
-  return queryClient;
-}
-
-
-
-
-
-export type clearPluginActivationResponse204 = {
-  data: void
-  status: 204
-}
-
-export type clearPluginActivationResponse400 = {
-  data: ErrorBody
-  status: 400
-}
-
-export type clearPluginActivationResponse403 = {
-  data: ErrorBody
-  status: 403
-}
-
-export type clearPluginActivationResponse404 = {
-  data: ErrorBody
-  status: 404
-}
-
-export type clearPluginActivationResponse500 = {
-  data: ErrorBody
-  status: 500
-}
-
-export type clearPluginActivationResponseSuccess = (clearPluginActivationResponse204) & {
-  headers: Headers;
-};
-export type clearPluginActivationResponseError = (clearPluginActivationResponse400 | clearPluginActivationResponse403 | clearPluginActivationResponse404 | clearPluginActivationResponse500) & {
-  headers: Headers;
-};
-
-export type clearPluginActivationResponse = (clearPluginActivationResponseSuccess | clearPluginActivationResponseError)
-
-export const getClearPluginActivationUrl = (id: string,
-    params: ClearPluginActivationParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/plugins/${id}/activation?${stringifiedParams}` : `/api/v1/plugins/${id}/activation`
-}
-
-/**
- * Not the same as setting it to off: clearing hands the subject back to
- * whatever the next reach down says.
- * @summary Remove an activation record.
- */
-export const clearPluginActivation = async (id: string,
-    params: ClearPluginActivationParams, options?: Parameters<typeof customInstance>[1]): Promise<clearPluginActivationResponse> => {
-
-  return customInstance<clearPluginActivationResponse>(getClearPluginActivationUrl(id,params),
-  {
-    ...options,
-    method: 'DELETE'
-
-
-  }
-);}
-
-
-
-
-
-export const getClearPluginActivationQueryKey = (id: string,
-    params?: ClearPluginActivationParams,) => {
-    return [
-    'DELETE', `/api/v1/plugins/${id}/activation`, ...(params ? [params] : [])
-    ] as const;
-    }
-
-
-export const getClearPluginActivationQueryOptions = <TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(id: string,
-    params: ClearPluginActivationParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
-) => {
-
-const {query: queryOptions, request: requestOptions} = options ?? {};
-
-  const queryKey =  queryOptions?.queryKey ?? getClearPluginActivationQueryKey(id,params);
-
-
-
-    const queryFn: QueryFunction<Awaited<ReturnType<typeof clearPluginActivation>>> = ({ signal }) => clearPluginActivation(id,params, { signal, ...requestOptions });
-
-
-
-
-
-   return  { queryKey, queryFn, enabled: id !== null && id !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
-}
-
-export type ClearPluginActivationQueryResult = NonNullable<Awaited<ReturnType<typeof clearPluginActivation>>>
-export type ClearPluginActivationQueryError = ErrorType<ErrorBody>
-
-
-export function useClearPluginActivation<TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    params: ClearPluginActivationParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>> & Pick<
-        DefinedInitialDataOptions<
-          Awaited<ReturnType<typeof clearPluginActivation>>,
-          TError,
-          Awaited<ReturnType<typeof clearPluginActivation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useClearPluginActivation<TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    params: ClearPluginActivationParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>> & Pick<
-        UndefinedInitialDataOptions<
-          Awaited<ReturnType<typeof clearPluginActivation>>,
-          TError,
-          Awaited<ReturnType<typeof clearPluginActivation>>
-        > , 'initialData'
-      >, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useClearPluginActivation<TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    params: ClearPluginActivationParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
-  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-/**
- * @summary Remove an activation record.
- */
-
-export function useClearPluginActivation<TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(
- id: string,
-    params: ClearPluginActivationParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient
- ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
-
-  const queryOptions = getClearPluginActivationQueryOptions(id,params,options)
-
-  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
-
-  return withQueryKey(query, queryOptions.queryKey);
-}
-
-/**
- * @summary Remove an activation record.
- */
-export const prefetchClearPluginActivationQuery = async <TData = Awaited<ReturnType<typeof clearPluginActivation>>, TError = ErrorType<ErrorBody>>(
- queryClient: QueryClient, id: string,
-    params: ClearPluginActivationParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof clearPluginActivation>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
-
-  ): Promise<QueryClient> => {
-
-  const queryOptions = getClearPluginActivationQueryOptions(id,params,options)
-
-  await queryClient.query(queryOptions).catch(() => {});
-
-  return queryClient;
-}
-
-
-
-
-
-export type listPluginActivationsResponse200 = {
+    export type listPluginActivationsResponse200 = {
   data: ActivationResponse[]
   status: 200
 }
@@ -656,10 +290,10 @@ export const getListPluginActivationsUrl = (id: string,
 }
 
 /**
- * The read half of the write endpoints below: without it, "turn off my
- * override" and "the default is already off" look identical.
- * @summary The activation records that bear on one person for one plugin — global,
-theirs, and one Workspace's when `workspaceId` names one.
+ * Without it, "my own record turns it off" and "the default is already off"
+ * look identical.
+ * @summary The declared activation records that bear on one person for one plugin:
+everyone's and theirs. A Workspace's are its Helm entry's `plugins`.
  */
 export const listPluginActivations = async (id: string,
     params?: ListPluginActivationsParams, options?: Parameters<typeof customInstance>[1]): Promise<listPluginActivationsResponse> => {
@@ -712,8 +346,8 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ListPluginActivationsMutationVariables = {id: string;params?: ListPluginActivationsParams}
 
     /**
- * @summary The activation records that bear on one person for one plugin — global,
-theirs, and one Workspace's when `workspaceId` names one.
+ * @summary The declared activation records that bear on one person for one plugin:
+everyone's and theirs. A Workspace's are its Helm entry's `plugins`.
  */
 export const useListPluginActivations = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listPluginActivations>>, TError,ListPluginActivationsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}

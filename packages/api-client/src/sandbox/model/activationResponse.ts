@@ -8,7 +8,7 @@
 import type { ActivationReach } from './activationReach';
 
 /**
- * One stored activation record.
+ * One declared activation record.
  */
 export interface ActivationResponse {
   /** Whether this record outranks every record that is not `always`. */

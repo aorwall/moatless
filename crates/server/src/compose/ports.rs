@@ -211,6 +211,10 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let workspace_catalog = moatless_workspaces::compose::workspace_catalog(
         pool.clone(),
         config.declared_workspaces.clone(),
+        moatless_workspaces::plugin::declared::DeclaredActivations::new(
+            &config.declared_plugins,
+            &config.auth.declared_users,
+        ),
         moatless_identity::compose::user_directory(pool.clone(), &config.auth),
     );
     let workspaces = moatless_workspaces::compose::catalog_workspaces(workspace_catalog.clone());
@@ -223,7 +227,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
     let repositories = moatless_workspaces::compose::repositories(pool.clone());
     let repository_reader = moatless_workspaces::compose::repository_reader(pool.clone());
-    let plugins = moatless_workspaces::compose::plugins(pool.clone());
+    let plugins = moatless_workspaces::compose::plugins(pool.clone(), workspace_catalog.clone());
 
     let connections =
         moatless_adapter_model::compose::adapter_connections(pool.clone(), &config.connections);

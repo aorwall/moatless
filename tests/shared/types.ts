@@ -45,7 +45,6 @@ export type {
   RepositoryResponse,
   SandboxStatus,
   SandboxStatusFullResponse,
-  SetActivationRequest,
   TaskResponse,
   UiMessage,
   UpdateRepositoryRequest,

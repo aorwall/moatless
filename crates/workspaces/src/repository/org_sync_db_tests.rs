@@ -60,6 +60,7 @@ fn catalog(pool: &PgPool, entries: serde_json::Value) -> Arc<WorkspaceCatalog> {
             entries: serde_json::from_value(entries).unwrap(),
             ..DeclaredWorkspaces::default()
         },
+        crate::plugin::declared::DeclaredActivations::default(),
         Arc::new(crate::compose::NoAccounts),
     )
 }

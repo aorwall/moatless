@@ -395,7 +395,12 @@ async fn a_start_records_every_project(pool: PgPool) {
         ],
         ..Default::default()
     };
-    let catalog = compose::workspace_catalog(pool.clone(), declared, Arc::new(compose::NoAccounts));
+    let catalog = compose::workspace_catalog(
+        pool.clone(),
+        declared,
+        moatless_workspaces::plugin::declared::DeclaredActivations::default(),
+        Arc::new(compose::NoAccounts),
+    );
     let repository = moatless_workspaces::test_support::make_repository_row("repo-a", USER_1);
     compose::seed_repository(&pool, &repository).await.unwrap();
     catalog.rebuild().await;

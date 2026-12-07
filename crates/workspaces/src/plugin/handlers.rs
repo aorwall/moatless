@@ -10,11 +10,11 @@ use moatless_types::access_control::Actor;
 
 use super::activation;
 use super::error::PluginError;
-use super::models::{ActivationRow, Plugin};
+use super::models::Plugin;
 use super::operations::Plugins;
 use super::schemas::{
     ActivationReach, ActivationResponse, EffectivePluginResponse, PluginResponse,
-    PluginSkillResponse, SetActivationRequest,
+    PluginSkillResponse,
 };
 use super::sync::PluginSyncService;
 use crate::workspace::Workspaces;
@@ -80,11 +80,11 @@ pub async fn list_plugin_skills(
     ))
 }
 
-/// The stored activation records that bear on one person for one plugin:
-/// global and theirs. A Workspace's are its Helm entry's `plugins`.
+/// The declared activation records that bear on one person for one plugin:
+/// everyone's and theirs. A Workspace's are its Helm entry's `plugins`.
 ///
-/// The read half of the write endpoints below: without it, "turn off my
-/// override" and "the default is already off" look identical.
+/// Without it, "my own record turns it off" and "the default is already off"
+/// look identical.
 #[utoipa::path(
     get,
     path = "/api/v1/plugins/{id}/activations",
@@ -96,6 +96,7 @@ pub async fn list_plugin_skills(
     responses(
         (status = 200, description = "The records that apply to that person", body = Vec<ActivationResponse>),
         (status = 403, description = "Admin required for somebody else's records", body = moatless_types::http::ErrorBody),
+        (status = 404, description = "Not found", body = moatless_types::http::ErrorBody),
         (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
     )
 )]
@@ -105,24 +106,29 @@ pub async fn list_plugin_activations(
     Path(id): Path<String>,
     Query(params): Query<ActivationSubjectParams>,
 ) -> Result<Json<Vec<ActivationResponse>>, PluginError> {
-    let rows = super::activation_access::list_plugin_activations(
-        plugins.store(),
+    let (subject, records) = super::activation_access::list_plugin_activations(
+        &plugins,
         &auth.scope_context(),
         id,
         params,
     )
     .await?;
-    Ok(Json(rows.into_iter().map(to_activation_response).collect()))
+    Ok(Json(
+        records
+            .into_iter()
+            .map(|r| to_activation_response(r, subject))
+            .collect(),
+    ))
 }
 
-/// A stored record on the wire, reach read back off the subject it names.
-fn to_activation_response(r: ActivationRow) -> ActivationResponse {
+/// A declared record on the wire; a personal one names `subject`.
+fn to_activation_response(r: activation::Activation, subject: uuid::Uuid) -> ActivationResponse {
     ActivationResponse {
-        reach: wire_reach(activation::reach_of(&r)),
+        reach: wire_reach(r.reach),
+        user_id: (r.reach == activation::Reach::Personal).then_some(subject),
         plugin_id: r.plugin_id,
         skill_name: r.skill_name,
-        user_id: r.user_id,
-        workspace_id: r.workspace_id,
+        workspace_id: None,
         enabled: r.enabled,
         always: r.always,
         frontload: r.frontload,
@@ -139,84 +145,9 @@ fn wire_reach(reach: activation::Reach) -> ActivationReach {
     }
 }
 
-/// Whose records a request is about, for the reads and writes that can be made
-/// on somebody else's behalf, and in which Workspace.
+/// Whose records a read is about, for the reads that can be made on somebody
+/// else's behalf, and in which Workspace.
 pub use super::schemas::ActivationSubjectParams;
-
-/// Turn a plugin, or one skill inside it, on or off.
-///
-/// Somebody else's record needs an administrator; one's own is anybody's.
-/// A personal record wins over the global default either direction, so this
-/// is how somebody escapes a default.
-#[utoipa::path(
-    put,
-    path = "/api/v1/plugins/{id}/activation",
-    tag = "plugins",
-    params(("id" = String, Path, description = "Plugin ID")),
-    request_body = SetActivationRequest,
-    responses(
-        (status = 200, description = "The stored record", body = ActivationResponse),
-        (status = 400, description = "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
-        (status = 403, description = "Admin required for somebody else's record", body = moatless_types::http::ErrorBody),
-        (status = 404, description = "Not found", body = moatless_types::http::ErrorBody),
-        (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
-    )
-)]
-pub async fn set_plugin_activation(
-    State(plugins): State<Arc<Plugins>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-    Json(req): Json<SetActivationRequest>,
-) -> Result<Json<ActivationResponse>, PluginError> {
-    let stored = super::activation_access::set_plugin_activation(
-        plugins.store(),
-        &auth.scope_context(),
-        id,
-        req,
-    )
-    .await?;
-    Ok(Json(to_activation_response(stored)))
-}
-
-/// Remove an activation record.
-///
-/// Not the same as setting it to off: clearing hands the subject back to
-/// whatever the next reach down says.
-#[utoipa::path(
-    delete,
-    path = "/api/v1/plugins/{id}/activation",
-    tag = "plugins",
-    params(
-        ("id" = String, Path, description = "Plugin ID"),
-        ("reach" = ActivationReach, Query, description = "Whose record to clear"),
-        ("skillName" = Option<String>, Query, description = "Omit to clear the whole-plugin record"),
-        ("userId" = Option<uuid::Uuid>, Query, description = "Whose personal record; omit for your own"),
-    ),
-    responses(
-        (status = 204, description = "Cleared"),
-        (status = 400, description = "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
-        (status = 403, description = "Admin required for somebody else's record", body = moatless_types::http::ErrorBody),
-        (status = 404, description = "No such record", body = moatless_types::http::ErrorBody),
-        (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
-    )
-)]
-pub async fn clear_plugin_activation(
-    State(plugins): State<Arc<Plugins>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-    Query(params): Query<ClearActivationParams>,
-) -> Result<axum::http::StatusCode, PluginError> {
-    super::activation_access::clear_plugin_activation(
-        plugins.store(),
-        &auth.scope_context(),
-        id,
-        params,
-    )
-    .await?;
-    Ok(axum::http::StatusCode::NO_CONTENT)
-}
-
-pub use super::schemas::ClearActivationParams;
 
 /// What one person actually gets: global defaults and their own records
 /// resolved against each other, or when `workspaceId` names a Workspace that

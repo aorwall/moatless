@@ -21,6 +21,7 @@ use super::models::{
     CheckoutPlacementRow, ListedWorkspace, ScriptConfig, Workspace, WorkspaceKind, WorkspaceRepo,
     WorkspaceSource,
 };
+use crate::plugin::declared::{DeclaredActivations, RecordsByPlugin};
 use crate::repository::dao::RepositoryDao;
 use crate::repository::models::Repository;
 use crate::repository::remote::normalize_remote_url;
@@ -55,6 +56,8 @@ struct Snapshot {
     /// `ws_repo_` id) to its id now.
     renamed: HashMap<String, String>,
     skipped: Vec<Skipped>,
+    /// Each declaring person's plugin records, by their account id.
+    personal_plugins: HashMap<uuid::Uuid, Arc<RecordsByPlugin>>,
 }
 
 impl Snapshot {
@@ -107,6 +110,7 @@ impl AccountLookup for moatless_identity::ports::UserDirectory {
 /// and on every workspace sync tick so each replica converges.
 pub struct WorkspaceCatalog {
     declared: DeclaredWorkspaces,
+    activations: DeclaredActivations,
     repositories: Arc<dyn RepositoryDao>,
     users: Arc<dyn AccountLookup>,
     /// Where a changed project row is recorded for T3; `None` records none.
@@ -122,12 +126,14 @@ pub struct WorkspaceCatalog {
 impl WorkspaceCatalog {
     pub(crate) fn new(
         declared: DeclaredWorkspaces,
+        activations: DeclaredActivations,
         repositories: Arc<dyn RepositoryDao>,
         users: Arc<dyn AccountLookup>,
         db: Option<DbPool>,
     ) -> Self {
         Self {
             declared,
+            activations,
             repositories,
             users,
             db,
@@ -186,6 +192,17 @@ impl WorkspaceCatalog {
         record_changes(db, &ids).await;
     }
 
+    /// Everyone's plugin records, from `plugins.repositories`.
+    pub fn everyone_plugin_records(&self) -> &RecordsByPlugin {
+        self.activations.everyone()
+    }
+
+    /// `user`'s own plugin records, from their `auth.users` entry as of the
+    /// last rebuild.
+    pub fn personal_plugin_records(&self, user: uuid::Uuid) -> Option<Arc<RecordsByPlugin>> {
+        self.current().personal_plugins.get(&user).cloned()
+    }
+
     /// The entries the last rebuild could not resolve.
     pub fn skipped(&self) -> Vec<Skipped> {
         self.current().skipped.clone()
@@ -229,11 +246,8 @@ impl WorkspaceCatalog {
                 }
             }
         }
-        #[cfg_attr(
-            not(any(test, feature = "test-support")),
-            expect(unused_mut, reason = "only a test seeds")
-        )]
         let mut next = build(&self.declared, &repositories, &users);
+        next.personal_plugins = self.personal_plugins().await?;
         #[cfg(any(test, feature = "test-support"))]
         for seeded in self.seeded_workspaces() {
             next.insert(seeded);
@@ -256,6 +270,30 @@ impl WorkspaceCatalog {
             info!(changed = changed.len(), "Rebuilt the workspace catalog");
         }
         Ok(())
+    }
+}
+
+impl WorkspaceCatalog {
+    /// Each declaring person's records by account id; one with no account yet
+    /// is left out until a rebuild after their first sign-in.
+    async fn personal_plugins(
+        &self,
+    ) -> Result<HashMap<uuid::Uuid, Arc<RecordsByPlugin>>, StoreError> {
+        let mut out = HashMap::new();
+        for (key, records) in self.activations.personal() {
+            let Some(account) = self.users.account_id(key).await? else {
+                continue;
+            };
+            match uuid::Uuid::parse_str(&account) {
+                Ok(id) => {
+                    out.insert(id, Arc::new(records.clone()));
+                }
+                Err(e) => {
+                    warn!(%account, error = %e, "Account id is not a UUID; its declared plugin records are ignored");
+                }
+            }
+        }
+        Ok(out)
     }
 }
 
@@ -554,6 +592,7 @@ impl WorkspaceCatalog {
             by_id: HashMap::new(),
             renamed: snapshot.renamed.clone(),
             skipped: snapshot.skipped.clone(),
+            personal_plugins: snapshot.personal_plugins.clone(),
         };
         for w in snapshot
             .workspaces
@@ -626,6 +665,7 @@ impl WorkspaceCatalog {
             by_id: HashMap::new(),
             renamed: snapshot.renamed.clone(),
             skipped: snapshot.skipped.clone(),
+            personal_plugins: snapshot.personal_plugins.clone(),
         };
         for w in &snapshot.workspaces {
             next.insert(
