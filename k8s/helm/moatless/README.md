@@ -1061,6 +1061,12 @@ With `dns: gateway`, on either gateway:
   outside these ranges. A pass-through host on a private address, such as an
   AWS interface VPC endpoint with private DNS, needs its range left out:
   setting `forwardRefusedCidrs` replaces the whole list.
+- No tunnel or pass-through connection reaches an address of the ingress
+  load balancer, whatever name it used: `egressZones.ingressHosts` and every
+  `ingress.hosts` entry name it. The backend resolves those names every 30 s
+  and each tunnel's host per check; the gateway also drops their addresses
+  from its own lookups, as resolved at pod start. Only a zone route reaches
+  the load balancer, because there the gateway sets `Host` and SNI.
 - The gateway pod sets the safe sysctl `net.ipv4.ip_unprivileged_port_start=0`
   to bind 443, 80 and 53 without root.
 - List in `passthroughDomains` every domain a zone reaches by name without

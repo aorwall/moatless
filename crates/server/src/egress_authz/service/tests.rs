@@ -1168,3 +1168,62 @@ async fn an_outside_route_admits_only_short_plain_reads() {
         assert!(message.contains(reason), "{message}");
     }
 }
+
+/// `alb`, the load balancer's name, and every name under `preview.example.com`
+/// resolve to the load balancer; `api.example.com` does too, behind its route.
+struct LoadBalancerDns;
+
+#[async_trait]
+impl super::super::own_address::Resolve for LoadBalancerDns {
+    async fn resolve(&self, host: &str) -> Result<Vec<IpAddr>, String> {
+        let ingress =
+            host == "alb" || host == "api.example.com" || host.ends_with(".preview.example.com");
+        Ok(vec![
+            if ingress {
+                "203.0.113.10"
+            } else {
+                "198.51.100.7"
+            }
+            .parse()
+            .unwrap(),
+        ])
+    }
+}
+
+async fn with_ingress(authz: EgressAuthz) -> EgressAuthz {
+    let ingress = Arc::new(IngressAddresses::new(
+        vec!["alb".into()],
+        Arc::new(LoadBalancerDns),
+    ));
+    ingress.refresh().await;
+    authz.with_ingress(ingress)
+}
+
+/// A forged `Host` through any name on the load balancer reaches the API, so
+/// the refusal is by address and holds even while the zone observes.
+#[tokio::test]
+async fn a_tunnel_to_a_name_on_the_load_balancer_is_refused() {
+    let authz = with_ingress(authz_with(None)).await;
+    for request in [
+        connect(AUDIT_IP, "x.preview.example.com:443"),
+        sni(AUDIT_IP, "x.preview.example.com"),
+        connect(AUDIT_IP, "203.0.113.10:443"),
+    ] {
+        let (status, message) = denied(authz.check(&request).await);
+        assert_eq!(status, 403, "{}", request.host);
+        assert!(message.contains("203.0.113.10"), "{message}");
+    }
+    assert!(allowed(
+        authz.check(&connect(AUDIT_IP, "pypi.org:443")).await
+    ));
+}
+
+#[tokio::test]
+async fn a_route_reaches_the_load_balancer_because_the_gateway_sets_its_host() {
+    let authz = with_ingress(authz(Some("smoke"))).await;
+    assert!(allowed(
+        authz
+            .check(&request(SANDBOX_IP, "api.example.com", "/"))
+            .await
+    ));
+}

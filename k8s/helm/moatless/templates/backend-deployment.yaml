@@ -370,6 +370,8 @@ spec:
               value: {{ $.Values.backend.serviceClusterIP | quote }}
             - name: EGRESS_AUTHZ_PORT
               value: {{ $.Values.egressZones.authz.port | quote }}
+            - name: EGRESS_INGRESS_HOSTS
+              value: {{ include "moatless.ingressHosts" $ | quote }}
             - name: EGRESS_AUTHZ_TOKEN
               valueFrom:
                 secretKeyRef:

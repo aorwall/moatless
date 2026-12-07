@@ -1,0 +1,15 @@
+# fail: is not a DNS name
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ingressHosts: ["alb.example.com/x"]
+  gateways:
+    shared:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: shared

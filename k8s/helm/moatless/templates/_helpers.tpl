@@ -1180,10 +1180,25 @@ refused name would still reach public DNS. */ -}}
 {{- end -}}
 
 {{/*
+The ingress load balancer's DNS names, comma-separated: `egressZones.ingressHosts`
+and, with `ingress.enabled`, every `ingress.hosts` entry. No forwarded
+connection reaches their addresses.
+*/}}
+{{- define "moatless.ingressHosts" -}}
+{{- $hosts := .Values.egressZones.ingressHosts | default list -}}
+{{- range $hosts }}{{ if not (regexMatch "^[a-zA-Z0-9.-]+$" (toString .)) }}{{ fail (printf "egressZones.ingressHosts entry %q is not a DNS name" (toString .)) }}{{ end }}{{ end -}}
+{{- /* A wildcard cannot be resolved; any other name on the load balancer
+returns the same addresses. */ -}}
+{{- if .Values.ingress.enabled }}{{ range .Values.ingress.hosts | default list }}{{ if regexMatch "^[a-zA-Z0-9.-]+$" (toString .host) }}{{ $hosts = append $hosts .host }}{{ end }}{{ end }}{{ end -}}
+{{- $hosts | uniq | join "," -}}
+{{- end -}}
+
+{{/*
 The `zone_forward` DNS cache config, as JSON. Every filter and cluster that
 names the cache must carry the same config, or Envoy refuses it. A name that
-resolves only into `refused` fails to resolve, so a check that allowed the
-name cannot reach a private or metadata address. Takes a dict: family, refused.
+resolves only into `refused` or the ingress load balancer's addresses fails
+to resolve, so a check that allowed the name cannot reach a private or
+metadata address, or the deployment's own API. Takes a dict: family, refused.
 */}}
 {{- define "moatless.zoneDnsCache" -}}
 {{- $ranges := list -}}
@@ -1192,8 +1207,10 @@ name cannot reach a private or metadata address. Takes a dict: family, refused.
 {{- if ne (len $parts) 2 }}{{ fail (printf "egressZones.forwardRefusedCidrs entry %q is not a CIDR" .) }}{{ end -}}
 {{- $ranges = append $ranges (dict "address_prefix" (index $parts 0) "prefix_len" (index $parts 1 | int)) -}}
 {{- end -}}
-{{- $cache := dict "name" "zone_forward" "dns_lookup_family" .family -}}
-{{- if $ranges }}{{ $_ := set $cache "resolved_address_filter" (dict "ranges" $ranges) }}{{ end -}}
+{{- /* `render-config` replaces this entry with the ingress load balancer's
+addresses at pod start. */ -}}
+{{- $ranges = append $ranges (dict "address_prefix" "@@INGRESS_ADDRESS@@" "prefix_len" 32) -}}
+{{- $cache := dict "name" "zone_forward" "dns_lookup_family" .family "resolved_address_filter" (dict "ranges" $ranges) -}}
 {{- toJson $cache -}}
 {{- end -}}
 

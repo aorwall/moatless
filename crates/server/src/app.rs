@@ -274,6 +274,13 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             ),
         );
         supervisor.supervise(
+            "egress-ingress-refresh",
+            // Readiness: a stopped refresh leaves the load balancer's
+            // addresses stale, and a new one would then be reachable.
+            Criticality::Readiness,
+            crate::egress_authz::spawn_ingress_refresh(zones.ingress, cancel.clone()),
+        );
+        supervisor.supervise(
             "egress-authz-pod-departures",
             // Optional: without it each check looks its pod up uncached.
             Criticality::Optional,

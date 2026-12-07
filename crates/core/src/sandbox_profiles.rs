@@ -60,12 +60,16 @@ pub struct EgressAuthzConfig {
     /// Env `EGRESS_AUTHZ_TOKEN`: the bearer every gateway sends as gRPC
     /// metadata.
     pub token: String,
+    /// Env `EGRESS_INGRESS_HOSTS`, comma-separated: DNS names of the ingress
+    /// load balancer, whose addresses no forwarded connection reaches.
+    pub ingress_hosts: Vec<String>,
 }
 
 impl std::fmt::Debug for EgressAuthzConfig {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("EgressAuthzConfig")
             .field("port", &self.port)
+            .field("ingress_hosts", &self.ingress_hosts)
             .finish_non_exhaustive()
     }
 }
@@ -89,9 +93,8 @@ pub struct SandboxProfiles {
 }
 
 impl SandboxProfiles {
-    /// Reads `SANDBOX_PROFILES` (a JSON object from name to profile),
-    /// `SANDBOX_ROLE_DEFAULTS`, `K8S_BACKEND_SERVICE_IP`, `EGRESS_AUTHZ_PORT`,
-    /// `EGRESS_AUTHZ_TOKEN` and `KUBERNETES_SERVICE_HOST` through `env`; blank
+    /// Reads `SANDBOX_PROFILES`, `SANDBOX_ROLE_DEFAULTS`, `K8S_BACKEND_SERVICE_IP`,
+    /// the `EGRESS_*` settings and `KUBERNETES_SERVICE_HOST` through `env`; blank
     /// is unset. A malformed, inconsistent or missing value is an error.
     pub fn from_env(env: impl Fn(&str) -> Option<String>) -> Result<Self, String> {
         let set = |key: &str| env(key).filter(|value| !value.trim().is_empty());
@@ -137,7 +140,18 @@ impl SandboxProfiles {
         };
         this.backend_cluster_ip = Some(backend_cluster_ip);
         this.api_server_ip = set("KUBERNETES_SERVICE_HOST").and_then(|ip| ip.trim().parse().ok());
-        this.authz = Some(EgressAuthzConfig { port, token });
+        let ingress_hosts = set("EGRESS_INGRESS_HOSTS").map_or_default(|raw| {
+            raw.split(',')
+                .map(str::trim)
+                .filter(|host| !host.is_empty())
+                .map(str::to_ascii_lowercase)
+                .collect()
+        });
+        this.authz = Some(EgressAuthzConfig {
+            port,
+            token,
+            ingress_hosts,
+        });
         Ok(this)
     }
 
@@ -310,6 +324,25 @@ mod tests {
         let authz = profiles.authz().unwrap();
         assert_eq!(authz.port, 50053);
         assert!(!format!("{authz:?}").contains("t0ken"));
+        assert!(authz.ingress_hosts.is_empty());
+    }
+
+    #[test]
+    fn ingress_hosts_are_a_lowercase_comma_list() {
+        let profiles = parse(&[
+            ("SANDBOX_PROFILES", PROFILES),
+            ("K8S_BACKEND_SERVICE_IP", "172.20.0.20"),
+            ("EGRESS_AUTHZ_TOKEN", "t0ken"),
+            (
+                "EGRESS_INGRESS_HOSTS",
+                " Moatless.example.com, ,alb-1.elb.amazonaws.com",
+            ),
+        ])
+        .unwrap();
+        assert_eq!(
+            profiles.authz().unwrap().ingress_hosts,
+            ["moatless.example.com", "alb-1.elb.amazonaws.com"]
+        );
     }
 
     #[test]

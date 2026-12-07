@@ -1,0 +1,26 @@
+# The ingress load balancer's names reach the backend and the gateway, which
+# refuse a forwarded connection to its addresses. A wildcard ingress host is
+# left out rather than failing the render.
+# expect: value: "alb-1.eu-north-1.elb.amazonaws.com,moatless.example.com"
+# expect: {"address_prefix":"@@INGRESS_ADDRESS@@","prefix_len":32}
+# expect: name: INGRESS_HOSTS
+backend:
+  serviceClusterIP: 172.20.0.20
+ingress:
+  hosts:
+    - {host: moatless.example.com, paths: [{path: /, pathType: Prefix}]}
+    - {host: "*.preview.example.com", paths: [{path: /, pathType: Prefix}]}
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ingressHosts: [alb-1.eu-north-1.elb.amazonaws.com]
+  gateways:
+    shared:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: shared
+        dns: gateway
+        allowedHosts: [pypi.org]

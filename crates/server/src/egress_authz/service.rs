@@ -13,6 +13,7 @@ use moatless_workspace_types::config::WorkspaceConfig;
 use tracing::{info, warn};
 
 use super::network_secrets::{NetworkSecrets, SwapError};
+use super::own_address::{IngressAddresses, OwnAddress, SystemResolver};
 use super::pods::CachedPods;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
 use crate::proxy::grants::EntryReader;
@@ -114,6 +115,15 @@ enum Refusal {
     OutsideUpgrade { route: String },
     #[error("{route} is outside the team, so its URL is at most {OUTSIDE_URL_MAX} bytes")]
     OutsideUrlTooLong { route: String },
+    #[error(
+        "{host} resolves to {address}, an address of this deployment's ingress load \
+         balancer, which only a route of the zone reaches"
+    )]
+    IngressAddress { host: String, address: IpAddr },
+    #[error("{host} does not resolve: {error}")]
+    Unresolved { host: String, error: String },
+    #[error("The ingress load balancer's addresses are not resolved yet")]
+    IngressNotLoaded,
     #[error("The `{zone}` zone opens no tunnel to port {port}")]
     PortNotAllowed { zone: String, port: String },
     #[error(
@@ -148,6 +158,9 @@ impl Refusal {
             Self::OutsideMethod { .. } => "outside_method",
             Self::OutsideUpgrade { .. } => "outside_upgrade",
             Self::OutsideUrlTooLong { .. } => "outside_url_too_long",
+            Self::IngressAddress { .. } => "ingress_address",
+            Self::Unresolved { .. } => "unresolved",
+            Self::IngressNotLoaded => "ingress_not_loaded",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
             Self::Secret(error) => error.outcome(),
@@ -166,6 +179,7 @@ impl Refusal {
     fn status(&self) -> u16 {
         match self {
             Self::Lookup(_)
+            | Self::IngressNotLoaded
             | Self::Caller(CallerError::Upstream(_))
             | Self::Secret(SwapError::Lookup(_)) => 503,
             Self::Secret(
@@ -210,6 +224,8 @@ pub(crate) struct EgressAuthz {
     /// The workspace bucket's host, which every zone may tunnel to: the
     /// sandbox's workspace sync calls it with credentials scoped to its task.
     storage_host: Option<String>,
+    /// The addresses no forwarded connection reaches.
+    ingress: Arc<IngressAddresses>,
 }
 
 /// The longest path and query an outside route forwards, so a URL carries
@@ -257,7 +273,14 @@ impl EgressAuthz {
             services,
             network_secrets,
             storage_host: None,
+            ingress: Arc::new(IngressAddresses::new(Vec::new(), Arc::new(SystemResolver))),
         }
+    }
+
+    /// Refuses every forwarded connection to an address `ingress` holds.
+    pub(crate) fn with_ingress(mut self, ingress: Arc<IngressAddresses>) -> Self {
+        self.ingress = ingress;
+        self
     }
 
     /// Lets every zone tunnel to `host` (see [`Self::storage_host`]).
@@ -395,6 +418,23 @@ impl EgressAuthz {
                 }
                 seen.observed = Some(refusal.reason());
             }
+            // Refused even when observing, and after the allowlist so a
+            // refused name is never looked up. Only a route reaches the load
+            // balancer, because there the gateway sets `Host` and SNI itself.
+            self.ingress
+                .check(host)
+                .await
+                .map_err(|refusal| match refusal {
+                    OwnAddress::NotLoaded => Refusal::IngressNotLoaded,
+                    OwnAddress::Unresolved(error) => Refusal::Unresolved {
+                        host: host.to_string(),
+                        error,
+                    },
+                    OwnAddress::Ingress(address) => Refusal::IngressAddress {
+                        host: host.to_string(),
+                        address,
+                    },
+                })?;
         } else if let Some(route) = &request.route {
             // Deliberately checked before the swap: `NetworkSecrets::swap`
             // binds on Host, so a mismatch would send Host's secret to the

@@ -1244,6 +1244,15 @@ egressZones:
   networkPolicyGuard:
     enabled: true
     validationActions: [Deny]
+  # -- DNS names of the ingress load balancer, such as an ALB's own name. No
+  # gateway forwards a tunnel or pass-through connection to their addresses,
+  # whatever name it used: a forged `Host` through any name on the load
+  # balancer reaches the API. Only a zone route reaches them, since there the
+  # gateway sets `Host` and SNI. With `ingress.enabled`, every `ingress.hosts`
+  # entry but a wildcard is added. The backend resolves them every 30 s; a
+  # gateway at start. Here or in `ingress.hosts`, name no host behind a
+  # shared CDN or edge: every site sharing its addresses would be refused.
+  ingressHosts: []
   # -- The addresses no gateway forwards a pass-through connection to, even
   # for an allowed name: a name that resolves only into these fails. Add the
   # pod and Service CIDRs when they lie outside these ranges. A pass-through

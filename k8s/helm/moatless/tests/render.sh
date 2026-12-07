@@ -44,7 +44,7 @@ stage_gateway() {
   mkdir -p "$root/etc/envoy" "$root/etc/envoy-tls" "$root/var/run/zone-credentials"
   for key in envoy.yaml tls-sds.yaml; do
     yq -r "select(.kind == \"ConfigMap\" and .metadata.name == \"$map\") | .data[\"$key\"] // \"\"" "$render" |
-      sed 's/@@EGRESS_AUTHZ_TOKEN@@/token/' >"$root/etc/envoy/$key"
+      sed -e 's/@@EGRESS_AUTHZ_TOKEN@@/token/' -e 's/@@INGRESS_ADDRESS@@/203.0.113.10/g' >"$root/etc/envoy/$key"
   done
   if [ ! -e "$work/tls.crt" ]; then
     openssl req -x509 -newkey rsa:2048 -nodes -days 1 -subj /CN=zone-gateway \

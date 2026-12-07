@@ -7,10 +7,12 @@
 
 mod grpc;
 mod network_secrets;
+mod own_address;
 mod pods;
 mod service;
 
 pub(crate) use grpc::spawn_egress_authz_server;
 pub(crate) use network_secrets::NetworkSecrets;
+pub(crate) use own_address::{IngressAddresses, SystemResolver, spawn_ingress_refresh};
 pub(crate) use pods::{CachedPods, K8sSandboxPods, spawn_pod_departures};
 pub(crate) use service::EgressAuthz;
