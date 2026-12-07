@@ -1,4 +1,4 @@
-//! The Running sandbox pod at a source IP, cached while a watch reports every
+//! The live sandbox pod at a source IP, cached while a watch reports every
 //! pod that leaves its IP.
 
 use std::collections::HashMap;
@@ -10,7 +10,7 @@ use async_trait::async_trait;
 use futures::StreamExt;
 use moatless_sandbox_k8s::client::K8sClient;
 use moatless_sandbox_k8s::sandbox_resources::{
-    SandboxPod, SandboxPodChange, running_sandbox_pod_at, sandbox_pod_changes,
+    SandboxPod, SandboxPodChange, live_sandbox_pod_at, sandbox_pod_changes,
 };
 use tokio::task::JoinHandle;
 use tokio::time::Instant;
@@ -25,18 +25,18 @@ const POD_CACHE_CAPACITY: usize = 4096;
 /// The longest wait before a failed watch of departures is started again.
 const MAX_WATCH_BACKOFF: Duration = Duration::from_secs(30);
 
-/// Finds the Running sandbox pod at an IP.
+/// Finds the live sandbox pod at an IP.
 #[async_trait]
 pub(crate) trait SandboxPods: Send + Sync {
-    async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String>;
+    async fn live_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String>;
 }
 
 pub(crate) struct K8sSandboxPods(pub K8sClient);
 
 #[async_trait]
 impl SandboxPods for K8sSandboxPods {
-    async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
-        running_sandbox_pod_at(&self.0, ip)
+    async fn live_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
+        live_sandbox_pod_at(&self.0, ip)
             .await
             .map_err(|e| e.to_string())
     }
@@ -73,7 +73,7 @@ impl CachedPods {
     /// API lists it Running at its IP, and a cached miss would refuse it longer.
     /// Nor is a terminating pod: the watch already reported its departure, so
     /// nothing would evict it when its IP passes to another pod.
-    pub(crate) async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
+    pub(crate) async fn live_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
         let now = Instant::now();
         let epoch = {
             let state = self.lock();
@@ -85,7 +85,7 @@ impl CachedPods {
             }
             state.epoch
         };
-        let Some(pod) = self.inner.running_at(ip).await? else {
+        let Some(pod) = self.inner.live_at(ip).await? else {
             return Ok(None);
         };
         if pod.terminating {
@@ -196,7 +196,7 @@ mod tests {
 
     #[async_trait]
     impl SandboxPods for Counting {
-        async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
+        async fn live_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
             if self.calls.fetch_add(1, Ordering::SeqCst) == 0 && self.hold.load(Ordering::SeqCst) {
                 self.entered.notify_one();
                 self.release.notified().await;
@@ -228,15 +228,15 @@ mod tests {
         let known: IpAddr = KNOWN.parse().unwrap();
         let unknown: IpAddr = "10.0.1.6".parse().unwrap();
 
-        assert!(pods.running_at(known).await.unwrap().is_some());
-        assert!(pods.running_at(known).await.unwrap().is_some());
+        assert!(pods.live_at(known).await.unwrap().is_some());
+        assert!(pods.live_at(known).await.unwrap().is_some());
         assert_eq!(inner.calls(), 1);
-        assert!(pods.running_at(unknown).await.unwrap().is_none());
-        assert!(pods.running_at(unknown).await.unwrap().is_none());
+        assert!(pods.live_at(unknown).await.unwrap().is_none());
+        assert!(pods.live_at(unknown).await.unwrap().is_none());
         assert_eq!(inner.calls(), 3);
 
         tokio::time::advance(POD_CACHE_TTL).await;
-        assert!(pods.running_at(known).await.unwrap().is_some());
+        assert!(pods.live_at(known).await.unwrap().is_some());
         assert_eq!(inner.calls(), 4);
     }
 
@@ -245,15 +245,15 @@ mod tests {
         let inner = Arc::new(Counting::default());
         let pods = watched(inner.clone());
         let ip: IpAddr = KNOWN.parse().unwrap();
-        assert_eq!(pods.running_at(ip).await.unwrap().unwrap().uid, "uid-1");
+        assert_eq!(pods.live_at(ip).await.unwrap().unwrap().uid, "uid-1");
 
         *inner.uid.lock().unwrap() = "uid-2";
         pods.apply(SandboxPodChange::Departed("uid-1".to_string()));
-        assert_eq!(pods.running_at(ip).await.unwrap().unwrap().uid, "uid-2");
+        assert_eq!(pods.live_at(ip).await.unwrap().unwrap().uid, "uid-2");
         assert_eq!(inner.calls(), 2);
         // A late event about another pod does not evict the new one.
         pods.apply(SandboxPodChange::Departed("uid-9".to_string()));
-        assert_eq!(pods.running_at(ip).await.unwrap().unwrap().uid, "uid-2");
+        assert_eq!(pods.live_at(ip).await.unwrap().unwrap().uid, "uid-2");
         assert_eq!(inner.calls(), 2);
     }
 
@@ -264,8 +264,8 @@ mod tests {
         inner.terminating.store(true, Ordering::SeqCst);
         let pods = watched(inner.clone());
         let ip: IpAddr = KNOWN.parse().unwrap();
-        assert!(pods.running_at(ip).await.unwrap().unwrap().terminating);
-        assert!(pods.running_at(ip).await.unwrap().unwrap().terminating);
+        assert!(pods.live_at(ip).await.unwrap().unwrap().terminating);
+        assert!(pods.live_at(ip).await.unwrap().unwrap().terminating);
         assert_eq!(inner.calls(), 2);
     }
 
@@ -274,14 +274,14 @@ mod tests {
         let inner = Arc::new(Counting::default());
         let pods = CachedPods::new(inner.clone());
         let ip: IpAddr = KNOWN.parse().unwrap();
-        assert!(pods.running_at(ip).await.unwrap().is_some());
-        assert!(pods.running_at(ip).await.unwrap().is_some());
+        assert!(pods.live_at(ip).await.unwrap().is_some());
+        assert!(pods.live_at(ip).await.unwrap().is_some());
         assert_eq!(inner.calls(), 2);
 
         pods.apply(SandboxPodChange::Listed);
-        assert!(pods.running_at(ip).await.unwrap().is_some());
+        assert!(pods.live_at(ip).await.unwrap().is_some());
         pods.apply(SandboxPodChange::Relisting);
-        assert!(pods.running_at(ip).await.unwrap().is_some());
+        assert!(pods.live_at(ip).await.unwrap().is_some());
         assert_eq!(inner.calls(), 4);
     }
 
@@ -293,14 +293,14 @@ mod tests {
         inner.hold.store(true, Ordering::SeqCst);
         let lookup = tokio::spawn({
             let pods = pods.clone();
-            async move { pods.running_at(ip).await }
+            async move { pods.live_at(ip).await }
         });
         inner.entered.notified().await;
         pods.apply(SandboxPodChange::Departed("uid-1".to_string()));
         inner.release.notify_one();
         assert!(lookup.await.unwrap().unwrap().is_some());
 
-        assert!(pods.running_at(ip).await.unwrap().is_some());
+        assert!(pods.live_at(ip).await.unwrap().is_some());
         assert_eq!(inner.calls(), 2);
     }
 }

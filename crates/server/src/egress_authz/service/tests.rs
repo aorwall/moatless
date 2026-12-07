@@ -21,7 +21,7 @@ struct Pods;
 
 #[async_trait]
 impl SandboxPods for Pods {
-    async fn running_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
+    async fn live_at(&self, ip: IpAddr) -> Result<Option<SandboxPod>, String> {
         Ok(match ip.to_string().as_str() {
             SANDBOX_IP => Some(SandboxPod {
                 uid: ip.to_string(),
@@ -284,7 +284,7 @@ async fn an_unknown_ip_an_unzoned_pod_or_another_gateway_is_refused() {
             .check(&request("10.0.9.9", "api.example.com", "/"))
             .await,
     );
-    assert!(message.contains("No Running sandbox pod"), "{message}");
+    assert!(message.contains("No live sandbox pod"), "{message}");
     let (_, message) = denied(
         authz
             .check(&request("10.0.1.6", "api.example.com", "/"))

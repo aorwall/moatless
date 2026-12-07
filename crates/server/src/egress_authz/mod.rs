@@ -1,6 +1,6 @@
 //! The `ext_authz` service the egress zones' gateways ask about every request.
 //!
-//! A zone request carries no token: the caller is the Running sandbox pod at
+//! A zone request carries no token: the caller is the live sandbox pod at
 //! the request's source IP. That holds only while a zone pod has no route
 //! around its gateway, which the zone's `NetworkPolicy` and the `dockerAccess`
 //! refusal in a privileged zone keep true.

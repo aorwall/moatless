@@ -969,7 +969,7 @@ relay use `with_request_body` with `allow_partial_message: false` and a
 `max_request_bytes` at least the largest service body limit. The backend
 refuses a `/proxy/{service}` request whose body arrives incomplete.
 
-The backend identifies the caller as the Running sandbox pod at the source IP,
+The backend identifies the caller as the sandbox pod at the source IP that is `Pending` or `Running`,
 preferring one that is not terminating, and takes the zone from that pod's network profile.
 Each replica caches the answer only while its watch of sandbox pods is
 listed, and drops a pod when the watch reports it terminating or gone, so a

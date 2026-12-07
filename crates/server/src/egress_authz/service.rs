@@ -75,7 +75,7 @@ pub(crate) enum Verdict {
 /// `moatless_egress_authz_total` names it.
 #[derive(Debug, thiserror::Error)]
 enum Refusal {
-    #[error("No Running sandbox pod has this request's source address")]
+    #[error("No live sandbox pod has this request's source address")]
     UnknownCaller,
     #[error("This sandbox pod is terminating, so it reaches only the workspace bucket, not {host}")]
     Terminating { host: String },
@@ -353,7 +353,7 @@ impl EgressAuthz {
     ) -> Result<(Vec<(String, String)>, Vec<String>), Refusal> {
         let pod = self
             .pods
-            .running_at(request.source)
+            .live_at(request.source)
             .await
             .map_err(Refusal::Lookup)?
             .ok_or(Refusal::UnknownCaller)?;
