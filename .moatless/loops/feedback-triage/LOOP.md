@@ -17,8 +17,8 @@ schedule:
   timezone: UTC
   message: "Act on saved triage decisions, then cluster the last seven days of open feedback and publish today's approval page."
 # active and the run-as user come from the deployment's Helm `loops` list. The
-# run-as user must be a Moatless admin: the feedback API shows anyone else only
-# their own tasks' items.
+# run-as user must be a bot with `role: admin`: the feedback API shows anyone
+# else only their own tasks' items.
 ---
 
 # Feedback triage — cluster the inbox, publish the approval page, act on decisions

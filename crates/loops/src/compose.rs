@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::loops::activation::DeclaredLoopActivation;
+use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck, PersonRunAs};
 use moatless_adapter_model::capabilities::AdapterDestinationBuilder;
 use moatless_adapter_model::connections::{AdapterConnections, ConnectionRouting};
 use moatless_adapter_model::delivery::DeliveryAdmission;
@@ -45,6 +45,10 @@ use crate::loops::firing::receipts_dao::EventReceipts;
 use crate::loops::firing::schedule_runner::ScheduleRunner;
 use crate::loops::operations::Loops;
 use crate::loops::sync::LoopSyncService;
+
+/// Only logged for one release: Feedback Triage still runs as a person until
+/// it moves to its bot. Set `Refused` once it has (`docs/deferred-changes.md`).
+const PERSON_RUN_AS: PersonRunAs = PersonRunAs::Logged;
 
 /// Every store the loops band owns, built once over one pool.
 ///
@@ -140,8 +144,14 @@ impl LoopGraph {
                 users,
                 repositories,
                 declared,
+                PERSON_RUN_AS,
             ))
         })
+    }
+
+    /// The startup check that only bots run Loops.
+    pub fn loop_run_as_check(&self, users: Arc<dyn UserResolver>) -> LoopRunAsCheck {
+        LoopRunAsCheck::new(self.loops.clone(), users, PERSON_RUN_AS)
     }
 
     /// Reconciles a repository's git-declared Loops, over the four ports the

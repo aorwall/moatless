@@ -659,6 +659,18 @@ impl LoopDao {
         Ok(summary)
     }
 
+    /// Every live Loop that carries a run-as user, as `(id, name, user id)`.
+    pub async fn stored_run_as(&self) -> Result<Vec<(String, String, String)>, sqlx::Error> {
+        sqlx::query_as(
+            "SELECT l.id, l.name, c.run_as_user_id
+             FROM loops l JOIN loop_configs c ON c.loop_id = l.id
+             WHERE NOT l.deleted AND c.run_as_user_id IS NOT NULL
+             ORDER BY l.name, l.id",
+        )
+        .fetch_all(&self.db)
+        .await
+    }
+
     /// Make Loop activation match `declared` in one transaction. Unlisted
     /// Loops lose their run-as user, sourceless Loops are tombstoned, and an
     /// overridden Git Loop goes back to `git` for the next sync to rewrite.
