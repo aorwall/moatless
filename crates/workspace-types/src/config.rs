@@ -63,7 +63,15 @@ pub struct WorkspaceConfig {
     /// open besides the zone's own `allowedHosts`.
     #[serde(default)]
     pub egress_hosts: Vec<String>,
+    /// The Plugin Skills its Tasks get, by plugin name, `"*"` meaning every
+    /// skill. Set, it replaces the global and personal activations there; a
+    /// plugin it leaves out is not delivered at all.
+    pub plugins: Option<DeclaredPlugins>,
 }
+
+/// Skill names by plugin name, as [`WorkspaceConfig::plugins`] declares them.
+/// arch-allow(floor-type-admission): part of the `WorkspaceConfig` contract.
+pub type DeclaredPlugins = BTreeMap<String, Vec<String>>;
 
 /// Helm's `workspaceDefaults`: the run configuration of every default
 /// Workspace derived from a registered repository.

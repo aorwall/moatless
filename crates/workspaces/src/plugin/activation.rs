@@ -8,6 +8,8 @@
 
 use std::collections::BTreeMap;
 
+use moatless_workspace_types::config::DeclaredPlugins;
+
 /// Who an activation record applies to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Reach {
@@ -177,6 +179,7 @@ pub fn resolve_rows(
     plugins: &[crate::plugin::models::Plugin],
     skills: &[crate::plugin::models::PluginSkill],
     rows: &[crate::plugin::models::ActivationRow],
+    declared: Option<&DeclaredPlugins>,
 ) -> Vec<ResolvedPlugin> {
     let plugin_skills: Vec<PluginSkills> = plugins
         .iter()
@@ -190,7 +193,7 @@ pub fn resolve_rows(
         })
         .collect();
 
-    let activations: Vec<Activation> = rows
+    let mut activations: Vec<Activation> = rows
         .iter()
         .map(|r| Activation {
             plugin_id: r.plugin_id.clone(),
@@ -201,10 +204,65 @@ pub fn resolve_rows(
             frontload: r.frontload,
         })
         .collect();
-
-    let mut resolved = resolve(&plugin_skills, &activations);
+    let mut resolved = match declared {
+        None => resolve(&plugin_skills, &activations),
+        Some(declared) => {
+            let stored = resolve(&plugin_skills, &activations);
+            activations.extend(declared_activations(plugins, declared));
+            let mut resolved = resolve(&plugin_skills, &activations);
+            keep_stored_frontloading(&stored, &mut resolved);
+            resolved
+        }
+    };
     with_prompt_skills(&plugin_skills, plugins, &mut resolved);
     resolved
+}
+
+/// A Workspace's declared `plugins` as records that outrank every stored one:
+/// each plugin off, then back on for the skills the Workspace names, `"*"`
+/// naming them all. They choose skills only; frontloading comes from
+/// [`keep_stored_frontloading`].
+fn declared_activations(
+    plugins: &[crate::plugin::models::Plugin],
+    declared: &DeclaredPlugins,
+) -> Vec<Activation> {
+    let mut out = Vec::new();
+    for plugin in plugins {
+        let named = declared.get(&plugin.name).map_or_default(Vec::as_slice);
+        let whole = Activation {
+            plugin_id: plugin.id.clone(),
+            skill_name: None,
+            reach: Reach::Workspace,
+            enabled: named.iter().any(|s| s == "*"),
+            always: true,
+            frontload: false,
+        };
+        out.extend(named.iter().filter(|s| *s != "*").map(|s| Activation {
+            skill_name: Some(s.clone()),
+            enabled: true,
+            ..whole.clone()
+        }));
+        out.push(whole);
+    }
+    out
+}
+
+/// Frontload each delivered skill the stored records alone would frontload,
+/// deliberately: the declared records carry no frontloading, so a review
+/// skill frontloaded for everyone would otherwise stop being frontloaded.
+fn keep_stored_frontloading(stored: &[ResolvedPlugin], resolved: &mut [ResolvedPlugin]) {
+    for plugin in resolved {
+        let Some(before) = stored.iter().find(|s| s.plugin_id == plugin.plugin_id) else {
+            continue;
+        };
+        plugin.skills.frontloaded = plugin
+            .skills
+            .names
+            .iter()
+            .filter(|n| before.skills.frontloaded.contains(n))
+            .cloned()
+            .collect();
+    }
 }
 
 /// The plugin holding the skills every task's system prompt tells the agent
@@ -269,18 +327,17 @@ pub fn reach_of(row: &crate::plugin::models::ActivationRow) -> Reach {
     }
 }
 
-/// Read what one person gets in one Workspace, straight out of the database.
+/// Read what one person gets, under a Workspace's declared `plugins` when given.
 ///
-/// The single place this read happens — the effective-plugins endpoint,
-/// repository skill list, and task provisioning all go through it, so display
-/// and sandbox cannot drift. Does not sync, so the stored skill names can be
-/// stale; [`crate::ports::WorkspaceProjection`] syncs before a delivery.
+/// The one read the effective-plugins endpoint, skill list and provisioning
+/// share, so display and sandbox cannot drift. It does not sync: stored skill
+/// names can be stale until [`crate::ports::WorkspaceProjection`] syncs.
 pub async fn resolve_for(
     plugins: &crate::plugin::Plugins,
     user_id: Option<uuid::Uuid>,
-    workspace_id: Option<&str>,
+    declared: Option<&DeclaredPlugins>,
 ) -> Result<Vec<(crate::plugin::models::Plugin, PickedSkills)>, sqlx::Error> {
-    Ok(resolve_with_deselected_for(plugins, user_id, workspace_id)
+    Ok(resolve_with_deselected_for(plugins, user_id, declared)
         .await?
         .0)
 }
@@ -289,7 +346,7 @@ pub async fn resolve_for(
 pub async fn resolve_with_deselected_for(
     plugins: &crate::plugin::Plugins,
     user_id: Option<uuid::Uuid>,
-    workspace_id: Option<&str>,
+    declared: Option<&DeclaredPlugins>,
 ) -> Result<
     (
         Vec<(crate::plugin::models::Plugin, PickedSkills)>,
@@ -304,7 +361,7 @@ pub async fn resolve_with_deselected_for(
     }
 
     let skills = plugins.list_all_skills().await?;
-    let rows = plugins.list_activations_for(user_id, workspace_id).await?;
+    let rows = plugins.list_activations_for(user_id, None).await?;
 
     // Resolved over the live plugins but deselected over all of them, so a
     // sandbox already holding a disabled plugin is told to remove it.
@@ -313,7 +370,7 @@ pub async fn resolve_with_deselected_for(
         .filter(|p| p.disabled_at.is_none())
         .cloned()
         .collect();
-    let resolved = resolve_rows(&live, &skills, &rows);
+    let resolved = resolve_rows(&live, &skills, &rows, declared);
     let removed = deselected(&registered, &skills, &resolved)
         .into_iter()
         .cloned()
@@ -878,14 +935,26 @@ mod tests {
             .collect()
     }
 
-    fn workspace_row(plugin_id: &str, skill: &str) -> crate::plugin::models::ActivationRow {
+    fn declared(entries: &[(&str, &[&str])]) -> DeclaredPlugins {
+        entries
+            .iter()
+            .map(|(plugin, skills)| {
+                (
+                    plugin.to_string(),
+                    skills.iter().map(ToString::to_string).collect(),
+                )
+            })
+            .collect()
+    }
+
+    fn global_on(plugin_id: &str) -> crate::plugin::models::ActivationRow {
         crate::plugin::models::ActivationRow {
             plugin_id: plugin_id.to_string(),
-            skill_name: Some(skill.to_string()),
+            skill_name: None,
             user_id: None,
-            workspace_id: Some("ws-1".to_string()),
+            workspace_id: None,
             enabled: true,
-            always: false,
+            always: true,
             frontload: false,
         }
     }
@@ -902,7 +971,12 @@ mod tests {
             &["artifact-design", "artifacts", "code-review", "pr-review"],
         ));
 
-        let only_linear = resolve_rows(&registered, &skills, &[workspace_row("general", "linear")]);
+        let only_linear = resolve_rows(
+            &registered,
+            &skills,
+            &[],
+            Some(&declared(&[("general", &["linear"])])),
+        );
         assert_eq!(names(&only_linear, "general"), vec!["linear"]);
         assert_eq!(
             names(&only_linear, PROMPT_SKILLS_PLUGIN),
@@ -912,11 +986,67 @@ mod tests {
         let with_review = resolve_rows(
             &registered,
             &skills,
-            &[workspace_row(PROMPT_SKILLS_PLUGIN, "pr-review")],
+            &[],
+            Some(&declared(&[(PROMPT_SKILLS_PLUGIN, &["pr-review"])])),
         );
         assert_eq!(
             names(&with_review, PROMPT_SKILLS_PLUGIN),
             vec!["artifact-design", "artifacts", "pr-review"]
         );
+    }
+
+    #[test]
+    fn a_workspace_that_declares_plugins_gets_exactly_those() {
+        let registered = vec![registered_plugin("general"), registered_plugin("extra")];
+        let mut skills = stored("general", &["linear", "notion"]);
+        skills.extend(stored("extra", &["a", "b"]));
+        let defaults = [global_on("general"), global_on("extra")];
+
+        let unset = resolve_rows(&registered, &skills, &defaults, None);
+        assert_eq!(names(&unset, "general"), vec!["linear", "notion"]);
+        assert_eq!(names(&unset, "extra"), vec!["a", "b"]);
+
+        let narrowed = resolve_rows(
+            &registered,
+            &skills,
+            &defaults,
+            Some(&declared(&[("general", &["notion"])])),
+        );
+        assert_eq!(
+            names(&narrowed, "general"),
+            vec!["notion"],
+            "an `always` default must not survive the Workspace's list"
+        );
+        assert!(
+            names(&narrowed, "extra").is_empty(),
+            "a plugin left out is not delivered"
+        );
+
+        let every = resolve_rows(
+            &registered,
+            &skills,
+            &[],
+            Some(&declared(&[("extra", &["*"])])),
+        );
+        assert_eq!(names(&every, "extra"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_declared_skill_keeps_the_frontloading_its_default_gives_it() {
+        let registered = vec![registered_plugin("general")];
+        let skills = stored("general", &["linear", "notion"]);
+        let defaults = [crate::plugin::models::ActivationRow {
+            frontload: true,
+            ..global_on("general")
+        }];
+
+        let resolved = resolve_rows(
+            &registered,
+            &skills,
+            &defaults,
+            Some(&declared(&[("general", &["notion"])])),
+        );
+
+        assert_eq!(frontloaded(&resolved, "general"), vec!["notion"]);
     }
 }

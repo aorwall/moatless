@@ -9,22 +9,19 @@ use moatless_workspace_types::schemas::plugin::{
 use crate::client::{ClientError, MoatClient};
 use crate::output;
 
-/// Who a change applies to: the reaches of [`ActivationReach`] the API
+/// Who a change applies to: the one reach of [`ActivationReach`] the API
 /// writes. The default for everyone is declared in the deployment's
-/// `plugins.repositories`.
+/// `plugins.repositories`, and a Workspace's in its `workspaces` entry.
 #[derive(Copy, Clone, Debug, ValueEnum)]
 pub enum Reach {
     /// Just you, overriding the default.
     Personal,
-    /// One workspace, overriding both. Needs `--workspace`.
-    Workspace,
 }
 
 impl From<Reach> for ActivationReach {
     fn from(r: Reach) -> Self {
         match r {
             Reach::Personal => ActivationReach::Personal,
-            Reach::Workspace => ActivationReach::Workspace,
         }
     }
 }
@@ -43,9 +40,6 @@ pub enum PluginAction {
         /// Omit to mean the whole plugin
         #[arg(long)]
         skill: Option<String>,
-        /// Which workspace, with `--reach workspace`
-        #[arg(long)]
-        workspace: Option<String>,
         /// Keep this record's say even where a workspace record disagrees.
         /// `--always=false` gives it up; omit to leave the record as it is
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -67,9 +61,6 @@ pub enum PluginAction {
         /// Omit to mean the whole plugin
         #[arg(long)]
         skill: Option<String>,
-        /// Which workspace, with `--reach workspace`
-        #[arg(long)]
-        workspace: Option<String>,
         /// Keep this record's say even where a workspace record disagrees —
         /// here, keeping the skills out
         #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
@@ -90,9 +81,6 @@ pub enum PluginAction {
         /// Omit to mean the whole-plugin record
         #[arg(long)]
         skill: Option<String>,
-        /// Which workspace, with `--reach workspace`
-        #[arg(long)]
-        workspace: Option<String>,
         /// Whose personal record, with `--reach personal`. Naming somebody else
         /// is an administrator's call; omit for your own
         #[arg(long)]
@@ -130,7 +118,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             plugin_id,
             reach,
             skill,
-            workspace,
             always,
             frontload,
             user,
@@ -138,7 +125,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             let set = Set {
                 reach,
                 skill,
-                workspace,
                 user,
                 always,
                 frontload,
@@ -150,7 +136,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             plugin_id,
             reach,
             skill,
-            workspace,
             always,
             frontload,
             user,
@@ -158,7 +143,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             let set = Set {
                 reach,
                 skill,
-                workspace,
                 user,
                 always,
                 frontload,
@@ -170,7 +154,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
             plugin_id,
             reach,
             skill,
-            workspace,
             user,
         } => {
             client
@@ -179,7 +162,7 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
                     &plugin_id,
                     reach.into(),
                     skill.as_deref(),
-                    workspace.as_deref(),
+                    None,
                     user.map(|id| id.to_string()).as_deref(),
                 )
                 .await?;
@@ -218,7 +201,6 @@ pub async fn run(client: &MoatClient, action: PluginAction, json: bool) -> Resul
 struct Set {
     reach: Reach,
     skill: Option<String>,
-    workspace: Option<String>,
     /// Whose personal record. `None` is the caller's own, which is the only one
     /// anybody but an administrator may write.
     user: Option<uuid::Uuid>,
@@ -239,7 +221,7 @@ async fn set_activation(
         // `None` is the caller's own record, which is what `--reach personal`
         // reads as when nobody is named.
         user_id: set.user,
-        workspace_id: set.workspace,
+        workspace_id: None,
         enabled: set.enabled,
         always: set.always,
         frontload: set.frontload,

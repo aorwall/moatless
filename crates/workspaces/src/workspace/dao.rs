@@ -7,7 +7,9 @@ use super::models::{
     CheckoutPlacementRow, ListedWorkspace, ScriptConfig, Workspace, WorkspaceRepo,
 };
 use moatless_core::db::DbPool;
+
 use moatless_types::access_control::ScopeContext;
+use moatless_workspace_types::config::DeclaredPlugins;
 
 /// The reads every Workspace consumer makes, answered by
 /// [`super::catalog::WorkspaceCatalog`].
@@ -25,6 +27,10 @@ pub(crate) trait WorkspaceDao: Send + Sync {
         &self,
         workspace_id: &str,
     ) -> Result<Option<Vec<ScriptConfig>>, sqlx::Error>;
+
+    /// The Workspace's declared `plugins`, unscoped: `None` when it declares
+    /// none or is gone. See [`moatless_workspace_types::config::WorkspaceConfig::plugins`].
+    fn declared_plugins(&self, workspace_id: &str) -> Option<DeclaredPlugins>;
 
     /// Fetch a declared workspace by id or a previous id, filtered by the
     /// caller's ACL scope. Returns `None` when none is declared or it is

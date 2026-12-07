@@ -208,7 +208,7 @@ startup, so a change applies after a redeploy.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `previousIds` (old ids that still resolve to it), `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `nodeSelector` and `githubPolicy`. An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
+| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `previousIds` (old ids that still resolve to it), `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `nodeSelector`, `githubPolicy` and `plugins` (the plugin skills its tasks get, replacing the defaults; see `docs/guides/workspaces-and-sandboxes.md`). An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
 | `workspaceDefaults` | The fields every derived default Workspace starts from | `{}` |
 | `workspaceSync.githubOrgs` | GitHub organizations whose repositories are registered as global repositories every ten minutes; one the listing leaves out is soft-deleted only once GitHub confirms it archived, renamed, transferred or deleted | `[]` |
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |

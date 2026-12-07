@@ -26,6 +26,7 @@ use crate::workspace::catalog::{CatalogWorkspace, WorkspaceCatalog};
 use crate::workspace::credentials::WorkspaceCredentialService;
 use crate::workspace::dao::WorkspaceDao;
 use crate::workspace::models::Workspace;
+use moatless_workspace_types::config::DeclaredPlugins;
 
 /// The catalog, repository and plugin stores behind the `WorkspaceResolver`
 /// port.
@@ -53,22 +54,28 @@ impl WorkspaceProjection {
         }
     }
 
-    /// The registered plugins an activation record for `user_id` in
-    /// `workspace_id` names, global records included.
+    /// The registered plugins `declared` names, or without it those an
+    /// activation record for `user_id` names, global records included.
     async fn activated_plugins(
         &self,
         user_id: Uuid,
-        workspace_id: &str,
+        declared: Option<&DeclaredPlugins>,
     ) -> Result<Vec<Plugin>, StoreError> {
         let store = self.plugins.store();
-        let rows = store
-            .list_activations_for(Some(user_id), Some(workspace_id))
-            .await
-            .map_err(|e| StoreError::with_source("list plugin activations", e))?;
         let registered = store
             .list_all()
             .await
             .map_err(|e| StoreError::with_source("list plugins", e))?;
+        if let Some(declared) = declared {
+            return Ok(registered
+                .into_iter()
+                .filter(|p| declared.contains_key(&p.name))
+                .collect());
+        }
+        let rows = store
+            .list_activations_for(Some(user_id), None)
+            .await
+            .map_err(|e| StoreError::with_source("list plugin activations", e))?;
         Ok(registered
             .into_iter()
             .filter(|p| rows.iter().any(|r| r.plugin_id == p.id))
@@ -149,15 +156,16 @@ impl WorkspaceResolver for WorkspaceProjection {
         // stale snapshot deletes the skills upstream added since. Only plugins
         // a record here names; with no run-as identity there is no credential
         // to read a private plugin as.
+        let declared = self.workspaces.declared_plugins(workspace_id);
         if let (Some(sync), Some(user_id)) = (&self.plugin_sync, user_id) {
             sync.sync_live(
                 &Actor::of(user_id.to_string()).on_workspace(Some(workspace_id)),
-                &self.activated_plugins(user_id, workspace_id).await?,
+                &self.activated_plugins(user_id, declared.as_ref()).await?,
             )
             .await;
         }
         let (picked, removed) =
-            activation::resolve_with_deselected_for(&self.plugins, user_id, Some(workspace_id))
+            activation::resolve_with_deselected_for(&self.plugins, user_id, declared.as_ref())
                 .await
                 .map_err(|e| StoreError::with_source("resolve plugin activations", e))?;
         Ok(PluginDeliveries {

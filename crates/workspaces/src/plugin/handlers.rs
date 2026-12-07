@@ -80,8 +80,8 @@ pub async fn list_plugin_skills(
     ))
 }
 
-/// The activation records that bear on one person for one plugin — global,
-/// theirs, and one Workspace's when `workspaceId` names one.
+/// The stored activation records that bear on one person for one plugin:
+/// global and theirs. A Workspace's are its Helm entry's `plugins`.
 ///
 /// The read half of the write endpoints below: without it, "turn off my
 /// override" and "the default is already off" look identical.
@@ -92,25 +92,21 @@ pub async fn list_plugin_skills(
     params(
         ("id" = String, Path, description = "Plugin ID"),
         ("userId" = Option<uuid::Uuid>, Query, description = "Whose records; omit for your own"),
-        ("workspaceId" = Option<String>, Query, description = "Also include this Workspace's records"),
     ),
     responses(
         (status = 200, description = "The records that apply to that person", body = Vec<ActivationResponse>),
         (status = 403, description = "Admin required for somebody else's records", body = moatless_types::http::ErrorBody),
-        (status = 404, description = "No such workspace", body = moatless_types::http::ErrorBody),
         (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
     )
 )]
 pub async fn list_plugin_activations(
     State(plugins): State<Arc<Plugins>>,
-    State(workspaces): State<Arc<Workspaces>>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<ActivationSubjectParams>,
 ) -> Result<Json<Vec<ActivationResponse>>, PluginError> {
     let rows = super::activation_access::list_plugin_activations(
         plugins.store(),
-        workspaces.store(),
         &auth.scope_context(),
         id,
         params,
@@ -149,10 +145,9 @@ pub use super::schemas::ActivationSubjectParams;
 
 /// Turn a plugin, or one skill inside it, on or off.
 ///
-/// The global default and somebody else's record need an administrator; one's
-/// own is anybody's; a Workspace's needs whoever the Workspace resolves for.
-/// Each reach wins over the one below it either direction, so this is how
-/// somebody escapes a default and how a Workspace adds one nobody turned on.
+/// Somebody else's record needs an administrator; one's own is anybody's.
+/// A personal record wins over the global default either direction, so this
+/// is how somebody escapes a default.
 #[utoipa::path(
     put,
     path = "/api/v1/plugins/{id}/activation",
@@ -161,22 +156,20 @@ pub use super::schemas::ActivationSubjectParams;
     request_body = SetActivationRequest,
     responses(
         (status = 200, description = "The stored record", body = ActivationResponse),
-        (status = 400, description = "A subject was named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
-        (status = 403, description = "Admin required for the global default or somebody else's record; control of the Workspace required for a workspace one", body = moatless_types::http::ErrorBody),
+        (status = 400, description = "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
+        (status = 403, description = "Admin required for somebody else's record", body = moatless_types::http::ErrorBody),
         (status = 404, description = "Not found", body = moatless_types::http::ErrorBody),
         (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
     )
 )]
 pub async fn set_plugin_activation(
     State(plugins): State<Arc<Plugins>>,
-    State(workspaces): State<Arc<Workspaces>>,
     auth: AuthUser,
     Path(id): Path<String>,
     Json(req): Json<SetActivationRequest>,
 ) -> Result<Json<ActivationResponse>, PluginError> {
     let stored = super::activation_access::set_plugin_activation(
         plugins.store(),
-        workspaces.store(),
         &auth.scope_context(),
         id,
         req,
@@ -198,26 +191,23 @@ pub async fn set_plugin_activation(
         ("reach" = ActivationReach, Query, description = "Whose record to clear"),
         ("skillName" = Option<String>, Query, description = "Omit to clear the whole-plugin record"),
         ("userId" = Option<uuid::Uuid>, Query, description = "Whose personal record; omit for your own"),
-        ("workspaceId" = Option<String>, Query, description = "Which Workspace's record; required with the workspace reach"),
     ),
     responses(
         (status = 204, description = "Cleared"),
-        (status = 400, description = "A subject was named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
-        (status = 403, description = "Admin required for the global default or somebody else's record; control of the Workspace required for a workspace one", body = moatless_types::http::ErrorBody),
+        (status = 400, description = "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to", body = moatless_types::http::ErrorBody),
+        (status = 403, description = "Admin required for somebody else's record", body = moatless_types::http::ErrorBody),
         (status = 404, description = "No such record", body = moatless_types::http::ErrorBody),
         (status = 500, description = "Internal error", body = moatless_types::http::ErrorBody)
     )
 )]
 pub async fn clear_plugin_activation(
     State(plugins): State<Arc<Plugins>>,
-    State(workspaces): State<Arc<Workspaces>>,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<ClearActivationParams>,
 ) -> Result<axum::http::StatusCode, PluginError> {
     super::activation_access::clear_plugin_activation(
         plugins.store(),
-        workspaces.store(),
         &auth.scope_context(),
         id,
         params,
@@ -228,9 +218,9 @@ pub async fn clear_plugin_activation(
 
 pub use super::schemas::ClearActivationParams;
 
-/// What one person actually gets, once global defaults, their own records, and
-/// — when `workspaceId` names one — that Workspace's are resolved against each
-/// other.
+/// What one person actually gets: global defaults and their own records
+/// resolved against each other, or when `workspaceId` names a Workspace that
+/// declares `plugins`, exactly those.
 ///
 /// The same read whoever it's asked about, so an administrator sees what a bot
 /// user's records add up to for the bot, not for themselves.
