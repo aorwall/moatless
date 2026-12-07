@@ -674,15 +674,31 @@ spec:
             initialDelaySeconds: 2
             periodSeconds: 5
             timeoutSeconds: 3
-          {{- if (and .Values.backend.containerSecurityContext .Values.backend.containerSecurityContext.readOnlyRootFilesystem) }}
+          {{- $readOnlyRoot := and .Values.backend.containerSecurityContext .Values.backend.containerSecurityContext.readOnlyRootFilesystem }}
+          {{- $secretRefs := include "moatless.secretRefNames" . | fromJsonArray }}
+          {{- if or $readOnlyRoot $secretRefs }}
           volumeMounts:
+            {{- if $readOnlyRoot }}
             - name: tmp
               mountPath: /tmp
+            {{- end }}
+            {{- range $i, $name := $secretRefs }}
+            - name: secret-ref-{{ $i }}
+              mountPath: /etc/moatless/secret-refs/{{ $name }}
+              readOnly: true
+            {{- end }}
           {{- end }}
-      {{- if (and .Values.backend.containerSecurityContext .Values.backend.containerSecurityContext.readOnlyRootFilesystem) }}
+      {{- if or $readOnlyRoot $secretRefs }}
       volumes:
+        {{- if $readOnlyRoot }}
         - name: tmp
           emptyDir: {}
+        {{- end }}
+        {{- range $i, $name := $secretRefs }}
+        - name: secret-ref-{{ $i }}
+          secret:
+            secretName: {{ $name }}
+        {{- end }}
       {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:

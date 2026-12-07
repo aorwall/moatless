@@ -38,6 +38,7 @@ pub mod proxy_rules;
 mod s3_config;
 mod sandbox_config;
 pub mod secret_keys;
+pub mod secret_ref;
 mod slack_config;
 
 pub mod change_feed;

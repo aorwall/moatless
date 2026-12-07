@@ -587,6 +587,10 @@ agent:
 # appears once with a listed value.
 # `upstream` is an https origin, or http to an in-cluster `*.svc.cluster.local`
 # Service.
+# `credential.secretRef: {name, key}` reads the credential from that
+# Secret in the backend's namespace, for every caller, instead of resolving
+# `credential.secret` from Moatless secrets; `secret` still names the key the
+# backend withholds from pods.
 # e.g. grafana: {upstream: https://grafana.example.com,
 #   credential: {secret: GRAFANA_TOKEN, inject: {style: bearer}},
 #   expose: {urlEnv: GRAFANA_URL, tokenEnv: GRAFANA_TOKEN},
@@ -1475,7 +1479,14 @@ sandboxProfiles:
   # `gatewayHost`, `clusterIp`, `proxyUrl` (without `dns: gateway`, unless
   # sealed), `relayUpstream` (with `services`), and `hostAliases` and
   # `caConfigMap` (with `routes`). Two zones on one gateway that name one
-  # route host must define it alike.
+  # route host must define it alike, except for `secrets`.
+  #
+  # A route's `secrets: [{key, secretRef: {name, key}, methods?, paths?}]`
+  # hands the zone's pods a `msk_` placeholder in env var `key`, which the
+  # gateway swaps for the value in a credential header on that host only.
+  # The Secret is in the backend's namespace and mounted into the backend, so
+  # a rotation applies without a restart. One key names one `secretRef` per
+  # zone, and it wins over a user's own network secret of that name.
   #
   # `egress.dns`: `none` (default) resolves nothing; `cluster` uses the
   # cluster DNS; `gateway` answers every outside name with the gateway's IP,

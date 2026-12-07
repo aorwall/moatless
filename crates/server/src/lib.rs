@@ -38,6 +38,7 @@ mod sandbox_access;
 pub mod sandbox_driver;
 mod sandbox_listener;
 pub mod secret_cli;
+mod secret_refs;
 pub mod service_proxy;
 pub(crate) mod source_control_policy;
 pub mod sse;

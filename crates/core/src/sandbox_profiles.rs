@@ -189,6 +189,23 @@ impl SandboxProfiles {
         Ok(())
     }
 
+    /// Refuses a route secret whose key `owned` claims, such as a reserved
+    /// runtime key or a key a service proxy brokers.
+    ///
+    /// Separate from [`Self::from_env`] because the key vocabularies live in
+    /// crates above this one.
+    pub fn check_route_secret_keys(&self, owned: impl Fn(&str) -> bool) -> Result<(), String> {
+        for (name, zone) in self.zones() {
+            if let Some(secret) = zone.route_secrets.iter().find(|s| owned(&s.key)) {
+                return Err(format!(
+                    "SANDBOX_PROFILES: {name} route secret {} on {} is a key the platform owns",
+                    secret.key, secret.host
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a signing route to `bucket`, the uploads bucket: its key scope
     /// is each task's own STS session, which a gateway signing as the zone's
     /// role would widen to every task's snapshot.
@@ -390,6 +407,23 @@ mod tests {
         assert!(err.contains("uploads bucket"), "{err}");
         assert!(profiles.refuse_signing_bucket(Some("other")).is_ok());
         assert!(profiles.refuse_signing_bucket(None).is_ok());
+    }
+
+    #[test]
+    fn a_route_secret_under_an_owned_key_is_refused() {
+        let profiles = with(
+            r#"{"team":{"serviceAccount":"t","zone":{
+                "gateway":"gw","gatewayHost":"g","clusterIp":"172.20.0.51","caConfigMap":"ca",
+                "hostAliases":["api.example.com"],
+                "routeSecrets":[{"host":"api.example.com","key":"OWNED","secretRef":{"name":"s","key":"K"}}]}}}"#,
+            "{}",
+        )
+        .unwrap();
+        let err = profiles
+            .check_route_secret_keys(|key| key == "OWNED")
+            .unwrap_err();
+        assert!(err.contains("team route secret OWNED"), "{err}");
+        assert!(profiles.check_route_secret_keys(|_| false).is_ok());
     }
 
     #[test]

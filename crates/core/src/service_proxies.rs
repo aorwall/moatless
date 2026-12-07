@@ -8,6 +8,7 @@ use std::time::Duration;
 use serde::Deserialize;
 
 use crate::proxy_rules::{Rule, RuleSet, RuleSpec};
+use crate::secret_ref::SecretRef;
 
 /// How the backend presents a service's credential upstream.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
@@ -30,8 +31,13 @@ pub enum Injection {
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ServiceCredential {
-    /// The secret key, resolved per task like any other secret.
+    /// The secret key, resolved per task like any other secret unless
+    /// [`Self::secret_ref`] names where its value lives.
     pub secret: String,
+    /// The Kubernetes Secret that holds the value for every task, read in
+    /// place of the per-task secret of [`Self::secret`].
+    #[serde(default)]
+    pub secret_ref: Option<SecretRef>,
     pub inject: Injection,
 }
 
@@ -244,6 +250,9 @@ fn definition(name: &str, spec: DefinitionSpec) -> Result<ServiceProxy, String> 
             spec.credential.secret
         ));
     }
+    if let Some(reference) = &spec.credential.secret_ref {
+        reference.check().map_err(|e| format!("credential.{e}"))?;
+    }
     match &spec.credential.inject {
         Injection::Header { name, .. } if name.is_empty() || name.contains(':') => {
             return Err("inject.name is not a header name".to_string());
@@ -315,7 +324,7 @@ fn upstream_origin(raw: &str) -> Result<String, String> {
     })
 }
 
-fn is_env_name(key: &str) -> bool {
+pub(crate) fn is_env_name(key: &str) -> bool {
     !key.is_empty()
         && !key.starts_with(|c: char| c.is_ascii_digit())
         && key
@@ -476,5 +485,24 @@ mod tests {
         let json = serde_json::json!({ "grafana": grafana(), "grafana-two": grafana() });
         let err = ServiceProxies::parse(Some(&json.to_string())).unwrap_err();
         assert!(err.contains("named by both"), "{err}");
+    }
+    #[test]
+    fn a_credential_may_name_a_secret_ref_and_a_bad_one_is_refused() {
+        let with_ref = |name: &str| {
+            let mut service = grafana();
+            service["credential"]["secretRef"] =
+                serde_json::json!({ "name": name, "key": "GRAFANA_TOKEN" });
+            service
+        };
+        let parsed = parse_one(with_ref("moatless-network-secrets")).unwrap();
+        let credential = &parsed.get("grafana").unwrap().credential;
+        assert_eq!(
+            credential.secret_ref.as_ref().map(|r| r.name.as_str()),
+            Some("moatless-network-secrets")
+        );
+        assert_eq!(credential.secret, "GRAFANA_TOKEN");
+
+        let err = parse_one(with_ref("..")).unwrap_err();
+        assert!(err.contains("credential.secretRef name"), "{err}");
     }
 }

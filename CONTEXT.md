@@ -113,7 +113,9 @@ _Avoid_: access profile, network profile (the pod label only)
 **Service proxy**:
 An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
 `http://127.0.0.1:7781/{name}` through the backend, which checks the request
-against the definition's rules and injects the credential. An
+against the definition's rules and injects the credential: the run-as
+identity's secret, or for every caller the Kubernetes Secret key its
+`credential.secretRef` names. An
 `availability: all` service is on in every Workspace; a `granted` one only in a
 Workspace that lists it in `services` and whose `workspaces` entry lists it too.
 A rule naming `serviceAccounts` or `users` applies only to a pod running as one
@@ -149,7 +151,8 @@ route credentials itself, so the Sandbox holds none. The backend checks each
 request against the caller pod's own zone, which must name that gateway.
 
 **Network secret**:
-A user or global secret bound to hosts (`allowedHosts`), and optionally to
+A secret a pod may only send to given hosts: a **Route secret**, or a user or
+global secret bound to hosts (`allowedHosts`), and optionally to
 methods (`allowedMethods`) and path prefixes (`allowedPaths`). A pod holds a
 placeholder, `msk_<KEY>_<mac>`, valid only for its own Sandbox. The **Zone
 gateway**'s check puts the value in place of the placeholder in a credential
@@ -162,6 +165,13 @@ person binds a secret; a sandbox token cannot bind one, change such a secret,
 or write a global secret. No secret is bound to a GitHub or model API host, and none
 holds a GitHub token or Anthropic key under a key the backend does not strip.
 _Avoid_: proxied secret (that is a **Service proxy**'s credential)
+
+**Route secret**:
+A **Network secret** a deployment declares on a zone route (`routes[].secrets`
+in the chart): an env var name, a `secretRef` to a Kubernetes Secret key the
+backend mounts, and optionally methods and paths. Every pod in the zone gets
+its placeholder, and the zone's route secret wins over a user's own secret of
+that key. The value never enters the database.
 
 **Org sync**:
 The backend job that registers every repository of a configured GitHub

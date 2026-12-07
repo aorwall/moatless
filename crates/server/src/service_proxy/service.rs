@@ -15,6 +15,7 @@ use tracing::warn;
 
 use super::access::ServiceAccess;
 use crate::proxy::caller::{SandboxCallers, SandboxScope};
+use crate::secret_refs::SecretRefs;
 
 /// Why a request was answered without reaching the upstream. Each message is
 /// returned to the tool, so it names the setting that would change it.
@@ -88,6 +89,7 @@ pub struct ServiceProxyGateway {
     workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
     secrets: Arc<dyn SecretResolver>,
     clients: HashMap<String, reqwest::Client>,
+    secret_refs: SecretRefs,
     /// Where each request's Task access decision is logged; `None` logs none.
     task_access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
@@ -130,8 +132,15 @@ impl ServiceProxyGateway {
             workspace_credentials,
             secrets,
             clients,
+            secret_refs: SecretRefs::mounted(),
             task_access: None,
         }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn with_secret_refs(mut self, secret_refs: SecretRefs) -> Self {
+        self.secret_refs = secret_refs;
+        self
     }
 
     /// Log each request's Task access decision through `task_access`.
@@ -257,12 +266,22 @@ impl ServiceProxyGateway {
         )))
     }
 
-    /// The secret `service` presents for `scope`'s run-as identity.
+    /// The secret `service` presents for `scope`'s run-as identity, or the
+    /// deployment's own when its definition names a `secretRef`.
     async fn credential(
         &self,
         scope: &SandboxScope,
         service: &ServiceProxy,
     ) -> Result<String, ServiceProxyError> {
+        if let Some(reference) = &service.credential.secret_ref {
+            return self.secret_refs.read(reference).await.map_err(|e| {
+                warn!(error = %e, service = %service.name, secret = %reference.name, "Failed to read a service proxy's secretRef");
+                ServiceProxyError::NoCredential(format!(
+                    "The {} service proxy's secretRef {}/{} is not mounted into the backend",
+                    service.name, reference.name, reference.key
+                ))
+            });
+        }
         // An unreadable pin fails the request rather than falling back to the
         // actor's own secret, as `GetCredentials` refuses to.
         let pinned = resolve_workspace_credentials(

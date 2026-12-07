@@ -4,6 +4,7 @@
 //! secret is bound to. A valid placeholder anywhere else refuses the request
 //! rather than going out unchanged.
 
+use moatless_core::egress_zones::EgressZone;
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
@@ -23,6 +24,7 @@ use tokio::time::Instant;
 
 use super::service::{ZoneRequest, host_only};
 use crate::proxy::caller::SandboxScope;
+use crate::secret_refs::SecretRefs;
 
 /// How long a resolved secret is reused, so a changed value or binding takes
 /// effect within this long.
@@ -107,6 +109,9 @@ pub(crate) struct NetworkSecrets {
     task_token_keys: Option<TokenKeys>,
     /// By `(user, key)`. A miss is held too; an error is not.
     cache: Mutex<HashMap<(String, String), CacheEntry>>,
+    /// Route secret values, read per request rather than cached, so a
+    /// rotated Secret takes effect as soon as Kubernetes updates the mount.
+    secret_refs: SecretRefs,
 }
 
 impl NetworkSecrets {
@@ -114,12 +119,14 @@ impl NetworkSecrets {
         secrets: Arc<dyn SecretResolver>,
         workspaces: Arc<dyn WorkspaceResolver>,
         task_token_keys: Option<TokenKeys>,
+        secret_refs: SecretRefs,
     ) -> Self {
         Self {
             secrets,
             workspaces,
             task_token_keys,
             cache: Mutex::new(HashMap::new()),
+            secret_refs,
         }
     }
 
@@ -143,6 +150,7 @@ impl NetworkSecrets {
     pub(crate) async fn swap(
         &self,
         scope: &SandboxScope,
+        zone: &EgressZone,
         request: &ZoneRequest,
     ) -> Result<Option<Swap>, SwapError> {
         outside_headers(request)?;
@@ -180,7 +188,7 @@ impl NetworkSecrets {
                     });
                 }
                 let secret = self
-                    .lookup(actor.user_id(), key)
+                    .resolve(zone, actor.user_id(), key, request)
                     .await?
                     .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))?;
                 bound_to(key, &secret, request)?;
@@ -234,6 +242,50 @@ impl NetworkSecrets {
                 verify_network_secret_placeholder(secret, &scope.sandbox, placeholder)
             })
             .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))
+    }
+
+    /// The secret that answers `key` on `request`: a route secret of `zone`
+    /// wins over `user`'s own network secret of that key.
+    ///
+    /// A key the zone declares only on other routes is misused here rather
+    /// than falling back, so one placeholder never means two secrets.
+    async fn resolve(
+        &self,
+        zone: &EgressZone,
+        user: &str,
+        key: &str,
+        request: &ZoneRequest,
+    ) -> Result<Option<SecretValue>, SwapError> {
+        let mut declared = zone.route_secrets_for(key).peekable();
+        if declared.peek().is_none() {
+            return self.lookup(user, key).await;
+        }
+        let host = host_only(&request.host);
+        let route = declared
+            .find(|secret| secret.host.eq_ignore_ascii_case(host))
+            .ok_or_else(|| SwapError::Misuse {
+                key: key.to_string(),
+                target: request.host.clone(),
+            })?;
+        let value = self
+            .secret_refs
+            .read(&route.secret_ref)
+            .await
+            .map_err(|e| {
+                tracing::warn!(
+                    error = %e,
+                    key,
+                    secret = %route.secret_ref.name,
+                    "Failed to read a route secret"
+                );
+                SwapError::Lookup(key.to_string())
+            })?;
+        Ok(Some(SecretValue {
+            value,
+            allowed_hosts: vec![route.host.clone()],
+            allowed_methods: route.methods.clone(),
+            allowed_paths: route.paths.clone(),
+        }))
     }
 
     /// The secret that answers `key` for `user`, through the cache.

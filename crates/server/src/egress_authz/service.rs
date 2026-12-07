@@ -479,7 +479,7 @@ impl EgressAuthz {
         let swap = if request.forwarded() {
             super::network_secrets::Swap::default()
         } else {
-            self.swap_secrets(&name, scope, request).await?
+            self.swap_secrets(&name, zone, scope, request).await?
         };
         info!(
             proxy = "egress_zone",
@@ -547,11 +547,12 @@ impl EgressAuthz {
     async fn swap_secrets(
         &self,
         zone: &str,
+        egress: &EgressZone,
         scope: &SandboxScope,
         request: &ZoneRequest,
     ) -> Result<super::network_secrets::Swap, Refusal> {
         let outcome = match &self.network_secrets {
-            Some(secrets) => secrets.swap(scope, request).await,
+            Some(secrets) => secrets.swap(scope, egress, request).await,
             None => NetworkSecrets::refuse_any(request),
         };
         let label = match &outcome {

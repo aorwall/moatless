@@ -102,7 +102,10 @@ fn zones() -> SandboxProfiles {
     let profiles = format!(
         r#"{{"smoke":{{"serviceAccount":"s","zone":{{"gateway":"smoke","gatewayHost":"smoke-gateway",
             "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com"],
-            "caConfigMap":"ca","sealed":true}}}},
+            "caConfigMap":"ca","sealed":true,"routeSecrets":[
+              {{"host":"api.example.com","key":"EDSO_LIVE_API_KEY","secretRef":{{"name":"net","key":"LIVE"}}}},
+              {{"host":"api.example.com","key":"EDSO_TEST_API_KEY","secretRef":{{"name":"net","key":"TEST"}},"methods":["GET"]}},
+              {{"host":"api.example.com","key":"SHADOWED_KEY","secretRef":{{"name":"net","key":"SHADOW"}}}}]}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
         "team":{{"serviceAccount":"t","zone":{}}}}}"#,
@@ -577,6 +580,7 @@ use moatless_workspace_ports::MockWorkspaceResolver;
 use sandbox_proto::auth::network_secret_placeholder;
 
 use super::super::network_secrets::NetworkSecrets;
+use crate::secret_refs::SecretRefs;
 
 const TOKEN_SECRET: &str = "task-token-secret";
 /// In `TASK_TOKEN_PREVIOUS_SECRETS`: it verifies but no longer signs.
@@ -586,6 +590,13 @@ const PREVIOUS_TOKEN_SECRET: &str = "previous-task-token-secret";
 /// `GRAPHQL_KEY`, bound to `POST /graphql` there; the resolver may be read at
 /// most `reads` times.
 fn authz_with_secrets(reads: usize) -> EgressAuthz {
+    authz_with_secret_dir(reads, std::path::Path::new("/nonexistent"))
+}
+
+/// [`authz_with_secrets`] with the route secrets' Secrets mounted under `dir`.
+/// `user-1` also holds a `SHADOWED_KEY` of its own, which the zone's route
+/// secret of that key must win over.
+fn authz_with_secret_dir(reads: usize, dir: &std::path::Path) -> EgressAuthz {
     let mut secrets = MockSecretResolver::new();
     secrets
         .expect_plaintext_one()
@@ -600,6 +611,7 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
             Ok(match (user, key) {
                 ("user-1", "LINEAR_API_KEY") => Some(bound("lin_api_real", &[], &[])),
                 ("user-1", "GRAPHQL_KEY") => Some(bound("gql_real", &["POST"], &["/graphql"])),
+                ("user-1", "SHADOWED_KEY") => Some(bound("user_own", &[], &[])),
                 _ => None,
             })
         });
@@ -621,6 +633,7 @@ fn authz_with_secrets(reads: usize) -> EgressAuthz {
                 TOKEN_SECRET,
                 vec![PREVIOUS_TOKEN_SECRET.into()],
             )),
+            SecretRefs::under(dir),
         ))),
     )
 }
@@ -1226,4 +1239,114 @@ async fn a_route_reaches_the_load_balancer_because_the_gateway_sets_its_host() {
             .check(&request(SANDBOX_IP, "api.example.com", "/"))
             .await
     ));
+}
+
+/// The Secret `net` mounted under a temporary directory, holding the values of
+/// the `smoke` zone's route secrets.
+fn mounted_route_secrets() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().unwrap();
+    let net = dir.path().join("net");
+    std::fs::create_dir(&net).unwrap();
+    std::fs::write(net.join("LIVE"), "lk_live_real\n").unwrap();
+    std::fs::write(net.join("TEST"), "lk_test_real").unwrap();
+    std::fs::write(net.join("SHADOW"), "team_value").unwrap();
+    dir
+}
+
+#[tokio::test]
+async fn a_route_secret_is_swapped_on_its_route_from_the_mounted_secret() {
+    let dir = mounted_route_secrets();
+    let authz = authz_with_secret_dir(0, dir.path());
+    let request = with_bearer(
+        "api.example.com:443",
+        "/v1/whoami",
+        &placeholder("task-1", "EDSO_LIVE_API_KEY"),
+    );
+
+    assert_eq!(
+        authz.check(&request).await,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer lk_live_real".into())],
+            remove: vec![],
+        }
+    );
+}
+
+#[tokio::test]
+async fn two_route_secrets_on_one_host_are_each_swapped_by_their_own_placeholder() {
+    let dir = mounted_route_secrets();
+    let authz = authz_with_secret_dir(0, dir.path());
+    let request = with_bearer(
+        "api.example.com",
+        "/v1/whoami",
+        &placeholder("task-1", "EDSO_TEST_API_KEY"),
+    );
+
+    assert_eq!(
+        authz.check(&request).await,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer lk_test_real".into())],
+            remove: vec![],
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_route_secret_wins_over_the_users_own_secret_of_its_key() {
+    let dir = mounted_route_secrets();
+    let request = with_bearer(
+        "api.example.com",
+        "/",
+        &placeholder("task-1", "SHADOWED_KEY"),
+    );
+
+    // `reads: 0`: the user's own secret is never looked up.
+    let verdict = authz_with_secret_dir(0, dir.path()).check(&request).await;
+
+    assert_eq!(
+        verdict,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer team_value".into())],
+            remove: vec![],
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_route_secret_is_refused_off_its_route_and_outside_its_methods() {
+    let dir = mounted_route_secrets();
+    let authz = authz_with_secret_dir(0, dir.path());
+    let other_host = with_bearer(
+        "other.example.com",
+        "/",
+        &placeholder("task-1", "EDSO_LIVE_API_KEY"),
+    );
+    let mut post = with_bearer(
+        "api.example.com",
+        "/",
+        &placeholder("task-1", "EDSO_TEST_API_KEY"),
+    );
+    post.method = "POST".into();
+
+    for (request, target) in [(other_host, "other.example.com"), (post, "the method POST")] {
+        let (status, message) = denied(authz.check(&request).await);
+        assert_eq!(status, 403, "{message}");
+        assert!(
+            message.contains(&format!("not bound to {target}")),
+            "{message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn an_unreadable_route_secret_refuses_rather_than_sending_the_placeholder() {
+    let request = with_bearer(
+        "api.example.com",
+        "/",
+        &placeholder("task-1", "EDSO_LIVE_API_KEY"),
+    );
+
+    let verdict = authz_with_secrets(0).check(&request).await;
+
+    assert!(!allowed(verdict));
 }

@@ -40,6 +40,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let config = Config::from_env()?;
     moatless_sandbox_control::secrets::check_service_proxy_keys(&config.service_proxies.services)?;
+    moatless_sandbox_control::secrets::check_route_secret_keys(
+        &config.sandbox.profiles,
+        &config.service_proxies.services,
+    )?;
     info!(sandbox_namespace = %config.sandbox.namespace, "Starting Moatless Backend");
 
     // Root cancellation + the one supervisor that owns every long-lived task's
@@ -260,6 +264,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             app_state.secrets.clone(),
             app_state.workspace_resolver.clone(),
             config.sandbox.task_token_keys.clone(),
+            crate::secret_refs::SecretRefs::mounted(),
         )),
     ) {
         supervisor.supervise(

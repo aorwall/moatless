@@ -65,8 +65,9 @@ pub(crate) async fn fake_upstream(seen: Seen) -> String {
 }
 
 /// A `grafana` (availability `all`, bearer), a `keyed` (query-injected), a
-/// `gated` (availability `granted`) and a `zoned` (one rule, for one zone's
-/// relay only) service, all pointed at `upstream`.
+/// `gated` (availability `granted`), a `zoned` (one rule, for one zone's
+/// relay only) and a `referenced` (credential from a mounted `secretRef`)
+/// service, all pointed at `upstream`.
 fn services(upstream: &str) -> Arc<ServiceProxies> {
     let json = serde_json::json!({
         "grafana": {
@@ -101,11 +102,21 @@ fn services(upstream: &str) -> Arc<ServiceProxies> {
             "credential": { "secret": "ZONED_TOKEN", "inject": { "style": "bearer" } },
             "availability": "all",
             "rules": [{ "methods": ["GET"], "path": "/**", "zones": ["smoke"] }]
+        },
+        "referenced": {
+            "upstream": "https://referenced.example.com",
+            "credential": {
+                "secret": "REFERENCED_TOKEN",
+                "secretRef": { "name": "service-creds", "key": "TOKEN" },
+                "inject": { "style": "bearer" }
+            },
+            "availability": "all",
+            "rules": [{ "methods": ["GET"], "path": "/**" }]
         }
     });
     // Two services sharing a secret is refused by the parser, so each is parsed
     // on its own before both are pointed at the local upstream.
-    let parsed: Vec<_> = ["grafana", "keyed", "gated", "zoned"]
+    let parsed: Vec<_> = ["grafana", "keyed", "gated", "zoned", "referenced"]
         .iter()
         .flat_map(|name| {
             let one = serde_json::json!({ *name: json[*name].clone() });
@@ -450,6 +461,35 @@ async fn no_resolvable_secret_is_a_424_naming_the_key_and_the_identity() {
     assert!(
         body.contains("GRAFANA_TOKEN") && body.contains("user-1"),
         "{body}"
+    );
+}
+
+#[tokio::test]
+async fn a_secret_ref_credential_is_read_from_its_mount_over_any_database_secret() {
+    let seen = Seen::default();
+    let upstream = fake_upstream(Arc::clone(&seen)).await;
+    let dir = tempfile::tempdir().unwrap();
+    let secrets = [("REFERENCED_TOKEN", "database-value")];
+    let unmounted = gateway(&upstream, &[], &secrets)
+        .with_secret_refs(crate::secret_refs::SecretRefs::under(dir.path()));
+    let response = send(&unmounted, "referenced", Method::GET, "/x", "").await;
+    assert_eq!(response.status(), StatusCode::FAILED_DEPENDENCY);
+    assert!(text(response).await.contains("service-creds/TOKEN"));
+    assert!(seen.lock().unwrap().is_empty());
+
+    std::fs::create_dir(dir.path().join("service-creds")).unwrap();
+    std::fs::write(
+        dir.path().join("service-creds").join("TOKEN"),
+        "mounted-value\n",
+    )
+    .unwrap();
+    let mounted = gateway(&upstream, &[], &secrets)
+        .with_secret_refs(crate::secret_refs::SecretRefs::under(dir.path()));
+    let response = send(&mounted, "referenced", Method::GET, "/x", "").await;
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        seen.lock().unwrap()[0].1.as_deref(),
+        Some("Bearer mounted-value")
     );
 }
 

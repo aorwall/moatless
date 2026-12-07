@@ -546,9 +546,34 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- end }}
 {{- $aliases := list }}
 {{- $signing := list }}
+{{- $routeSecrets := list }}
 {{- range $zoneRoutes }}
 {{- $r := deepCopy . }}
 {{- $aliases = append $aliases $r.host }}
+{{- /* A route's secrets are the zone's, not the gateway's: two zones may forward one host with different keys. */}}
+{{- range $r.secrets | default list }}
+{{- $key := required (printf "sandboxProfiles.profiles.%s.egress route %s: a secrets entry needs key, the placeholder's env var name" $name $r.host) .key | toString }}
+{{- if not (regexMatch "^[A-Z_][A-Z0-9_]*$" $key) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: secret key %q is not an env var name (upper-case letters, digits and _)" $name $r.host $key) }}
+{{- end }}
+{{- $ref := required (printf "sandboxProfiles.profiles.%s.egress route %s secret %s needs secretRef: the Kubernetes Secret name and data key that hold its value" $name $r.host $key) .secretRef }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString $ref.name)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s: secretRef.name %q is not a Kubernetes Secret name" $name $r.host $key (toString $ref.name)) }}
+{{- end }}
+{{- range $routeSecrets }}
+{{- if and (eq .key $key) (eq .host $r.host) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s declares secret %s twice: one entry holds its methods and paths" $name $r.host $key) }}
+{{- end }}
+{{- if and (eq .key $key) (ne (toJson .secretRef) (toJson $ref)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress: route secret %s names two secretRefs; a zone's key holds one value" $name $key) }}
+{{- end }}
+{{- end }}
+{{- $one := dict "host" $r.host "key" $key "secretRef" (dict "name" $ref.name "key" $ref.key) }}
+{{- with .methods }}{{ $_ := set $one "methods" . }}{{ end }}
+{{- with .paths }}{{ $_ := set $one "paths" . }}{{ end }}
+{{- $routeSecrets = append $routeSecrets $one }}
+{{- end }}
+{{- $_ := unset $r "secrets" }}
 {{- range $r.methods | default list }}
 {{- if not (regexMatch "^[A-Z]+$" (toString .)) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: methods entry %q is not an upper-case HTTP method" $name $r.host (toString .)) }}
@@ -581,6 +606,7 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- if not $same }}{{ $_ := set $g "routes" (append $g.routes $r) }}{{ end }}
 {{- end }}
 {{- if $signing }}{{ $_ := set $e "signingRoutes" $signing }}{{ end }}
+{{- if $routeSecrets }}{{ $_ := set $e "routeSecrets" $routeSecrets }}{{ end }}
 {{- if $aliases }}
 {{- $_ := set $e "hostAliases" ($aliases | uniq) }}
 {{- $_ := set $e "caConfigMap" $caConfigMap }}
@@ -612,6 +638,28 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- $_ := set .Values.egressZones "zones" $zones -}}
 {{- $_ := set .Values.egressZones "servedGateways" $gateways -}}
 {{- end -}}
+{{- end -}}
+
+{{/*
+The Secrets the backend mounts under /etc/moatless/secret-refs (the backend's
+`SECRET_REF_DIR`), as a sorted JSON list of names: every route secret's and
+service proxy credential's `secretRef.name`. The mount path is the contract.
+*/}}
+{{- define "moatless.secretRefNames" -}}
+{{- include "moatless.normalizeProfiles" . -}}
+{{- $names := list }}
+{{- range $zone := .Values.egressZones.zones | default dict }}
+{{- range $zone.routeSecrets | default list }}{{ $names = append $names .secretRef.name }}{{ end }}
+{{- end }}
+{{- range $name, $service := .Values.serviceProxies | default dict }}
+{{- with ($service.credential | default dict).secretRef }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString .name)) }}
+{{- fail (printf "serviceProxies.%s.credential.secretRef.name %q is not a Kubernetes Secret name" $name (toString .name)) }}
+{{- end }}
+{{- $names = append $names .name }}
+{{- end }}
+{{- end }}
+{{- $names | uniq | sortAlpha | toJson -}}
 {{- end -}}
 
 {{/*

@@ -222,6 +222,20 @@ pub fn check_service_proxy_keys(
     services.check_keys(|key| is_platform_owned_key(key) || is_proxied_credential_key(key))
 }
 
+/// Refuses a route secret whose key the platform owns or a service proxy
+/// brokers: the pod's credentials drop both, so its placeholder would never
+/// reach the pod.
+pub fn check_route_secret_keys(
+    profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
+    services: &moatless_core::service_proxies::ServiceProxies,
+) -> Result<(), String> {
+    profiles.check_route_secret_keys(|key| {
+        is_platform_owned_key(key)
+            || is_proxied_credential_key(key)
+            || services.brokering(key).is_some()
+    })
+}
+
 /// The GitHub token a task's run-as identity presents through the backend's
 /// GitHub proxy. The preflight resolves here too, so a task it admits is one
 /// the proxy serves.

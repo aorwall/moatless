@@ -6,6 +6,9 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 
+use crate::secret_ref::SecretRef;
+use crate::service_proxies::is_env_name;
+
 /// The token the gateway `name` presents to the backend.
 ///
 /// Hex SHA-256 of `EGRESS_AUTHZ_TOKEN`, a newline and `name`, as the chart's
@@ -80,6 +83,56 @@ pub struct EgressZone {
     /// The routes whose requests the gateway signs with the zone's AWS role.
     #[serde(default)]
     pub signing_routes: Vec<SigningRoute>,
+    /// The network secrets declared on the zone's routes, one entry per route
+    /// and key, as the chart derives them from a route's `secrets`.
+    #[serde(default)]
+    pub route_secrets: Vec<RouteSecret>,
+}
+
+/// A network secret declared on one route: the zone's pods hold a placeholder
+/// for [`Self::key`], which the gateway swaps for the value on that route.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct RouteSecret {
+    /// The route's host, one lowercase host.
+    pub host: String,
+    /// The env var the placeholder is set as.
+    pub key: String,
+    /// The Secret key that holds the value.
+    pub secret_ref: SecretRef,
+    /// Upper-case methods the value is sent with; empty is any.
+    #[serde(default)]
+    pub methods: Vec<String>,
+    /// Path prefixes the value is sent to, each matched at a `/` boundary;
+    /// empty is any.
+    #[serde(default)]
+    pub paths: Vec<String>,
+}
+
+impl RouteSecret {
+    fn check(&self) -> Result<(), String> {
+        let at = |what: String| format!("route secret {} on {}: {what}", self.key, self.host);
+        if !is_host_pattern(&self.host) || self.host.starts_with('.') {
+            return Err(at("the host is not one lowercase host".to_string()));
+        }
+        if !is_env_name(&self.key) {
+            return Err(at("the key is not an env var name".to_string()));
+        }
+        self.secret_ref.check().map_err(at)?;
+        if let Some(method) = self
+            .methods
+            .iter()
+            .find(|m| m.is_empty() || !m.bytes().all(|b| b.is_ascii_uppercase()))
+        {
+            return Err(at(format!(
+                "method `{method}` is not an upper-case HTTP method"
+            )));
+        }
+        if let Some(path) = self.paths.iter().find(|p| !p.starts_with('/')) {
+            return Err(at(format!("path `{path}` does not start with `/`")));
+        }
+        Ok(())
+    }
 }
 
 /// A route the gateway re-signs with AWS `SigV4`, as the chart derives it from
@@ -280,6 +333,49 @@ impl EgressZone {
             .any(|pattern| host_matches(pattern, host))
     }
 
+    /// The route secrets that answer `key`, one per route it is declared on.
+    pub fn route_secrets_for<'a>(&'a self, key: &'a str) -> impl Iterator<Item = &'a RouteSecret> {
+        self.route_secrets.iter().filter(move |s| s.key == key)
+    }
+
+    /// Refuses a route secret the gateway could never swap, or one key that
+    /// two routes would give two values.
+    fn check_route_secrets(&self) -> Result<(), String> {
+        for secret in &self.route_secrets {
+            secret.check()?;
+            // A secret on a host the gateway passes through by SNI reaches the
+            // upstream as its literal placeholder.
+            if !self.host_aliases.contains(&secret.host) {
+                return Err(format!(
+                    "route secret {} names {}, which is not one of the zone's routes",
+                    secret.key, secret.host
+                ));
+            }
+            if self
+                .route_secrets_for(&secret.key)
+                .filter(|other| other.host == secret.host)
+                .count()
+                > 1
+            {
+                return Err(format!(
+                    "route secret {} is declared twice on {}: one entry holds its methods and paths",
+                    secret.key, secret.host
+                ));
+            }
+            if let Some(other) = self
+                .route_secrets_for(&secret.key)
+                .find(|other| other.secret_ref != secret.secret_ref)
+            {
+                return Err(format!(
+                    "route secret {} has two secretRefs, on {} and {}: one placeholder \
+                     cannot stand for two values",
+                    secret.key, secret.host, other.host
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// Refuses a zone whose settings contradict each other.
     pub(crate) fn check(&self) -> Result<(), String> {
         if self.gateway_host.trim().is_empty() {
@@ -328,6 +424,7 @@ impl EgressZone {
         for route in &self.signing_routes {
             route.check()?;
         }
+        self.check_route_secrets()?;
         if let Some(pattern) = self.allowed_hosts.iter().find(|p| !is_host_pattern(p)) {
             return Err(format!(
                 "allowedHosts entry `{pattern}` is not a lowercase host or .suffix"
@@ -554,5 +651,78 @@ mod tests {
 
         let err = with(r#","observeUntil":"2026-12-15""#).unwrap_err();
         assert!(err.contains("observeUntil"), "{err}");
+    }
+    /// A zone that routes `api.example.com`, plus `secrets` as its route secrets.
+    fn with_route_secrets(secrets: &str) -> Result<EgressZone, String> {
+        with(&format!(
+            r#","hostAliases":["api.example.com"],"caConfigMap":"ca","routeSecrets":{secrets}"#
+        ))
+    }
+
+    #[test]
+    fn a_route_secret_on_a_route_parses_and_is_found_by_key() {
+        let zone = with_route_secrets(
+            r#"[{"host":"api.example.com","key":"LIVE_KEY","secretRef":{"name":"s","key":"LIVE"}},
+                {"host":"api.example.com","key":"TEST_KEY","secretRef":{"name":"s","key":"TEST"},"methods":["GET"],"paths":["/v1"]}]"#,
+        )
+        .unwrap();
+        assert_eq!(zone.route_secrets_for("TEST_KEY").count(), 1);
+        assert_eq!(zone.route_secrets_for("NONE").count(), 0);
+    }
+
+    #[test]
+    fn a_route_secret_off_the_zones_routes_is_refused() {
+        let err = with_route_secrets(
+            r#"[{"host":"other.example.com","key":"K","secretRef":{"name":"s","key":"K"}}]"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("not one of the zone's routes"), "{err}");
+    }
+
+    #[test]
+    fn one_key_with_two_secret_refs_is_refused() {
+        let err = zone(
+            r#"{"gateway":"g","gatewayHost":"g","clusterIp":"10.0.0.1","caConfigMap":"ca",
+                "hostAliases":["a.example.com","b.example.com"],
+                "routeSecrets":[{"host":"a.example.com","key":"K","secretRef":{"name":"s","key":"A"}},
+                                {"host":"b.example.com","key":"K","secretRef":{"name":"s","key":"B"}}]}"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("two secretRefs"), "{err}");
+    }
+
+    #[test]
+    fn one_key_declared_twice_on_one_host_is_refused() {
+        let err = with_route_secrets(
+            r#"[{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["GET"]},
+                {"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["POST"]}]"#,
+        )
+        .unwrap_err();
+        assert!(err.contains("declared twice"), "{err}");
+    }
+
+    #[test]
+    fn a_malformed_route_secret_is_refused() {
+        for (secret, expected) in [
+            (
+                r#"{"host":"api.example.com","key":"lower","secretRef":{"name":"s","key":"K"}}"#,
+                "env var name",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"..","key":"K"}}"#,
+                "secretRef name",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["get"]}"#,
+                "upper-case",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"paths":["v1"]}"#,
+                "start with",
+            ),
+        ] {
+            let err = with_route_secrets(&format!("[{secret}]")).unwrap_err();
+            assert!(err.contains(expected), "{expected}: {err}");
+        }
     }
 }
