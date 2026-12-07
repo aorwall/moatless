@@ -12,9 +12,9 @@ use tracing::{error, info, warn};
 use crate::files::uploads::fetch_uploads_for_messages;
 use crate::state::{SandboxState, TaskContext};
 use crate::writer_admission::WriterPermit;
+use moatless_types::message::is_slash_command;
 
 use super::handle::resolve_agent_harness;
-use super::harness::signal::is_slash_command;
 use super::harness::trajectory::{WriteTarget, session_text};
 use super::prompt::{PromptResponse, PromptToolName};
 use super::types::AgentStatus;
@@ -232,7 +232,8 @@ async fn dispatch_pending_messages_for_context(
     let Some(delivery) = deliveries.next() else {
         return;
     };
-    let deferred = deliveries.count();
+    let deferred =
+        usize::try_from(delivery.deferred_count).unwrap_or(usize::MAX) + deliveries.count();
 
     // Pre-fetch any attached uploaded files before invoking the agent so the
     // on-disk paths advertised in the prompt are valid by the time the agent
@@ -441,11 +442,10 @@ async fn dispatch_pending_messages_for_context(
             )
             .await;
             drop(dispatch_guard);
-            // Messages held back by the start_fresh split are now the only
-            // pending ones — re-dispatch them, but only once this batch is
-            // durably acked and not while the pod is shutting down.
+            // Held-back rows wait out the turn this batch opened, deliberately:
+            // fetched now, a mid-turn fetch would steer them into it.
             if acked && deferred > 0 {
-                schedule_dispatch(redelivery_state, redelivery_context).await;
+                dispatch_after_turn(&redelivery_state, &redelivery_context).await;
             }
         });
     }

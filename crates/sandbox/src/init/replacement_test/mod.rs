@@ -10,6 +10,7 @@
 mod backend;
 mod support;
 
+mod deferred_rows;
 mod job_prompts;
 mod joined_member;
 mod lost_commands;

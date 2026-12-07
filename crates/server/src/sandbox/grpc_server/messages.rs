@@ -354,6 +354,7 @@ pub(super) async fn get_pending_messages(
                 }
             }),
             max_budget_usd,
+            deferred_count: u32::try_from(delivery.deferred_count).unwrap_or(u32::MAX),
         })
         .collect();
 

@@ -146,12 +146,17 @@ impl ReplayBackend {
     }
 }
 
-/// Joins every pending row's uuid and text (`\n`-joined) into one delivery per
+/// Joins pending rows' uuids and text (`\n`-joined) into one delivery per
 /// fetch, mirroring `AgentPromptBuilder::build_pending_deliveries`.
 ///
-/// Does not model the real builder's stop at the first `start_fresh` row —
-/// honour that separately in a test that sets one.
+/// The batch ends at the first row with a nonzero `deferred_count`, standing in
+/// for the real builder's cut; the rows after it wait for the next fetch.
 fn coalesce(rows: Vec<PendingAgentDelivery>) -> Vec<PendingAgentDelivery> {
+    let cut = rows
+        .iter()
+        .position(|row| row.deferred_count > 0)
+        .map_or(rows.len(), |idx| idx + 1);
+    let rows = &rows[..cut];
     let Some(first) = rows.first() else {
         return Vec::new();
     };
