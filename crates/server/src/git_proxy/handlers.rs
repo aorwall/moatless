@@ -14,6 +14,7 @@ use tracing::{info, warn};
 use crate::git_proxy::body::WatchedBody;
 use crate::git_proxy::push_watch::PushWatch;
 use crate::git_proxy::service::{GitProxy, GitProxyError, Upstream};
+use crate::proxy::forward::basic_password;
 use crate::source_control_policy::push::{self, Commands, Parsed};
 use crate::source_control_policy::{self, Refusal, Request as PolicyRequest};
 
@@ -585,25 +586,6 @@ async fn failed_push(
         report,
     )
         .into_response()
-}
-
-/// The password half of an HTTP Basic header, which is where git puts a token.
-///
-/// The username is ignored: `moatless-git-cred.sh` answers `x-access-token`,
-/// and a person retrying a URL by hand types whatever they like.
-fn basic_password(headers: &HeaderMap) -> Option<String> {
-    use base64::Engine as _;
-
-    let encoded = headers
-        .get(header::AUTHORIZATION)?
-        .to_str()
-        .ok()?
-        .strip_prefix("Basic ")?;
-    let decoded = base64::engine::general_purpose::STANDARD
-        .decode(encoded.trim())
-        .ok()?;
-    let decoded = String::from_utf8(decoded).ok()?;
-    Some(decoded.split_once(':')?.1.to_string())
 }
 
 impl IntoResponse for GitProxyError {

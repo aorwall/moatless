@@ -241,9 +241,8 @@ mod tests {
     use axum::http::Request;
 
     /// Configurable [`UserTokenVerifier`] for exercising the `X-User-Token`
-    /// path of the auth extractor without minting real JWTs — the second
-    /// implementor of the port. `verify_user_auth_token` itself is covered in
-    /// `sandbox::jwt`.
+    /// path of the auth extractor without minting real JWTs. The backend's
+    /// `SandboxCallers` implementation is covered in its `proxy::caller`.
     enum StubOutcome {
         Ok { user_id: String, login: String },
         NotConfigured,

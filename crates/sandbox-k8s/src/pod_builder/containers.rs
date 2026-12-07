@@ -416,7 +416,9 @@ pub(super) fn build_sandbox_container(
             "BACKEND_API_URL",
             &format!(
                 "http://{}.{}.svc.cluster.local:{}",
-                config.sandbox.backend_service_host, config.sandbox.namespace, config.server.port
+                config.sandbox.backend_service_host,
+                config.sandbox.namespace,
+                config.server.sandbox_port.unwrap_or(config.server.port)
             ),
         ),
     ];

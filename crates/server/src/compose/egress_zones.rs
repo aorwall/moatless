@@ -40,11 +40,7 @@ pub(crate) fn egress_authz(
         );
         return None;
     };
-    let callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
-        ports.sandbox_graph.sandbox_ingress(),
-        ports.sandbox_graph.token_generations(),
-        config.sandbox.task_token_keys.clone(),
-    ));
+    let callers = ports.sandbox_callers.clone();
     let pods = Arc::new(CachedPods::new(Arc::new(K8sSandboxPods(k8s.clone()))));
     let ingress = Arc::new(IngressAddresses::new(
         authz.ingress_hosts.clone(),

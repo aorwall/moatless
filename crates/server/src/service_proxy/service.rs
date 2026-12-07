@@ -89,7 +89,7 @@ pub struct ServiceProxyGateway {
     secrets: Arc<dyn SecretResolver>,
     clients: HashMap<String, reqwest::Client>,
     /// Where each request's Task access decision is logged; `None` logs none.
-    pub(super) task_access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    task_access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
 /// Redirects are returned to the tool rather than followed, so the credential
@@ -141,6 +141,16 @@ impl ServiceProxyGateway {
     ) -> Self {
         self.task_access = task_access;
         self
+    }
+
+    /// Writes the decision-log line for a service-proxy request by `scope`,
+    /// whichever `gate` it reached.
+    pub(crate) async fn log_access(&self, gate: &'static str, scope: &SandboxScope) {
+        if let Some(access) = &self.task_access {
+            access
+                .log(gate, scope, moatless_access::Operation::ServiceProxy)
+                .await;
+        }
     }
 
     pub(super) fn client(&self, service: &str) -> Option<&reqwest::Client> {

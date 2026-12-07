@@ -209,11 +209,7 @@ impl AppState {
             config.auth.github_app_oauth().is_some(),
             config.auth.github_pats_disabled,
         );
-        let sandbox_callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
-            ports.sandbox_graph.sandbox_ingress(),
-            ports.sandbox_graph.token_generations(),
-            config.sandbox.task_token_keys.clone(),
-        ));
+        let sandbox_callers = ports.sandbox_callers.clone();
         let sandbox_accesses = crate::sandbox_access::SandboxAccesses::new(
             &config.sandbox.profiles,
             ports.sandbox_graph.sandbox_ingress(),

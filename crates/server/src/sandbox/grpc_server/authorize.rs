@@ -1,6 +1,5 @@
 //! The one verification layer every task-scoped RPC here goes through.
 
-use moatless_core::token_keys::TokenKeys;
 use std::sync::Arc;
 
 use tonic::{Request, Status};
@@ -11,6 +10,9 @@ use moatless_types::access_control::ScopeContext;
 use moatless_core::sandbox_jwt as jwt;
 use moatless_ports::identity::CommitIdentity;
 use moatless_tasks::task::operations::TaskCommands;
+
+use crate::proxy::caller::{CallerError, SandboxCallers};
+use crate::sandbox_access::SandboxAccesses;
 
 /// A resolved authorization to act on one task over the sandbox gRPC API.
 ///
@@ -61,36 +63,40 @@ pub struct SandboxAuthorizer {
     tasks: Option<Arc<TaskCommands>>,
     /// The platform-admin lookup behind the control gate.
     users: Option<Arc<dyn CommitIdentity>>,
-    /// The generation a token must carry. `None` refuses every token; only a
-    /// test harness builds the authorizer without one.
-    generations: Option<Arc<dyn jwt::TokenGenerations>>,
+    /// Where a granted call's decision-log line goes; `None` logs nothing, as
+    /// with no sealed profile.
+    accesses: Option<Arc<SandboxAccesses>>,
 }
 
-/// What a bearer token is verified against.
+/// What a bearer token is verified by.
 enum TokenKey {
-    Secret(TokenKeys),
-    /// No `TASK_TOKEN_SECRET`: every token is refused. `Config::validate`
-    /// refuses to boot without one, so only an unvalidated config lands here.
-    Missing,
+    /// Every token, its generation and its driver, refusing all of them in a
+    /// deployment with no `TASK_TOKEN_SECRET`.
+    Callers(Arc<SandboxCallers>),
     /// Every caller is trusted with a system-scope grant for the task it names.
     #[cfg(any(test, feature = "db-tests"))]
     DevBypass,
 }
 
 impl SandboxAuthorizer {
-    /// Production constructor: verify every token against `secret`.
-    pub(crate) fn enforcing(
-        keys: TokenKeys,
+    /// Production constructor: verify every token through `callers`.
+    pub(crate) fn new(
+        callers: Arc<SandboxCallers>,
         tasks: Option<Arc<TaskCommands>>,
         users: Option<Arc<dyn CommitIdentity>>,
-        generations: Option<Arc<dyn jwt::TokenGenerations>>,
     ) -> Self {
         Self {
-            key: TokenKey::Secret(keys),
+            key: TokenKey::Callers(callers),
             tasks,
             users,
-            generations,
+            accesses: None,
         }
+    }
+
+    /// Log each granted call's [`moatless_access::decide`] verdict to `accesses`.
+    pub(crate) fn with_access(mut self, accesses: Option<Arc<SandboxAccesses>>) -> Self {
+        self.accesses = accesses;
+        self
     }
 
     /// Test constructor: every request is trusted and mapped to a system-scope
@@ -104,26 +110,21 @@ impl SandboxAuthorizer {
             key: TokenKey::DevBypass,
             tasks,
             users,
-            generations: None,
+            accesses: None,
         }
     }
 
-    /// Select the mode from config: `Some(keys)` → enforcing, `None` →
-    /// refuse every token.
-    pub fn from_config(
-        keys: Option<TokenKeys>,
-        tasks: Option<Arc<TaskCommands>>,
-        users: Option<Arc<dyn CommitIdentity>>,
-        generations: Option<Arc<dyn jwt::TokenGenerations>>,
-    ) -> Self {
-        match keys {
-            Some(keys) => Self::enforcing(keys, tasks, users, generations),
-            None => Self {
-                key: TokenKey::Missing,
-                tasks,
-                users,
-                generations,
-            },
+    /// The verifier behind a token-bearing grant; the dev bypass checks no
+    /// generation, so it never asks.
+    #[allow(
+        clippy::unnecessary_wraps,
+        reason = "only a build with `DevBypass` returns the error"
+    )]
+    fn callers(&self) -> Result<&SandboxCallers, Status> {
+        match &self.key {
+            TokenKey::Callers(callers) => Ok(callers),
+            #[cfg(any(test, feature = "db-tests"))]
+            TokenKey::DevBypass => Err(Status::internal("Token generations not configured")),
         }
     }
 
@@ -137,13 +138,12 @@ impl SandboxAuthorizer {
         request: &Request<T>,
         allow_bootstrap: bool,
     ) -> Result<VerifiedToken, Status> {
-        let keys = match &self.key {
-            TokenKey::Secret(keys) => keys,
-            TokenKey::Missing => {
-                return Err(Status::unauthenticated(
-                    "Sandbox authentication is not configured (no TASK_TOKEN_SECRET)",
-                ));
-            }
+        #[allow(
+            clippy::infallible_destructuring_match,
+            reason = "a build with `DevBypass` has a second arm"
+        )]
+        let callers = match &self.key {
+            TokenKey::Callers(callers) => callers,
             #[cfg(any(test, feature = "db-tests"))]
             TokenKey::DevBypass => return Ok(VerifiedToken::DevBypass),
         };
@@ -158,12 +158,14 @@ impl SandboxAuthorizer {
             .strip_prefix("Bearer ")
             .ok_or_else(|| Status::unauthenticated("Invalid authorization format"))?;
 
-        let claims = if allow_bootstrap {
-            jwt::verify_bootstrap_or_user_token(token, keys)
-        } else {
-            jwt::verify_user_auth_token(token, keys)
-        }
-        .map_err(|e| Status::unauthenticated(format!("Invalid token: {e}")))?;
+        let claims = callers
+            .claims(token, allow_bootstrap)
+            .map_err(|e| match e {
+                CallerError::Upstream(e) => Status::unavailable(e),
+                CallerError::Unauthorized(_) | CallerError::SandboxGone => {
+                    Status::unauthenticated(e.to_string())
+                }
+            })?;
 
         if let Some(sandbox_id) = claims.sandbox_id.clone() {
             return Ok(VerifiedToken::SandboxBound { claims, sandbox_id });
@@ -203,12 +205,9 @@ impl SandboxAuthorizer {
     /// deliberately, leaving the write check alone to decide: refusing would
     /// lock out every token of a Sandbox no person owns.
     async fn require_driver(&self, grant: &TaskGrant) -> Result<(), Status> {
-        let generations = self
-            .generations
-            .as_deref()
-            .ok_or_else(|| Status::internal("Token generations not configured"))?;
-        let token_user = generations
-            .token_user(&grant.sandbox_id)
+        let token_user = self
+            .callers()?
+            .driver(&grant.sandbox_id)
             .await
             .map_err(|e| {
                 warn!(error = %e, sandbox_id = %grant.sandbox_id, "Failed to read the sandbox driver");
@@ -233,11 +232,8 @@ impl SandboxAuthorizer {
         grant: &TaskGrant,
         generation: i64,
     ) -> Result<(), Status> {
-        let generations = self
-            .generations
-            .as_deref()
-            .ok_or_else(|| Status::internal("Token generations not configured"))?;
-        jwt::check_generation(generations, &grant.sandbox_id, generation)
+        self.callers()?
+            .require_current(&grant.sandbox_id, generation)
             .await
             .map_err(|e| {
                 warn!(
@@ -306,7 +302,10 @@ impl SandboxAuthorizer {
         request_task_id: &str,
     ) -> Result<TaskGrant, Status> {
         let verified = self.verify_token(request, false)?;
-        self.resolve_grant(verified, request_task_id).await
+        let grant = self.resolve_grant(verified, request_task_id).await?;
+        self.record(request.extensions().get(), &grant, request_task_id)
+            .await;
+        Ok(grant)
     }
 
     /// Like [`authorize`](Self::authorize) but also accepts the bootstrap token
@@ -317,7 +316,37 @@ impl SandboxAuthorizer {
         request_task_id: &str,
     ) -> Result<TaskGrant, Status> {
         let verified = self.verify_token(request, true)?;
-        self.resolve_grant(verified, request_task_id).await
+        let grant = self.resolve_grant(verified, request_task_id).await?;
+        self.record(request.extensions().get(), &grant, request_task_id)
+            .await;
+        Ok(grant)
+    }
+
+    /// Writes the decision-log line for the call's `operation`, which
+    /// [`super::calls::mark`] named. Refuses nothing: the lockdown is
+    /// log-only for one release.
+    pub(super) async fn record(
+        &self,
+        operation: Option<&moatless_access::Operation>,
+        grant: &TaskGrant,
+        task_id: &str,
+    ) {
+        let (Some(accesses), Some(operation)) = (&self.accesses, operation) else {
+            return;
+        };
+        // `decide` permits every `Own` read and drive, so its line is a `debug`
+        // allow: skip the store read on the event stream unless it is shown.
+        let own = matches!(
+            operation,
+            moatless_access::Operation::ReadTask(moatless_access::Target::Own)
+                | moatless_access::Operation::DriveTask(moatless_access::Target::Own)
+        );
+        if own && !tracing::enabled!(target: moatless_access::DECISION_LOG, tracing::Level::DEBUG) {
+            return;
+        }
+        accesses
+            .log_sandbox("grpc", &grant.sandbox_id, task_id, *operation)
+            .await;
     }
 
     /// The DB-backed write gate: load the task through the caller's scoped read
@@ -583,9 +612,13 @@ mod tests {
         assert_eq!(grant.sandbox_id, "task-1");
     }
 
-    #[test]
-    fn without_a_secret_every_caller_is_refused() {
-        let authorizer = SandboxAuthorizer::from_config(None, None, None, None);
+    #[tokio::test]
+    async fn without_a_secret_every_caller_is_refused() {
+        let authorizer = SandboxAuthorizer::new(
+            callers(None, jwt::StaticTokenGenerations::default()),
+            None,
+            None,
+        );
         let mut request = Request::new(());
         request
             .metadata_mut()
@@ -610,16 +643,30 @@ mod tests {
         let users: Arc<dyn CommitIdentity> = Arc::new(users_regular());
         let mut task = task_fixture(Some("owner"));
         task.visibility = visibility;
-        SandboxAuthorizer::enforcing(
-            "secret".into(),
+        SandboxAuthorizer::new(
+            callers(
+                Some("secret".into()),
+                jwt::StaticTokenGenerations::one("task-1", generation, &uid(driver).to_string()),
+            ),
             Some(tasks_returning(Some(task))),
             Some(users),
-            Some(Arc::new(jwt::StaticTokenGenerations::one(
-                "task-1",
-                generation,
-                &uid(driver).to_string(),
-            ))),
         )
+    }
+
+    /// Callers whose Sandbox rows are never read: the authorizer asks them
+    /// only for claims, generations and drivers.
+    fn callers(
+        keys: Option<moatless_core::token_keys::TokenKeys>,
+        generations: jwt::StaticTokenGenerations,
+    ) -> Arc<SandboxCallers> {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+            .expect("lazy pool");
+        Arc::new(SandboxCallers::new(
+            moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
+            Arc::new(generations),
+            keys,
+        ))
     }
 
     fn sandbox_bound(user_id: &str, generation: i64) -> VerifiedToken {

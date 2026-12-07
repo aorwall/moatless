@@ -824,6 +824,13 @@ task, creating one, answering a message, a new outward message, memory
 at a scope, a record no task owns, or a credential.
 _Avoid_: action, capability
 
+**Sandbox listener**:
+The backend's HTTP port for a sandbox's task token alone (`SANDBOX_API_PORT`),
+which names each request's **Operation** from the route table
+`moatless_identity::auth::sandbox_routes::ROUTES`; a route with no entry is
+refused (today only logged). gRPC calls take theirs from `grpc_server::calls`.
+_Avoid_: sandbox port (the number, not the surface), internal API
+
 **Driver**:
 The person whose message started a Sandbox's current turn
 (`sandboxes.driver_user_id`; the owner while unset). The Sandbox acts

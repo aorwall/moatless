@@ -103,6 +103,10 @@ pub(super) async fn upload_transcript(
     // Verify the token up front (from metadata), but defer the task grant:
     // the task_id arrives in-band from the stream below.
     let verified = service.authorizer.verify_token(&request, false)?;
+    let operation = request
+        .extensions()
+        .get::<moatless_access::Operation>()
+        .copied();
 
     let Some(ref s3_client) = service.s3 else {
         return Err(Status::failed_precondition("S3 not configured"));
@@ -127,7 +131,11 @@ pub(super) async fn upload_transcript(
         ));
     }
 
-    service.authorizer.resolve_grant(verified, &task_id).await?;
+    let grant = service.authorizer.resolve_grant(verified, &task_id).await?;
+    service
+        .authorizer
+        .record(operation.as_ref(), &grant, &task_id)
+        .await;
 
     let bytes_received = data.len() as i64;
     let key = transcript_key(&service.transcript_s3_prefix, &task_id);

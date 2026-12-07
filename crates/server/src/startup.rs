@@ -277,6 +277,9 @@ pub fn spawn_grpc_server(
                 .max_decoding_message_size(limit)
                 .max_encoding_message_size(limit);
         if let Err(e) = tonic::transport::Server::builder()
+            .layer(tower::util::MapRequestLayer::new(
+                crate::sandbox::grpc_server::calls::mark,
+            ))
             .add_service(service)
             .serve_with_shutdown(addr, async move { cancel.cancelled().await })
             .await

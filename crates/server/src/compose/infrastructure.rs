@@ -301,13 +301,16 @@ pub fn grpc_service(
         }
     });
 
-    let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::from_config(
-        token_keys.clone(),
+    let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::new(
+        ports.sandbox_callers.clone(),
         tasks.clone(),
         users.clone(),
-        Some(ports.sandbox_graph.token_generations()
-            as Arc<dyn moatless_core::sandbox_jwt::TokenGenerations>),
-    );
+    )
+    .with_access(crate::sandbox_access::SandboxAccesses::new(
+        &config.sandbox.profiles,
+        ports.sandbox_graph.sandbox_ingress(),
+        ports.workspace_resolver.clone(),
+    ));
 
     BackendSandboxServiceImpl {
         events: Some(event_publisher),

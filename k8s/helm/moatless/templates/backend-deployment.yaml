@@ -87,6 +87,9 @@ spec:
             - containerPort: {{ .Values.backend.grpcPort | default 50051 }}
               name: grpc
               protocol: TCP
+            - containerPort: {{ .Values.backend.sandboxPort }}
+              name: sandbox
+              protocol: TCP
             {{- if .Values.egressZones.zones }}
             - containerPort: {{ .Values.egressZones.authz.port }}
               name: egress-authz
@@ -107,6 +110,8 @@ spec:
               value: "9090"
             - name: GRPC_PORT
               value: {{ .Values.backend.grpcPort | default 50051 | quote }}
+            - name: SANDBOX_API_PORT
+              value: {{ .Values.backend.sandboxPort | quote }}
             - name: SANDBOX_GRPC_PORT
               value: {{ .Values.kubernetes.sandboxGrpcPort | default 50052 | quote }}
             - name: K8S_COMPUTE_MODE

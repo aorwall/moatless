@@ -78,6 +78,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // receives ports from here rather than building its own.
     let s3_client = crate::compose::infrastructure::init_s3(&config).await;
     let ports: Ports = compose(db_pool.clone(), &config, s3_client.clone());
+    let sandbox_callers = ports.sandbox_callers.clone();
     crate::compose::adapter_config::prepare_declared_connections(
         &config,
         &ports,
@@ -734,6 +735,31 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     );
 
     // ── Serve ───────────────────────────────────────────────────────────
+    if let Some(port) = config.server.sandbox_port {
+        let sandbox_router =
+            crate::sandbox_listener::router(router.clone(), sandbox_callers.clone());
+        let listener = TcpListener::bind(SocketAddr::from(([0, 0, 0, 0], port))).await?;
+        info!(port, "Sandbox listener started");
+        let sandbox_cancel = cancel.clone();
+        supervisor.supervise(
+            "sandbox-listener",
+            // Fatal: every Kubernetes sandbox's `BACKEND_API_URL` names it.
+            Criticality::Fatal,
+            tokio::spawn(async move {
+                if let Err(e) = axum::serve(listener, sandbox_router.into_make_service())
+                    .with_graceful_shutdown(async move { sandbox_cancel.cancelled().await })
+                    .await
+                {
+                    tracing::error!(error = %e, "Sandbox listener failed");
+                }
+            }),
+        );
+    }
+    let router = if config.server.sandbox_port.is_some() {
+        crate::sandbox_listener::main_port(router, sandbox_callers)
+    } else {
+        router
+    };
     // The API server is the last supervised task; binding still fails startup
     // directly, but once it is serving its termination follows the same policy
     // as every other owned task.

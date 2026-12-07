@@ -335,6 +335,10 @@ pub struct ServerConfig {
     pub metrics_port: u16,
     /// gRPC port for sandbox communication (default: 50051)
     pub grpc_port: u16,
+    /// The port of the sandbox listener (`SANDBOX_API_PORT`), the HTTP surface
+    /// a Kubernetes sandbox's `BACKEND_API_URL` names. `None` binds no listener
+    /// and leaves sandboxes on `port`.
+    pub sandbox_port: Option<u16>,
     /// This replica's claim and lease identity: `HOSTNAME`, else unique per
     /// process. A restarted pod keeps its hostname and so releases its claims at
     /// once; the fallback is unique because a shared one lets replicas steal
@@ -660,6 +664,13 @@ impl Config {
                 port: env_or("PORT", 8080),
                 metrics_port: env_or("METRICS_PORT", 9090),
                 grpc_port: env_or("GRPC_PORT", 50051),
+                sandbox_port: env_opt("SANDBOX_API_PORT").and_then(|v| {
+                    v.parse()
+                        .inspect_err(|_| {
+                            tracing::warn!(value = %v, "Failed to parse SANDBOX_API_PORT; binding no sandbox listener");
+                        })
+                        .ok()
+                }),
                 worker_identity: env_opt("HOSTNAME")
                     .unwrap_or_else(|| format!("unknown-host-{}", uuid::Uuid::new_v4())),
             },
@@ -1201,6 +1212,7 @@ impl Config {
                 port: 8080,
                 metrics_port: 9090,
                 grpc_port: 50051,
+                sandbox_port: None,
                 worker_identity: "test-worker".into(),
             },
             sandbox_provider: SandboxProviderType::Kubernetes,

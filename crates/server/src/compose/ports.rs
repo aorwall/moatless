@@ -147,6 +147,9 @@ pub struct Ports {
     /// Verifies sandbox-issued user tokens behind a port, so the token secret
     /// and `sandbox::jwt` stay out of the auth handlers that consume it.
     pub token_verifier: Arc<dyn moatless_core::http_auth::UserTokenVerifier>,
+    /// Every way a sandbox reaches the backend takes its caller from here;
+    /// `token_verifier` is the same instance behind the REST port.
+    pub(crate) sandbox_callers: Arc<crate::proxy::caller::SandboxCallers>,
     /// The `secret_audit_events` trail `WorkspaceCredentialService` records its
     /// own writes to.
     pub secret_audits: Arc<SecretAudit>,
@@ -286,6 +289,11 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     // the workflow services.
     let task_graph = moatless_tasks::compose::task_graph(pool.clone());
     let sandbox_graph = moatless_sandbox_control::compose::sandbox_graph(pool.clone());
+    let sandbox_callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
+        sandbox_graph.sandbox_ingress(),
+        sandbox_graph.token_generations(),
+        config.sandbox.task_token_keys.clone(),
+    ));
 
     // The loops band's own construction root owns its stores; this process takes
     // the capabilities over them, and `AppState` builds the routing, sync and
@@ -383,10 +391,8 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
             config.connections.clone(),
         ))),
         credentials,
-        token_verifier: Arc::new(moatless_core::sandbox_jwt::JwtUserTokenVerifier::new(
-            config.sandbox.task_token_keys.clone(),
-            sandbox_graph.token_generations(),
-        )),
+        token_verifier: sandbox_callers.clone(),
+        sandbox_callers,
         secret_audits,
 
         secrets,

@@ -599,6 +599,7 @@ impl EgressAuthz {
                 "This backend serves no service proxies to egress zones".to_string(),
             ))
         })?;
+        services.log_access("zone_relay", scope).await;
         let rest = request.path.strip_prefix(PROXY_PREFIX).unwrap_or_default();
         let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
         let (service, path) = services

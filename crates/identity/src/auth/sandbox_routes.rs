@@ -1,0 +1,1001 @@
+//! The sandbox route table: the [`Operation`] each sandbox-reachable route
+//! attempts. A route with no entry has none, and a gate refuses it.
+//!
+//! `route-coverage` in `tooling/arch-rules` holds [`ROUTES`] to every
+//! operation in `openapi-specs.json` and every proxy route, so keep each entry
+//! a `route(method, path, rule)` call with literal strings.
+
+use Rule::{Memory, Op, Records, Task};
+use axum::http::Method;
+use moatless_access::{Area, MemoryScope, Operation, SourceControlProxy, Target};
+
+/// What an entry asks of the request it matched.
+#[derive(Debug, Clone, Copy)]
+enum Rule {
+    /// [`Operation::ReadTask`] or [`Operation::DriveTask`] by method.
+    Task,
+    Op(Operation),
+    /// [`Operation::Memory`] at the query's scope, writing by method.
+    Memory,
+    /// [`Operation::Deployment`] in an area, writing by method.
+    Records(Area),
+}
+
+/// One route: its method (`*` for any), its path as the router registers it,
+/// and its rule.
+#[derive(Debug)]
+pub struct Route {
+    method: &'static str,
+    path: &'static str,
+    rule: Rule,
+}
+
+const fn route(method: &'static str, path: &'static str, rule: Rule) -> Route {
+    Route { method, path, rule }
+}
+
+/// Path prefixes that never carry a sandbox token and so have no entry: an
+/// Artifact page's own token authenticates `/api/artifact-data`.
+pub const EXEMPT: &[&str] = &["/api/artifact-data/"];
+
+/// Every route a sandbox reaches the backend's HTTP surface by.
+pub const ROUTES: &[Route] = &[
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/cleanup", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/files/list", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/files/read", Task),
+    route(
+        "POST",
+        "/api/sandbox/v1/tasks/{task_id}/files/search-by-name",
+        Task,
+    ),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/files/tree", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/files/write", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/live-status", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/logs", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/provision", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/redeploy", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/resize", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/resources", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/restart", Task),
+    route("GET", "/api/sandbox/v1/tasks/{task_id}/status", Task),
+    route("POST", "/api/sandbox/v1/tasks/{task_id}/stop", Task),
+    route("GET", "/api/v1/adapters", Records(Area::Adapters)),
+    route(
+        "POST",
+        "/api/v1/adapters/forgejo/{host}/webhook",
+        Records(Area::Adapters),
+    ),
+    route(
+        "POST",
+        "/api/v1/adapters/github/webhook",
+        Records(Area::Adapters),
+    ),
+    route(
+        "POST",
+        "/api/v1/adapters/linear/webhook",
+        Records(Area::Adapters),
+    ),
+    route(
+        "POST",
+        "/api/v1/adapters/send",
+        Op(Operation::DirectMessage),
+    ),
+    route(
+        "POST",
+        "/api/v1/adapters/slack/webhook",
+        Records(Area::Adapters),
+    ),
+    route(
+        "POST",
+        "/api/v1/admin/settings/codex/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/admin/settings/codex/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "POST",
+        "/api/v1/admin/users/{user_id}/provider-tokens/codex",
+        Op(Operation::Credential),
+    ),
+    route(
+        "GET",
+        "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
+        Op(Operation::Credential),
+    ),
+    route(
+        "PUT",
+        "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
+        Op(Operation::Credential),
+    ),
+    route("GET", "/api/v1/agents", Records(Area::Agents)),
+    route(
+        "GET",
+        "/api/v1/artifacts/{artifact_id}",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "GET",
+        "/api/v1/artifacts/{artifact_id}/records",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "POST",
+        "/api/v1/artifacts/{artifact_id}/records",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "PUT",
+        "/api/v1/artifacts/{artifact_id}/visibility",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "GET",
+        "/api/v1/artifacts/{artifact_id}/{version}",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "POST",
+        "/api/v1/artifacts/{artifact_id}/{version}/fork",
+        Records(Area::Artifacts),
+    ),
+    route(
+        "POST",
+        "/api/v1/auth/api-key/session",
+        Op(Operation::Credential),
+    ),
+    route("GET", "/api/v1/auth/api-keys", Op(Operation::Credential)),
+    route("POST", "/api/v1/auth/api-keys", Op(Operation::Credential)),
+    route(
+        "DELETE",
+        "/api/v1/auth/api-keys/{key_id}",
+        Op(Operation::Credential),
+    ),
+    route("POST", "/api/v1/auth/logout", Op(Operation::Credential)),
+    route("POST", "/api/v1/auth/logout-all", Op(Operation::Credential)),
+    route("GET", "/api/v1/auth/me", Records(Area::Account)),
+    route("GET", "/api/v1/auth/mode", Op(Operation::Credential)),
+    route(
+        "POST",
+        "/api/v1/auth/pairing-codes",
+        Op(Operation::Credential),
+    ),
+    route("PUT", "/api/v1/auth/password", Op(Operation::Credential)),
+    route(
+        "POST",
+        "/api/v1/auth/password/login",
+        Op(Operation::Credential),
+    ),
+    route("GET", "/api/v1/auth/verify", Op(Operation::Credential)),
+    route(
+        "POST",
+        "/api/v1/decisions/pick",
+        Op(Operation::ThirdPartyModel),
+    ),
+    route("GET", "/api/v1/feature-flags", Records(Area::Account)),
+    route("GET", "/api/v1/feedback", Records(Area::Feedback)),
+    route("POST", "/api/v1/feedback", Records(Area::Feedback)),
+    route(
+        "PATCH",
+        "/api/v1/feedback/{feedback_id}/status",
+        Records(Area::Feedback),
+    ),
+    route(
+        "POST",
+        "/api/v1/github/external-events",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "POST",
+        "/api/v1/github/repos/{owner}/{repo}/issues/{number}/comments",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "POST",
+        "/api/v1/github/repos/{owner}/{repo}/pulls",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "POST",
+        "/api/v1/github/repos/{owner}/{repo}/pulls/{number}/bind",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "POST",
+        "/api/v1/github/repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "POST",
+        "/api/v1/linear/graphql",
+        Records(Area::Integrations),
+    ),
+    route("GET", "/api/v1/linear/issues", Records(Area::Integrations)),
+    route("POST", "/api/v1/linear/issues", Records(Area::Integrations)),
+    route(
+        "GET",
+        "/api/v1/linear/issues/{id}",
+        Records(Area::Integrations),
+    ),
+    route(
+        "PATCH",
+        "/api/v1/linear/issues/{id}",
+        Records(Area::Integrations),
+    ),
+    route(
+        "POST",
+        "/api/v1/linear/issues/{id}/comments",
+        Records(Area::Integrations),
+    ),
+    route(
+        "POST",
+        "/api/v1/linear/issues/{id}/labels",
+        Records(Area::Integrations),
+    ),
+    route(
+        "POST",
+        "/api/v1/linear/issues/{id}/relations",
+        Records(Area::Integrations),
+    ),
+    route("GET", "/api/v1/linear/lookup", Records(Area::Integrations)),
+    route("GET", "/api/v1/loops", Records(Area::Loops)),
+    route("GET", "/api/v1/loops/{id}", Records(Area::Loops)),
+    route("POST", "/api/v1/loops/{id}/run", Records(Area::Loops)),
+    route("GET", "/api/v1/loops/{id}/tasks", Records(Area::Loops)),
+    route(
+        "POST",
+        "/api/v1/messages/{message_id}/reactions",
+        Op(Operation::AnswerMessage),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/messages/{message_id}/reactions/{emoji}",
+        Op(Operation::AnswerMessage),
+    ),
+    route(
+        "POST",
+        "/api/v1/messages/{message_id}/reply",
+        Op(Operation::AnswerMessage),
+    ),
+    route("GET", "/api/v1/plugins", Records(Area::Plugins)),
+    route("GET", "/api/v1/plugins/effective", Records(Area::Plugins)),
+    route(
+        "PUT",
+        "/api/v1/plugins/{id}/activation",
+        Records(Area::Plugins),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/plugins/{id}/activation",
+        Records(Area::Plugins),
+    ),
+    route(
+        "GET",
+        "/api/v1/plugins/{id}/activations",
+        Records(Area::Plugins),
+    ),
+    route("GET", "/api/v1/plugins/{id}/skills", Records(Area::Plugins)),
+    route("GET", "/api/v1/repositories", Records(Area::Repositories)),
+    route("POST", "/api/v1/repositories", Records(Area::Repositories)),
+    route(
+        "GET",
+        "/api/v1/repositories/owners/{provider}/{host}/{owner}",
+        Records(Area::Repositories),
+    ),
+    route(
+        "GET",
+        "/api/v1/repositories/{repository_id}",
+        Records(Area::Repositories),
+    ),
+    route(
+        "PUT",
+        "/api/v1/repositories/{repository_id}",
+        Records(Area::Repositories),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/repositories/{repository_id}",
+        Records(Area::Repositories),
+    ),
+    route(
+        "GET",
+        "/api/v1/repositories/{repository_id}/pull-requests",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
+        "POST",
+        "/api/v1/repositories/{repository_id}/pull-requests",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
+        "GET",
+        "/api/v1/repositories/{repository_id}/pull-requests/{number}",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
+        "PATCH",
+        "/api/v1/repositories/{repository_id}/pull-requests/{number}",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
+        "POST",
+        "/api/v1/repositories/{repository_id}/pull-requests/{number}/comments",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
+        "POST",
+        "/api/v1/repositories/{repository_id}/sync-config",
+        Records(Area::Repositories),
+    ),
+    route("GET", "/api/v1/secrets", Records(Area::Secrets)),
+    route("PUT", "/api/v1/secrets", Records(Area::Secrets)),
+    route("GET", "/api/v1/secrets/{id}", Records(Area::Secrets)),
+    route("DELETE", "/api/v1/secrets/{id}", Records(Area::Secrets)),
+    route("PATCH", "/api/v1/secrets/{id}", Records(Area::Secrets)),
+    route(
+        "GET",
+        "/api/v1/secrets/{key}/placeholder",
+        Records(Area::Secrets),
+    ),
+    route(
+        "GET",
+        "/api/v1/settings/codex/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "PUT",
+        "/api/v1/settings/codex/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/settings/codex/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "POST",
+        "/api/v1/settings/codex/login/poll",
+        Op(Operation::Credential),
+    ),
+    route(
+        "POST",
+        "/api/v1/settings/codex/login/start",
+        Op(Operation::Credential),
+    ),
+    route(
+        "GET",
+        "/api/v1/settings/forgejo/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/settings/forgejo/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "GET",
+        "/api/v1/settings/forgejo/instances",
+        Records(Area::Account),
+    ),
+    route(
+        "PUT",
+        "/api/v1/settings/forgejo/pat",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/settings/forgejo/pat",
+        Op(Operation::Credential),
+    ),
+    route(
+        "GET",
+        "/api/v1/settings/github/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/settings/github/config",
+        Op(Operation::Credential),
+    ),
+    route(
+        "PUT",
+        "/api/v1/settings/github/pat",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/settings/github/pat",
+        Op(Operation::Credential),
+    ),
+    route("GET", "/api/v1/tags", Records(Area::Tags)),
+    route(
+        "GET",
+        "/api/v1/tasks",
+        Op(Operation::ReadTask(Target::Other)),
+    ),
+    route("POST", "/api/v1/tasks", Op(Operation::CreateTask)),
+    route("GET", "/api/v1/tasks/{task_id}", Task),
+    route("DELETE", "/api/v1/tasks/{task_id}", Task),
+    route("PATCH", "/api/v1/tasks/{task_id}", Task),
+    route("GET", "/api/v1/tasks/{task_id}/artifacts", Task),
+    route("POST", "/api/v1/tasks/{task_id}/artifacts", Task),
+    route("GET", "/api/v1/tasks/{task_id}/bindings", Task),
+    route("POST", "/api/v1/tasks/{task_id}/bindings", Task),
+    route("POST", "/api/v1/tasks/{task_id}/cancel", Task),
+    route("POST", "/api/v1/tasks/{task_id}/close", Task),
+    route("GET", "/api/v1/tasks/{task_id}/collections", Memory),
+    route(
+        "GET",
+        "/api/v1/tasks/{task_id}/collections/{name}/records",
+        Memory,
+    ),
+    route(
+        "POST",
+        "/api/v1/tasks/{task_id}/collections/{name}/records",
+        Memory,
+    ),
+    route("GET", "/api/v1/tasks/{task_id}/events/history", Task),
+    route(
+        "GET",
+        "/api/v1/tasks/{task_id}/feedback",
+        Records(Area::Feedback),
+    ),
+    route(
+        "POST",
+        "/api/v1/tasks/{task_id}/fork",
+        Op(Operation::CreateTask),
+    ),
+    route("GET", "/api/v1/tasks/{task_id}/memory", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/append", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/claim", Memory),
+    route("GET", "/api/v1/tasks/{task_id}/memory/entry", Memory),
+    route("PUT", "/api/v1/tasks/{task_id}/memory/entry", Memory),
+    route("DELETE", "/api/v1/tasks/{task_id}/memory/entry", Memory),
+    route("GET", "/api/v1/tasks/{task_id}/memory/log", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/release", Memory),
+    route("GET", "/api/v1/tasks/{task_id}/memory/search", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/verify", Memory),
+    route("GET", "/api/v1/tasks/{task_id}/messages", Task),
+    route("POST", "/api/v1/tasks/{task_id}/messages", Task),
+    route("POST", "/api/v1/tasks/{task_id}/reopen", Task),
+    route("POST", "/api/v1/tasks/{task_id}/reply", Task),
+    route("GET", "/api/v1/tasks/{task_id}/repositories", Task),
+    route("POST", "/api/v1/tasks/{task_id}/repositories", Task),
+    route("POST", "/api/v1/tasks/{task_id}/room", Task),
+    route("POST", "/api/v1/tasks/{task_id}/start", Task),
+    route("GET", "/api/v1/tasks/{task_id}/statistics", Task),
+    route("POST", "/api/v1/tasks/{task_id}/stop", Task),
+    route("PUT", "/api/v1/tasks/{task_id}/tags", Task),
+    route("PUT", "/api/v1/tasks/{task_id}/ttl", Task),
+    route("PUT", "/api/v1/tasks/{task_id}/visibility", Task),
+    route("POST", "/api/v1/uploads", Records(Area::Uploads)),
+    route("GET", "/api/v1/uploads/{file_id}", Records(Area::Uploads)),
+    route("GET", "/api/v1/users", Records(Area::Users)),
+    route(
+        "GET",
+        "/api/v1/users/by-id/{user_id}/provider-ids",
+        Records(Area::Users),
+    ),
+    route(
+        "POST",
+        "/api/v1/users/{login}/dm",
+        Op(Operation::DirectMessage),
+    ),
+    route(
+        "PUT",
+        "/api/v1/users/{login}/password",
+        Op(Operation::Credential),
+    ),
+    route(
+        "GET",
+        "/api/v1/users/{login}/provider-ids",
+        Records(Area::Users),
+    ),
+    route("GET", "/api/v1/workspaces", Records(Area::Workspaces)),
+    route(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}",
+        Records(Area::Workspaces),
+    ),
+    route(
+        "GET",
+        "/api/v1/workspaces/{workspace_id}/credentials",
+        Op(Operation::Credential),
+    ),
+    route(
+        "PUT",
+        "/api/v1/workspaces/{workspace_id}/credentials/{provider}",
+        Op(Operation::Credential),
+    ),
+    route(
+        "DELETE",
+        "/api/v1/workspaces/{workspace_id}/credentials/{provider}",
+        Op(Operation::Credential),
+    ),
+    route(
+        "POST",
+        "/api/v1/tasks/{task_id}/secret-requests",
+        Records(Area::Secrets),
+    ),
+    route("GET", "/api/v1/events/stream", Records(Area::Events)),
+    route("GET", "/api/orchestration/threads/{thread_id}", Task),
+    route(
+        "GET",
+        "/api/orchestration/threads/{thread_id}/bounded",
+        Task,
+    ),
+    route(
+        "GET",
+        "/api/orchestration/threads/{thread_id}/history",
+        Task,
+    ),
+    route("GET", "/api/orchestration/scripts/{thread_id}", Task),
+    route(
+        "POST",
+        "/api/orchestration/scripts/{thread_id}/{script_id}/run",
+        Task,
+    ),
+    route(
+        "POST",
+        "/api/orchestration/scripts/{thread_id}/{script_id}",
+        Task,
+    ),
+    route(
+        "DELETE",
+        "/api/orchestration/scripts/{thread_id}/{script_id}",
+        Task,
+    ),
+    route(
+        "*",
+        "/git/{repository_id}/info/refs",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/{repository_id}/git-upload-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/{repository_id}/git-receive-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/github/{owner}/{name}/info/refs",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/github/{owner}/{name}/git-upload-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/github/{owner}/{name}/git-receive-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/forgejo/{host}/{owner}/{name}/info/refs",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/forgejo/{host}/{owner}/{name}/git-upload-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/forgejo/{host}/{owner}/{name}/git-receive-pack",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/git/gitlab/{host}/{*rest}",
+        Op(Operation::SourceControl(SourceControlProxy::Git)),
+    ),
+    route(
+        "*",
+        "/github/{*rest}",
+        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+    ),
+    route(
+        "*",
+        "/forgejo/{host}/{*rest}",
+        Op(Operation::SourceControl(SourceControlProxy::Forgejo)),
+    ),
+    route("*", "/proxy/{service}", Op(Operation::ServiceProxy)),
+    route("*", "/proxy/{service}/{*rest}", Op(Operation::ServiceProxy)),
+    route("*", "/llm/anthropic/v1/messages", Op(Operation::Model)),
+    route(
+        "*",
+        "/llm/anthropic/v1/messages/count_tokens",
+        Op(Operation::Model),
+    ),
+    route("*", "/llm/openai/v1/responses", Op(Operation::Model)),
+    route(
+        "*",
+        "/llm/openai/v1/responses/compact",
+        Op(Operation::Model),
+    ),
+    route("*", "/llm/openai/v1/models", Op(Operation::Model)),
+    route("*", "/llm/openai/v1/chat/completions", Op(Operation::Model)),
+];
+
+/// The operation `method` on `path` attempts; `None` with no [`ROUTES`] entry.
+///
+/// `query` is read only for a memory scope. `own` is the caller's Sandbox id,
+/// which its founding task shares; a route on any other task is that task's
+/// read or drive. A shared Sandbox's Member task therefore reads as `Other` on
+/// its own task (see "Sandbox token scope" in `docs/deferred-changes.md`).
+pub fn operation(method: &Method, path: &str, query: Option<&str>, own: &str) -> Option<Operation> {
+    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
+    let entry = ROUTES
+        .iter()
+        .filter(|r| methods_match(r.method, method))
+        .filter_map(|r| literals_matched(r.path, &segments).map(|n| (n, r)))
+        .max_by_key(|(n, _)| *n)?
+        .1;
+    let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
+    let on_task = |target| {
+        if write {
+            Operation::DriveTask(target)
+        } else {
+            Operation::ReadTask(target)
+        }
+    };
+    if let Some(task) = task_of(entry.path, &segments)
+        && task != own
+    {
+        return Some(on_task(Target::Other));
+    }
+    Some(match entry.rule {
+        Task => on_task(Target::Own),
+        Op(operation) => operation,
+        Memory => Operation::Memory {
+            scope: memory_scope(query),
+            write,
+        },
+        Records(area) => Operation::Deployment { area, write },
+    })
+}
+
+/// `HEAD` is served by a `GET` route.
+fn methods_match(entry: &str, method: &Method) -> bool {
+    entry == "*" || entry == method.as_str() || (entry == "GET" && *method == Method::HEAD)
+}
+
+/// How many literal segments `template` matched in `segments`, or `None` when
+/// it does not match. `{name}` takes one segment and `{*name}` the rest, at
+/// least one; the caller prefers the entry with the most literals.
+fn literals_matched(template: &str, segments: &[&str]) -> Option<usize> {
+    let mut literals = 0;
+    let mut at = 0;
+    for part in template.split('/').filter(|s| !s.is_empty()) {
+        if part.starts_with("{*") {
+            return (at < segments.len()).then_some(literals);
+        }
+        let segment = segments.get(at)?;
+        if !part.starts_with('{') {
+            if part != *segment {
+                return None;
+            }
+            literals += 1;
+        }
+        at += 1;
+    }
+    (at == segments.len()).then_some(literals)
+}
+
+/// The task a task route names: the segment its template's first parameter
+/// takes, under `/api/v1/tasks`, `/api/sandbox/v1/tasks` or a T3 thread or
+/// Script route.
+fn task_of<'a>(template: &str, segments: &[&'a str]) -> Option<&'a str> {
+    let parts: Vec<&str> = template.split('/').filter(|s| !s.is_empty()).collect();
+    let at = match parts.as_slice() {
+        ["api", "v1", "tasks", p, ..] if p.starts_with('{') => 3,
+        ["api", "sandbox", "v1", "tasks", p, ..] if p.starts_with('{') => 4,
+        ["api", "orchestration", "scripts" | "threads", p, ..] if p.starts_with('{') => 3,
+        _ => return None,
+    };
+    segments.get(at).copied()
+}
+
+/// The scope a memory or collection request names in its query. A write's
+/// scope travels in its body, so a write without one reads as `Loop`, the
+/// scope the handler falls back to.
+fn memory_scope(query: Option<&str>) -> MemoryScope {
+    let named = query
+        .into_iter()
+        .flat_map(|q| q.split('&'))
+        .find_map(|pair| pair.strip_prefix("scope="));
+    match named {
+        None | Some("loop") => MemoryScope::Loop,
+        Some("task") => MemoryScope::Task,
+        Some("workspace") => MemoryScope::Workspace,
+        Some("repository") => MemoryScope::Repository,
+        Some("user") => MemoryScope::User,
+        // An unknown scope reads as the widest, rather than slip past as `Loop`.
+        Some(_) => MemoryScope::Global,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const OWN: &str = "sb-1";
+
+    fn op(method: Method, path: &str) -> Option<Operation> {
+        let (path, query) = path
+            .split_once('?')
+            .map_or((path, None), |(p, q)| (p, Some(q)));
+        operation(&method, path, query, OWN)
+    }
+
+    #[test]
+    fn a_route_on_the_callers_own_task_is_about_the_task_itself() {
+        for (method, path, want) in [
+            (
+                Method::GET,
+                "/api/v1/tasks/sb-1",
+                Operation::ReadTask(Target::Own),
+            ),
+            (
+                Method::GET,
+                "/api/v1/tasks/sb-1/messages",
+                Operation::ReadTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/artifacts",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/stop",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::PUT,
+                "/api/v1/tasks/sb-1/tags",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::GET,
+                "/api/sandbox/v1/tasks/sb-1/files/read",
+                Operation::ReadTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/sandbox/v1/tasks/sb-1/resize",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/orchestration/scripts/sb-1/s1/run",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/v1/messages/m1/reply",
+                Operation::AnswerMessage,
+            ),
+            (
+                Method::POST,
+                "/api/v1/messages/m1/reactions",
+                Operation::AnswerMessage,
+            ),
+        ] {
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn another_task_or_a_new_one_is_not_about_the_task_itself() {
+        for (method, path, want) in [
+            (
+                Method::GET,
+                "/api/v1/tasks",
+                Operation::ReadTask(Target::Other),
+            ),
+            (Method::POST, "/api/v1/tasks", Operation::CreateTask),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/fork",
+                Operation::CreateTask,
+            ),
+            (
+                Method::GET,
+                "/api/v1/tasks/t2",
+                Operation::ReadTask(Target::Other),
+            ),
+            (
+                Method::POST,
+                "/api/v1/tasks/t2/messages",
+                Operation::DriveTask(Target::Other),
+            ),
+            (
+                Method::GET,
+                "/api/v1/tasks/t2/memory",
+                Operation::ReadTask(Target::Other),
+            ),
+            (
+                Method::POST,
+                "/api/sandbox/v1/tasks/t2/files/write",
+                Operation::DriveTask(Target::Other),
+            ),
+            (
+                Method::GET,
+                "/api/orchestration/threads/t2/history",
+                Operation::ReadTask(Target::Other),
+            ),
+            (
+                Method::POST,
+                "/api/v1/tasks/t2/fork",
+                Operation::DriveTask(Target::Other),
+            ),
+        ] {
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn memory_reads_its_scope_from_the_query() {
+        for (path, scope) in [
+            ("/api/v1/tasks/sb-1/memory", MemoryScope::Loop),
+            ("/api/v1/tasks/sb-1/memory?scope=task", MemoryScope::Task),
+            (
+                "/api/v1/tasks/sb-1/memory/entry?key=k&scope=workspace",
+                MemoryScope::Workspace,
+            ),
+            (
+                "/api/v1/tasks/sb-1/memory/search?scope=global",
+                MemoryScope::Global,
+            ),
+            (
+                "/api/v1/tasks/sb-1/collections?scope=user",
+                MemoryScope::User,
+            ),
+            ("/api/v1/tasks/sb-1/memory?scope=bogus", MemoryScope::Global),
+        ] {
+            assert_eq!(
+                op(Method::GET, path),
+                Some(Operation::Memory {
+                    scope,
+                    write: false
+                }),
+                "{path}"
+            );
+        }
+        assert_eq!(
+            op(Method::PUT, "/api/v1/tasks/sb-1/memory/entry"),
+            Some(Operation::Memory {
+                scope: MemoryScope::Loop,
+                write: true
+            })
+        );
+    }
+
+    #[test]
+    fn records_no_task_owns_name_their_area_and_whether_they_write() {
+        for (method, path, area) in [
+            (Method::GET, "/api/v1/users", Area::Users),
+            (Method::GET, "/api/v1/loops/l1", Area::Loops),
+            (Method::GET, "/api/v1/feedback", Area::Feedback),
+            (Method::GET, "/api/v1/tasks/sb-1/feedback", Area::Feedback),
+            (Method::POST, "/api/v1/feedback", Area::Feedback),
+            (Method::GET, "/api/v1/secrets", Area::Secrets),
+            (Method::GET, "/api/v1/secrets/K/placeholder", Area::Secrets),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/secret-requests",
+                Area::Secrets,
+            ),
+            (Method::GET, "/api/v1/workspaces/w1", Area::Workspaces),
+            (Method::GET, "/api/v1/repositories", Area::Repositories),
+            (Method::POST, "/api/v1/repositories", Area::Repositories),
+            (Method::GET, "/api/v1/linear/issues", Area::Integrations),
+            (Method::GET, "/api/v1/auth/me", Area::Account),
+            (
+                Method::POST,
+                "/api/v1/artifacts/a1/records",
+                Area::Artifacts,
+            ),
+        ] {
+            let want = Operation::Deployment {
+                area,
+                write: method != Method::GET,
+            };
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_proxy_route_matches_any_method_and_head_matches_get() {
+        for (method, path, want) in [
+            (
+                Method::POST,
+                "/git/r1/git-receive-pack",
+                Operation::SourceControl(SourceControlProxy::Git),
+            ),
+            (
+                Method::GET,
+                "/github/repos/o/r/pulls",
+                Operation::SourceControl(SourceControlProxy::GitHub),
+            ),
+            (Method::PUT, "/proxy/grafana/api/x", Operation::ServiceProxy),
+            (Method::GET, "/proxy/grafana", Operation::ServiceProxy),
+            (Method::POST, "/llm/anthropic/v1/messages", Operation::Model),
+            (
+                Method::HEAD,
+                "/api/v1/tasks/sb-1",
+                Operation::ReadTask(Target::Own),
+            ),
+        ] {
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+        assert_eq!(op(Method::GET, "/github"), None);
+    }
+
+    #[test]
+    fn a_route_no_entry_names_has_no_operation() {
+        for path in [
+            "/api/v1/somewhere-new",
+            "/metrics",
+            "/api/orchestration/shell",
+            "/ws",
+            "/api/auth/websocket-ticket",
+            "/api/v1/tasks/sb-1/nothing-here",
+        ] {
+            assert_eq!(op(Method::GET, path), None, "{path}");
+        }
+    }
+
+    #[test]
+    fn source_control_routes_and_credentials_keep_their_own_operation() {
+        for (method, path, want) in [
+            (
+                Method::POST,
+                "/api/v1/github/repos/o/r/pulls",
+                Operation::SourceControl(SourceControlProxy::GitHub),
+            ),
+            (
+                Method::POST,
+                "/api/v1/repositories/r1/pull-requests",
+                Operation::SourceControl(SourceControlProxy::PullRequests),
+            ),
+            (
+                Method::POST,
+                "/api/v1/decisions/pick",
+                Operation::ThirdPartyModel,
+            ),
+            (
+                Method::POST,
+                "/api/v1/users/alice/dm",
+                Operation::DirectMessage,
+            ),
+            (
+                Method::POST,
+                "/api/v1/adapters/send",
+                Operation::DirectMessage,
+            ),
+            (Method::POST, "/api/v1/auth/api-keys", Operation::Credential),
+            (
+                Method::GET,
+                "/api/v1/workspaces/w1/credentials",
+                Operation::Credential,
+            ),
+        ] {
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+    }
+}

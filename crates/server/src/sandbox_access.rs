@@ -71,6 +71,34 @@ impl SandboxAccesses {
         }
         .record(&verdict, false);
     }
+
+    /// Writes the decision-log line for `operation` on `task_id` by the
+    /// Sandbox `sandbox_id`, a caller whose grant is already bound to it.
+    /// Refuses nothing, like [`Self::log`].
+    pub(crate) async fn log_sandbox(
+        &self,
+        gate: &'static str,
+        sandbox_id: &str,
+        task_id: &str,
+        operation: Operation,
+    ) {
+        let access = match SandboxAccessReader::access(self, sandbox_id).await {
+            Ok(access) => access,
+            Err(error) => {
+                warn!(%error, gate, sandbox_id, "Could not read the sandbox's Task access");
+                return;
+            }
+        };
+        let verdict = moatless_access::decide(&access, operation);
+        Decision {
+            gate,
+            sandbox_id,
+            task_id: Some(task_id),
+            access: &access,
+            operation,
+        }
+        .record(&verdict, false);
+    }
 }
 
 #[async_trait]

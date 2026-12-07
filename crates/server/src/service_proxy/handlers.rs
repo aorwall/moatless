@@ -48,15 +48,7 @@ async fn handle(
             }
             CallerError::Upstream(message) => ServiceProxyError::Upstream(message),
         })?;
-    if let Some(access) = &gateway.task_access {
-        access
-            .log(
-                "service_proxy",
-                &scope,
-                moatless_access::Operation::ServiceProxy,
-            )
-            .await;
-    }
+    gateway.log_access("service_proxy", &scope).await;
     forward(
         gateway,
         &scope,

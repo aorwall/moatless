@@ -28,7 +28,7 @@ workspace = true
 
 [dev-dependencies]
 futures = { workspace = true }
-moatless-core = { workspace = true, features = ["test-support"] }
+async-trait = { workspace = true }
 http-body-util = { workspace = true }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net"] }
 tower = { version = "0.5", features = ["util"] }

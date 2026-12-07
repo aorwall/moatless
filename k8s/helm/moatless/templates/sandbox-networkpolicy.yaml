@@ -51,9 +51,8 @@ spec:
           port: 53
         - protocol: TCP
           port: 53
-    # ---------------- In-cluster: backend (gRPC + HTTP) ----------------
-    # Sandboxes call backend on gRPC for events/credentials/message polling (primary)
-    # and on HTTP 8080 as a fallback for a few legacy endpoints.
+    # ---------------- In-cluster: backend (gRPC + sandbox listener) ----------------
+    # 8080 stays until the sandbox listener enforces.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -65,6 +64,8 @@ spec:
       ports:
         - protocol: TCP
           port: {{ .Values.backend.grpcPort }}
+        - protocol: TCP
+          port: {{ .Values.backend.sandboxPort }}
         - protocol: TCP
           port: 8080
     {{- with .Values.networkPolicy.sandbox.extraInClusterEgress }}

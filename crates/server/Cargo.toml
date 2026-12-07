@@ -44,6 +44,9 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["t
 opentelemetry-otlp = { version = "0.33", default-features = false, features = ["grpc-tonic", "trace"] }
 tracing-opentelemetry = { version = "0.34", default-features = false }
 
+# The gRPC server's request layer
+tower = { version = "0.5", features = ["util"] }
+
 # Database
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "uuid", "migrate"] }
 
@@ -160,7 +163,6 @@ moatless-loops = { workspace = true, features = ["test-support"] }
 moatless-adapter-model = { workspace = true, features = ["test-support"] }
 tokio-test = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "uuid", "migrate"] }
-tower = { version = "0.5", features = ["util"] }
 http-body-util = { workspace = true }
 mockall = { workspace = true }
 tempfile = { workspace = true }

@@ -469,8 +469,7 @@ async fn decide_sandbox_request(
             return None;
         }
     };
-    let Some(operation) = super::sandbox_operation::operation(method, path, query, sandbox_id)
-    else {
+    let Some(operation) = super::sandbox_routes::operation(method, path, query, sandbox_id) else {
         // No entry: a sealed task is refused it, rather than slip past as some
         // area; an open one keeps today's access control.
         if access.is_sealed() {

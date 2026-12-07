@@ -364,3 +364,16 @@ fn disallowed_tools_env_is_forwarded_only_when_configured() {
         Some("Workflow,DesignSync")
     );
 }
+
+#[test]
+fn backend_api_url_names_the_sandbox_listener_when_one_is_bound() {
+    let mut config = test_config();
+    let url = |config: &Config| {
+        let container =
+            build_sandbox_container(config, "task-1", &test_plan(), None, None).unwrap();
+        env_value(&container, "BACKEND_API_URL").map(str::to_string)
+    };
+    assert!(url(&config).unwrap().ends_with(":8080"));
+    config.server.sandbox_port = Some(8081);
+    assert!(url(&config).unwrap().ends_with(":8081"));
+}

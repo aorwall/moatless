@@ -1,0 +1,7 @@
+# The backend serves the sandbox listener on its own port, and a sandbox may
+# reach it beside gRPC and 8080.
+# expect: name: SANDBOX_API_PORT
+# expect: value: "8081"
+# expect: targetPort: sandbox
+# expect: containerPort: 8081
+# expect: port: 8081

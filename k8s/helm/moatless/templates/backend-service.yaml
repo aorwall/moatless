@@ -25,6 +25,10 @@ spec:
       targetPort: grpc
       protocol: TCP
       name: grpc
+    - port: {{ .Values.backend.sandboxPort }}
+      targetPort: sandbox
+      protocol: TCP
+      name: sandbox
     {{- if .Values.egressZones.zones }}
     - port: {{ .Values.egressZones.authz.port }}
       targetPort: egress-authz

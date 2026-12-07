@@ -54,6 +54,8 @@ spec:
         - protocol: TCP
           port: {{ $.Values.backend.grpcPort }}
         - protocol: TCP
+          port: {{ $.Values.backend.sandboxPort }}
+        - protocol: TCP
           port: 8080
     {{- /* An empty ports list would admit every port. */}}
     {{- if $policy.ports }}

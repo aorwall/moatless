@@ -177,7 +177,9 @@ enforce!(
     deployment_identifiers,
     wildcard_projection,
     access_purity,
-    admin_fence
+    admin_fence,
+    token_owner,
+    route_coverage
 );
 
 #[test]

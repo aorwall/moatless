@@ -10,8 +10,6 @@
 //! Both carry their Sandbox's token generation; [`check_generation`] is how
 //! every backend route refuses a token from an older one.
 
-use std::sync::Arc;
-
 use async_trait::async_trait;
 use jsonwebtoken::{DecodingKey, EncodingKey, Header, Validation, decode, encode};
 use moatless_types::store::StoreError;
@@ -248,17 +246,6 @@ pub fn verify_bootstrap_or_user_token(
     decode_claims(token, keys)
 }
 
-/// Check if a user auth token is near expiry.
-///
-/// Returns `true` if the token expires within `threshold_secs` seconds, or if
-/// the token is invalid / cannot be decoded.
-pub fn is_token_near_expiry(token: &str, keys: &TokenKeys, threshold_secs: u64) -> bool {
-    match verify_user_auth_token(token, keys) {
-        Ok(claims) => claims.exp <= now_secs() + threshold_secs,
-        Err(_) => true, // Invalid/expired token should be regenerated
-    }
-}
-
 /// The current generation of each Sandbox's task tokens, which a bump
 /// advances to revoke every token minted before it.
 #[async_trait]
@@ -352,50 +339,6 @@ impl TokenGenerations for StaticTokenGenerations {
     }
 }
 
-/// Verifies `X-User-Token` JWTs against the process token keys and their
-/// Sandbox's current generation.
-///
-/// Satisfies the consumer-declared [`crate::http_auth::UserTokenVerifier`]
-/// port, keeping the `sandbox::jwt` dependency behind it so the auth extractors
-/// do not name this module.
-pub struct JwtUserTokenVerifier {
-    keys: Option<TokenKeys>,
-    generations: Arc<dyn TokenGenerations>,
-}
-
-impl JwtUserTokenVerifier {
-    pub fn new(keys: Option<TokenKeys>, generations: Arc<dyn TokenGenerations>) -> Self {
-        Self { keys, generations }
-    }
-}
-
-#[async_trait]
-impl crate::http_auth::UserTokenVerifier for JwtUserTokenVerifier {
-    async fn verify_user_token(
-        &self,
-        token: &str,
-    ) -> Result<crate::http_auth::VerifiedUserToken, crate::http_auth::TokenVerifyError> {
-        use crate::http_auth::TokenVerifyError;
-
-        let keys = self.keys.as_ref().ok_or(TokenVerifyError::NotConfigured)?;
-        let claims = verify_user_auth_token(token, keys)
-            .map_err(|e| TokenVerifyError::Invalid(e.to_string()))?;
-        // A token naming no Sandbox has no generation to check, so it could
-        // never be revoked; every minted token names one.
-        let sandbox_id = claims
-            .sandbox_id
-            .ok_or_else(|| TokenVerifyError::Invalid("token names no sandbox".to_string()))?;
-        check_generation(self.generations.as_ref(), &sandbox_id, claims.generation)
-            .await
-            .map_err(|e| TokenVerifyError::Invalid(e.to_string()))?;
-        Ok(crate::http_auth::VerifiedUserToken {
-            user_id: claims.user_id,
-            login: claims.login,
-            sandbox_id,
-        })
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -477,24 +420,6 @@ mod tests {
     }
 
     #[test]
-    fn test_is_token_near_expiry_fresh_token() {
-        let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
-                .unwrap();
-        // Fresh 7-day token should NOT be near expiry with a 1-day threshold.
-        assert!(!is_token_near_expiry(
-            &token,
-            &"test-secret".into(),
-            24 * 3600
-        ));
-    }
-
-    #[test]
-    fn test_is_token_near_expiry_invalid_token() {
-        assert!(is_token_near_expiry("invalid", &"test-secret".into(), 0));
-    }
-
-    #[test]
     fn bootstrap_token_carries_audience() {
         let token =
             generate_bootstrap_token("user-456", "john", "task-1", 0, &"test-secret".into(), 600)
@@ -524,62 +449,6 @@ mod tests {
         let claims = verify_bootstrap_or_user_token(&token, &"test-secret".into()).unwrap();
         assert_eq!(claims.user_id, "user-456");
         assert_eq!(claims.aud, None);
-    }
-
-    fn generations(sandbox_id: &str, generation: i64) -> Arc<dyn TokenGenerations> {
-        Arc::new(StaticTokenGenerations::one(
-            sandbox_id, generation, "user-456",
-        ))
-    }
-
-    #[tokio::test]
-    async fn port_maps_outcomes_to_the_extractor_error() {
-        use crate::http_auth::{TokenVerifyError, UserTokenVerifier};
-
-        let unconfigured = JwtUserTokenVerifier::new(None, generations("task-1", 0));
-        assert!(matches!(
-            unconfigured.verify_user_token("anything").await,
-            Err(TokenVerifyError::NotConfigured)
-        ));
-
-        let verifier =
-            JwtUserTokenVerifier::new(Some("test-secret".into()), generations("task-1", 0));
-
-        let token =
-            generate_user_auth_token("user-456", "john", "task-1", 0, &"test-secret".into(), TTL)
-                .unwrap();
-        let verified = verifier
-            .verify_user_token(&token)
-            .await
-            .expect("valid token");
-        assert_eq!(verified.user_id, "user-456");
-        assert_eq!(verified.login, "john");
-
-        // Garbage -> Invalid, not a panic.
-        assert!(matches!(
-            verifier.verify_user_token("not-a-jwt").await,
-            Err(TokenVerifyError::Invalid(_))
-        ));
-    }
-
-    #[tokio::test]
-    async fn verifier_refuses_a_token_from_an_older_generation() {
-        use crate::http_auth::{TokenVerifyError, UserTokenVerifier};
-
-        let verifier =
-            JwtUserTokenVerifier::new(Some("test-secret".into()), generations("task-1", 2));
-        let old =
-            generate_user_auth_token("user-456", "john", "task-1", 1, &"test-secret".into(), TTL)
-                .unwrap();
-        assert!(matches!(
-            verifier.verify_user_token(&old).await,
-            Err(TokenVerifyError::Invalid(_))
-        ));
-
-        let current =
-            generate_user_auth_token("user-456", "john", "task-1", 2, &"test-secret".into(), TTL)
-                .unwrap();
-        assert!(verifier.verify_user_token(&current).await.is_ok());
     }
 
     #[test]

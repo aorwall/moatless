@@ -34,6 +34,25 @@ pub fn bearer_token(headers: &HeaderMap) -> Option<&str> {
         .map(str::trim)
 }
 
+/// The password half of an HTTP Basic header, which is where git puts a token.
+///
+/// The username is ignored: `moatless-git-cred.sh` answers `x-access-token`,
+/// and a person retrying a URL by hand types whatever they like.
+pub fn basic_password(headers: &HeaderMap) -> Option<String> {
+    use base64::Engine as _;
+
+    let encoded = headers
+        .get(header::AUTHORIZATION)?
+        .to_str()
+        .ok()?
+        .strip_prefix("Basic ")?;
+    let decoded = base64::engine::general_purpose::STANDARD
+        .decode(encoded.trim())
+        .ok()?;
+    let decoded = String::from_utf8(decoded).ok()?;
+    Some(decoded.split_once(':')?.1.to_string())
+}
+
 /// The upstream's status, headers and body, streamed back unbuffered.
 /// `proxy` names the proxy in the log line a failed build writes.
 pub fn stream_back(response: reqwest::Response, proxy: &'static str) -> Response {

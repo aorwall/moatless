@@ -3,6 +3,7 @@
 //! Receives events from sandbox pods via gRPC and serves pending messages.
 
 mod authorize;
+pub(crate) mod calls;
 mod commands;
 mod credentials;
 mod dispatch;
