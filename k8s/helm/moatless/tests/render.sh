@@ -102,6 +102,18 @@ validate_envoy() {
   done
 }
 
+# Every gateway connection manager logs the TCP peer and forwards no header
+# carrying it: see `moatless.zoneGatewayClientAddress`.
+check_client_address() {
+  local name=$1 render=$2 loose
+  loose=$(yq -r 'select(.kind == "ConfigMap" and .data["envoy.yaml"] != null) | .data["envoy.yaml"]' "$render" |
+    yq -r '.. | select(type == "!!map" and has("@type") and (.["@type"] | test("HttpConnectionManager$")))
+      | select(.use_remote_address != true or .skip_xff_append != true
+        or ((.route_config.request_headers_to_remove // []) | contains(["x-envoy-external-address"]) | not))
+      | .stat_prefix')
+  [ -z "$loose" ] || fail "$name" "connection managers without the client address settings: $loose"
+}
+
 for fixture in "$here"/fixtures/*.yaml; do
   name=$(basename "$fixture" .yaml)
   render="$work/$name.yaml"
@@ -125,6 +137,7 @@ for fixture in "$here"/fixtures/*.yaml; do
   while IFS= read -r text; do
     [ -n "$text" ] && grep -qF -- "$text" "$render" && fail "$name" "'$text' in the render"
   done < <(directives "$fixture" reject)
+  check_client_address "$name" "$render"
   validate_envoy "$name" "$render"
 done
 

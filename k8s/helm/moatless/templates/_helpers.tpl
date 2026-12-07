@@ -750,8 +750,10 @@ static_resources:
                 stat_prefix: forward
                 upgrade_configs: [{upgrade_type: CONNECT}]
                 stream_idle_timeout: {{ .idleTimeout }}
+                {{- include "moatless.zoneGatewayClientAddress" . | nindent 16 }}
                 {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
                 route_config:
+                  request_headers_to_remove: [x-envoy-external-address]
                   virtual_hosts:
                     - name: forward
                       domains: ["*"]
@@ -815,8 +817,10 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: route_{{ $i }}
+                {{- include "moatless.zoneGatewayClientAddress" . | nindent 16 }}
                 {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
                 route_config:
+                  request_headers_to_remove: [x-envoy-external-address]
                   virtual_hosts:
                     - name: route_{{ $i }}
                       # A Host other than the SNI's route gets 404: a network
@@ -889,8 +893,10 @@ static_resources:
               typed_config:
                 "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
                 stat_prefix: relay
+                {{- include "moatless.zoneGatewayClientAddress" . | nindent 16 }}
                 {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
                 route_config:
+                  request_headers_to_remove: [x-envoy-external-address]
                   virtual_hosts:
                     - name: relay
                       domains: ["*"]
@@ -957,6 +963,17 @@ resources:
       certificate_chain: {filename: /etc/envoy-tls/tls.crt}
       private_key: {filename: /etc/envoy-tls/tls.key}
       watched_directory: {path: /etc/envoy-tls}
+{{- end -}}
+
+{{/*
+The downstream address of every zone gateway connection manager: the TCP peer,
+rather than the last `X-Forwarded-For` entry, which a sandbox writes itself.
+`skip_xff_append` and removing `x-envoy-external-address` keep the pod's
+address from reaching the upstream.
+*/}}
+{{- define "moatless.zoneGatewayClientAddress" -}}
+use_remote_address: true
+skip_xff_append: true
 {{- end -}}
 
 {{/*
@@ -1092,8 +1109,10 @@ refused name would still reach public DNS. */ -}}
             "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
             stat_prefix: plain
             stream_idle_timeout: {{ .idleTimeout }}
+            {{- include "moatless.zoneGatewayClientAddress" . | nindent 12 }}
             {{- include "moatless.zoneGatewayAccessLog" . | nindent 12 }}
             route_config:
+              request_headers_to_remove: [x-envoy-external-address]
               virtual_hosts:
                 - name: plain
                   domains: ["*"]
