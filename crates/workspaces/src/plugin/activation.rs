@@ -208,6 +208,7 @@ pub fn resolve_rows(
         None => resolve(&plugin_skills, &activations),
         Some(declared) => {
             let stored = resolve(&plugin_skills, &activations);
+            activations.retain(|a| a.reach != Reach::Everyone);
             activations.extend(declared_activations(plugins, declared));
             let mut resolved = resolve(&plugin_skills, &activations);
             keep_stored_frontloading(&stored, &mut resolved);
@@ -218,9 +219,9 @@ pub fn resolve_rows(
     resolved
 }
 
-/// A Workspace's declared `plugins` as records that outrank every stored one:
-/// each plugin off, then back on for the skills the Workspace names, `"*"`
-/// naming them all. They choose skills only; frontloading comes from
+/// A Workspace's declared `plugins` as the global records they replace: each
+/// plugin off, then back on for the skills named, `"*"` naming them all.
+/// Personal records still outrank them. Frontloading comes from
 /// [`keep_stored_frontloading`].
 fn declared_activations(
     plugins: &[crate::plugin::models::Plugin],
@@ -232,9 +233,9 @@ fn declared_activations(
         let whole = Activation {
             plugin_id: plugin.id.clone(),
             skill_name: None,
-            reach: Reach::Workspace,
+            reach: Reach::Everyone,
             enabled: named.iter().any(|s| s == "*"),
-            always: true,
+            always: false,
             frontload: false,
         };
         out.extend(named.iter().filter(|s| *s != "*").map(|s| Activation {
@@ -1015,7 +1016,7 @@ mod tests {
         assert_eq!(
             names(&narrowed, "general"),
             vec!["notion"],
-            "an `always` default must not survive the Workspace's list"
+            "a global default must not survive the Workspace's list"
         );
         assert!(
             names(&narrowed, "extra").is_empty(),
@@ -1029,6 +1030,30 @@ mod tests {
             Some(&declared(&[("extra", &["*"])])),
         );
         assert_eq!(names(&every, "extra"), vec!["a", "b"]);
+    }
+
+    #[test]
+    fn a_personal_record_still_adds_to_a_declared_list() {
+        let registered = vec![registered_plugin("general")];
+        let skills = stored("general", &["linear", "notion", "build"]);
+        let rows = [
+            global_on("general"),
+            crate::plugin::models::ActivationRow {
+                skill_name: Some("build".to_string()),
+                user_id: Some(uuid::Uuid::nil()),
+                always: false,
+                ..global_on("general")
+            },
+        ];
+
+        let resolved = resolve_rows(
+            &registered,
+            &skills,
+            &rows,
+            Some(&declared(&[("general", &["notion"])])),
+        );
+
+        assert_eq!(names(&resolved, "general"), vec!["notion", "build"]);
     }
 
     #[test]

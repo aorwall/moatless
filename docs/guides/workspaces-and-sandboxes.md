@@ -95,7 +95,7 @@ plugins:
   soap-tm: ["*"]
 ```
 
-When set, it replaces the global and personal activations in that workspace, and a plugin it leaves out is not delivered. A listed skill is still frontloaded when its plugin default frontloads it. An entry without `plugins` gets the defaults.
+When set, it replaces the global defaults in that workspace: a plugin it leaves out is not delivered unless a person's own records turn it on. A listed skill is still frontloaded when its plugin default frontloads it. An entry without `plugins` gets the defaults.
 
 A repository's own skills, from `.claude/skills` and `.agents/skills`, always load. When a repository skill and a plugin skill share a name, the repository skill wins.
 
