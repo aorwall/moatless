@@ -82,7 +82,6 @@ impl AppState {
             adapter_delivery_worker,
             message_buffer_worker,
             user_directory,
-            app_administration,
             credentials,
             harness_credentials,
             adapter_apps,
@@ -475,7 +474,6 @@ impl AppState {
             model_gateway,
             network_secret_placeholders,
             agent_harness_access,
-            app_administration,
             own_events,
         }
     }

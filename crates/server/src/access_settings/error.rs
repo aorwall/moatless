@@ -5,7 +5,6 @@ use axum::response::{IntoResponse, Response};
 use tracing::{error, warn};
 
 use moatless_core::error::{error_response, internal_error};
-use moatless_identity::adapter_apps::administration::AppAdministrationError;
 
 #[derive(Debug, thiserror::Error)]
 pub enum AccessSettingsError {
@@ -25,8 +24,6 @@ pub enum AccessSettingsError {
     Store(#[source] moatless_types::store::StoreError),
     #[error("Provider error: {0}")]
     GitProvider(#[source] moatless_core::git_provider::GitProviderError),
-    #[error("Provider error: {0}")]
-    GitHubApp(#[source] moatless_identity::auth::error::AuthError),
     #[error("Provider error: {0}")]
     CodexOAuth(#[source] moatless_identity::credentials::codex::oauth::CodexOAuthError),
     #[error("Secret storage error: {0}")]
@@ -85,20 +82,6 @@ impl From<crate::agent_harness_access::AgentHarnessAccessError> for AccessSettin
     }
 }
 
-impl From<AppAdministrationError> for AccessSettingsError {
-    fn from(error: AppAdministrationError) -> Self {
-        match error {
-            AppAdministrationError::NotFound(message) => Self::NotFound(message),
-            AppAdministrationError::BadRequest(message) => Self::BadRequest(message),
-            AppAdministrationError::Conflict(message) => Self::Conflict(message),
-            AppAdministrationError::Forbidden(message) => Self::Forbidden(message),
-            AppAdministrationError::Db(source) => Self::Db(source),
-            AppAdministrationError::Store(source) => Self::Store(source),
-            AppAdministrationError::GitHubApp(source) => Self::GitHubApp(source),
-        }
-    }
-}
-
 impl IntoResponse for AccessSettingsError {
     fn into_response(self) -> Response {
         let (status, message) = match &self {
@@ -114,7 +97,7 @@ impl IntoResponse for AccessSettingsError {
                 error!(%source, "Access settings database error");
                 internal_error()
             }
-            Self::GitProvider(_) | Self::GitHubApp(_) | Self::CodexOAuth(_) => {
+            Self::GitProvider(_) | Self::CodexOAuth(_) => {
                 (StatusCode::BAD_GATEWAY, self.to_string())
             }
             Self::Secret(source) => {

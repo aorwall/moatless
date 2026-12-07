@@ -1470,46 +1470,6 @@
         }
       }
     },
-    "/api/v1/admin/settings/github/apps": {
-      "get": {
-        "tags": [
-          "app-administration"
-        ],
-        "operationId": "admin_list_github_apps",
-        "responses": {
-          "200": {
-            "description": "Configured GitHub Apps and installations",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/GitHubAppsResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not authenticated",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin only",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
     "/api/v1/admin/users/{user_id}/provider-tokens/codex": {
       "post": {
         "tags": [
@@ -9604,45 +9564,6 @@
             }
           }
         }
-      },
-      "delete": {
-        "tags": [
-          "workspaces"
-        ],
-        "operationId": "delete_workspace",
-        "parameters": [
-          {
-            "name": "workspace_id",
-            "in": "path",
-            "description": "Workspace id",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "404": {
-            "description": "Not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "409": {
-            "description": "Workspace is declared in Helm",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
       }
     },
     "/api/v1/workspaces/{workspace_id}/credentials": {
@@ -12835,86 +12756,6 @@
           },
           "provider": {
             "$ref": "#/components/schemas/SourceControlProviderKind"
-          }
-        }
-      },
-      "GitHubAppOption": {
-        "type": "object",
-        "required": [
-          "githubAppKey",
-          "name",
-          "installUrl",
-          "installations"
-        ],
-        "properties": {
-          "botUserId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The Bot user staffing this App, when one has been created."
-          },
-          "githubAppKey": {
-            "type": "string"
-          },
-          "installUrl": {
-            "type": "string"
-          },
-          "installations": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GitHubInstallationOption"
-            }
-          },
-          "name": {
-            "type": "string"
-          }
-        }
-      },
-      "GitHubAppsResponse": {
-        "type": "object",
-        "required": [
-          "apps"
-        ],
-        "properties": {
-          "apps": {
-            "type": "array",
-            "items": {
-              "$ref": "#/components/schemas/GitHubAppOption"
-            }
-          }
-        }
-      },
-      "GitHubInstallationOption": {
-        "type": "object",
-        "required": [
-          "installationId",
-          "accountLogin"
-        ],
-        "properties": {
-          "accountLogin": {
-            "type": "string"
-          },
-          "accountType": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "installationId": {
-            "type": "integer",
-            "format": "int64",
-            "minimum": 0
-          },
-          "permissions": {
-            "type": "object",
-            "description": "Permission name to level (`read`/`write`) for this installation, as\nGitHub reports it. A permission the App was never granted is absent\nrather than `\"none\"`, so an operator reading this list sees a gap as a\nmissing row.",
-            "additionalProperties": {
-              "type": "string"
-            },
-            "propertyNames": {
-              "type": "string"
-            }
           }
         }
       },
@@ -20547,10 +20388,6 @@
     {
       "name": "agent-harness-access",
       "description": "Agent harness credential access"
-    },
-    {
-      "name": "app-administration",
-      "description": "Adapter, GitHub App and Forgejo instance administration"
     },
     {
       "name": "adapters",

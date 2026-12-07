@@ -21,7 +21,7 @@ A Workspace is zero or more repositories plus run configuration. A Task points a
 
 Workspaces are declared in the deployment's Helm values, under `workspaces` (entries) and `workspaceDefaults`. The backend builds them in memory at startup and when a repository is registered or removed, so a change applies after a redeploy. An entry gets the id `ws_<key>`. `replacesDefault: true` makes it take over its primary repo's default, and the `ws_repo_` id then resolves to it. `previousIds` lists old ids that still resolve to the entry. An entry whose repository is not registered, or whose `owner` has no account, is skipped with a warning. A repository's `.moatless/workspaces.json` is not read.
 
-A key the schema does not know fails the backend's startup. Workspaces cannot be created, updated or deleted through the API or CLI; `DELETE /api/v1/workspaces/{id}` returns 409.
+A key the schema does not know fails the backend's startup. Workspaces cannot be created, updated or deleted through the API or CLI, which have no route for it.
 
 The fields people use most:
 

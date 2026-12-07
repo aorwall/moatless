@@ -123,12 +123,6 @@ pub(super) enum SharedCommands {
         #[command(subcommand)]
         action: commands::users::UserAction,
     },
-    /// The GitHub Apps this deployment declares in Helm, read-only.
-    #[command(name = "github-app")]
-    GithubApp {
-        #[command(subcommand)]
-        action: commands::github_apps::GitHubAppAction,
-    },
     /// Send a message — drive a task, DM a user, or pass through an adapter
     /// destination (Slack channel/DM/thread, Linear issue, ...). Replies and
     /// emoji reactions to specific messages live under `moat messages`.

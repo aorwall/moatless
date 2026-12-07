@@ -15,31 +15,17 @@ Use this path for a shared or production installation. Create a repository-acces
 4. Generate a private key from the App settings and keep the downloaded PEM in a protected local file. Do not put the PEM in chat, a shell argument, logs, screenshots, a deployment value, or a commit.
 5. Install the App on the intended personal account or organization. Prefer **Only select repositories** and select the real repository used for verification. GitHub's [installation guidance](https://docs.github.com/en/apps/using-github-apps/installing-a-github-app-from-a-third-party) explains that the installation owner chooses the repository set. Grant access to all repositories only when the user explicitly requests that scope.
 
-## Declare and bind it in Moatless
+## Declare it in Moatless
 
 Declare the App in the deployment's configuration: an App in Helm's `connections[provider=github].apps`, `{key: <app-key>, appId: <github-app-id>, privateKeySecretRef: {key: <secret key>}}`, with the PEM in the chart's Secret, or on Docker Compose an App in a github entry's `apps` in `DECLARED_CONNECTIONS_JSON`, naming the env var that holds the PEM (`privateKeyEnv`). The key `default` is the App people sign in and link their account through, and only it carries `clientIdSecretRef` and `clientSecretSecretRef` (`clientIdEnv`, `clientSecretEnv`). Moatless stores no GitHub App, so there is nothing to register through the API; deploy the change and restart the backend.
 
-Then, in the signed-in administrator's browser at `/admin/integrations/github`:
-
-1. Refresh installations after the GitHub installation is complete. The page's **Refresh installations** action reads `GET /api/v1/admin/settings/github/apps` and lists the accounts and installation ids GitHub reports.
-2. Bind the selected App installation in **Global GitHub access**. The page uses `PUT /api/v1/admin/settings/github/installation`; binding is global so global repositories use that installation credential.
-
-The CLI equivalents:
-
-```bash
-moat github-app list --json
-moat api PUT /api/v1/admin/settings/github/installation \
-  --body '{"githubAppKey":"<app-key>","installationId":<installation-id>}'
-moat api GET /api/v1/admin/settings/github/installation
-```
-
-Require the global binding response to contain `configured: true`, the expected `githubAppKey`, installation id, and account login. If the installation is missing, use the App's surfaced `installUrl`, install it on the intended account, then refresh the App list before binding. Do not bind a different account or silently broaden the installation.
+Moatless finds the App's installations from GitHub at runtime, so there is nothing to bind. Check which accounts an App is installed on in the App's GitHub settings, under **Install App**.
 
 Declaring a Moatless bot user, an `auth.users` entry `{bot: {appKey: <app-key>}}`, is optional. It can provide an attribution identity, but it is not part of repository-access completion and must not block this workflow.
 
 ## Verify one global repository
 
-After the binding is confirmed, use a real repository included in that installation. List existing connections and choose a GitHub repository with `scope: "global"`:
+Use a real repository included in the App's installation. List existing connections and choose a GitHub repository with `scope: "global"`:
 
 ```bash
 moat repos list --json
@@ -55,7 +41,7 @@ moat repos create \
   --scope global
 ```
 
-Verify the persisted remote with the bound installation credentials:
+Verify the persisted remote with the installation's credentials:
 
 ```bash
 moat api POST /api/v1/repositories/<repository-id>/verify-access
@@ -63,6 +49,6 @@ moat repos get <repository-id> --json
 moat api GET /api/v1/auth/me
 ```
 
-Require `accessStatus: "ok"` for the global repository and `status: "satisfied"` for the `github_token` setup requirement in `/api/v1/auth/me`. Also require the global binding to remain configured. A registered App without an installation, a binding without repository access, or a successful API status without `accessStatus: "ok"` is incomplete.
+Require `accessStatus: "ok"` for the global repository and `status: "satisfied"` for the `github_token` setup requirement in `/api/v1/auth/me`. A declared App without an installation, an installation without repository access, or a successful API status without `accessStatus: "ok"` is incomplete.
 
 Keep the App permissions and installation repository set narrow. Do not add Workflows permission unless it is needed, and do not select all repositories unless the user explicitly requests it. Leave webhook setup to the integrations workflow.

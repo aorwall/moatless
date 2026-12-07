@@ -543,12 +543,6 @@ impl ApiClient {
             .await
     }
 
-    /// DELETE `/api/v1/workspaces/{workspace_id}`
-    pub async fn delete_workspace(&self, workspace_id: &str) -> Result<(), ApiError> {
-        self.delete_request(&format!("/api/v1/workspaces/{workspace_id}"))
-            .await
-    }
-
     /// GET `/api/v1/workspaces/{workspace_id}/credentials`
     ///
     /// Metadata only — a credential value is never returned.

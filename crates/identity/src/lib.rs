@@ -18,7 +18,6 @@
 //! Adapter installation belongs to the provider crate, not here; user login
 //! and git-host credentials stay identity's.
 
-pub mod adapter_apps;
 pub mod auth;
 pub mod compose;
 pub mod credentials;

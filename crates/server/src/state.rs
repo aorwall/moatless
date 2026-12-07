@@ -20,7 +20,6 @@ use moatless_core::config::{Config, S3Config};
 use moatless_core::db::DbPool;
 use moatless_core::events::EventPublisher;
 use moatless_core::file_storage::Files;
-use moatless_identity::adapter_apps::administration::AppAdministration;
 use moatless_identity::auth::github::registry::GitHubAppRegistry;
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoInstances};
 use moatless_identity::git_host_access::GitHostAccess;
@@ -144,8 +143,6 @@ pub struct AppState {
     pub network_secret_placeholders: Arc<crate::network_secret_placeholder::PlaceholderLookup>,
     /// Codex credential and device-login workflows.
     pub agent_harness_access: Arc<AgentHarnessAccess>,
-    /// Installation-wide Adapter and GitHub App workflows.
-    pub app_administration: Arc<AppAdministration>,
     /// The external events each Task made; see [`OwnEvents`].
     pub own_events: Arc<OwnEvents>,
 
@@ -592,12 +589,6 @@ impl axum::extract::FromRef<AppState> for Arc<ForgejoInstances> {
 impl axum::extract::FromRef<AppState> for Arc<AgentHarnessAccess> {
     fn from_ref(state: &AppState) -> Self {
         state.agent_harness_access.clone()
-    }
-}
-
-impl axum::extract::FromRef<AppState> for Arc<AppAdministration> {
-    fn from_ref(state: &AppState) -> Self {
-        state.app_administration.clone()
     }
 }
 

@@ -12,7 +12,6 @@ use crate::agent_harness_access::{
     AgentHarnessAccess, AgentHarnessCredentialStatus, DeviceLoginPoll,
 };
 use moatless_core::http_auth::AuthUser;
-use moatless_identity::adapter_apps::administration::{AppAdministration, GitHubAppView};
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::{
     GitHostAccess, GitHostPrincipal, GitHubProviderTokenStatus,
@@ -506,30 +505,6 @@ pub async fn poll_codex_device_login(
     Ok(Json(response))
 }
 
-#[utoipa::path(
-    get,
-    path = "/api/v1/admin/settings/github/apps",
-    tag = "app-administration",
-    responses(
-        (status = 200, description = "Configured GitHub Apps and installations", body = GitHubAppsResponse),
-        (status = 401, description = "Not authenticated", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn admin_list_github_apps(
-    State(administration): State<Arc<AppAdministration>>,
-    auth: AuthUser,
-) -> Result<Json<GitHubAppsResponse>, AccessSettingsError> {
-    Ok(Json(GitHubAppsResponse {
-        apps: administration
-            .list_github_apps(&auth.scope_context())
-            .await?
-            .into_iter()
-            .map(github_app_option)
-            .collect(),
-    }))
-}
-
 fn github_status(status: GitHubProviderTokenStatus) -> GitHubProviderTokenStatusResponse {
     GitHubProviderTokenStatusResponse {
         connected: status.connected,
@@ -562,52 +537,5 @@ fn agent_harness_status(
         email: status.email,
         plan_type: status.plan_type,
         needs_reconnect: status.needs_reconnect,
-    }
-}
-
-fn github_app_option(app: GitHubAppView) -> GitHubAppOption {
-    GitHubAppOption {
-        github_app_key: app.github_app_key,
-        name: app.name,
-        install_url: app.install_url,
-        installations: app
-            .installations
-            .into_iter()
-            .map(|installation| GitHubInstallationOption {
-                installation_id: installation.installation_id,
-                account_login: installation.account_login,
-                account_type: installation.account_type,
-                permissions: installation.permissions,
-            })
-            .collect(),
-        bot_user_id: app.bot_user_id,
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    fn caller(role: &str) -> AuthUser {
-        AuthUser {
-            user_id: uuid::Uuid::new_v4(),
-            login: "caller".to_string(),
-            provider: Some("local".to_string()),
-            role: Some(role.to_string()),
-            task_id: None,
-            is_agent_context: false,
-        }
-    }
-
-    #[test]
-    fn non_admin_is_refused_before_an_administration_call_can_be_made() {
-        let auth = caller("user");
-        assert!(matches!(
-            moatless_identity::adapter_apps::administration::require_admin(
-                &auth.scope_context(),
-                "read"
-            )
-            .map_err(AccessSettingsError::from),
-            Err(AccessSettingsError::Forbidden(_))
-        ));
     }
 }

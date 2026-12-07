@@ -42,39 +42,6 @@ impl std::fmt::Debug for SaveGitHubProviderTokenRequest {
 
 #[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
-pub struct GitHubInstallationOption {
-    pub installation_id: u64,
-    pub account_login: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub account_type: Option<String>,
-    /// Permission name to level (`read`/`write`) for this installation, as
-    /// GitHub reports it. A permission the App was never granted is absent
-    /// rather than `"none"`, so an operator reading this list sees a gap as a
-    /// missing row.
-    #[serde(default)]
-    pub permissions: std::collections::BTreeMap<String, String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubAppOption {
-    pub github_app_key: String,
-    pub name: String,
-    pub install_url: String,
-    pub installations: Vec<GitHubInstallationOption>,
-    /// The Bot user staffing this App, when one has been created.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub bot_user_id: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
-pub struct GitHubAppsResponse {
-    pub apps: Vec<GitHubAppOption>,
-}
-
-#[derive(Debug, Serialize, Deserialize, utoipa::ToSchema)]
-#[serde(rename_all = "camelCase")]
 pub struct CodexAgentHarnessCredentialStatusResponse {
     pub connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]

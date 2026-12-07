@@ -36,7 +36,7 @@ export interface SweepOptions {
 }
 
 export interface SweptResource {
-  kind: 'task' | 'workspace' | 'repository' | 'loop'
+  kind: 'task' | 'repository' | 'loop'
   id: string
   name: string
 }
@@ -50,8 +50,8 @@ export interface SweepReport {
 /**
  * Remove the suite's leftovers.
  *
- * Order matters: a task holds a sandbox, and a workspace and repository are
- * both referenced by tasks, so tasks go first and repositories last.
+ * Order matters: a task holds a sandbox and references its repository, so
+ * tasks go first and repositories last.
  */
 export async function sweep(api: MoatApi, options: SweepOptions = {}): Promise<SweepReport> {
   const {
@@ -105,15 +105,6 @@ export async function sweep(api: MoatApi, options: SweepOptions = {}): Promise<S
     }
     await record({ kind: 'loop', id: loop.id, name: loop.name ?? loop.id }, () =>
       api.deleteLoop(loop.id),
-    )
-  }
-
-  for (const workspace of await api.listWorkspaces()) {
-    if (!owned(workspace.name)) {
-      continue
-    }
-    await record({ kind: 'workspace', id: workspace.id, name: workspace.name }, () =>
-      api.deleteWorkspace(workspace.id),
     )
   }
 

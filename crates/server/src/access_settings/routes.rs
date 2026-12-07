@@ -11,14 +11,12 @@ use crate::state::AppState;
     tags(
         (name = "git-host-access", description = "GitHub and Forgejo provider-token access"),
         (name = "agent-harness-access", description = "Agent harness credential access"),
-        (name = "app-administration", description = "Adapter, GitHub App and Forgejo instance administration"),
     ),
     paths(
         handlers::get_github_config,
         handlers::save_github_pat,
         handlers::delete_github_pat_override,
         handlers::delete_github_config,
-        handlers::admin_list_github_apps,
         handlers::get_forgejo_config,
         handlers::list_forgejo_connections,
         handlers::save_forgejo_pat,
@@ -49,7 +47,6 @@ pub fn access_settings_router(state: AppState) -> (axum::Router, utoipa::openapi
             handlers::save_github_pat,
             handlers::delete_github_pat_override
         ))
-        .routes(routes!(handlers::admin_list_github_apps))
         .routes(routes!(
             handlers::get_forgejo_config,
             handlers::delete_forgejo_config

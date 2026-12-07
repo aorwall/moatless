@@ -32,7 +32,7 @@ takes `user` or `global`.
 | Adapters | Inbound Slack, Linear, GitHub and Forgejo connections, declared in Helm's `connections` | Read in Helm; `adapters install --adapter linear` | Admin for `install` |
 | Bindings | A task's link to an adapter subject | `bindings create …` | Whoever controls the task |
 | Provider apps | Forgejo, Slack and Linear apps, all declared in Helm's `connections` | Read in Helm | Admin |
-| GitHub Apps | Apps that back bot users | Declare in Helm `connections[provider=github].apps`; `github-app list` reads them | Admin |
+| GitHub Apps | Apps that back bot users | Read in Helm (`connections[provider=github].apps`) | Admin |
 
 Area gotchas:
 

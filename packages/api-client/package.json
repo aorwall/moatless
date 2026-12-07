@@ -11,7 +11,6 @@
     "./sandbox/api-keys/api-keys": "./src/sandbox/api-keys/api-keys.ts",
     "./sandbox/adapters/adapters": "./src/sandbox/adapters/adapters.ts",
     "./sandbox/agent-harness-access/agent-harness-access": "./src/sandbox/agent-harness-access/agent-harness-access.ts",
-    "./sandbox/app-administration/app-administration": "./src/sandbox/app-administration/app-administration.ts",
     "./sandbox/auth/auth": "./src/sandbox/auth/auth.ts",
     "./sandbox/commands/commands": "./src/sandbox/commands/commands.ts",
     "./sandbox/file-storage/file-storage": "./src/sandbox/file-storage/file-storage.ts",

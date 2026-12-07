@@ -287,14 +287,6 @@ export class MoatApi {
     return synced
   }
 
-  async deleteWorkspace(id: string): Promise<void> {
-    this.expect(await this.deleteWorkspaceRaw(id))
-  }
-
-  async deleteWorkspaceRaw(id: string): Promise<RawResponse> {
-    return this.moat.raw('DELETE', `/api/v1/workspaces/${id}`)
-  }
-
   // =========================================================================
   // Tasks
   // =========================================================================

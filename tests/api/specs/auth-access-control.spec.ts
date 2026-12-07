@@ -342,27 +342,6 @@ test.describe('Standalone: Access Control Filtering', () => {
 })
 
 // =============================================================================
-// Standalone: Administrative settings
-// =============================================================================
-
-test.describe('Standalone: Administrative settings', () => {
-  requiresSeededUsers()
-
-  // ─── AUTH-27: Platform-wide GitHub settings are admin-only ───────────
-
-  /**
-   * Which GitHub Apps the environment declares is an administrator's to read,
-   * not whoever happens to be logged in.
-   */
-  test('AUTH-27: Platform-wide GitHub settings are admin-only', async ({ bob, carol }) => {
-    const path = '/api/v1/admin/settings/github/apps'
-
-    expect((await bob.cli.raw('GET', path)).status).toBe(403)
-    expect((await carol.cli.raw('GET', path)).status).toBe(200)
-  })
-})
-
-// =============================================================================
 // Standalone: Users are declared, not created
 // =============================================================================
 

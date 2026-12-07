@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use axum::Json;
 use axum::extract::{Path, State};
-use axum::http::StatusCode;
 
 use moatless_core::http_auth::AuthUser;
 
@@ -81,25 +80,4 @@ pub async fn get_workspace(
 ) -> Result<Json<WorkspaceResponse>, WorkspaceError> {
     let response = load_response(&workspaces, &auth, &workspace_id).await?;
     Ok(Json(response))
-}
-
-#[utoipa::path(
-    delete,
-    path = "/api/v1/workspaces/{workspace_id}",
-    tag = "workspaces",
-    params(("workspace_id" = String, Path, description = "Workspace id")),
-    responses(
-        (status = 409, description = "Workspace is declared in Helm", body = moatless_types::http::ErrorBody),
-        (status = 404, description = "Not found", body = moatless_types::http::ErrorBody)
-    )
-)]
-pub async fn delete_workspace(
-    State(workspaces): State<Arc<Workspaces>>,
-    auth: AuthUser,
-    Path(workspace_id): Path<String>,
-) -> Result<StatusCode, WorkspaceError> {
-    load_response(&workspaces, &auth, &workspace_id).await?;
-    Err(WorkspaceError::Conflict(format!(
-        "Workspace {workspace_id} is declared in the deployment's Helm values; remove it there"
-    )))
 }

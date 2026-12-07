@@ -605,7 +605,7 @@ gitlabTokenToPods: true
 # render. .agents/skills/k8s-install/references/values-schema.md has the fields.
 # A github entry's `apps` declares every GitHub App; `default` is the App people
 # sign in through, and alone may set `clientIdSecretRef` and
-# `clientSecretSecretRef`. `moat github-app` cannot change a declared App.
+# `clientSecretSecretRef`.
 # Example: [{key: github, provider: github, apps: [{key: default, appId: 123456, privateKeySecretRef: {key: GITHUB_APP_PRIVATE_KEY}, clientIdSecretRef: {key: GITHUB_APP_CLIENT_ID}, clientSecretSecretRef: {key: GITHUB_APP_CLIENT_SECRET}}]}]
 connections: []
 
