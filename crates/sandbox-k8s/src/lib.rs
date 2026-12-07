@@ -32,6 +32,7 @@ mod pod_status;
 pub mod pod_watcher;
 pub mod provider;
 mod pvc;
+mod rbac_audit;
 mod rescue_pod;
 mod resize;
 pub mod sandbox_resources;
@@ -40,3 +41,4 @@ pub mod status_resolver;
 mod wait;
 
 pub use ingress::warn_if_previews_unroutable;
+pub use rbac_audit::log_rbac_audit;
