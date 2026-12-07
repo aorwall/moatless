@@ -10,25 +10,7 @@
 //! `bindings::footer::task_comment_footer`.
 
 /// Detects the footer was already appended, so a retry doesn't re-append it.
-pub use moatless_types::adapter::FOOTER_MARKER;
-
-/// Format the footer suffix from already-resolved inputs.
-///
-/// Returns `None` when `frontend_url` is empty, matching the GitHub PR-body
-/// footer. Includes the leading separator, e.g. `"\n\n---\nMoatless task: [My
-/// task](https://app/tasks/abc)"`.
-pub fn render_footer(frontend_url: &str, task_id: &str, name: Option<&str>) -> Option<String> {
-    let base = frontend_url.trim_end_matches('/');
-    if base.is_empty() {
-        return None;
-    }
-    let url = format!("{base}/tasks/{task_id}");
-    let label = name
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .unwrap_or("View task");
-    Some(format!("\n\n---\n{FOOTER_MARKER} [{label}]({url})"))
-}
+pub use moatless_types::adapter::{FOOTER_MARKER, render_footer};
 
 /// Extract the moatless task id from the last `<frontend_url>/tasks/<id>` link
 /// in a comment body, bare or `[name](url)`; `None` when `frontend_url` is empty.

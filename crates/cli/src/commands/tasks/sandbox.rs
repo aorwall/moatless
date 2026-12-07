@@ -487,6 +487,7 @@ mod tests {
             gh_repo: None,
             github_token_set: false,
             http: HttpConfig::default(),
+            frontend_url: None,
         }
     }
 

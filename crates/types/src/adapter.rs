@@ -66,6 +66,24 @@ pub const SCHEDULED_ORIGIN: &str = "scheduled";
 /// it.
 pub const FOOTER_MARKER: &str = "Moatless task:";
 
+/// Format the footer suffix from already-resolved inputs.
+///
+/// Returns `None` when `frontend_url` is empty, matching the GitHub PR-body
+/// footer. Includes the leading separator, e.g. `"\n\n---\nMoatless task: [My
+/// task](https://app/tasks/abc)"`.
+pub fn render_footer(frontend_url: &str, task_id: &str, name: Option<&str>) -> Option<String> {
+    let base = frontend_url.trim_end_matches('/');
+    if base.is_empty() {
+        return None;
+    }
+    let url = format!("{base}/tasks/{task_id}");
+    let label = name
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .unwrap_or("View task");
+    Some(format!("\n\n---\n{FOOTER_MARKER} [{label}]({url})"))
+}
+
 // =============================================================================
 // Adapter contexts
 // =============================================================================

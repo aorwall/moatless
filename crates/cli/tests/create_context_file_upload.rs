@@ -116,6 +116,7 @@ async fn a_context_file_is_uploaded_and_its_id_is_what_create_attaches() {
         gh_repo: None,
         github_token_set: false,
         http: HttpConfig::default(),
+        frontend_url: None,
     };
 
     run(

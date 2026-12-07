@@ -129,6 +129,7 @@ async fn each_fails_the_command_after_every_row_when_an_item_failed() {
         gh_repo: None,
         github_token_set: false,
         http: HttpConfig::default(),
+        frontend_url: None,
     };
     let dir = tempfile::tempdir().expect("temp dir");
     let batch = dir.path().join("batch.jsonl");

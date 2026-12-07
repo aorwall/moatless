@@ -3,12 +3,15 @@
 //! A raw `gh api` POST carries no footer and bypasses the typed proxy, so
 //! nothing else recognises the comment it creates as the task's own work. The
 //! id is read back out of the response and recorded via
-//! `/api/v1/github/external-events`.
+//! `/api/v1/github/external-events`. The bodies it sends get the task's footer
+//! first; see [`super::api_footer`].
 
 use std::io::Write;
 
 use moatless_api_schemas::github::{GithubExternalEventRequest, GithubExternalEventSubject};
+use moatless_types::adapter::render_footer;
 
+use super::api_footer::with_footer;
 use super::process::{command_status, gh_command, gh_command_output, passthrough};
 use super::token::github_token_for_gh;
 use crate::client::MoatClient;
@@ -91,6 +94,12 @@ pub(super) async fn run_api(
         return Err(refuse_filtered_write(&flag, created.kind).into());
     }
 
+    let footered = match task_footer(client, cfg, &task_id).await {
+        Some(footer) => Some(with_footer(args.to_vec(), &footer)?),
+        None => None,
+    };
+    let args = footered.as_ref().map_or(args, |f| f.args.as_slice());
+
     let token = github_token_for_gh(cfg.github_token_set);
     let output = gh_command(args, token.as_deref(), gh_repo)
         .stderr(std::process::Stdio::inherit())
@@ -127,6 +136,19 @@ pub(super) async fn run_api(
     }
 
     command_status(output.status.code().unwrap_or(1))
+}
+
+/// The footer naming `task_id`, or `None` off a sandbox, where no
+/// `FRONTEND_URL` is set. A failed name lookup links it as "View task".
+async fn task_footer(client: &MoatClient, cfg: &Config, task_id: &str) -> Option<String> {
+    let frontend_url = cfg.frontend_url.as_deref()?;
+    let name = client
+        .api()
+        .get_task(task_id)
+        .await
+        .ok()
+        .and_then(|t| t.name);
+    render_footer(frontend_url, task_id, name.as_deref())
 }
 
 /// Record one created object against the task, and report a failure to stderr.

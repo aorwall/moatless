@@ -3,9 +3,11 @@
 //!
 //! [`typed`] and [`stack`] route through `/api/v1/github/*` for task↔PR
 //! binding, the `Moatless task:` footer and dedup; [`task_footer`] keeps that
-//! footer on an edited body. [`dispatch`] says where each call goes.
+//! footer on an edited body, and [`api_footer`] adds it to a raw `gh api`
+//! comment. [`dispatch`] says where each call goes.
 
 mod api;
+mod api_footer;
 mod dispatch;
 mod forge;
 mod notified;

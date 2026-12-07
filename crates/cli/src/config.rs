@@ -42,6 +42,8 @@ pub struct Config {
     pub github_token_set: bool,
     /// Every HTTP client's timeouts.
     pub http: HttpConfig,
+    /// `FRONTEND_URL`, the base a task link is built on; set in a sandbox.
+    pub frontend_url: Option<String>,
 }
 
 /// `moat login`'s non-interactive inputs, each `None` when unset or empty.
@@ -114,6 +116,9 @@ impl Config {
             github_token_set: std::env::var("GH_TOKEN").is_ok_and(|v| !v.trim().is_empty())
                 || std::env::var("GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty()),
             http: HttpConfig::from_vars(|key| std::env::var(key).ok()),
+            frontend_url: std::env::var("FRONTEND_URL")
+                .ok()
+                .filter(|url| !url.trim().is_empty()),
         }
     }
 
