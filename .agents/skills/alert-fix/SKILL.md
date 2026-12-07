@@ -1,6 +1,6 @@
 ---
 name: alert-fix
-description: "Triage the Grafana alerts a Slack monitor Loop receives about a Moatless deployment and fix their causes through child Moatless tasks that open PRs, with no tickets. Use for an alert-monitor Loop run, a Grafana alert envelope about the Moatless namespace, or a question asked in the alert channel. Not for alerts on other products."
+description: "Triage the Grafana alerts and CI failure posts a Slack monitor Loop receives about a Moatless deployment and fix their causes through child Moatless tasks that open PRs, with no tickets. Use for an alert-monitor Loop run, a Grafana alert envelope about the Moatless namespace, a `:x: … failed on <branch>` CI failure post, or a question asked in the alert channel. Not for alerts on other products."
 ---
 
 # Alert fix
@@ -59,8 +59,9 @@ Every message carries a `<message_id>` header. Use the first row that matches.
 | A child task's report (it arrives as a task message, not from Slack) | Go to step 7. |
 | The weekly canary heartbeat from `<heartbeat>` | React `white_check_mark`. Nothing else. |
 | `RESOLVED` | Tell the open child task for that fingerprint, if any (step 7). React `white_check_mark`. No Slack reply. |
-| Chatter or an acknowledgement not addressed to you | Nothing. |
 | `FIRING` | Continue with step 2. |
+| A CI failure: `:x: <repo> <workflow> failed on <branch>` with `Failed:`, `Error:` and `Cause key:` lines | Continue with step 2, as a firing alert. |
+| Chatter or an acknowledgement not addressed to you | Nothing. |
 
 ## 2. Parse
 
@@ -68,6 +69,16 @@ The envelope's last line carries `fingerprint=grafana/<alertname>/<asset>` and
 `state=firing|resolved`. The fingerprint is the identity of the problem: use it
 verbatim in task names and replies. Also read the summary, the description, the
 labels (`pod`, `adapter`, `tag`, `outcome`) and the UTC time.
+
+A CI failure has no envelope line. Its fingerprint is `ci/<workflow>/<cause key>`,
+from the `Cause key:` line, which stays the same while one cause keeps failing.
+Its facts are the `Failed:` job › step, the `Error:` line, the commit and the
+Actions run link, `https://github.com/<owner>/<repo>/actions/runs/<run id>`: the
+title's `<repo>` has no owner, so take both from the link. Investigate it from the
+failed job's log (`moat gh run view <run id> --repo <owner>/<repo> --log-failed`),
+not from Prometheus or Loki.
+If a newer run of the workflow on that branch has passed, nothing is left to fix:
+reply "Already green: <run link>" and react `white_check_mark`.
 
 [references/alert-catalog.md](references/alert-catalog.md) lists every rule, what
 it means, where to look first and which repository usually owns the fix. The rules
@@ -105,7 +116,8 @@ starts with no children.
   not hold, or it is not deployed yet. Check which backend image the pods run
   (`kubectl -n <namespace> get pods -o jsonpath='{..imageID}'`) against the merge
   commit before deciding. If it is deployed, the new child's brief says so and links
-  the earlier PR.
+  the earlier PR. A `ci/` fix is live once it is on the failing branch: the next run
+  of the workflow there tests it, so compare that run's commit, not the pods.
 - **Bursty rules start a fix only on their second firing within 24 hours:**
   `Moatless Error Log Burst` and `Moatless UI-RPC Defects`. On the first, explain
   in the thread what fired and that a second firing starts a fix.
@@ -188,7 +200,7 @@ A child's report starts with its `slack_message:` line. Reply to that message id
 | Child reports | Reply in the alert's thread |
 |---|---|
 | PR open | "Fix: <PR link> — <cause in one line>". |
-| PR merged | "Merged as <sha>. <when it goes live>", then `white_check_mark` on the alert. The fix owners say when each repository's fix goes live. |
+| PR merged | "Merged as <sha>. <when it goes live>", then `white_check_mark` on the alert. The fix owners say when each repository's fix goes live; a `ci/` fix goes live on the workflow's next run on the branch. |
 | No fix possible, or the cause is outside our repositories | The child's conclusion in two sentences, then `white_check_mark`. |
 | A question for you | Answer it with `moat send --task <child_id>` if you can. If a person must decide, ask in the alert's thread. |
 
