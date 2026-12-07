@@ -64,8 +64,8 @@ pub struct WorkspaceConfig {
     #[serde(default)]
     pub egress_hosts: Vec<String>,
     /// The Plugin Skills its Tasks get, by plugin name, `"*"` meaning every
-    /// skill. Set, it replaces the global and personal activations there; a
-    /// plugin it leaves out is not delivered at all.
+    /// skill. Set, it replaces the global defaults there, and personal
+    /// records still apply on top of it.
     pub plugins: Option<DeclaredPlugins>,
 }
 
