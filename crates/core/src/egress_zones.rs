@@ -82,14 +82,14 @@ pub struct EgressZone {
     pub signing_routes: Vec<SigningRoute>,
 }
 
-/// A route the gateway re-signs with AWS SigV4, as the chart derives it from
+/// A route the gateway re-signs with AWS `SigV4`, as the chart derives it from
 /// a route with `awsSigning`.
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SigningRoute {
     /// One host: for S3, one bucket's virtual-hosted name.
     pub host: String,
-    /// The SigV4 service name, such as `s3` or `logs`.
+    /// The `SigV4` service name, such as `s3` or `logs`.
     pub service: String,
     pub region: String,
     /// The upper-case methods the route admits.
