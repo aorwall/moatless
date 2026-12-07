@@ -65,8 +65,12 @@ pub fn parse_env_vars_from_workspace(ws: &ResolvedWorkspace) -> Option<HashMap<S
 }
 
 /// Build the `code_execution` JSON pass-through from a workspace's run config.
+///
+/// No `envVars`: they reach the pod as env through
+/// [`parse_env_vars_from_workspace`], and `REPO_CONFIG` here would carry them
+/// past its filter to every process in the pod.
 fn build_code_execution_from_workspace(ws: &ResolvedWorkspace) -> Option<serde_json::Value> {
-    let has_any = ws.setup_commands.is_some() || ws.docker_image.is_some() || ws.env_vars.is_some();
+    let has_any = ws.setup_commands.is_some() || ws.docker_image.is_some();
     if !has_any {
         return None;
     }
@@ -80,9 +84,6 @@ fn build_code_execution_from_workspace(ws: &ResolvedWorkspace) -> Option<serde_j
             "dockerImage".to_string(),
             serde_json::Value::String(image.clone()),
         );
-    }
-    if let Some(ref vars) = ws.env_vars {
-        config.insert("envVars".to_string(), json!(vars));
     }
     Some(serde_json::Value::Object(config))
 }
@@ -642,6 +643,23 @@ mod tests {
             env_vars,
             HashMap::from([("BUILD_PROFILE".to_string(), "release".to_string())])
         );
+    }
+
+    /// `REPO_CONFIG` is pod env too, so a var the filter drops must not ride in it.
+    #[test]
+    fn a_dropped_workspace_var_does_not_reach_the_pod_through_repo_config() {
+        let workspace = workspace_declaring(HashMap::from([
+            ("ANTHROPIC_AUTH_TOKEN".to_string(), "hub-key".to_string()),
+            ("USER_AUTH_TOKEN".to_string(), "forged".to_string()),
+        ]));
+
+        let encoded = moatless_sandbox_runtime::repo_config_encoding::encode_repo_config(
+            &build_repo_config_from_workspace(&workspace),
+        )
+        .unwrap_or_default();
+
+        assert!(!encoded.contains("hub-key"), "{encoded}");
+        assert!(!encoded.contains("forged"), "{encoded}");
     }
 
     #[test]
