@@ -235,6 +235,17 @@ impl RepositoryReader for RepositoryProjection {
             .map_err(|e| StoreError::with_source(format!("read repository {repository_id}"), e))
     }
 
+    async fn global_by_remote_url(&self, url: &str) -> Result<Option<Repository>, StoreError> {
+        self.repositories
+            .find_by_normalized_remote_url(
+                &crate::repository::remote::normalize_remote_url(url),
+                moatless_types::access_control::Scope::Global,
+                None,
+            )
+            .await
+            .map_err(|e| StoreError::with_source(format!("read the repository at {url}"), e))
+    }
+
     async fn names(
         &self,
         repository_ids: &[String],

@@ -1,0 +1,6 @@
+# Declared Loops reach the backend as JSON.
+# expect: name: DECLARED_LOOPS_JSON
+# expect: \"loop\":\"review\"
+# expect: \"runAs\":\"soap-reviewer\"
+loops:
+  - {repo: "https://github.com/test/ops", loop: review, runAs: soap-reviewer}

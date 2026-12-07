@@ -16,10 +16,10 @@ use moatless_types::access_control::{Scope, ScopeContext, ScopedEntity};
 use super::persistence::LoopSpawnConfigRow;
 use super::persistence::SubscriptionMatchRow;
 use crate::loops::models::{
-    LoopAgentChoice, LoopConfigRow, LoopListFilter, LoopRecord, LoopRow, LoopSourceRow,
-    LoopSpawnConfig, LoopUpdate, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary,
-    ManagedLoopUpsert, NewAdapterEventSource, NewLoop, NewLoopConfig, NewLoopSource,
-    NewScheduleSource, Schedule, ScheduleRow, SubscriptionRow, UpdateLoopSource,
+    DeclaredLoopsApplied, LoopAgentChoice, LoopConfigRow, LoopListFilter, LoopRecord, LoopRow,
+    LoopSourceRow, LoopSpawnConfig, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary,
+    ManagedLoopUpsert, NewAdapterEventSource, NewLoopConfig, NewScheduleSource,
+    ResolvedDeclaredLoop, Schedule, ScheduleRow, SubscriptionRow,
 };
 use moatless_core::db::DbPool;
 use moatless_core::db_enum::decode_required;
@@ -264,7 +264,7 @@ impl LoopDao {
     }
 
     // ---------------------------------------------------------------------
-    // HTTP surface: get / list / create / update / delete
+    // HTTP surface: get / list
     // ---------------------------------------------------------------------
 
     pub async fn get(
@@ -324,354 +324,6 @@ impl LoopDao {
         rows.into_iter()
             .map(JoinedLoopRecordRow::into_record)
             .collect()
-    }
-
-    /// Insert a Loop (row + config + optional source) in one transaction.
-    pub async fn create(&self, new: NewLoop) -> Result<(), sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-
-        sqlx::query(
-            r#"INSERT INTO loops
-               (id, name, kind, active, scope, owner_user_id,
-                created_by, config_source, deleted, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, 'manual', false, $8, $8)"#,
-        )
-        .bind(&new.id)
-        .bind(&new.name)
-        .bind(&new.kind)
-        .bind(new.active)
-        .bind(new.scope.as_str())
-        .bind(&new.owner_user_id)
-        .bind(&new.created_by)
-        .bind(new.created_at)
-        .execute(&mut *tx)
-        .await?;
-
-        insert_config(&mut tx, &new.id, &new.config).await?;
-
-        match &new.source {
-            NewLoopSource::AdapterEvent(source) => {
-                insert_adapter_event_source(&mut tx, &new.id, source).await?;
-            }
-            NewLoopSource::Schedule(source) => {
-                insert_schedule_source(&mut tx, &new.id, source).await?;
-            }
-            NewLoopSource::Manual => {}
-        }
-
-        tx.commit().await
-    }
-
-    /// Update a Loop's row, and optionally its config and/or source. Returns
-    /// `false` when the id is not found or the caller lacks control.
-    pub async fn update(
-        &self,
-        id: &str,
-        loop_update: LoopUpdate,
-        config: Option<NewLoopConfig>,
-        source: Option<UpdateLoopSource>,
-        ctx: &ScopeContext,
-    ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 5);
-        let sql = format!(
-            r#"UPDATE loops t
-               SET name = $2,
-                   scope = $3,
-                   owner_user_id = $4,
-                   updated_at = now()
-               WHERE t.id = $1
-                 AND t.config_source = 'manual'
-                 AND t.deleted = false
-                 AND {}"#,
-            ctrl.sql()
-        );
-        let result = sqlx::query(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(&loop_update.name)
-            .bind(loop_update.scope.as_str())
-            .bind(&loop_update.owner_user_id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .execute(&mut *tx)
-            .await?;
-        if result.rows_affected() == 0 {
-            return Ok(false);
-        }
-
-        if let Some(config) = config {
-            sqlx::query(
-                r#"UPDATE loop_configs
-                   SET routing_mode = $2,
-                       ongoing_task_id = $3,
-                       prompt = $4,
-                       task_name = $5,
-                       tag_ids = $6,
-                       skills = $7,
-                       run_as_user_id = $8,
-                       agent_profile = $9,
-                       close_after_settled_days = $10,
-                       model = $11,
-                       workspace_id = $12,
-                       node_selector = $13,
-                       stop_when_done = $14,
-                       message_buffer_seconds = $15,
-                       fallback_to_other_agent = $16,
-                       memory_preload = $17,
-                       settle_after_hours = $18,
-                       agent_properties = $19
-                   WHERE loop_id = $1"#,
-            )
-            .bind(id)
-            .bind(config.routing_mode.as_str())
-            .bind(&config.ongoing_task_id)
-            .bind(&config.prompt)
-            .bind(&config.task_name)
-            .bind(&config.tag_ids)
-            .bind(&config.skills)
-            .bind(&config.run_as_user_id)
-            .bind(config.agent_profile.as_str())
-            .bind(config.close_after_settled_days)
-            .bind(&config.model)
-            .bind(&config.workspace_id)
-            .bind(config.node_selector.as_ref().map(sqlx::types::Json))
-            .bind(config.stop_when_done)
-            .bind(config.message_buffer_seconds)
-            .bind(config.fallback_to_other_agent)
-            .bind(&config.memory_preload)
-            .bind(config.settle_after_hours)
-            .bind(sqlx::types::Json(&config.agent_properties))
-            .execute(&mut *tx)
-            .await?;
-        }
-
-        match source {
-            Some(UpdateLoopSource::AdapterEvent(source)) => {
-                sqlx::query(
-                    r#"UPDATE subscriptions
-                       SET connection_id = $2,
-                           source_matcher = $3,
-                           source_name = $4,
-                           event_filter = $5,
-                           adapter_config = $6,
-                           allow_direct_send = $7,
-                           close_task_on_close = $8,
-                           notify_on_success = $9
-                       WHERE loop_id = $1"#,
-                )
-                .bind(id)
-                .bind(&source.connection_id)
-                .bind(&source.source_matcher)
-                .bind(&source.source_name)
-                .bind(&source.event_filter)
-                .bind(&source.adapter_config)
-                .bind(source.allow_direct_send)
-                .bind(source.close_task_on_close)
-                .bind(source.notify_on_success)
-                .execute(&mut *tx)
-                .await?;
-            }
-            Some(UpdateLoopSource::Schedule(source)) => {
-                sqlx::query(
-                    r#"UPDATE schedules
-                       SET cron_expression = $2,
-                           timezone = $3,
-                           message_template = $4,
-                           next_fire_at = $5
-                       WHERE loop_id = $1"#,
-                )
-                .bind(id)
-                .bind(&source.cron_expression)
-                .bind(&source.timezone)
-                .bind(&source.message_template)
-                .bind(source.next_fire_at)
-                .execute(&mut *tx)
-                .await?;
-            }
-            None => {}
-        }
-
-        tx.commit().await?;
-        Ok(true)
-    }
-
-    /// Delete a Loop by id. Git-origin Loops become local tombstones so
-    /// repository sync cannot recreate them; plain manual Loops are removed.
-    /// Returns `false` when the id is not found or the caller lacks control.
-    pub async fn delete(&self, id: &str, ctx: &ScopeContext) -> Result<u64, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 2);
-        let sql = format!(
-            "SELECT t.source_repository_id FROM loops t WHERE t.id = $1 AND {} FOR UPDATE",
-            ctrl.sql()
-        );
-        let provenance: Option<Option<String>> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        let Some(source_repository_id) = provenance else {
-            return Ok(0);
-        };
-
-        if source_repository_id.is_some() {
-            sqlx::query(
-                "UPDATE loops
-                 SET active = false, config_source = 'manual', deleted = true, updated_at = now()
-                 WHERE id = $1",
-            )
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-            sqlx::query("UPDATE loop_configs SET run_as_user_id = NULL WHERE loop_id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        } else {
-            sqlx::query("DELETE FROM loops WHERE id = $1")
-                .bind(id)
-                .execute(&mut *tx)
-                .await?;
-        }
-        tx.commit().await?;
-        Ok(1)
-    }
-
-    pub async fn activate(
-        &self,
-        id: &str,
-        run_as_user_id: &str,
-        ctx: &ScopeContext,
-    ) -> Result<bool, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 2);
-        let sql = format!(
-            "SELECT t.id
-             FROM loops t
-             JOIN loop_configs r ON r.loop_id = t.id
-             WHERE t.id = $1
-               AND t.deleted = false
-               AND {}
-             FOR UPDATE OF t, r",
-            ctrl.sql()
-        );
-        let loop_id: Option<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if loop_id.is_none() {
-            return Ok(false);
-        }
-        sqlx::query("UPDATE loop_configs SET run_as_user_id = $2 WHERE loop_id = $1")
-            .bind(id)
-            .bind(run_as_user_id)
-            .execute(&mut *tx)
-            .await?;
-        sqlx::query("UPDATE loops SET active = true, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(true)
-    }
-
-    pub async fn pause(&self, id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 2);
-        let sql = format!(
-            "SELECT t.id FROM loops t
-             WHERE t.id = $1 AND t.deleted = false AND {}
-             FOR UPDATE",
-            ctrl.sql()
-        );
-        let loop_id: Option<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if loop_id.is_none() {
-            return Ok(false);
-        }
-        sqlx::query("UPDATE loops SET active = false, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(true)
-    }
-
-    pub async fn resume(&self, id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 2);
-        let sql = format!(
-            "SELECT t.id
-             FROM loops t
-             JOIN loop_configs r ON r.loop_id = t.id
-             WHERE t.id = $1
-               AND r.run_as_user_id IS NOT NULL
-               AND t.deleted = false
-               AND {}
-             FOR UPDATE OF t, r",
-            ctrl.sql()
-        );
-        let loop_id: Option<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if loop_id.is_none() {
-            return Ok(false);
-        }
-        sqlx::query("UPDATE loops SET active = true, updated_at = now() WHERE id = $1")
-            .bind(id)
-            .execute(&mut *tx)
-            .await?;
-        tx.commit().await?;
-        Ok(true)
-    }
-
-    pub async fn override_git(&self, id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        lock_git_origin(&mut tx, id).await?;
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "t.", 2);
-        let sql = format!(
-            "SELECT t.id FROM loops t
-             WHERE t.id = $1
-               AND t.config_source = 'git'
-               AND t.deleted = false
-               AND {}
-             FOR UPDATE",
-            ctrl.sql()
-        );
-        let loop_id: Option<String> = sqlx::query_scalar(AssertSqlSafe(sql))
-            .bind(id)
-            .bind(ctx.is_admin)
-            .bind(&ctx.user_id)
-            .fetch_optional(&mut *tx)
-            .await?;
-        if loop_id.is_none() {
-            return Ok(false);
-        }
-        sqlx::query(
-            "UPDATE loops
-             SET config_source = 'manual', updated_at = now()
-             WHERE id = $1",
-        )
-        .bind(id)
-        .execute(&mut *tx)
-        .await?;
-        tx.commit().await?;
-        Ok(true)
     }
 
     // ---------------------------------------------------------------------
@@ -884,8 +536,8 @@ impl LoopDao {
     /// Reconcile one complete repository snapshot in one transaction.
     ///
     /// `present_keys` must include malformed/unresolved directories, or a bad
-    /// `LOOP.md` reads as removal; manual overrides and tombstones keep their
-    /// Git provenance until an admin resets them, and `active`/`run_as_user_id`
+    /// `LOOP.md` reads as removal. A `manual` or deleted row is skipped until
+    /// [`Self::apply_declared_loops`] resets it, and `active`/`run_as_user_id`
     /// always carry across a re-sync untouched.
     pub async fn reconcile_managed_loops(
         &self,
@@ -1007,48 +659,91 @@ impl LoopDao {
         Ok(summary)
     }
 
-    /// Force one override or tombstone back to its Git declaration; the caller
-    /// must have fetched and resolved that exact source first.
+    /// Make Loop activation match `declared` in one transaction. Unlisted
+    /// Loops lose their run-as user, sourceless Loops are tombstoned, and an
+    /// overridden Git Loop goes back to `git` for the next sync to rewrite.
     ///
-    /// Only configuration is reclaimed: a running override keeps its activation
-    /// and run-as user, while a tombstone (stripped of both on deletion) lands
-    /// back on awaiting-approval.
-    pub async fn reset_managed_loop(&self, input: &ManagedLoopUpsert) -> Result<bool, sqlx::Error> {
+    /// Writes `loops` before `loop_configs`, as `reconcile_managed_loops` does;
+    /// the reverse order deadlocks against a concurrent sync.
+    pub async fn apply_declared_loops(
+        &self,
+        declared: &[ResolvedDeclaredLoop],
+    ) -> Result<DeclaredLoopsApplied, sqlx::Error> {
+        let repositories: Vec<&str> = declared
+            .iter()
+            .map(|d| d.source_repository_id.as_str())
+            .collect();
+        let keys: Vec<&str> = declared.iter().map(|d| d.source_key.as_str()).collect();
+        let users: Vec<&str> = declared.iter().map(|d| d.run_as_user_id.as_str()).collect();
         let mut tx = self.db.begin().await?;
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-            .bind(&input.source_repository_id)
-            .execute(&mut *tx)
-            .await?;
-        let id: Option<String> = sqlx::query_scalar(
-            "SELECT id FROM loops
-             WHERE source_repository_id = $1 AND source_key = $2
-             FOR UPDATE",
+        let tombstoned = sqlx::query(
+            "UPDATE loops SET deleted = true, active = false, updated_at = now()
+             WHERE source_repository_id IS NULL AND (deleted = false OR active)",
         )
-        .bind(&input.source_repository_id)
-        .bind(&input.source_key)
-        .fetch_optional(&mut *tx)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let reset_to_git = sqlx::query(
+            "UPDATE loops SET config_source = 'git', deleted = false, updated_at = now()
+             WHERE source_repository_id IS NOT NULL
+               AND (config_source <> 'git' OR deleted)",
+        )
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let deactivated = sqlx::query(
+            "UPDATE loops l SET active = false, updated_at = now()
+             WHERE l.source_repository_id IS NOT NULL AND l.active
+               AND NOT EXISTS (
+                   SELECT 1 FROM unnest($1::text[], $2::text[]) d(repo, key)
+                   WHERE d.repo = l.source_repository_id AND d.key = l.source_key)",
+        )
+        .bind(&repositories)
+        .bind(&keys)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected();
+        let matched = sqlx::query_as(
+            "UPDATE loops l SET active = true,
+                    updated_at = CASE WHEN l.active THEN l.updated_at ELSE now() END
+             FROM unnest($1::text[], $2::text[]) d(repo, key)
+             WHERE d.repo = l.source_repository_id AND d.key = l.source_key
+               AND l.deleted = false
+             RETURNING l.source_repository_id, l.source_key",
+        )
+        .bind(&repositories)
+        .bind(&keys)
+        .fetch_all(&mut *tx)
         .await?;
-        let Some(id) = id else {
-            return Ok(false);
-        };
+
         sqlx::query(
-            "UPDATE loops
-             SET name = $2, kind = $3, scope = $4,
-                 owner_user_id = $5, config_source = 'git',
-                 source_config_path = $6, deleted = false, updated_at = now()
-             WHERE id = $1",
+            "UPDATE loop_configs c SET run_as_user_id = NULL
+             FROM loops l
+             WHERE c.loop_id = l.id AND c.run_as_user_id IS NOT NULL
+               AND (l.source_repository_id IS NULL OR NOT l.active)",
         )
-        .bind(&id)
-        .bind(&input.trigger_name)
-        .bind(&input.kind)
-        .bind(input.scope.as_str())
-        .bind(&input.owner_user_id)
-        .bind(&input.source_config_path)
         .execute(&mut *tx)
         .await?;
-        replace_managed_loop_rows(&mut tx, &id, input).await?;
+        sqlx::query(
+            "UPDATE loop_configs c SET run_as_user_id = d.user_id
+             FROM loops l, unnest($1::text[], $2::text[], $3::text[]) d(repo, key, user_id)
+             WHERE c.loop_id = l.id AND l.deleted = false
+               AND d.repo = l.source_repository_id AND d.key = l.source_key
+               AND c.run_as_user_id IS DISTINCT FROM d.user_id",
+        )
+        .bind(&repositories)
+        .bind(&keys)
+        .bind(&users)
+        .execute(&mut *tx)
+        .await?;
+
         tx.commit().await?;
-        Ok(true)
+        Ok(DeclaredLoopsApplied {
+            matched,
+            deactivated,
+            tombstoned,
+            reset_to_git,
+        })
     }
 
     // ---------------------------------------------------------------------
@@ -1291,32 +986,8 @@ const SUBSCRIPTION_MATCH_SELECT: &str = r#"
 "#;
 
 // =============================================================================
-// Private insert helpers shared by create.
+// Private insert helpers shared by managed-Loop reconciliation.
 // =============================================================================
-
-/// Serialize every mutation of a Git-origin Loop with repository
-/// reconciliation.
-///
-/// Provenance survives override and deletion, so the same lock also orders
-/// local edits, tombstones, resets, and lifecycle changes against Git sync.
-async fn lock_git_origin(
-    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
-    loop_id: &str,
-) -> Result<(), sqlx::Error> {
-    let repository_id: Option<String> =
-        sqlx::query_scalar("SELECT source_repository_id FROM loops WHERE id = $1")
-            .bind(loop_id)
-            .fetch_optional(&mut **tx)
-            .await?
-            .flatten();
-    if let Some(repository_id) = repository_id {
-        sqlx::query("SELECT pg_advisory_xact_lock(hashtext($1))")
-            .bind(repository_id)
-            .execute(&mut **tx)
-            .await?;
-    }
-    Ok(())
-}
 
 async fn replace_managed_loop_rows(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
@@ -1513,3 +1184,7 @@ async fn insert_schedule_source(
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "dao_rename_db_tests.rs"]
 mod rename_db_tests;
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "dao_apply_db_tests.rs"]
+mod apply_db_tests;

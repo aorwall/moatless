@@ -82,7 +82,7 @@ pub(super) enum SharedCommands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
-    /// Loop management (recurring agent work fired by subscriptions or
+    /// Loops (recurring agent work, declared in LOOP.md, fired by subscriptions or
     /// schedules)
     Loops {
         #[command(subcommand)]

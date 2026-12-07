@@ -392,6 +392,11 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .workspace_catalog
             .record_every_project(&ports.pool)
             .await;
+        // After the declared accounts and workspaces: an entry's `runAs`
+        // names an account. A Loop not yet synced is picked up by its sync.
+        if let Some(activation) = &ports.declared_loops {
+            activation.apply().await;
+        }
     }
     supervisor.supervise(
         "workspace-catalog",

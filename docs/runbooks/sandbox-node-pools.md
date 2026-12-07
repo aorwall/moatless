@@ -83,13 +83,7 @@ image cold on its first run and runs no hostPath janitor — see
 
 ## Putting a Loop on it
 
-```bash
-moat loops update <loop-id> \
-  --node-selector '{"workload":"moatless-od"}' \
-  --stop-when-done true
-```
-
-Or for every sandbox in a Workspace, set `nodeSelector` on its `workspaces`
+For every sandbox in a Workspace, set `nodeSelector` on its `workspaces`
 entry in the deployment's Helm values:
 
 ```yaml
@@ -98,13 +92,11 @@ workspaces:
     nodeSelector: {workload: moatless-od}
 ```
 
-A change applies after a redeploy. `--clear-node-selector` (loops) and an empty
-`nodeSelector` (workspaces) put the sandboxes back on whatever the
-deployment-wide selector resolves to.
+A change applies after a redeploy. An empty `nodeSelector` puts the sandboxes
+back on whatever the deployment-wide selector resolves to.
 
-A Git-synced Loop rejects the loop flags, and `LOOP.md` has no field for a
-selector. Take the Loop off Git sync with `moat loops override`, which also
-freezes the Loop's prompt and schedule, or set the selector on the Workspace.
+A Loop cannot carry a selector: `LOOP.md` has no field for it and no API writes
+a Loop. Set the selector on the Workspace the Loop runs in.
 
 ## `stopWhenDone`
 

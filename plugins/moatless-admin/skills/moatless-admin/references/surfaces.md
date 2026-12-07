@@ -25,7 +25,7 @@ takes `user` or `global`.
 | Repositories | The repository registry | `repos create`, `update`, `import --org <org> [--dry-run]`, `sync-config <repo>`, `delete <id> --yes` | Admin for global repositories and `sync-config` |
 | Workspaces | Listing and reading; declared in the deployment's values | None: `workspaces list`, `get` read; `delete` returns 409 | See Deployment config |
 | Workspace credentials | A provider token pinned to a workspace, used instead of the run-as user's | `workspaces credentials set <ws> <provider> --value-file <file>`, `credentials remove` | Whoever may write the workspace; every attempt is audited |
-| Loops | Scheduled and subscription automations | `loops create-schedule`, `create-subscription`, `update`, `activate --id <id> --run-as-user-id <user>`, `pause`, `resume`, `override`, `reset-git`, `delete --yes` | Admin, for every command |
+| Loops | Scheduled and subscription automations, each a `LOOP.md`; whether one runs and as whom is Helm's `loops` | `loops run --id <id>` fires one once; `list`, `tasks` read | Admin for `run` |
 | Plugins | Where each skill is on; the plugins themselves are declared in Helm `plugins.repositories` (Compose: `PLUGIN_REPOSITORIES_JSON`) | `plugins enable` and `disable <id> --reach personal\|workspace [--skill --workspace --user]`, `clear`; `plugins list` and `plugins effective` read. The default for everyone is each entry's `activation` and `skills` in `plugins.repositories` | Admin for another user; workspace reach needs control of the workspace |
 | Secrets | Env vars, provider tokens, runtime files delivered to agents or servers | `secret set <KEY> --value-file <file> [-s user\|global] [-t agent\|all\|backend\|server:<name>] [-k env\|provider_token\|runtime_file]`, `remove`, `disable`, `enable` | Owner for user scope, admin for global; values are write-only |
 | Personal settings | The caller's own GitHub PAT | `settings github-pat` | Each user |
@@ -37,8 +37,7 @@ takes `user` or `global`.
 Area gotchas:
 
 - **A GitHub App changes only through Helm.** The sign-in App is the declared App with the reserved key `default`. Removing an App from `connections` leaves its bot users in place, unable to get a token.
-- **A deleted git loop leaves a tombstone.** `reset-git` restores it without its activation, so it needs `activate` again.
-- **A loop's `--node-selector` outranks its workspace's.**
+- **A loop runs only when Helm's `loops` names it.** Each entry is `{repo, loop, runAs}`; every start and sync deactivates and clears the run-as user of every Loop not listed.
 
 ## Admin API routes with no CLI command
 
@@ -61,7 +60,7 @@ GitHub (every 30 minutes for a repository read without a credential).
 
 | File | Controls |
 |---|---|
-| `.moatless/loops/<name>/LOOP.md` | A loop: trigger, prompt, model. It lands inactive; `active` and the run-as user come only from `moat loops activate` |
+| `.moatless/loops/<name>/LOOP.md` | A loop: trigger, prompt, model. It lands inactive; `active` and the run-as user come only from Helm's `loops` |
 | `.agents/skills/*`, `.claude/skills/*` | The repository's own skills, loaded for any work on it with no activation record |
 
 A repository's `.moatless/workspaces.json` and `.moatless/config.json` are not read; sync logs a warning while one remains.

@@ -111,6 +111,7 @@ mod tests {
             compose::workspace_resolver(pool.clone(), compose::test_catalog(pool.clone())),
             tokens.clone(),
             drivers.clone(),
+            None,
         );
         (
             loops,

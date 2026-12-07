@@ -187,21 +187,7 @@ pub struct LoopListFilter<'a> {
 // scope resolution, and coalescing; the store owns only the SQL.
 // =============================================================================
 
-/// A fully-resolved new Loop, ready to insert.
-pub struct NewLoop {
-    pub id: String,
-    pub name: String,
-    pub kind: String,
-    pub active: bool,
-    pub scope: Scope,
-    pub owner_user_id: Option<String>,
-    pub created_by: String,
-    pub created_at: DateTime<Utc>,
-    pub config: NewLoopConfig,
-    pub source: NewLoopSource,
-}
-
-/// Resolved `loop_configs` values shared by create and update.
+/// Resolved `loop_configs` values, ready to insert.
 pub struct NewLoopConfig {
     pub workspace_id: String,
     pub routing_mode: RoutingMode,
@@ -223,8 +209,7 @@ pub struct NewLoopConfig {
     pub stop_when_done: Option<bool>,
     /// See [`moatless_types::loops::SubscriptionMatch::message_buffer_seconds`].
     pub message_buffer_seconds: Option<i32>,
-    /// See [`moatless_types::loops::LoopContext::room`]. Written on insert
-    /// only: `LOOP.md` is its one author, and an HTTP update leaves it alone.
+    /// See [`moatless_types::loops::LoopContext::room`].
     pub room: Option<RoomSpec>,
     /// Re-run a spawned Task's turn on the other harness once when the
     /// provider will not serve it: a usage limit, or a rate limit or an
@@ -232,12 +217,6 @@ pub struct NewLoopConfig {
     /// down, deliver later turns on the other one. Read per turn, not at
     /// spawn, so a toggle reaches Tasks already running.
     pub fallback_to_other_agent: bool,
-}
-
-pub enum NewLoopSource {
-    AdapterEvent(NewAdapterEventSource),
-    Schedule(NewScheduleSource),
-    Manual,
 }
 
 pub struct NewAdapterEventSource {
@@ -257,31 +236,6 @@ pub struct NewScheduleSource {
     pub timezone: String,
     pub message_template: String,
     pub next_fire_at: DateTime<Utc>,
-}
-
-/// Resolved `loops` columns to update (identity + scope, not config/source).
-pub struct LoopUpdate {
-    pub name: String,
-    pub scope: Scope,
-    pub owner_user_id: Option<String>,
-}
-
-/// A resolved source update. Unlike create, `adapter_kind` is immutable so the
-/// adapter variant carries no kind.
-pub enum UpdateLoopSource {
-    AdapterEvent(AdapterSourceUpdate),
-    Schedule(NewScheduleSource),
-}
-
-pub struct AdapterSourceUpdate {
-    pub connection_id: String,
-    pub source_matcher: String,
-    pub source_name: Option<String>,
-    pub event_filter: serde_json::Value,
-    pub adapter_config: Option<serde_json::Value>,
-    pub allow_direct_send: bool,
-    pub close_task_on_close: bool,
-    pub notify_on_success: bool,
 }
 
 /// A Git-owned Loop reconciled from a repository's `.moatless/loops/` tree,
@@ -320,6 +274,24 @@ pub struct ManagedLoopUpsert {
     pub fallback_to_other_agent: bool,
     pub adapter: Option<NewAdapterEventSource>,
     pub schedule: Option<NewScheduleSource>,
+}
+
+/// One Loop the deployment activates, its repository and user already resolved.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ResolvedDeclaredLoop {
+    pub source_repository_id: String,
+    pub source_key: String,
+    pub run_as_user_id: String,
+}
+
+/// What [`crate::loops::dao::LoopDao::apply_declared_loops`] changed.
+#[derive(Debug, Default)]
+pub struct DeclaredLoopsApplied {
+    /// Declared entries that matched a Loop row, now active.
+    pub matched: Vec<(String, String)>,
+    pub deactivated: u64,
+    pub tombstoned: u64,
+    pub reset_to_git: u64,
 }
 
 #[derive(Debug, Default)]

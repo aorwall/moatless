@@ -1,12 +1,26 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser); change them together. Every other key stays open.",
+  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser) and crates/core/src/config.rs (DeclaredLoop); change them together. Every other key stays open.",
   "type": "object",
   "properties": {
     "connections": {
       "description": "The external systems this deployment connects to, rendered as DECLARED_CONNECTIONS_JSON.",
       "type": "array",
       "items": { "$ref": "#/definitions/connection" }
+    },
+    "loops": {
+      "description": "The Loops this deployment activates, rendered as DECLARED_LOOPS_JSON; null leaves stored activation alone.",
+      "type": ["array", "null"],
+      "items": {
+        "type": "object",
+        "required": ["repo", "loop", "runAs"],
+        "additionalProperties": false,
+        "properties": {
+          "repo": { "$ref": "#/definitions/nonBlank" },
+          "loop": { "$ref": "#/definitions/nonBlank" },
+          "runAs": { "$ref": "#/definitions/nonBlank" }
+        }
+      }
     },
     "auth": {
       "type": "object",

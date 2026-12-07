@@ -314,8 +314,8 @@ impl TaskOpener for crate::task::creation::TaskCreationService {
     async fn open(&self, req: NewTask) -> Result<TaskOpened, TaskOpenError> {
         let metadata = req.event_metadata.clone();
         let workspace_id = req.workspace_id;
-        // A Loop outlives the Workspace it names, so the liveness `create_loop`
-        // checked can be stale by the time this fires.
+        // A Loop outlives the Workspace it names, so that Workspace can be gone
+        // by the time this fires.
         let workspace = self
             .workspaces
             .resolve(&workspace_id)

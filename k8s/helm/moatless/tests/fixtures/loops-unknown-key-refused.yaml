@@ -1,0 +1,3 @@
+# fail: additional properties 'active' not allowed
+loops:
+  - {repo: "https://github.com/test/ops", loop: review, runAs: soap-reviewer, active: true}

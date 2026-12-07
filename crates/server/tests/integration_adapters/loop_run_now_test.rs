@@ -16,7 +16,6 @@ use tower::ServiceExt;
 
 use moatless_backend::state::AppState;
 use moatless_loops::loops::test_support::activate_loop;
-use moatless_types::access_control::ScopeContext;
 use moatless_types::user::UserRole;
 
 use common::{FIXTURE_WORKSPACE, USER_1, USER_2, body_json, make_repository_row};
@@ -113,9 +112,7 @@ async fn seeded(pool: &PgPool, kind: &str) -> AppState {
 #[sqlx::test]
 async fn a_run_opens_a_loop_task_whose_loop_memory_is_the_loops(pool: PgPool) {
     let state = seeded(&pool, "schedule").await;
-    activate_loop(&state.loops, &ScopeContext::admin("admin"), LOOP, USER_1)
-        .await
-        .unwrap();
+    activate_loop(&pool, LOOP, USER_1).await.unwrap();
 
     let (status, fired) = run(&state, UserRole::Admin, serde_json::json!({})).await;
     assert_eq!(status, StatusCode::OK, "{fired}");
@@ -176,9 +173,7 @@ async fn a_run_opens_a_loop_task_whose_loop_memory_is_the_loops(pool: PgPool) {
 #[sqlx::test]
 async fn only_an_administrator_may_run_a_loop(pool: PgPool) {
     let state = seeded(&pool, "schedule").await;
-    activate_loop(&state.loops, &ScopeContext::admin("admin"), LOOP, USER_1)
-        .await
-        .unwrap();
+    activate_loop(&pool, LOOP, USER_1).await.unwrap();
 
     let (status, _) = run(
         &state,
@@ -204,9 +199,7 @@ async fn a_loop_without_a_run_as_user_is_refused(pool: PgPool) {
 #[sqlx::test]
 async fn only_a_schedule_loop_runs_without_a_message(pool: PgPool) {
     let state = seeded(&pool, "manual").await;
-    activate_loop(&state.loops, &ScopeContext::admin("admin"), LOOP, USER_1)
-        .await
-        .unwrap();
+    activate_loop(&pool, LOOP, USER_1).await.unwrap();
     let (status, body) = run(&state, UserRole::Admin, serde_json::json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

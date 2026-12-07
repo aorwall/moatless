@@ -28,8 +28,6 @@ import type {
   GithubReplyRequest,
   ListArtifactsResponse,
   ListFeedbackResponse,
-  Loop,
-  LoopRecentTaskItem,
   ReplyToMessageResponse,
   RepositoryResponse,
   SandboxStatusFullResponse,
@@ -45,22 +43,18 @@ import type {
 import type { Moat, RawResponse } from './moat'
 import { MoatError } from './moat'
 import type { Profile } from './profile'
-import { scopedName, scopedSlug } from './run-scope'
+import { scopedName } from './run-scope'
 import type {
   ActivationReach,
   ActivationResponse,
-  AdapterEventSubscriptionSourceResponse,
   DeclaredConnection,
   EffectivePluginResponse,
   FileTreeResponse,
   ListTasksFilters,
   ListTasksResponse,
-  LoopResponse,
   PluginResponse,
   PluginSkillResponse,
   SearchByNameResult,
-  TaskLoopFixtureConfig,
-  TaskLoopFixtureResponse,
 } from './types'
 
 /**
@@ -818,98 +812,6 @@ export class MoatApi {
   }
 
   // =========================================================================
-  // Loops
-  // =========================================================================
-
-  /**
-   * A schedule loop, created paused unless the caller says otherwise.
-   *
-   * A schedule is the one loop that acts on its own: left active on a shared
-   * cluster, a leaked one keeps spawning tasks long after the run that made
-   * it. Tests that only exercise the record want it inert.
-   */
-  async createScheduleLoop(config: {
-    name: string
-    workspaceId: string
-    cronExpression: string
-    messageTemplate: string
-    timezone?: string
-    routingMode?: string
-    taskName?: string
-    prompt?: string
-    agentProfile?: string
-    active?: boolean
-  }): Promise<Loop> {
-    const args = [
-      'loops',
-      'create-schedule',
-      '--name',
-      scopedName(config.name),
-      '--workspace-id',
-      config.workspaceId,
-      '--cron-expression',
-      config.cronExpression,
-      '--message-template',
-      config.messageTemplate,
-      '--active',
-      String(config.active ?? false),
-    ]
-    if (config.timezone) args.push('--timezone', config.timezone)
-    if (config.routingMode) args.push('--routing-mode', config.routingMode)
-    // Scoped so that a task the schedule does spawn carries the run prefix
-    // and the sweep can find it.
-    if (config.taskName) args.push('--task-name', scopedName(config.taskName))
-    if (config.prompt) args.push('--prompt', config.prompt)
-    if (config.agentProfile) args.push('--agent-profile', config.agentProfile)
-    return this.moat.json<Loop>(args)
-  }
-
-  async updateLoop(
-    id: string,
-    data: {
-      active?: boolean
-      prompt?: string
-      taskName?: string
-      cronExpression?: string
-      timezone?: string
-      messageTemplate?: string
-    },
-  ): Promise<Loop> {
-    const args = ['loops', 'update', '--id', id]
-    if (data.active !== undefined) args.push('--active', String(data.active))
-    if (data.prompt !== undefined) args.push('--prompt', data.prompt)
-    if (data.taskName !== undefined) args.push('--task-name', data.taskName)
-    if (data.cronExpression !== undefined) args.push('--cron-expression', data.cronExpression)
-    if (data.timezone !== undefined) args.push('--timezone', data.timezone)
-    if (data.messageTemplate !== undefined) args.push('--message-template', data.messageTemplate)
-    return this.moat.json<Loop>(args)
-  }
-
-  async listLoops(filters?: { kind?: string; adapter?: string }): Promise<Loop[]> {
-    const args = ['loops', 'list']
-    if (filters?.kind) args.push('--kind', filters.kind)
-    if (filters?.adapter) args.push('--adapter', filters.adapter)
-    return this.moat.json<Loop[]>(args)
-  }
-
-  async deleteLoop(id: string): Promise<void> {
-    // `--yes` because there is nobody at the terminal to confirm.
-    await this.moat.text(['loops', 'delete', '--id', id, '--yes'])
-  }
-
-  /**
-   * The tasks a loop recently produced.
-   *
-   * Driven by the task's own `loopId`, not by a binding — a schedule loop
-   * never creates one, and its tasks still have to surface here.
-   */
-  async listLoopRecentTasks(id: string, limit = 10): Promise<LoopRecentTaskItem[]> {
-    return this.expect<LoopRecentTaskItem[]>(
-      await this.moat.raw('GET', `/api/v1/loops/${id}/tasks?limit=${limit}`),
-    )
-  }
-
-  // =========================================================================
   // Sandbox
   // =========================================================================
 
@@ -1032,21 +934,15 @@ export class MoatApi {
   }
 
   // =========================================================================
-  // Loops — an adapter-event subscription on a declared connection
+  // Declared connections
   // =========================================================================
 
-  async createTaskTriggerFixture(config: TaskLoopFixtureConfig): Promise<TaskLoopFixtureResponse> {
-    return toTaskTriggerFixture(
-      this.expect<LoopResponse>(await this.createTaskTriggerFixtureRaw(config)),
-    )
-  }
-
   /**
-   * The first connection of `provider` the backend declares. A trigger fixture
-   * hangs off it. The backend serves no list of them, so this reads the
-   * `connections` it was started with: `DECLARED_CONNECTIONS_JSON` when set,
-   * else `tests/shared/declared-connections.json`, which
-   * `scripts/local-e2e/run.sh` passes it.
+   * The first connection of `provider` the backend declares. The backend serves
+   * no list of them, so this reads the `connections` it was started with:
+   * `DECLARED_CONNECTIONS_JSON` when set, else
+   * `tests/shared/declared-connections.json`, which `scripts/local-e2e/run.sh`
+   * passes it.
    */
   declaredConnection(provider: string): DeclaredConnection {
     const entries = JSON.parse(
@@ -1061,123 +957,6 @@ export class MoatApi {
       throw new Error(`this backend declares no ${provider} connection`)
     }
     return { id: String(entry.key), provider, account }
-  }
-
-  /** Create one and report how the API answered, for a rejection assertion. */
-  async createTaskTriggerFixtureRaw(config: TaskLoopFixtureConfig): Promise<RawResponse> {
-    const adapterKind = config.adapterKind ?? config.provider ?? 'slack'
-    // A live loop routes inbound events into new tasks, so on a shared
-    // environment it is the one leftover that keeps doing something. Both the
-    // matcher and the name carry the run, so the sweep can find it.
-    const sourceId = scopedSlug(config.sourceId)
-    const sourceName = scopedName(config.sourceName ?? config.sourceId)
-    // An active Loop impersonates a real user when it spawns tasks; the backend
-    // rejects activation without one. Default to the authenticated caller.
-    const runAsUserId = config.runAsUserId ?? (await this.userId())
-    const connection = this.declaredConnection(adapterKind)
-
-    return this.moat.raw('POST', '/api/v1/loops', {
-      name: sourceName,
-      kind: 'adapter_event',
-      active: true,
-      config: {
-        workspaceId: config.workspaceId,
-        routingMode: normalizeRoutingMode(config.routingMode),
-        prompt: config.promptTemplate ?? null,
-        taskName: config.taskName ?? null,
-        runAsUserId,
-      },
-      source: {
-        adapterKind,
-        connectionId: connection.id,
-        sourceMatcher: config.sourceMatcher ?? sourceId,
-        sourceName,
-        eventFilter: {},
-        adapterConfig: config.adapterConfig ?? {},
-        allowDirectSend: false,
-        closeTaskOnClose: true,
-        notifyOnSuccess: false,
-      },
-    })
-  }
-
-  async getTaskTriggerFixture(id: string): Promise<TaskLoopFixtureResponse> {
-    const loop = this.expect<LoopResponse>(await this.moat.raw('GET', `/api/v1/loops/${id}`))
-    return toTaskTriggerFixture(loop)
-  }
-
-  async updateTaskTriggerFixture(
-    id: string,
-    data: {
-      sourceName?: string
-      routingMode?: string
-      promptTemplate?: string | null
-      taskName?: string | null
-      active?: boolean
-      adapterConfig?: Record<string, unknown>
-    },
-  ): Promise<TaskLoopFixtureResponse> {
-    const current = await this.getTaskTriggerFixture(id)
-    // Activation is not part of the loop update contract — it moves through the
-    // dedicated activate/pause endpoints (activation must name a run-as user).
-    if (data.active !== undefined && data.active !== current.active) {
-      if (data.active) {
-        this.expect(
-          await this.moat.raw('POST', `/api/v1/loops/${id}/activate`, {
-            runAsUserId: await this.userId(),
-          }),
-        )
-      } else {
-        this.expect(await this.moat.raw('POST', `/api/v1/loops/${id}/pause`))
-      }
-    }
-    const loop = this.expect<LoopResponse>(
-      await this.moat.raw('PUT', `/api/v1/loops/${id}`, {
-        config: {
-          routingMode: data.routingMode
-            ? normalizeRoutingMode(data.routingMode)
-            : current.routingMode,
-          prompt:
-            data.promptTemplate === undefined
-              ? (current.promptTemplate ?? null)
-              : data.promptTemplate,
-          taskName: data.taskName === undefined ? (current.taskName ?? null) : data.taskName,
-        },
-        source: {
-          sourceName:
-            data.sourceName === undefined
-              ? (current.sourceName ?? null)
-              : scopedName(data.sourceName),
-          adapterConfig: data.adapterConfig ?? current.adapterConfig ?? {},
-        },
-      }),
-    )
-    return toTaskTriggerFixture(loop)
-  }
-
-  async deleteTaskTriggerFixture(id: string): Promise<void> {
-    this.expect(await this.moat.raw('DELETE', `/api/v1/loops/${id}`))
-  }
-
-  async deleteTaskTriggerFixtureRaw(id: string): Promise<RawResponse> {
-    return this.moat.raw('DELETE', `/api/v1/loops/${id}`)
-  }
-
-  async listTaskTriggerFixtures(filters?: {
-    adapterKind?: string
-    provider?: string
-    workspaceId?: string
-  }): Promise<TaskLoopFixtureResponse[]> {
-    const params = new URLSearchParams({ kind: 'adapter_event' })
-    const adapterKind = filters?.adapterKind ?? filters?.provider
-    if (adapterKind) params.set('adapterKind', adapterKind)
-
-    const loops = this.expect<LoopResponse[]>(
-      await this.moat.raw('GET', `/api/v1/loops?${params.toString()}`),
-    )
-    return loops
-      .map(toTaskTriggerFixture)
-      .filter((fixture) => !filters?.workspaceId || fixture.workspaceId === filters.workspaceId)
   }
 
   // =========================================================================
@@ -1270,39 +1049,6 @@ export class MoatApi {
       )
     }
     return response.body as T
-  }
-}
-
-function normalizeRoutingMode(mode: string): string {
-  return mode === 'per_message' || mode === 'thread_based' ? 'by_subject' : mode
-}
-
-function isAdapterEventSource(
-  source: LoopResponse['source'],
-): source is AdapterEventSubscriptionSourceResponse {
-  return 'adapterKind' in source
-}
-
-function toTaskTriggerFixture(loop: LoopResponse): TaskLoopFixtureResponse {
-  if (!isAdapterEventSource(loop.source)) {
-    throw new Error(`Loop is not an adapter-event subscription loop: ${loop.id}`)
-  }
-  return {
-    id: loop.id,
-    connectionId: loop.source.connectionId,
-    adapterKind: loop.source.adapterKind,
-    sourceId: loop.source.sourceMatcher,
-    sourceName: loop.source.sourceName ?? undefined,
-    workspaceId: loop.config.workspaceId,
-    routingMode: loop.config.routingMode,
-    promptTemplate: loop.config.prompt ?? undefined,
-    taskName: loop.config.taskName ?? undefined,
-    active: loop.active,
-    adapterConfig: loop.source.adapterConfig ?? undefined,
-    ongoingTaskId: loop.config.ongoingTaskId ?? undefined,
-    createdBy: loop.createdBy,
-    createdAt: loop.createdAt,
-    updatedAt: loop.updatedAt,
   }
 }
 

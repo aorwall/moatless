@@ -41,7 +41,7 @@ The monitor is a Loop whose `LOOP.md` lives in the moatless repo, under `.moatle
 | `closeAfterSettledDays` | `7` | The monitor's conversation is its memory of open fixes, so it stays until it has been settled for a week. |
 | `skills` | `alert-fix` | The skill holds every rule. |
 
-You can confirm the configuration and the running monitor with `moat loops list` and `moat loops tasks --id <loop-id>`. The Loop is activated outside Git: an admin runs `moat loops activate` with the identity it should run as. See [loops](../guides/loops.md) for activation and [orchestration](../guides/orchestration.md) for how child tasks relate to a parent.
+You can confirm the configuration and the running monitor with `moat loops list` and `moat loops tasks --id <loop-id>`. The Loop is activated outside Git: the deployment's Helm `loops` list names it and the identity it runs as. See [loops](../guides/loops.md) for activation and [orchestration](../guides/orchestration.md) for how child tasks relate to a parent.
 
 ### Policy lives in the skill, values in the deployment
 

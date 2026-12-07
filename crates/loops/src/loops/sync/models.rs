@@ -46,8 +46,8 @@ pub struct LoopFrontmatter {
     /// (`loop_configs.memory_preload`).
     #[serde(default)]
     pub memory: Option<LoopMemory>,
-    /// Legacy Git field retained for compatibility. Sync reports and ignores it
-    /// because only an administrator may approve the run-as identity.
+    /// Legacy Git field, reported and ignored: the run-as user comes from the
+    /// Helm `loops` list.
     #[serde(default)]
     pub run_as_user_id: Option<String>,
     /// Override the adapter-event `source_matcher` (default `owner/repo`).
@@ -82,14 +82,19 @@ pub struct LoopFrontmatter {
     /// `@mention`/assignment spawns tasks.
     #[serde(default)]
     pub create_on_status_entry: Option<bool>,
+    /// Whether a message sent straight to a task this Loop spawned from a
+    /// subscription may reach the agent (`subscriptions.allow_direct_send`).
+    /// Default `false`.
+    #[serde(default)]
+    pub allow_direct_send: bool,
     /// Adapter-event filter JSON (default `[]`).
     #[serde(default)]
     pub event_filter: Option<serde_json::Value>,
     /// Adapter-specific config JSON stored on the subscription.
     #[serde(default)]
     pub adapter_config: Option<serde_json::Value>,
-    /// Legacy Git field retained for compatibility. Sync reports and ignores it
-    /// because Git configuration cannot approve Loop execution.
+    /// Legacy Git field, reported and ignored: activation comes from the Helm
+    /// `loops` list.
     #[serde(default)]
     pub active: Option<bool>,
     /// Days from settling to auto-closing (`loop_configs.close_after_settled_days`).

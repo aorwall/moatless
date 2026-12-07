@@ -54,13 +54,11 @@ A pinned workspace credential is set with `moat workspaces credentials set`. Nev
 
 ### Loops
 
-One table lists every Loop with its trigger, state and run-as user. Each row offers activate, pause or resume, and a run-as user. A Loop synced from git arrives inactive, and only an admin can activate it.
+One table lists every Loop with its trigger, state and run-as user. The page is read-only, because activation and the run-as user come from the deployment's Helm `loops` list. An admin can fire one Loop once from a row.
 
 ```bash
 moat loops list --json
-moat loops activate --id <id> --run-as-user-id <user>
-moat loops pause --id <id>
-moat loops resume --id <id>
+moat loops run --id <id> --message <text>
 ```
 
 See [Loops](../guides/loops.md) for the LOOP.md file itself.

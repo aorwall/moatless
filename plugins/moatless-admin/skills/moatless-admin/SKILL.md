@@ -103,7 +103,7 @@ The page renders all four prefixes from one `subscribe()` call.
 
 - **`moat api` exits 0 on every HTTP status.** It prints `{"body": …, "status": 404}`. Read `status`; a script that checks only the exit code reports a refused change as applied.
 - **Workspaces are configured only in the deployment's `workspaces` values.** `moat workspaces` reads and manages credentials; its delete returns 409. A repository's `.moatless/workspaces.json` is not read.
-- **A git-synced loop arrives inactive.** An admin runs `moat loops activate --id <id> --run-as-user-id <user>`; git cannot set either field.
+- **A git-synced loop arrives inactive.** Add `{repo, loop, runAs}` to the deployment's `loops` values; git cannot set either field.
 - **The sandbox `profile` is set on the `workspaces` entry** and must be an enabled `sandboxProfiles` profile, or the chart render fails. Without one, the sandbox takes the `sandboxProfiles.roleDefaults` profile for its people's role.
 - **Secret values are write-only.** Never put a secret on a page, in a record or in a PR. Ask the person to run `moat secret set` or `moat workspaces credentials set` themselves, or to pass a file.
 - **Rules cannot say "admins only".** Any reader of the page can create a request or an approval. The plan and apply steps check that the submitter and the approver are admins, and that they are different people when the person asked for a second approver.

@@ -6,7 +6,7 @@ loop tables on its own: every two minutes it checks each GitHub repository's
 default-branch head (from the org webhook's `push` events where they arrive,
 else by reading GitHub), and when the head has moved it syncs that repository's
 workspaces (overrides left alone) and then its Loops. A merged `LOOP.md` shows
-up in `moat loops list` within a few minutes, inactive. `sync-config` runs the
+up in `moat loops list` within a few minutes, inactive until Helm's `loops` names it. `sync-config` runs the
 same Loop sync at once, on request. The YAML **frontmatter is the config**; the markdown
 **body is the prompt** (the agent's `append_system_prompt`) — mirroring Claude
 Code's `SKILL.md`.
@@ -25,7 +25,8 @@ memory:                  # optional — summaries of loop-scope entries in each 
   preload: [review:conventions, review:*]   # keys, or `prefix*`
 agentProperties:         # optional — harness settings every task runs with
   promptCacheTtl: 1h     # `5m` or `1h`; 1h pays when a task idles 5–60 min between turns
-# optional: sourceMatcher, teamId, eventFilter, adapterConfig, settleAfterHours, closeAfterSettledDays
+# optional: sourceMatcher, teamId, eventFilter, adapterConfig, settleAfterHours, closeAfterSettledDays,
+#           allowDirectSend (subscription loops; default false)
 ---
 
 Review this pull request. Post inline comments.
@@ -109,7 +110,8 @@ Notes:
   and goes stale the moment the channel changes.
 - Synced loops are tracked with `config_source = 'git'`, keyed by
   `(repository, loop dir name)`. Each sync upserts them and removes loops whose
-  directory was deleted. Manually-created loops are never touched.
+  directory was deleted. A loop no `LOOP.md` declares is deleted when the Helm
+  `loops` list is applied.
 - A sync whose fetch fails changes nothing: no loop is deactivated or removed.
   When the automatic sync's Loop or workspace half fails, it retries the same
   head on its next pass. A loop it skips (bad frontmatter, unknown workspace,
@@ -120,16 +122,6 @@ Notes:
   lands at the next push. Run `sync-config` to land it now.
 - A repository whose creator has no GitHub credential is read unauthenticated,
   and only every 30 minutes: GitHub allows 60 such requests an hour per IP.
-- **An overridden loop stops reading its `LOOP.md`, and editing that file then
-  changes nothing that runs.** `moat loops override --id <id>` (or Override in
-  the UI) detaches a synced loop so an administrator's local edits survive the
-  next `sync-config`. The loop keeps its `sourceConfigPath`, so the file still
-  looks like the loop's configuration while sync skips it. `moat loops list`
-  prints a CONFIG column — `git`, `manual`, or `manual (overridden)` — and names
-  the overridden rows with their paths below the table. Check it before you edit
-  a `LOOP.md`, and re-attach with `moat loops reset-git --id <id>`, which
-  discards the local edits and takes the file again. `reset-git` also restores a
-  loop an administrator tombstoned.
 - `pull_request` loops need a pre-existing **connection** (it holds the webhook
   secret and can't be committed to git): on GitHub the org's, on Forgejo the
   host's instance connection. With no connection the loop is **skipped** with a
@@ -252,10 +244,8 @@ Notes:
   `routingMode: ongoing` sends each status-entry or label event, as a message
   naming the issue, its state, URL and the reason, to the loop's one ongoing
   task (opened by the first event) and binds nothing to the issue.
-  The same knobs work on a hand-made trigger:
-  `moat loops create-subscription --adapter linear --connection-id <id>
-  --name "Ready Pool" --workspace-id <workspace-id> --source-matcher <team-uuid> --adapter-config
-  '{"create_on_status_entry":true,"trigger_states":["Ready"],"project_ids":["<proj>"],"start_state":"In Progress"}'`.
+  The same knobs are `createOnStatusEntry`, `triggerStates`, `projectIds` and
+  `startState` in the frontmatter.
 - `workspace` names the Workspace every task the loop spawns runs in, by its
   display name. It must be a Workspace this repository is placed in, or the loop
   is **skipped** with `no workspace named \`<name>\` holds this repository`. Omit
@@ -268,16 +258,15 @@ Notes:
   are not validated at sync time — a skill exists on the pod that runs the task,
   not in the database — and one that resolves nowhere is logged and skipped.
 - **A `LOOP.md` cannot make a loop run.** Git carries configuration only: a
-  synced loop lands inactive with no run-as user, and an administrator has to
-  activate it in Moatless (`moat loops activate --id <id> --run-as-user-id <user>`,
-  or Activate in the UI) naming the identity its tasks run as. `active` and
-  `runAsUserId` in the frontmatter are ignored, and `sync-config` reports each
-  one it saw as a warning.
+  synced loop lands inactive with no run-as user until the deployment's Helm
+  `loops` list names it: `{repo: <git URL>, loop: <directory name>, runAs:
+  <user login>}`. The backend applies the list at startup and after each sync.
+  `active` and `runAsUserId` in the frontmatter are ignored, and `sync-config`
+  reports each one it saw as a warning.
 - To fire a loop without waiting for its schedule, an administrator runs
   `moat loops run --id <id> [--message <text>]`. The task is a real firing:
   `loop_id` set, so `moat memory put --scope loop` there seeds the loop's
-  memory. The loop needs a run-as user but may be paused.
-- That approval then **survives every later sync**. Once activated, a loop keeps
-  running as its approved user while `sync-config` keeps its configuration
-  current — re-approval is only needed for a loop nobody has activated yet, or
-  one whose tombstone an administrator restored from Git.
+  memory. The loop needs a run-as user, which under a set Helm `loops` only
+  a listed loop has.
+- Activation **survives every later sync**: a loop keeps running as its listed
+  user while `sync-config` keeps its configuration current.

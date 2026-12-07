@@ -1,22 +1,27 @@
 //! Loop row fixtures for a DB-backed test, so no test names the private store.
 
 use moatless_core::db::DbPool;
-use moatless_types::access_control::ScopeContext;
 use moatless_types::loops::SubscriptionMatch;
 
 use crate::loops::operations::Loops;
 
-/// Activate a Loop under `run_as_user_id` without resolving that login.
-///
-/// [`Loops::activate`] refuses a login no user row carries; a fixture names a
-/// symbolic runner it never creates.
+/// Activate a Loop under `run_as_user_id` without resolving that login: a
+/// fixture names a symbolic runner it never creates.
 pub async fn activate_loop(
-    loops: &Loops,
-    ctx: &ScopeContext,
+    db: &DbPool,
     loop_id: &str,
     run_as_user_id: &str,
 ) -> Result<bool, sqlx::Error> {
-    loops.store().activate(loop_id, run_as_user_id, ctx).await
+    sqlx::query("UPDATE loop_configs SET run_as_user_id = $2 WHERE loop_id = $1")
+        .bind(loop_id)
+        .bind(run_as_user_id)
+        .execute(db)
+        .await?;
+    let activated = sqlx::query("UPDATE loops SET active = true WHERE id = $1 AND deleted = false")
+        .bind(loop_id)
+        .execute(db)
+        .await?;
+    Ok(activated.rows_affected() > 0)
 }
 
 /// Write the Subscription Loop an inbound Adapter test delivers events against.

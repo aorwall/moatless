@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 
 use crate::bindings::TaskBindingResponse;
 use crate::enums::{AdapterKind, RoutingMode, Scope, TaskStatus};
-use crate::patch::deserialize_optional_nullable_field;
 use moatless_types::agent::AgentProperties;
 use moatless_workspace_types::schemas::repository::RepositoryResponse;
 use moatless_workspace_types::schemas::workspace::WorkspaceSyncSummary;
@@ -88,121 +87,6 @@ pub struct LoopConfig {
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct CreateLoopConfig {
-    /// See [`LoopConfig::workspace_id`].
-    pub workspace_id: String,
-    pub routing_mode: RoutingMode,
-    pub ongoing_task_id: Option<String>,
-    pub task_name: Option<String>,
-    pub prompt: Option<String>,
-    pub tag_ids: Option<Vec<String>>,
-    /// See [`LoopConfig::memory_preload`].
-    #[serde(default)]
-    pub memory_preload: Option<Vec<String>>,
-    pub skills: Option<Vec<String>>,
-    /// See [`LoopConfig::agent_properties`].
-    #[serde(default)]
-    pub agent_properties: Option<AgentProperties>,
-    pub run_as_user_id: Option<String>,
-    pub agent_profile: Option<String>,
-    /// See [`LoopConfig::model`].
-    pub model: Option<String>,
-    #[serde(alias = "inactiveTtlDays")]
-    pub close_after_settled_days: Option<i32>,
-    /// See [`LoopConfig::settle_after_hours`].
-    pub settle_after_hours: Option<i32>,
-    /// See [`LoopConfig::node_selector`].
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub node_selector: Option<std::collections::BTreeMap<String, String>>,
-    /// See [`LoopConfig::stop_when_done`].
-    pub stop_when_done: Option<bool>,
-    /// See [`LoopConfig::message_buffer_seconds`].
-    pub message_buffer_seconds: Option<i32>,
-    /// See [`LoopConfig::fallback_to_other_agent`]. `None` is on.
-    pub fallback_to_other_agent: Option<bool>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateLoopConfig {
-    /// See [`LoopConfig::workspace_id`].
-    pub workspace_id: Option<String>,
-    pub routing_mode: Option<RoutingMode>,
-    /// `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub ongoing_task_id: Option<Option<String>>,
-    /// `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub task_name: Option<Option<String>>,
-    /// `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub prompt: Option<Option<String>>,
-    pub tag_ids: Option<Vec<String>>,
-    /// See [`LoopConfig::memory_preload`]. `Some(vec![])` clears it.
-    #[serde(default)]
-    pub memory_preload: Option<Vec<String>>,
-    pub skills: Option<Vec<String>>,
-    /// See [`LoopConfig::agent_properties`]. Replaces the whole set, so `{}`
-    /// clears it.
-    #[serde(default)]
-    pub agent_properties: Option<AgentProperties>,
-    pub agent_profile: Option<String>,
-    /// See [`LoopConfig::model`]. `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub model: Option<Option<String>>,
-    /// See [`LoopConfig::close_after_settled_days`]. `Some(None)` clears the override.
-    #[serde(
-        default,
-        alias = "inactiveTtlDays",
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub close_after_settled_days: Option<Option<i32>>,
-    /// See [`LoopConfig::settle_after_hours`]. `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub settle_after_hours: Option<Option<i32>>,
-    /// See [`LoopConfig::node_selector`]. `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub node_selector: Option<Option<std::collections::BTreeMap<String, String>>>,
-    /// See [`LoopConfig::stop_when_done`].
-    pub stop_when_done: Option<bool>,
-    /// See [`LoopConfig::message_buffer_seconds`]. `Some(None)` clears the
-    /// override.
-    pub message_buffer_seconds: Option<Option<i32>>,
-    /// See [`LoopConfig::fallback_to_other_agent`]. `None` keeps the current
-    /// value.
-    pub fallback_to_other_agent: Option<bool>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
 pub struct Subscription {
     pub adapter_kind: AdapterKind,
     pub connection_id: String,
@@ -220,52 +104,6 @@ pub struct Subscription {
 #[derive(Debug, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
-pub struct CreateSubscription {
-    pub adapter_kind: AdapterKind,
-    pub connection_id: String,
-    pub source_matcher: String,
-    pub source_name: Option<String>,
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub event_filter: Option<serde_json::Value>,
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub adapter_config: Option<serde_json::Value>,
-    pub allow_direct_send: Option<bool>,
-    pub close_task_on_close: Option<bool>,
-    pub notify_on_success: Option<bool>,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-pub struct UpdateSubscription {
-    pub connection_id: Option<String>,
-    pub source_matcher: Option<String>,
-    /// `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    pub source_name: Option<Option<String>>,
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub event_filter: Option<serde_json::Value>,
-    /// `Some(None)` clears the override.
-    #[serde(
-        default,
-        skip_serializing_if = "Option::is_none",
-        deserialize_with = "deserialize_optional_nullable_field"
-    )]
-    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
-    pub adapter_config: Option<Option<serde_json::Value>>,
-    pub allow_direct_send: Option<bool>,
-    pub close_task_on_close: Option<bool>,
-    pub notify_on_success: Option<bool>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
 pub struct Schedule {
     pub cron_expression: String,
     pub timezone: String,
@@ -274,25 +112,6 @@ pub struct Schedule {
     pub next_fire_at: String,
     pub locked_by: Option<String>,
     pub locked_until: Option<String>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreateSchedule {
-    pub cron_expression: String,
-    pub timezone: Option<String>,
-    pub message_template: String,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-#[serde(deny_unknown_fields)]
-pub struct UpdateSchedule {
-    pub cron_expression: Option<String>,
-    pub timezone: Option<String>,
-    pub message_template: Option<String>,
 }
 
 #[derive(Debug, Default, Serialize, Deserialize)]
@@ -306,24 +125,6 @@ pub struct ManualSource {}
 pub enum LoopSource {
     AdapterEvent(Subscription),
     Schedule(Schedule),
-    Manual(ManualSource),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(untagged)]
-pub enum CreateLoopSource {
-    AdapterEvent(CreateSubscription),
-    Schedule(CreateSchedule),
-    Manual(ManualSource),
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(untagged)]
-pub enum UpdateLoopSource {
-    AdapterEvent(UpdateSubscription),
-    Schedule(UpdateSchedule),
     Manual(ManualSource),
 }
 
@@ -353,38 +154,6 @@ pub struct Loop {
     pub source: LoopSource,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct CreateLoopRequest {
-    /// Human-readable name. Required and must not be blank.
-    pub name: String,
-    pub kind: LoopKind,
-    pub active: Option<bool>,
-    pub scope: Option<Scope>,
-    pub config: CreateLoopConfig,
-    pub source: CreateLoopSource,
-}
-
-#[derive(Debug, Default, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct UpdateLoopRequest {
-    /// Rename the Loop. Omit to keep the current name; a name cannot be
-    /// cleared.
-    pub name: Option<String>,
-    pub scope: Option<Scope>,
-    pub config: Option<UpdateLoopConfig>,
-    pub source: Option<UpdateLoopSource>,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ActivateLoopRequest {
-    pub run_as_user_id: String,
-}
-
 /// Body of `POST /api/v1/loops/{id}/run`.
 #[derive(Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -403,16 +172,6 @@ pub struct RunLoopRequest {
 pub struct RunLoopResponse {
     /// The Task the firing opened, or the Ongoing Task it messaged.
     pub task_id: String,
-}
-
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ResetGitLoopResponse {
-    #[serde(rename = "loop")]
-    pub loop_: Loop,
-    pub resynced: bool,
-    pub error: Option<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -491,111 +250,4 @@ pub struct SyncConfigResponse {
     pub repository: RepositoryResponse,
     pub loops: LoopSyncSummary,
     pub workspaces: WorkspaceSyncSummary,
-}
-
-#[cfg(test)]
-mod tests {
-    use serde_json::json;
-
-    use super::{UpdateLoopConfig, UpdateSubscription};
-
-    #[test]
-    fn update_loop_config_distinguishes_omitted_null_and_value() {
-        let omitted: UpdateLoopConfig = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(omitted.model, None);
-
-        let cleared: UpdateLoopConfig = serde_json::from_value(json!({ "model": null })).unwrap();
-        assert_eq!(cleared.model, Some(None));
-
-        let set: UpdateLoopConfig = serde_json::from_value(json!({ "model": "fable" })).unwrap();
-        assert_eq!(set.model, Some(Some("fable".to_string())));
-    }
-
-    /// `ongoing_task_id`, `task_name`, `prompt` and `close_after_settled_days` all
-    /// carry the same tri-state attribute as `model`; an explicit `null` must
-    /// reach the server as `Some(None)`, not collapse into "omitted".
-    #[test]
-    fn update_loop_config_clearable_fields_distinguish_omitted_and_null() {
-        let omitted: UpdateLoopConfig = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(omitted.ongoing_task_id, None);
-        assert_eq!(omitted.task_name, None);
-        assert_eq!(omitted.prompt, None);
-        assert_eq!(omitted.close_after_settled_days, None);
-
-        let cleared: UpdateLoopConfig = serde_json::from_value(json!({
-            "ongoingTaskId": null,
-            "taskName": null,
-            "prompt": null,
-            "closeAfterSettledDays": null,
-        }))
-        .unwrap();
-        assert_eq!(cleared.ongoing_task_id, Some(None));
-        assert_eq!(cleared.task_name, Some(None));
-        assert_eq!(cleared.prompt, Some(None));
-        assert_eq!(cleared.close_after_settled_days, Some(None));
-
-        let set: UpdateLoopConfig = serde_json::from_value(json!({
-            "ongoingTaskId": "task-1",
-            "taskName": "name",
-            "prompt": "do it",
-            "closeAfterSettledDays": 7,
-        }))
-        .unwrap();
-        assert_eq!(set.ongoing_task_id, Some(Some("task-1".to_string())));
-        assert_eq!(set.task_name, Some(Some("name".to_string())));
-        assert_eq!(set.prompt, Some(Some("do it".to_string())));
-        assert_eq!(set.close_after_settled_days, Some(Some(7)));
-    }
-
-    /// `source_name` and `adapter_config` carry the same tri-state attribute;
-    /// an explicit `null` must reach the server as `Some(None)`.
-    #[test]
-    fn update_subscription_clearable_fields_distinguish_omitted_and_null() {
-        let omitted: UpdateSubscription = serde_json::from_value(json!({})).unwrap();
-        assert_eq!(omitted.source_name, None);
-        assert_eq!(omitted.adapter_config, None);
-
-        let cleared: UpdateSubscription = serde_json::from_value(json!({
-            "sourceName": null,
-            "adapterConfig": null,
-        }))
-        .unwrap();
-        assert_eq!(cleared.source_name, Some(None));
-        assert_eq!(cleared.adapter_config, Some(None));
-
-        let set: UpdateSubscription = serde_json::from_value(json!({
-            "sourceName": "acme",
-            "adapterConfig": {"a": 1},
-        }))
-        .unwrap();
-        assert_eq!(set.source_name, Some(Some("acme".to_string())));
-        assert_eq!(set.adapter_config, Some(Some(json!({"a": 1}))));
-    }
-
-    /// The CLI sends this struct, so an omitted `model` must not reach the
-    /// server as a clear.
-    #[test]
-    fn an_omitted_model_survives_a_round_trip_as_omitted() {
-        let round_trip = |patch: UpdateLoopConfig| -> UpdateLoopConfig {
-            serde_json::from_str(&serde_json::to_string(&patch).unwrap()).unwrap()
-        };
-
-        assert_eq!(round_trip(UpdateLoopConfig::default()).model, None);
-        assert_eq!(
-            round_trip(UpdateLoopConfig {
-                model: Some(None),
-                ..UpdateLoopConfig::default()
-            })
-            .model,
-            Some(None)
-        );
-        assert_eq!(
-            round_trip(UpdateLoopConfig {
-                model: Some(Some("fable".into())),
-                ..UpdateLoopConfig::default()
-            })
-            .model,
-            Some(Some("fable".to_string()))
-        );
-    }
 }

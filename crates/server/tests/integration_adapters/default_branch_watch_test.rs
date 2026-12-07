@@ -16,7 +16,6 @@ use axum::{Json, Router};
 use moatless_backend::repository_sync::watch::DefaultBranchWatch;
 use moatless_backend::state::AppState;
 use moatless_loops::loops::test_support::activate_loop;
-use moatless_types::access_control::ScopeContext;
 use moatless_workspaces::compose;
 use sqlx::{PgPool, Row};
 use tokio_util::sync::CancellationToken;
@@ -152,7 +151,7 @@ async fn loop_id(pool: &PgPool, source_key: &str) -> String {
 
 #[sqlx::test]
 async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool) {
-    let (state, watch, branch) = watched(&pool, nightly_only()).await;
+    let (_, watch, branch) = watched(&pool, nightly_only()).await;
 
     watch.tick(&CancellationToken::new()).await;
     assert_eq!(
@@ -163,14 +162,9 @@ async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool)
 
     // An admin approves the Loop.
     let nightly = loop_id(&pool, "nightly").await;
-    activate_loop(
-        &state.loops,
-        &ScopeContext::admin("admin"),
-        &nightly,
-        "approved-user",
-    )
-    .await
-    .unwrap();
+    activate_loop(&pool, &nightly, "approved-user")
+        .await
+        .unwrap();
 
     // A merge adds a Loop.
     {

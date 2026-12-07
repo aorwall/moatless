@@ -36,7 +36,7 @@ export interface SweepOptions {
 }
 
 export interface SweptResource {
-  kind: 'task' | 'repository' | 'loop'
+  kind: 'task' | 'repository'
   id: string
   name: string
 }
@@ -94,18 +94,6 @@ export async function sweep(api: MoatApi, options: SweepOptions = {}): Promise<S
       await api.stopTask(task.taskId)
       await deleteWhenTheSandboxHasGone(api, task.taskId)
     })
-  }
-
-  // Loops before the repositories they point at — and before anything else,
-  // because a live loop is the one leftover that keeps creating work: it routes
-  // inbound events, or fires on its own schedule, into new tasks.
-  for (const loop of await api.listLoops()) {
-    if (!owned(loop.name)) {
-      continue
-    }
-    await record({ kind: 'loop', id: loop.id, name: loop.name ?? loop.id }, () =>
-      api.deleteLoop(loop.id),
-    )
   }
 
   for (const repository of await api.listRepositories()) {

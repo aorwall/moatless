@@ -51,6 +51,7 @@ impl AppState {
             task_repositories,
             task_graph,
             loop_graph,
+            declared_loops,
             task_bindings,
             binding_directory,
             task_events,
@@ -123,6 +124,7 @@ impl AppState {
             workspace_resolver.clone(),
             git_host_tokens.clone(),
             source_control.clone(),
+            declared_loops,
         );
 
         // One instance: its in-memory window only answers for what it recorded.

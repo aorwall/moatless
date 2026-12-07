@@ -6,14 +6,16 @@
 
 use std::sync::Arc;
 
+use crate::loops::activation::DeclaredLoopActivation;
 use moatless_adapter_model::capabilities::AdapterDestinationBuilder;
 use moatless_adapter_model::connections::{AdapterConnections, ConnectionRouting};
 use moatless_adapter_model::delivery::DeliveryAdmission;
 use moatless_adapter_model::loops::LoopReader;
 use moatless_adapter_model::registry::Adapters;
+use moatless_core::config::DeclaredLoop;
 use moatless_core::db::DbPool;
 use moatless_core::file_storage::Files;
-use moatless_ports::identity::{GitHostTokenIssuer, UserDisplay};
+use moatless_ports::identity::{GitHostTokenIssuer, UserDisplay, UserResolver};
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_ports::task::TagResolver;
 use moatless_ports::task::{
@@ -23,7 +25,7 @@ use moatless_tasks::artifact::notice_reply::NoticeReplies;
 use moatless_types::adapter::MessageBufferConfig;
 use moatless_types::auth::AuthConfig;
 use moatless_types::store::StoreError;
-use moatless_workspace_ports::WorkspaceResolver;
+use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 
 use crate::adapters::delivery::AdapterDeliveryWorker;
 use crate::adapters::delivery::dao::AdapterDeliveryStore;
@@ -124,9 +126,27 @@ impl LoopGraph {
         MessageBufferWorker::new(self.message_buffer.clone(), owner)
     }
 
+    /// Activation from the Helm `loops` list; `None` when it is unset, which
+    /// leaves stored activation alone.
+    pub fn declared_loop_activation(
+        &self,
+        users: Arc<dyn UserResolver>,
+        repositories: Arc<dyn RepositoryReader>,
+        declared: Option<Vec<DeclaredLoop>>,
+    ) -> Option<Arc<DeclaredLoopActivation>> {
+        declared.map(|declared| {
+            Arc::new(DeclaredLoopActivation::new(
+                self.loops.clone(),
+                users,
+                repositories,
+                declared,
+            ))
+        })
+    }
+
     /// Reconciles a repository's git-declared Loops, over the four ports the
     /// reconcile tree reads, fetching Loop files within `git_content` from
-    /// GitHub at `github_api_base`.
+    /// GitHub at `github_api_base`. A sync ends by applying `activation`.
     pub fn loop_sync(
         &self,
         adapter_connections: Arc<ConnectionRouting>,
@@ -134,6 +154,7 @@ impl LoopGraph {
         workspaces: Arc<dyn WorkspaceResolver>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         drivers: Arc<moatless_source_control::SourceControlDrivers>,
+        activation: Option<Arc<DeclaredLoopActivation>>,
     ) -> Arc<LoopSyncService> {
         Arc::new(LoopSyncService::new(
             adapter_connections,
@@ -142,6 +163,7 @@ impl LoopGraph {
             workspaces,
             git_host_tokens,
             drivers,
+            activation,
         ))
     }
 

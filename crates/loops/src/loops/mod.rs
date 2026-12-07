@@ -6,6 +6,7 @@
 //! [`firing`], [`sync`] (reconciling `.moatless/loops/<name>/LOOP.md`),
 //! [`http`], and [`ports`] (the Subscription reads Adapters make).
 
+pub mod activation;
 pub(crate) mod check_run_trigger;
 pub(crate) mod dao;
 pub mod firing;
@@ -16,7 +17,6 @@ pub mod sync;
 
 pub(crate) mod persistence;
 
-pub(crate) mod access;
 pub mod schedule;
 
 pub mod operations;

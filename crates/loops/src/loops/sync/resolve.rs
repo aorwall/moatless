@@ -435,7 +435,7 @@ pub(super) fn managed_loop_input(
         source_name: None,
         event_filter: a.event_filter.clone(),
         adapter_config: a.adapter_config.clone(),
-        allow_direct_send: false,
+        allow_direct_send: parsed.frontmatter.allow_direct_send,
         close_task_on_close: true,
         notify_on_success: false,
     });
@@ -594,6 +594,7 @@ mod tests {
             require_labels: None,
             start_state: Some("In Progress".to_string()),
             create_on_status_entry: None,
+            allow_direct_send: false,
             event_filter: None,
             adapter_config,
             active: None,

@@ -617,6 +617,49 @@ fn malformed_declared_plugins_fail_the_load() {
 }
 
 #[test]
+fn declared_loops_parse_from_the_helm_rendered_json() {
+    let declared = parse_declared_loops(Some(
+        r#"[{"repo":"https://github.com/acme/ops","loop":"review","runAs":"soap-reviewer"}]"#
+            .to_string(),
+    ))
+    .expect("valid JSON")
+    .expect("set");
+    assert_eq!(
+        declared,
+        vec![crate::config::DeclaredLoop {
+            repo: "https://github.com/acme/ops".to_string(),
+            loop_name: "review".to_string(),
+            run_as: "soap-reviewer".to_string(),
+        }]
+    );
+}
+
+#[test]
+fn declared_loops_unset_leave_activation_alone_and_empty_declares_none() {
+    assert!(parse_declared_loops(None).expect("unset").is_none());
+    assert!(
+        parse_declared_loops(Some(" ".to_string()))
+            .expect("blank")
+            .is_none()
+    );
+    assert_eq!(
+        parse_declared_loops(Some("[]".to_string())).expect("empty"),
+        Some(vec![])
+    );
+}
+
+#[test]
+fn malformed_or_unknown_declared_loop_fields_fail_the_load() {
+    assert!(parse_declared_loops(Some("{".to_string())).is_err());
+    assert!(
+        parse_declared_loops(Some(
+            r#"[{"repo":"r","loop":"l","runAs":"u","active":true}]"#.to_string()
+        ))
+        .is_err()
+    );
+}
+
+#[test]
 fn the_resource_ceiling_parses_from_the_helm_rendered_json() {
     let ceiling = parse_resource_ceiling(Some(
         r#"{"cpu":"8","memory":"32Gi","storage":"100Gi","docker":true}"#.to_string(),

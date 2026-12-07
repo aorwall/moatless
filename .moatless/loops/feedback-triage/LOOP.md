@@ -16,9 +16,9 @@ schedule:
   cron: "0 0 7 * * MON-FRI *"
   timezone: UTC
   message: "Act on saved triage decisions, then cluster the last seven days of open feedback and publish today's approval page."
-# runAsUserId and active are approved outside Git. The run-as user must be a
-# Moatless admin: the feedback API shows anyone else only their own tasks' items.
-#   moat loops activate --id <id> --run-as-user-id <admin user id>
+# active and the run-as user come from the deployment's Helm `loops` list. The
+# run-as user must be a Moatless admin: the feedback API shows anyone else only
+# their own tasks' items.
 ---
 
 # Feedback triage — cluster the inbox, publish the approval page, act on decisions

@@ -90,7 +90,7 @@ mod tests {
             (Method::GET, "/api/v1/users/alice/provider-ids"),
             (Method::POST, "/api/v1/users/alice/dm"),
             (Method::PUT, "/api/v1/secrets"),
-            (Method::POST, "/api/v1/loops/l1/activate"),
+            (Method::POST, "/api/v1/loops/l1/run"),
             (Method::PATCH, "/api/v1/workspaces/w1"),
             (Method::DELETE, "/api/v1/workspaces/w1"),
             (Method::GET, "/api/v1/settings/forgejo/instances"),

@@ -196,6 +196,14 @@ mod tests {
     }
 
     #[test]
+    fn allow_direct_send_defaults_to_false() {
+        let on = "---\non: github_pr\nname: Review\nallowDirectSend: true\n---\n\nbody\n";
+        let off = "---\non: github_pr\nname: Review\n---\n\nbody\n";
+        assert!(parse_loop(on, "r").unwrap().frontmatter.allow_direct_send);
+        assert!(!parse_loop(off, "r").unwrap().frontmatter.allow_direct_send);
+    }
+
+    #[test]
     fn skips_loop_missing_on() {
         // `on` is required by serde — missing key fails deserialization.
         let content = "---\nname: No On\nagentProfile: claude-code\n---\n\nbody\n";

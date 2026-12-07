@@ -22,7 +22,7 @@ Each firing starts or feeds a task. One-off tasks you create by hand are not par
 ```mermaid
 flowchart LR
   Git[".moatless/loops/dir/LOOP.md"] -->|sync| Inactive["Loop, inactive"]
-  Inactive -->|"admin: activate + run-as user"| Active["Loop, active"]
+  Inactive -->|"Helm loops list: run-as user"| Active["Loop, active"]
   Event["Schedule or adapter event"] --> Active
   Active --> Route{"Routing mode"}
   Route -->|by_subject| Task1["One task per PR, ticket or thread"]
@@ -68,6 +68,7 @@ The keys you will use most:
 | `memory.preload` | Memory keys, or `prefix*` patterns, summarised in each task's prompt |
 | `room` | Gives each task its own Task Room, such as a private [Slack code channel](https://slack.com/features/code-channels) |
 | `routingMode` | `by_subject` (the default) or `ongoing`. See Routing |
+| `allowDirectSend` | For a subscription loop, whether a message sent straight to a task it spawned reaches the agent. Default `false` |
 
 Lifecycle and cost keys are in the last section. See [harnesses](harnesses.md) for what an agent profile selects.
 
@@ -84,19 +85,20 @@ The directory name is the key, so renaming a directory gives you a new loop. A `
 
 ## Activation and run-as
 
-A `LOOP.md` cannot make a loop run. Synced loops arrive inactive, with no run-as user. An admin approves each one and names the identity its tasks run as:
+A `LOOP.md` cannot make a loop run. Synced loops arrive inactive, with no run-as user. The deployment's Helm `loops` list names each loop that runs and the user its tasks run as:
 
-```bash
-moat loops activate --id <id> --run-as-user-id <user>
+```yaml
+loops:
+  - repo: https://github.com/acme/ops   # a global repository
+    loop: review                        # the .moatless/loops/<dir> name
+    runAs: soap-reviewer                # a user login
 ```
 
-Git cannot grant itself an identity, because commit access is not approval to run agents as a given user. The `active` and `runAsUserId` keys in frontmatter are ignored, and `sync-config` warns when it sees them. That is why `feedback-triage` and `alerts-moatless-monitor` in the moatless repo carry a comment with the activation command instead of the values.
+Git cannot grant itself an identity, because commit access is not approval to run agents as a given user. The `active` and `runAsUserId` keys in frontmatter are ignored, and `sync-config` warns when it sees them. That is why `feedback-triage` and `alerts-moatless-monitor` in the moatless repo carry a comment naming the `loops` entry instead of the values.
 
-The approval survives later syncs. Sync keeps updating the configuration of an active loop, and the loop keeps its approved user. Re-approval is needed only for a loop nobody has activated yet, or one whose tombstone an admin restored from git.
+The backend applies the list at startup and after every repository sync, so a newly merged `LOOP.md` runs as soon as it syncs. Every loop the list does not name is made inactive and loses its run-as user. A loop with no repository, such as one created through the API before loops were Git-only, is deleted. An entry whose repository, loop or user is not found is logged and skipped. Leave `loops` unset to keep the stored activation as it is; an empty list deactivates every loop.
 
-### Overriding git
-
-`moat loops override --id <id>` detaches a synced loop so an admin's local edits survive the next sync. After that, the loop no longer reads its `LOOP.md`, and editing the file changes nothing that runs. The CONFIG column in `moat loops list` shows `git`, `manual` or `manual (overridden)`. Check it before you edit a `LOOP.md`. To return to git, run `moat loops reset-git --id <id>`. That discards the local edits and takes the file again. It also restores a loop an admin deleted.
+No API or CLI command writes a loop. To change one, edit its `LOOP.md` and the `loops` list. `moat loops run --id <id>` still fires a loop once, for an admin.
 
 ## Triggers
 

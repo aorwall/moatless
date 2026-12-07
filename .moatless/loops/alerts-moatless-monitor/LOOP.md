@@ -14,8 +14,7 @@ skills: [alert-fix]
 adapterConfig:
   allow_bot_messages: true        # Grafana alerts arrive as bot posts
   trigger: all_messages           # receive every message, then decide whether to act
-# runAsUserId and active are approved outside Git:
-#   moat loops activate --id <id> --run-as-user-id <user id>
+# active and the run-as user come from the deployment's Helm `loops` list.
 ---
 
 You are the Moatless alert monitor. You receive every message posted in this

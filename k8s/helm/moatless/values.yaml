@@ -1598,6 +1598,16 @@ plugins:
   # activation: {enabled: true}, skills: {linear: {enabled: true, always: true}}}]`
   repositories: []
 
+# Loops the deployment activates, rendered as DECLARED_LOOPS_JSON. Every Loop
+# is a `.moatless/loops/<dir>/LOOP.md` in a global repository; a Loop runs only
+# when listed here, as the user named by `runAs`. Each start and each repository
+# sync makes the database match: unlisted Loops are deactivated, and a Loop
+# authored through the API is deleted. Leave unset to keep stored activation; an
+# explicit `[]` deactivates every Loop. e.g. `[{repo: "https://github.com/acme/ops",
+# loop: review, runAs: soap-reviewer}]`, where `loop` is the LOOP.md directory
+# name and `runAs` a user login.
+loops: null
+
 # Extra environment variables (dynamically injected into deployment)
 # Add any custom environment variables here as key-value pairs
 extraEnv:

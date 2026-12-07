@@ -19,6 +19,10 @@ pub trait RepositoryReader: Send + Sync {
         repository_id: &str,
     ) -> Result<Option<Repository>, StoreError>;
 
+    /// The live global-scope repository whose remote URL is `url`, however
+    /// that URL spells case, a trailing `.git` or trailing slashes.
+    async fn global_by_remote_url(&self, url: &str) -> Result<Option<Repository>, StoreError>;
+
     /// Display name per repository id. Ids with no repository are absent.
     async fn names(&self, repository_ids: &[String])
     -> Result<HashMap<String, String>, StoreError>;

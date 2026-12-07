@@ -100,17 +100,9 @@ test.describe('Standalone: GitHub proxy binds the task', () => {
       process.env.GITHUB_MOCK_PORT ? Number(process.env.GITHUB_MOCK_PORT) : undefined,
     )
 
-    // The proxy resolves a token from the connection that owns the org, and
-    // the trigger is what matches events for `owner/repo` back to it.
+    // The proxy resolves a token from the connection that owns the org.
     const owner = api.declaredConnection('github').account
     const repo = 'mockrepo'
-    const fixture = await api.createTaskTriggerFixture({
-      adapterKind: 'github',
-      sourceId: owner,
-      sourceMatcher: `${owner}/${repo}`,
-      workspaceId: (await api.ensureTemplateWorkspace()).id,
-      routingMode: 'by_subject',
-    })
 
     const template = await api.ensureTemplateRepository()
     const task = await api.createVibeTask({
@@ -194,7 +186,6 @@ test.describe('Standalone: GitHub proxy binds the task', () => {
       await github.stop()
       await api.stopTask(task.taskId).catch(() => {})
       await api.deleteTask(task.taskId).catch(() => {})
-      await api.deleteLoop(fixture.id).catch(() => {})
     }
   })
 })

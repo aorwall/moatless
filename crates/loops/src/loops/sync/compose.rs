@@ -2,6 +2,7 @@
 
 use super::fetcher::DriverLoopFetcher;
 use super::reconcile::LoopSyncService;
+use crate::loops::activation::DeclaredLoopActivation;
 use crate::loops::dao::LoopDao;
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_ports::identity::GitHostTokenIssuer;
@@ -18,6 +19,7 @@ impl LoopSyncService {
         workspaces: Arc<dyn WorkspaceResolver>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         drivers: Arc<SourceControlDrivers>,
+        activation: Option<Arc<DeclaredLoopActivation>>,
     ) -> Self {
         Self {
             fetcher: DriverLoopFetcher::new(drivers),
@@ -26,6 +28,7 @@ impl LoopSyncService {
             tags,
             workspaces,
             git_host_tokens,
+            activation,
         }
     }
 }

@@ -5,6 +5,7 @@ use super::fetcher::{DriverLoopFetcher, LoopFetcher};
 use super::models::ParsedLoop;
 use super::parser::parse_loop;
 use super::resolve::{ResolveOutcome, declared_agent_profile, managed_loop_input};
+use crate::loops::activation::DeclaredLoopActivation;
 use crate::loops::dao::LoopDao;
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_api_schemas::loops::{LoopSyncSkip, LoopSyncSummary, LoopSyncWarning};
@@ -29,6 +30,8 @@ pub struct LoopSyncService {
     pub(super) tags: Arc<dyn TagResolver>,
     pub(super) workspaces: Arc<dyn WorkspaceResolver>,
     pub(super) git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+    /// Applied after every reconcile so a newly synced Loop activates at once.
+    pub(super) activation: Option<Arc<DeclaredLoopActivation>>,
 }
 
 impl LoopSyncService {
@@ -78,44 +81,6 @@ impl LoopSyncService {
             .await
     }
 
-    /// Reset one overridden or deleted Loop to its current Git declaration,
-    /// keeping the row's identity and execution approval: a deleted Loop
-    /// awaits approval, an overridden one keeps its run-as user.
-    pub async fn reset_repo_loop_for(
-        &self,
-        repo: &Repository,
-        ctx: &ScopeContext,
-        source_key: &str,
-    ) -> Result<bool, LoopError> {
-        let remote = repo.remote.as_ref().ok_or_else(|| LoopError::Fetch {
-            git_url: repo.id.clone(),
-            message: "repository has no remote URL".to_string(),
-        })?;
-        let token = self.resolve_token(ctx, remote).await;
-        let files = self
-            .fetcher
-            .fetch_loop_files(remote, token.as_deref(), repo.default_branch.as_deref())
-            .await?;
-        let file = files
-            .into_iter()
-            .find(|file| file.dir_name == source_key)
-            .ok_or_else(|| LoopError::Fetch {
-                git_url: remote.url.clone(),
-                message: format!("Loop directory `{source_key}` no longer exists"),
-            })?;
-        let parsed = parse_loop(&file.content, source_key)
-            .map_err(|reason| LoopError::Internal(format!("Loop `{source_key}`: {reason}")))?;
-        let resolved = match self.resolve_loop(repo, &parsed).await? {
-            ResolveOutcome::Resolved(resolved) => resolved,
-            ResolveOutcome::Skipped(reason) => return Err(LoopError::Internal(reason)),
-        };
-        let input = managed_loop_input(repo, ctx, &parsed, &resolved);
-        self.loops
-            .reset_managed_loop(&input)
-            .await
-            .map_err(LoopError::from)
-    }
-
     /// Reconcile a set of already-parsed loops into the loop tables.
     ///
     /// Reconciles by `(source_repository_id, source_key)` and removes Git-owned
@@ -153,14 +118,14 @@ impl LoopSyncService {
                 summary.warnings.push(LoopSyncWarning {
                     loop_name: parsed.dir_name.clone(),
                     field: "active".to_string(),
-                    message: "ignored: Git cannot approve Loop execution".to_string(),
+                    message: "ignored: activation comes from the Helm `loops` list".to_string(),
                 });
             }
             if parsed.frontmatter.run_as_user_id.is_some() {
                 summary.warnings.push(LoopSyncWarning {
                     loop_name: parsed.dir_name.clone(),
                     field: "runAsUserId".to_string(),
-                    message: "ignored: select the run-as user during administrator activation"
+                    message: "ignored: the run-as user comes from the Helm `loops` list"
                         .to_string(),
                 });
             }
@@ -206,7 +171,7 @@ impl LoopSyncService {
         summary.overrides_skipped = reconciled.overrides_skipped;
         for skip in reconciled.skipped_overrides {
             let reason = if skip.deleted {
-                "Git-origin Loop has a local deletion tombstone; reset it explicitly to restore"
+                "Git-origin Loop has a local deletion tombstone; the Helm `loops` apply resets it"
             } else if skip.source_absent {
                 warn!(
                     repository_id = %repo.id,
@@ -214,9 +179,9 @@ impl LoopSyncService {
                     "Overridden Loop's directory is gone from Git; the local override keeps the Loop"
                 );
                 "Loop directory no longer exists in Git, but a local override keeps the Loop; \
-                 delete or pause it if it should stop"
+                 the Helm `loops` apply resets it"
             } else {
-                "Git-origin Loop has a local override; reset it explicitly to resume Git sync"
+                "Git-origin Loop has a local override; the Helm `loops` apply resets it"
             };
             summary.skipped.push(LoopSyncSkip {
                 loop_name: skip.source_key,
@@ -224,6 +189,9 @@ impl LoopSyncService {
             });
         }
 
+        if let Some(activation) = &self.activation {
+            activation.apply().await;
+        }
         Ok(summary)
     }
 }

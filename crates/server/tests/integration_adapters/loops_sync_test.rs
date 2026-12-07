@@ -15,12 +15,8 @@ use moatless_adapter_model::test_support::UNREACHABLE_BASE;
 use moatless_backend::state::AppState;
 use moatless_core::config::Config;
 use moatless_core::http_auth::AuthUser;
-use moatless_loops::loops::models::ManagedLoopUpsert;
-use moatless_loops::loops::models::NewScheduleSource;
 use moatless_loops::loops::sync::parse_loop;
 use moatless_loops::loops::test_support::{activate_loop, insert_manual_loop};
-use moatless_types::access_control::ScopeContext;
-use moatless_types::loops::RoutingMode;
 use moatless_workspaces::compose;
 use moatless_workspaces::repository::models::Repository;
 
@@ -174,9 +170,8 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let admin = ScopeContext::admin("admin-1");
     assert!(
-        activate_loop(&state.loops, &admin, &schedule_id, "approved-user")
+        activate_loop(&pool, &schedule_id, "approved-user")
             .await
             .unwrap()
     );
@@ -567,8 +562,7 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
     .fetch_one(&pool)
     .await
     .unwrap();
-    let admin = ScopeContext::admin("admin-1");
-    activate_loop(&state.loops, &admin, &loop_id, "approved-user")
+    activate_loop(&pool, &loop_id, "approved-user")
         .await
         .unwrap();
 
@@ -609,104 +603,14 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
     );
 }
 
-/// Reclaiming an override is a configuration action too: the row goes back to
-/// Git ownership and keeps the execution approval it already had.
-#[sqlx::test]
-async fn reset_to_git_keeps_the_execution_approval(pool: PgPool) {
-    let repo = make_repository_row("repo-reset", "user-1");
-    compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
-
-    let state = test_app_state(pool.clone());
-    let auth = auth("user-1");
-    state
-        .loop_sync
-        .sync_loops(
-            &repo,
-            &auth,
-            vec![parse_loop(SCHEDULE_LOOP, "daily-health-check").unwrap()],
-        )
+/// A Loop whose `config_source` is `manual`, as one overridden before overrides
+/// were removed.
+async fn mark_overridden(pool: &PgPool, loop_id: &str) {
+    sqlx::query("UPDATE loops SET config_source = 'manual' WHERE id = $1")
+        .bind(loop_id)
+        .execute(pool)
         .await
         .unwrap();
-    let loop_id: String = sqlx::query_scalar(
-        "SELECT id FROM loops \
-         WHERE source_repository_id = $1 AND source_key = 'daily-health-check'",
-    )
-    .bind(&repo.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let admin = ScopeContext::admin("admin-1");
-    activate_loop(&state.loops, &admin, &loop_id, "approved-user")
-        .await
-        .unwrap();
-    state.loops.override_git(&admin, &loop_id).await.unwrap();
-
-    assert!(
-        state
-            .loops
-            .reset_managed_loop(&schedule_upsert(&repo))
-            .await
-            .unwrap()
-    );
-
-    let row = sqlx::query(
-        "SELECT t.config_source, t.active, t.name, r.run_as_user_id \
-         FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         WHERE t.id = $1",
-    )
-    .bind(&loop_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(row.get::<String, _>("config_source"), "git");
-    assert_eq!(row.get::<String, _>("name"), "Daily Health Check");
-    assert!(
-        row.get::<bool, _>("active"),
-        "reclaiming configuration does not stop an approved Loop"
-    );
-    assert_eq!(
-        row.get::<Option<String>, _>("run_as_user_id").as_deref(),
-        Some("approved-user")
-    );
-}
-
-/// The `SCHEDULE_LOOP` declaration as the reconciler's input shape, for the
-/// reset path — which takes an already-fetched Git snapshot rather than
-/// parsing.
-fn schedule_upsert(repo: &Repository) -> ManagedLoopUpsert {
-    ManagedLoopUpsert {
-        source_repository_id: repo.id.clone(),
-        workspace_id: "ws-1".to_string(),
-        source_key: "daily-health-check".to_string(),
-        source_config_path: ".moatless/loops/daily-health-check/LOOP.md".to_string(),
-        trigger_name: "Daily Health Check".to_string(),
-        kind: "schedule".to_string(),
-        scope: repo.scope,
-        owner_user_id: repo.owner_user_id.clone(),
-        created_by: "user-1".to_string(),
-        routing_mode: RoutingMode::BySubject,
-        prompt: Some("Daily health check.".to_string()),
-        tag_ids: Vec::new(),
-        memory_preload: Vec::new(),
-        agent_properties: Default::default(),
-        skills: Vec::new(),
-        agent_profile: moatless_types::agent::AgentProfile::ClaudeCode,
-        model: None,
-        close_after_settled_days: None,
-        settle_after_hours: None,
-        stop_when_done: None,
-        message_buffer_seconds: None,
-        room: None,
-        fallback_to_other_agent: true,
-        adapter: None,
-        schedule: Some(NewScheduleSource {
-            cron_expression: "0 0 6 * * MON-FRI *".to_string(),
-            timezone: "Europe/Stockholm".to_string(),
-            message_template: "Run the daily check.".to_string(),
-            next_fire_at: Utc::now() + chrono::Duration::hours(1),
-        }),
-    }
 }
 
 #[sqlx::test]
@@ -731,8 +635,7 @@ async fn resync_flags_an_override_whose_directory_is_gone(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let admin = ScopeContext::admin("admin-1");
-    state.loops.override_git(&admin, &loop_id).await.unwrap();
+    mark_overridden(&pool, &loop_id).await;
 
     let summary = state
         .loop_sync
@@ -772,11 +675,10 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    let admin = ScopeContext::admin("admin-1");
-    activate_loop(&state.loops, &admin, &loop_id, "approved-user")
+    activate_loop(&pool, &loop_id, "approved-user")
         .await
         .unwrap();
-    state.loops.override_git(&admin, &loop_id).await.unwrap();
+    mark_overridden(&pool, &loop_id).await;
 
     let loops = vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()];
     let summary = state
@@ -803,61 +705,6 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     assert_eq!(
         row.get::<Option<String>, _>("run_as_user_id").as_deref(),
         Some("approved-user")
-    );
-}
-
-#[sqlx::test]
-async fn concurrent_activation_and_resync_finish_in_a_serial_state(pool: PgPool) {
-    let repo = make_repository_row("repo-concurrent", "user-1");
-    compose::seed_repository(&pool, &repo).await.unwrap();
-    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
-
-    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
-    let auth = auth("user-1");
-    state
-        .loop_sync
-        .sync_loops(
-            &repo,
-            &auth,
-            vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()],
-        )
-        .await
-        .unwrap();
-    let loop_id: String = sqlx::query_scalar(
-        "SELECT id FROM loops \
-         WHERE source_repository_id = $1 AND source_key = 'java-review'",
-    )
-    .bind(&repo.id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let admin = ScopeContext::admin("admin-1");
-
-    let activate = activate_loop(&state.loops, &admin, &loop_id, "approved-user");
-    let resync = state.loop_sync.sync_loops(
-        &repo,
-        &auth,
-        vec![parse_loop(GITHUB_LOOP, "java-review").unwrap()],
-    );
-    let (activate_result, sync_result) = tokio::join!(activate, resync);
-    assert!(activate_result.unwrap());
-    sync_result.unwrap();
-
-    let row = sqlx::query(
-        "SELECT t.active, r.run_as_user_id \
-         FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         WHERE t.id = $1",
-    )
-    .bind(&loop_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    let active = row.get::<bool, _>("active");
-    let run_as_user_id = row.get::<Option<String>, _>("run_as_user_id");
-    assert_eq!(
-        active,
-        run_as_user_id.is_some(),
-        "the final row must equal activation-last or sync-last, never a half-approved merge"
     );
 }
 

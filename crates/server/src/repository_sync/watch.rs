@@ -4,7 +4,8 @@
 //! successful sync. An owner or instance whose webhook delivered a
 //! default-branch push within [`PUSH_COVERAGE_WINDOW`] is covered: its
 //! repositories take their head from the recorded push, and every other
-//! repository's head is read from its provider. Loops land inactive and keep any approval, as in `sync-config`.
+//! repository's head is read from its provider. Loops land inactive until the
+//! Helm `loops` apply that ends each sync activates them, as in `sync-config`.
 
 use std::collections::{HashMap, HashSet};
 use std::sync::{Arc, Mutex};

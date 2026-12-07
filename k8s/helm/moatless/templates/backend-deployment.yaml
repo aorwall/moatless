@@ -612,6 +612,10 @@ spec:
             - name: PLUGIN_REPOSITORIES_JSON
               value: {{ . | toJson | quote }}
             {{- end }}
+            {{- if kindIs "slice" .Values.loops }}
+            - name: DECLARED_LOOPS_JSON
+              value: {{ .Values.loops | toJson | quote }}
+            {{- end }}
             # Dynamic extra env vars from values
             {{- range $key, $value := .Values.extraEnv }}
             - name: {{ $key }}

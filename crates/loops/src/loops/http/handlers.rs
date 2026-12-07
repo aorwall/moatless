@@ -4,12 +4,10 @@ use moatless_types::adapter::AdapterKind;
 
 use axum::Json;
 use axum::extract::{Path, Query, State};
-use axum::http::StatusCode;
 use moatless_api_schemas::bindings::TaskBindingResponse;
 use moatless_api_schemas::enums::TaskStatus;
 use moatless_api_schemas::loops::{
-    ActivateLoopRequest, CreateLoopRequest, Loop, LoopRecentTaskItem, LoopRecentTaskSummary,
-    ResetGitLoopResponse, RunLoopRequest, RunLoopResponse, UpdateLoopRequest,
+    Loop, LoopRecentTaskItem, LoopRecentTaskSummary, RunLoopRequest, RunLoopResponse,
 };
 use serde::Deserialize;
 use utoipa::ToSchema;
@@ -21,15 +19,11 @@ use crate::loops::http::projection::LoopFilter;
 use crate::loops::http::projection::loop_response;
 use crate::loops::models::LoopListFilter;
 use crate::loops::operations::Loops;
-use crate::loops::sync::LoopSyncService;
-use moatless_adapter_model::connections::AdapterConnections;
-use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+use moatless_adapter_model::error::AdapterError;
 use moatless_adapter_model::registry::Adapters;
 use moatless_core::http_auth::AuthUser;
-use moatless_ports::identity::UserResolver;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_ports::task::{MessageAcceptor, TaskOpener, TaskReader};
-use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 
 #[derive(Debug, Deserialize, ToSchema)]
 pub struct RecentTasksQuery {
@@ -119,60 +113,6 @@ pub async fn list_loops(
 }
 
 #[utoipa::path(
-    post,
-    path = "/api/v1/loops",
-    tag = "loops",
-    request_body = CreateLoopRequest,
-    responses((status = 200, description = "Loop created", body = Loop))
-)]
-pub async fn create_loop(
-    State(loops): State<Arc<Loops>>,
-    State(users): State<Arc<dyn UserResolver>>,
-    State(workspaces): State<Arc<dyn WorkspaceResolver>>,
-    State(adapter_connections): State<Arc<AdapterConnections>>,
-    auth: AuthUser,
-    Json(req): Json<CreateLoopRequest>,
-) -> Result<Json<Loop>, AdapterError> {
-    let record = loops
-        .create(
-            users.as_ref(),
-            workspaces.as_ref(),
-            adapter_connections.as_ref(),
-            &auth.scope_context(),
-            req,
-        )
-        .await?;
-    Ok(Json(loop_response(&record)))
-}
-
-#[utoipa::path(
-    put,
-    path = "/api/v1/loops/{id}",
-    tag = "loops",
-    request_body = UpdateLoopRequest,
-    responses((status = 200, description = "Loop updated", body = Loop))
-)]
-pub async fn update_loop(
-    State(loops): State<Arc<Loops>>,
-    State(workspaces): State<Arc<dyn WorkspaceResolver>>,
-    State(adapter_connections): State<Arc<AdapterConnections>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-    Json(req): Json<UpdateLoopRequest>,
-) -> Result<Json<Loop>, AdapterError> {
-    let record = loops
-        .update(
-            workspaces.as_ref(),
-            adapter_connections.as_ref(),
-            &auth.scope_context(),
-            &id,
-            req,
-        )
-        .await?;
-    Ok(Json(loop_response(&record)))
-}
-
-#[utoipa::path(
     get,
     path = "/api/v1/loops/{id}",
     tag = "loops",
@@ -215,62 +155,6 @@ pub async fn list_loop_recent_tasks(
 }
 
 #[utoipa::path(
-    delete,
-    path = "/api/v1/loops/{id}",
-    tag = "loops",
-    params(("id" = String, Path, description = "Loop id")),
-    responses(
-        (status = 204, description = "Loop deleted"),
-        (status = 404, description = "Loop not found", body = moatless_api_schemas::error::ErrorBody)
-    )
-)]
-pub async fn delete_loop(
-    State(loops): State<Arc<Loops>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<StatusCode, AdapterError> {
-    loops.delete(&auth.scope_context(), &id).await?;
-    Ok(StatusCode::NO_CONTENT)
-}
-
-async fn updated_loop(
-    loops: &Loops,
-    ctx: &moatless_types::access_control::ScopeContext,
-    id: &str,
-) -> Result<Json<Loop>, AdapterError> {
-    let record = loops
-        .get(ctx, id)
-        .await?
-        .ok_or_else(|| SharedAdapterError::NotFound(format!("Loop {id} not found")))?;
-    Ok(Json(loop_response(&record)))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/loops/{id}/activate",
-    tag = "loops",
-    request_body = ActivateLoopRequest,
-    responses((status = 200, description = "Loop activated", body = Loop))
-)]
-pub async fn activate_loop(
-    State(loops): State<Arc<Loops>>,
-    State(users): State<Arc<dyn UserResolver>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-    Json(req): Json<ActivateLoopRequest>,
-) -> Result<Json<Loop>, AdapterError> {
-    loops
-        .activate(
-            users.as_ref(),
-            &auth.scope_context(),
-            &id,
-            &req.run_as_user_id,
-        )
-        .await?;
-    updated_loop(loops.as_ref(), &auth.scope_context(), &id).await
-}
-
-#[utoipa::path(
     post,
     path = "/api/v1/loops/{id}/run",
     tag = "loops",
@@ -306,77 +190,4 @@ pub async fn run_loop(
         .run_now(&ports, &auth.scope_context(), &id, req.message)
         .await?;
     Ok(Json(RunLoopResponse { task_id }))
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/loops/{id}/pause",
-    tag = "loops",
-    responses((status = 200, description = "Loop paused", body = Loop))
-)]
-pub async fn pause_loop(
-    State(loops): State<Arc<Loops>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<Loop>, AdapterError> {
-    loops.pause(&auth.scope_context(), &id).await?;
-    updated_loop(loops.as_ref(), &auth.scope_context(), &id).await
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/loops/{id}/resume",
-    tag = "loops",
-    responses((status = 200, description = "Loop resumed", body = Loop))
-)]
-pub async fn resume_loop(
-    State(loops): State<Arc<Loops>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<Loop>, AdapterError> {
-    loops.resume(&auth.scope_context(), &id).await?;
-    updated_loop(loops.as_ref(), &auth.scope_context(), &id).await
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/loops/{id}/override",
-    tag = "loops",
-    responses((status = 200, description = "Git Loop overridden", body = Loop))
-)]
-pub async fn override_loop(
-    State(loops): State<Arc<Loops>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<Loop>, AdapterError> {
-    loops.override_git(&auth.scope_context(), &id).await?;
-    updated_loop(loops.as_ref(), &auth.scope_context(), &id).await
-}
-
-#[utoipa::path(
-    post,
-    path = "/api/v1/loops/{id}/reset-git",
-    tag = "loops",
-    responses((status = 200, description = "Loop reset result", body = ResetGitLoopResponse))
-)]
-pub async fn reset_git_loop(
-    State(loops): State<Arc<Loops>>,
-    State(repositories): State<Arc<dyn RepositoryReader>>,
-    State(loop_sync): State<Arc<LoopSyncService>>,
-    auth: AuthUser,
-    Path(id): Path<String>,
-) -> Result<Json<ResetGitLoopResponse>, AdapterError> {
-    let outcome = loops
-        .reset_git(
-            repositories.as_ref(),
-            loop_sync.as_ref(),
-            &auth.scope_context(),
-            &id,
-        )
-        .await?;
-    Ok(Json(ResetGitLoopResponse {
-        loop_: loop_response(&outcome.record),
-        resynced: outcome.resynced,
-        error: outcome.error,
-    }))
 }

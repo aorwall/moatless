@@ -17,8 +17,6 @@ export {
   waitForAgentTurnComplete,
   waitForPendingToolCall,
 } from './agent.steps'
-// Subscription loops
-export { createSubscriptionLoopFixture } from './integrations.steps'
 // Repository creation
 export { createRepository } from './repository.steps'
 // Sandbox lifecycle — each returns once the transition it triggered has landed

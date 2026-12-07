@@ -214,6 +214,31 @@ fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, Co
         .map_err(|e| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}")))
 }
 
+/// One Loop the deployment activates, from `DECLARED_LOOPS_JSON`.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredLoop {
+    /// Git URL of the global repository whose `.moatless/loops/` holds the Loop.
+    pub repo: String,
+    /// The `LOOP.md` directory name, the Loop's `source_key`.
+    #[serde(rename = "loop")]
+    pub loop_name: String,
+    /// Login of the user the Loop runs as.
+    pub run_as: String,
+}
+
+/// Parse `DECLARED_LOOPS_JSON`, a JSON array of `{"repo", "loop", "runAs"}`.
+/// `None` when unset, which leaves stored activation alone; malformed JSON
+/// fails the load, since read as empty it would deactivate every Loop.
+fn parse_declared_loops(raw: Option<String>) -> Result<Option<Vec<DeclaredLoop>>, ConfigError> {
+    let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
+        return Ok(None);
+    };
+    serde_json::from_str(raw.trim())
+        .map(Some)
+        .map_err(|e| ConfigError::Invalid(format!("DECLARED_LOOPS_JSON: {e}")))
+}
+
 /// The first declared Slack entry, which a connection naming no `app_key`
 /// reads.
 fn slack_config(connections: &crate::declared_connections::DeclaredConnections) -> SlackConfig {
@@ -534,6 +559,9 @@ pub struct Config {
     pub skill: SkillConfig,
     /// The Plugins the deployment owns; see `Plugins::reconcile_declared`.
     pub declared_plugins: Vec<DeclaredPlugin>,
+    /// Helm's `loops` (`DECLARED_LOOPS_JSON`); `None` when unset, which leaves
+    /// stored Loop activation alone.
+    pub declared_loops: Option<Vec<DeclaredLoop>>,
     /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
     pub connections: crate::declared_connections::DeclaredConnections,
     /// `DECLARED_WORKSPACES_JSON` and `WORKSPACE_DEFAULTS_JSON`: every
@@ -844,6 +872,7 @@ impl Config {
             },
 
             declared_plugins: parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))?,
+            declared_loops: parse_declared_loops(env_opt("DECLARED_LOOPS_JSON"))?,
             connections,
             declared_workspaces: crate::declared_workspaces::parse(
                 env_opt("DECLARED_WORKSPACES_JSON"),
@@ -1336,6 +1365,7 @@ impl Config {
             decision: DecisionConfig { provider: None },
             skill: SkillConfig { cache_ttl_secs: 60 },
             declared_plugins: vec![],
+            declared_loops: None,
             connections: Default::default(),
             declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces::default(),
             service_proxies: ServiceProxyConfig::default(),

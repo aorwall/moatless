@@ -1,0 +1,3 @@
+# Unset `loops` leaves stored activation alone, so the env var is absent.
+# reject: DECLARED_LOOPS_JSON
+replicaCount: 1
