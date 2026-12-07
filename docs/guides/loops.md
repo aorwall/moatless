@@ -8,7 +8,7 @@ A Loop is a standing definition of recurring agent work. It has three parts:
 
 - a prompt, which tells the agent what to do;
 - a firing condition: a Schedule or a Subscription to an adapter's events;
-- a run-as identity, the Moatless user who creates and owns every task the loop opens.
+- a run-as identity, the bot user who creates and owns every task the loop opens.
 
 Each firing starts or feeds a task. One-off tasks you create by hand are not part of a loop. The `on` key picks the kind of loop. These kinds are in use today:
 
@@ -91,8 +91,10 @@ A `LOOP.md` cannot make a loop run. Synced loops arrive inactive, with no run-as
 loops:
   - repo: https://github.com/acme/ops   # a global repository
     loop: review                        # the .moatless/loops/<dir> name
-    runAs: soap-reviewer                # a user login
+    runAs: soap-reviewer[bot]           # a bot user's login
 ```
+
+Only bots run loops. `runAs` must name a bot user, a GitHub App identity declared as `bot: {appKey}` in `auth.users`, because a person named there would lend their own access to work nobody is watching. Give the bot the `role` the loop's work needs. An entry naming a person is refused and the loop stays inactive, and the backend refuses to start while any loop carries a person, or a user that no longer exists, as its run-as user. That covers activation stored while `loops` was unset: before deleting a bot, take its loops out of `loops` or let a start with them removed clear their run-as. For one release both refusals are logged warnings instead, while existing deployments move their loops to bots.
 
 Git cannot grant itself an identity, because commit access is not approval to run agents as a given user. The `active` and `runAsUserId` keys in frontmatter are ignored, and `sync-config` warns when it sees them. That is why `feedback-triage` and `alerts-moatless-monitor` in the moatless repo carry a comment naming the `loops` entry instead of the values.
 

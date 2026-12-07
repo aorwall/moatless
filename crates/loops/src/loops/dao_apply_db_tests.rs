@@ -1,15 +1,22 @@
-//! `LoopDao::apply_declared_loops` against a real database.
+//! `LoopDao::apply_declared_loops`, the activation that drives it and the
+//! startup run-as check, against a real database.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use chrono::Utc;
 use sqlx::PgPool;
 
+use moatless_core::config::DeclaredLoop;
+use moatless_ports::identity::{MockUserResolver, RunAsUser, UserResolver};
 use moatless_types::access_control::Scope;
 use moatless_types::agent::AgentProfile;
 use moatless_types::loops::RoutingMode;
+use moatless_workspace_ports::{MockRepositoryReader, RepositoryReader};
+use moatless_workspace_types::repository::{Repository, RepositoryKind};
 
 use super::LoopDao;
+use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck, PersonRunAs};
 use crate::loops::models::{ManagedLoopUpsert, NewScheduleSource, ResolvedDeclaredLoop};
 
 const REPO: &str = "repo-1";
@@ -213,4 +220,155 @@ async fn a_reset_loop_takes_its_configuration_from_the_next_sync(pool: PgPool) {
     assert_eq!(loop_.name, "Edited in Git");
     assert!(loop_.active);
     assert_eq!(loop_.run_as.as_deref(), Some("user-a"));
+}
+
+const BOT: &str = "00000000-0000-0000-0000-00000000b07a";
+const PERSON: &str = "00000000-0000-0000-0000-0000000a0a11";
+
+fn users() -> Arc<dyn UserResolver> {
+    let mut users = MockUserResolver::new();
+    users.expect_run_as_target().returning(|reference| {
+        let user = |id: &str, login: &str, is_bot| RunAsUser {
+            id: id.parse().unwrap(),
+            login: login.to_string(),
+            is_bot,
+        };
+        Ok(match reference {
+            "triage[bot]" | BOT => Some(user(BOT, "triage[bot]", true)),
+            "aorwall" | PERSON => Some(user(PERSON, "aorwall", false)),
+            _ => None,
+        })
+    });
+    Arc::new(users)
+}
+
+fn repositories() -> Arc<dyn RepositoryReader> {
+    let mut repositories = MockRepositoryReader::new();
+    repositories.expect_global_by_remote_url().returning(|_| {
+        Ok(Some(Repository {
+            id: REPO.to_string(),
+            name: "repo".to_string(),
+            kind: RepositoryKind::Git,
+            remote: None,
+            default_branch: None,
+            description: None,
+            provider: None,
+            scope: Scope::Global,
+            owner_user_id: None,
+            created_by: None,
+            deleted: false,
+            created_at: None,
+            updated_at: None,
+        }))
+    });
+    Arc::new(repositories)
+}
+
+fn entry(loop_name: &str, run_as: &str) -> DeclaredLoop {
+    DeclaredLoop {
+        repo: "https://github.com/acme/ops".to_string(),
+        loop_name: loop_name.to_string(),
+        run_as: run_as.to_string(),
+    }
+}
+
+#[sqlx::test]
+async fn activation_refuses_a_person_or_a_missing_user_as_run_as(pool: PgPool) {
+    let dao = Arc::new(LoopDao::new(pool.clone()));
+    sync(
+        &dao,
+        &[
+            upsert("by-bot", "By bot"),
+            upsert("by-person", "By person"),
+            upsert("by-nobody", "By nobody"),
+        ],
+    )
+    .await;
+
+    DeclaredLoopActivation::new(
+        dao.clone(),
+        users(),
+        repositories(),
+        vec![
+            entry("by-bot", "triage[bot]"),
+            entry("by-person", "aorwall"),
+            entry("by-nobody", "ghost"),
+        ],
+        PersonRunAs::Refused,
+    )
+    .apply()
+    .await;
+
+    let by_bot = row(&pool, "by-bot").await;
+    assert!(by_bot.active);
+    assert_eq!(by_bot.run_as.as_deref(), Some(BOT));
+    for key in ["by-person", "by-nobody"] {
+        let refused = row(&pool, key).await;
+        assert!(!refused.active, "{key}");
+        assert_eq!(refused.run_as, None, "{key}");
+    }
+}
+
+#[sqlx::test]
+async fn activation_only_logs_a_person_while_refusal_is_logged(pool: PgPool) {
+    let dao = Arc::new(LoopDao::new(pool.clone()));
+    sync(&dao, &[upsert("by-person", "By person")]).await;
+
+    DeclaredLoopActivation::new(
+        dao.clone(),
+        users(),
+        repositories(),
+        vec![entry("by-person", "aorwall")],
+        PersonRunAs::Logged,
+    )
+    .apply()
+    .await;
+
+    let by_person = row(&pool, "by-person").await;
+    assert!(by_person.active);
+    assert_eq!(by_person.run_as.as_deref(), Some(PERSON));
+}
+
+#[sqlx::test]
+async fn startup_refuses_a_loop_run_as_a_person(pool: PgPool) {
+    let dao = Arc::new(LoopDao::new(pool.clone()));
+    sync(
+        &dao,
+        &[upsert("by-bot", "By bot"), upsert("by-person", "By person")],
+    )
+    .await;
+    // Stored before this rule, or kept while Helm `loops` is unset.
+    dao.apply_declared_loops(&[declared("by-bot", BOT), declared("by-person", PERSON)])
+        .await
+        .unwrap();
+
+    let refused = LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Refused)
+        .check()
+        .await
+        .unwrap_err();
+    assert!(refused.contains("By person"), "{refused}");
+    assert!(refused.contains("aorwall"), "{refused}");
+    assert!(!refused.contains("By bot"), "{refused}");
+
+    dao.apply_declared_loops(&[declared("by-bot", "ghost")])
+        .await
+        .unwrap();
+    let refused = LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Refused)
+        .check()
+        .await
+        .unwrap_err();
+    assert!(refused.contains("missing user ghost"), "{refused}");
+
+    LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Logged)
+        .check()
+        .await
+        .expect("a logged refusal starts the backend");
+
+    dao.apply_declared_loops(&[declared("by-bot", BOT)])
+        .await
+        .unwrap();
+    LoopRunAsCheck::new(dao, users(), PersonRunAs::Refused)
+        .check()
+        .await
+        .expect("only bots run Loops");
 }

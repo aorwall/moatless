@@ -260,7 +260,9 @@ Notes:
 - **A `LOOP.md` cannot make a loop run.** Git carries configuration only: a
   synced loop lands inactive with no run-as user until the deployment's Helm
   `loops` list names it: `{repo: <git URL>, loop: <directory name>, runAs:
-  <user login>}`. The backend applies the list at startup and after each sync.
+  <bot login>}`. The backend applies the list at startup and after each sync.
+  **Only bots run loops**: `runAs` must be a bot user (`auth.users` entry
+  `bot: {appKey}`) with the role the loop needs; a person is refused.
   `active` and `runAsUserId` in the frontmatter are ignored, and `sync-config`
   reports each one it saw as a warning.
 - To fire a loop without waiting for its schedule, an administrator runs

@@ -1620,8 +1620,8 @@ plugins:
 # sync makes the database match: unlisted Loops are deactivated, and a Loop
 # authored through the API is deleted. Leave unset to keep stored activation; an
 # explicit `[]` deactivates every Loop. e.g. `[{repo: "https://github.com/acme/ops",
-# loop: review, runAs: soap-reviewer}]`, where `loop` is the LOOP.md directory
-# name and `runAs` a user login.
+# loop: review, runAs: soap-reviewer[bot]}]`, where `loop` is the LOOP.md
+# directory name and `runAs` a bot user's login: only bots run Loops.
 loops: null
 
 # Extra environment variables (dynamically injected into deployment)

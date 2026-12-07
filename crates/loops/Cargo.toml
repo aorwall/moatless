@@ -71,3 +71,4 @@ moatless-tasks = { workspace = true, features = ["test-support"] }
 # `moatless-ports` declares — so this edge must never appear under
 # `[dependencies]`.
 moatless-workspaces = { workspace = true, features = ["test-support"] }
+moatless-workspace-ports = { workspace = true, features = ["test-support"] }

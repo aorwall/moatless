@@ -405,6 +405,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             activation.apply().await;
         }
     }
+    // After activation, which may have just replaced a person's run-as.
+    ports.loop_run_as_check.check().await?;
     supervisor.supervise(
         "workspace-catalog",
         // Optional: a stale catalog still serves every Workspace it held; a
