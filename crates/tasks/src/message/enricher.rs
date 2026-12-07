@@ -14,6 +14,7 @@ use moatless_core::config::DEFAULT_CODEX_MODEL;
 use moatless_core::file_storage::Files;
 use moatless_types::adapter::{AdapterKind, SCHEDULED_ORIGIN};
 use moatless_types::agent::AgentProfile;
+use moatless_types::message::is_slash_command;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key};
 
 use crate::agent::catalog::{self, UNRESOLVED_MODEL_CHOICE};
@@ -54,6 +55,8 @@ pub struct AgentDelivery {
     /// session, whose system prompt lists preloaded memory afresh, or it had
     /// room for the memory note.
     pub memory_current: bool,
+    /// Pending rows held back for the next delivery; see [`delivery_slice`].
+    pub deferred_count: usize,
 }
 
 /// A person's answer to an interactive tool call, as the sandbox resolves it.
@@ -159,14 +162,13 @@ impl<'a> AgentPromptBuilder<'a> {
     /// Build the pending deliveries for this fetch.
     ///
     /// The dispatcher submits one harness input per fetch, so this returns at
-    /// most one delivery: all rows before the first `start_fresh`, or that row
-    /// alone.
+    /// most one delivery; [`delivery_slice`] picks its rows.
     pub async fn build_pending_deliveries(
         &self,
         pending: &[TaskMessage],
         contexts_by_message: &HashMap<i32, Vec<TaskMessageContext>>,
     ) -> Vec<AgentDelivery> {
-        let Some((rows, _deferred)) = delivery_slice(pending) else {
+        let Some((rows, deferred_count)) = delivery_slice(pending) else {
             return Vec::new();
         };
 
@@ -261,6 +263,7 @@ impl<'a> AgentPromptBuilder<'a> {
             resume,
             start_fresh,
             memory_current: !resume || note_fits,
+            deferred_count,
         }]
     }
 
@@ -290,11 +293,16 @@ impl<'a> AgentPromptBuilder<'a> {
     }
 }
 
+/// The rows of the one delivery this fetch builds, and how many wait for the
+/// next. A `start_fresh` row or a slash command goes alone: joined after
+/// `/compact`, the next message became its summary instructions and never ran.
 fn delivery_slice(pending: &[TaskMessage]) -> Option<(&[TaskMessage], usize)> {
     if pending.is_empty() {
         return None;
     }
-    let idx = pending.iter().position(|row| row.start_fresh);
+    let idx = pending
+        .iter()
+        .position(|row| row.start_fresh || leads_with_slash_command(row));
     let keep = match idx {
         Some(0) => 1,
         Some(idx) => idx,
@@ -375,6 +383,19 @@ fn sender_label(row: &TaskMessage, sender_logins: &HashMap<String, String>) -> O
     }
 }
 
+/// Whether `row` goes out under an external header; see [`frame_message`].
+fn is_external(row: &TaskMessage) -> bool {
+    // A schedule firing stores an `external_event_id` for dedup only; see
+    // [`SCHEDULED_ORIGIN`] for why such a row carries no header.
+    row.external_event_id.is_some() && row.external_adapter.as_deref() != Some(SCHEDULED_ORIGIN)
+}
+
+/// Whether the harness runs `row` as a slash command: only an internal row
+/// reaches the prompt bare.
+fn leads_with_slash_command(row: &TaskMessage) -> bool {
+    !is_external(row) && row.message_text.as_deref().is_some_and(is_slash_command)
+}
+
 /// `body` as the agent reads it: bare for an internal row, else behind the
 /// external header, and inside `<untrusted>` unless [`sender_label`] resolved
 /// its writer to a Moatless login or it is an Artifact reader. A row naming no
@@ -385,14 +406,9 @@ pub(crate) fn frame_message(
     login_cache: &HashMap<String, String>,
     trust_linked_senders: bool,
 ) -> String {
-    // A schedule firing stores an `external_event_id` for dedup only; see
-    // [`SCHEDULED_ORIGIN`] for why such a row carries no header.
-    let external = row.external_event_id.is_some()
-        && row.external_adapter.as_deref() != Some(SCHEDULED_ORIGIN);
-
     // An internal row goes out bare, deliberately: a leading `/compact` or
     // other slash command only runs when it is the first thing in the prompt.
-    if !external {
+    if !is_external(row) {
         return body.to_string();
     }
 
@@ -1033,6 +1049,52 @@ mod tests {
         assert_eq!(delivery.resume_session_id, None);
         assert!(!delivery.resume);
         assert!(delivery.start_fresh);
+    }
+
+    #[tokio::test]
+    async fn a_message_after_a_slash_command_waits_for_the_next_delivery() {
+        let cache = HashMap::new();
+        let compact = pending_message(1, "msg-1", "/compact");
+        let next = pending_message(2, "msg-2", "Can we do the followups now?");
+
+        let deliveries = prompt_builder(&cache, Some("session-1".to_string()))
+            .build_pending_deliveries(&[compact, next], &HashMap::new())
+            .await;
+
+        assert_eq!(deliveries[0].message_uuids, vec!["msg-1"]);
+        assert_eq!(deliveries[0].prompt_text, "/compact");
+        assert_eq!(deliveries[0].deferred_count, 1);
+    }
+
+    #[tokio::test]
+    async fn a_slash_command_after_a_message_waits_for_the_next_delivery() {
+        let cache = HashMap::new();
+        let first = pending_message(1, "msg-1", "carry on");
+        let compact = pending_message(2, "msg-2", "/compact");
+
+        let deliveries = prompt_builder(&cache, Some("session-1".to_string()))
+            .build_pending_deliveries(&[first, compact], &HashMap::new())
+            .await;
+
+        assert_eq!(deliveries[0].message_uuids, vec!["msg-1"]);
+        assert_eq!(deliveries[0].prompt_text, "carry on");
+        assert_eq!(deliveries[0].deferred_count, 1);
+    }
+
+    /// Its header leads the prompt, so the harness never runs it as a command.
+    #[tokio::test]
+    async fn an_external_row_starting_with_a_slash_still_batches() {
+        let cache = HashMap::new();
+        let mut external = pending_message(1, "msg-1", "/compact");
+        external.external_event_id = Some("slack:ts:1700".to_string());
+        external.external_adapter = Some("slack".to_string());
+        let next = pending_message(2, "msg-2", "carry on");
+
+        let deliveries = prompt_builder(&cache, Some("session-1".to_string()))
+            .build_pending_deliveries(&[external, next], &HashMap::new())
+            .await;
+
+        assert_eq!(deliveries[0].message_uuids, vec!["msg-1", "msg-2"]);
     }
 
     #[tokio::test]

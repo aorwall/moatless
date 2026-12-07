@@ -470,6 +470,10 @@ message PendingAgentDelivery {
   // What the Task may still spend, in USD, when `TASK_SPEND_LIMIT_USD` is
   // set. A Claude turn in subprocess mode stops at it; absent means no cap.
   optional double max_budget_usd = 15;
+  // Pending rows this fetch held back for a later delivery: those after a
+  // `start_fresh` row or a slash command. The sandbox fetches them once this
+  // delivery's turn ends; 0 from an older backend.
+  uint32 deferred_count = 16;
 }
 
 // Where a fork's first turn branches from.

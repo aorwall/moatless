@@ -15,10 +15,10 @@ use crate::agent::harness::error::{ErrorClass, FailureStage, HarnessError, Sessi
 use crate::agent::harness::process::{AgentProcess, ProcessEvent, ProcessTermination};
 use crate::agent::harness::signal::{
     ContextWindow, Input, InputId, RunTotals, SessionId, SlashCommand, SlashCommandList,
-    is_slash_command,
 };
 use crate::agent::harness::trajectory::ClaudeSessionFormat;
 use crate::trajectory_tail::TurnTrajectory;
+use moatless_types::message::is_slash_command;
 
 use super::normalize::{Normalizer, assistant_blocks, user_blocks};
 
