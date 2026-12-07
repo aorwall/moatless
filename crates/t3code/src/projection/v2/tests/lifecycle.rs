@@ -365,3 +365,21 @@ fn an_unconfirmed_stop_is_an_unresponsive_interrupt_request_on_the_open_run() {
         "a closed turn reports its interrupt result instead"
     );
 }
+
+#[test]
+fn a_delegated_child_parked_on_its_commands_is_waiting_not_completed() {
+    let mut child = delegated("child-cmd", Utc::now() - chrono::Duration::minutes(1));
+    child = open_turn(child, 1, "completed");
+    child.turn_ended_at = Some(Utc::now());
+    child.running_commands = 1;
+
+    let projection = delegating_projection(&Transcript::default(), &[child.clone()]);
+
+    let subagent = &projection["subagents"][0];
+    assert_eq!(subagent["status"], "waiting");
+    assert_eq!(subagent["completedAt"], Value::Null);
+
+    child.closed_at = Some(Utc::now());
+    let projection = delegating_projection(&Transcript::default(), &[child]);
+    assert_eq!(projection["subagents"][0]["status"], "completed");
+}

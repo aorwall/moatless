@@ -71,6 +71,7 @@ fn subtask_status_reads_closing_before_the_newest_turn() {
 #[test]
 fn every_turn_state_maps_onto_the_panels_vocabulary() {
     let mut child = running_conversation("task-child", "ws-1");
+    child.running_commands = 0;
     for (turn_status, expected) in [
         ("active", "running"),
         // The Sandbox went away mid-turn; the run resumes, so it is working.
@@ -94,6 +95,23 @@ fn every_turn_state_maps_onto_the_panels_vocabulary() {
     assert_eq!(
         subtask(&child, TaskRelationType::CreatedBy)["status"],
         "pending"
+    );
+}
+
+#[test]
+fn a_settled_child_with_running_commands_is_waiting_not_idle() {
+    let mut child = running_conversation("task-child", "ws-1");
+    child.turn_status = Some("completed".to_string());
+    child.running_commands = 1;
+    assert_eq!(
+        subtask(&child, TaskRelationType::CreatedBy)["status"],
+        "waiting"
+    );
+
+    child.running_commands = 0;
+    assert_eq!(
+        subtask(&child, TaskRelationType::CreatedBy)["status"],
+        "idle"
     );
 }
 
