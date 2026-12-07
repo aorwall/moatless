@@ -44,11 +44,14 @@ fn spawning_run<'a>(runs: &'a [Value], at: &str) -> Option<&'a Value> {
 }
 
 /// A child's shell status in the subagent vocabulary, which has `waiting`
-/// for a question and `pending` for a send no turn has taken yet.
+/// for a question or for the `moat cmd` commands that will wake it, and
+/// `pending` for a send no turn has taken yet.
 fn subagent_status(child: &Conversation) -> &'static str {
     match shell_status(child) {
         "running" if child.pending_question => "waiting",
         "running" => "running",
+        // Closing a Task leaves its command count standing until the Sandbox moves.
+        "completed" if child.closed_at.is_none() && child.running_commands > 0 => "waiting",
         "starting" => "pending",
         "failed" => "failed",
         "interrupted" => "interrupted",

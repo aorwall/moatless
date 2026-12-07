@@ -53,8 +53,8 @@ pub(crate) fn subtask(conversation: &Conversation, relation: TaskRelationType) -
 /// subtask row and a subagent row read the same.
 ///
 /// Closing outranks the newest turn: a closed Task whose last turn errored
-/// reads as finished, not failing. Never run is `pending`; completed while
-/// still open is `idle`.
+/// reads as finished. Never run is `pending`; completed but open is `idle`,
+/// or `waiting` while `moat cmd` commands that will wake it still run.
 fn subtask_status(conversation: &Conversation) -> &'static str {
     if conversation.closed_at.is_some() {
         return "completed";
@@ -72,6 +72,7 @@ fn subtask_status(conversation: &Conversation) -> &'static str {
     };
     match parsed {
         TurnStatus::Active | TurnStatus::Interrupted => "running",
+        TurnStatus::Completed if conversation.running_commands > 0 => "waiting",
         TurnStatus::Completed => "idle",
         TurnStatus::Error => "failed",
         TurnStatus::Stopped => "interrupted",
