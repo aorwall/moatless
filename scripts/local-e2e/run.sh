@@ -191,6 +191,7 @@ RUN_DIR="${RUNTIME_DIR}/local-e2e/${SCHEMA}"
 HTTP_PORT="$(free_port)"
 RPC_PORT="$(free_port)"
 PROM_PORT="$(free_port)"
+AUTHZ_PORT="$(free_port)"
 BASE_URL="http://127.0.0.1:${HTTP_PORT}"
 RUN_ADMIN_EMAIL="admin@localhost"
 RUN_ADMIN_PASSWORD="$(head -c 18 /dev/urandom | base64 | tr -d '/+=')"
@@ -289,6 +290,14 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   E2E_SLACK_BOT_TOKEN=e2e-placeholder
   E2E_SLACK_SIGNING_SECRET=e2e-placeholder
   PLUGIN_REPOSITORIES_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-plugins.json")"
+  # The sealed Workspace the sealed-lockdown chain probes from. A local sandbox
+  # never reaches the zone's gateway, so its addresses only have to parse.
+  SANDBOX_PROFILES='{"e2e-sealed":{"serviceAccount":"moatless-e2e-sealed","zone":{"gateway":"e2e","gatewayHost":"e2e-gateway","clusterIp":"127.0.0.1","sealed":true}}}'
+  SANDBOX_ROLE_DEFAULTS=
+  K8S_BACKEND_SERVICE_IP=127.0.0.1
+  EGRESS_AUTHZ_TOKEN=e2e-placeholder
+  EGRESS_AUTHZ_PORT="$AUTHZ_PORT"
+  DECLARED_WORKSPACES_JSON='[{"key":"e2e-sealed","name":"Sealed probe","profile":"e2e-sealed"}]'
   set +a
   exec "${BIN_DIR}/moatless-backend"
 ) > "${RUN_DIR}/backend.log" 2>&1 &
@@ -372,6 +381,7 @@ env -u IS_SANDBOX -u TASK_ID -u SANDBOX_ID \
   HOME="$RUN_DIR" \
   E2E_PROFILE=local \
   E2E_LOCAL_SANDBOX_ROOT="$SANDBOX_ROOT" \
+  E2E_BACKEND_LOG="${RUN_DIR}/backend.log" \
   E2E_ARTIFACT_PAGES="$ARTIFACT_PAGES" \
   MOATLESS_API_URL="$BASE_URL" \
   FRONTEND_URL="$BASE_URL" \

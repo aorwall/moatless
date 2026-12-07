@@ -3615,6 +3615,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "moatless-access"
+version = "0.1.0"
+
+[[package]]
 name = "moatless-adapter-github-pr"
 version = "0.1.0"
 dependencies = [
@@ -3817,6 +3821,7 @@ dependencies = [
  "http-body-util",
  "metrics",
  "metrics-util",
+ "moatless-access",
  "moatless-adapter-github-pr",
  "moatless-adapter-linear",
  "moatless-adapter-model",
@@ -3913,6 +3918,7 @@ dependencies = [
  "jsonwebtoken",
  "metrics",
  "metrics-exporter-prometheus",
+ "moatless-access",
  "moatless-s3",
  "moatless-types",
  "moatless-workspace-types",
@@ -3965,6 +3971,7 @@ dependencies = [
  "hex",
  "http-body-util",
  "jsonwebtoken",
+ "moatless-access",
  "moatless-adapter-model",
  "moatless-api-schemas",
  "moatless-core",

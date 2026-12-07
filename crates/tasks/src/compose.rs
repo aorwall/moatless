@@ -108,7 +108,7 @@ impl TaskGraph {
 
     /// The session-gate port the auth `ForwardAuth` gate reads, so identity
     /// holds no `task` import.
-    pub fn task_access(&self) -> Arc<dyn moatless_core::http_auth::TaskAccess> {
+    pub fn preview_access(&self) -> Arc<dyn moatless_core::http_auth::PreviewAccess> {
         self.tasks.clone()
     }
 

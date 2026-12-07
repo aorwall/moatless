@@ -809,6 +809,21 @@ visibility, its run-as and ownership fields, and the interactive terminal. Secre
 this same Scope.
 _Avoid_: conflating with `OAuth scope` (a permission grant) — always qualify that.
 
+**Task access**:
+What one task may do, as a value `moatless_access::decide` reads: each gate
+maps a request to an **Operation** and asks it. Today it is `sealed` when the
+task's Workspace names a **Sandbox profile** whose **Egress zone** is sealed,
+and `open` otherwise. A sealed task reaches its own task, `/llm`, its Task and
+Loop memory, the messages it answers and its zone's services, and nothing else.
+_Avoid_: access profile, permissions
+
+**Operation**:
+One thing a task attempts, from the closed list `moatless_access::Operation`:
+a source-control proxy, a service proxy, a model call, a read or drive of a
+task, creating one, answering a message, a new outward message, memory
+at a scope, a record no task owns, or a credential.
+_Avoid_: action, capability
+
 **Driver**:
 The person whose message started a Sandbox's current turn
 (`sandboxes.driver_user_id`; the owner while unset). The Sandbox acts

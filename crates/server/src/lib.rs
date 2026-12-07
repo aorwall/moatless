@@ -34,6 +34,7 @@ mod reaper_decisions;
 pub mod reaper_stranded;
 pub mod repository_sync;
 pub mod sandbox;
+mod sandbox_access;
 pub mod sandbox_driver;
 pub mod secret_cli;
 pub mod service_proxy;

@@ -8,10 +8,10 @@ use super::models::{Task, TaskRow, TaskStatus};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 
 /// The E-(b) session-gate port over `TaskDao`: `verify_handler` (identity)
-/// holds `Arc<dyn TaskAccess>`, not a `TaskDao`, so identity keeps no `task`
+/// holds `Arc<dyn PreviewAccess>`, not a `TaskDao`, so identity keeps no `task`
 /// import.
 #[async_trait::async_trait]
-impl moatless_core::http_auth::TaskAccess for PgTaskDao {
+impl moatless_core::http_auth::PreviewAccess for PgTaskDao {
     async fn may_access_task(&self, task_id: &str, ctx: &ScopeContext) -> bool {
         // `find_by_id` is already scope-filtered, so a task `ctx` cannot see
         // returns `None`. Fail-closed on a DB error, matching the handler's prior

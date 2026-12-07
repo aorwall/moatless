@@ -175,7 +175,9 @@ enforce!(
     migration_contract,
     agent_id_literal,
     deployment_identifiers,
-    wildcard_projection
+    wildcard_projection,
+    access_purity,
+    admin_fence
 );
 
 #[test]

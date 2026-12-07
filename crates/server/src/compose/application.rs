@@ -214,6 +214,11 @@ impl AppState {
             ports.sandbox_graph.token_generations(),
             config.sandbox.task_token_keys.clone(),
         ));
+        let sandbox_accesses = crate::sandbox_access::SandboxAccesses::new(
+            &config.sandbox.profiles,
+            ports.sandbox_graph.sandbox_ingress(),
+            workspace_resolver.clone(),
+        );
         let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(
             config.github_proxy_policy_mode,
             config.github_proxy_policy_defaults.clone(),
@@ -233,7 +238,8 @@ impl AppState {
             .with_forgejo_instances(forgejo_instances.clone())
             .with_drivers(source_control.clone())
             .with_own_events(own_events.clone())
-            .with_push_watch(&config.github_api_base),
+            .with_push_watch(&config.github_api_base)
+            .with_access(sandbox_accesses.clone()),
         );
         let github_proxy = Arc::new(
             crate::github_proxy::GitHubProxy::new(
@@ -247,7 +253,8 @@ impl AppState {
                 Arc::new(moatless_source_control_github::GithubPolicy),
                 config.http.github_proxy,
             )
-            .with_own_events(own_events.clone()),
+            .with_own_events(own_events.clone())
+            .with_access(sandbox_accesses.clone()),
         );
         let forgejo_proxy = Arc::new(
             crate::forgejo_proxy::ForgejoProxy::new(
@@ -258,16 +265,20 @@ impl AppState {
                 source_control_policy.clone(),
                 config.http.git_proxy,
             )
-            .with_own_events(own_events.clone()),
+            .with_own_events(own_events.clone())
+            .with_access(sandbox_accesses.clone()),
         );
-        let service_proxy = Arc::new(crate::service_proxy::ServiceProxyGateway::new(
-            sandbox_callers.clone(),
-            ports.service_access.clone(),
-            workspace_resolver.clone(),
-            workspace_credentials.clone(),
-            secrets.clone(),
-            config.http.github_proxy,
-        ));
+        let service_proxy = Arc::new(
+            crate::service_proxy::ServiceProxyGateway::new(
+                sandbox_callers.clone(),
+                ports.service_access.clone(),
+                workspace_resolver.clone(),
+                workspace_credentials.clone(),
+                secrets.clone(),
+                config.http.github_proxy,
+            )
+            .with_task_access(sandbox_accesses),
+        );
         let network_secret_placeholders =
             Arc::new(crate::network_secret_placeholder::PlaceholderLookup::new(
                 sandbox_callers.clone(),

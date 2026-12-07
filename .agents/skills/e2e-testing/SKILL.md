@@ -121,6 +121,7 @@ It is never deleted, and it never fails for the wrong reason.
 | `artifactPages` | publish an Artifact and open its page with a token | when the base env sets `S3_BUCKET_NAME` and `SESSION_JWT_SECRET` or `TASK_TOKEN_SECRET` |
 | `sandboxReadyEvent` | a watcher publishes `sandbox.ready` | no — `sandbox-local` has no lifecycle watcher |
 | `workspaceImage` | the runtime runs the workspace's `dockerImage` | no — sandboxes run on the host |
+| `sealedWorkspace` | the `e2e-sealed` Workspace on a sealed profile, and the backend log the decision lines land in | yes — `run.sh` declares both |
 
 In a spec:
 

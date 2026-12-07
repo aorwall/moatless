@@ -63,7 +63,7 @@ pub struct Ports {
     /// E-(b) session-gate port: the one `may_access_task` bool the auth
     /// `ForwardAuth` gate needs, over `TaskDao`, so identity holds no `task`
     /// import.
-    pub task_access: Arc<dyn moatless_core::http_auth::TaskAccess>,
+    pub preview_access: Arc<dyn moatless_core::http_auth::PreviewAccess>,
     pub task_relations: Arc<TaskRelations>,
     pub task_repositories: Arc<TaskRepositories>,
     /// Where a fork's first turn branches from. Read by the creation service
@@ -331,7 +331,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
     Ports {
         tasks: task_graph.tasks(),
-        task_access: task_graph.task_access(),
+        preview_access: task_graph.preview_access(),
         task_reader: task_graph.task_reader(),
         task_relations: task_graph.relation_recorder(),
         task_repositories: task_graph.task_repositories(),
@@ -421,6 +421,12 @@ impl Ports {
         config: Arc<Config>,
     ) -> Result<moatless_identity::auth::Authentication, moatless_identity::auth::error::AuthError>
     {
+        let sandbox_access = crate::sandbox_access::SandboxAccesses::new(
+            &config.sandbox.profiles,
+            self.sandbox_graph.sandbox_ingress(),
+            self.workspace_resolver.clone(),
+        )
+        .map(|accesses| accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>);
         moatless_identity::auth::Authentication::build(
             config,
             self.pool.clone(),
@@ -429,8 +435,9 @@ impl Ports {
                 git_host_tokens: self.git_host_tokens.clone(),
                 forgejo_access: self.forgejo_access.clone(),
                 secrets: self.secrets.clone(),
-                task_access: self.task_access.clone(),
+                preview_access: self.preview_access.clone(),
                 token_verifier: self.token_verifier.clone(),
+                sandbox_access,
                 user_access: self.user_directory.access(),
             },
         )

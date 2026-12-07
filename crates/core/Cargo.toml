@@ -22,6 +22,8 @@ serde_json = { workspace = true }
 # Config
 dotenvy = "0.15"
 
+moatless-access = { workspace = true }
+
 # Object storage for the file operations this crate owns.
 moatless-s3 = { workspace = true }
 

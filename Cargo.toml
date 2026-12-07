@@ -34,6 +34,7 @@ members = [
     "crates/source-control-forgejo",
     "crates/source-control-gitlab",
     "crates/types",
+    "crates/access",
     "tooling/arch-rules",
 ]
 resolver = "2"
@@ -80,6 +81,7 @@ moatless-ports = { path = "crates/ports" }
 moatless-cli = { path = "crates/cli" }
 moatless-core = { path = "crates/core" }
 moatless-decisions = { path = "crates/decisions" }
+moatless-access = { path = "crates/access" }
 moatless-identity = { path = "crates/identity" }
 moatless-loops = { path = "crates/loops" }
 moatless-s3 = { path = "crates/s3" }

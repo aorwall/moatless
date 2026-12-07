@@ -23,9 +23,11 @@ use super::jwt;
 use super::sessions as session;
 use super::sessions::SessionDao;
 use super::users_dao::UserDao;
+use moatless_access::DECISION_LOG;
 use moatless_api_schemas::error::ErrorBody;
 use moatless_core::config::Config;
-use moatless_core::http_auth::UserTokenVerifier;
+use moatless_core::decision_log::Decision;
+use moatless_core::http_auth::{SandboxAccessReader, UserTokenVerifier};
 use moatless_types::auth::{AuthIdentity, AuthMethod};
 
 /// The `authenticated_via` of a session exchanged for a sandbox token, which
@@ -48,6 +50,8 @@ pub struct AuthMiddlewareState {
     pub(crate) access: Arc<super::access::UserAccess>,
     pub(super) sessions: Arc<dyn SessionDao>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
+    /// `None` decides nothing, as in a host with no Sandbox profiles.
+    pub sandbox_access: Option<Arc<dyn SandboxAccessReader>>,
     pub cache: AuthCache,
     pub config: Arc<Config>,
 }
@@ -346,6 +350,16 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         );
                         return sandbox_refusal();
                     }
+                    if let Some(reader) = &state.sandbox_access {
+                        decide_sandbox_request(
+                            reader.as_ref(),
+                            &verified.sandbox_id,
+                            req.method(),
+                            &path,
+                            req.uri().query(),
+                        )
+                        .await;
+                    }
                     insert_auth_extensions(
                         &mut req,
                         AuthIdentity {
@@ -435,6 +449,55 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
             Credential::Missing
         },
     )
+}
+
+/// Writes the decision-log line for a sandbox-token request and returns
+/// whether the lockdown would refuse it; `None` when the access could not be
+/// read. The caller refuses nothing: the sealed lockdown is log-only for one
+/// release.
+async fn decide_sandbox_request(
+    reader: &dyn SandboxAccessReader,
+    sandbox_id: &str,
+    method: &Method,
+    path: &str,
+    query: Option<&str>,
+) -> Option<bool> {
+    let access = match reader.access(sandbox_id).await {
+        Ok(access) => access,
+        Err(error) => {
+            warn!(%error, sandbox_id, path, "Auth middleware: could not read the sandbox's Task access");
+            return None;
+        }
+    };
+    let Some(operation) = super::sandbox_operation::operation(method, path, query, sandbox_id)
+    else {
+        // No entry: a sealed task is refused it, rather than slip past as some
+        // area; an open one keeps today's access control.
+        if access.is_sealed() {
+            warn!(
+                target: DECISION_LOG,
+                gate = "rest",
+                sandbox_id,
+                access = access.name(),
+                method = %method,
+                path,
+                verdict = "refuse",
+                enforced = false,
+                "Task access decision: no operation names this route"
+            );
+        }
+        return Some(access.is_sealed());
+    };
+    let verdict = moatless_access::decide(&access, operation);
+    Decision {
+        gate: "rest",
+        sandbox_id,
+        task_id: Some(sandbox_id),
+        access: &access,
+        operation,
+    }
+    .record(&verdict, false);
+    Some(verdict.is_err())
 }
 
 fn is_unsafe(method: &Method) -> bool {
@@ -732,6 +795,47 @@ mod tests {
         ))
         .await;
         assert_eq!(missing["reason"], "missing_credential");
+    }
+
+    use moatless_access::{Profile, TaskAccess};
+    use moatless_core::http_auth::SandboxAccessError;
+
+    /// `sb-1` sits on the sealed profile `p`; no other Sandbox exists.
+    struct SealedSandboxes;
+
+    #[async_trait::async_trait]
+    impl SandboxAccessReader for SealedSandboxes {
+        async fn access(&self, sandbox_id: &str) -> Result<TaskAccess, SandboxAccessError> {
+            match sandbox_id {
+                "sb-1" => Ok(TaskAccess::of_profile(Some(Profile {
+                    name: "p",
+                    sealed: true,
+                    services: false,
+                }))),
+                _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sealed_sandbox_is_refused_records_but_not_its_own_task() {
+        let decide =
+            |method, path| decide_sandbox_request(&SealedSandboxes, "sb-1", method, path, None);
+        assert_eq!(decide(&Method::GET, "/api/v1/users").await, Some(true));
+        assert_eq!(decide(&Method::GET, "/metrics").await, Some(true));
+        assert_eq!(
+            decide(&Method::GET, "/api/v1/tasks/sb-1").await,
+            Some(false)
+        );
+        let unknown = decide_sandbox_request(
+            &SealedSandboxes,
+            "sb-2",
+            &Method::GET,
+            "/api/v1/users",
+            None,
+        )
+        .await;
+        assert!(unknown.is_none());
     }
 
     #[tokio::test]

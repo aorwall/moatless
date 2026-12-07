@@ -88,6 +88,8 @@ pub struct ServiceProxyGateway {
     workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
     secrets: Arc<dyn SecretResolver>,
     clients: HashMap<String, reqwest::Client>,
+    /// Where each request's Task access decision is logged; `None` logs none.
+    pub(super) task_access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
 /// Redirects are returned to the tool rather than followed, so the credential
@@ -128,7 +130,17 @@ impl ServiceProxyGateway {
             workspace_credentials,
             secrets,
             clients,
+            task_access: None,
         }
+    }
+
+    /// Log each request's Task access decision through `task_access`.
+    pub(crate) fn with_task_access(
+        mut self,
+        task_access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    ) -> Self {
+        self.task_access = task_access;
+        self
     }
 
     pub(super) fn client(&self, service: &str) -> Option<&reqwest::Client> {

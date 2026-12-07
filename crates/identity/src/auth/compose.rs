@@ -58,6 +58,7 @@ impl Authentication {
             access: ports.user_access.clone(),
             sessions: sessions.clone(),
             token_verifier: ports.token_verifier,
+            sandbox_access: ports.sandbox_access,
             cache: cache.clone(),
             config: config.clone(),
         };
@@ -79,7 +80,7 @@ impl Authentication {
             git_host_tokens: ports.git_host_tokens,
             forgejo_access: ports.forgejo_access,
             secrets: ports.secrets,
-            task_access: ports.task_access,
+            preview_access: ports.preview_access,
         };
         Ok(Self { routes, layer })
     }

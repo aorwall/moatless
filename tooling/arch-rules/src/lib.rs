@@ -4,7 +4,9 @@
 //! them and exits 0; `tests/architecture.rs` fails on ones absent from
 //! `arch-baseline.json`, or on any of them under `ARCH_STRICT=1`.
 
+pub mod access_purity;
 pub mod adapter_boundaries;
+pub mod admin_fence;
 pub mod agent_id_literal;
 pub mod agents_md_budget;
 pub mod agents_symlink;

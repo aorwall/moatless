@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use moatless_access::{Operation, SourceControlProxy};
 use moatless_adapter_github_pr::PullRequestCredits;
 use moatless_core::secret_keys::GITHUB_TOKEN;
 use moatless_loops::bindings::own_events::OwnEvents;
@@ -75,6 +76,8 @@ pub struct GitHubProxy {
     pub(crate) http: reqwest::Client,
     /// Where a write's [`made`](super::made) is recorded; `None` records nothing.
     pub(crate) own_events: Option<Arc<OwnEvents>>,
+    /// Where each request's Task access decision is logged; `None` logs none.
+    access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
 /// Idle, not total: a release asset streams for as long as it is big.
@@ -124,7 +127,17 @@ impl GitHubProxy {
             rules,
             http: http_client(timeouts),
             own_events: None,
+            access: None,
         }
+    }
+
+    /// Log each request's Task access decision through `access`.
+    pub(crate) fn with_access(
+        mut self,
+        access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    ) -> Self {
+        self.access = access;
+        self
     }
 
     /// Record what each write made through `own_events`.
@@ -147,7 +160,8 @@ impl GitHubProxy {
         &self,
         task_token: Option<&str>,
     ) -> Result<SandboxScope, GitHubProxyError> {
-        self.callers
+        let scope = self
+            .callers
             .authenticate(task_token)
             .await
             .map_err(|e| match e {
@@ -155,7 +169,17 @@ impl GitHubProxy {
                     GitHubProxyError::Unauthorized(e.to_string())
                 }
                 CallerError::Upstream(message) => GitHubProxyError::Upstream(message),
-            })
+            })?;
+        if let Some(access) = &self.access {
+            access
+                .log(
+                    "github",
+                    &scope,
+                    Operation::SourceControl(SourceControlProxy::GitHub),
+                )
+                .await;
+        }
+        Ok(scope)
     }
 
     /// The Workspace's pinned token, else the run-as identity's for

@@ -31,6 +31,7 @@ pub(crate) mod provider_token_auth_dao;
 pub(crate) mod provider_token_dao;
 pub mod provider_tokens;
 pub mod routes;
+mod sandbox_operation;
 mod sandbox_scope;
 pub mod schemas;
 mod sessions;

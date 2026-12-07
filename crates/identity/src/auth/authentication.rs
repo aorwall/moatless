@@ -4,7 +4,7 @@ use super::{github, middleware, routes, state};
 use std::sync::Arc;
 
 use crate::secret::service::SecretService;
-use moatless_core::http_auth::{TaskAccess, UserTokenVerifier};
+use moatless_core::http_auth::{PreviewAccess, SandboxAccessReader, UserTokenVerifier};
 
 /// Application-owned ports needed by authentication. Construction pays this
 /// wiring cost once; route callers see only [`Authentication`].
@@ -13,8 +13,9 @@ pub struct AuthenticationPorts {
     pub git_host_tokens: Arc<crate::git_host_tokens::GitHostTokens>,
     pub forgejo_access: Arc<crate::forgejo::ForgejoAccess>,
     pub secrets: Arc<SecretService>,
-    pub task_access: Arc<dyn TaskAccess>,
+    pub preview_access: Arc<dyn PreviewAccess>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
+    pub sandbox_access: Option<Arc<dyn SandboxAccessReader>>,
     /// The process's one [`super::access::UserAccess`], shared with
     /// [`crate::ports::UserDirectory`] so both read one cache.
     pub user_access: Arc<super::access::UserAccess>,

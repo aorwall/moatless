@@ -1,0 +1,13 @@
+[package]
+name = "moatless-access"
+version.workspace = true
+edition.workspace = true
+description = "Task access: what a task may do, decided by one pure function"
+
+authors.workspace = true
+license.workspace = true
+
+[dependencies]
+
+[lints]
+workspace = true

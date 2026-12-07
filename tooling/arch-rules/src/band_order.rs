@@ -10,7 +10,7 @@ pub const RULE: &str = "band-order";
 /// Members in one band may depend only on members in lower bands.
 pub const BANDS: &[(&[&str], &str)] = &[
     (
-        &["moatless-types", "moatless-arch-rules"],
+        &["moatless-types", "moatless-access", "moatless-arch-rules"],
         "shared values and independent tooling",
     ),
     (

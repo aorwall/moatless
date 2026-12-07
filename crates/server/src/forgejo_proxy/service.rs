@@ -2,6 +2,7 @@
 
 use std::sync::Arc;
 
+use moatless_access::{Operation, SourceControlProxy};
 use moatless_core::proxy_rules::NormalPath;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
@@ -50,6 +51,8 @@ pub struct ForgejoProxy {
     base_override: Option<String>,
     pub(crate) http: reqwest::Client,
     pub(crate) own_events: Option<Arc<OwnEvents>>,
+    /// Where each request's Task access decision is logged; `None` logs none.
+    access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
 /// Idle, not total: an archive download streams for as long as it is big.
@@ -89,7 +92,17 @@ impl ForgejoProxy {
             base_override: None,
             http: http_client(timeouts),
             own_events: None,
+            access: None,
         }
+    }
+
+    /// Log each request's Task access decision through `access`.
+    pub(crate) fn with_access(
+        mut self,
+        access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    ) -> Self {
+        self.access = access;
+        self
     }
 
     /// Record what each comment or review write made through `own_events`.
@@ -121,7 +134,8 @@ impl ForgejoProxy {
         &self,
         task_token: Option<&str>,
     ) -> Result<SandboxScope, ForgejoProxyError> {
-        self.callers
+        let scope = self
+            .callers
             .authenticate(task_token)
             .await
             .map_err(|e| match e {
@@ -129,7 +143,17 @@ impl ForgejoProxy {
                     ForgejoProxyError::Unauthorized(e.to_string())
                 }
                 CallerError::Upstream(message) => ForgejoProxyError::Upstream(message),
-            })
+            })?;
+        if let Some(access) = &self.access {
+            access
+                .log(
+                    "forgejo",
+                    &scope,
+                    Operation::SourceControl(SourceControlProxy::Forgejo),
+                )
+                .await;
+        }
+        Ok(scope)
     }
 
     /// The identity `scope`'s requests run as.

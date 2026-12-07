@@ -186,7 +186,7 @@ pub(in crate::auth) async fn verify_handler(
     let forwarded_host = headers
         .get("x-forwarded-host")
         .and_then(|v| v.to_str().ok());
-    enforce_preview_access(state.task_access.as_ref(), &scope_ctx, forwarded_host).await?;
+    enforce_preview_access(state.preview_access.as_ref(), &scope_ctx, forwarded_host).await?;
 
     Ok((StatusCode::OK, "OK").into_response())
 }

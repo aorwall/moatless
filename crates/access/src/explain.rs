@@ -1,0 +1,88 @@
+//! Each lever of a Task access, with where its value came from.
+
+use crate::access::TaskAccess;
+use crate::decide::Lever;
+
+/// One lever's value in a Task access, and its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Explained {
+    pub lever: Lever,
+    pub value: &'static str,
+    /// `profile <name>`, or `default` when no profile narrowed it.
+    pub source: String,
+}
+
+/// Every lever `access` narrows, widest-first sources aside: one row per lever.
+pub fn explain(access: &TaskAccess) -> Vec<Explained> {
+    let source = access
+        .profile
+        .as_deref()
+        .map_or_else(|| "default".to_string(), |name| format!("profile {name}"));
+    let row = |lever, value| Explained {
+        lever,
+        value,
+        source: source.clone(),
+    };
+    let Some(sealed) = access.sealed else {
+        return vec![
+            row(Lever::SourceControlProxies, "all"),
+            row(Lever::ServiceProxies, "all"),
+            row(Lever::ThirdPartyModels, "allowed"),
+            row(Lever::TaskReads, "driver"),
+            row(Lever::TaskWrites, "driver"),
+            row(Lever::Delegate, "allowed"),
+            row(Lever::DirectMessages, "allowed"),
+            row(Lever::Memory, "every scope"),
+            row(Lever::Records, "driver"),
+            row(Lever::Credentials, "none"),
+        ];
+    };
+    vec![
+        row(Lever::SourceControlProxies, "none"),
+        row(
+            Lever::ServiceProxies,
+            if sealed.service_proxy {
+                "the zone's services"
+            } else {
+                "none"
+            },
+        ),
+        row(Lever::ThirdPartyModels, "none"),
+        row(Lever::TaskReads, "task"),
+        row(Lever::TaskWrites, "task"),
+        row(Lever::Delegate, "none"),
+        row(Lever::DirectMessages, "none"),
+        row(Lever::Memory, "task and Loop"),
+        row(Lever::Records, "none"),
+        row(Lever::Credentials, "none"),
+    ]
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::access::Profile;
+
+    #[test]
+    fn a_sealed_access_names_its_profile_on_every_lever() {
+        let access = TaskAccess::of_profile(Some(Profile {
+            name: "obs",
+            sealed: true,
+            services: false,
+        }));
+        let rows = explain(&access);
+        assert!(rows.iter().all(|r| r.source == "profile obs"));
+        let proxies = rows
+            .iter()
+            .find(|r| r.lever == Lever::SourceControlProxies)
+            .map(|r| r.value);
+        assert_eq!(proxies, Some("none"));
+    }
+
+    #[test]
+    fn an_open_access_without_a_profile_is_the_default() {
+        let rows = explain(&TaskAccess::open());
+        assert!(rows.iter().all(|r| r.source == "default"));
+        assert_eq!(rows.len(), 10);
+    }
+}

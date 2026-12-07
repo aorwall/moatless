@@ -35,6 +35,27 @@ pub trait UserTokenVerifier: Send + Sync {
     async fn verify_user_token(&self, token: &str) -> Result<VerifiedUserToken, TokenVerifyError>;
 }
 
+/// Reads the Task access of the Sandbox a verified user token names.
+///
+/// Declared here beside [`UserTokenVerifier`] so the auth middleware asks for
+/// a Sandbox's access without naming the sandbox band.
+#[async_trait]
+pub trait SandboxAccessReader: Send + Sync {
+    async fn access(
+        &self,
+        sandbox_id: &str,
+    ) -> Result<moatless_access::TaskAccess, SandboxAccessError>;
+}
+
+/// Why a Sandbox's Task access could not be read.
+#[derive(Debug, thiserror::Error)]
+pub enum SandboxAccessError {
+    #[error("sandbox {0} does not exist")]
+    NoSandbox(String),
+    #[error(transparent)]
+    Store(#[from] moatless_types::store::StoreError),
+}
+
 /// The identity a verified user token carries, and the Sandbox it is bound to.
 pub struct VerifiedUserToken {
     pub user_id: String,
@@ -59,7 +80,7 @@ pub enum TokenVerifyError {
 /// bool port rather than a `TaskDao`: the implementation over `TaskDao` lives
 /// in the tasks band, behind this port.
 #[async_trait]
-pub trait TaskAccess: Send + Sync {
+pub trait PreviewAccess: Send + Sync {
     /// True iff the task exists and `ctx` is allowed to see it. Fail-closed: an
     /// implementation denies (returns `false`) on a lookup error.
     async fn may_access_task(&self, task_id: &str, ctx: &ScopeContext) -> bool;

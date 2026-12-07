@@ -28,7 +28,7 @@ pub enum MintedIdClaim {
 
 /// The `tasks`, `task_follows` and `task_read_receipts` tables, as the backend
 /// and handlers reach them. Narrower published seams:
-/// [`crate::ports::TaskProjection`] for reads, `TaskAccess` for the gate.
+/// [`crate::ports::TaskProjection`] for reads, `PreviewAccess` for the gate.
 pub struct TaskCommands {
     store: Arc<dyn TaskDao>,
 }

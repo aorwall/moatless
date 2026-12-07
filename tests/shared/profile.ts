@@ -58,6 +58,8 @@ export interface Capabilities {
   sandboxReadyEvent: boolean
   /** The runtime runs the workspace's `dockerImage`, so a bad image fails the sandbox. */
   workspaceImage: boolean
+  /** The backend declares the `e2e-sealed` Workspace and its log is readable at `E2E_BACKEND_LOG`. */
+  sealedWorkspace: boolean
 }
 
 /** How long to wait for the slow, environment-dependent transitions. */
@@ -136,6 +138,7 @@ function dockerProfile(): Profile {
       artifactPages: false,
       sandboxReadyEvent: true,
       workspaceImage: true,
+      sealedWorkspace: false,
     },
   }
 }
@@ -188,6 +191,7 @@ function k8sProfile(): Profile {
       artifactPages: true,
       sandboxReadyEvent: true,
       workspaceImage: true,
+      sealedWorkspace: false,
     },
   }
 }
@@ -242,6 +246,7 @@ function localProfile(): Profile {
       sandboxReadyEvent: false,
       // Sandboxes run on the host; `dockerImage` is ignored.
       workspaceImage: false,
+      sealedWorkspace: Boolean(process.env.E2E_BACKEND_LOG),
     },
   }
 }

@@ -9,6 +9,7 @@ description = "Backend service for Moatless (sandbox orchestration, auth, tasks,
 [dependencies]
 moatless-workspace-types = { workspace = true, features = ["schemas", "openapi"] }
 moatless-workspace-ports = { workspace = true }
+moatless-access = { workspace = true }
 # Async runtime
 tokio = { workspace = true, features = ["full"] }
 

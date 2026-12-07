@@ -80,5 +80,5 @@ pub(super) struct AuthState {
     /// Preview-URL access for the session gate — the one `may_access_task` bool
     /// the `ForwardAuth` gate needs (E-(b)), behind a port so this crate holds
     /// no `task` import.
-    pub(super) task_access: Arc<dyn moatless_core::http_auth::TaskAccess>,
+    pub(super) preview_access: Arc<dyn moatless_core::http_auth::PreviewAccess>,
 }

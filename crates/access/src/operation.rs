@@ -1,0 +1,98 @@
+//! The closed list of everything a task can attempt.
+
+/// One thing a task attempts, as a gate sees it.
+///
+/// Every route, proxy prefix and sandbox gRPC call maps to exactly one of
+/// these. A new kind of attempt is a new variant here and a row in
+/// [`crate::decide`]'s tests, never a check inside a gate.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Operation {
+    /// Any request through a source-control proxy, and the REST routes that
+    /// act on a pull request or a GitHub repository for the task.
+    SourceControl(SourceControlProxy),
+    /// A request through `/proxy/{service}`.
+    ServiceProxy,
+    /// A model call through `/llm`.
+    Model,
+    /// Text sent through the backend to an outside model provider: `moat decide`.
+    ThirdPartyModel,
+    /// Reading a task: its row, messages, events, files, logs, status,
+    /// Scripts, collections and Artifacts.
+    ReadTask(Target),
+    /// Changing or driving a task: a message, a reply, stop, cancel, close,
+    /// file writes, Scripts, resize, restart, tags, TTL and visibility.
+    DriveTask(Target),
+    /// Creating a task, a child or a fork.
+    CreateTask,
+    /// Replying or reacting to a message through the Binding it came in on.
+    AnswerMessage,
+    /// Sending a person or a channel a new message outside any Binding.
+    DirectMessage,
+    /// Reading or writing memory at `scope`.
+    Memory { scope: MemoryScope, write: bool },
+    /// Reading or writing a record no task owns.
+    Deployment { area: Area, write: bool },
+    /// Minting or reading a credential, a session or an identity: API keys,
+    /// tokens, passwords, provider credentials and UI-RPC tickets.
+    Credential,
+}
+
+/// Which task an operation on a task names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Target {
+    /// A task the caller's Sandbox runs.
+    Own,
+    /// Any other task.
+    Other,
+}
+
+/// The source-control proxy a request goes through.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceControlProxy {
+    /// `/git`: clone, fetch and push.
+    Git,
+    /// `/github` and the GitHub REST routes under `/api/v1/github`.
+    GitHub,
+    /// `/forgejo/{host}`.
+    Forgejo,
+    /// The provider-neutral pull request routes under `/api/v1/repositories`.
+    PullRequests,
+}
+
+/// A memory scope, narrowest first.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum MemoryScope {
+    Task,
+    Loop,
+    Workspace,
+    Repository,
+    User,
+    Global,
+}
+
+/// The records no task owns. There is no catch-all: a route that names none
+/// of these has no entry, and a route without an entry is refused.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Area {
+    Users,
+    Loops,
+    Workspaces,
+    Repositories,
+    Secrets,
+    Feedback,
+    Plugins,
+    Adapters,
+    /// Linear and other provider APIs the backend calls for a task.
+    Integrations,
+    Tags,
+    Agents,
+    Uploads,
+    /// Artifact records, reached by Artifact rather than by task.
+    Artifacts,
+    /// The deployment's event stream.
+    Events,
+    /// The caller's own identity and the deployment's version and settings.
+    Account,
+    /// Administration: users, settings, app credentials.
+    Admin,
+}

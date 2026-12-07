@@ -3,6 +3,7 @@
 
 use std::sync::Arc;
 
+use moatless_access::{Operation, SourceControlProxy};
 use moatless_adapter_github_pr::own_event::{self, Made};
 use moatless_identity::forgejo::ForgejoInstances;
 use moatless_loops::bindings::own_events::OwnEvents;
@@ -167,6 +168,8 @@ pub struct GitProxy {
     own_events: Option<Arc<OwnEvents>>,
     /// Where a GitHub push is checked after it lands; `None` checks nothing.
     push_watch: Option<PushWatchConfig>,
+    /// Where each request's Task access decision is logged; `None` logs none.
+    access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
     pub(crate) http: reqwest::Client,
 }
 
@@ -209,6 +212,7 @@ impl GitProxy {
             policy,
             own_events: None,
             push_watch: None,
+            access: None,
             // `FORWARDED_REQUEST_HEADERS` copies git's own `User-Agent` over
             // this default, so it covers only a client that sends none. See
             // `moatless_core::USER_AGENT`.
@@ -226,6 +230,15 @@ impl GitProxy {
     /// [`bot_push_token`].
     pub(crate) fn with_drivers(mut self, drivers: Arc<SourceControlDrivers>) -> Self {
         self.drivers = Some(drivers);
+        self
+    }
+
+    /// Log each request's Task access decision through `access`.
+    pub(crate) fn with_access(
+        mut self,
+        access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    ) -> Self {
+        self.access = access;
         self
     }
 
@@ -471,14 +484,25 @@ impl GitProxy {
 
     /// The Sandbox and Workspace a task token names.
     async fn authenticate(&self, task_token: &str) -> Result<SandboxScope, GitProxyError> {
-        self.callers
+        let scope = self
+            .callers
             .authenticate(Some(task_token))
             .await
             .map_err(|e| match e {
                 CallerError::Unauthorized(message) => GitProxyError::Unauthorized(message),
                 CallerError::SandboxGone => GitProxyError::NotFound,
                 CallerError::Upstream(message) => GitProxyError::Upstream(message),
-            })
+            })?;
+        if let Some(access) = &self.access {
+            access
+                .log(
+                    "git",
+                    &scope,
+                    Operation::SourceControl(SourceControlProxy::Git),
+                )
+                .await;
+        }
+        Ok(scope)
     }
 
     /// The identity whose credential a request from `caller` presents, on

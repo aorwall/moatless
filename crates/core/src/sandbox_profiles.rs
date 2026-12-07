@@ -222,6 +222,20 @@ impl SandboxProfiles {
         self.get(name)?.zone.as_ref()
     }
 
+    /// The Task access a Workspace whose `workspaces` entry names `profile`
+    /// gives its tasks. A role default is never sealed, so it reads as open.
+    pub fn task_access(&self, profile: Option<&str>) -> moatless_access::TaskAccess {
+        moatless_access::TaskAccess::of_profile(profile.and_then(|name| {
+            let (name, profile) = self.profiles.get_key_value(name)?;
+            let zone = profile.zone.as_ref();
+            Some(moatless_access::Profile {
+                name,
+                sealed: zone.is_some_and(|z| z.sealed),
+                services: zone.is_some_and(|z| z.relay_upstream.is_some()),
+            })
+        }))
+    }
+
     /// Every zone, by its profile's name.
     pub fn zones(&self) -> impl Iterator<Item = (&str, &EgressZone)> {
         self.profiles
@@ -325,6 +339,23 @@ mod tests {
         assert_eq!(authz.port, 50053);
         assert!(!format!("{authz:?}").contains("t0ken"));
         assert!(authz.ingress_hosts.is_empty());
+    }
+
+    #[test]
+    fn only_a_sealed_profile_gives_sealed_task_access() {
+        let profiles = with(
+            r#"{"obs":{"serviceAccount":"o","zone":{"gateway":"gw","gatewayHost":"g",
+                "clusterIp":"172.20.0.50","sealed":true,"relayUpstream":"http://g:8081"}},
+                "nonprod":{"serviceAccount":"n"}}"#,
+            "{}",
+        )
+        .unwrap();
+        let sealed = profiles.task_access(Some("obs"));
+        assert!(sealed.is_sealed());
+        assert!(moatless_access::decide(&sealed, moatless_access::Operation::ServiceProxy).is_ok());
+        assert!(!profiles.task_access(Some("nonprod")).is_sealed());
+        assert!(!profiles.task_access(Some("undefined")).is_sealed());
+        assert!(!profiles.task_access(None).is_sealed());
     }
 
     #[test]
