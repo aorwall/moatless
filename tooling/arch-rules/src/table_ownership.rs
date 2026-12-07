@@ -26,7 +26,6 @@ pub const TABLES: &[(&str, &str)] = &[
     ("device_pairing_codes", "moatless-identity"),
     ("feedback", "moatless-tasks"),
     ("file_metadata", "moatless-core"),
-    ("forgejo_instances", "moatless-identity"),
     ("inbound_message_buffer", "moatless-loops"),
     ("loop_configs", "moatless-loops"),
     ("loops", "moatless-loops"),

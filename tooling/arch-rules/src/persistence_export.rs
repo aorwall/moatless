@@ -190,15 +190,6 @@ pub const CONCERNS: &[Concern] = &[
         tables: &["adapter_app_audit_events", "adapter_app_migrations"],
         slice: 6,
     },
-    // No root: nothing reads the table since `connections` declares the
-    // instances, and the follow-up that drops it removes this entry.
-    Concern {
-        name: "forgejo instances",
-        owner: "moatless-identity",
-        roots: &[],
-        tables: &["forgejo_instances"],
-        slice: 6,
-    },
     Concern {
         name: "repositories",
         owner: "moatless-workspaces",
