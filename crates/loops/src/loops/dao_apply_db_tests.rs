@@ -16,7 +16,7 @@ use moatless_workspace_ports::{MockRepositoryReader, RepositoryReader};
 use moatless_workspace_types::repository::{Repository, RepositoryKind};
 
 use super::LoopDao;
-use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck, PersonRunAs};
+use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck};
 use crate::loops::models::{ManagedLoopUpsert, NewScheduleSource, ResolvedDeclaredLoop};
 
 const REPO: &str = "repo-1";
@@ -294,7 +294,6 @@ async fn activation_refuses_a_person_or_a_missing_user_as_run_as(pool: PgPool) {
             entry("by-person", "aorwall"),
             entry("by-nobody", "ghost"),
         ],
-        PersonRunAs::Refused,
     )
     .apply()
     .await;
@@ -310,26 +309,6 @@ async fn activation_refuses_a_person_or_a_missing_user_as_run_as(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn activation_only_logs_a_person_while_refusal_is_logged(pool: PgPool) {
-    let dao = Arc::new(LoopDao::new(pool.clone()));
-    sync(&dao, &[upsert("by-person", "By person")]).await;
-
-    DeclaredLoopActivation::new(
-        dao.clone(),
-        users(),
-        repositories(),
-        vec![entry("by-person", "aorwall")],
-        PersonRunAs::Logged,
-    )
-    .apply()
-    .await;
-
-    let by_person = row(&pool, "by-person").await;
-    assert!(by_person.active);
-    assert_eq!(by_person.run_as.as_deref(), Some(PERSON));
-}
-
-#[sqlx::test]
 async fn startup_refuses_a_loop_run_as_a_person(pool: PgPool) {
     let dao = Arc::new(LoopDao::new(pool.clone()));
     sync(
@@ -342,7 +321,7 @@ async fn startup_refuses_a_loop_run_as_a_person(pool: PgPool) {
         .await
         .unwrap();
 
-    let refused = LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Refused)
+    let refused = LoopRunAsCheck::new(dao.clone(), users())
         .check()
         .await
         .unwrap_err();
@@ -353,21 +332,16 @@ async fn startup_refuses_a_loop_run_as_a_person(pool: PgPool) {
     dao.apply_declared_loops(&[declared("by-bot", "ghost")])
         .await
         .unwrap();
-    let refused = LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Refused)
+    let refused = LoopRunAsCheck::new(dao.clone(), users())
         .check()
         .await
         .unwrap_err();
     assert!(refused.contains("missing user ghost"), "{refused}");
 
-    LoopRunAsCheck::new(dao.clone(), users(), PersonRunAs::Logged)
-        .check()
-        .await
-        .expect("a logged refusal starts the backend");
-
     dao.apply_declared_loops(&[declared("by-bot", BOT)])
         .await
         .unwrap();
-    LoopRunAsCheck::new(dao, users(), PersonRunAs::Refused)
+    LoopRunAsCheck::new(dao, users())
         .check()
         .await
         .expect("only bots run Loops");

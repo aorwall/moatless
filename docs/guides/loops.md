@@ -94,7 +94,7 @@ loops:
     runAs: soap-reviewer[bot]           # a bot user's login
 ```
 
-Only bots run loops. `runAs` must name a bot user, a GitHub App identity declared as `bot: {appKey}` in `auth.users`, because a person named there would lend their own access to work nobody is watching. Give the bot the `role` the loop's work needs. An entry naming a person is refused and the loop stays inactive, and the backend refuses to start while any loop carries a person, or a user that no longer exists, as its run-as user. That covers activation stored while `loops` was unset: before deleting a bot, take its loops out of `loops` or let a start with them removed clear their run-as. For one release both refusals are logged warnings instead, while existing deployments move their loops to bots.
+Only bots run loops. `runAs` must name a bot user, a GitHub App identity declared as `bot: {appKey}` in `auth.users`, because a person named there would lend their own access to work nobody is watching. Give the bot the `role` the loop's work needs. An entry naming a person is refused and the loop stays inactive, and the backend refuses to start while any loop carries a person, or a user that no longer exists, as its run-as user. That covers activation stored while `loops` was unset: before deleting a bot, take its loops out of `loops` or let a start with them removed clear their run-as.
 
 Git cannot grant itself an identity, because commit access is not approval to run agents as a given user. The `active` and `runAsUserId` keys in frontmatter are ignored, and `sync-config` warns when it sees them. That is why `feedback-triage` and `alerts-moatless-monitor` in the moatless repo carry a comment naming the `loops` entry instead of the values.
 

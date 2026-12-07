@@ -16,16 +16,6 @@ use tracing::{error, info, warn};
 use super::dao::LoopDao;
 use super::models::ResolvedDeclaredLoop;
 
-/// What a person named as a Loop's run-as user meets; the deployment's choice
-/// is `crate::compose::PERSON_RUN_AS`.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PersonRunAs {
-    /// Warn, and activate and start as before.
-    Logged,
-    /// Skip the entry at activation, and refuse to start.
-    Refused,
-}
-
 const BOT_RULE: &str = "Only a bot may run a Loop; name a bot user as its `runAs`";
 
 /// Makes the Loop tables match the declared `loops`; see
@@ -35,7 +25,6 @@ pub struct DeclaredLoopActivation {
     users: Arc<dyn UserResolver>,
     repositories: Arc<dyn RepositoryReader>,
     declared: Vec<DeclaredLoop>,
-    person_run_as: PersonRunAs,
 }
 
 impl DeclaredLoopActivation {
@@ -44,14 +33,12 @@ impl DeclaredLoopActivation {
         users: Arc<dyn UserResolver>,
         repositories: Arc<dyn RepositoryReader>,
         declared: Vec<DeclaredLoop>,
-        person_run_as: PersonRunAs,
     ) -> Self {
         Self {
             loops,
             users,
             repositories,
             declared,
-            person_run_as,
         }
     }
 
@@ -87,11 +74,8 @@ impl DeclaredLoopActivation {
                 Err(e) => return Err(format!("resolve user {}: {e}", entry.run_as)),
             };
             if !user.is_bot {
-                if self.person_run_as == PersonRunAs::Refused {
-                    error!(run_as = %entry.run_as, loop_name = %entry.loop_name, "{BOT_RULE}; refusing a person, so the Loop stays inactive");
-                    continue;
-                }
-                warn!(run_as = %entry.run_as, loop_name = %entry.loop_name, "{BOT_RULE}; a person will be refused in the next release");
+                error!(run_as = %entry.run_as, loop_name = %entry.loop_name, "{BOT_RULE}; refusing a person, so the Loop stays inactive");
+                continue;
             }
             resolved.insert(
                 (repository_id.clone(), entry.loop_name.clone()),
@@ -136,44 +120,21 @@ impl DeclaredLoopActivation {
 pub struct LoopRunAsCheck {
     loops: Arc<LoopDao>,
     users: Arc<dyn UserResolver>,
-    person_run_as: PersonRunAs,
 }
 
 impl LoopRunAsCheck {
-    pub(crate) fn new(
-        loops: Arc<LoopDao>,
-        users: Arc<dyn UserResolver>,
-        person_run_as: PersonRunAs,
-    ) -> Self {
-        Self {
-            loops,
-            users,
-            person_run_as,
-        }
+    pub(crate) fn new(loops: Arc<LoopDao>, users: Arc<dyn UserResolver>) -> Self {
+        Self { loops, users }
     }
 
-    /// `Err` names each Loop run as a person, or a user that no longer exists,
-    /// when [`PersonRunAs::Refused`]; under `Logged` each is a warning and a
-    /// store failure is too.
+    /// `Err` names each Loop run as a person, or as a user that no longer
+    /// exists.
     pub async fn check(&self) -> Result<(), String> {
-        let found = match self.people_running_loops().await {
-            Ok(found) => found,
-            Err(e) if self.person_run_as == PersonRunAs::Logged => {
-                warn!(error = %e, "Checking that only bots run Loops failed");
-                return Ok(());
-            }
-            Err(e) => return Err(e),
-        };
+        let found = self.people_running_loops().await?;
         if found.is_empty() {
             return Ok(());
         }
-        if self.person_run_as == PersonRunAs::Refused {
-            return Err(format!("{BOT_RULE}: {}", found.join("; ")));
-        }
-        for loop_ in &found {
-            warn!(loop_ = %loop_, "{BOT_RULE}; the backend will refuse to start in the next release");
-        }
-        Ok(())
+        Err(format!("{BOT_RULE}: {}", found.join("; ")))
     }
 
     async fn people_running_loops(&self) -> Result<Vec<String>, String> {
