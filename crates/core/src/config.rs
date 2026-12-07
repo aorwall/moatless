@@ -946,6 +946,10 @@ impl Config {
                 self.service_proxies.services.get(name).is_some()
             })
             .map_err(|e| ConfigError::Invalid(format!("DECLARED_WORKSPACES_JSON: {e}")))?;
+        self.sandbox
+            .profiles
+            .refuse_signing_bucket(self.s3.bucket_name.as_deref())
+            .map_err(ConfigError::Invalid)?;
 
         if self
             .sandbox

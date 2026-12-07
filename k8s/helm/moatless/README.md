@@ -1088,7 +1088,11 @@ Each `egress.routes` entry is one host, which the zone's pods reach by
 
 A route with `awsSigning` replaces step 3: Envoy signs the request with SigV4
 as the account its key ID names. `awsSigning.accounts` defaults to
-the gateway's `awsAccounts`. The sandbox signs with placeholder profiles, for
+the gateway's `awsAccounts`. Such a route must name `methods` and `actions`,
+the IAM actions the zone's role may take through it (`service:Action`, a
+trailing `*` allowed). Its host is one host: for S3, one bucket's
+`<bucket>.s3.<region>.amazonaws.com`, never `s3.<region>` or the uploads
+bucket. The sandbox signs with placeholder profiles, for
 example a credentials file in the `egressZones.ca.configMap` that `env` names:
 
 ```ini

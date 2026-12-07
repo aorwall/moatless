@@ -532,6 +532,7 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $_ := set $g "services" (append $g.services $s | uniq) }}
 {{- end }}
 {{- $aliases := list }}
+{{- $signing := list }}
 {{- range $zoneRoutes }}
 {{- $r := deepCopy . }}
 {{- $aliases = append $aliases $r.host }}
@@ -539,6 +540,18 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- if not (regexMatch "^[A-Z]+$" (toString .)) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: methods entry %q is not an upper-case HTTP method" $name $r.host (toString .)) }}
 {{- end }}
+{{- end }}
+{{- if and $r.actions (not $r.awsSigning) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s names actions but no awsSigning: actions are the IAM actions a signing route allows" $name $r.host) }}
+{{- end }}
+{{- if $r.awsSigning }}
+{{- if not $r.methods }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s signs AWS requests but names no methods" $name $r.host) }}
+{{- end }}
+{{- if not $r.actions }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s signs AWS requests but names no actions: the IAM actions the zone's role may take through it" $name $r.host) }}
+{{- end }}
+{{- $signing = append $signing (dict "host" $r.host "service" $r.awsSigning.service "region" $r.awsSigning.region "methods" $r.methods "actions" $r.actions) }}
 {{- end }}
 {{- if and $r.awsSigning (not $r.awsSigning.accounts) }}
 {{- $_ := set $r.awsSigning "accounts" (required (printf "sandboxProfiles.profiles.%s.egress route %s signs AWS requests but names no awsSigning.accounts and egressZones.gateways.%s no awsAccounts" $name $r.host $gwName) $g.awsAccounts) }}
@@ -554,6 +567,7 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- end }}
 {{- if not $same }}{{ $_ := set $g "routes" (append $g.routes $r) }}{{ end }}
 {{- end }}
+{{- if $signing }}{{ $_ := set $e "signingRoutes" $signing }}{{ end }}
 {{- if $aliases }}
 {{- $_ := set $e "hostAliases" ($aliases | uniq) }}
 {{- $_ := set $e "caConfigMap" $caConfigMap }}

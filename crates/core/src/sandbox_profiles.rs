@@ -175,6 +175,29 @@ impl SandboxProfiles {
         Ok(())
     }
 
+    /// Refuses a signing route to `bucket`, the uploads bucket: its key scope
+    /// is each task's own STS session, which a gateway signing as the zone's
+    /// role would widen to every task's snapshot.
+    pub fn refuse_signing_bucket(&self, bucket: Option<&str>) -> Result<(), String> {
+        let Some(bucket) = bucket.map(str::trim).filter(|b| !b.is_empty()) else {
+            return Ok(());
+        };
+        for (name, zone) in self.zones() {
+            if let Some(route) = zone
+                .signing_routes
+                .iter()
+                .find(|route| route.bucket() == Some(bucket))
+            {
+                return Err(format!(
+                    "SANDBOX_PROFILES: {name} signing route `{}` names the uploads bucket \
+                     {bucket}, whose keys only each task's own session may sign for",
+                    route.host
+                ));
+            }
+        }
+        Ok(())
+    }
+
     /// The profile named `name`. Compares untrimmed, like the pod label.
     pub fn get(&self, name: &str) -> Option<&SandboxProfile> {
         self.profiles.get(name)
@@ -287,6 +310,22 @@ mod tests {
         let authz = profiles.authz().unwrap();
         assert_eq!(authz.port, 50053);
         assert!(!format!("{authz:?}").contains("t0ken"));
+    }
+
+    #[test]
+    fn a_signing_route_to_the_uploads_bucket_is_refused() {
+        let profiles = with(
+            r#"{"obs":{"serviceAccount":"s","zone":{"gateway":"gw","gatewayHost":"gw",
+                "clusterIp":"172.20.0.50","sealed":true,"signingRoutes":[{
+                "host":"uploads.s3.eu-north-1.amazonaws.com","service":"s3","region":"eu-north-1",
+                "methods":["GET"],"actions":["s3:GetObject"]}]}}}"#,
+            "{}",
+        )
+        .unwrap();
+        let err = profiles.refuse_signing_bucket(Some("uploads")).unwrap_err();
+        assert!(err.contains("uploads bucket"), "{err}");
+        assert!(profiles.refuse_signing_bucket(Some("other")).is_ok());
+        assert!(profiles.refuse_signing_bucket(None).is_ok());
     }
 
     #[test]

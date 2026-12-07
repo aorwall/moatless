@@ -77,6 +77,110 @@ pub struct EgressZone {
     /// from that date without a redeploy. Needs `observe`.
     #[serde(default)]
     pub observe_until: Option<chrono::NaiveDate>,
+    /// The routes whose requests the gateway signs with the zone's AWS role.
+    #[serde(default)]
+    pub signing_routes: Vec<SigningRoute>,
+}
+
+/// A route the gateway re-signs with AWS SigV4, as the chart derives it from
+/// a route with `awsSigning`.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SigningRoute {
+    /// One host: for S3, one bucket's virtual-hosted name.
+    pub host: String,
+    /// The SigV4 service name, such as `s3` or `logs`.
+    pub service: String,
+    pub region: String,
+    /// The upper-case methods the route admits.
+    pub methods: Vec<String>,
+    /// The IAM actions the zone's role may take through the route, such as
+    /// `logs:FilterLogEvents`.
+    pub actions: Vec<String>,
+}
+
+impl SigningRoute {
+    /// Refuses a route that could sign for more than one bucket or service
+    /// call it names.
+    fn check(&self) -> Result<(), String> {
+        let host = &self.host;
+        if !is_host_pattern(host) || host.starts_with('.') {
+            return Err(format!(
+                "signing route `{host}` is not one lowercase host: a wildcard signs for every \
+                 host under it"
+            ));
+        }
+        // `s3.<region>`, `s3-<region>` and `s3.amazonaws.com` reach any
+        // account's bucket by path, so the signature would hold for all.
+        if host.starts_with("s3.") || host.starts_with("s3-") {
+            return Err(format!(
+                "signing route `{host}` is a regional S3 host, which reaches every account's \
+                 buckets: name one bucket's host, `<bucket>.s3.{}.amazonaws.com`",
+                self.region
+            ));
+        }
+        if self.service == "s3" && bucket_of(host).is_none() {
+            return Err(format!(
+                "signing route `{host}` signs for S3 but is not `<bucket>.s3.{}.amazonaws.com`",
+                self.region
+            ));
+        }
+        if self.methods.is_empty() {
+            return Err(format!("signing route `{host}` names no methods"));
+        }
+        if let Some(method) = self
+            .methods
+            .iter()
+            .find(|m| m.is_empty() || !m.bytes().all(|b| b.is_ascii_uppercase()))
+        {
+            return Err(format!(
+                "signing route `{host}` method `{method}` is not an upper-case HTTP method"
+            ));
+        }
+        if self.actions.is_empty() {
+            return Err(format!(
+                "signing route `{host}` names no actions: the IAM actions the zone's role may \
+                 take through it"
+            ));
+        }
+        if let Some(action) = self.actions.iter().find(|a| !is_iam_action(a)) {
+            return Err(format!(
+                "signing route `{host}` action `{action}` is not one `service:Action`"
+            ));
+        }
+        Ok(())
+    }
+
+    /// The bucket this route names, if it is an S3 bucket host.
+    pub fn bucket(&self) -> Option<&str> {
+        bucket_of(&self.host)
+    }
+}
+
+/// The bucket of a virtual-hosted S3 name, `<bucket>.s3.<region>.amazonaws.com`
+/// or `<bucket>.s3.amazonaws.com`.
+fn bucket_of(host: &str) -> Option<&str> {
+    let (bucket, rest) = host.split_once(".s3.")?;
+    let region_ok = rest == "amazonaws.com"
+        || rest
+            .strip_suffix(".amazonaws.com")
+            .is_some_and(|region| !region.is_empty() && !region.contains('.'));
+    (!bucket.is_empty() && !bucket.contains('.') && region_ok).then_some(bucket)
+}
+
+/// True iff `action` is `service:Action`, where only the action part may end
+/// in a `*`, and never the whole of it.
+fn is_iam_action(action: &str) -> bool {
+    let Some((service, name)) = action.split_once(':') else {
+        return false;
+    };
+    let name = name.strip_suffix('*').unwrap_or(name);
+    !service.is_empty()
+        && service
+            .bytes()
+            .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+        && !name.is_empty()
+        && name.bytes().all(|b| b.is_ascii_alphanumeric())
 }
 
 /// How a zone's pods resolve names.
@@ -220,6 +324,9 @@ impl EgressZone {
         }
         if self.observe_until.is_some() && !self.observe {
             return Err("sets observeUntil, which needs observe".to_string());
+        }
+        for route in &self.signing_routes {
+            route.check()?;
         }
         if let Some(pattern) = self.allowed_hosts.iter().find(|p| !is_host_pattern(p)) {
             return Err(format!(
@@ -377,6 +484,64 @@ mod tests {
         assert_ne!(
             super::gateway_token("s3cret", "smoke"),
             super::gateway_token("s3cret", "shared")
+        );
+    }
+
+    /// A zone with one signing route, `route` written over the defaults.
+    fn signing(route: &str) -> Result<EgressZone, String> {
+        with(&format!(
+            r#","signingRoutes":[{{"service":"s3","region":"eu-north-1","methods":["GET"],
+                "actions":["s3:GetObject"],{route}}}]"#
+        ))
+    }
+
+    #[test]
+    fn a_signing_route_names_one_bucket() {
+        let zone = signing(r#""host":"logs.s3.eu-north-1.amazonaws.com""#).unwrap();
+        assert_eq!(zone.signing_routes[0].bucket(), Some("logs"));
+        for (host, word) in [
+            ("s3.eu-north-1.amazonaws.com", "regional S3 host"),
+            ("s3.amazonaws.com", "regional S3 host"),
+            ("s3-eu-north-1.amazonaws.com", "regional S3 host"),
+            (".s3.eu-north-1.amazonaws.com", "wildcard"),
+            ("*.s3.eu-north-1.amazonaws.com", "wildcard"),
+            ("a.b.s3.eu-north-1.amazonaws.com", "<bucket>"),
+            ("logs.eu-north-1.amazonaws.com", "<bucket>"),
+        ] {
+            let err = signing(&format!(r#""host":"{host}""#)).unwrap_err();
+            assert!(err.contains(word), "{host}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_signing_route_names_its_methods_and_actions() {
+        let route = |methods: &str, actions: &str| {
+            with(&format!(
+                r#","signingRoutes":[{{"host":"logs.eu-north-1.amazonaws.com","service":"logs",
+                    "region":"eu-north-1","methods":{methods},"actions":{actions}}}]"#
+            ))
+        };
+        assert!(
+            route(
+                r#"["POST"]"#,
+                r#"["logs:FilterLogEvents","logs:Describe*"]"#
+            )
+            .is_ok()
+        );
+        for (methods, actions, word) in [
+            ("[]", r#"["logs:GetLogEvents"]"#, "no methods"),
+            (r#"["post"]"#, r#"["logs:GetLogEvents"]"#, "post"),
+            (r#"["POST"]"#, "[]", "no actions"),
+            (r#"["POST"]"#, r#"["*"]"#, "`*`"),
+            (r#"["POST"]"#, r#"["logs:*"]"#, "logs:*"),
+            (r#"["POST"]"#, r#"["GetLogEvents"]"#, "GetLogEvents"),
+        ] {
+            let err = route(methods, actions).unwrap_err();
+            assert!(err.contains(word), "{methods} {actions}: {err}");
+        }
+        assert!(
+            with(r#","signingRoutes":[{"host":"logs.eu-north-1.amazonaws.com","service":"logs","region":"eu-north-1","methods":["POST"]}]"#)
+                .is_err()
         );
     }
 

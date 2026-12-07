@@ -1,0 +1,21 @@
+# fail: names no actions
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gateways:
+    smoke:
+      clusterIp: 172.20.200.10
+      awsAccounts: [{keyId: nonprod}]
+sandboxProfiles:
+  profiles:
+    smoke:
+      egress:
+        sealed: true
+        gateway: smoke
+        routes:
+          - host: logs.eu-north-1.amazonaws.com
+            upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
+            awsSigning: {service: logs, region: eu-north-1}
+            methods: [POST]

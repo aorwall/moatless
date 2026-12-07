@@ -1571,9 +1571,14 @@ sandboxProfiles:
     #         sendBody: false
     #         timeout: 300s
     #       # An AWS API host: Envoy re-signs each request as `awsAccounts`.
+    #       # A signing route names one host (for S3 one bucket's, never
+    #       # `s3.<region>` or the uploads bucket), its `methods`, and the IAM
+    #       # `actions` the zone's role may take through it.
     #       - host: logs.eu-north-1.amazonaws.com
     #         upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
     #         awsSigning: {service: logs, region: eu-north-1}
+    #         methods: [POST]
+    #         actions: [logs:FilterLogEvents, logs:GetLogEvents]
     #     # Service proxies the sandbox's relay reaches through the gateway on
     #     # 8080; the backend adds each credential.
     #     services:

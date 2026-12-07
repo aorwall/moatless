@@ -9,6 +9,7 @@
 # expect: dnsNames: ["smoke-gateway.moatless-gateways.svc.cluster.local","api.example.com","logs.eu-north-1.amazonaws.com"]
 # reject: name: forward
 # reject: proxyUrl
+# expect: \"signingRoutes\":[{\"actions\":[\"logs:FilterLogEvents\",\"logs:GetLogEvents\"]
 backend:
   serviceClusterIP: 172.20.0.20
 egressZones:
@@ -34,6 +35,8 @@ sandboxProfiles:
           - host: logs.eu-north-1.amazonaws.com
             upstream: {address: logs.eu-north-1.amazonaws.com, port: 443}
             awsSigning: {service: logs, region: eu-north-1}
+            methods: [POST]
+            actions: [logs:FilterLogEvents, logs:GetLogEvents]
         services:
           - name: grafana
             upstream: {host: grafana.example.com}
