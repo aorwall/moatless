@@ -1423,8 +1423,10 @@ sandboxProfiles:
   roleDefaults:
     admin: ""
     user: ""
-  # -- Named host lists a profile's `egress.hostSets` adds to its
-  # `allowedHosts`, e.g. `{python: [pypi.org, files.pythonhosted.org]}`.
+  # -- Named lists of hosts outside the team, e.g. `{python: [pypi.org,
+  # files.pythonhosted.org]}`. A profile's `egress.hostSets` makes each host a
+  # terminated route: `GET` and `HEAD` only, and the pod's credential headers
+  # dropped unless a network secret bound to the host set them.
   hostSets: {}
   # -- What every profile with a zone that is not sealed takes. `egress` is
   # merged under the profile's `egress`: its own key wins, and `hostSets` and
@@ -1477,7 +1479,7 @@ sandboxProfiles:
     #     gateway: shared
     #     dns: cluster
     #     hostSets: [python]
-    #     allowedHosts: [api.anthropic.com, .github.com]
+    #     allowedHosts: [.example.com]
     #     observe: true
     #     observeUntil: "2026-12-15"
     # The backend's own rights in the sandbox namespace, to run a shadow

@@ -812,7 +812,7 @@ API server.
 | `sandboxProfiles.apiServerPort` | kube-apiserver port | `443` |
 | `sandboxProfiles.roleDefaults.admin` | Enabled, not sealed profile key for a private sandbox no Loop opened, whose owner and run-as user are platform admins, when its Workspace's entry names no profile | `""` |
 | `sandboxProfiles.roleDefaults.user` | Enabled, not sealed profile key for every other sandbox whose Workspace's entry names no profile | `""` |
-| `sandboxProfiles.hostSets.<name>` | A named host list a profile's `egress.hostSets` adds to its `allowedHosts` | `{}` |
+| `sandboxProfiles.hostSets.<name>` | A named list of hosts outside the team. A profile's `egress.hostSets` makes each a terminated, read-only route | `{}` |
 | `sandboxProfiles.defaults.egress` | Merged under the `egress` of every zone that is not sealed. A profile's own key wins; `hostSets` and `allowedHosts` add up | `{}` |
 | `sandboxProfiles.defaults.extraEgress` | Added to the `extraEgress` of every zone that is not sealed | `[]` |
 | `sandboxProfiles.profiles.<key>.enabled` | Create this profile's ServiceAccount, RBAC and policies | `true` |
@@ -853,7 +853,7 @@ sandboxProfiles:
         gateway: shared
         dns: cluster
         hostSets: [python]
-        allowedHosts: [api.anthropic.com, .github.com]
+        allowedHosts: [.example.com]
 workspaces:
   - {key: ops, replacesDefault: true, repos: [{url: https://github.com/acme/ops.git}], profile: nonprod}
 ```
@@ -927,8 +927,17 @@ later. The guard checks `networking.k8s.io` NetworkPolicies only: on Cilium, a
 | `cluster` | The cluster DNS, through `egressZones.sandboxDnsEgress`. |
 | `gateway` | The gateway's resolver answers every outside name with the gateway's IP, so a tool that ignores `HTTPS_PROXY` still reaches it. Needs a gateway this chart deploys. |
 
-`egress.hostSets` adds named `sandboxProfiles.hostSets` lists to
-`allowedHosts`. `sandboxProfiles.defaults` applies to every zone that is not
+`egress.hostSets` names `sandboxProfiles.hostSets` lists of hosts outside the
+team, such as package registries. Each host becomes a route the gateway
+terminates, never a tunnel: it admits `GET` and `HEAD` only, no upgrade and a
+URL of at most 4096 bytes, and logs each path. The backend drops every
+credential header the pod sent (`Authorization`, `Proxy-Authorization`,
+`Cookie`, `x-api-key`, `PRIVATE-TOKEN` and the other network secret headers)
+unless a network secret bound to that host set it, so a token injected into
+the agent's context cannot push, publish or call a model through the zone. A
+host set names exact hosts, since a `.suffix` cannot be terminated. Models are
+reached through the backend's `/llm`, never a host set.
+`sandboxProfiles.defaults` applies to every zone that is not
 sealed: a shared route there would widen a sealed one.
 
 For each zone the chart renders a NetworkPolicy. That policy allows egress to

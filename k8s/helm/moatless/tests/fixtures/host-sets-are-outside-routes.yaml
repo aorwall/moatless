@@ -1,0 +1,29 @@
+# A host set's hosts become read-only routes marked outside the team, aliased
+# and certified like any route, and never tunnel hosts.
+# expect: outside: "true"
+# expect: methods: "GET,HEAD"
+# expect: route: "registry.npmjs.org"
+# expect: \"hostAliases\":[\"registry.npmjs.org\"]
+# reject: \"allowedHosts\":[\"registry.npmjs.org\"
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    shared:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  hostSets:
+    node: [registry.npmjs.org]
+  defaults:
+    egress:
+      hostSets: [node]
+  profiles:
+    a:
+      egress:
+        gateway: shared
+        dns: gateway
+        allowedHosts: [.example.com]

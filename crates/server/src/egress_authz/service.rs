@@ -31,6 +31,9 @@ pub(crate) struct ZoneRequest {
     pub route: Option<String>,
     /// The methods [`Self::route`] admits; `None` admits every method.
     pub route_methods: Option<Vec<String>>,
+    /// [`Self::route`] is a host outside the team, from a host set: reads
+    /// only, and no credential the pod sent but a placeholder bound to it.
+    pub outside: bool,
     pub source: IpAddr,
     /// `:authority`, with or without a port, or a TLS `ClientHello`'s SNI.
     pub host: String,
@@ -105,6 +108,12 @@ enum Refusal {
         "{host} is a route of this zone, so it is reached only through the route, not a tunnel"
     )]
     RouteHostForwarded { host: String },
+    #[error("{route} is outside the team, so it admits only GET and HEAD, not {method}")]
+    OutsideMethod { route: String, method: String },
+    #[error("{route} is outside the team, so it refuses a protocol upgrade")]
+    OutsideUpgrade { route: String },
+    #[error("{route} is outside the team, so its URL is at most {OUTSIDE_URL_MAX} bytes")]
+    OutsideUrlTooLong { route: String },
     #[error("The `{zone}` zone opens no tunnel to port {port}")]
     PortNotAllowed { zone: String, port: String },
     #[error(
@@ -136,6 +145,9 @@ impl Refusal {
             Self::MethodNotAllowed { .. } => "method_not_allowed",
             Self::RouteHostForwarded { .. } => "route_host_forwarded",
             Self::PortNotAllowed { .. } => "port_not_allowed",
+            Self::OutsideMethod { .. } => "outside_method",
+            Self::OutsideUpgrade { .. } => "outside_upgrade",
+            Self::OutsideUrlTooLong { .. } => "outside_url_too_long",
             Self::IncompleteBody => "incomplete_body",
             Self::Service(_) => "service_rule",
             Self::Secret(error) => error.outcome(),
@@ -165,7 +177,8 @@ impl Refusal {
             Self::Service(ServiceProxyError::UnknownService(_)) => 404,
             Self::Service(ServiceProxyError::TooLarge(_)) => 413,
             Self::Service(ServiceProxyError::BadPath(_)) | Self::IncompleteBody => 400,
-            Self::MethodNotAllowed { .. } => 405,
+            Self::MethodNotAllowed { .. } | Self::OutsideMethod { .. } => 405,
+            Self::OutsideUrlTooLong { .. } => 414,
             _ => 403,
         }
     }
@@ -198,6 +211,22 @@ pub(crate) struct EgressAuthz {
     /// sandbox's workspace sync calls it with credentials scoped to its task.
     storage_host: Option<String>,
 }
+
+/// The longest path and query an outside route forwards, so a URL carries
+/// little out besides what a download names.
+const OUTSIDE_URL_MAX: usize = 4096;
+
+/// The headers an outside route drops, unless a network secret bound to its
+/// host set them: credentials the pod sent, which may be an attacker's own.
+const OUTSIDE_STRIPPED_HEADERS: &[&str] = &[
+    "authorization",
+    "proxy-authorization",
+    "cookie",
+    "x-api-key",
+    "api-key",
+    "private-token",
+    "x-goog-api-key",
+];
 
 /// The path prefix a zone gateway serves service proxies under.
 const PROXY_PREFIX: &str = "/proxy/";
@@ -382,6 +411,9 @@ impl EgressAuthz {
                     host: host.to_string(),
                 });
             }
+            if request.outside {
+                refuse_outside(route, request)?;
+            }
             if let Some(allowed) = &request.route_methods
                 && !allowed.contains(&request.method)
             {
@@ -419,10 +451,16 @@ impl EgressAuthz {
             method = %request.method,
             path = %request.path,
             network_secrets = ?swap.keys,
+            outside = request.outside,
             would_refuse = seen.observed,
             "Allowed an egress zone request"
         );
-        Ok((swap.headers, Vec::new()))
+        let remove = if request.outside {
+            stripped(&swap.headers)
+        } else {
+            Vec::new()
+        };
+        Ok((swap.headers, remove))
     }
 
     /// Why `zone` would refuse to forward a request to `host`, or `None` when it
@@ -566,6 +604,46 @@ fn dropped(set: &[(String, String)]) -> Vec<String> {
         .into_iter()
         .filter(|name| !set.iter().any(|(key, _)| key.eq_ignore_ascii_case(name)))
         .map(str::to_string)
+        .collect()
+}
+
+/// Refuses what an outside route never forwards: a method but `GET` and
+/// `HEAD`, an upgrade, or a long URL. Userinfo in the authority never gets
+/// here: `HostNotRoute` refuses it, as a `Host` other than the route.
+fn refuse_outside(route: &str, request: &ZoneRequest) -> Result<(), Refusal> {
+    if !matches!(request.method.as_str(), "GET" | "HEAD") {
+        return Err(Refusal::OutsideMethod {
+            route: route.to_string(),
+            method: request.method.clone(),
+        });
+    }
+    let upgrade = request.headers.iter().any(|(name, value)| {
+        name == "upgrade"
+            || name == "connection"
+                && value
+                    .split(',')
+                    .any(|token| token.trim().eq_ignore_ascii_case("upgrade"))
+    });
+    if upgrade {
+        return Err(Refusal::OutsideUpgrade {
+            route: route.to_string(),
+        });
+    }
+    if request.path.len() > OUTSIDE_URL_MAX {
+        return Err(Refusal::OutsideUrlTooLong {
+            route: route.to_string(),
+        });
+    }
+    Ok(())
+}
+
+/// [`OUTSIDE_STRIPPED_HEADERS`] less those `set` carries: Envoy may apply a
+/// removal after a set.
+fn stripped(set: &[(String, String)]) -> Vec<String> {
+    OUTSIDE_STRIPPED_HEADERS
+        .iter()
+        .filter(|name| !set.iter().any(|(key, _)| key.eq_ignore_ascii_case(name)))
+        .map(|name| (*name).to_string())
         .collect()
 }
 

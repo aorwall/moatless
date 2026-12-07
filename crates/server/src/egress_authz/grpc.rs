@@ -27,6 +27,10 @@ const ROUTE_EXTENSION: &str = "route";
 /// by commas, when the route limits them.
 const METHODS_EXTENSION: &str = "methods";
 
+/// The context extension a route chain sets to `true` for a host outside
+/// the team, which [`ZoneRequest::outside`] describes.
+const OUTSIDE_EXTENSION: &str = "outside";
+
 /// The context extension a gateway's relay listener sets. A check with
 /// neither extension is a pass-through: a `CONNECT`, an SNI or plain HTTP.
 const RELAY_EXTENSION: &str = "relay";
@@ -106,6 +110,11 @@ fn zone_request(check: &CheckRequest, gateway: String) -> Result<ZoneRequest, St
         .context_extensions
         .get(METHODS_EXTENSION)
         .map(|methods| methods.split(',').map(str::to_string).collect());
+    let outside = route.is_some()
+        && attributes
+            .context_extensions
+            .get(OUTSIDE_EXTENSION)
+            .is_some_and(|v| v == "true");
     let source: IpAddr = check
         .get_client_address()
         .ok_or("The check carries no source address")?
@@ -132,6 +141,7 @@ fn zone_request(check: &CheckRequest, gateway: String) -> Result<ZoneRequest, St
             pass_through,
             route,
             route_methods,
+            outside,
             source,
             host: attributes
                 .tls_session
@@ -167,6 +177,7 @@ fn zone_request(check: &CheckRequest, gateway: String) -> Result<ZoneRequest, St
         pass_through,
         route,
         route_methods,
+        outside,
         source,
         host: http.host.clone(),
         port,
@@ -359,6 +370,21 @@ mod tests {
         );
         let open = zone_request(&check("10.0.1.5", ROUTED), "g".into()).unwrap();
         assert_eq!(open.route_methods, None);
+    }
+
+    #[test]
+    fn only_a_route_is_marked_outside() {
+        let mut outside = check("10.0.1.5", ROUTED);
+        let extensions = &mut outside.attributes.as_mut().unwrap().context_extensions;
+        extensions.insert(OUTSIDE_EXTENSION.to_string(), "true".to_string());
+        assert!(zone_request(&outside, "g".into()).unwrap().outside);
+        assert!(
+            !zone_request(&check("10.0.1.5", ROUTED), "g".into())
+                .unwrap()
+                .outside
+        );
+        let pass_through = check("10.0.1.5", Some((OUTSIDE_EXTENSION, "true")));
+        assert!(!zone_request(&pass_through, "g".into()).unwrap().outside);
     }
 
     #[test]

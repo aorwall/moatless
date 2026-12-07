@@ -149,6 +149,7 @@ fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
         pass_through: false,
         route: Some(host_only(host).to_ascii_lowercase()),
         route_methods: None,
+        outside: false,
         source: source.parse().unwrap(),
         host: host.into(),
         port: None,
@@ -175,6 +176,7 @@ fn connect(source: &str, authority: &str) -> ZoneRequest {
         pass_through: true,
         route: None,
         route_methods: None,
+        outside: false,
         source: source.parse().unwrap(),
         host: authority.into(),
         port: authority.rsplit_once(':').and_then(|(_, p)| p.parse().ok()),
@@ -1063,4 +1065,106 @@ async fn a_placeholder_in_an_api_key_header_is_swapped() {
             remove: vec![],
         }
     );
+}
+
+/// A read on the `smoke` route `api.example.com`, marked outside the team,
+/// carrying `name: value`.
+fn outside(name: &str, value: &str) -> ZoneRequest {
+    let mut request = request(SANDBOX_IP, "api.example.com:443", "/pkg/a.tgz");
+    request.outside = true;
+    request.headers = vec![(name.into(), value.into())];
+    request
+}
+
+fn removed(verdict: Verdict) -> Vec<String> {
+    match verdict {
+        Verdict::Allow { remove, .. } => remove,
+        Verdict::Deny { message, .. } => panic!("refused: {message}"),
+    }
+}
+
+/// An injected token could push, publish or call a model as its attacker.
+#[tokio::test]
+async fn an_outside_route_drops_each_credential_header_the_pod_sent() {
+    let authz = authz_with_secrets(0);
+    for (name, value) in [
+        ("authorization", "Bearer ghp_attacker"),
+        ("proxy-authorization", "Basic YTpi"),
+        ("cookie", "session=attacker"),
+        ("x-api-key", "sk-ant-attacker"),
+        ("private-token", "glpat-attacker"),
+    ] {
+        let remove = removed(authz.check(&outside(name, value)).await);
+        assert!(remove.iter().any(|r| r == name), "{name}: {remove:?}");
+    }
+}
+
+#[tokio::test]
+async fn an_outside_route_keeps_a_placeholder_bound_to_its_host() {
+    let authz = authz_with_secrets(1);
+    let request = outside(
+        "authorization",
+        &format!("Bearer {}", placeholder("task-1", "LINEAR_API_KEY")),
+    );
+    let Verdict::Allow { headers, remove } = authz.check(&request).await else {
+        panic!("refused");
+    };
+    assert_eq!(
+        headers,
+        [(
+            "authorization".to_string(),
+            "Bearer lin_api_real".to_string()
+        )]
+    );
+    assert!(!remove.iter().any(|r| r == "authorization"), "{remove:?}");
+    assert!(remove.iter().any(|r| r == "cookie"), "{remove:?}");
+}
+
+#[tokio::test]
+async fn a_route_inside_the_team_drops_nothing() {
+    let mut request = outside("authorization", "Bearer token");
+    request.outside = false;
+    assert!(removed(authz_with_secrets(0).check(&request).await).is_empty());
+}
+
+#[tokio::test]
+async fn an_outside_route_admits_only_short_plain_reads() {
+    let authz = authz_with_secrets(0);
+    let head = ZoneRequest {
+        method: "HEAD".into(),
+        ..outside("accept", "*/*")
+    };
+    assert!(matches!(authz.check(&head).await, Verdict::Allow { .. }));
+    for (request, status, reason) in [
+        (
+            ZoneRequest {
+                method: "PUT".into(),
+                ..outside("accept", "*/*")
+            },
+            405,
+            "GET and HEAD",
+        ),
+        (outside("upgrade", "websocket"), 403, "upgrade"),
+        (outside("connection", "keep-alive, Upgrade"), 403, "upgrade"),
+        (
+            ZoneRequest {
+                path: format!("/{}", "a".repeat(4096)),
+                ..outside("accept", "*/*")
+            },
+            414,
+            "4096",
+        ),
+        (
+            ZoneRequest {
+                host: "user:pass@api.example.com".into(),
+                ..outside("accept", "*/*")
+            },
+            403,
+            "user:pass@api.example.com",
+        ),
+    ] {
+        let (got, message) = denied(authz.check(&request).await);
+        assert_eq!(got, status, "{message}");
+        assert!(message.contains(reason), "{message}");
+    }
 }

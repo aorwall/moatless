@@ -470,14 +470,22 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $base := ternary (dict) $defEgress $sealed }}
 {{- $e := mergeOverwrite (deepCopy $base) (deepCopy $own) }}
 {{- $sets := concat ($base.hostSets | default list) ($own.hostSets | default list) | uniq }}
-{{- $hosts := list }}
+{{- /* A host set's hosts are outside the team: each becomes a terminated
+route that reads only, and the backend drops the credentials the pod sent. */}}
+{{- $outside := list }}
 {{- range $sets }}
 {{- if not (hasKey $hostSets .) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress names hostSet %q, which sandboxProfiles.hostSets does not define" $name .) }}
 {{- end }}
-{{- $hosts = concat $hosts (index $hostSets .) }}
+{{- $set := . }}
+{{- range index $hostSets . }}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?(\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?)+$" (toString .)) }}
+{{- fail (printf "sandboxProfiles.hostSets.%s entry %q is not one lowercase host: each host becomes a terminated route, which a .suffix cannot be" $set (toString .)) }}
 {{- end }}
-{{- $hosts = concat $hosts ($base.allowedHosts | default list) ($own.allowedHosts | default list) | uniq }}
+{{- $outside = append $outside . }}
+{{- end }}
+{{- end }}
+{{- $hosts := concat ($base.allowedHosts | default list) ($own.allowedHosts | default list) | uniq }}
 {{- if $hosts }}{{ $_ := set $e "allowedHosts" $hosts }}{{ end }}
 {{- $extra := concat (ternary (list) ($defaults.extraEgress | default list) $sealed) ($p.extraEgress | default list) }}
 {{- if $extra }}{{ $_ := set $e "extraEgress" $extra }}{{ end }}
@@ -515,6 +523,11 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $_ := set $g "services" list }}
 {{- end }}
 {{- $zoneRoutes := $e.routes | default list }}
+{{- range $outside | uniq }}
+{{- $host := . }}
+{{- range $zoneRoutes }}{{ if eq .host $host }}{{ fail (printf "sandboxProfiles.profiles.%s.egress names %s as a route and in a hostSet: a host set's host is already a read-only route" $name $host) }}{{ end }}{{ end }}
+{{- $zoneRoutes = append $zoneRoutes (dict "host" $host "upstream" (dict "address" $host "port" 443) "methods" (list "GET" "HEAD") "outside" true "sendBody" false "timeout" "300s") }}
+{{- end }}
 {{- $services := $e.services | default list }}
 {{- $_ := unset $e "routes" }}
 {{- $_ := unset $e "services" }}
@@ -857,7 +870,7 @@ static_resources:
                                 string_match: {contains: {{ printf "Credential=%s/" .keyId | quote }}}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody "outside" $route.outside) | nindent 28 }}
                             envoy.filters.http.aws_request_signing:
                               "@type": type.googleapis.com/envoy.extensions.filters.http.aws_request_signing.v3.AwsRequestSigningPerRoute
                               stat_prefix: {{ printf "account_%s" .keyId | quote }}
@@ -868,7 +881,7 @@ static_resources:
                         - match: {prefix: "/"}
                           route: {cluster: route_{{ $i }}, timeout: {{ $route.timeout | default "60s" }}}
                           typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody) | nindent 28 }}
+                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "route" $route.host "methods" $route.methods "sendBody" $route.sendBody "outside" $route.outside) | nindent 28 }}
                         {{- end }}
                 http_filters:
                   {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
@@ -1015,6 +1028,9 @@ envoy.filters.http.ext_authz:
     context_extensions:
       {{- if .route }}
       route: {{ .route | quote }}
+      {{- if .outside }}
+      outside: "true"
+      {{- end }}
       {{- with .methods }}
       methods: {{ join "," . | quote }}
       {{- end }}
