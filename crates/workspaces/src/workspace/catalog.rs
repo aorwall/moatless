@@ -641,6 +641,13 @@ impl WorkspaceCatalog {
 
 #[async_trait]
 impl WorkspaceDao for WorkspaceCatalog {
+    fn declared_plugins(
+        &self,
+        workspace_id: &str,
+    ) -> Option<moatless_workspace_types::config::DeclaredPlugins> {
+        self.get(workspace_id)?.config.plugins.clone()
+    }
+
     async fn scripts_unscoped(
         &self,
         workspace_id: &str,

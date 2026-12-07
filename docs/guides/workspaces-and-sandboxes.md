@@ -87,6 +87,16 @@ The precedence, highest first: a pinned workspace credential, the workspace's `e
 
 Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugins the run-as identity has turned on, narrowed by the workspace's plugin activations, and the sandbox fetches them into `.plugins/` when it starts.
 
+A workspace entry's `plugins` lists the plugin skills its tasks get, by plugin name, with `"*"` for every skill of a plugin:
+
+```yaml
+plugins:
+  soaplabs: [gitops-promotion, prod-change]
+  soap-tm: ["*"]
+```
+
+When set, it replaces the global and personal activations in that workspace, and a plugin it leaves out is not delivered. A listed skill is still frontloaded when its plugin default frontloads it. An entry without `plugins` gets the defaults.
+
 A repository's own skills, from `.claude/skills` and `.agents/skills`, always load. When a repository skill and a plugin skill share a name, the repository skill wins.
 
 ## The sandbox lifecycle

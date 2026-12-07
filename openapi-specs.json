@@ -4647,7 +4647,7 @@
             }
           },
           "400": {
-            "description": "A subject was named with a reach it does not belong to",
+            "description": "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to",
             "content": {
               "application/json": {
                 "schema": {
@@ -4657,7 +4657,7 @@
             }
           },
           "403": {
-            "description": "Admin required for the global default or somebody else's record; control of the Workspace required for a workspace one",
+            "description": "Admin required for somebody else's record",
             "content": {
               "application/json": {
                 "schema": {
@@ -4748,7 +4748,7 @@
             "description": "Cleared"
           },
           "400": {
-            "description": "A subject was named with a reach it does not belong to",
+            "description": "The everyone or workspace reach, which Helm declares, or a subject named with a reach it does not belong to",
             "content": {
               "application/json": {
                 "schema": {
@@ -4758,7 +4758,7 @@
             }
           },
           "403": {
-            "description": "Admin required for the global default or somebody else's record; control of the Workspace required for a workspace one",
+            "description": "Admin required for somebody else's record",
             "content": {
               "application/json": {
                 "schema": {

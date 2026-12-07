@@ -134,8 +134,9 @@ impl SkillService {
         caller: Uuid,
         workspace_id: Option<&str>,
     ) -> Result<Vec<(Vec<Skill>, Vec<String>)>, SkillError> {
+        let declared = workspace_id.and_then(|id| self.workspaces.declared_plugins(id));
         let resolved =
-            crate::plugin::activation::resolve_for(&self.plugins, Some(caller), workspace_id)
+            crate::plugin::activation::resolve_for(&self.plugins, Some(caller), declared.as_ref())
                 .await?;
         let mut from_plugins = Vec::with_capacity(resolved.len());
         for (plugin, picked) in resolved {
