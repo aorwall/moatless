@@ -15,7 +15,8 @@ moat tasks get <task-id> --json | jq '{taskId, sandboxId, workspaceId}'
 
 Create with `--agent-profile` plus `--repo`, `--workspace`, or `--same-sandbox`.
 `--same-sandbox` can take a task ID or use the ambient task; `--checkout-mode
-shared|isolated` only applies with it. `--parent` sets a parent explicitly.
+shared|isolated` only applies with it. `--parent` sets a parent explicitly;
+inside a sandbox it must name a task on that sandbox, or the create gets `403`.
 `--model` and `--effort` pick the child's model and its first turn's reasoning
 effort (`low`/`medium`/`high`/`xhigh`/`max` for Claude; `--effort` needs
 `--message`). Effort is per message: `moat send --task <id> --effort <level>`

@@ -49,7 +49,7 @@ async fn stored(pool: &PgPool, task_id: &str) -> Option<serde_json::Value> {
 }
 
 #[sqlx::test]
-async fn the_backfill_compiles_each_open_task_once_and_leaves_a_refused_one_uncompiled(
+async fn the_backfill_compiles_each_task_once_closed_or_not_and_leaves_a_refused_one_uncompiled(
     pool: PgPool,
 ) {
     for (task_id, status) in [
@@ -87,7 +87,7 @@ async fn the_backfill_compiles_each_open_task_once_and_leaves_a_refused_one_unco
         .await
         .expect("backfill")
         .expect("no other replica holds the lock");
-    assert_eq!((done.stored, done.refused), (2, 1));
+    assert_eq!((done.stored, done.refused), (3, 1));
 
     let seen = compiler.seen.lock().expect("lock").clone();
     let child = seen
@@ -96,13 +96,15 @@ async fn the_backfill_compiles_each_open_task_once_and_leaves_a_refused_one_unco
         .expect("child compiled");
     assert_eq!(child.parent_task_id.as_deref(), Some("parent"));
     assert_eq!(child.owner_user_id.as_deref(), Some("user-1"));
-    assert!(seen.iter().all(|s| s.task_id != "closed"));
+    assert!(
+        seen.iter().any(|s| s.task_id == "closed"),
+        "a closed Task can still be a fork source or a parent"
+    );
 
-    for task_id in ["parent", "child"] {
+    for task_id in ["parent", "child", "closed"] {
         assert_eq!(stored(&pool, task_id).await, Some(sealed().to_stored()));
     }
     assert_eq!(stored(&pool, "refused").await, None);
-    assert_eq!(stored(&pool, "closed").await, None);
 
     assert_eq!(
         accesses.of_task("child").await.expect("reads"),
@@ -200,7 +202,112 @@ async fn the_backfill_reads_in_batches_and_compiles_past_the_first(pool: PgPool)
     assert_eq!((done.stored, done.refused), (total - 1, 1));
     assert_eq!(
         compiler.seen.lock().expect("lock").len(),
-        total,
-        "each task once"
+        total + 1,
+        "each task once, and the refused one again in the retry"
     );
+}
+
+/// Refuses a Task whose parent has no stored access, as the host's
+/// compiler does, and records the order it compiled in.
+struct NeedsParent {
+    pool: PgPool,
+    seen: Mutex<Vec<String>>,
+}
+
+#[async_trait]
+impl AccessCompiler for NeedsParent {
+    async fn compile(&self, subject: &AccessSubject) -> Result<Compiled, AccessCompileError> {
+        self.seen
+            .lock()
+            .expect("lock")
+            .push(subject.task_id.clone());
+        if let Some(parent) = &subject.parent_task_id
+            && stored(&self.pool, parent).await.is_none()
+        {
+            return Err(AccessCompileError::Refused("parent not computed".into()));
+        }
+        Ok(Compiled {
+            access: sealed(),
+            today: None,
+        })
+    }
+}
+
+#[sqlx::test]
+async fn open_tasks_compile_before_closed_ones_and_a_child_of_a_closed_parent_still_compiles(
+    pool: PgPool,
+) {
+    for (task_id, status) in [("closed-parent", "closed"), ("open-child", "open")] {
+        seed_bare_task(&pool, task_id, status).await;
+    }
+    seed_relation(
+        &pool,
+        &TaskRelation::new(
+            "open-child",
+            "closed-parent",
+            TaskRelationType::CreatedBy,
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("relation");
+
+    let compiler = NeedsParent {
+        pool: pool.clone(),
+        seen: Mutex::new(Vec::new()),
+    };
+    let done = TaskAccesses::new(pool.clone())
+        .backfill(&compiler)
+        .await
+        .expect("backfill")
+        .expect("no other replica holds the lock");
+
+    assert_eq!((done.stored, done.refused), (2, 0));
+    assert_eq!(
+        compiler.seen.lock().expect("lock").clone(),
+        ["open-child", "closed-parent", "open-child"],
+        "open first, then closed, then a retry of what waited on a closed parent"
+    );
+    assert_eq!(
+        stored(&pool, "open-child").await,
+        Some(sealed().to_stored())
+    );
+}
+
+#[sqlx::test]
+async fn an_ancestry_switching_between_open_and_closed_compiles_in_one_run(pool: PgPool) {
+    for (task_id, status) in [
+        ("a", "closed"),
+        ("b", "open"),
+        ("c", "closed"),
+        ("d", "open"),
+    ] {
+        seed_bare_task(&pool, task_id, status).await;
+    }
+    for (child, parent) in [("b", "a"), ("c", "b"), ("d", "c")] {
+        seed_relation(
+            &pool,
+            &TaskRelation::new(
+                child,
+                parent,
+                TaskRelationType::CreatedBy,
+                serde_json::json!({}),
+            ),
+        )
+        .await
+        .expect("relation");
+    }
+
+    let compiler = NeedsParent {
+        pool: pool.clone(),
+        seen: Mutex::new(Vec::new()),
+    };
+    let done = TaskAccesses::new(pool.clone())
+        .backfill(&compiler)
+        .await
+        .expect("backfill")
+        .expect("no other replica holds the lock");
+
+    assert_eq!((done.stored, done.refused), (4, 0));
+    assert_eq!(stored(&pool, "d").await, Some(sealed().to_stored()));
 }

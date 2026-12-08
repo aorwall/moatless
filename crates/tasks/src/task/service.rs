@@ -830,6 +830,42 @@ mod tests {
     use super::*;
     use moatless_workspace_ports::MockWorkspaceResolver;
 
+    /// Commands whose every Task sits on the Sandbox `sandbox`.
+    fn on_sandbox(sandbox: &'static str) -> TaskCommands {
+        let mut store = crate::task::dao::MockTaskDao::new();
+        store.expect_find_by_id().returning(move |id, _| {
+            let mut task = crate::task::test_support::make_task_row(id, "user-1");
+            task.sandbox_id = Some(sandbox.to_string());
+            Ok(Some(task))
+        });
+        TaskCommands::new(Arc::new(store))
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_callers_parent_is_its_own_task_and_another_is_forbidden() {
+        let tasks = on_sandbox("sbx-1");
+        let parent = |requested| access_parent(&tasks, Some("sbx-1"), requested);
+        assert_eq!(parent(None).await.expect("own"), Some("sbx-1".into()));
+        assert_eq!(
+            parent(Some("sbx-1")).await.expect("its own named"),
+            Some("sbx-1".into())
+        );
+        assert_eq!(
+            parent(Some("joiner")).await.expect("a task on its sandbox"),
+            Some("joiner".into())
+        );
+        let other = on_sandbox("sbx-2");
+        let refused = access_parent(&other, Some("sbx-1"), Some("elsewhere")).await;
+        assert!(
+            matches!(refused, Err(TaskError::Forbidden(_))),
+            "{refused:?}"
+        );
+
+        let person = access_parent(&other, None, Some("anything")).await;
+        assert_eq!(person.expect("a person names any"), Some("anything".into()));
+        assert_eq!(access_parent(&other, None, None).await.expect("none"), None);
+    }
+
     #[test]
     fn an_unknown_agent_profile_is_a_bad_request_listing_the_options() {
         let req: CreateTaskRequest =

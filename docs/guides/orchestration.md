@@ -17,7 +17,7 @@ Decide before you install dependencies or start the build, and say in your reply
 
 ## 2. Parent and child
 
-Create a child with `moat tasks create`. Inside a sandbox your own task is always the parent. Outside one, pass `--parent <task-id>`.
+Create a child with `moat tasks create`. Inside a sandbox your own task is always the parent, and naming a task on another sandbox as the parent gets `403`. Outside one, pass `--parent <task-id>`.
 
 ```bash
 moat tasks create --workspace <workspace> --agent-profile claude-code \
