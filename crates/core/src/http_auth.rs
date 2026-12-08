@@ -57,6 +57,9 @@ pub trait SandboxAccessReader: Send + Sync {
     /// The Task the message `message_id` was sent to; `None` when there is
     /// no such message.
     async fn message_task(&self, message_id: &str) -> Result<Option<String>, SandboxAccessError>;
+    /// The Workspace the Sandbox runs in, which a `tasks.read: workspace`
+    /// breadth reads.
+    async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError>;
 }
 
 /// Why a Sandbox's Task access could not be read.

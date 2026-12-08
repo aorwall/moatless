@@ -159,8 +159,13 @@ impl SandboxAccessReader for SandboxAccesses {
         if let Some(access) = self.stored(sandbox_id).await {
             return Ok(access);
         }
+        let workspace_id = self.workspace(sandbox_id).await?;
+        Ok(self.of_workspace(&workspace_id).await?)
+    }
+
+    async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError> {
         if let Some(workspace_id) = self.workspace_of.get(sandbox_id).await {
-            return Ok(self.of_workspace(&workspace_id).await?);
+            return Ok(workspace_id);
         }
         let workspace_id = self
             .sandboxes
@@ -170,7 +175,7 @@ impl SandboxAccessReader for SandboxAccesses {
         self.workspace_of
             .insert(sandbox_id.to_string(), workspace_id.clone())
             .await;
-        Ok(self.of_workspace(&workspace_id).await?)
+        Ok(workspace_id)
     }
 
     async fn members(

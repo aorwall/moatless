@@ -125,6 +125,7 @@ pub(crate) async fn search(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
+        .bind(viewer.clearance.enforced_breadth())
         .bind(format!("%{}%", escape_like(query)))
         .bind(limit)
         .fetch_all(&mut *tx)

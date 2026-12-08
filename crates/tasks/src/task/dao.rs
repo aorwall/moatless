@@ -7,67 +7,17 @@ use chrono::{DateTime, Utc};
 use sqlx::AssertSqlSafe;
 
 use super::models::{
-    CheckoutMode, SandboxDesiredState, SandboxIntentView, SandboxPlacement, Task, TaskFilter,
-    TaskPatch, TaskStatus, Visibility, sandbox_intent_epoch,
+    CheckoutMode, SandboxIntentView, SandboxPlacement, Task, TaskFilter, TaskPatch, TaskStatus,
+    Visibility,
 };
 use super::pin_dao::{self, OrderSlot};
 use super::settle_dao;
 use super::snooze_dao;
 use moatless_core::db::DbPool;
-use moatless_core::db_enum::decode_optional;
 use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::agent::{AgentProfile, AgentProperties};
 use moatless_types::task::TaskRelationType;
-
-#[derive(sqlx::FromRow)]
-struct SandboxIntentViewRow {
-    task_id: String,
-    started_at: Option<DateTime<Utc>>,
-    desired_state: Option<String>,
-    stop_reason: Option<String>,
-    desired_state_updated_at: Option<DateTime<Utc>>,
-}
-
-/// Batch-load the task-response projection of Sandbox intent. A Task with no
-/// Sandbox row returns converged Stopped at the no-intent epoch; `Lifecycle`
-/// remains the sole *writer*.
-async fn load_sandbox_intent_views(
-    pool: &DbPool,
-    task_ids: &[String],
-) -> Result<HashMap<String, SandboxIntentView>, sqlx::Error> {
-    if task_ids.is_empty() {
-        return Ok(HashMap::new());
-    }
-
-    let rows: Vec<SandboxIntentViewRow> = sqlx::query_as(
-        r#"SELECT t.task_id, s.started_at, s.desired_state, s.stop_reason,
-                  s.desired_state_updated_at
-           FROM tasks t
-           LEFT JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
-           WHERE t.task_id = ANY($1)"#,
-    )
-    .bind(task_ids)
-    .fetch_all(pool)
-    .await?;
-
-    rows.into_iter()
-        .map(|row| {
-            Ok((
-                row.task_id,
-                SandboxIntentView {
-                    started_at: row.started_at,
-                    desired_state: decode_optional("desired_state", row.desired_state)?
-                        .unwrap_or(SandboxDesiredState::Stopped),
-                    stop_reason: decode_optional("stop_reason", row.stop_reason)?,
-                    desired_state_updated_at: row
-                        .desired_state_updated_at
-                        .unwrap_or_else(sandbox_intent_epoch),
-                },
-            ))
-        })
-        .collect()
-}
 
 /// DAO trait for task persistence. The generated mock inherits this trait's
 /// visibility; `test-support` gates it since
@@ -98,6 +48,8 @@ pub(crate) trait TaskDao: Send + Sync {
     async fn stored_access(&self, task_id: &str) -> Result<Option<serde_json::Value>, sqlx::Error>;
     /// See [`moatless_ports::task::TaskReader::sandbox_members`].
     async fn sandbox_members(&self, sandbox: &str, tree: bool) -> Result<Vec<String>, sqlx::Error>;
+    /// See [`PgTaskDao::created_sandbox`].
+    async fn created_sandbox(&self, task_id: &str, sandbox: &str) -> Result<bool, sqlx::Error>;
     /// Find by `task_id`, scoped to the `owner_filter` rule.
     async fn find_owned_by_id(
         &self,
@@ -386,6 +338,10 @@ impl TaskDao for PgTaskDao {
 
     async fn sandbox_members(&self, sandbox: &str, tree: bool) -> Result<Vec<String>, sqlx::Error> {
         self.members_of(sandbox, tree).await
+    }
+
+    async fn created_sandbox(&self, task_id: &str, sandbox: &str) -> Result<bool, sqlx::Error> {
+        self.ancestor_of(task_id, sandbox).await
     }
 
     async fn find_owned_by_id(
@@ -761,35 +717,35 @@ impl TaskDao for PgTaskDao {
                     t.memory_preload, t.agent_properties
                 FROM tasks t
                 WHERE {}
-                  AND ($4::text IS NULL OR t.status = $4)
-                  AND ($11::text IS NULL OR t.status != $11)
-                  AND ($5::text IS NULL OR t.repository_id = $5)
-                  AND ($6::text IS NULL OR t.created_by = $6)
-                  AND ($7::text IS NULL OR EXISTS (
+                  AND ($5::text IS NULL OR t.status = $5)
+                  AND ($12::text IS NULL OR t.status != $12)
+                  AND ($6::text IS NULL OR t.repository_id = $6)
+                  AND ($7::text IS NULL OR t.created_by = $7)
+                  AND ($8::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_tags tt
                       JOIN tags tg ON tg.tag_id = tt.tag_id
                       WHERE tt.task_id = t.task_id
-                        AND tg.name = $7
+                        AND tg.name = $8
                   ))
                   -- Both parent edges: a fork shows up under the Task it was
                   -- branched off, exactly as a child shows up under its creator.
-                  AND ($8::text IS NULL OR EXISTS (
+                  AND ($9::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_relations tr
                       WHERE tr.from_task_id = t.task_id
-                        AND tr.relation_type = ANY($13)
-                        AND tr.to_task_id = $8
+                        AND tr.relation_type = ANY($14)
+                        AND tr.to_task_id = $9
                   ))
-                  AND ($12::text IS NULL OR EXISTS (
+                  AND ($13::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_follows tf
                       WHERE tf.task_id = t.task_id
-                        AND tf.user_id = $12
+                        AND tf.user_id = $13
                   ))
             ),
             total AS (SELECT COUNT(*) AS total_count FROM filtered),
             page AS (
                 SELECT * FROM filtered
                 ORDER BY updated_at DESC NULLS LAST
-                LIMIT $9 OFFSET $10
+                LIMIT $10 OFFSET $11
             )
             SELECT tot.total_count, p.*
             FROM total tot
@@ -801,6 +757,7 @@ impl TaskDao for PgTaskDao {
             .bind(filter.scope.is_admin)
             .bind(&filter.scope.user_id)
             .bind(filter.scope.clearance.enforced_reach())
+            .bind(filter.scope.clearance.enforced_breadth())
             .bind(filter.status.map(TaskStatus::as_str))
             .bind(&filter.repository_id)
             .bind(&filter.created_by)
@@ -1151,7 +1108,7 @@ impl TaskDao for PgTaskDao {
         &self,
         task_ids: &[String],
     ) -> Result<HashMap<String, SandboxIntentView>, sqlx::Error> {
-        load_sandbox_intent_views(&self.pool, task_ids).await
+        super::sandbox_intent_dao::load(&self.pool, task_ids).await
     }
 
     async fn get_ttl_minutes_map(

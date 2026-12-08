@@ -139,10 +139,27 @@ pub struct SandboxClearance {
     /// can read its tree. `None` when they could not be read: it then reads
     /// no row, and logs one `reach_unavailable` line rather than one per row.
     pub reach: Option<std::sync::Arc<[String]>>,
+    /// The Tasks past its reach it reads, as its `tasks.read` lever sets them.
+    pub breadth: Breadth,
     /// Whether its access grants `feedback.read`.
     pub feedback_read: bool,
     /// False while the data gate only logs what it would hide.
     pub enforced: bool,
+}
+
+/// The Tasks a Sandbox reads past its reach: each one also within its
+/// audience and Trusted, or Sealed on the Sandbox's own profile.
+///
+/// arch-allow(floor-type-admission): `SandboxClearance` names it.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Breadth {
+    /// None: `tasks.read` is `task` or `tree`.
+    #[default]
+    Reach,
+    /// Those in the Workspace with this id: `tasks.read: workspace`.
+    Workspace(String),
+    /// Every one: `tasks.read: any`.
+    Any,
 }
 
 /// The `sealed_profile` of a row whose label is not resolved yet.
@@ -213,6 +230,28 @@ impl Clearance {
             }
             _ => None,
         }
+    }
+
+    /// The Tasks past [`Self::enforced_reach`] a scoped read binds, as
+    /// `moatless_core::db::access_control::breadth_filter` reads them:
+    /// `None` reads none, as does an enforced Sandbox whose reach is
+    /// unavailable.
+    pub fn enforced_breadth(&self) -> Option<serde_json::Value> {
+        let Self::Sandbox(sandbox) = self else {
+            return None;
+        };
+        if !sandbox.enforced || sandbox.reach.is_none() {
+            return None;
+        }
+        let workspace = match &sandbox.breadth {
+            Breadth::Reach => return None,
+            Breadth::Workspace(workspace_id) => Some(workspace_id.as_str()),
+            Breadth::Any => None,
+        };
+        Some(serde_json::json!({
+            "workspace": workspace,
+            "profile": sandbox.isolation.profile(),
+        }))
     }
 
     /// The profile of a Sealed Sandbox, whose Sealed records it reads.
@@ -508,9 +547,37 @@ mod tests {
                 profile: "p".to_string(),
             },
             reach: Some(std::sync::Arc::from(vec!["own".to_string()])),
+            breadth: Breadth::Reach,
             feedback_read: false,
             enforced,
         })
+    }
+
+    fn broad(enforced: bool, breadth: Breadth) -> Clearance {
+        let Clearance::Sandbox(mut clearance) = sandbox(enforced) else {
+            unreachable!()
+        };
+        clearance.breadth = breadth;
+        Clearance::Sandbox(clearance)
+    }
+
+    #[test]
+    fn only_an_enforced_broad_sandbox_with_a_reach_binds_its_breadth() {
+        assert_eq!(sandbox(true).enforced_breadth(), None);
+        assert_eq!(broad(false, Breadth::Any).enforced_breadth(), None);
+        assert_eq!(
+            broad(true, Breadth::Workspace("ws".to_string())).enforced_breadth(),
+            Some(serde_json::json!({"workspace": "ws", "profile": "p"}))
+        );
+        assert_eq!(
+            broad(true, Breadth::Any).enforced_breadth(),
+            Some(serde_json::json!({"workspace": null, "profile": "p"}))
+        );
+        let Clearance::Sandbox(mut unreached) = broad(true, Breadth::Any) else {
+            unreachable!()
+        };
+        unreached.reach = None;
+        assert_eq!(Clearance::Sandbox(unreached).enforced_breadth(), None);
     }
 
     #[test]

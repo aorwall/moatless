@@ -52,7 +52,7 @@ pub async fn write(
         WriteArtifactRecordRequest::Delete { key } => {
             let not_found = || CollectionError::NotFound(format!("record {key:?} in {name}"));
             let collection = find(records, &scope, name).await?.ok_or_else(not_found)?;
-            let stored = readable_record(records, ctx, &collection.collection_id, &key)
+            let stored = readable_record(records, gate(ctx, &task, &scope), &collection, &key)
                 .await?
                 .ok_or_else(not_found)?;
             let record = records
@@ -81,7 +81,7 @@ pub async fn write(
         .store
         .find_record(&collection.collection_id, &key)
         .await?
-        && !moatless_core::clearance::admits(ctx, "record", &stored.key, stored.label.get())
+        && !gate(ctx, &task, &scope).admits(&stored.key, stored.label.get())
     {
         return Err(CollectionError::NotFound(format!(
             "record {key:?} in {name}"
@@ -106,17 +106,30 @@ pub async fn write(
     Ok(to_response(&record, name, scope.scope))
 }
 
-/// The record under `key`, unless `ctx`'s clearance hides it.
+/// The record under `key` in `collection`, unless `gate` hides it.
 async fn readable_record(
     records: &Records,
-    ctx: &ScopeContext,
-    collection_id: &str,
+    mut gate: moatless_core::clearance::RecordGate<'_>,
+    collection: &CollectionRow,
     key: &str,
 ) -> Result<Option<Record>, CollectionError> {
-    let stored = records.store.find_record(collection_id, key).await?;
-    Ok(stored.filter(|record| {
-        moatless_core::clearance::admits(ctx, "record", &record.key, record.label.get())
-    }))
+    let stored = records
+        .store
+        .find_record(&collection.collection_id, key)
+        .await?;
+    Ok(stored.filter(|record| gate.admits(&record.key, record.label.get())))
+}
+
+/// The data gate over the records of `scope`, which `task` reaches: in its
+/// Loop scope, as `RecordGate::in_loop_of` reads it.
+fn gate<'a>(
+    ctx: &'a ScopeContext,
+    task: &'a Task,
+    scope: &ScopeRef,
+) -> moatless_core::clearance::RecordGate<'a> {
+    let in_loop = scope.scope == MemoryScope::Loop;
+    moatless_core::clearance::RecordGate::new(ctx, "record")
+        .in_loop_of(in_loop.then_some(task.task_id.as_str()))
 }
 
 /// The records of the collection `name` in the scope `task_id` reaches,
@@ -145,7 +158,7 @@ pub async fn list(
             filter.prefix.map(str::to_string),
         )
         .await?;
-    let mut gate = moatless_core::clearance::RecordGate::new(ctx, "record");
+    let mut gate = gate(ctx, &task, &scope);
     Ok(rows
         .iter()
         .filter(|record| gate.admits(&record.key, record.label.get()))
@@ -165,7 +178,11 @@ pub async fn list_collections(
     let scope = scope_ref(ctx, &task, scope, WHAT)?;
     let rows = records
         .store
-        .list_collections(scope.scope.as_str(), &scope.id, &ctx.clearance)
+        .list_collections(
+            scope.scope.as_str(),
+            &scope.id,
+            &crate::record_access::Reader::through(ctx, &task),
+        )
         .await?;
     Ok(rows
         .iter()

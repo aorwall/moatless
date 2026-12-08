@@ -387,7 +387,7 @@ mod tests {
         let name = format!("{COMPATIBILITY_PREFIX}workspace:obs");
         assert_eq!(
             row(&policies, &name, "tasks.read"),
-            ("tree".into(), "unset: unrestricted".into())
+            ("any".into(), "unset: unrestricted".into())
         );
     }
 
@@ -509,6 +509,6 @@ mod tests {
         let depth = rows.iter().find(|r| r.lever == "delegate.depth");
         assert_eq!(depth.map(|r| r.value.as_str()), Some("3"));
         let read = rows.iter().find(|r| r.lever == "tasks.read");
-        assert_eq!(read.map(|r| r.value.as_str()), Some("tree"));
+        assert_eq!(read.map(|r| r.value.as_str()), Some("any"));
     }
 }

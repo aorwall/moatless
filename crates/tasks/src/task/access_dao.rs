@@ -57,6 +57,38 @@ impl PgTaskDao {
         Ok(members)
     }
 
+    /// Whether `task_id` created a Task whose Sandbox is `sandbox_id`, itself
+    /// or through any chain of `created_by` relations. Unscoped: the caller
+    /// holds that Sandbox's token.
+    pub(super) async fn ancestor_of(
+        &self,
+        task_id: &str,
+        sandbox_id: &str,
+    ) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+            .bind(MEMBERS_STATEMENT_TIMEOUT)
+            .execute(&mut *tx)
+            .await?;
+        // `UNION`, not `UNION ALL`: it ends the recursion on a relation cycle.
+        let created = sqlx::query_scalar(
+            "WITH RECURSIVE up(task_id) AS (
+                 SELECT task_id FROM tasks WHERE sandbox_id = $1 OR task_id = $1
+                 UNION
+                 SELECT r.to_task_id FROM task_relations r
+                   JOIN up ON r.from_task_id = up.task_id
+                  WHERE r.relation_type = 'created_by'
+             )
+             SELECT EXISTS (SELECT 1 FROM up WHERE task_id = $2)",
+        )
+        .bind(sandbox_id)
+        .bind(task_id)
+        .fetch_one(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(created)
+    }
+
     /// One Task under whichever rule `grant` states. `grant` must start at
     /// `$2`, since `task_id` takes `$1`; any other start binds the wrong
     /// positions.
@@ -80,13 +112,15 @@ impl PgTaskDao {
              FROM tasks WHERE task_id = $1 AND {}",
             grant.sql()
         );
-        let row: Option<TaskRow> = sqlx::query_as(AssertSqlSafe(sql))
+        let mut query = sqlx::query_as::<_, TaskRow>(AssertSqlSafe(sql))
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
-            .bind(ctx.clearance.enforced_reach())
-            .fetch_optional(&self.pool)
-            .await?;
+            .bind(ctx.clearance.enforced_reach());
+        if grant.broad() {
+            query = query.bind(ctx.clearance.enforced_breadth());
+        }
+        let row = query.fetch_optional(&self.pool).await?;
         if row.is_some() {
             moatless_core::clearance::log_unreached(ctx, "task", &[task_id]);
         }
@@ -114,6 +148,7 @@ impl PgTaskDao {
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
             .bind(ctx.clearance.enforced_reach())
+            .bind(ctx.clearance.enforced_breadth())
             .fetch_optional(&self.pool)
             .await?;
         if row.is_some() {

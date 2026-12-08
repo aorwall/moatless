@@ -3,11 +3,10 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use moatless_core::db::access_control::label_filter;
-use moatless_types::access_control::Clearance;
+use moatless_core::db::access_control::label_filter_in_loop;
 use sqlx::{AssertSqlSafe, PgConnection};
 
-use crate::record_access::{narrowable_sql, narrowed_sql};
+use crate::record_access::{Reader, narrowable_sql, narrowed_sql};
 
 use super::models::{
     ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow, PutEntry, PutOutcome,
@@ -61,12 +60,12 @@ pub trait MemoryDao: Send + Sync {
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` that `reader` reads, newest first, at
     /// most `filter.limit`. The listings below narrow to `reader` before
-    /// their limit, as [`label_filter`] says.
+    /// their limit, as [`label_filter_in_loop`] says.
     async fn list(
         &self,
         scopes: &[ScopeRef],
         filter: &ListFilter,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` matching `query` as a web-search
     /// expression, best match first.
@@ -75,7 +74,7 @@ pub trait MemoryDao: Send + Sync {
         scopes: &[ScopeRef],
         query: &str,
         limit: i64,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` whose key is one of `keys` or starts with
     /// one of `prefixes`, newest first, at most `limit`, narrowed by `changed`.
@@ -86,7 +85,7 @@ pub trait MemoryDao: Send + Sync {
         prefixes: &[String],
         changed: Option<ChangedSince>,
         limit: i64,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Record that `task_id` read each `(entry_id, version)`.
     async fn record_reads(&self, task_id: &str, reads: &[(String, i32)])
@@ -381,10 +380,10 @@ impl MemoryDao for PgMemoryDao {
         &self,
         scopes: &[ScopeRef],
         filter: &ListFilter,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        let label = label_filter("e.", 7);
+        let label = label_filter_in_loop("e.", "e.", 7);
         let sql = format!(
             "SELECT {} FROM memory_entries e WHERE {} AND {} \
              AND ($3::text IS NULL OR starts_with(e.key, $3)) \
@@ -402,8 +401,9 @@ impl MemoryDao for PgMemoryDao {
             .bind(&filter.tag)
             .bind(filter.updated_since)
             .bind(filter.limit)
-            .bind(reader.enforced_reach())
-            .bind(reader.sealed_profile())
+            .bind(reader.clearance.enforced_reach())
+            .bind(reader.clearance.sealed_profile())
+            .bind(&reader.own_loop)
             .fetch_all(&self.0)
             .await
     }
@@ -413,10 +413,10 @@ impl MemoryDao for PgMemoryDao {
         scopes: &[ScopeRef],
         query: &str,
         limit: i64,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        let label = label_filter("e.", 5);
+        let label = label_filter_in_loop("e.", "e.", 5);
         let sql = format!(
             "SELECT {} FROM memory_entries e WHERE {} AND {} \
              AND e.search @@ websearch_to_tsquery('simple', $3) \
@@ -431,8 +431,9 @@ impl MemoryDao for PgMemoryDao {
             .bind(ids)
             .bind(query)
             .bind(limit)
-            .bind(reader.enforced_reach())
-            .bind(reader.sealed_profile())
+            .bind(reader.clearance.enforced_reach())
+            .bind(reader.clearance.sealed_profile())
+            .bind(&reader.own_loop)
             .fetch_all(&self.0)
             .await
     }
@@ -444,10 +445,10 @@ impl MemoryDao for PgMemoryDao {
         prefixes: &[String],
         changed: Option<ChangedSince>,
         limit: i64,
-        reader: &Clearance,
+        reader: &Reader,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        let label = label_filter("e.", 8);
+        let label = label_filter_in_loop("e.", "e.", 8);
         let sql = format!(
             "SELECT {} FROM memory_entries e WHERE {} AND {} \
              AND (e.key = ANY($3) OR EXISTS ( \
@@ -467,8 +468,9 @@ impl MemoryDao for PgMemoryDao {
             .bind(changed.as_ref().map(|c| c.since))
             .bind(changed.map(|c| c.reader_task_id))
             .bind(limit)
-            .bind(reader.enforced_reach())
-            .bind(reader.sealed_profile())
+            .bind(reader.clearance.enforced_reach())
+            .bind(reader.clearance.sealed_profile())
+            .bind(&reader.own_loop)
             .fetch_all(&self.0)
             .await
     }

@@ -1,6 +1,8 @@
 //! PostgreSQL tests for a Sandbox's reach on the Task queries.
 
-use moatless_types::access_control::{Clearance, Isolation, SandboxClearance, ScopeContext};
+use moatless_types::access_control::{
+    Breadth, Clearance, Isolation, SandboxClearance, ScopeContext,
+};
 use sqlx::PgPool;
 
 use crate::task::dao::{TaskDao, store_over};
@@ -28,6 +30,7 @@ fn sandbox_reaching(reach: &[&str], enforced: bool) -> ScopeContext {
             profile: "prod".to_string(),
         },
         reach: Some(reach.iter().map(|t| (*t).to_string()).collect()),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced,
     }))
@@ -182,5 +185,140 @@ async fn a_tree_reaches_every_task_the_sandbox_created_and_a_task_reach_none(poo
     assert_eq!(
         dao.sandbox_members("task-sealed", true).await.unwrap(),
         ["task-child", "task-grandchild", "task-sealed"]
+    );
+}
+
+/// `ws-a` holds `task-own`, `task-peer` (Trusted), `task-prod` (Sealed on
+/// `prod`) and `task-uncompiled`; `ws-b` holds `task-far` (Trusted). Every
+/// one is [`OWNER`]'s.
+async fn seed_workspaces(pool: &PgPool) {
+    use moatless_access::{Profile, TaskAccess};
+    let trusted = TaskAccess::open().to_stored();
+    let prod = TaskAccess::of_profile(Some(Profile {
+        name: "prod",
+        sealed: true,
+        services: false,
+        source_control: &[],
+    }))
+    .to_stored();
+    for (task_id, workspace, access) in [
+        ("task-own", "ws-a", Some(&trusted)),
+        ("task-peer", "ws-a", Some(&trusted)),
+        ("task-prod", "ws-a", Some(&prod)),
+        ("task-uncompiled", "ws-a", None),
+        ("task-far", "ws-b", Some(&trusted)),
+    ] {
+        seed_task(pool, &make_task_row(task_id, OWNER))
+            .await
+            .unwrap();
+        sqlx::query("UPDATE tasks SET workspace_id = $2, access = $3 WHERE task_id = $1")
+            .bind(task_id)
+            .bind(workspace)
+            .bind(access)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+}
+
+/// The owner's enforced Sandbox on `task-own`, isolated as `isolation`, with
+/// `breadth`.
+fn broad_sandbox(isolation: Isolation, breadth: Breadth) -> ScopeContext {
+    ScopeContext::user(OWNER).with_clearance(Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "task-own".to_string(),
+        isolation,
+        reach: Some(std::sync::Arc::from(vec!["task-own".to_string()])),
+        breadth,
+        feedback_read: false,
+        enforced: true,
+    }))
+}
+
+#[sqlx::test]
+async fn a_breadth_reads_its_workspaces_or_every_task_its_isolation_reads(pool: PgPool) {
+    seed_workspaces(&pool).await;
+    let workspace = Breadth::Workspace("ws-a".to_string());
+    assert_eq!(
+        listed(&pool, broad_sandbox(Isolation::Trusted, workspace.clone())).await,
+        ["task-own", "task-peer"]
+    );
+    assert_eq!(
+        listed(&pool, broad_sandbox(Isolation::Trusted, Breadth::Any)).await,
+        ["task-far", "task-own", "task-peer"]
+    );
+    let prod = Isolation::Sealed {
+        profile: "prod".to_string(),
+    };
+    assert_eq!(
+        listed(&pool, broad_sandbox(prod.clone(), workspace)).await,
+        ["task-own", "task-peer", "task-prod"]
+    );
+    let ctx = broad_sandbox(Isolation::Trusted, Breadth::Any);
+    assert!(find_task(&pool, "task-far", &ctx).await.unwrap().is_some());
+    assert!(find_task(&pool, "task-prod", &ctx).await.unwrap().is_none());
+    let status = store_over(&pool)
+        .find_readable_status("task-far", &ctx)
+        .await
+        .unwrap();
+    assert!(status.is_some());
+}
+
+#[sqlx::test]
+async fn a_breadth_widens_no_write(pool: PgPool) {
+    seed_workspaces(&pool).await;
+    let ctx = broad_sandbox(Isolation::Trusted, Breadth::Any);
+    let rename = TaskPatch {
+        name: Some("renamed".to_string()),
+        ..TaskPatch::default()
+    };
+    assert!(!patch_task(&pool, "task-peer", &rename, &ctx).await.unwrap());
+    assert!(
+        store_over(&pool)
+            .find_written_by_id("task-peer", &ctx)
+            .await
+            .unwrap()
+            .is_none()
+    );
+}
+
+#[sqlx::test]
+async fn a_sandbox_was_created_by_each_task_up_its_chain_alone(pool: PgPool) {
+    seed(&pool).await;
+    seed_task(&pool, &make_task_row("task-grandchild", OWNER))
+        .await
+        .unwrap();
+    for (id, child, parent) in [
+        ("rel-1", "task-child", "task-sealed"),
+        ("rel-2", "task-grandchild", "task-child"),
+    ] {
+        sqlx::query(
+            "INSERT INTO task_relations (id, from_task_id, to_task_id, relation_type)
+             VALUES ($1, $2, $3, 'created_by')",
+        )
+        .bind(id)
+        .bind(child)
+        .bind(parent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let dao = store_over(&pool);
+    for ancestor in ["task-child", "task-sealed"] {
+        assert!(
+            dao.created_sandbox(ancestor, "task-grandchild")
+                .await
+                .unwrap(),
+            "{ancestor}"
+        );
+    }
+    assert!(
+        !dao.created_sandbox("task-grandchild", "task-sealed")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !dao.created_sandbox("task-open", "task-grandchild")
+            .await
+            .unwrap()
     );
 }

@@ -9,8 +9,7 @@ use super::models::{CollectionRow, Record};
 use crate::record_access::{StoredLabel, narrowable_sql, narrowed_sql};
 use moatless_api_schemas::artifact::RecordWriter;
 use moatless_core::db::DbPool;
-use moatless_core::db::access_control::label_filter;
-use moatless_types::access_control::Clearance;
+use moatless_core::db::access_control::label_filter_in_loop;
 
 /// The `collection_records` columns a [`Record`] reads, named rather than `*`:
 /// a migration adding a column changes `*`'s result type under a replica's
@@ -48,7 +47,7 @@ pub trait RecordDao: Send + Sync {
         &self,
         scope_kind: &str,
         scope_id: &str,
-        reader: &Clearance,
+        reader: &crate::record_access::Reader,
     ) -> Result<Vec<CollectionRow>, sqlx::Error>;
     /// Save `data` under `key`, replacing the record already there but
     /// keeping its `created_at`.
@@ -149,7 +148,7 @@ const KEPT_CHANGES: i64 = 1000;
 /// The columns of a [`CollectionRow`], over `record_collections c`.
 /// A [`CollectionRow`]'s columns, its count and latest change taken over the
 /// records `label` admits: `TRUE` for every record, or a
-/// [`label_filter`] over `r.`.
+/// [`label_filter_in_loop`] over `r.`.
 fn collection_columns(label: &str) -> String {
     format!(
         "c.collection_id, c.scope_kind, c.scope_id, c.name, c.created_at, \
@@ -245,9 +244,9 @@ impl RecordDao for PgRecordDao {
         &self,
         scope_kind: &str,
         scope_id: &str,
-        reader: &Clearance,
+        reader: &crate::record_access::Reader,
     ) -> Result<Vec<CollectionRow>, sqlx::Error> {
-        let label = label_filter("r.", 3);
+        let label = label_filter_in_loop("r.", "c.", 3);
         let sql = format!(
             "SELECT {} FROM record_collections c \
              WHERE c.scope_kind = $1 AND c.scope_id = $2 ORDER BY c.name",
@@ -256,8 +255,9 @@ impl RecordDao for PgRecordDao {
         sqlx::query_as::<_, CollectionRow>(sqlx::AssertSqlSafe(sql))
             .bind(scope_kind)
             .bind(scope_id)
-            .bind(reader.enforced_reach())
-            .bind(reader.sealed_profile())
+            .bind(reader.clearance.enforced_reach())
+            .bind(reader.clearance.sealed_profile())
+            .bind(&reader.own_loop)
             .fetch_all(&self.0)
             .await
     }

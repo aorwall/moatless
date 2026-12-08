@@ -20,6 +20,7 @@ pub mod repositories;
 pub mod rewind;
 pub(crate) mod rewind_dao;
 pub mod routes;
+mod sandbox_intent_dao;
 pub mod schemas;
 pub mod service;
 pub(crate) mod settle_dao;
