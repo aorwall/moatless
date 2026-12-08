@@ -2,11 +2,18 @@
 //! `collection_record_changes`.
 
 use async_trait::async_trait;
+use sqlx::AssertSqlSafe;
 use sqlx::PgConnection;
 
 use super::models::{CollectionRow, Record};
 use moatless_api_schemas::artifact::RecordWriter;
 use moatless_core::db::DbPool;
+
+/// The `collection_records` columns a [`Record`] reads, named rather than `*`:
+/// a migration adding a column changes `*`'s result type under a replica's
+/// cached plans.
+const RECORD_COLUMNS: &str =
+    "collection_id, key, data, submitted_by, writer, created_at, updated_at";
 
 /// DAO trait for record collections and their records. Callers check access
 /// first: a collection carries its scope, not who may read it.
@@ -241,7 +248,7 @@ impl RecordDao for PgRecordDao {
     ) -> Result<Record, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
-        let record = sqlx::query_as::<_, Record>(
+        let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
             r#"INSERT INTO collection_records (collection_id, key, data, submitted_by, writer)
                VALUES ($1, $2, $3, $4, $5)
                ON CONFLICT (collection_id, key)
@@ -249,8 +256,8 @@ impl RecordDao for PgRecordDao {
                              submitted_by = EXCLUDED.submitted_by,
                              writer = EXCLUDED.writer,
                              updated_at = now()
-               RETURNING *"#,
-        )
+               RETURNING {RECORD_COLUMNS}"#
+        )))
         .bind(collection_id)
         .bind(key)
         .bind(data)
@@ -272,12 +279,12 @@ impl RecordDao for PgRecordDao {
     ) -> Result<Option<Record>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
-        let record = sqlx::query_as::<_, Record>(
+        let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
             r#"INSERT INTO collection_records (collection_id, key, data, submitted_by, writer)
                VALUES ($1, $2, $3, $4, $5)
                ON CONFLICT (collection_id, key) DO NOTHING
-               RETURNING *"#,
-        )
+               RETURNING {RECORD_COLUMNS}"#
+        )))
         .bind(collection_id)
         .bind(key)
         .bind(data)
@@ -303,13 +310,13 @@ impl RecordDao for PgRecordDao {
         // Strictly later than the `updated_at` it replaces, so two updates
         // whose transactions started in the same microsecond cannot both
         // match one `stored_at`.
-        let record = sqlx::query_as::<_, Record>(
+        let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
             r#"UPDATE collection_records
                SET data = $3,
                    updated_at = GREATEST(clock_timestamp(), updated_at + interval '1 microsecond')
                WHERE collection_id = $1 AND key = $2 AND updated_at = $4
-               RETURNING *"#,
-        )
+               RETURNING {RECORD_COLUMNS}"#
+        )))
         .bind(collection_id)
         .bind(key)
         .bind(data)
@@ -330,11 +337,11 @@ impl RecordDao for PgRecordDao {
     ) -> Result<Option<Record>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
-        let record = sqlx::query_as::<_, Record>(
+        let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
             r#"DELETE FROM collection_records
                WHERE collection_id = $1 AND key = $2 AND updated_at = $3
-               RETURNING *"#,
-        )
+               RETURNING {RECORD_COLUMNS}"#
+        )))
         .bind(collection_id)
         .bind(key)
         .bind(stored_at)
@@ -351,9 +358,9 @@ impl RecordDao for PgRecordDao {
         collection_id: &str,
         key: &str,
     ) -> Result<Option<Record>, sqlx::Error> {
-        sqlx::query_as::<_, Record>(
-            "SELECT * FROM collection_records WHERE collection_id = $1 AND key = $2",
-        )
+        sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
+            "SELECT {RECORD_COLUMNS} FROM collection_records WHERE collection_id = $1 AND key = $2"
+        )))
         .bind(collection_id)
         .bind(key)
         .fetch_optional(&self.0)
@@ -382,9 +389,9 @@ impl RecordDao for PgRecordDao {
     ) -> Result<Option<Record>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
-        let record = sqlx::query_as::<_, Record>(
-            "DELETE FROM collection_records WHERE collection_id = $1 AND key = $2 RETURNING *",
-        )
+        let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
+            "DELETE FROM collection_records WHERE collection_id = $1 AND key = $2 RETURNING {RECORD_COLUMNS}"
+        )))
         .bind(collection_id)
         .bind(key)
         .fetch_optional(&mut *tx)
@@ -401,12 +408,12 @@ impl RecordDao for PgRecordDao {
         since: Option<chrono::DateTime<chrono::Utc>>,
         prefix: Option<String>,
     ) -> Result<Vec<Record>, sqlx::Error> {
-        sqlx::query_as::<_, Record>(
-            r#"SELECT * FROM collection_records
+        sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
+            r#"SELECT {RECORD_COLUMNS} FROM collection_records
                WHERE collection_id = $1 AND ($2::timestamptz IS NULL OR updated_at > $2)
                  AND ($3::text IS NULL OR starts_with(key, $3))
-               ORDER BY updated_at, key"#,
-        )
+               ORDER BY updated_at, key"#
+        )))
         .bind(collection_id)
         .bind(since)
         .bind(prefix)
@@ -419,9 +426,9 @@ impl RecordDao for PgRecordDao {
         collection_id: &str,
         keys: &[String],
     ) -> Result<Vec<Record>, sqlx::Error> {
-        sqlx::query_as::<_, Record>(
-            "SELECT * FROM collection_records WHERE collection_id = $1 AND key = ANY($2)",
-        )
+        sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
+            "SELECT {RECORD_COLUMNS} FROM collection_records WHERE collection_id = $1 AND key = ANY($2)"
+        )))
         .bind(collection_id)
         .bind(keys)
         .fetch_all(&self.0)
