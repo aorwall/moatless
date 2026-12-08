@@ -7,6 +7,7 @@ use crate::memory::dao::MockMemoryDao;
 use crate::memory::models::{ScopeRef, SeenAt};
 use crate::task::models::Task;
 use crate::task::test_support::make_task_row;
+use moatless_types::access_control::ScopeContext;
 use moatless_types::memory::MemoryScope;
 use moatless_workspace_ports::{MockRepositoryReader, MockWorkspaceResolver};
 
@@ -102,6 +103,10 @@ fn preloading_task() -> Task {
     task
 }
 
+fn reader() -> ScopeContext {
+    ScopeContext::user("user-1")
+}
+
 fn seen(read_at: chrono::DateTime<Utc>, seen_at: Option<chrono::DateTime<Utc>>) -> SeenAt {
     SeenAt { read_at, seen_at }
 }
@@ -115,7 +120,7 @@ async fn changes_ask_only_for_what_another_task_wrote_since_the_seen_time() {
         .returning(move |_| Ok(seen(since, Some(since))));
     store
         .expect_preload()
-        .withf(move |scopes, keys, prefixes, changed, _| {
+        .withf(move |scopes, keys, prefixes, changed, _, _| {
             scopes
                 == [ScopeRef {
                     scope: MemoryScope::Loop,
@@ -127,9 +132,9 @@ async fn changes_ask_only_for_what_another_task_wrote_since_the_seen_time() {
                     .as_ref()
                     .is_some_and(|c| c.since == since && c.reader_task_id == "task-1")
         })
-        .returning(|_, _, _, _, _| Ok(vec![row("triage:SP-1", "loop", false)]));
+        .returning(|_, _, _, _, _, _| Ok(vec![row("triage:SP-1", "loop", false)]));
 
-    let read = preload_changes(&memories(store), &preloading_task(), true)
+    let read = preload_changes(&memories(store), &preloading_task(), true, &reader())
         .await
         .expect("read");
     let note = read.note.unwrap_or_default();
@@ -151,7 +156,7 @@ async fn a_first_or_fresh_read_has_no_note_but_a_time_to_stage() {
         store
             .expect_seen_at()
             .returning(move |_| Ok(seen(now, seen_at)));
-        let read = preload_changes(&memories(store), &preloading_task(), resumed)
+        let read = preload_changes(&memories(store), &preloading_task(), resumed, &reader())
             .await
             .expect("read");
         assert!(read.note.is_none());
@@ -168,9 +173,9 @@ async fn a_failed_read_is_an_error_not_an_empty_note() {
         .returning(move |_| Ok(seen(now, Some(now))));
     store
         .expect_preload()
-        .returning(|_, _, _, _, _| Err(sqlx::Error::PoolTimedOut));
+        .returning(|_, _, _, _, _, _| Err(sqlx::Error::PoolTimedOut));
     assert!(
-        preload_changes(&memories(store), &preloading_task(), true)
+        preload_changes(&memories(store), &preloading_task(), true, &reader())
             .await
             .is_err()
     );
@@ -179,7 +184,7 @@ async fn a_failed_read_is_an_error_not_an_empty_note() {
 #[tokio::test]
 async fn a_task_preloading_nothing_reads_nothing() {
     let task = make_task_row("task-1", "user-1");
-    let read = preload_changes(&memories(MockMemoryDao::new()), &task, true)
+    let read = preload_changes(&memories(MockMemoryDao::new()), &task, true, &reader())
         .await
         .expect("read");
     assert!(read.note.is_none() && read.read_at.is_none());
@@ -192,7 +197,7 @@ async fn a_task_without_a_loop_preloads_nothing() {
     let mut task = preloading_task();
     task.loop_id = None;
     assert!(
-        preload_index(&memories(MockMemoryDao::new()), &task)
+        preload_index(&memories(MockMemoryDao::new()), &task, &reader())
             .await
             .is_none()
     );

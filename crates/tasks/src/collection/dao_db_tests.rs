@@ -6,6 +6,7 @@ use super::{KEPT_CHANGES, PgRecordDao, RecordDao};
 use crate::artifact::dao::{ArtifactDao, PgArtifactDao};
 use crate::task::test_support::seed_bare_task;
 use moatless_api_schemas::artifact::RecordWriter;
+use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
 
 async fn reserve(dao: &PgArtifactDao, id: &str, slug: &str, title: &str) {
     dao.reserve_version(
@@ -98,13 +99,32 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
         .execute(&pool)
         .await
         .unwrap();
-    let listed = records.list_collections("loop", "loop-1").await.unwrap();
+    let listed = records
+        .list_collections("loop", "loop-1", &Clearance::Unnarrowed)
+        .await
+        .unwrap();
     assert_eq!(listed.len(), 1);
     assert_eq!(
         (listed[0].name.as_str(), listed[0].record_count),
         ("review-runs", 1)
     );
     assert!(listed[0].last_updated_at.is_some());
+    let sandbox = Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "sbx".to_string(),
+        isolation: Isolation::Trusted,
+        reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
+        feedback_read: false,
+        enforced: true,
+    });
+    let hidden = records
+        .list_collections("loop", "loop-1", &sandbox)
+        .await
+        .unwrap();
+    assert_eq!(
+        (hidden[0].record_count, hidden[0].last_updated_at),
+        (0, None),
+        "an enforced Sandbox counts no unresolved record"
+    );
     assert_eq!(
         records.record_heads(&["c-1".to_string()]).await.unwrap(),
         vec![("c-1".to_string(), 1)]

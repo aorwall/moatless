@@ -3,6 +3,8 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
+use moatless_core::db::access_control::label_filter;
+use moatless_types::access_control::Clearance;
 use sqlx::{AssertSqlSafe, PgConnection};
 
 use crate::record_access::{narrowable_sql, narrowed_sql};
@@ -43,7 +45,8 @@ macro_rules! visible {
 }
 
 /// DAO trait for memory persistence. Callers resolve and authorize scopes
-/// first: the tables carry no access-control columns.
+/// first: an entry's label columns narrow only the readers given a
+/// `Clearance`, never which scopes a caller reaches.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait MemoryDao: Send + Sync {
@@ -56,11 +59,14 @@ pub trait MemoryDao: Send + Sync {
         scopes: &[ScopeRef],
         key: &str,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
-    /// Unexpired entries in `scopes`, newest first, at most `filter.limit`.
+    /// Unexpired entries in `scopes` that `reader` reads, newest first, at
+    /// most `filter.limit`. The listings below narrow to `reader` before
+    /// their limit, as [`label_filter`] says.
     async fn list(
         &self,
         scopes: &[ScopeRef],
         filter: &ListFilter,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` matching `query` as a web-search
     /// expression, best match first.
@@ -69,6 +75,7 @@ pub trait MemoryDao: Send + Sync {
         scopes: &[ScopeRef],
         query: &str,
         limit: i64,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` whose key is one of `keys` or starts with
     /// one of `prefixes`, newest first, at most `limit`, narrowed by `changed`.
@@ -79,6 +86,7 @@ pub trait MemoryDao: Send + Sync {
         prefixes: &[String],
         changed: Option<ChangedSince>,
         limit: i64,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Record that `task_id` read each `(entry_id, version)`.
     async fn record_reads(&self, task_id: &str, reads: &[(String, i32)])
@@ -373,26 +381,31 @@ impl MemoryDao for PgMemoryDao {
         &self,
         scopes: &[ScopeRef],
         filter: &ListFilter,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        sqlx::query_as::<_, MemoryEntryRow>(concat!(
-            "SELECT ",
+        let label = label_filter("e.", 7);
+        let sql = format!(
+            "SELECT {} FROM memory_entries e WHERE {} AND {} \
+             AND ($3::text IS NULL OR starts_with(e.key, $3)) \
+             AND ($4::text IS NULL OR $4 = ANY(e.tags)) \
+             AND ($5::timestamptz IS NULL OR e.updated_at >= $5) \
+             ORDER BY e.updated_at DESC, e.key LIMIT $6",
             entry_columns!(),
-            " FROM memory_entries e WHERE ",
             visible!(),
-            " AND ($3::text IS NULL OR starts_with(e.key, $3))",
-            " AND ($4::text IS NULL OR $4 = ANY(e.tags))",
-            " AND ($5::timestamptz IS NULL OR e.updated_at >= $5)",
-            " ORDER BY e.updated_at DESC, e.key LIMIT $6"
-        ))
-        .bind(kinds)
-        .bind(ids)
-        .bind(&filter.prefix)
-        .bind(&filter.tag)
-        .bind(filter.updated_since)
-        .bind(filter.limit)
-        .fetch_all(&self.0)
-        .await
+            label.sql(),
+        );
+        sqlx::query_as::<_, MemoryEntryRow>(AssertSqlSafe(sql))
+            .bind(kinds)
+            .bind(ids)
+            .bind(&filter.prefix)
+            .bind(&filter.tag)
+            .bind(filter.updated_since)
+            .bind(filter.limit)
+            .bind(reader.enforced_reach())
+            .bind(reader.sealed_profile())
+            .fetch_all(&self.0)
+            .await
     }
 
     async fn search(
@@ -400,23 +413,28 @@ impl MemoryDao for PgMemoryDao {
         scopes: &[ScopeRef],
         query: &str,
         limit: i64,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        sqlx::query_as::<_, MemoryEntryRow>(concat!(
-            "SELECT ",
+        let label = label_filter("e.", 5);
+        let sql = format!(
+            "SELECT {} FROM memory_entries e WHERE {} AND {} \
+             AND e.search @@ websearch_to_tsquery('simple', $3) \
+             ORDER BY ts_rank(e.search, websearch_to_tsquery('simple', $3)) DESC, \
+             e.updated_at DESC LIMIT $4",
             entry_columns!(),
-            " FROM memory_entries e WHERE ",
             visible!(),
-            " AND e.search @@ websearch_to_tsquery('simple', $3)",
-            " ORDER BY ts_rank(e.search, websearch_to_tsquery('simple', $3)) DESC,",
-            " e.updated_at DESC LIMIT $4"
-        ))
-        .bind(kinds)
-        .bind(ids)
-        .bind(query)
-        .bind(limit)
-        .fetch_all(&self.0)
-        .await
+            label.sql(),
+        );
+        sqlx::query_as::<_, MemoryEntryRow>(AssertSqlSafe(sql))
+            .bind(kinds)
+            .bind(ids)
+            .bind(query)
+            .bind(limit)
+            .bind(reader.enforced_reach())
+            .bind(reader.sealed_profile())
+            .fetch_all(&self.0)
+            .await
     }
 
     async fn preload(
@@ -426,28 +444,33 @@ impl MemoryDao for PgMemoryDao {
         prefixes: &[String],
         changed: Option<ChangedSince>,
         limit: i64,
+        reader: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
         let (kinds, ids) = scope_arrays(scopes);
-        sqlx::query_as::<_, MemoryEntryRow>(concat!(
-            "SELECT ",
+        let label = label_filter("e.", 8);
+        let sql = format!(
+            "SELECT {} FROM memory_entries e WHERE {} AND {} \
+             AND (e.key = ANY($3) OR EXISTS ( \
+                 SELECT 1 FROM unnest($4::text[]) AS p(prefix) WHERE starts_with(e.key, p.prefix))) \
+             AND ($5::timestamptz IS NULL OR \
+                  (e.updated_at > $5 AND e.updated_by_task_id IS DISTINCT FROM $6)) \
+             ORDER BY e.updated_at DESC, e.key LIMIT $7",
             entry_columns!(),
-            " FROM memory_entries e WHERE ",
             visible!(),
-            " AND (e.key = ANY($3) OR EXISTS (",
-            "     SELECT 1 FROM unnest($4::text[]) AS p(prefix) WHERE starts_with(e.key, p.prefix)))",
-            " AND ($5::timestamptz IS NULL OR",
-            "      (e.updated_at > $5 AND e.updated_by_task_id IS DISTINCT FROM $6))",
-            " ORDER BY e.updated_at DESC, e.key LIMIT $7"
-        ))
-        .bind(kinds)
-        .bind(ids)
-        .bind(keys)
-        .bind(prefixes)
-        .bind(changed.as_ref().map(|c| c.since))
-        .bind(changed.map(|c| c.reader_task_id))
-        .bind(limit)
-        .fetch_all(&self.0)
-        .await
+            label.sql(),
+        );
+        sqlx::query_as::<_, MemoryEntryRow>(AssertSqlSafe(sql))
+            .bind(kinds)
+            .bind(ids)
+            .bind(keys)
+            .bind(prefixes)
+            .bind(changed.as_ref().map(|c| c.since))
+            .bind(changed.map(|c| c.reader_task_id))
+            .bind(limit)
+            .bind(reader.enforced_reach())
+            .bind(reader.sealed_profile())
+            .fetch_all(&self.0)
+            .await
     }
 
     async fn record_reads(

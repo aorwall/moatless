@@ -18,6 +18,7 @@ use crate::memory::preload::preload_index;
 use crate::task::fork::FORK_NAME_PREFIX;
 use crate::task::models::Task;
 use crate::task::relations::TaskRelations;
+use moatless_types::access_control::ScopeContext;
 use moatless_types::task::TaskRelationType;
 
 /// Parent identity and whether this task owes it a result.
@@ -334,7 +335,8 @@ async fn resolve_user_login(
 ///
 /// Loads the task's workspace and URL settings, then delegates to
 /// [`build_append_system_prompt`]; falls back to a minimal prompt if the
-/// workspace lookup fails or workspaces aren't wired.
+/// workspace lookup fails or workspaces aren't wired. `memories` carries
+/// the caller's context, whose clearance narrows the preloaded index.
 #[expect(clippy::too_many_arguments, reason = "one argument per prompt source")]
 pub async fn build_for_task(
     task_id: &str,
@@ -343,7 +345,7 @@ pub async fn build_for_task(
     parent_sources: Option<ParentSources<'_>>,
     users: Option<&dyn UserResolver>,
     config: Option<&Arc<Config>>,
-    memories: Option<&Memories>,
+    memories: Option<(&Memories, &ScopeContext)>,
     network_secrets: &[(String, Vec<String>)],
 ) -> String {
     let workspace = match (task, workspaces) {
@@ -405,7 +407,7 @@ pub async fn build_for_task(
     let frontend_url = config.map(|c| c.auth.frontend_url.as_str());
 
     let memory_index = match (task, memories) {
-        (Some(t), Some(m)) => preload_index(m, t).await,
+        (Some(t), Some((m, reader))) => preload_index(m, t, reader).await,
         _ => None,
     };
 

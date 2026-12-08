@@ -9,6 +9,8 @@ use super::models::{CollectionRow, Record};
 use crate::record_access::{StoredLabel, narrowable_sql, narrowed_sql};
 use moatless_api_schemas::artifact::RecordWriter;
 use moatless_core::db::DbPool;
+use moatless_core::db::access_control::label_filter;
+use moatless_types::access_control::Clearance;
 
 /// The `collection_records` columns a [`Record`] reads, named rather than `*`:
 /// a migration adding a column changes `*`'s result type under a replica's
@@ -40,11 +42,13 @@ pub trait RecordDao: Send + Sync {
         scope_id: &str,
         name: &str,
     ) -> Result<Option<CollectionRow>, sqlx::Error>;
-    /// The scope's collections by name.
+    /// The scope's collections by name, each counting only the records
+    /// `reader` admits.
     async fn list_collections(
         &self,
         scope_kind: &str,
         scope_id: &str,
+        reader: &Clearance,
     ) -> Result<Vec<CollectionRow>, sqlx::Error>;
     /// Save `data` under `key`, replacing the record already there but
     /// keeping its `created_at`.
@@ -143,11 +147,18 @@ pub trait RecordDao: Send + Sync {
 const KEPT_CHANGES: i64 = 1000;
 
 /// The columns of a [`CollectionRow`], over `record_collections c`.
-const COLLECTION_COLUMNS: &str = r#"c.collection_id, c.scope_kind, c.scope_id, c.name, c.created_at,
-       (SELECT count(*) FROM collection_records r WHERE r.collection_id = c.collection_id)
-           AS record_count,
-       (SELECT max(updated_at) FROM collection_records r WHERE r.collection_id = c.collection_id)
-           AS last_updated_at"#;
+/// A [`CollectionRow`]'s columns, its count and latest change taken over the
+/// records `label` admits: `TRUE` for every record, or a
+/// [`label_filter`] over `r.`.
+fn collection_columns(label: &str) -> String {
+    format!(
+        "c.collection_id, c.scope_kind, c.scope_id, c.name, c.created_at, \
+         (SELECT count(*) FROM collection_records r \
+          WHERE r.collection_id = c.collection_id AND {label}) AS record_count, \
+         (SELECT max(r.updated_at) FROM collection_records r \
+          WHERE r.collection_id = c.collection_id AND {label}) AS last_updated_at"
+    )
+}
 
 /// Log a record write to `key`. Call it first in the write's transaction: the
 /// row lock it takes on `record_collections` orders `seq` by commit, and
@@ -218,8 +229,9 @@ impl RecordDao for PgRecordDao {
         name: &str,
     ) -> Result<Option<CollectionRow>, sqlx::Error> {
         let sql = format!(
-            "SELECT {COLLECTION_COLUMNS} FROM record_collections c \
-             WHERE c.scope_kind = $1 AND c.scope_id = $2 AND c.name = $3"
+            "SELECT {} FROM record_collections c \
+             WHERE c.scope_kind = $1 AND c.scope_id = $2 AND c.name = $3",
+            collection_columns("TRUE")
         );
         sqlx::query_as::<_, CollectionRow>(sqlx::AssertSqlSafe(sql))
             .bind(scope_kind)
@@ -233,14 +245,19 @@ impl RecordDao for PgRecordDao {
         &self,
         scope_kind: &str,
         scope_id: &str,
+        reader: &Clearance,
     ) -> Result<Vec<CollectionRow>, sqlx::Error> {
+        let label = label_filter("r.", 3);
         let sql = format!(
-            "SELECT {COLLECTION_COLUMNS} FROM record_collections c \
-             WHERE c.scope_kind = $1 AND c.scope_id = $2 ORDER BY c.name"
+            "SELECT {} FROM record_collections c \
+             WHERE c.scope_kind = $1 AND c.scope_id = $2 ORDER BY c.name",
+            collection_columns(label.sql())
         );
         sqlx::query_as::<_, CollectionRow>(sqlx::AssertSqlSafe(sql))
             .bind(scope_kind)
             .bind(scope_id)
+            .bind(reader.enforced_reach())
+            .bind(reader.sealed_profile())
             .fetch_all(&self.0)
             .await
     }

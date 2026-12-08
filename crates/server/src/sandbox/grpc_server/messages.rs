@@ -272,6 +272,7 @@ pub(super) async fn get_pending_messages(
             memories,
             task,
             task_resume_session_id.is_some(),
+            &grant.ctx,
         )
         .await
         .unwrap_or_else(|e| {
@@ -595,7 +596,10 @@ pub(super) async fn get_system_prompt(
         }),
         service.handlers.as_ref().map(|h| h.user_logins.as_ref()),
         Some(&service.backend_config),
-        service.handlers.as_ref().map(|h| h.memories.as_ref()),
+        service
+            .handlers
+            .as_ref()
+            .map(|h| (h.memories.as_ref(), &grant.ctx)),
         &network_secrets,
     )
     .await;

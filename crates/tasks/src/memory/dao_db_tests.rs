@@ -4,10 +4,12 @@ use sqlx::PgPool;
 
 use super::{MemoryDao, PgMemoryDao};
 use crate::memory::models::{
-    ChangedSince, ClaimOutcome, ListFilter, PutEntry, PutOutcome, ScopeRef, TtlChange, Writer,
+    ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, PutEntry, PutOutcome, ScopeRef,
+    TtlChange, Writer,
 };
 use crate::record_access::StoredLabel;
 use crate::task::test_support::seed_bare_task;
+use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
 use moatless_types::memory::MemoryScope;
 
 fn loop_scope() -> ScopeRef {
@@ -165,11 +167,14 @@ async fn list_filters_by_prefix_and_search_matches_bodies(pool: PgPool) {
         limit: 10,
         ..ListFilter::default()
     };
-    let listed = dao.list(&[loop_scope()], &filter).await.expect("list");
+    let listed = dao
+        .list(&[loop_scope()], &filter, &Clearance::Unnarrowed)
+        .await
+        .expect("list");
     assert_eq!(listed.len(), 2);
 
     let hits = dao
-        .search(&[loop_scope()], "checkout", 10)
+        .search(&[loop_scope()], "checkout", 10, &Clearance::Unnarrowed)
         .await
         .expect("search");
     assert_eq!(
@@ -184,6 +189,7 @@ async fn list_filters_by_prefix_and_search_matches_bodies(pool: PgPool) {
             &["triage:".to_string()],
             None,
             10,
+            &Clearance::Unnarrowed,
         )
         .await
         .expect("preload");
@@ -215,6 +221,7 @@ async fn a_changed_preload_skips_older_entries_and_the_readers_own_writes(pool: 
             &["triage:".to_string()],
             Some(changed),
             10,
+            &Clearance::Unnarrowed,
         )
         .await
         .expect("preload");
@@ -440,4 +447,48 @@ async fn a_write_with_no_resolved_label_stays_unresolved(pool: PgPool) {
     let dao = PgMemoryDao(pool);
     let row = written(&dao, &entry("k", Some("s"), Some("v1"))).await;
     assert_eq!(row.label, StoredLabel::unresolved());
+}
+
+/// The clearance narrows in SQL, before the limit: a hidden entry takes no
+/// slot of an enforced Sandbox's page.
+#[sqlx::test]
+async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
+    seed_bare_task(&pool, "task-1", "open").await;
+    let dao = PgMemoryDao(pool);
+    let mut readable = entry("triage:z", Some("readable"), None);
+    readable.writer = Writer {
+        label: labelled("task-1", None),
+        ..writer("task-1")
+    };
+    written(&dao, &readable).await;
+    written(&dao, &entry("triage:0", Some("hidden"), Some("hidden"))).await;
+    let sandbox = Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "task-1".to_string(),
+        isolation: Isolation::Trusted,
+        reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
+        feedback_read: false,
+        enforced: true,
+    });
+    let filter = ListFilter {
+        limit: 1,
+        ..ListFilter::default()
+    };
+    let keys = |rows: Vec<MemoryEntryRow>| rows.into_iter().map(|r| r.key).collect::<Vec<_>>();
+    let listed = dao.list(&[loop_scope()], &filter, &sandbox).await;
+    assert_eq!(keys(listed.expect("list")), ["triage:z"]);
+    let found = dao
+        .search(&[loop_scope()], "readable or hidden", 1, &sandbox)
+        .await;
+    assert_eq!(keys(found.expect("search")), ["triage:z"]);
+    let preloaded = dao
+        .preload(
+            &[loop_scope()],
+            &[],
+            &["triage:".to_string()],
+            None,
+            1,
+            &sandbox,
+        )
+        .await;
+    assert_eq!(keys(preloaded.expect("preload")), ["triage:z"]);
 }

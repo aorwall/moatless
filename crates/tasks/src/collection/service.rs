@@ -165,7 +165,7 @@ pub async fn list_collections(
     let scope = scope_ref(ctx, &task, scope, WHAT)?;
     let rows = records
         .store
-        .list_collections(scope.scope.as_str(), &scope.id)
+        .list_collections(scope.scope.as_str(), &scope.id, &ctx.clearance)
         .await?;
     Ok(rows
         .iter()

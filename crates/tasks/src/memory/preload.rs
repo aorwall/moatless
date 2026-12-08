@@ -12,6 +12,7 @@ use super::models::{ChangedSince, MemoryEntryRow, decode_scope};
 use super::operations::Memories;
 use crate::scope_reach::loop_scope;
 use crate::task::models::Task;
+use moatless_types::access_control::ScopeContext;
 
 /// Most entries the index lists, so a broad prefix cannot flood the prompt.
 const MAX_PRELOAD_ENTRIES: usize = 100;
@@ -19,8 +20,15 @@ const MAX_PRELOAD_ENTRIES: usize = 100;
 /// The index for `task.memory_preload`, or `None` when it declares nothing or
 /// nothing matches. A failed read is logged and yields `None` rather than
 /// failing the prompt.
-pub async fn preload_index(memories: &Memories, task: &Task) -> Option<String> {
-    let rows = matching(memories, task, None)
+///
+/// `reader` is the context the Task's own Sandbox reads under, whose clearance
+/// narrows the index as any other memory listing.
+pub async fn preload_index(
+    memories: &Memories,
+    task: &Task,
+    reader: &ScopeContext,
+) -> Option<String> {
+    let rows = matching(memories, task, None, reader)
         .await
         .inspect_err(|e| {
             tracing::warn!(task_id = %task.task_id, error = %e, "memory preload failed");
@@ -45,6 +53,7 @@ pub async fn preload_changes(
     memories: &Memories,
     task: &Task,
     resumed: bool,
+    reader: &ScopeContext,
 ) -> Result<MemoryRead, sqlx::Error> {
     if task.memory_preload.is_empty() {
         return Ok(MemoryRead::default());
@@ -58,7 +67,7 @@ pub async fn preload_changes(
             };
             render(
                 CHANGES_HEADER,
-                &matching(memories, task, Some(changed)).await?,
+                &matching(memories, task, Some(changed), reader).await?,
             )
         }
         None => None,
@@ -91,12 +100,13 @@ async fn matching(
     memories: &Memories,
     task: &Task,
     changed: Option<ChangedSince>,
+    reader: &ScopeContext,
 ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
     let Some(scope) = loop_scope(task).filter(|_| !task.memory_preload.is_empty()) else {
         return Ok(Vec::new());
     };
     let (keys, prefixes) = split_patterns(&task.memory_preload);
-    memories
+    let rows = memories
         .store
         .preload(
             &[scope],
@@ -104,8 +114,10 @@ async fn matching(
             &prefixes,
             changed,
             (MAX_PRELOAD_ENTRIES + 1) as i64,
+            &reader.clearance,
         )
-        .await
+        .await?;
+    Ok(super::service::cleared(reader, rows))
 }
 
 /// `key*` patterns become prefixes; the rest are exact keys.

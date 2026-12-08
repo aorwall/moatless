@@ -188,7 +188,10 @@ pub async fn get(
             limit: MAX_PREFIX_GET,
             ..ListFilter::default()
         };
-        memories.store.list(&scopes, &filter).await?
+        memories
+            .store
+            .list(&scopes, &filter, &ctx.clearance)
+            .await?
     } else {
         validate_key(key)?;
         memories.store.find(&scopes, key).await?
@@ -214,8 +217,10 @@ fn sealed_elsewhere(key: &str) -> MemoryError {
     MemoryError::Conflict(format!("{key} is sealed on another profile"))
 }
 
-/// The rows `ctx`'s clearance reads.
-fn cleared(ctx: &ScopeContext, rows: Vec<MemoryEntryRow>) -> Vec<MemoryEntryRow> {
+/// The rows `ctx`'s clearance reads. A listing's SQL already narrowed to
+/// them, but `MemoryDao::find` is not narrowed in SQL: this filter is what
+/// hides `get`'s rows once the gate enforces.
+pub(crate) fn cleared(ctx: &ScopeContext, rows: Vec<MemoryEntryRow>) -> Vec<MemoryEntryRow> {
     let mut gate = moatless_core::clearance::RecordGate::new(ctx, "memory");
     rows.into_iter()
         .filter(|row| gate.admits(&row.entry_id, row.label.get()))
@@ -255,7 +260,13 @@ pub async fn list(
         updated_since,
         limit: clamp_limit(params.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT),
     };
-    let rows = cleared(ctx, memories.store.list(&scopes, &filter).await?);
+    let rows = cleared(
+        ctx,
+        memories
+            .store
+            .list(&scopes, &filter, &ctx.clearance)
+            .await?,
+    );
     Ok(rows.iter().map(summary_response).collect())
 }
 
@@ -276,7 +287,13 @@ pub async fn search(
     let task = readable_task(tasks, ctx, task_id).await?;
     let scopes = [scope_ref(ctx, &task, scope, "memory")?];
     let limit = clamp_limit(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-    let rows = cleared(ctx, memories.store.search(&scopes, query, limit).await?);
+    let rows = cleared(
+        ctx,
+        memories
+            .store
+            .search(&scopes, query, limit, &ctx.clearance)
+            .await?,
+    );
     Ok(rows.iter().map(summary_response).collect())
 }
 
