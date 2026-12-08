@@ -32,6 +32,7 @@ fn auth(user_id: &str) -> AuthUser {
         role: None,
         provider: Some("github".to_string()),
         task_id: None,
+        sandbox_id: None,
         is_agent_context: false,
     }
 }

@@ -193,6 +193,7 @@ mod tests {
             provider: Some("local".to_string()),
             role: Some(role.to_string()),
             task_id: None,
+            sandbox_id: None,
             is_agent_context: false,
         }
     }

@@ -370,6 +370,8 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         },
                         AuthMethod::UserToken,
                     );
+                    req.extensions_mut()
+                        .insert(moatless_types::auth::TokenSandbox(verified.sandbox_id));
                     return next.run(req).await;
                 }
                 Ok(Some(_)) => {

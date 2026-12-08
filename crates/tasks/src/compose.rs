@@ -232,6 +232,11 @@ impl TaskGraph {
         ))
     }
 
+    /// Each Task's stored Task access, as the gates and the backfill read it.
+    pub fn task_accesses(&self) -> crate::task::access::TaskAccesses {
+        crate::task::access::TaskAccesses::new(self.db.clone())
+    }
+
     /// The unclaimed-user-message predicate the desired-state reconciler reads.
     pub fn pending_work(&self) -> Arc<crate::ports::PendingWork> {
         Arc::new(crate::ports::PendingWork::new(self.db.clone()))
@@ -280,6 +285,7 @@ impl TaskGraph {
             files,
             self_echo,
             config,
+            access,
         } = inputs;
 
         let trajectories = Arc::new(Trajectories::new(PgTrajectoryDao(self.db.clone())));
@@ -297,6 +303,7 @@ impl TaskGraph {
                 starter,
                 joiner,
                 preflight,
+                access,
             )),
             message_send: Arc::new(MessageSendService::new(
                 self.messages.clone(),
@@ -372,6 +379,8 @@ pub struct TaskWorkflowInputs {
     pub files: Arc<Files>,
     pub self_echo: Arc<dyn SelfEchoGuard>,
     pub config: Arc<Config>,
+    /// Compiles each new Task's access.
+    pub access: Arc<dyn crate::task::access::AccessCompiler>,
 }
 
 /// The workflow services [`TaskGraph::assemble`] produces.

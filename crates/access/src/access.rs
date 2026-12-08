@@ -1,14 +1,24 @@
-//! The Task access value a sandbox carries.
+//! The Task access value a sandbox carries, and its stored form.
+
+use serde_json::{Value as Json, json};
+
+use crate::lever::Levers;
+
+/// The `version` of [`TaskAccess::to_stored`]'s encoding.
+const STORED_VERSION: u64 = 1;
 
 /// What one task may do.
 ///
 /// The fields are private so that no other crate can build or widen one; it
-/// comes only from [`TaskAccess::open`] or [`TaskAccess::of_profile`].
+/// comes only from [`TaskAccess::open`], [`TaskAccess::of_profile`],
+/// [`crate::compile`] or [`TaskAccess::from_stored`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TaskAccess {
     /// The Sandbox profile it was taken from, for [`crate::explain`].
     pub(crate) profile: Option<String>,
     pub(crate) sealed: Option<Sealed>,
+    /// Every lever's setting; unrestricted on a value no policy compiled.
+    pub(crate) levers: Levers,
 }
 
 /// What a sealed profile still lists.
@@ -35,6 +45,7 @@ impl TaskAccess {
         Self {
             profile: None,
             sealed: None,
+            levers: Levers::widest(),
         }
     }
 
@@ -49,11 +60,11 @@ impl TaskAccess {
             sealed: profile.sealed.then_some(Sealed {
                 service_proxy: profile.services,
             }),
+            levers: Levers::widest(),
         }
     }
 
-    /// The value's name in the decision log: `sealed` or `open`. Stands in
-    /// for the access hash until Task access is stored.
+    /// The value's name in the decision log: `sealed` or `open`.
     pub fn name(&self) -> &'static str {
         if self.sealed.is_some() {
             "sealed"
@@ -64,5 +75,83 @@ impl TaskAccess {
 
     pub fn is_sealed(&self) -> bool {
         self.sealed.is_some()
+    }
+
+    /// The Sandbox profile it was compiled or taken from.
+    pub fn profile(&self) -> Option<&str> {
+        self.profile.as_deref()
+    }
+
+    pub fn levers(&self) -> &Levers {
+        &self.levers
+    }
+
+    /// The JSON `tasks.access` holds.
+    pub fn to_stored(&self) -> Json {
+        json!({
+            "levers": self.levers.to_stored(),
+            "profile": self.profile,
+            "sealed": self.sealed.map(|s| json!({"serviceProxy": s.service_proxy})),
+            "version": STORED_VERSION,
+        })
+    }
+
+    /// Read [`Self::to_stored`]'s JSON back.
+    pub fn from_stored(stored: &Json) -> Result<TaskAccess, String> {
+        match stored.get("version").and_then(Json::as_u64) {
+            Some(STORED_VERSION) => {}
+            other => return Err(format!("stored access has version {other:?}, not 1")),
+        }
+        let profile = match stored.get("profile") {
+            None | Some(Json::Null) => None,
+            Some(Json::String(name)) => Some(name.clone()),
+            Some(_) => return Err("stored access names a profile that is not a string".into()),
+        };
+        let sealed = match stored.get("sealed") {
+            None | Some(Json::Null) => None,
+            Some(sealed) => Some(Sealed {
+                service_proxy: sealed
+                    .get("serviceProxy")
+                    .and_then(Json::as_bool)
+                    .ok_or("stored access is sealed without serviceProxy")?,
+            }),
+        };
+        let levers = Levers::from_stored(stored.get("levers").unwrap_or(&Json::Null))?;
+        Ok(TaskAccess {
+            profile,
+            sealed,
+            levers,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::lever::{LeverKey, Value};
+
+    fn sealed() -> TaskAccess {
+        TaskAccess::of_profile(Some(Profile {
+            name: "obs",
+            sealed: true,
+            services: true,
+        }))
+    }
+
+    #[test]
+    fn a_stored_access_reads_back_equal() {
+        let mut access = sealed();
+        let services = Value::parse(LeverKey::Services, &json!(["grafana"])).expect("parses");
+        access.levers.set(LeverKey::Services, services);
+        for access in [TaskAccess::open(), access] {
+            assert_eq!(TaskAccess::from_stored(&access.to_stored()), Ok(access));
+        }
+    }
+
+    #[test]
+    fn a_stored_access_of_another_version_is_refused() {
+        let mut stored = TaskAccess::open().to_stored();
+        stored["version"] = json!(2);
+        assert!(TaskAccess::from_stored(&stored).is_err());
     }
 }

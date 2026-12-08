@@ -166,6 +166,7 @@ impl AppState {
         // Durable admission is taken off the graph before `assemble` consumes
         // it; the relay `app.rs` spawns is composed from the same handle.
         let event_ingress = task_graph.event_ingress(events.clone());
+        let task_accesses = task_graph.task_accesses();
 
         // The tasks band assembles its own workflow services over the stores it
         // owns; this process supplies the foreign ports they read.
@@ -193,6 +194,10 @@ impl AppState {
             files: files.clone(),
             self_echo: own_events.clone(),
             config: config.clone(),
+            access: Arc::new(crate::task_access::PolicyCompiler::from_ports(
+                ports,
+                config.clone(),
+            )),
         });
 
         // Config-section ports, built once so a secret-bearing section is never
@@ -218,6 +223,7 @@ impl AppState {
             &config.sandbox.profiles,
             ports.sandbox_graph.sandbox_ingress(),
             workspace_resolver.clone(),
+            task_accesses,
         );
         let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(
             config.github_proxy_policy_mode,

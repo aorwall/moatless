@@ -435,6 +435,7 @@ impl Ports {
             &config.sandbox.profiles,
             self.sandbox_graph.sandbox_ingress(),
             self.workspace_resolver.clone(),
+            self.task_graph.task_accesses(),
         )
         .map(|accesses| accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>);
         moatless_identity::auth::Authentication::build(

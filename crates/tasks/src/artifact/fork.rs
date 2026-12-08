@@ -52,6 +52,7 @@ pub async fn fork<EvFut>(
     artifact_id: &str,
     version: &str,
     request: ForkArtifactRequest,
+    caller_sandbox: Option<String>,
     build_event_payload: impl FnOnce(Task) -> EvFut + Send,
 ) -> Result<ArtifactForkOutcome, ArtifactError>
 where
@@ -101,6 +102,7 @@ where
                 agent_mode: None,
                 effort: None,
                 skills: Vec::new(),
+                caller_sandbox,
             };
             let outcome = ports
                 .task_fork
@@ -121,6 +123,7 @@ where
                 ports.create.task_creation,
                 ports.create.message_send,
                 scope,
+                caller_sandbox,
                 workspace_id,
                 &row.title,
                 build_event_payload,
@@ -176,6 +179,7 @@ async fn create_task<EvFut>(
     task_creation: &TaskCreationService,
     message_send: Arc<MessageSendService>,
     scope: &ScopeContext,
+    caller_sandbox: Option<String>,
     workspace_id: String,
     title: &str,
     build_event_payload: impl FnOnce(Task) -> EvFut + Send,
@@ -208,7 +212,10 @@ where
         normalize,
         scope,
         &scope.user_id,
-        CreateTaskIntent::new(request),
+        CreateTaskIntent {
+            caller_sandbox,
+            ..CreateTaskIntent::new(request)
+        },
     )
     .await?;
     let outcome =

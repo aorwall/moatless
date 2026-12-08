@@ -44,6 +44,12 @@ pub struct CreateTaskIntent {
     /// The first message's uuid when the caller owns it — see
     /// [`crate::message::send::MessageSendService::send_message_flow`].
     pub first_message_uuid: Option<String>,
+    /// The Sandbox the caller's verified token names, `None` for a person;
+    /// see [`access_parent`].
+    pub caller_sandbox: Option<String>,
+    /// The Task whose access this one meets when the request names no parent:
+    /// a fork's source.
+    pub access_parent: Option<String>,
 }
 
 impl CreateTaskIntent {
@@ -54,6 +60,8 @@ impl CreateTaskIntent {
             task_id: None,
             provision: true,
             first_message_uuid: None,
+            caller_sandbox: None,
+            access_parent: None,
         }
     }
 }
@@ -359,6 +367,40 @@ async fn refuse_codex_without_credential(
     Ok(())
 }
 
+/// The Task whose stored access a new Task meets. A person's parent is the
+/// one `requested` names. A sandbox caller's is its own Task, whatever it
+/// names: the Task its Sandbox was created for, or one `requested` names on
+/// that Sandbox. Any other is refused, rather than let a sandbox create a
+/// Task as wide as one it does not run as.
+async fn access_parent(
+    tasks: &TaskCommands,
+    caller_sandbox: Option<&str>,
+    requested: Option<&str>,
+) -> Result<Option<String>, TaskError> {
+    let Some(sandbox) = caller_sandbox else {
+        return Ok(requested.map(str::to_string));
+    };
+    let Some(requested) = requested.filter(|r| *r != sandbox) else {
+        return Ok(Some(sandbox.to_string()));
+    };
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "compares the named parent's Sandbox to the caller's; nothing is returned"
+    )]
+    let system = ScopeContext::system();
+    let on_sandbox = tasks
+        .find_by_id(requested, &system)
+        .await?
+        .and_then(|task| task.sandbox_id);
+    if on_sandbox.as_deref() == Some(sandbox) {
+        Ok(Some(requested.to_string()))
+    } else {
+        Err(TaskError::Forbidden(format!(
+            "a sandbox may name only a Task on its own Sandbox as the parent, not {requested}"
+        )))
+    }
+}
+
 /// Turn a create request into the normalised form the creation service takes.
 /// Repository, access and scope resolution lives here, apart from
 /// [`create_task`]; a caller needing only that stops here.
@@ -382,9 +424,19 @@ pub async fn normalize(
         task_id,
         provision,
         first_message_uuid,
+        caller_sandbox,
+        access_parent: named_access_parent,
     } = intent;
     let agent_profile = validate_agent_profile(req.agent_profile.as_deref(), req.model.as_deref())?;
 
+    let access_parent = access_parent(
+        tasks,
+        caller_sandbox.as_deref(),
+        req.parent_task_id
+            .as_deref()
+            .or(named_access_parent.as_deref()),
+    )
+    .await?;
     let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req).await?;
     let workspace = workspaces
         .describe(scope_ctx, &workspace_id)
@@ -487,6 +539,7 @@ pub async fn normalize(
         memory_preload: Vec::new(),
         agent_properties: req.agent_properties.clone(),
         skills: req.skills.clone(),
+        access_parent,
         parent: req.parent_task_id.as_deref().map(|p| CreatedByParent {
             parent_task_id: p.to_string(),
             context: serde_json::json!({ "via": "create_task_request" }),

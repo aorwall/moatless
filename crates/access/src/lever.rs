@@ -515,6 +515,93 @@ impl Levers {
     pub fn meet(&self, other: &Levers) -> Levers {
         Levers(KEYS.map(|k| self.get(k).meet(other.get(k))))
     }
+
+    /// Every lever by path, in the stored encoding [`Levers::from_stored`]
+    /// reads: a level's name, `"any"` or a sorted list, a limit in its unit
+    /// (`null` unlimited), and repositories as a word or `{"patterns": …}`.
+    pub(crate) fn to_stored(&self) -> Json {
+        Json::Object(
+            LeverKey::all()
+                .map(|k| (k.path().to_string(), stored(k, self.get(k))))
+                .collect(),
+        )
+    }
+
+    /// Read [`Levers::to_stored`]'s encoding back; a lever it lacks is at its
+    /// narrowest, so a newer lever never reads as granted.
+    pub(crate) fn from_stored(json: &Json) -> Result<Levers, String> {
+        let Json::Object(map) = json else {
+            return Err("stored levers are not a map".to_string());
+        };
+        let mut levers = Levers::narrowest();
+        for (path, value) in map {
+            let key = LeverKey::at(path).ok_or_else(|| format!("`{path}` is not a lever"))?;
+            let value = unstored(key, value).map_err(|e| format!("`{path}` {e}"))?;
+            levers.set(key, value);
+        }
+        Ok(levers)
+    }
+}
+
+fn stored(key: LeverKey, value: &Value) -> Json {
+    let names = |n: &BTreeSet<String>| Json::Array(n.iter().cloned().map(Json::String).collect());
+    match value {
+        Value::Level(_) => Json::String(value.level_name(key).unwrap_or_default().to_string()),
+        Value::Set(Names::Any) => Json::String("any".to_string()),
+        Value::Set(Names::Only(n)) => names(n),
+        Value::Limit(n) => n.map_or(Json::Null, Json::from),
+        Value::Repositories(r) => match r {
+            Repositories::Patterns { lists, registered } => serde_json::json!({
+                "patterns": lists.iter().map(names).collect::<Vec<_>>(),
+                "registered": registered,
+            }),
+            Repositories::None => Json::from("none"),
+            Repositories::Workspace => Json::from("workspace"),
+            Repositories::Registered => Json::from("registered"),
+            Repositories::Any => Json::from("any"),
+        },
+    }
+}
+
+fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
+    let set = |items: &Vec<Json>| -> Result<BTreeSet<String>, String> {
+        items
+            .iter()
+            .map(|i| {
+                i.as_str()
+                    .map(str::to_string)
+                    .ok_or("lists a non-name".to_string())
+            })
+            .collect()
+    };
+    match (key.kind(), json) {
+        (Kind::Set(_), Json::String(any)) if any == "any" => Ok(Value::Set(Names::Any)),
+        (Kind::Set(_), Json::Array(items)) => Ok(Value::Set(Names::Only(set(items)?))),
+        (Kind::Limit(_), Json::Null) => Ok(Value::Limit(None)),
+        (Kind::Limit(_), Json::Number(n)) => n
+            .as_u64()
+            .map(|n| Value::Limit(Some(n)))
+            .ok_or("is not a count".to_string()),
+        (Kind::Repositories, Json::Object(o)) => match (o.get("patterns"), o.get("registered")) {
+            (Some(Json::Array(lists)), Some(Json::Bool(registered))) if !lists.is_empty() => lists
+                .iter()
+                .map(|l| {
+                    l.as_array()
+                        .ok_or("is not a list".to_string())
+                        .and_then(set)
+                })
+                .collect::<Result<_, _>>()
+                .map(|lists| {
+                    Value::Repositories(Repositories::Patterns {
+                        lists,
+                        registered: *registered,
+                    })
+                }),
+            _ => Err("is not patterns with `registered`".to_string()),
+        },
+        (Kind::Level(_) | Kind::Repositories, Json::String(_)) => Value::parse(key, json),
+        _ => Err("is not a stored setting".to_string()),
+    }
 }
 
 #[cfg(test)]
@@ -637,6 +724,22 @@ mod tests {
     }
 
     #[test]
+    fn every_sample_setting_reads_back_from_its_stored_form() {
+        for key in LeverKey::all() {
+            let mut values = samples(key);
+            if key == LeverKey::Repositories {
+                values.push(
+                    repositories(json!(["github.com/acme/*"]))
+                        .meet(&repositories(json!("registered"))),
+                );
+            }
+            for value in values {
+                assert_eq!(unstored(key, &stored(key, &value)), Ok(value), "{key:?}");
+            }
+        }
+    }
+
+    #[test]
     fn every_kinds_meet_is_commutative_idempotent_associative_and_bounded() {
         for key in LeverKey::all() {
             let values = samples(key);
@@ -687,5 +790,27 @@ mod tests {
         ] {
             assert!(Value::parse(key, &raw).is_err(), "{raw}");
         }
+    }
+
+    #[test]
+    fn every_setting_survives_the_stored_encoding() {
+        let mut levers = Levers::widest().meet(&Levers::narrowest());
+        assert_eq!(Levers::from_stored(&levers.to_stored()), Ok(levers.clone()));
+        levers = Levers::widest();
+        levers.set(
+            LeverKey::Services,
+            parse(LeverKey::Services, json!(["grafana"])),
+        );
+        levers.set(LeverKey::Cpu, parse(LeverKey::Cpu, json!("500m")));
+        levers.set(
+            LeverKey::Repositories,
+            parse(LeverKey::Repositories, json!(["github.com/example/*"])),
+        );
+        let stored = levers.to_stored();
+        assert_eq!(stored["budget.cpu"], json!(500));
+        assert_eq!(stored["services"], json!(["grafana"]));
+        assert_eq!(Levers::from_stored(&stored), Ok(levers));
+        let narrowest = Levers::from_stored(&json!({})).expect("empty map");
+        assert_eq!(narrowest, Levers::narrowest());
     }
 }

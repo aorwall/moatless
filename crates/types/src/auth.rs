@@ -473,6 +473,12 @@ pub struct AuthIdentity {
     pub provider: String,
 }
 
+/// The Sandbox a verified `X-User-Token` names, injected alongside
+/// [`AuthIdentity`] for [`AuthMethod::UserToken`]. Unlike `X-Task-Id`, the
+/// caller cannot choose it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TokenSandbox(pub String);
+
 /// Which credential the middleware accepted, injected alongside
 /// [`AuthIdentity`].
 ///

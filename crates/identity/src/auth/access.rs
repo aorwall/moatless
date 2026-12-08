@@ -3,6 +3,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use moatless_types::user::DeclaredUser;
 use moka::future::Cache;
 use uuid::Uuid;
 
@@ -49,6 +50,17 @@ impl UserAccess {
         let access = self.declared.access(keys.iter().map(String::as_str));
         self.cache.insert(*user_id, access).await;
         Ok(access)
+    }
+
+    /// The `auth.users` entry `user_id` is declared by, if any, and whether
+    /// it holds a built-in admin's key.
+    pub async fn entry(&self, user_id: &Uuid) -> Result<(Option<DeclaredUser>, bool), sqlx::Error> {
+        let keys = self.users.sign_in_keys(user_id).await?;
+        let keys = || keys.iter().map(String::as_str);
+        Ok((
+            self.declared.entry(keys()).cloned(),
+            self.declared.is_built_in(keys()),
+        ))
     }
 
     /// The access of each of `user_ids`, read in one query.

@@ -307,11 +307,17 @@ pub struct ForkRequest {
     pub effort: Option<String>,
     /// Skills to activate for the first turn.
     pub skills: Vec<String>,
+    /// See [`CreateTaskIntent::caller_sandbox`].
+    pub caller_sandbox: Option<String>,
 }
 
 impl ForkRequest {
     /// The fork the HTTP endpoint asks for, under an id minted here.
-    pub fn minted(source_task_id: &str, req: ForkTaskRequest) -> Self {
+    pub fn minted(
+        source_task_id: &str,
+        req: ForkTaskRequest,
+        caller_sandbox: Option<String>,
+    ) -> Self {
         Self {
             source_task_id: source_task_id.to_string(),
             new_task_id: None,
@@ -327,6 +333,7 @@ impl ForkRequest {
             agent_mode: req.agent_mode,
             effort: req.effort,
             skills: req.skills,
+            caller_sandbox,
         }
     }
 }
@@ -486,6 +493,8 @@ impl TaskForkService {
                     task_id: Some(fork_task_id.clone()),
                     provision: true,
                     first_message_uuid: None,
+                    caller_sandbox: request.caller_sandbox.clone(),
+                    access_parent: Some(source_task_id.to_string()),
                 },
             )
             .await?;

@@ -1016,7 +1016,7 @@ async fn insert_task_refuses_a_task_with_no_workspace(pool: PgPool) {
     task.workspace_id = None;
 
     let error = store_over(&pool)
-        .insert_task(&task, &SandboxPlacement::default())
+        .insert_task(&task, &SandboxPlacement::default(), None)
         .await
         .expect_err("a task with no workspace is refused");
     assert!(

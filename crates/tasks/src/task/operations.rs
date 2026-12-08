@@ -52,8 +52,9 @@ impl TaskCommands {
         &self,
         row: &Task,
         placement: &super::models::SandboxPlacement,
+        access: Option<moatless_access::TaskAccess>,
     ) -> Result<(), sqlx::Error> {
-        self.store.insert_task(row, placement).await
+        self.store.insert_task(row, placement, access).await
     }
 
     /// See [`TaskDao::delete_errored_empty_task`].

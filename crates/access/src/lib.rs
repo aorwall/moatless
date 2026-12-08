@@ -7,6 +7,7 @@
 //! dependency, and the `access-purity` architecture rule keeps it that way.
 
 mod access;
+mod compile;
 mod decide;
 mod explain;
 mod lever;
@@ -15,6 +16,7 @@ mod policies;
 mod policy;
 
 pub use access::{Profile, TaskAccess};
+pub use compile::{CompileError, OutsideParent, Source, compile, outside_parent};
 pub use decide::{DECISION_LOG, Lever, Permit, Refusal, decide};
 pub use explain::{Explained, explain};
 pub use lever::{LeverKey, Levers, Names, Repositories, Value};

@@ -17,6 +17,7 @@ use moatless_types::task::TaskSubType;
 
 use crate::message::error::MessageError;
 use crate::tag::dao::TagDao;
+use crate::task::access::{AccessCompileError, AccessCompiler, AccessSubject, Compiled};
 use crate::task::dao::TaskDao;
 use crate::task::error::TaskError;
 use crate::task::fork::TaskForkDao;
@@ -94,6 +95,9 @@ pub struct NewTaskRequest {
     /// child sharing its parent's checkout is also cut at the parent's head; see
     /// `TaskCreationService::continue_parent_session`.
     pub parent: Option<CreatedByParent>,
+    /// The Task whose stored access this one meets: `parent`'s, a fork's
+    /// source, or a sandbox caller's own; see `service::access_parent`.
+    pub access_parent: Option<String>,
     /// Set when this Task is a fork. Records the `forked_from` relation, and
     /// the `task_forks` row when the parent had a session to branch — both
     /// written after insert, before the first message reads them.
@@ -197,6 +201,10 @@ pub enum TaskCreationError {
     FirstMessageCleanup { message: String, cleanup: String },
     #[error("{message}")]
     Preflight { message: String },
+    /// The policies the Task meets allow it no Sandbox profile. Raised before
+    /// anything is inserted.
+    #[error("{0}")]
+    AccessRefused(String),
     #[error("failed to generate a unique short id")]
     ShortId,
     #[error(transparent)]
@@ -221,6 +229,7 @@ impl From<TaskCreationError> for TaskError {
                 TaskError::Internal(format!("{message}; cleanup failed: {cleanup}"))
             }
             TaskCreationError::Preflight { message } => TaskError::Preflight(message),
+            TaskCreationError::AccessRefused(message) => TaskError::Forbidden(message),
             TaskCreationError::ShortId => {
                 TaskError::Internal("Failed to generate unique short ID".to_string())
             }
@@ -250,6 +259,7 @@ pub struct TaskCreationService {
     starter: Arc<dyn SandboxStarter>,
     joiner: Arc<dyn SandboxJoiner>,
     preflight: Arc<dyn PreflightPort>,
+    access: Arc<dyn AccessCompiler>,
 }
 
 impl TaskCreationService {
@@ -270,6 +280,7 @@ impl TaskCreationService {
         starter: Arc<dyn SandboxStarter>,
         joiner: Arc<dyn SandboxJoiner>,
         preflight: Arc<dyn PreflightPort>,
+        access: Arc<dyn AccessCompiler>,
     ) -> Self {
         Self {
             tasks,
@@ -284,6 +295,7 @@ impl TaskCreationService {
             starter,
             joiner,
             preflight,
+            access,
         }
     }
 
@@ -396,13 +408,32 @@ impl TaskCreationService {
             }
         }
 
+        let compiled = self
+            .access
+            .compile(&AccessSubject {
+                task_id: task_id.clone(),
+                workspace_id: req.workspace_id.clone(),
+                owner_user_id: row.owner_user_id.clone(),
+                run_as_user_id: row.run_as_user_id.clone(),
+                loop_id: row.loop_id.clone(),
+                parent_task_id: req.access_parent.clone(),
+                public: row.visibility == Visibility::Public,
+            })
+            .await
+            .map_err(|e| match e {
+                AccessCompileError::Refused(reason) => TaskCreationError::AccessRefused(reason),
+                AccessCompileError::Store(e) => TaskCreationError::Store(e),
+            })?;
+
         // Preflight. On failure persist the row as `Error` and publish a
         // sandbox error event (the `start_task` pattern) so the task surfaces as
         // errored rather than silently proceeding; then surface the typed error.
         if let Err(e) = self.preflight.validate(&row, repo.as_ref()).await {
             tracing::warn!(task_id = %task_id, error = %e, "Task creation preflight failed");
             row.status = TaskStatus::Error;
-            self.tasks.insert_task(&row, &req.sandbox_placement).await?;
+            self.tasks
+                .insert_task(&row, &req.sandbox_placement, Some(compiled.access.clone()))
+                .await?;
             self.publish_sandbox_error(&task_id, &e.user_message, &e.detail, PREFLIGHT_FAILED)
                 .await;
             return Err(TaskCreationError::Preflight {
@@ -410,7 +441,10 @@ impl TaskCreationService {
             });
         }
 
-        self.tasks.insert_task(&row, &req.sandbox_placement).await?;
+        self.tasks
+            .insert_task(&row, &req.sandbox_placement, Some(compiled.access.clone()))
+            .await?;
+        log_profile_change(&task_id, &compiled);
         // `insert_task` writes the Sandbox row for a request that named none,
         // under the task's own id. Carry it back onto the in-memory row: the
         // create response and the `task.created` event are built from this row,
@@ -749,6 +783,21 @@ impl TaskCreationService {
                 )
                 .await;
         }
+    }
+}
+
+/// The decision-log line for a Task whose compiled profile is not the one
+/// today's rules pick, which its sandbox still runs on.
+fn log_profile_change(task_id: &str, compiled: &Compiled) {
+    if compiled.access.profile() != compiled.today.as_deref() {
+        tracing::info!(
+            target: moatless_access::DECISION_LOG,
+            task_id,
+            compiled_profile = compiled.access.profile(),
+            today_profile = compiled.today.as_deref(),
+            sealed = compiled.access.is_sealed(),
+            "Compiled Task access picks another profile than today's rules"
+        );
     }
 }
 

@@ -95,6 +95,8 @@ pub struct AuthUser {
     pub role: Option<String>,
     pub provider: Option<String>,
     pub task_id: Option<String>,
+    /// The Sandbox the verified `X-User-Token` names; `None` for a person.
+    pub sandbox_id: Option<String>,
     /// True when this request was authenticated via the sandbox-issued
     /// `X-User-Token` JWT (i.e. came from inside a sandbox pod, on behalf of
     /// the agent's CLI). Used to mark feedback rows as `source = 'agent'`.
@@ -144,12 +146,18 @@ where
                 parts.extensions.get::<AuthMethod>(),
                 Some(AuthMethod::UserToken)
             );
+            let sandbox_id = parts
+                .extensions
+                .get::<moatless_types::auth::TokenSandbox>()
+                .filter(|_| is_agent_context)
+                .map(|s| s.0.clone());
             return Ok(AuthUser {
                 user_id: identity.user_id,
                 login: identity.login.clone(),
                 role: Some(identity.role.as_str().to_string()),
                 provider: Some(identity.provider.clone()),
                 task_id,
+                sandbox_id,
                 is_agent_context,
             });
         }
@@ -184,6 +192,7 @@ where
                 role: None,
                 provider: Some("user-token".to_string()),
                 task_id,
+                sandbox_id: Some(verified.sandbox_id),
                 is_agent_context: true,
             });
         }

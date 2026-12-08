@@ -99,7 +99,7 @@ async fn insert_task_writes_the_sandbox_row_from_the_task(pool: PgPool) {
     row.branch = Some("feature/x".to_string());
     row.headless = true;
     store_over(&pool)
-        .insert_task(&row, &SandboxPlacement::default())
+        .insert_task(&row, &SandboxPlacement::default(), None)
         .await
         .unwrap();
 
@@ -132,7 +132,7 @@ async fn the_workspace_run_as_account_outranks_the_task_owner(pool: PgPool) {
     seed_bare_task(&pool, "seed", "open").await;
     let dao = store_over(&pool);
 
-    dao.insert_task(&task_row("t1"), &SandboxPlacement::default())
+    dao.insert_task(&task_row("t1"), &SandboxPlacement::default(), None)
         .await
         .unwrap();
     assert_eq!(
@@ -145,7 +145,9 @@ async fn the_workspace_run_as_account_outranks_the_task_owner(pool: PgPool) {
         "no workspace account: the owner of the work"
     );
 
-    dao.insert_task(&task_row("t2"), &bot_9()).await.unwrap();
+    dao.insert_task(&task_row("t2"), &bot_9(), None)
+        .await
+        .unwrap();
     assert_eq!(
         sandbox_shape(&pool, "t2")
             .await
@@ -167,7 +169,7 @@ async fn the_task_run_as_account_outranks_the_workspace(pool: PgPool) {
 
     let mut row = task_row("t1");
     row.run_as_user_id = Some("bot-3".to_string());
-    dao.insert_task(&row, &bot_9()).await.unwrap();
+    dao.insert_task(&row, &bot_9(), None).await.unwrap();
 
     assert_eq!(
         sandbox_shape(&pool, "t1")
@@ -195,7 +197,7 @@ async fn the_placement_reaches_the_sandbox_row(pool: PgPool) {
     seed_bare_task(&pool, "seed", "open").await;
     let dao = store_over(&pool);
 
-    dao.insert_task(&task_row("t1"), &SandboxPlacement::default())
+    dao.insert_task(&task_row("t1"), &SandboxPlacement::default(), None)
         .await
         .unwrap();
     assert_eq!(sandbox_placement(&pool, "t1").await, (None, false));
@@ -208,7 +210,9 @@ async fn the_placement_reaches_the_sandbox_row(pool: PgPool) {
         stop_when_done: true,
         workspace_run_as_user_id: None,
     };
-    dao.insert_task(&task_row("t2"), &placement).await.unwrap();
+    dao.insert_task(&task_row("t2"), &placement, None)
+        .await
+        .unwrap();
     assert_eq!(
         sandbox_placement(&pool, "t2").await,
         (
@@ -346,14 +350,14 @@ async fn a_message_on_a_task_that_never_ran_keeps_the_sandbox(pool: PgPool) {
 async fn joining_a_sandbox_writes_no_second_row(pool: PgPool) {
     seed_bare_task(&pool, "seed", "open").await;
     let dao = store_over(&pool);
-    dao.insert_task(&task_row("t1"), &SandboxPlacement::default())
+    dao.insert_task(&task_row("t1"), &SandboxPlacement::default(), None)
         .await
         .unwrap();
 
     let mut joiner = task_row("t2");
     joiner.sandbox_id = Some("t1".to_string());
     joiner.checkout_mode = Some(CheckoutMode::Shared);
-    dao.insert_task(&joiner, &SandboxPlacement::default())
+    dao.insert_task(&joiner, &SandboxPlacement::default(), None)
         .await
         .unwrap();
 

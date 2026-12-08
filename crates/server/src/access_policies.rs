@@ -94,6 +94,7 @@ mod tests {
             role: Some(role.into()),
             provider: None,
             task_id: None,
+            sandbox_id: None,
             is_agent_context: false,
         }
     }

@@ -397,6 +397,7 @@ impl ThreadCommandSink for AppStateCommands {
                     effort: fork.effort,
                     // T3 has no skill picker of its own.
                     skills: Vec::new(),
+                    caller_sandbox: None,
                 },
                 |_| async { serde_json::Value::Null },
             )

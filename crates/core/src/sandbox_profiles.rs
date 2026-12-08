@@ -273,15 +273,18 @@ impl SandboxProfiles {
     /// The Task access a Workspace whose `workspaces` entry names `profile`
     /// gives its tasks. A role default is never sealed, so it reads as open.
     pub fn task_access(&self, profile: Option<&str>) -> moatless_access::TaskAccess {
-        moatless_access::TaskAccess::of_profile(profile.and_then(|name| {
-            let (name, profile) = self.profiles.get_key_value(name)?;
-            let zone = profile.zone.as_ref();
-            Some(moatless_access::Profile {
-                name,
-                sealed: zone.is_some_and(|z| z.sealed),
-                services: zone.is_some_and(|z| z.relay_upstream.is_some()),
-            })
-        }))
+        moatless_access::TaskAccess::of_profile(profile.and_then(|name| self.facts(name)))
+    }
+
+    /// What Task access reads of the profile `name`; `None` when undefined.
+    pub fn facts(&self, name: &str) -> Option<moatless_access::Profile<'_>> {
+        let (name, profile) = self.profiles.get_key_value(name)?;
+        let zone = profile.zone.as_ref();
+        Some(moatless_access::Profile {
+            name,
+            sealed: zone.is_some_and(|z| z.sealed),
+            services: zone.is_some_and(|z| z.relay_upstream.is_some()),
+        })
     }
 
     /// Every profile, by name.

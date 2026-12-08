@@ -48,6 +48,7 @@ fn auth() -> AuthUser {
         role: None,
         provider: None,
         task_id: None,
+        sandbox_id: None,
         is_agent_context: false,
     }
 }

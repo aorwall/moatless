@@ -403,6 +403,7 @@ pub async fn fork_artifact(
         &artifact_id,
         &version,
         req,
+        auth.sandbox_id.clone(),
         move |task| async move {
             match task_presenter.enrich_task(&task, &user_id).await {
                 Ok(resp) => serde_json::json!({ "task": resp }),

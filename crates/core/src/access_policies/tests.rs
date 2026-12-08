@@ -324,3 +324,19 @@ fn access_policies_with_no_policy_or_no_account_to_take_one_fail_the_load() {
         "{err}"
     );
 }
+
+#[test]
+fn a_workspace_id_finds_its_entry_and_an_undeclared_one_takes_the_defaults() {
+    let values = values(&[]);
+    let policies = load_with(&values, None).expect("loads");
+    assert_eq!(
+        policies.workspace_policy_of(&values.workspaces, "ws_prod-logs"),
+        "compatibility:workspace:prod-logs"
+    );
+    for id in ["ws_repo_1", "ws_unlisted"] {
+        assert_eq!(
+            policies.workspace_policy_of(&values.workspaces, id),
+            WORKSPACE_DEFAULT_COMPATIBILITY
+        );
+    }
+}

@@ -275,6 +275,47 @@ impl CommitIdentity for UserDirectory {
     }
 }
 
+/// What Task access reads of one account: its `auth.users` entry, if any,
+/// whether it is an active platform admin, and whether it is a built-in one.
+#[derive(Debug, Clone)]
+pub struct AccountDeclaration {
+    pub entry: Option<moatless_types::user::DeclaredUser>,
+    pub admin: bool,
+    pub built_in: bool,
+}
+
+impl UserDirectory {
+    /// See [`AccountDeclaration`]; `None` for a reference no account has,
+    /// including one that is not a uuid, such as the `system` sentinel.
+    pub async fn declaration(
+        &self,
+        user_id: &str,
+    ) -> Result<Option<AccountDeclaration>, StoreError> {
+        if user_id.parse::<Uuid>().is_err() {
+            return Ok(None);
+        }
+        let Some(user) = self.actor(user_id).await? else {
+            return Ok(None);
+        };
+        let context = || format!("read the declaration of {user_id}");
+        let access = self
+            .access
+            .of(&user.id)
+            .await
+            .map_err(|e| StoreError::with_source(context(), e))?;
+        let (entry, built_in) = self
+            .access
+            .entry(&user.id)
+            .await
+            .map_err(|e| StoreError::with_source(context(), e))?;
+        Ok(Some(AccountDeclaration {
+            entry,
+            admin: access.is_active() && access.is_admin(),
+            built_in,
+        }))
+    }
+}
+
 /// The `provider_tokens` table, narrowed to the access tokens an agent harness
 /// runs with.
 pub struct HarnessTokens {
@@ -566,5 +607,18 @@ impl AdapterAppReader for AdapterApps {
             }),
             _ => None,
         })
+    }
+}
+
+#[cfg(test)]
+mod declaration_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn a_reference_that_is_not_a_uuid_has_no_declaration() {
+        let users = user_directory_over_bot_users(HashMap::new());
+        for id in ["system", "user-1"] {
+            assert!(users.declaration(id).await.expect("not an error").is_none());
+        }
     }
 }

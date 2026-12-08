@@ -68,5 +68,8 @@ test-support = []
 # Tests against a real Postgres (`DATABASE_URL`): baseline adoption and lock waits.
 db-tests = []
 
+[dev-dependencies]
+tracing-subscriber = { workspace = true }
+
 [lints]
 workspace = true

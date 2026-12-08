@@ -312,6 +312,7 @@ pub fn grpc_service(
         &config.sandbox.profiles,
         ports.sandbox_graph.sandbox_ingress(),
         ports.workspace_resolver.clone(),
+        ports.task_graph.task_accesses(),
     ));
 
     BackendSandboxServiceImpl {

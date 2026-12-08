@@ -1,15 +1,15 @@
 use crate::workspace::Workspace;
 use crate::{
-    Violation, access_purity, adapter_boundaries, admin_fence, agent_id_literal, agents_md_budget,
-    agents_symlink, annotations, band_order, base_surface, clippy_fence, closed_dependency_list,
-    composition_root, conversation_writer, declaration_only_roots, dependency_privacy,
-    deployment_identifiers, duplicate_comment_prose, duplicate_constant_value, duplicate_names,
-    env_read_owner, file_size, floor_type_admission, manifest_inheritance, migration_contract,
-    module_names, persistence_export, persistence_sql_location, port_admission, process_exit,
-    provider_kind_branch, reqwest_default, route_coverage, route_registration,
-    row_stays_with_query, session_line_parsing, single_implementation_trait, sqlx_test_migrations,
-    store_privacy, table_ownership, token_owner, transport_direction, vendor_crate_owner,
-    vendor_type_export, wildcard_projection,
+    Violation, access_column_owner, access_purity, adapter_boundaries, admin_fence,
+    agent_id_literal, agents_md_budget, agents_symlink, annotations, band_order, base_surface,
+    clippy_fence, closed_dependency_list, composition_root, conversation_writer,
+    declaration_only_roots, dependency_privacy, deployment_identifiers, duplicate_comment_prose,
+    duplicate_constant_value, duplicate_names, env_read_owner, file_size, floor_type_admission,
+    manifest_inheritance, migration_contract, module_names, persistence_export,
+    persistence_sql_location, port_admission, process_exit, provider_kind_branch, reqwest_default,
+    route_coverage, route_registration, row_stays_with_query, session_line_parsing,
+    single_implementation_trait, sqlx_test_migrations, store_privacy, table_ownership, token_owner,
+    transport_direction, vendor_crate_owner, vendor_type_export, wildcard_projection,
 };
 use anyhow::{Context, Result};
 
@@ -78,6 +78,7 @@ rules!(
     provider_kind_branch => "Only the source-control drivers and `server::compose` branch on the provider kind.",
     wildcard_projection => "Production SQL names its projected columns rather than `*`.",
     access_purity => "The access crate depends on nothing outside its closed list.",
+    access_column_owner => "Only task creation and its backfill write a Task's stored access.",
     admin_fence => "Only the identity crate builds an admin `ScopeContext`.",
     token_owner => "Only `SandboxCallers` verifies a sandbox's task token.",
     route_coverage => "Every route and gRPC call a sandbox reaches has a route-table entry.",

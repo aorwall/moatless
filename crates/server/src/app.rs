@@ -410,6 +410,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         if let Some(activation) = &ports.declared_loops {
             activation.apply().await;
         }
+        // After activation, since a compile reads each Loop's policy.
+        let compiler =
+            crate::task_access::PolicyCompiler::from_ports(&ports, Arc::new(config.clone()));
+        let cancel = cancel.clone();
+        tokio::spawn(async move {
+            tokio::select! {
+                () = cancel.cancelled() => {}
+                () = crate::task_access::backfill(compiler) => {}
+            }
+        });
     }
     // After activation, which may have just replaced a person's run-as.
     ports.loop_run_as_check.check().await?;

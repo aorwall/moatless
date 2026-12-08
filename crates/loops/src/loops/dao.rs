@@ -893,6 +893,17 @@ impl LoopDao {
         .map(|row| row.map(LoopAgentChoice::from))
     }
 
+    /// The policy the Loop's LOOP.md names; `None` when it names none or the
+    /// Loop has no config.
+    pub async fn policy(&self, loop_id: &str) -> Result<Option<String>, sqlx::Error> {
+        let policy: Option<Option<String>> =
+            sqlx::query_scalar("SELECT policy FROM loop_configs WHERE loop_id = $1")
+                .bind(loop_id)
+                .fetch_optional(&self.db)
+                .await?;
+        Ok(policy.flatten())
+    }
+
     /// Resolve the `LoopSpawnConfig` for a schedule firing.
     pub async fn find_loop_spawn_config(
         &self,

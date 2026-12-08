@@ -812,10 +812,13 @@ _Avoid_: conflating with `OAuth scope` (a permission grant) — always qualify t
 
 **Task access**:
 What one task may do, as a value `moatless_access::decide` reads: each gate
-maps a request to an **Operation** and asks it. Today it is `sealed` when the
-task's Workspace names a **Sandbox profile** whose **Egress zone** is sealed,
-and `open` otherwise. A sealed task reaches its own task, `/llm`, its Task and
-Loop memory, the messages it answers and its zone's services, and nothing else.
+maps a request to an **Operation** and asks it. Task creation compiles it once,
+as the meet of every **Access policy** the Task meets, and stores it in
+`tasks.access`. A gate reads the stored value of the Sandbox's founding Task,
+else the Workspace's profile. It is `sealed` when its
+**Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
+task reaches its own task, `/llm`, its Task and Loop memory, the messages it
+answers and its zone's services, and nothing else.
 _Avoid_: access profile, permissions
 
 **Lever**:

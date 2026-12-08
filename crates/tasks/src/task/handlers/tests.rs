@@ -297,6 +297,7 @@ async fn delete_closes_task_before_lifecycle_remove() {
             role: None,
             provider: None,
             task_id: None,
+            sandbox_id: None,
             is_agent_context: false,
         },
         Path("task-1".to_string()),

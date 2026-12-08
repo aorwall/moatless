@@ -1,4 +1,5 @@
-//! The Task access of a Sandbox, read from its Workspace's Sandbox profile.
+//! The Task access of a Sandbox: its founding Task's stored access, else,
+//! until that Task is compiled, its Workspace's Sandbox profile.
 
 use std::sync::Arc;
 
@@ -7,6 +8,7 @@ use moatless_access::{Operation, TaskAccess};
 use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
+use moatless_tasks::task::access::TaskAccesses;
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
 use moka::future::Cache;
@@ -23,6 +25,10 @@ pub(crate) struct SandboxAccesses {
     /// `sandbox_id` to `workspace_id`. Never stale: a Sandbox keeps its
     /// Workspace for life.
     workspace_of: Cache<String, String>,
+    stored: TaskAccesses,
+    /// `sandbox_id` to its stored access. Never stale: only creation and the
+    /// backfill write it, each once, so only a found value is cached.
+    compiled: Cache<String, TaskAccess>,
 }
 
 impl SandboxAccesses {
@@ -32,6 +38,7 @@ impl SandboxAccesses {
         profiles: &SandboxProfiles,
         sandboxes: Arc<SandboxIngress>,
         workspaces: Arc<dyn WorkspaceResolver>,
+        stored: TaskAccesses,
     ) -> Option<Arc<Self>> {
         profiles.zones().any(|(_, zone)| zone.sealed).then(|| {
             Arc::new(Self {
@@ -39,6 +46,8 @@ impl SandboxAccesses {
                 sandboxes,
                 workspaces,
                 workspace_of: Cache::builder().max_capacity(10_000).build(),
+                stored,
+                compiled: Cache::builder().max_capacity(10_000).build(),
             })
         })
     }
@@ -51,10 +60,37 @@ impl SandboxAccesses {
             .task_access(workspace.and_then(|w| w.profile).as_deref()))
     }
 
+    /// The stored access of `sandbox_id`'s founding Task; `None` before it is
+    /// compiled, or when it cannot be read, which the caller then answers
+    /// from the Workspace's profile.
+    async fn stored(&self, sandbox_id: &str) -> Option<TaskAccess> {
+        if let Some(access) = self.compiled.get(sandbox_id).await {
+            return Some(access);
+        }
+        match self.stored.of_sandbox(sandbox_id).await {
+            Ok(Some(access)) => {
+                self.compiled
+                    .insert(sandbox_id.to_string(), access.clone())
+                    .await;
+                Some(access)
+            }
+            Ok(None) => None,
+            Err(error) => {
+                warn!(%error, sandbox_id, "Could not read the sandbox's stored Task access");
+                None
+            }
+        }
+    }
+
     /// Writes the decision-log line for `operation` by `scope`. Refuses
     /// nothing: the sealed lockdown is log-only for one release.
     pub(crate) async fn log(&self, gate: &'static str, scope: &SandboxScope, operation: Operation) {
-        let access = match self.of_workspace(&scope.workspace).await {
+        let stored = self.stored(&scope.sandbox).await;
+        let access = match stored {
+            Some(access) => Ok(access),
+            None => self.of_workspace(&scope.workspace).await,
+        };
+        let access = match access {
             Ok(access) => access,
             Err(error) => {
                 warn!(%error, gate, sandbox_id = %scope.sandbox, "Could not read the sandbox's Task access");
@@ -104,6 +140,9 @@ impl SandboxAccesses {
 #[async_trait]
 impl SandboxAccessReader for SandboxAccesses {
     async fn access(&self, sandbox_id: &str) -> Result<TaskAccess, SandboxAccessError> {
+        if let Some(access) = self.stored(sandbox_id).await {
+            return Ok(access);
+        }
         if let Some(workspace_id) = self.workspace_of.get(sandbox_id).await {
             return Ok(self.of_workspace(&workspace_id).await?);
         }

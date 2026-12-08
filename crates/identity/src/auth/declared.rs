@@ -133,6 +133,13 @@ impl DeclaredUsers {
         }
     }
 
+    /// Whether one of `keys` is a built-in admin's: the bootstrap admin or
+    /// the `TEST_API_KEY` user.
+    pub fn is_built_in<'a>(&self, keys: impl IntoIterator<Item = &'a str>) -> bool {
+        keys.into_iter()
+            .any(|key| self.built_in_admins.iter().any(|k| k == key))
+    }
+
     /// Whether `key` may sign in for the first time.
     pub fn admits(&self, key: &str) -> bool {
         self.access([key]).is_active()

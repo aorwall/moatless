@@ -301,6 +301,7 @@ async fn sync_config_binds_a_loop_to_a_declared_workspace(pool: PgPool) {
         role: Some("admin".to_string()),
         provider: Some("github".to_string()),
         task_id: None,
+        sandbox_id: None,
         is_agent_context: false,
     };
     let response = moatless_backend::repository_sync::handlers::sync_config(

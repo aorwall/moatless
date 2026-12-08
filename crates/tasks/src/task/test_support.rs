@@ -73,7 +73,7 @@ fn tasks(pool: &DbPool) -> PgTaskDao {
 /// Insert a Task and the Sandbox row task creation writes beside it.
 pub async fn seed_task(pool: &DbPool, row: &Task) -> Result<(), sqlx::Error> {
     tasks(pool)
-        .insert_task(row, &crate::task::models::SandboxPlacement::default())
+        .insert_task(row, &crate::task::models::SandboxPlacement::default(), None)
         .await
 }
 

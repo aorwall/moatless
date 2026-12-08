@@ -2,6 +2,7 @@ use super::*;
 use std::sync::Mutex;
 
 use crate::tag::dao::MockTagDao;
+use crate::task::access::MockAccessCompiler;
 use crate::task::dao::MockTaskDao;
 use crate::task::relations::MockTaskRelationDao;
 use crate::task::repositories::MockTaskRepositoryDao;
@@ -74,6 +75,7 @@ fn sample_request() -> NewTaskRequest {
         agent_properties: Default::default(),
         skills: vec![],
         parent: None,
+        access_parent: None,
         related_to: None,
         forked_from: None,
         first_message: None,
@@ -167,7 +169,20 @@ fn service_with(
         Arc::new(starter),
         Arc::new(joiner),
         preflight,
+        open_access(),
     )
+}
+
+/// A compiler that gives every Task open access on today's profile.
+fn open_access() -> Arc<dyn AccessCompiler> {
+    let mut access = MockAccessCompiler::new();
+    access.expect_compile().returning(|_| {
+        Ok(Compiled {
+            access: moatless_access::TaskAccess::open(),
+            today: None,
+        })
+    });
+    Arc::new(access)
 }
 
 /// A declared Workspace `id` with nothing set.
@@ -202,9 +217,9 @@ async fn happy_path_inserts_open_row_and_publishes_created_event() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.status == TaskStatus::Open)
+        .withf(|row, _, _| row.status == TaskStatus::Open)
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().times(1).returning(|_| Ok(()));
 
@@ -236,9 +251,9 @@ async fn the_persisted_and_returned_rows_carry_the_requested_workspace() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.workspace_id.as_deref() == Some(WORKSPACE))
+        .withf(|row, _, _| row.workspace_id.as_deref() == Some(WORKSPACE))
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
 
@@ -268,9 +283,9 @@ async fn a_task_defaults_to_ownership_by_its_creator() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.owner_user_id.as_deref() == Some("bot1"))
+        .withf(|row, _, _| row.owner_user_id.as_deref() == Some("bot1"))
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
 
@@ -293,14 +308,14 @@ async fn a_loop_task_keeps_its_creator_and_reporter_without_changing_the_authori
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| {
+        .withf(|row, _, _| {
             row.created_by.as_deref() == Some("bot1")
                 && row.reporter_user_id.as_deref() == Some("user1")
                 && row.owner_user_id.as_deref() == Some("user1")
                 && row.loop_id.as_deref() == Some("loop1")
         })
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
     let svc = service(
@@ -330,9 +345,9 @@ async fn task_creation_persists_requested_model_on_the_task() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.model.as_deref() == Some("claude-opus-4-6"))
+        .withf(|row, _, _| row.model.as_deref() == Some("claude-opus-4-6"))
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
 
@@ -355,7 +370,10 @@ async fn first_message_is_sent_before_provisioning() {
 
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
 
     let mut starter = MockStarter::new();
     let start_order = Arc::clone(&order);
@@ -402,7 +420,10 @@ async fn first_message_is_sent_before_provisioning() {
 async fn a_refused_first_message_deletes_the_task_and_never_provisions() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     tasks
         .expect_delete_inserted_task()
         .times(1)
@@ -439,7 +460,10 @@ async fn a_refused_first_message_deletes_the_task_and_never_provisions() {
 async fn a_first_message_that_failed_after_persisting_marks_the_task_errored() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     tasks.expect_delete_inserted_task().never();
     tasks
         .expect_update_status_if_not_closed()
@@ -479,7 +503,10 @@ async fn a_first_message_that_failed_after_persisting_marks_the_task_errored() {
 async fn a_refused_first_message_after_a_deferred_join_still_deletes_the_task() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     tasks
         .expect_delete_inserted_task()
         .times(1)
@@ -520,7 +547,10 @@ async fn a_refused_first_message_after_a_deferred_join_still_deletes_the_task() 
 async fn a_refused_first_message_after_a_join_marks_the_task_errored() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     tasks.expect_delete_inserted_task().never();
     tasks
         .expect_update_status_if_not_closed()
@@ -561,9 +591,9 @@ async fn preflight_failure_marks_errored_publishes_error_event_and_skips_provisi
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.status == TaskStatus::Error)
+        .withf(|row, _, access| row.status == TaskStatus::Error && access.is_some())
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().never();
 
@@ -600,9 +630,9 @@ async fn provision_failure_still_succeeds_and_publishes_sandbox_error() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.status == TaskStatus::Open)
+        .withf(|row, _, _| row.status == TaskStatus::Open)
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter
         .expect_start()
@@ -642,7 +672,10 @@ async fn short_id_retries_on_collision() {
         .times(1)
         .in_sequence(&mut seq)
         .returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
 
@@ -672,9 +705,9 @@ async fn a_supplied_task_id_is_used_verbatim() {
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| row.task_id == "3f1c9d42-0a7e-4b19-8c55-11d2ab6e7f30")
+        .withf(|row, _, _| row.task_id == "3f1c9d42-0a7e-4b19-8c55-11d2ab6e7f30")
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().returning(|_| Ok(()));
 
@@ -704,7 +737,10 @@ async fn a_supplied_task_id_is_used_verbatim() {
 async fn provisioning_is_skipped_when_the_request_does_not_ask_for_it() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
     starter.expect_start().never();
 
@@ -736,12 +772,12 @@ async fn shared_sandbox_create_joins_before_first_message_and_skips_provisioning
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
     tasks
         .expect_insert_task()
-        .withf(|row, _| {
+        .withf(|row, _, _| {
             row.sandbox_id.as_deref() == Some("sandbox-1")
                 && row.checkout_mode == Some(CheckoutMode::Shared)
         })
         .times(1)
-        .returning(|_, _| Ok(()));
+        .returning(|_, _, _| Ok(()));
 
     let mut starter = MockStarter::new();
     starter.expect_start().never();
@@ -811,7 +847,7 @@ async fn create_child_with(
 ) {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().returning(|_, _| Ok(()));
+    tasks.expect_insert_task().returning(|_, _, _| Ok(()));
     tasks
         .expect_find_by_id()
         .withf(|task_id, _| task_id == "parent-1")
@@ -887,7 +923,10 @@ async fn shared_sandbox_join_failure_cleans_up_before_first_message() {
     let order = Arc::new(Mutex::new(Vec::new()));
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     let cleanup_order = Arc::clone(&order);
     tasks
         .expect_delete_inserted_task()
@@ -952,7 +991,10 @@ async fn shared_sandbox_join_not_ready_starts_the_shared_sandbox() {
     let order = Arc::new(Mutex::new(Vec::new()));
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     // A deferred join never cleans up the inserted task.
     tasks.expect_delete_inserted_task().never();
 
@@ -1039,7 +1081,10 @@ async fn checkout_mode_without_sandbox_id_is_rejected_before_persistence() {
 async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
     let mut tasks = MockTaskDao::new();
     tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().times(1).returning(|_, _| Ok(()));
+    tasks
+        .expect_insert_task()
+        .times(1)
+        .returning(|_, _, _| Ok(()));
     let mut repos = MockRepositoryReader::new();
     repos
         .expect_describe()
@@ -1086,6 +1131,7 @@ async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
         Arc::new(MockStarter::new()),
         Arc::new(joiner_never()),
         preflight_ok(),
+        open_access(),
     );
     let mut req = sample_request();
     req.provision = false;
@@ -1118,6 +1164,7 @@ async fn a_workspace_no_entry_declares_is_refused_before_persistence() {
         Arc::new(MockStarter::new()),
         Arc::new(joiner_never()),
         preflight_ok(),
+        open_access(),
     );
     let err = svc
         .create(sample_request(), empty_payload, no_message)
@@ -1127,4 +1174,88 @@ async fn a_workspace_no_entry_declares_is_refused_before_persistence() {
         err,
         TaskCreationError::BadRequest(msg) if msg.contains("does not exist")
     ));
+}
+
+#[tokio::test]
+async fn a_task_whose_policies_allow_no_profile_is_refused_before_persistence() {
+    let mut tasks = MockTaskDao::new();
+    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+    tasks.expect_insert_task().never();
+    let mut starter = MockStarter::new();
+    starter.expect_start().never();
+    let mut svc = service(
+        tasks,
+        starter,
+        joiner_never(),
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut access = MockAccessCompiler::new();
+    access
+        .expect_compile()
+        .returning(|_| Err(AccessCompileError::Refused("no Sandbox profile".into())));
+    svc.access = Arc::new(access);
+
+    let err = svc
+        .create(sample_request(), empty_payload, no_message)
+        .await
+        .expect_err("refused");
+    assert!(matches!(err, TaskCreationError::AccessRefused(m) if m == "no Sandbox profile"));
+}
+
+#[tokio::test]
+async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
+    let mut tasks = MockTaskDao::new();
+    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+    let sealed = moatless_access::TaskAccess::of_profile(Some(moatless_access::Profile {
+        name: "obs",
+        sealed: true,
+        services: false,
+    }));
+    let expected = sealed.clone();
+    tasks
+        .expect_insert_task()
+        .withf(move |_, _, access| *access == Some(expected.clone()))
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+    let mut starter = MockStarter::new();
+    starter.expect_start().returning(|_| Ok(()));
+    let mut relations = MockTaskRelationDao::new();
+    relations.expect_insert().returning(|_| Ok(()));
+    let mut svc = service_with(
+        tasks,
+        joiner_never(),
+        relations,
+        crate::task::fork::MockTaskForkDao::new(),
+        starter,
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut access = MockAccessCompiler::new();
+    access
+        .expect_compile()
+        .withf(|s| {
+            s.owner_user_id.as_deref() == Some("user1")
+                && s.parent_task_id.as_deref() == Some("parent-1")
+                && s.workspace_id == WORKSPACE
+                && !s.public
+        })
+        .times(1)
+        .returning(move |_| {
+            Ok(Compiled {
+                access: sealed.clone(),
+                today: Some("obs".into()),
+            })
+        });
+    svc.access = Arc::new(access);
+
+    let mut req = sample_request();
+    req.parent = Some(CreatedByParent {
+        parent_task_id: "parent-1".into(),
+        context: serde_json::json!({}),
+    });
+    req.access_parent = Some("parent-1".into());
+    svc.create(req, empty_payload, no_message)
+        .await
+        .expect("creation succeeds");
 }

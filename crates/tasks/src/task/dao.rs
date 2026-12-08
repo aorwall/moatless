@@ -99,12 +99,14 @@ pub(crate) trait TaskDao: Send + Sync {
         task_id: &str,
         ctx: &ScopeContext,
     ) -> Result<Option<Task>, sqlx::Error>;
-    /// Insert a task. `row.workspace_id` must be set: every Task runs in a
-    /// Workspace, and the Sandbox row written alongside it is keyed on that id.
+    /// Insert a task, with its compiled `access` in the same transaction.
+    /// `row.workspace_id` must be set: every Task runs in a Workspace, and the
+    /// Sandbox row written alongside it is keyed on that id.
     async fn insert_task(
         &self,
         row: &Task,
         placement: &SandboxPlacement,
+        access: Option<moatless_access::TaskAccess>,
     ) -> Result<(), sqlx::Error>;
     /// Undo an `insert_task` whose creation then failed: removes the
     /// just-created Task and its rows, never the Sandbox row — it belongs to
@@ -386,6 +388,7 @@ impl TaskDao for PgTaskDao {
         &self,
         row: &Task,
         placement: &SandboxPlacement,
+        access: Option<moatless_access::TaskAccess>,
     ) -> Result<(), sqlx::Error> {
         // The column is nullable for rows written before workspaces existed, so
         // the invariant is enforced here rather than by the schema.
@@ -485,6 +488,9 @@ impl TaskDao for PgTaskDao {
         .bind(sqlx::types::Json(&row.agent_properties))
         .execute(&mut *tx)
         .await?;
+        if let Some(access) = &access {
+            super::stored_access_dao::store_access(&mut *tx, &row.task_id, access).await?;
+        }
 
         // A conversation coming into existence is a listing change. Last, after
         // the `tasks` insert — `record_change`'s "call this last".
