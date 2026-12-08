@@ -35,6 +35,7 @@ uuid = { workspace = true, features = ["v4", "v5", "serde"] }
 # Percent-encoding for outbound provider URLs.
 urlencoding = { workspace = true }
 
+moatless-access = { workspace = true }
 moatless-adapter-model = { workspace = true, features = ["postgres", "http"] }
 moatless-api-schemas = { workspace = true, features = ["openapi"] }
 moatless-ports = { workspace = true, features = ["openapi"] }

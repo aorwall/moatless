@@ -8,12 +8,26 @@
 use std::sync::Arc;
 
 use chrono::Utc;
+use moatless_access::{Operation, Place, SourceControlCapability};
 use moatless_adapter_model::binding::BindScope;
 use moatless_adapter_model::error::AdapterError;
+use moatless_core::decision_log::SandboxCaller;
 use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
 use moatless_types::loops::SubscriptionMatch;
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key};
+use moatless_types::source_control::PullRequestRef;
 
 use crate::bindings::dao::{LoopRecentTaskRow, PgTaskBindingDao, TaskBindingInfo};
+
+/// Whether `a` and `b` name one pull request; owner and repository match in
+/// any case, as the hosts do.
+fn names_one_pull_request(a: &PullRequestRef, b: &PullRequestRef) -> bool {
+    a.provider == b.provider
+        && a.number == b.number
+        && a.host.eq_ignore_ascii_case(&b.host)
+        && a.owner.eq_ignore_ascii_case(&b.owner)
+        && a.repo.eq_ignore_ascii_case(&b.repo)
+}
 
 /// The Binding lifecycle over the private `task_bindings` store.
 pub struct Bindings {
@@ -66,6 +80,46 @@ impl Bindings {
     /// Every Binding a Task carries, oldest first.
     pub async fn for_task(&self, task_id: &str) -> Result<Vec<TaskBinding>, sqlx::Error> {
         self.store.find_by_task_id(task_id).await
+    }
+
+    /// Whether `task_id` holds an active Binding on `pull_request`, by either
+    /// key form [`moatless_types::pull_request_key`] reads.
+    pub async fn holds_pull_request(
+        &self,
+        task_id: &str,
+        pull_request: &PullRequestRef,
+    ) -> Result<bool, sqlx::Error> {
+        Ok(self.for_task(task_id).await?.iter().any(|b| {
+            b.active
+                && b.subject_kind == PULL_REQUEST_SUBJECT_KIND
+                && parse_pull_request_key(&b.subject_key)
+                    .is_some_and(|held| names_one_pull_request(&held, pull_request))
+        }))
+    }
+
+    /// Logs, as `gate`, whether a Sealed `caller` writes to a pull request it
+    /// holds; a Trusted caller costs no lookup. The verdict is not enforced.
+    pub async fn log_pull_request_write(
+        &self,
+        caller: Option<&SandboxCaller>,
+        gate: &'static str,
+        pull_request: &PullRequestRef,
+    ) {
+        let Some(caller) = caller.filter(|c| c.access.is_sealed()) else {
+            return;
+        };
+        let own = self
+            .holds_pull_request(&caller.sandbox_id, pull_request)
+            .await
+            .unwrap_or_else(|e| {
+                tracing::warn!(error = %e, gate, "pull request ownership lookup failed");
+                false
+            });
+        let _ = caller.decide_at(
+            gate,
+            Operation::SourceControlWrite(SourceControlCapability::PullRequests),
+            Place::PullRequest { own },
+        );
     }
 
     /// The Binding that joins one Task to one subject.
@@ -328,5 +382,30 @@ impl Bindings {
     /// return how many changed. Idempotent: a second call reports 0.
     pub async fn deactivate_for_task(&self, task_id: &str) -> Result<u64, sqlx::Error> {
         self.store.deactivate_by_task(task_id).await
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use moatless_types::source_control::{GITHUB_HOST, SourceControlProviderKind};
+
+    fn widgets(number: u64) -> PullRequestRef {
+        PullRequestRef {
+            provider: SourceControlProviderKind::Github,
+            host: GITHUB_HOST.to_string(),
+            owner: "Acme".to_string(),
+            repo: "Widgets".to_string(),
+            number,
+        }
+    }
+
+    #[test]
+    fn a_held_key_in_either_form_names_the_pull_request_in_any_case() {
+        for key in ["github:github.com/acme/widgets#7", "acme/widgets#7"] {
+            let held = parse_pull_request_key(key).unwrap();
+            assert!(names_one_pull_request(&held, &widgets(7)), "{key}");
+            assert!(!names_one_pull_request(&held, &widgets(8)), "{key}");
+        }
     }
 }

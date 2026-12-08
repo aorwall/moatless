@@ -4019,6 +4019,7 @@ dependencies = [
  "futures",
  "http-body-util",
  "metrics",
+ "moatless-access",
  "moatless-adapter-model",
  "moatless-api-schemas",
  "moatless-core",

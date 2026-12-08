@@ -29,10 +29,16 @@ pub async fn run(
     args: Vec<String>,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if let Some(sub) = forge_subcommand(&args)
-        && let Ok(Origin::Forge(repo)) = origin(client).await
-    {
-        return forge::run(client, cfg, &repo, sub, &args[2..], json).await;
+    if let Some(sub) = forge_subcommand(&args) {
+        match origin(client).await {
+            Ok(Origin::Forge(repo)) => {
+                return forge::run(client, cfg, &repo, sub, &args[2..], json).await;
+            }
+            Ok(Origin::ProxiedGithub(repo)) if forge::serves_github_read(sub, &args[2..]) => {
+                return forge::run(client, cfg, &repo, sub, &args[2..], json).await;
+            }
+            _ => {}
+        }
     }
     match typed::parse_typed(&args) {
         Some(TypedInvocation::PrCreate(a)) => typed::run_pr_create(client, cfg, a, json).await,

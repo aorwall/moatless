@@ -157,6 +157,7 @@ fn classify_origin<'a>(base_url: &str, url: &'a str) -> OriginUrl<'a> {
 async fn origin_repo(client: &MoatClient) -> Result<(String, String), OriginError> {
     match origin(client).await? {
         Origin::Github(owner, name) => Ok((owner, name)),
+        Origin::ProxiedGithub(repo) => Ok((repo.owner, repo.name)),
         Origin::Forge(forge) => Err(OriginError::Unaddressable(format!(
             "repository {} is hosted on {}, and `moat gh` serves GitHub only — \
              use `moat pr`",
@@ -168,6 +169,9 @@ async fn origin_repo(client: &MoatClient) -> Result<(String, String), OriginErro
 /// What the cwd's `origin` remote names.
 pub(crate) enum Origin {
     Github(String, String),
+    /// A proxied GitHub repository, whose reads [`super::forge`] can also serve
+    /// by its repository id.
+    ProxiedGithub(ForgeRepo),
     /// A proxied repository another provider hosts, which `moat pr` reaches
     /// by its repository id.
     Forge(ForgeRepo),
@@ -235,15 +239,19 @@ async fn proxied_repo(client: &MoatClient, repository_id: &str) -> Result<Origin
             "repository {repository_id} has no resolved git host to address"
         ))
     })?;
-    if host.provider != moatless_workspace_types::repository::SourceControlProviderKind::Github {
-        return Ok(Origin::Forge(ForgeRepo {
-            repository_id: repository_id.to_string(),
-            provider: host.provider.to_string(),
-            owner: host.owner,
-            name: host.name,
-        }));
-    }
-    Ok(Origin::Github(host.owner, host.name))
+    let github =
+        host.provider == moatless_workspace_types::repository::SourceControlProviderKind::Github;
+    let repo = ForgeRepo {
+        repository_id: repository_id.to_string(),
+        provider: host.provider.to_string(),
+        owner: host.owner,
+        name: host.name,
+    };
+    Ok(if github {
+        Origin::ProxiedGithub(repo)
+    } else {
+        Origin::Forge(repo)
+    })
 }
 
 /// The `owner/repo` to hand a spawned `gh` as `GH_REPO`, so a passthrough reads

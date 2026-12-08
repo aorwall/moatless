@@ -59,6 +59,10 @@ pub enum Place<'a> {
     LinearTeam(&'a str),
     /// A Slack channel, by name; `shared` for a Slack Connect channel.
     SlackChannel { name: &'a str, shared: bool },
+    /// A pull request, or a GitHub issue, a write lands on; `own` when an
+    /// active Binding joins it to the caller's task, as opening it through
+    /// `moat pr create` does.
+    PullRequest { own: bool },
 }
 
 /// Which task an operation on a task names.

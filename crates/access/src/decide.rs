@@ -177,6 +177,10 @@ pub fn decide_at(
                 "the task's policies leave out this Slack channel",
             )
         }
+        Place::PullRequest { own: false } if access.sealed.is_some() => refused(
+            Lever::SourceControlProxies,
+            "a sealed task writes only to a pull request bound to it",
+        ),
         _ => Ok(permit),
     }
 }
@@ -456,6 +460,23 @@ mod tests {
             ),
             Some(Lever::SourceControlProxies),
             "a pull request write needs the pullRequests proxy"
+        );
+        let comment = Operation::SourceControlWrite(SourceControlCapability::PullRequests);
+        let on = |access: &TaskAccess, own| {
+            decide_at(access, comment, Place::PullRequest { own })
+                .err()
+                .map(|r| r.lever)
+        };
+        assert_eq!(on(&pushes, true), None);
+        assert_eq!(
+            on(&pushes, false),
+            Some(Lever::SourceControlProxies),
+            "a sealed task writes only to its own pull request"
+        );
+        assert_eq!(
+            on(&open_profile(), false),
+            None,
+            "a trusted task writes to any"
         );
         let closed = with(
             listed(&[SourceControlProxy::Git]),

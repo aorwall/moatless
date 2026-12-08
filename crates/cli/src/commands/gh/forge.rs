@@ -1,6 +1,7 @@
-//! `moat pr` against a repository GitHub does not host, through the backend's
-//! `/api/v1/repositories/{id}/pull-requests`, which writes as the task's
-//! run-as user so no token reaches the pod.
+//! `moat pr` through the backend's `/api/v1/repositories/{id}/pull-requests`,
+//! which acts as the task's run-as user so no token reaches the pod: every
+//! call on a repository GitHub does not host, and the reads
+//! [`serves_github_read`] names on one it does.
 
 use clap::Parser;
 use moatless_api_schemas::pull_requests::{
@@ -128,6 +129,20 @@ pub(super) async fn run(
             forge.provider
         )
         .into()),
+    }
+}
+
+/// Whether a GitHub `pr <sub> <rest>` asks only what the backend's wrapped
+/// read answers, so a Sealed task can read it with no token: `view` by number
+/// without `--comments`, and `list` naming its head, since `gh pr list` lists
+/// them all. A branch-form `view` stays with real `gh`: the typed route finds
+/// only open pull requests, so a merged one would fail rather than show.
+pub(super) fn serves_github_read(sub: &str, rest: &[String]) -> bool {
+    let argv = with_argv0(rest);
+    match sub {
+        "view" => ViewArgs::try_parse_from(argv).is_ok_and(|a| !a.comments && a.number.is_some()),
+        "list" => ListArgs::try_parse_from(argv).is_ok_and(|a| a.head.is_some()),
+        _ => false,
     }
 }
 
@@ -330,6 +345,27 @@ fn render(pr: &PullRequestResponse) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn rest(line: &str) -> Vec<String> {
+        line.split_whitespace().map(String::from).collect()
+    }
+
+    #[test]
+    fn only_a_github_read_the_wrapped_route_answers_leaves_gh() {
+        assert!(serves_github_read("view", &rest("7")));
+        assert!(!serves_github_read("view", &rest("")));
+        assert!(serves_github_read("list", &rest("--head fix")));
+        assert!(serves_github_read("list", &rest("-H fix --json")));
+        assert!(!serves_github_read("list", &rest("")));
+        assert!(!serves_github_read("view", &rest("7 --comments")));
+        assert!(!serves_github_read("view", &rest("7 --json title")));
+        assert!(!serves_github_read(
+            "view",
+            &rest("https://github.com/acme/api/pull/7")
+        ));
+        assert!(!serves_github_read("view", &rest("--web")));
+        assert!(!serves_github_read("comment", &rest("7 --body x")));
+    }
 
     #[test]
     fn a_view_names_the_pull_request_its_branches_and_url() {

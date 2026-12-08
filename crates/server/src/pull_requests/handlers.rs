@@ -1,7 +1,7 @@
 //! Thin HTTP handlers for a repository's pull requests.
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 use moatless_adapter_model::error::AdapterError;
 use moatless_api_schemas::error::ErrorBody;
 use moatless_api_schemas::pull_requests::{
@@ -9,6 +9,7 @@ use moatless_api_schemas::pull_requests::{
     ListPullRequestsQuery, PullRequestCommentRequest, PullRequestCommentResponse,
     PullRequestResponse, ViewPullRequestQuery,
 };
+use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
 
 use super::PullRequestService;
@@ -137,12 +138,19 @@ pub async fn view_pull_request(
 )]
 pub async fn edit_pull_request(
     State(service): State<PullRequestService>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((repository_id, number)): Path<(String, u64)>,
     Json(req): Json<EditPullRequestRequest>,
 ) -> Result<Json<PullRequestResponse>, AdapterError> {
     service
-        .edit(&auth.scope_context(), &repository_id, number, req)
+        .edit(
+            &auth.scope_context(),
+            &repository_id,
+            number,
+            req,
+            caller.as_deref(),
+        )
         .await
         .map(Json)
 }
@@ -164,12 +172,19 @@ pub async fn edit_pull_request(
 )]
 pub async fn comment_on_pull_request(
     State(service): State<PullRequestService>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((repository_id, number)): Path<(String, u64)>,
     Json(req): Json<PullRequestCommentRequest>,
 ) -> Result<Json<PullRequestCommentResponse>, AdapterError> {
     service
-        .comment(&auth.scope_context(), &repository_id, number, req)
+        .comment(
+            &auth.scope_context(),
+            &repository_id,
+            number,
+            req,
+            caller.as_deref(),
+        )
         .await
         .map(Json)
 }

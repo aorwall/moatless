@@ -322,6 +322,7 @@ async fn comment(
                 body: "Fixed.".into(),
                 task_id: task_id.map(str::to_string),
             },
+            None,
         )
         .await
         .map(|posted| posted.id);

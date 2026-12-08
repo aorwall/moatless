@@ -1,17 +1,20 @@
 //! Typed provider HTTP extraction, response adaptation, and OpenAPI metadata.
 
 use super::adapter::GithubPrAdapter;
-use axum::Json;
 use axum::extract::{Path, State};
+use axum::{Extension, Json};
 use moatless_adapter_model::error::AdapterError;
 use moatless_api_schemas::github::{
     GithubBindPrRequest, GithubBindPrResponse, GithubCommentRequest, GithubCommentResponse,
     GithubCreatePrRequest, GithubCreatePrResponse, GithubExternalEventRequest,
     GithubExternalEventResponse, GithubReplyRequest,
 };
+use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
+use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::task::TaskReader;
+use moatless_types::source_control::{GITHUB_HOST, PullRequestRef, SourceControlProviderKind};
 use std::sync::Arc;
 
 #[utoipa::path(
@@ -70,15 +73,28 @@ pub async fn create_pr(
         (status = 502, description = "GitHub API error / no usable GitHub token", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn post_comment(
     State(connector): State<Option<Arc<moatless_loops::loops::firing::listen::Connector>>>,
     State(github_pr_provider): State<Option<Arc<GithubPrAdapter>>>,
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
+    State(bindings): State<Arc<Bindings>>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((owner, repo, number)): Path<(String, String, u64)>,
     Json(req): Json<GithubCommentRequest>,
 ) -> Result<Json<GithubCommentResponse>, AdapterError> {
+    bindings
+        .log_pull_request_write(
+            caller.as_deref(),
+            "rest",
+            &github_pull_request(&owner, &repo, number),
+        )
+        .await;
     super::mutations::post_comment(
         connector,
         github_pr_provider,
@@ -110,15 +126,28 @@ pub async fn post_comment(
         (status = 502, description = "GitHub API error / no usable GitHub token", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn reply_to_review_comment(
     State(connector): State<Option<Arc<moatless_loops::loops::firing::listen::Connector>>>,
     State(github_pr_provider): State<Option<Arc<GithubPrAdapter>>>,
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
+    State(bindings): State<Arc<Bindings>>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((owner, repo, number, comment_id)): Path<(String, String, u64, u64)>,
     Json(req): Json<GithubReplyRequest>,
 ) -> Result<Json<GithubCommentResponse>, AdapterError> {
+    bindings
+        .log_pull_request_write(
+            caller.as_deref(),
+            "rest",
+            &github_pull_request(&owner, &repo, number),
+        )
+        .await;
     super::mutations::reply_to_review_comment(
         connector,
         github_pr_provider,
@@ -148,14 +177,27 @@ pub async fn reply_to_review_comment(
         (status = 404, description = "Task not found", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn bind_pr(
     State(connector): State<Option<Arc<moatless_loops::loops::firing::listen::Connector>>>,
     State(github_pr_provider): State<Option<Arc<GithubPrAdapter>>>,
     State(tasks): State<Arc<dyn TaskReader>>,
+    State(bindings): State<Arc<Bindings>>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((owner, repo, number)): Path<(String, String, u64)>,
     Json(req): Json<GithubBindPrRequest>,
 ) -> Result<Json<GithubBindPrResponse>, AdapterError> {
+    bindings
+        .log_pull_request_write(
+            caller.as_deref(),
+            "rest",
+            &github_pull_request(&owner, &repo, number),
+        )
+        .await;
     super::mutations::bind_pr(
         connector,
         github_pr_provider,
@@ -166,6 +208,16 @@ pub async fn bind_pr(
     )
     .await
     .map(Json)
+}
+
+fn github_pull_request(owner: &str, repo: &str, number: u64) -> PullRequestRef {
+    PullRequestRef {
+        provider: SourceControlProviderKind::Github,
+        host: GITHUB_HOST.to_string(),
+        owner: owner.to_string(),
+        repo: repo.to_string(),
+        number,
+    }
 }
 
 pub use super::pull_request_lookup::{

@@ -14,6 +14,7 @@ use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
     PullRequestCommentRequest, PullRequestCommentResponse, PullRequestResponse,
 };
+use moatless_core::decision_log::SandboxCaller;
 use moatless_loops::adapters::access::ensure_task_access_with;
 use moatless_loops::bindings::footer::task_comment_footer;
 use moatless_loops::bindings::operations::Bindings;
@@ -57,6 +58,17 @@ struct Target {
     token: String,
     actor: Actor,
     task: Option<TaskDescriptor>,
+}
+
+/// The pull request `number` on `target`'s repository.
+fn pull_request_ref(target: &Target, number: u64) -> PullRequestRef {
+    PullRequestRef {
+        provider: target.repo.provider(),
+        host: target.repo.host().to_string(),
+        owner: target.repo.owner().to_string(),
+        repo: target.repo.name().to_string(),
+        number,
+    }
 }
 
 impl PullRequestService {
@@ -180,12 +192,14 @@ impl PullRequestService {
         repository_id: &str,
         number: u64,
         req: EditPullRequestRequest,
+        caller: Option<&SandboxCaller>,
     ) -> Result<PullRequestResponse, AdapterError> {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
         self.check(&target, PullRequestApiWrite::Edit(number))
             .await?;
+        self.log_write(caller, &target, number).await;
         let (token, credit) = self.writer(ctx, &target).await?;
         let body = match req.body {
             Some(body) => {
@@ -214,12 +228,14 @@ impl PullRequestService {
         repository_id: &str,
         number: u64,
         req: PullRequestCommentRequest,
+        caller: Option<&SandboxCaller>,
     ) -> Result<PullRequestCommentResponse, AdapterError> {
         let target = self
             .target(ctx, repository_id, req.task_id.as_deref())
             .await?;
         self.check(&target, PullRequestApiWrite::Comment(number))
             .await?;
+        self.log_write(caller, &target, number).await;
         let (token, credit) = self.writer(ctx, &target).await?;
         let body = moatless_source_control::credit_driver(&req.body, credit.as_deref());
         let body = self.with_footer(body, req.task_id.as_deref()).await;
@@ -245,6 +261,13 @@ impl PullRequestService {
             id: posted.id,
             html_url: posted.html_url,
         })
+    }
+
+    /// [`Bindings::log_pull_request_write`] for `number` on `target`.
+    async fn log_write(&self, caller: Option<&SandboxCaller>, target: &Target, number: u64) {
+        self.bindings
+            .log_pull_request_write(caller, "rest", &pull_request_ref(target, number))
+            .await;
     }
 
     async fn target(
@@ -457,13 +480,7 @@ impl PullRequestService {
         scope: &BindScope,
     ) -> Result<TaskBinding, AdapterError> {
         let connection = self.instance_connection(kind, target.repo.host()).await?;
-        let pull_request = PullRequestRef {
-            provider: target.repo.provider(),
-            host: target.repo.host().to_string(),
-            owner: target.repo.owner().to_string(),
-            repo: target.repo.name().to_string(),
-            number,
-        };
+        let pull_request = pull_request_ref(target, number);
         let destination = json!({
             "provider": pull_request.provider.as_str(),
             "host": pull_request.host,
