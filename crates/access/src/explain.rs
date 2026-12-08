@@ -41,7 +41,15 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         ];
     };
     vec![
-        row(Lever::SourceControlProxies, "none"),
+        row(
+            Lever::SourceControlProxies,
+            match (sealed.git, sealed.pull_requests) {
+                (false, false) => "none",
+                (true, false) => "git, as the profile lists",
+                (false, true) => "pull requests, as the profile lists",
+                (true, true) => "git and pull requests, as the profile lists",
+            },
+        ),
         row(
             Lever::ServiceProxies,
             if sealed.service_proxy {
@@ -78,6 +86,7 @@ mod tests {
             name: "obs",
             sealed: true,
             services: false,
+            source_control: &[],
         }));
         let rows = explain(&access);
         assert!(rows.iter().all(|r| r.source == "profile obs"));

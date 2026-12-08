@@ -3,6 +3,7 @@
 
 use crate::access::{Profile, Sealed, TaskAccess};
 use crate::lever::{LeverKey, Levers, Names, Value};
+use crate::operation::SourceControlProxy;
 use crate::policies::Resolved;
 
 /// One policy a Task's access meets, labelled for a refusal and `explain`.
@@ -187,8 +188,18 @@ pub fn compile<'a>(
     {
         possible.push(current);
     }
+    // A proxy only every possible sealed profile lists, rather than any one:
+    // the pod may land on the profile that leaves it out.
+    let lists = |proxy| {
+        possible
+            .iter()
+            .filter(|p| p.sealed)
+            .all(|p| p.source_control.contains(&proxy))
+    };
     let sealed = possible.iter().any(|p| p.sealed).then(|| Sealed {
         service_proxy: possible.iter().any(|p| p.sealed && p.services),
+        git: lists(SourceControlProxy::Git),
+        pull_requests: lists(SourceControlProxy::PullRequests),
     });
     Ok(TaskAccess {
         profile: picked.map(|p| p.name.to_string()),
@@ -208,16 +219,19 @@ mod tests {
             name: "nonprod",
             sealed: false,
             services: false,
+            source_control: &[],
         },
         Profile {
             name: "reader",
             sealed: false,
             services: false,
+            source_control: &[],
         },
         Profile {
             name: "obs",
             sealed: true,
             services: true,
+            source_control: &[],
         },
     ];
 

@@ -10,6 +10,8 @@ pub enum Operation {
     /// Any request through a source-control proxy, and the REST routes that
     /// act on a pull request or a GitHub repository for the task.
     SourceControl(SourceControlProxy),
+    /// A write a pull request or a push makes, beyond reaching its proxy.
+    SourceControlWrite(SourceControlCapability),
     /// A request through `/proxy/{service}`.
     ServiceProxy,
     /// A model call through `/llm`.
@@ -68,17 +70,77 @@ pub enum Target {
     Other,
 }
 
-/// The source-control proxy a request goes through.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+/// The source-control proxy a request goes through, by the name a Sandbox
+/// profile's `sourceControl` lists it with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Deserialize)]
 pub enum SourceControlProxy {
     /// `/git`: clone, fetch and push.
+    #[serde(rename = "git")]
     Git,
-    /// `/github` and the GitHub REST routes under `/api/v1/github`.
+    /// `/github`, the raw GitHub API passthrough, and GitHub's events route.
+    #[serde(rename = "github")]
     GitHub,
-    /// `/forgejo/{host}`.
+    /// `/forgejo/{host}`, the raw Forgejo API passthrough.
+    #[serde(rename = "forgejo")]
     Forgejo,
-    /// The provider-neutral pull request routes under `/api/v1/repositories`.
+    /// The typed pull request routes: `/api/v1/repositories/{id}/pull-requests`
+    /// and GitHub's under `/api/v1/github/repos`.
+    #[serde(rename = "pullRequests")]
     PullRequests,
+}
+
+impl SourceControlProxy {
+    /// The name a Sandbox profile's `sourceControl` lists it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Git => "git",
+            Self::GitHub => "github",
+            Self::Forgejo => "forgejo",
+            Self::PullRequests => "pullRequests",
+        }
+    }
+}
+
+/// A write through a source-control proxy, by the word
+/// `sourceControl.capabilities` lists it with.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SourceControlCapability {
+    /// Pushing a branch that is not the default one.
+    Push,
+    /// Opening, editing or commenting on a pull request, and commenting on an
+    /// issue through GitHub's `issues/{number}/comments`.
+    PullRequests,
+    Approve,
+    Merge,
+    PushTags,
+    PushDefaultBranch,
+}
+
+impl SourceControlCapability {
+    /// The word `sourceControl.capabilities` lists it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Push => "push",
+            Self::PullRequests => "pullRequests",
+            Self::Approve => "approve",
+            Self::Merge => "merge",
+            Self::PushTags => "pushTags",
+            Self::PushDefaultBranch => "pushDefaultBranch",
+        }
+    }
+
+    /// The proxy the write goes through.
+    pub fn proxy(self) -> SourceControlProxy {
+        match self {
+            Self::PullRequests | Self::Approve | Self::Merge => SourceControlProxy::PullRequests,
+            Self::Push | Self::PushTags | Self::PushDefaultBranch => SourceControlProxy::Git,
+        }
+    }
+
+    /// Whether it lands work without a person: a Sealed task never may.
+    pub fn lands(self) -> bool {
+        !matches!(self, Self::Push | Self::PullRequests)
+    }
 }
 
 /// Whose stored secrets a task reads, in the precedence a key resolves by.

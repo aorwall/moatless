@@ -139,6 +139,7 @@ async fn a_writers_stored_access_resolves_its_records(pool: PgPool) {
         name: "prod",
         sealed: true,
         services: true,
+        source_control: &[],
     }));
     sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'task-1'")
         .bind(sealed.to_stored())
@@ -172,6 +173,7 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
         name: "prod",
         sealed: true,
         services: true,
+        source_control: &[],
     }));
     sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'task-1'")
         .bind(sealed.to_stored())

@@ -58,15 +58,34 @@ pub async fn list_pull_requests(
     Path(repository_id): Path<String>,
     Query(query): Query<ListPullRequestsQuery>,
 ) -> Result<Json<Vec<PullRequestResponse>>, AdapterError> {
-    service
+    let found = service
         .list_by_head(
             &auth.scope_context(),
             &repository_id,
             &query.head,
             query.task_id.as_deref(),
         )
-        .await
-        .map(Json)
+        .await?;
+    Ok(Json(
+        found.into_iter().map(|pr| as_read_by(&auth, pr)).collect(),
+    ))
+}
+
+/// `pr` with its title and body wrapped as untrusted when `auth` reads
+/// outside text as data; number, state, branches and URL stay bare.
+fn as_read_by(auth: &AuthUser, mut pr: PullRequestResponse) -> PullRequestResponse {
+    if !auth.clearance.reads_external_as_data() {
+        return pr;
+    }
+    let from = pr.author.as_deref().unwrap_or("unknown");
+    let title = moatless_types::untrusted::wrap("pull_request", from, &pr.title);
+    let body = pr
+        .body
+        .as_deref()
+        .map(|body| moatless_types::untrusted::wrap("pull_request", from, body));
+    pr.title = title;
+    pr.body = body;
+    pr
 }
 
 #[utoipa::path(
@@ -90,15 +109,15 @@ pub async fn view_pull_request(
     Path((repository_id, number)): Path<(String, u64)>,
     Query(query): Query<ViewPullRequestQuery>,
 ) -> Result<Json<PullRequestResponse>, AdapterError> {
-    service
+    let pr = service
         .view(
             &auth.scope_context(),
             &repository_id,
             number,
             query.task_id.as_deref(),
         )
-        .await
-        .map(Json)
+        .await?;
+    Ok(Json(as_read_by(&auth, pr)))
 }
 
 #[utoipa::path(

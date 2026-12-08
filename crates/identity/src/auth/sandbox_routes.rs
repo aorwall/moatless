@@ -7,7 +7,9 @@
 
 use Rule::{Memory, MemoryBody, Message, Op, Records, Task};
 use axum::http::Method;
-use moatless_access::{Area, MemoryScope, Operation, SecretScope, SourceControlProxy, Target};
+use moatless_access::{
+    Area, MemoryScope, Operation, SecretScope, SourceControlCapability, SourceControlProxy, Target,
+};
 
 /// What an entry asks of the request it matched.
 #[derive(Debug, Clone, Copy)]
@@ -201,22 +203,30 @@ pub const ROUTES: &[Route] = &[
     route(
         "POST",
         "/api/v1/github/repos/{owner}/{repo}/issues/{number}/comments",
-        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
         "/api/v1/github/repos/{owner}/{repo}/pulls",
-        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
         "/api/v1/github/repos/{owner}/{repo}/pulls/{number}/bind",
-        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
         "/api/v1/github/repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies",
-        Op(Operation::SourceControl(SourceControlProxy::GitHub)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
@@ -322,7 +332,9 @@ pub const ROUTES: &[Route] = &[
     route(
         "POST",
         "/api/v1/repositories/{repository_id}/pull-requests",
-        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "GET",
@@ -332,12 +344,16 @@ pub const ROUTES: &[Route] = &[
     route(
         "PATCH",
         "/api/v1/repositories/{repository_id}/pull-requests/{number}",
-        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
         "/api/v1/repositories/{repository_id}/pull-requests/{number}/comments",
-        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+        Op(Operation::SourceControlWrite(
+            SourceControlCapability::PullRequests,
+        )),
     ),
     route(
         "POST",
@@ -1189,11 +1205,21 @@ mod tests {
             (
                 Method::POST,
                 "/api/v1/github/repos/o/r/pulls",
+                Operation::SourceControlWrite(SourceControlCapability::PullRequests),
+            ),
+            (
+                Method::POST,
+                "/api/v1/github/external-events",
                 Operation::SourceControl(SourceControlProxy::GitHub),
             ),
             (
                 Method::POST,
                 "/api/v1/repositories/r1/pull-requests",
+                Operation::SourceControlWrite(SourceControlCapability::PullRequests),
+            ),
+            (
+                Method::GET,
+                "/api/v1/repositories/r1/pull-requests/7",
                 Operation::SourceControl(SourceControlProxy::PullRequests),
             ),
             (

@@ -4,6 +4,8 @@
 use std::sync::Arc;
 
 use moatless_access::{Operation, SourceControlProxy};
+
+use crate::source_control_policy::push::RefUpdate;
 use moatless_adapter_github_pr::own_event::{self, Made};
 use moatless_identity::forgejo::ForgejoInstances;
 use moatless_loops::bindings::own_events::OwnEvents;
@@ -503,6 +505,38 @@ impl GitProxy {
                 .await;
         }
         Ok(scope)
+    }
+
+    /// Writes a decision-log line for each capability a push to `upstream`
+    /// uses. Refuses nothing, like [`crate::sandbox_access::SandboxAccesses::log`].
+    pub(crate) async fn log_push(&self, upstream: &Upstream, updates: &[RefUpdate]) {
+        let Some(access) = &self.access else {
+            return;
+        };
+        let (owner, name) = upstream
+            .path
+            .split_once('/')
+            .unwrap_or((&upstream.path, ""));
+        let repository = crate::source_control_policy::repo_key(&upstream.host, owner, name);
+        let used = self
+            .policy
+            .push_capabilities(
+                &upstream.workspace_id,
+                &upstream.run_as_user_id,
+                &repository,
+                updates,
+            )
+            .await;
+        for capability in used {
+            access
+                .log_sandbox(
+                    "git",
+                    &upstream.sandbox_id,
+                    &upstream.sandbox_id,
+                    Operation::SourceControlWrite(capability),
+                )
+                .await;
+        }
     }
 
     /// The identity whose credential a request from `caller` presents, on

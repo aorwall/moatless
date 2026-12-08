@@ -2,7 +2,7 @@
 
 use crate::access::TaskAccess;
 use crate::lever::Names;
-use crate::operation::{MemoryScope, Operation, Place, SecretScope, Target};
+use crate::operation::{MemoryScope, Operation, Place, SecretScope, SourceControlProxy, Target};
 
 /// The `tracing` target every gate writes its decision-log line to: one line
 /// per decision, with the gate, sandbox, task, access, operation and verdict.
@@ -90,9 +90,27 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
         return Ok(Permit { operation });
     };
     match operation {
-        Operation::SourceControl(_) => refused(
+        Operation::SourceControl(SourceControlProxy::GitHub | SourceControlProxy::Forgejo) => {
+            refused(
+                Lever::SourceControlProxies,
+                "a sealed task calls no raw provider API: its answers cannot be wrapped",
+            )
+        }
+        Operation::SourceControl(proxy) if !sealed.lists(proxy) => refused(
             Lever::SourceControlProxies,
-            "the sealed profile lists no source-control proxy",
+            "the sealed profile does not list this source-control proxy",
+        ),
+        Operation::SourceControlWrite(capability) if !sealed.lists(capability.proxy()) => refused(
+            Lever::SourceControlProxies,
+            "the sealed profile does not list the proxy this write goes through",
+        ),
+        Operation::SourceControlWrite(capability) if capability.lands() => refused(
+            Lever::SourceControlProxies,
+            "a person approves, merges, tags and pushes the default branch for a sealed task",
+        ),
+        Operation::SourceControlWrite(capability) if !access.has_capability(capability) => refused(
+            Lever::SourceControlProxies,
+            "the task's policies leave out this sourceControl capability",
         ),
         Operation::ServiceProxy if !sealed.service_proxy => refused(
             Lever::ServiceProxies,
@@ -168,21 +186,33 @@ mod tests {
     use super::*;
     use crate::access::Profile;
     use crate::lever::{LeverKey, Value};
-    use crate::operation::{Area, SourceControlProxy};
+    use crate::operation::{Area, SourceControlCapability};
 
     fn sealed(services: bool) -> TaskAccess {
         TaskAccess::of_profile(Some(Profile {
             name: "prod-observability",
             sealed: true,
             services,
+            source_control: &[],
         }))
     }
+
+    /// Every capability, in the order the lever lists them.
+    const CAPABILITIES: [SourceControlCapability; 6] = [
+        SourceControlCapability::Push,
+        SourceControlCapability::PullRequests,
+        SourceControlCapability::Approve,
+        SourceControlCapability::Merge,
+        SourceControlCapability::PushTags,
+        SourceControlCapability::PushDefaultBranch,
+    ];
 
     fn open_profile() -> TaskAccess {
         TaskAccess::of_profile(Some(Profile {
             name: "nonprod",
             sealed: false,
             services: true,
+            source_control: &[],
         }))
     }
 
@@ -213,6 +243,9 @@ mod tests {
             SourceControlProxy::PullRequests,
         ] {
             all.push(O::SourceControl(proxy));
+        }
+        for capability in CAPABILITIES {
+            all.push(O::SourceControlWrite(capability));
         }
         for scope in SecretScope::ALL {
             all.push(O::Secret(scope));
@@ -254,6 +287,7 @@ mod tests {
         }
         all.iter().for_each(|o| match o {
             O::SourceControl(_)
+            | O::SourceControlWrite(_)
             | O::ServiceProxy
             | O::Model
             | O::ThirdPartyModel
@@ -277,7 +311,7 @@ mod tests {
     fn sealed_allows(operation: Operation, services: bool) -> Option<Lever> {
         use Operation as O;
         match operation {
-            O::SourceControl(_) => Some(Lever::SourceControlProxies),
+            O::SourceControl(_) | O::SourceControlWrite(_) => Some(Lever::SourceControlProxies),
             O::ServiceProxy if !services => Some(Lever::ServiceProxies),
             O::ThirdPartyModel => Some(Lever::ThirdPartyModels),
             O::ReadTask(Target::Other) => Some(Lever::TaskReads),
@@ -362,6 +396,79 @@ mod tests {
         assert_eq!(
             TaskAccess::open().secret_scopes(),
             SecretScope::ALL.to_vec()
+        );
+    }
+
+    #[test]
+    fn a_sealed_task_pushes_and_opens_pull_requests_only_through_listed_proxies() {
+        let listed = |source_control| {
+            TaskAccess::of_profile(Some(Profile {
+                name: "prod-observability",
+                sealed: true,
+                services: true,
+                source_control,
+            }))
+        };
+        let refused =
+            |access: &TaskAccess, operation| decide(access, operation).err().map(|r| r.lever);
+        let git = Operation::SourceControl(SourceControlProxy::Git);
+        let pulls = Operation::SourceControl(SourceControlProxy::PullRequests);
+        let raw = Operation::SourceControl(SourceControlProxy::GitHub);
+        let both = listed(&[
+            SourceControlProxy::Git,
+            SourceControlProxy::PullRequests,
+            SourceControlProxy::GitHub,
+        ]);
+        assert_eq!(refused(&both, git), None);
+        assert_eq!(refused(&both, pulls), None);
+        assert_eq!(
+            refused(&both, raw),
+            Some(Lever::SourceControlProxies),
+            "a raw provider API is refused even when listed"
+        );
+        let only_git = listed(&[SourceControlProxy::Git]);
+        assert_eq!(refused(&only_git, pulls), Some(Lever::SourceControlProxies));
+
+        let pushes = with(
+            both,
+            LeverKey::Capabilities,
+            serde_json::json!([
+                "push",
+                "pullRequests",
+                "merge",
+                "approve",
+                "pushTags",
+                "pushDefaultBranch"
+            ]),
+        );
+        for capability in CAPABILITIES {
+            let got = refused(&pushes, Operation::SourceControlWrite(capability));
+            let want = capability.lands().then_some(Lever::SourceControlProxies);
+            assert_eq!(
+                got, want,
+                "{capability:?}: a person lands a sealed task's work"
+            );
+        }
+        assert_eq!(
+            refused(
+                &only_git,
+                Operation::SourceControlWrite(SourceControlCapability::PullRequests)
+            ),
+            Some(Lever::SourceControlProxies),
+            "a pull request write needs the pullRequests proxy"
+        );
+        let closed = with(
+            listed(&[SourceControlProxy::Git]),
+            LeverKey::Capabilities,
+            serde_json::json!([]),
+        );
+        assert_eq!(
+            refused(
+                &closed,
+                Operation::SourceControlWrite(SourceControlCapability::Push)
+            ),
+            Some(Lever::SourceControlProxies),
+            "a policy that leaves out sourceControl lets a sealed task push nothing"
         );
     }
 

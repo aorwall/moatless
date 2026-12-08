@@ -1,0 +1,5 @@
+# fail: sandboxProfiles.profiles.nonprod.sourceControl lists "github": a profile lists only git and pullRequests
+sandboxProfiles:
+  profiles:
+    nonprod:
+      sourceControl: [git, github]

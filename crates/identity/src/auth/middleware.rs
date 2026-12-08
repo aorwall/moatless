@@ -914,6 +914,7 @@ mod tests {
                     name: "p",
                     sealed: true,
                     services: false,
+                    source_control: &[],
                 }))),
                 "sb-open" => Ok(TaskAccess::of_profile(None)),
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),

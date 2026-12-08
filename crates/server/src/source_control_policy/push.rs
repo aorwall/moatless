@@ -4,6 +4,7 @@
 //! The request is pkt-lines up to the first flush (`0000`), then the pack.
 //! Only the pkt-lines are buffered; the pack streams on untouched.
 
+use moatless_access::SourceControlCapability;
 use moatless_ports::source_control::{PolicyScope, Refusal};
 use moatless_types::source_control::PolicyCapability;
 
@@ -138,6 +139,22 @@ pub(super) fn check(
         }
     }
     refused
+}
+
+/// The capability `update` uses, as Task access names it: a tag, the default
+/// branch, or a plain push.
+pub(super) fn capability(
+    scope: &PolicyScope,
+    repository: &str,
+    update: &RefUpdate,
+) -> SourceControlCapability {
+    match update.name.strip_prefix("refs/heads/") {
+        Some(branch) if scope.is_default_branch(repository, branch) => {
+            SourceControlCapability::PushDefaultBranch
+        }
+        None if update.name.starts_with("refs/tags/") => SourceControlCapability::PushTags,
+        _ => SourceControlCapability::Push,
+    }
 }
 
 fn check_ref(scope: &PolicyScope, repository: &str, update: &RefUpdate) -> Option<Refusal> {

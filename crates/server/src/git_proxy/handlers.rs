@@ -388,6 +388,7 @@ async fn check_push(
         .path
         .split_once('/')
         .unwrap_or((&upstream.path, ""));
+    proxy.log_push(upstream, &commands.updates).await;
     let refused = proxy
         .policy
         .check_push(

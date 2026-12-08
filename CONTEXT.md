@@ -831,7 +831,10 @@ a trusted zone; creation refuses any other with a `403`. A gate reads the stored
 else the Workspace's profile. It is `sealed` when its
 **Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
 task reaches its own task, `/llm`, its Task and Loop memory, the messages it
-answers and its zone's services, and nothing else.
+answers, its zone's services, and the source-control proxies its profile's
+`sourceControl` lists (`git`, `pullRequests`), and nothing else. It never
+calls a raw provider API, approves, merges, pushes a tag or pushes the default
+branch: a person lands its work.
 _Avoid_: access profile, permissions
 
 **Lever**:

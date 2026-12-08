@@ -4,6 +4,7 @@
 use std::sync::Arc;
 use std::time::Duration;
 
+use moatless_access::SourceControlCapability;
 use moatless_core::proxy_rules::ProxyPolicyMode;
 use moatless_core::workspace_sync::GitHubPolicyDefaults;
 use moatless_ports::source_control::{
@@ -163,6 +164,26 @@ impl WorkspacePolicy {
                 .map(|c| (c.name.clone(), refusal.clone()))
                 .collect(),
         }
+    }
+
+    /// The capabilities a push of `commands` to `repository` uses, each once;
+    /// a plain push when the Workspace's scope cannot be read.
+    pub(crate) async fn push_capabilities(
+        &self,
+        workspace_id: &str,
+        run_as: &str,
+        repository: &str,
+        commands: &[push::RefUpdate],
+    ) -> Vec<SourceControlCapability> {
+        let scope = self.scope(workspace_id, run_as).await.unwrap_or_default();
+        let mut used = Vec::new();
+        for update in commands {
+            let capability = push::capability(&scope, repository, update);
+            if !used.contains(&capability) {
+                used.push(capability);
+            }
+        }
+        used
     }
 
     /// Log `refusal` and say whether to act on it.

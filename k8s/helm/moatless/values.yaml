@@ -1523,6 +1523,14 @@ sandboxProfiles:
   #   nodeSelectors              the node pools, `[{label: value}]`, a
   #                              Workspace's `nodeSelector` may pick; empty is
   #                              any. Declared only, for now.
+  #   sourceControl              `[git, pullRequests]`: the backend proxies a
+  #                              sealed profile's tasks may use. Left out, a
+  #                              sealed task reaches none; `sourceControl` in
+  #                              its policies still decides what it writes, and
+  #                              approve, merge, tags and the default branch
+  #                              stay refused. A trusted profile ignores it.
+  #                              Both are backend routes, which every zone
+  #                              already reaches: no `egress.routes` entry.
   #   extraEgress                NetworkPolicy egress rules: the zone's with
   #                              `egress`, else added to the base policy
   #   egress                     the profile's egress zone. Without it the

@@ -1,0 +1,5 @@
+# expect: \"sourceControl\":[\"git\",\"pullRequests\"]
+sandboxProfiles:
+  profiles:
+    nonprod:
+      sourceControl: [git, pullRequests]

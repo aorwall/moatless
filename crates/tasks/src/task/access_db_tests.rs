@@ -16,6 +16,7 @@ fn sealed() -> TaskAccess {
         name: "obs",
         sealed: true,
         services: false,
+        source_control: &[],
     }))
 }
 

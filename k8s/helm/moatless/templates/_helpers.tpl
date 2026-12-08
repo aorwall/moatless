@@ -456,6 +456,14 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $_ := set $entry "docker" $p.docker }}
 {{- end }}
 {{- with $p.nodeSelectors }}{{ $_ := set $entry "nodeSelectors" . }}{{ end }}
+{{- with $p.sourceControl }}
+{{- range . }}
+{{- if not (has . (list "git" "pullRequests")) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.sourceControl lists %q: a profile lists only git and pullRequests, never a raw provider API" $name (toString .)) }}
+{{- end }}
+{{- end }}
+{{- $_ := set $entry "sourceControl" . }}
+{{- end }}
 {{- with $k.serviceAccount }}
 {{- if not (hasKey ($.Values.serviceAccounts | default dict) .) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.kubernetes.serviceAccount names %q, which serviceAccounts does not define" $name .) }}
@@ -710,7 +718,7 @@ backend.
 {{- if ne $p.access "none" }}
 {{- $_ := set $entry "kubernetesAccess" true }}
 {{- end }}
-{{- range $key := list "docker" "nodeSelectors" "kubernetesServiceAccount" }}
+{{- range $key := list "docker" "nodeSelectors" "kubernetesServiceAccount" "sourceControl" }}
 {{- if hasKey $p $key }}{{ $_ := set $entry $key (index $p $key) }}{{ end }}
 {{- end }}
 {{- with index $.Values.egressZones.zones $name }}
