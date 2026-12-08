@@ -1,0 +1,6 @@
+# Without accessPolicies a user needs no policy, and nothing is rendered.
+# reject: ACCESS_POLICIES_JSON
+# reject: SERVICE_ACCOUNTS_JSON
+auth:
+  users:
+    - {identity: "github|1", role: admin}

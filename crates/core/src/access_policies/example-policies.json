@@ -1,0 +1,70 @@
+{
+ "ceiling": {"budget": {"cpu": "4", "memory": "24Gi", "storage": "60Gi"}, "delegate": {"depth": 3}},
+ "policies": {
+  "member": {
+   "audience": {"read": "team", "drive": "owner"},
+   "profiles": ["default-user"],
+   "sourceControl": {"repositories": "workspace", "capabilities": ["push", "pullRequests"]},
+   "services": ["grafana"],
+   "secrets": "network",
+   "tasks": {"read": "tree", "write": "tree"},
+   "artifacts": {"visibility": "team"},
+   "feedback": {"read": false},
+   "memory": ["task", "loop"],
+   "delegate": {"depth": 2, "children": 5},
+   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+  },
+  "admin": {
+   "audience": {"read": "team", "drive": "owner"},
+   "profiles": ["default-user", "nonprod", "prod-observability"],
+   "sourceControl": {"repositories": "workspace", "capabilities": ["push", "pullRequests"]},
+   "services": ["grafana", "grafana-prod", "staging-auth"],
+   "secrets": "network",
+   "tasks": {"read": "tree", "write": "tree"},
+   "artifacts": {"visibility": "team"},
+   "feedback": {"read": true},
+   "memory": ["task", "loop"],
+   "delegate": {"depth": 2, "children": 5},
+   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+  },
+  "reviewer": {
+   "audience": {"read": "team", "drive": "owner"},
+   "profiles": ["unattended"],
+   "sourceControl": {"repositories": "workspace", "capabilities": ["pullRequests", "approve"]},
+   "services": ["grafana"],
+   "secrets": "network",
+   "tasks": {"read": "task", "write": "task"},
+   "artifacts": {"visibility": "team"},
+   "feedback": {"read": false},
+   "memory": ["task"],
+   "delegate": {"depth": 0},
+   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+  },
+  "unattended": {
+   "audience": {"read": "team", "drive": "owner"},
+   "profiles": ["unattended"],
+   "sourceControl": {"repositories": "workspace", "capabilities": ["push", "pullRequests"]},
+   "services": ["grafana"],
+   "secrets": "network",
+   "tasks": {"read": "tree", "write": "tree"},
+   "artifacts": {"visibility": "team"},
+   "feedback": {"read": false},
+   "memory": ["task", "loop"],
+   "delegate": {"depth": 1, "children": 3},
+   "budget": {"turnMinutes": 60, "spendUsd": 20, "cpu": "2", "memory": "8Gi", "storage": "20Gi", "sandboxes": 2}
+  },
+  "observe": {
+   "audience": {"read": "team", "drive": "owner"},
+   "profiles": ["prod-observability"],
+   "sourceControl": {"repositories": "none", "capabilities": []},
+   "services": ["grafana-prod"],
+   "secrets": "none",
+   "tasks": {"read": "task", "write": "task"},
+   "artifacts": {"visibility": "private"},
+   "feedback": {"read": false},
+   "memory": ["task"],
+   "delegate": {"depth": 0},
+   "budget": {"turnMinutes": 60, "spendUsd": 10, "cpu": "2", "memory": "8Gi", "storage": "20Gi", "sandboxes": 1}
+  }
+ }
+}

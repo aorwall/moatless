@@ -1,0 +1,3 @@
+# fail: additional properties 'default' not allowed
+accessPolicies:
+  default: open

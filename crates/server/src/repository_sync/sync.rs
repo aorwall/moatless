@@ -111,7 +111,10 @@ mod tests {
             compose::workspace_resolver(pool.clone(), compose::test_catalog(pool.clone())),
             tokens.clone(),
             drivers.clone(),
-            None,
+            moatless_loops::loops::sync::SyncDeclarations {
+                activation: None,
+                access_policies: Arc::default(),
+            },
         );
         (
             loops,

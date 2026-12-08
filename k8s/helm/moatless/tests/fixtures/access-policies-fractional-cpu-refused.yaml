@@ -1,0 +1,7 @@
+# fail: /accessPolicies/policies/member/budget/cpu
+accessPolicies:
+  policies:
+    member: {budget: {cpu: 0.5}}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

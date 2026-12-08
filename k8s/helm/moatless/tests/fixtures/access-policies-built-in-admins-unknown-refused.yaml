@@ -1,0 +1,8 @@
+# fail: accessPolicies.builtInAdmins names policy "operator", which accessPolicies.policies does not define
+accessPolicies:
+  builtInAdmins: operator
+  policies:
+    member: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

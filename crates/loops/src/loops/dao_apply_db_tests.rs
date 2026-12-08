@@ -36,6 +36,7 @@ fn upsert(source_key: &str, name: &str) -> ManagedLoopUpsert {
         prompt: None,
         tag_ids: Vec::new(),
         memory_preload: Vec::new(),
+        policy: None,
         agent_properties: Default::default(),
         skills: Vec::new(),
         agent_profile: AgentProfile::ClaudeCode,
@@ -345,4 +346,23 @@ async fn startup_refuses_a_loop_run_as_a_person(pool: PgPool) {
         .check()
         .await
         .expect("only bots run Loops");
+}
+
+#[sqlx::test]
+async fn a_resync_stores_the_policy_the_loop_now_names_even_one_undefined(pool: PgPool) {
+    let dao = LoopDao::new(pool.clone());
+    let named = |policy: &str| ManagedLoopUpsert {
+        policy: Some(policy.to_string()),
+        ..upsert("reviewer", "Reviewer")
+    };
+    sync(&dao, &[named("member")]).await;
+    sync(&dao, &[named("undefined")]).await;
+    let stored: Option<String> = sqlx::query_scalar(
+        "SELECT c.policy FROM loop_configs c JOIN loops l ON l.id = c.loop_id
+          WHERE l.source_key = 'reviewer'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(stored.as_deref(), Some("undefined"));
 }

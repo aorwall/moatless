@@ -1,0 +1,7 @@
+# fail: additional properties 'models' not allowed
+accessPolicies:
+  policies:
+    member: {models: {providerFallback: true}}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

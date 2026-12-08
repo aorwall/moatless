@@ -1192,6 +1192,41 @@
         }
       }
     },
+    "/api/v1/access-policies/{name}": {
+      "get": {
+        "tags": [
+          "access-policies"
+        ],
+        "summary": "GET /api/v1/access-policies/{name}",
+        "operationId": "explain_policy",
+        "parameters": [
+          {
+            "name": "name",
+            "in": "path",
+            "description": "A policy name, declared or compatibility",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Each lever and where it came from",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PolicyExplanation"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No policy has this name"
+          }
+        }
+      }
+    },
     "/api/v1/adapters": {
       "get": {
         "tags": [
@@ -14468,6 +14503,47 @@
           "path": {
             "type": "string",
             "description": "Path of the `SKILL.md` inside the plugin repository. Same contract as\n`SkillResponse::path`, which states what a reader does with it."
+          }
+        }
+      },
+      "PolicyExplanation": {
+        "type": "object",
+        "description": "Response of `GET /api/v1/access-policies/{name}`.",
+        "required": [
+          "name",
+          "levers"
+        ],
+        "properties": {
+          "levers": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PolicyLever"
+            }
+          },
+          "name": {
+            "type": "string"
+          }
+        }
+      },
+      "PolicyLever": {
+        "type": "object",
+        "description": "One lever of an explained policy.",
+        "required": [
+          "lever",
+          "value",
+          "source"
+        ],
+        "properties": {
+          "lever": {
+            "type": "string",
+            "description": "The lever's path, as Helm writes it: `tasks.read`, `budget.cpu`."
+          },
+          "source": {
+            "type": "string",
+            "description": "The policy that set it, or `unset: narrowest` / `unset: unrestricted`."
+          },
+          "value": {
+            "type": "string"
           }
         }
       },

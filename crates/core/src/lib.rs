@@ -11,6 +11,7 @@
 //! the error and event vocabularies, and the core-clean scope and shared-model
 //! vocabularies every higher band depends on.
 
+pub mod access_policies;
 pub mod agent_catalog;
 mod agent_fallback_order;
 pub mod config;

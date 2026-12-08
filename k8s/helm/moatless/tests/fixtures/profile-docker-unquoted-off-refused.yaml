@@ -1,0 +1,6 @@
+# YAML reads an unquoted off as false; it is refused, never dropped.
+# fail: sandboxProfiles.profiles.nonprod.docker=false is not the string "off" or "allowed"
+sandboxProfiles:
+  profiles:
+    nonprod:
+      docker: off

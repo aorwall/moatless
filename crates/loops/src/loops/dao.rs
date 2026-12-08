@@ -1044,6 +1044,7 @@ async fn replace_managed_loop_rows(
             tag_ids: input.tag_ids.clone(),
             skills: input.skills.clone(),
             memory_preload: input.memory_preload.clone(),
+            policy: input.policy.clone(),
             agent_properties: input.agent_properties.clone(),
             run_as_user_id,
             agent_profile: input.agent_profile,
@@ -1117,9 +1118,9 @@ async fn insert_config(
             task_name, tag_ids, skills, run_as_user_id, agent_profile,
             close_after_settled_days, model, workspace_id, node_selector, stop_when_done,
             message_buffer_seconds, fallback_to_other_agent, memory_preload,
-            settle_after_hours, room, agent_properties)
+            settle_after_hours, room, agent_properties, policy)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                   $18, $19, $20)"#,
+                   $18, $19, $20, $21)"#,
     )
     .bind(loop_id)
     .bind(config.routing_mode.as_str())
@@ -1141,6 +1142,7 @@ async fn insert_config(
     .bind(config.settle_after_hours)
     .bind(config.room.as_ref().map(sqlx::types::Json))
     .bind(sqlx::types::Json(&config.agent_properties))
+    .bind(config.policy.as_deref())
     .execute(&mut **tx)
     .await?;
     Ok(())

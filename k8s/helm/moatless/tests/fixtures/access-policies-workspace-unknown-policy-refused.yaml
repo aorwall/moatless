@@ -1,0 +1,3 @@
+# fail: workspaces[0] names policy "trusted", which accessPolicies.policies does not define
+workspaces:
+  - {key: bench, repos: [{url: https://github.com/example/bench.git}], policy: trusted}

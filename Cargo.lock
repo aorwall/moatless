@@ -3619,6 +3619,10 @@ dependencies = [
 [[package]]
 name = "moatless-access"
 version = "0.1.0"
+dependencies = [
+ "serde",
+ "serde_json",
+]
 
 [[package]]
 name = "moatless-adapter-github-pr"

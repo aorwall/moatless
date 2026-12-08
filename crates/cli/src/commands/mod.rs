@@ -17,6 +17,7 @@ pub mod lsp_proxy;
 pub mod memory;
 pub mod messages;
 pub mod plugins;
+pub mod policy;
 pub mod records;
 pub mod repos;
 pub mod rooms;

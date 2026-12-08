@@ -448,6 +448,20 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $k := $p.kubernetes | default dict }}
 {{- $sa := $p.serviceAccount | default (ternary $name (printf "moatless-%s" $name) (hasPrefix "moatless-" $name)) }}
 {{- $entry := dict "enabled" (ternary $p.enabled true (hasKey $p "enabled")) "access" ($k.access | default "none") "serviceAccount" $sa "serviceAccountAnnotations" ($p.serviceAccountAnnotations | default dict) "extraRules" ($k.extraRules | default list) "extraRoles" ($k.extraRoles | default list) "extraEgress" ($p.extraEgress | default list) }}
+{{- if hasKey $p "docker" }}
+{{- /* Unquoted, YAML reads `off` as false, which `with` would drop. */}}
+{{- if not (and (kindIs "string" $p.docker) (has $p.docker (list "off" "allowed"))) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.docker=%s is not the string \"off\" or \"allowed\"" $name (toJson $p.docker)) }}
+{{- end }}
+{{- $_ := set $entry "docker" $p.docker }}
+{{- end }}
+{{- with $p.nodeSelectors }}{{ $_ := set $entry "nodeSelectors" . }}{{ end }}
+{{- with $k.serviceAccount }}
+{{- if not (hasKey ($.Values.serviceAccounts | default dict) .) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.kubernetes.serviceAccount names %q, which serviceAccounts does not define" $name .) }}
+{{- end }}
+{{- $_ := set $entry "kubernetesServiceAccount" . }}
+{{- end }}
 {{- if hasKey $p "egress" }}
 {{- /* Dropping the zone instead would leave its name valid, and its pods on the base policy's open internet. */}}
 {{- if not $entry.enabled }}
@@ -695,6 +709,9 @@ backend.
 {{- $entry := dict "serviceAccount" $p.serviceAccount }}
 {{- if ne $p.access "none" }}
 {{- $_ := set $entry "kubernetesAccess" true }}
+{{- end }}
+{{- range $key := list "docker" "nodeSelectors" "kubernetesServiceAccount" }}
+{{- if hasKey $p $key }}{{ $_ := set $entry $key (index $p $key) }}{{ end }}
 {{- end }}
 {{- with index $.Values.egressZones.zones $name }}
 {{- $_ := set $entry "zone" (omit . "extraEgress") }}
@@ -1403,6 +1420,49 @@ The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
     - {name: envoy-template, mountPath: /etc/coredns, readOnly: true}
 {{- end -}}
 
+
+{{/*
+ACCESS_POLICIES_JSON: `accessPolicies` as written, or empty when unset. The
+backend checks every lever, profile and service name, and refuses each name
+this fails on too: a Workspace's policy that is neither declared nor
+`compatibility:`, and once `accessPolicies` is set, a user or `builtInAdmins`
+without a declared policy, or no account to take one.
+*/}}
+{{- define "moatless.accessPoliciesJson" -}}
+{{- $policies := (.Values.accessPolicies | default dict).policies | default dict -}}
+{{- $named := list -}}
+{{- range $i, $w := .Values.workspaces -}}
+{{- with $w.policy }}{{ $named = append $named (list (printf "workspaces[%d]" $i) .) }}{{ end -}}
+{{- end -}}
+{{- with (.Values.workspaceDefaults | default dict).policy }}{{ $named = append $named (list "workspaceDefaults" .) }}{{ end -}}
+{{- range $named -}}
+{{- if not (or (hasPrefix "compatibility:" (index . 1)) (hasKey $policies (index . 1))) -}}
+{{- fail (printf "%s names policy %q, which accessPolicies.policies does not define" (index . 0) (index . 1)) -}}
+{{- end -}}
+{{- end -}}
+{{- with .Values.accessPolicies -}}
+{{- if not $policies -}}
+{{- fail "accessPolicies declares no policy under accessPolicies.policies" -}}
+{{- end -}}
+{{- with .builtInAdmins -}}
+{{- if not (hasKey $policies .) -}}
+{{- fail (printf "accessPolicies.builtInAdmins names policy %q, which accessPolicies.policies does not define" .) -}}
+{{- end -}}
+{{- end -}}
+{{- if not (or $.Values.auth.users .builtInAdmins) -}}
+{{- fail "accessPolicies is set but neither auth.users nor accessPolicies.builtInAdmins names a policy, so no account could open a Task" -}}
+{{- end -}}
+{{- range $i, $user := $.Values.auth.users -}}
+{{- if not $user.policy -}}
+{{- fail (printf "auth.users[%d] names no policy: every user needs one once accessPolicies is set" $i) -}}
+{{- end -}}
+{{- if not (hasKey $policies $user.policy) -}}
+{{- fail (printf "auth.users[%d] names policy %q, which accessPolicies.policies does not define" $i $user.policy) -}}
+{{- end -}}
+{{- end -}}
+{{- toJson . -}}
+{{- end -}}
+{{- end -}}
 
 {{/*
 auth.users as DECLARED_USERS_JSON: a `passwordSecretRef` becomes the name of

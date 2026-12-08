@@ -130,6 +130,7 @@ pub fn build_local_sandbox_adapter(
 }
 
 pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
+    use crate::access_policies::AccessPoliciesApiDoc;
     use crate::access_settings::routes::AccessSettingsApiDoc;
     use crate::adapters::routes::AdapterApiDoc;
     use crate::feature_flags::FeatureFlagsApiDoc;
@@ -212,6 +213,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     merged.merge(NetworkSecretPlaceholderApiDoc::openapi());
     merged.merge(TagApiDoc::openapi());
     merged.merge(AccessSettingsApiDoc::openapi());
+    merged.merge(AccessPoliciesApiDoc::openapi());
     merged.merge(AdapterApiDoc::openapi());
     merged.merge(LoopsApiDoc::openapi());
     merged.merge(DecisionApiDoc::openapi());

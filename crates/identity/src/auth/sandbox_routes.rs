@@ -59,6 +59,11 @@ pub const ROUTES: &[Route] = &[
     route("POST", "/api/sandbox/v1/tasks/{task_id}/restart", Task),
     route("GET", "/api/sandbox/v1/tasks/{task_id}/status", Task),
     route("POST", "/api/sandbox/v1/tasks/{task_id}/stop", Task),
+    route(
+        "GET",
+        "/api/v1/access-policies/{name}",
+        Records(Area::Account),
+    ),
     route("GET", "/api/v1/adapters", Records(Area::Adapters)),
     route(
         "POST",

@@ -7,6 +7,7 @@
 use std::sync::Arc;
 
 use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck};
+use crate::loops::sync::SyncDeclarations;
 use moatless_adapter_model::capabilities::AdapterDestinationBuilder;
 use moatless_adapter_model::connections::{AdapterConnections, ConnectionRouting};
 use moatless_adapter_model::delivery::DeliveryAdmission;
@@ -151,7 +152,8 @@ impl LoopGraph {
 
     /// Reconciles a repository's git-declared Loops, over the four ports the
     /// reconcile tree reads, fetching Loop files within `git_content` from
-    /// GitHub at `github_api_base`. A sync ends by applying `activation`.
+    /// GitHub at `github_api_base`. A sync ends by applying the declared
+    /// activation.
     pub fn loop_sync(
         &self,
         adapter_connections: Arc<ConnectionRouting>,
@@ -159,7 +161,7 @@ impl LoopGraph {
         workspaces: Arc<dyn WorkspaceResolver>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         drivers: Arc<moatless_source_control::SourceControlDrivers>,
-        activation: Option<Arc<DeclaredLoopActivation>>,
+        declarations: SyncDeclarations,
     ) -> Arc<LoopSyncService> {
         Arc::new(LoopSyncService::new(
             adapter_connections,
@@ -168,7 +170,7 @@ impl LoopGraph {
             workspaces,
             git_host_tokens,
             drivers,
-            activation,
+            declarations,
         ))
     }
 

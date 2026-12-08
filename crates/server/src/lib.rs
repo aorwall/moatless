@@ -10,6 +10,7 @@
 
 //! Sandbox Controller library — re-exports all modules for integration tests.
 
+pub mod access_policies;
 pub mod access_settings;
 pub mod adapter_installations;
 pub mod adapters;

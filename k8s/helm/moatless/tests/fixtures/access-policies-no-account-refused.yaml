@@ -1,0 +1,4 @@
+# fail: neither auth.users nor accessPolicies.builtInAdmins names a policy
+accessPolicies:
+  policies:
+    member: {}

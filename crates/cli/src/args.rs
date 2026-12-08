@@ -105,6 +105,11 @@ pub(super) enum SharedCommands {
         #[command(subcommand)]
         action: commands::plugins::PluginAction,
     },
+    /// Access policies: what a Task may do, lever by lever
+    Policy {
+        #[command(subcommand)]
+        action: commands::policy::PolicyAction,
+    },
     /// Provider settings (GitHub PAT, etc.)
     Settings {
         #[command(subcommand)]

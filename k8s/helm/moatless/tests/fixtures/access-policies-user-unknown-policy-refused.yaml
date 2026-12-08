@@ -1,0 +1,7 @@
+# fail: auth.users[0] names policy "admin", which accessPolicies.policies does not define
+accessPolicies:
+  policies:
+    member: {}
+auth:
+  users:
+    - {identity: "github|1", policy: admin}

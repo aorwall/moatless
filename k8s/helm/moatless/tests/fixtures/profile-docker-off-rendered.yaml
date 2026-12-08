@@ -1,0 +1,6 @@
+# A quoted "off" reaches the backend.
+# expect: \"docker\":\"off\"
+sandboxProfiles:
+  profiles:
+    nonprod:
+      docker: "off"

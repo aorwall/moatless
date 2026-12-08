@@ -19,6 +19,37 @@ pub struct SandboxProfile {
     /// `none`), so its pods mount its token.
     #[serde(default)]
     pub kubernetes_access: bool,
+    /// `docker`: whether a Workspace on it may ask for a Docker daemon.
+    /// Declared only: `dockerAccess` alone still decides.
+    #[serde(default)]
+    pub docker: Option<DockerAllowance>,
+    /// `nodeSelectors`: the node pools a Workspace's `nodeSelector` may pick,
+    /// empty meaning any. Declared only: nothing refuses a pick outside it.
+    #[serde(default)]
+    pub node_selectors: Vec<BTreeMap<String, String>>,
+    /// `kubernetes.serviceAccount`: the `serviceAccounts` entry the zone calls
+    /// the API server as. Declared only.
+    #[serde(default)]
+    pub kubernetes_service_account: Option<String>,
+}
+
+impl SandboxProfile {
+    /// Its isolation class: `sealed` iff its zone sets `sealed: true`.
+    pub fn isolation(&self) -> moatless_access::Isolation {
+        if self.zone.as_ref().is_some_and(|z| z.sealed) {
+            moatless_access::Isolation::Sealed
+        } else {
+            moatless_access::Isolation::Trusted
+        }
+    }
+}
+
+/// A profile's `docker` setting.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub enum DockerAllowance {
+    Off,
+    Allowed,
 }
 
 /// The profile a sandbox without a grant takes from its people's role.
@@ -253,6 +284,11 @@ impl SandboxProfiles {
         }))
     }
 
+    /// Every profile, by name.
+    pub fn iter(&self) -> impl Iterator<Item = (&str, &SandboxProfile)> {
+        self.profiles.iter().map(|(name, p)| (name.as_str(), p))
+    }
+
     /// Every zone, by its profile's name.
     pub fn zones(&self) -> impl Iterator<Item = (&str, &EgressZone)> {
         self.profiles
@@ -373,6 +409,12 @@ mod tests {
         assert!(!profiles.task_access(Some("nonprod")).is_sealed());
         assert!(!profiles.task_access(Some("undefined")).is_sealed());
         assert!(!profiles.task_access(None).is_sealed());
+        let isolation = |name| profiles.get(name).map(SandboxProfile::isolation);
+        assert_eq!(isolation("obs"), Some(moatless_access::Isolation::Sealed));
+        assert_eq!(
+            isolation("nonprod"),
+            Some(moatless_access::Isolation::Trusted)
+        );
     }
 
     #[test]

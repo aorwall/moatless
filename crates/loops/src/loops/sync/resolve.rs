@@ -6,6 +6,7 @@ use super::reconcile::LoopSyncService;
 use crate::loops::models::{ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource};
 use crate::loops::schedule::next_fire_at;
 use chrono::{DateTime, Utc};
+use moatless_core::access_policies::AccessPolicies;
 use moatless_tasks::agent::catalog;
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::agent::{AgentProfile, AgentProperties};
@@ -27,6 +28,7 @@ pub(super) struct ResolvedLoop {
     tag_ids: Vec<String>,
     skills: Vec<String>,
     memory_preload: Vec<String>,
+    policy: Option<String>,
     agent_properties: AgentProperties,
     close_after_settled_days: Option<i32>,
     settle_after_hours: Option<i32>,
@@ -69,6 +71,14 @@ pub(super) fn declared_agent_profile(fm: &LoopFrontmatter) -> Result<AgentProfil
 /// unusable.
 fn declared_memory_preload(fm: &LoopFrontmatter) -> Result<Vec<String>, String> {
     moatless_types::memory::checked_preload(fm.memory.clone().unwrap_or_default().preload)
+}
+
+/// Why the deployment defines no policy by the name a Loop declaration's
+/// `policy` gives. The Loop still syncs with that name stored, so its Tasks
+/// are refused at compile rather than keep a policy it no longer names.
+pub(super) fn unknown_policy(fm: &LoopFrontmatter, policies: &AccessPolicies) -> Option<String> {
+    let policy = fm.policy.as_ref()?;
+    policies.check_name(policy, "LOOP.md `policy`").err()
 }
 
 /// `in` is required exactly when `via` is not the Loop's `on`: the triggering
@@ -161,6 +171,7 @@ impl LoopSyncService {
             Ok(patterns) => patterns,
             Err(e) => return Ok(ResolveOutcome::Skipped(e)),
         };
+        let policy = fm.policy.clone();
         let model = fm.model.clone();
         if let Err(e) = catalog::validate_agent_model(agent_profile, model.as_deref()) {
             return Ok(ResolveOutcome::Skipped(e));
@@ -403,6 +414,7 @@ impl LoopSyncService {
             tag_ids,
             skills,
             memory_preload,
+            policy,
             agent_properties: fm.agent_properties.clone().unwrap_or_default(),
             close_after_settled_days: fm.close_after_settled_days,
             settle_after_hours: fm.settle_after_hours,
@@ -461,6 +473,7 @@ pub(super) fn managed_loop_input(
         tag_ids: resolved.tag_ids.clone(),
         skills: resolved.skills.clone(),
         memory_preload: resolved.memory_preload.clone(),
+        policy: resolved.policy.clone(),
         agent_properties: resolved.agent_properties.clone(),
         agent_profile: resolved.agent_profile,
         model: resolved.model.clone(),
@@ -586,6 +599,7 @@ mod tests {
             tags: None,
             skills: None,
             memory: None,
+            policy: None,
             run_as_user_id: None,
             source_matcher: Some("team-uuid".to_string()),
             team_id: None,
@@ -707,5 +721,17 @@ mod tests {
             preload: vec!["*".to_string()],
         });
         assert!(declared_memory_preload(&fm).is_err());
+    }
+
+    #[test]
+    fn a_policy_the_deployment_does_not_define_is_reported() {
+        let policies = AccessPolicies::default();
+        let mut fm = linear_fm(None, None, None);
+        assert_eq!(unknown_policy(&fm, &policies), None);
+        fm.policy = Some("compatibility:role:user".into());
+        assert_eq!(unknown_policy(&fm, &policies), None);
+        fm.policy = Some("unattended".into());
+        let err = unknown_policy(&fm, &policies).expect("undefined name");
+        assert!(err.contains("`unattended`"), "{err}");
     }
 }

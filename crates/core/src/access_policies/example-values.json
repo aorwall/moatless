@@ -1,0 +1,89 @@
+{
+ "SANDBOX_PROFILES": {
+  "default-user": {
+   "serviceAccount": "sandbox-default"
+  },
+  "unattended": {
+   "serviceAccount": "sandbox-unattended"
+  },
+  "nonprod": {
+   "serviceAccount": "sandbox-nonprod",
+   "zone": {
+    "gateway": "nonprod",
+    "gatewayHost": "gw-1.example.internal",
+    "clusterIp": "10.0.0.11",
+    "sealed": false
+   }
+  },
+  "prod-observability": {
+   "serviceAccount": "sandbox-observability",
+   "zone": {
+    "gateway": "observability",
+    "gatewayHost": "gw-2.example.internal",
+    "clusterIp": "10.0.0.12",
+    "sealed": true
+   }
+  }
+ },
+ "SANDBOX_ROLE_DEFAULTS": {
+  "admin": "default-user",
+  "user": "default-user"
+ },
+ "DECLARED_USERS_JSON": [
+  {
+   "identity": "github|1",
+   "role": "admin"
+  },
+  {
+   "identity": "github|2"
+  },
+  {
+   "identity": "github|3"
+  },
+  {
+   "bot": {
+    "appKey": "reviewer"
+   }
+  }
+ ],
+ "DECLARED_WORKSPACES_JSON": [
+  {
+   "key": "api",
+   "repos": [
+    {
+     "url": "https://github.com/example/api.git"
+    }
+   ]
+  },
+  {
+   "key": "web",
+   "repos": [
+    {
+     "url": "https://github.com/example/web.git"
+    }
+   ]
+  },
+  {
+   "key": "nonprod-ops",
+   "repos": [
+    {
+     "url": "https://github.com/example/ops.git"
+    }
+   ],
+   "profile": "nonprod"
+  },
+  {
+   "key": "prod-logs",
+   "repos": [
+    {
+     "url": "https://github.com/example/logs.git"
+    }
+   ],
+   "profile": "prod-observability"
+  }
+ ],
+ "services": [
+  "grafana",
+  "staging-auth"
+ ]
+}

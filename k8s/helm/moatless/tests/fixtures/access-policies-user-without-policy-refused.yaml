@@ -1,0 +1,8 @@
+# fail: auth.users[1] names no policy
+accessPolicies:
+  policies:
+    member: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}
+    - {identity: "github|2"}

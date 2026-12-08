@@ -1,0 +1,105 @@
+== admin
+audience.read                team                                     admin
+audience.drive               owner                                    admin
+profiles                     default-user, nonprod, prod-observability admin
+sourceControl.repositories   workspace                                admin
+sourceControl.capabilities   pullRequests, push                       admin
+services                     grafana, grafana-prod, staging-auth      admin
+secrets                      network                                  admin
+tasks.read                   tree                                     admin
+tasks.write                  tree                                     admin
+artifacts.visibility         team                                     admin
+feedback.read                true                                     admin
+memory                       loop, task                               admin
+delegate.depth               2                                        admin
+delegate.children            5                                        admin
+budget.turnMinutes           120 min                                  admin
+budget.spendUsd              $50                                      admin
+budget.cpu                   4                                        admin
+budget.memory                16Gi                                     admin
+budget.storage               40Gi                                     admin
+budget.sandboxes             3                                        admin
+== member
+audience.read                team                                     member
+audience.drive               owner                                    member
+profiles                     default-user                             member
+sourceControl.repositories   workspace                                member
+sourceControl.capabilities   pullRequests, push                       member
+services                     grafana                                  member
+secrets                      network                                  member
+tasks.read                   tree                                     member
+tasks.write                  tree                                     member
+artifacts.visibility         team                                     member
+feedback.read                false                                    member
+memory                       loop, task                               member
+delegate.depth               2                                        member
+delegate.children            5                                        member
+budget.turnMinutes           120 min                                  member
+budget.spendUsd              $50                                      member
+budget.cpu                   4                                        member
+budget.memory                16Gi                                     member
+budget.storage               40Gi                                     member
+budget.sandboxes             3                                        member
+== observe
+audience.read                team                                     observe
+audience.drive               owner                                    observe
+profiles                     prod-observability                       observe
+sourceControl.repositories   none                                     observe
+sourceControl.capabilities   none                                     observe
+services                     grafana-prod                             observe
+secrets                      none                                     observe
+tasks.read                   task                                     observe
+tasks.write                  task                                     observe
+artifacts.visibility         private                                  observe
+feedback.read                false                                    observe
+memory                       task                                     observe
+delegate.depth               0                                        observe
+delegate.children            0                                        unset: narrowest
+budget.turnMinutes           60 min                                   observe
+budget.spendUsd              $10                                      observe
+budget.cpu                   2                                        observe
+budget.memory                8Gi                                      observe
+budget.storage               20Gi                                     observe
+budget.sandboxes             1                                        observe
+== reviewer
+audience.read                team                                     reviewer
+audience.drive               owner                                    reviewer
+profiles                     unattended                               reviewer
+sourceControl.repositories   workspace                                reviewer
+sourceControl.capabilities   approve, pullRequests                    reviewer
+services                     grafana                                  reviewer
+secrets                      network                                  reviewer
+tasks.read                   task                                     reviewer
+tasks.write                  task                                     reviewer
+artifacts.visibility         team                                     reviewer
+feedback.read                false                                    reviewer
+memory                       task                                     reviewer
+delegate.depth               0                                        reviewer
+delegate.children            0                                        unset: narrowest
+budget.turnMinutes           120 min                                  reviewer
+budget.spendUsd              $50                                      reviewer
+budget.cpu                   4                                        reviewer
+budget.memory                16Gi                                     reviewer
+budget.storage               40Gi                                     reviewer
+budget.sandboxes             3                                        reviewer
+== unattended
+audience.read                team                                     unattended
+audience.drive               owner                                    unattended
+profiles                     unattended                               unattended
+sourceControl.repositories   workspace                                unattended
+sourceControl.capabilities   pullRequests, push                       unattended
+services                     grafana                                  unattended
+secrets                      network                                  unattended
+tasks.read                   tree                                     unattended
+tasks.write                  tree                                     unattended
+artifacts.visibility         team                                     unattended
+feedback.read                false                                    unattended
+memory                       loop, task                               unattended
+delegate.depth               1                                        unattended
+delegate.children            3                                        unattended
+budget.turnMinutes           60 min                                   unattended
+budget.spendUsd              $20                                      unattended
+budget.cpu                   2                                        unattended
+budget.memory                8Gi                                      unattended
+budget.storage               20Gi                                     unattended
+budget.sandboxes             2                                        unattended

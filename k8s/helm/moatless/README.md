@@ -208,10 +208,23 @@ startup, so a change applies after a redeploy.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `previousIds` (old ids that still resolve to it), `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `nodeSelector`, `githubPolicy` and `plugins` (the plugin skills its tasks get, replacing the defaults; see `docs/guides/workspaces-and-sandboxes.md`). An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
+| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `previousIds` (old ids that still resolve to it), `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `policy` (an `accessPolicies` policy name), `nodeSelector`, `githubPolicy` and `plugins` (the plugin skills its tasks get, replacing the defaults; see `docs/guides/workspaces-and-sandboxes.md`). An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
 | `workspaceDefaults` | The fields every derived default Workspace starts from | `{}` |
 | `workspaceSync.githubOrgs` | GitHub organizations whose repositories are registered as global repositories every ten minutes; one the listing leaves out is soft-deleted only once GitHub confirms it archived, renamed, transferred or deleted | `[]` |
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |
+
+### Access policies
+
+What a Task may do, lever by lever. Nothing enforces a policy yet: the backend
+loads and checks them, and `moat policy explain <name>` prints, for an admin,
+each lever and the policy it came from.
+
+| Parameter | Description | Default |
+|-----------|-------------|---------|
+| `accessPolicies.policies` | Named policies (lowercase letters, digits, `-`). Each is flat and takes eleven keys: `profiles`, `audience`, `sourceControl`, `services`, `secrets`, `tasks`, `artifacts`, `feedback`, `memory`, `delegate` and `budget`; any other key fails `helm template`. A lever a policy leaves out is at its narrowest. `sourceControl.repositories` runs `none` < `workspace` < a list of `host/owner/name` patterns < `registered` (every repository registered in the deployment) < `any`. Setting `accessPolicies` makes `auth.users[].policy` required | `{}` |
+| `accessPolicies.ceiling` | Levers every Task is narrowed to; a lever it leaves out is not narrowed | unset |
+| `accessPolicies.builtInAdmins` | The policy of an admin account no `auth.users` entry declares: the bootstrap admin and the `TEST_API_KEY` user. Without it, once `accessPolicies` is set, their Tasks are refused | unset |
+| `serviceAccounts` | What a profile's zone may call the API server as: `clusterRules`, `namespaceRules: [{namespaces, podSecurity, rules}]` (`podSecurity: restricted` once a rule creates pods) and `annotations`. A profile names one with `kubernetes.serviceAccount`. Declared and checked only | `{}` |
 
 ### Adapters
 

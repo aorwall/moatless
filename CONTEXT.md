@@ -107,7 +107,8 @@ zone**. The chart defines it as a `sandboxProfiles.profiles` entry and passes
 the backend its ServiceAccount and zone in `SANDBOX_PROFILES`. A `workspaces`
 entry's `profile` or a **Role default** names it; the backend resolves it when a pod
 starts, and the pod carries it as its network profile label. Nothing stores it
-on the Workspace.
+on the Workspace. Its isolation class is `sealed` when its **Egress zone** sets
+`sealed: true`, else `trusted`.
 _Avoid_: access profile, network profile (the pod label only)
 
 **Service proxy**:
@@ -816,6 +817,50 @@ task's Workspace names a **Sandbox profile** whose **Egress zone** is sealed,
 and `open` otherwise. A sealed task reaches its own task, `/llm`, its Task and
 Loop memory, the messages it answers and its zone's services, and nothing else.
 _Avoid_: access profile, permissions
+
+**Lever**:
+One thing a task's access can be narrowed on: its Sandbox profiles, source
+control writes, memory scopes, spend, and so on (`moatless_access::LeverKey`).
+Each lever orders its settings from narrow to wide, and two settings meet at
+the narrower: a level at the lower, a set at the intersection, a limit at the
+smaller.
+_Avoid_: permission, capability
+
+**Access policy**:
+A named setting for levers, declared in Helm under `accessPolicies.policies`.
+A lever a declared policy leaves out is at its narrowest, so a policy lists
+everything it allows under eleven keys: `profiles`, `audience`,
+`sourceControl`, `services`, `secrets`, `tasks`, `artifacts`, `feedback`,
+`memory`, `delegate` and `budget`. Policies are flat: none extends another. A
+Workspace, a user (`auth.users[].policy`) and a Loop each name one, and the
+deployment `ceiling` narrows only the levers it names.
+`moat policy explain <name>`, for an admin, prints each lever and the policy
+it came from.
+_Avoid_: profile (an Agent profile is the harness, a Sandbox profile the pod)
+
+**Compatibility policy**:
+An open Access policy the backend always generates from today's values: one
+per `workspaces` entry naming its profile (`compatibility:workspace:<key>`),
+one for derived default Workspaces and one per role. A Workspace that names no
+`policy` meets its own; a user takes its role's until `accessPolicies` is
+declared, and after that never: an account with no declared policy (an admin
+no `auth.users` entry names takes `builtInAdmins`) has its Tasks refused. A
+lever it leaves out is unrestricted.
+
+**Loop policy**:
+The policy name a `LOOP.md`'s `policy` gives, stored on `loop_configs.policy`. It only
+narrows the policy of the user the Loop runs as. A name Helm does not define is
+still stored, with a sync warning, and every Task the Loop opens is refused.
+
+**Audience**:
+The task's side of who may read or drive it: for each right, `owner` or
+`team`. Its policy's `audience` lever caps it.
+_Avoid_: visibility (the stored field the audience is read from today)
+
+**Clearance**:
+The reader's side of who may read or drive a task: for a person it comes from
+their Access policy, for a sandbox it is its Task access. A task is reachable
+when its audience admits the reader and their clearance covers its access.
 
 **Operation**:
 One thing a task attempts, from the closed list `moatless_access::Operation`:

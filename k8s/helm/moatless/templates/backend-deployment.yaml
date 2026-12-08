@@ -152,6 +152,14 @@ spec:
               value: {{ toJson . | quote }}
             {{- end }}
             {{- end }}
+            {{- with include "moatless.accessPoliciesJson" . }}
+            - name: ACCESS_POLICIES_JSON
+              value: {{ . | quote }}
+            {{- end }}
+            {{- with .Values.serviceAccounts }}
+            - name: SERVICE_ACCOUNTS_JSON
+              value: {{ toJson . | quote }}
+            {{- end }}
             {{- if .Values.serviceProxies }}
             - name: SERVICE_PROXIES_JSON
               value: {{ toJson .Values.serviceProxies | quote }}

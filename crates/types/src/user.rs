@@ -54,6 +54,10 @@ pub struct DeclaredUser {
     /// everyone's records.
     #[serde(default)]
     pub plugins: std::collections::BTreeMap<String, crate::plugin::DeclaredPluginRecords>,
+    /// The `accessPolicies.policies` entry the user's Tasks meet. Required
+    /// once `accessPolicies` is declared.
+    #[serde(default)]
+    pub policy: Option<String>,
 }
 
 /// A bot user backed by a registered GitHub App.

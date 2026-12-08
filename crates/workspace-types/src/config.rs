@@ -67,6 +67,9 @@ pub struct WorkspaceConfig {
     /// skill. Set, it replaces the global defaults there, and personal
     /// records still apply on top of it.
     pub plugins: Option<DeclaredPlugins>,
+    /// The Access policy every Task on it meets: a name under
+    /// `accessPolicies.policies`.
+    pub policy: Option<String>,
 }
 
 /// Skill names by plugin name, as [`WorkspaceConfig::plugins`] declares them.
@@ -90,6 +93,8 @@ pub struct WorkspaceDefaults {
     pub language_servers: Option<Vec<LanguageServer>>,
     pub default_model: Option<String>,
     pub default_effort: Option<String>,
+    /// The [`WorkspaceConfig::policy`] of every derived default Workspace.
+    pub policy: Option<String>,
 }
 
 impl WorkspaceDefaults {
@@ -108,6 +113,7 @@ impl WorkspaceDefaults {
             language_servers: self.language_servers.clone(),
             default_model: self.default_model.clone(),
             default_effort: self.default_effort.clone(),
+            policy: self.policy.clone(),
             ..WorkspaceConfig::default()
         }
     }

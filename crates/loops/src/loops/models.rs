@@ -197,6 +197,8 @@ pub struct NewLoopConfig {
     pub tag_ids: Vec<String>,
     pub skills: Vec<String>,
     pub memory_preload: Vec<String>,
+    /// See [`ManagedLoopUpsert::policy`].
+    pub policy: Option<String>,
     pub agent_properties: AgentProperties,
     pub run_as_user_id: Option<String>,
     pub agent_profile: AgentProfile,
@@ -257,6 +259,8 @@ pub struct ManagedLoopUpsert {
     pub tag_ids: Vec<String>,
     pub skills: Vec<String>,
     pub memory_preload: Vec<String>,
+    /// The LOOP.md `policy`: the name of a policy Helm declares.
+    pub policy: Option<String>,
     pub agent_properties: AgentProperties,
     pub agent_profile: AgentProfile,
     pub model: Option<String>,

@@ -141,6 +141,8 @@ pub struct AppState {
     pub model_gateway: Arc<ModelGateway>,
     /// Answers `moat secrets placeholder`.
     pub network_secret_placeholders: Arc<crate::network_secret_placeholder::PlaceholderLookup>,
+    /// Helm's `accessPolicies`, shared by the Loop sync and the explain route.
+    pub access_policies: Arc<moatless_core::access_policies::AccessPolicies>,
     /// Codex credential and device-login workflows.
     pub agent_harness_access: Arc<AgentHarnessAccess>,
     /// The external events each Task made; see [`OwnEvents`].
@@ -362,6 +364,12 @@ impl axum::extract::FromRef<AppState> for Arc<TaskCommands> {
 impl axum::extract::FromRef<AppState> for Arc<TaskEvents> {
     fn from_ref(state: &AppState) -> Self {
         state.task_events.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Arc<moatless_core::access_policies::AccessPolicies> {
+    fn from_ref(state: &AppState) -> Self {
+        state.access_policies.clone()
     }
 }
 

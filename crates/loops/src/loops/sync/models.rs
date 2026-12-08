@@ -46,6 +46,10 @@ pub struct LoopFrontmatter {
     /// (`loop_configs.memory_preload`).
     #[serde(default)]
     pub memory: Option<LoopMemory>,
+    /// The Access policy every Task the Loop opens meets: a name under Helm's
+    /// `accessPolicies.policies`.
+    #[serde(default)]
+    pub policy: Option<String>,
     /// Legacy Git field, reported and ignored: the run-as user comes from the
     /// Helm `loops` list.
     #[serde(default)]

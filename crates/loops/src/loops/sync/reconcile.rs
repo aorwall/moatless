@@ -9,6 +9,7 @@ use crate::loops::activation::DeclaredLoopActivation;
 use crate::loops::dao::LoopDao;
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_api_schemas::loops::{LoopSyncSkip, LoopSyncSummary, LoopSyncWarning};
+use moatless_core::access_policies::AccessPolicies;
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::task::TagResolver;
 use moatless_tasks::agent::catalog;
@@ -32,6 +33,8 @@ pub struct LoopSyncService {
     pub(super) git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     /// Applied after every reconcile so a newly synced Loop activates at once.
     pub(super) activation: Option<Arc<DeclaredLoopActivation>>,
+    /// Checks each LOOP.md `policy` against the deployment's policies.
+    pub(super) access_policies: Arc<AccessPolicies>,
 }
 
 impl LoopSyncService {
@@ -146,6 +149,15 @@ impl LoopSyncService {
                         ),
                     });
                 }
+            }
+            if let Some(message) =
+                super::resolve::unknown_policy(&parsed.frontmatter, &self.access_policies)
+            {
+                summary.warnings.push(LoopSyncWarning {
+                    loop_name: parsed.dir_name.clone(),
+                    field: "policy".to_string(),
+                    message: format!("{message}; every Task the Loop opens is refused"),
+                });
             }
             match self.resolve_loop(repo, parsed).await? {
                 ResolveOutcome::Skipped(reason) => {

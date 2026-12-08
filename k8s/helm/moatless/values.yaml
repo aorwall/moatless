@@ -549,8 +549,9 @@ workspaceSync:
 # entry is left out with a warning. `previousIds` keeps old ids resolving.
 # `owner` and `runAs` name a user as `{identity: <sign-in key>}` or
 # `{bot: {appKey: <key>}}`; `owner` makes the Workspace private to them.
-# `profile` must name an enabled `sandboxProfiles` profile. Unknown fields fail
-# the backend's startup.
+# `profile` must name an enabled `sandboxProfiles` profile. `policy` names an
+# `accessPolicies.policies` entry.
+# Unknown fields fail the backend's startup.
 # e.g. workspaces:
 #   - key: soap-config-bench
 #     name: soap-config bench
@@ -564,6 +565,38 @@ workspaces: []
 # `workspaces` entry without `key`, `repos`, `owner` or `previousIds`.
 # e.g. {dockerImage: aorwall/moatless-sandbox-recipe:latest, dockerAccess: true}
 workspaceDefaults: {}
+
+# Access policies: what a Task may do, lever by lever. A Task's access will be
+# the meet of the ceiling, its Workspace's policy, its owner's and run-as
+# user's, and its Loop's; nothing enforces it yet. `policies` maps a name
+# (lowercase letters, digits, `-`) to its levers under eleven keys: profiles,
+# audience, sourceControl, services, secrets, tasks, artifacts, feedback,
+# memory, delegate and budget. Policies are flat, and a lever a policy leaves
+# out is at its narrowest; `sourceControl.repositories` runs none < workspace
+# < [host/owner/name patterns] < registered (every repository registered in
+# the deployment) < any. `ceiling` narrows every Task and leaves out what it
+# does not name. Setting this makes `auth.users[].policy` required;
+# `builtInAdmins` names the policy of the admins no entry declares (the
+# bootstrap admin, the TEST_API_KEY user). An unknown lever or policy name
+# fails the backend's startup; `moat policy explain <name>` shows an admin
+# where each lever of a policy came from.
+# e.g. accessPolicies:
+#   ceiling: {delegate: {depth: 3}}
+#   builtInAdmins: member
+#   policies:
+#     member: {profiles: [nonprod], tasks: {read: tree, write: tree},
+#              services: [grafana]}
+accessPolicies: {}
+
+# ServiceAccounts a profile's zone may call the API server as, each with the
+# whole of its RBAC: `clusterRules`, `namespaceRules: [{namespaces,
+# podSecurity, rules}]` and `annotations`. A rule set that creates pods needs
+# `podSecurity: restricted`. Declared and checked only: the chart still binds
+# a profile's `kubernetes.access`.
+# e.g. serviceAccounts:
+#   moatless-nonprod:
+#     clusterRules: [{apiGroups: [""], resources: [pods], verbs: [get, list]}]
+serviceAccounts: {}
 
 # How the agent is told about the messages it receives.
 agent:
@@ -718,7 +751,8 @@ auth:
   # `plugins: {<plugin>: {activation?, skills?}}`, the person's own activation
   # records, each `{enabled, always?, frontload?}`, which beat everyone's. The bootstrap
   # admin (`local.adminEmail`) is admitted without an entry under local
-  # sign-in or break-glass.
+  # sign-in or break-glass. `policy` names the `accessPolicies.policies` entry
+  # the user's Tasks meet; it is required once `accessPolicies` is set.
   # Example: [{identity: "github|12345", role: admin, providerIds: {slack: U012AB}}]
   users: []
 
@@ -1468,6 +1502,14 @@ sandboxProfiles:
   #                              RoleBinding to the profile's ServiceAccount in
   #                              each namespace. `name` defaults to
   #                              `<serviceAccount>-<index>`.
+  #   kubernetes.serviceAccount  a `serviceAccounts` entry the zone calls the
+  #                              API server as. Declared only, for now.
+  #   docker                     `"off"` or `"allowed"`, quoted: whether a
+  #                              Workspace's `dockerAccess` may ask for Docker.
+  #                              Declared only, for now.
+  #   nodeSelectors              the node pools, `[{label: value}]`, a
+  #                              Workspace's `nodeSelector` may pick; empty is
+  #                              any. Declared only, for now.
   #   extraEgress                NetworkPolicy egress rules: the zone's with
   #                              `egress`, else added to the base policy
   #   egress                     the profile's egress zone. Without it the

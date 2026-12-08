@@ -118,13 +118,17 @@ impl AppState {
             source_control.clone(),
         );
 
+        let access_policies = Arc::new(config.access_policies.clone());
         let loop_sync = loop_graph.loop_sync(
             connection_routing.clone(),
             tag_resolver.clone(),
             workspace_resolver.clone(),
             git_host_tokens.clone(),
             source_control.clone(),
-            declared_loops,
+            moatless_loops::loops::sync::SyncDeclarations {
+                activation: declared_loops,
+                access_policies: access_policies.clone(),
+            },
         );
 
         // One instance: its in-memory window only answers for what it recorded.
@@ -482,6 +486,7 @@ impl AppState {
             service_proxy,
             model_gateway,
             network_secret_placeholders,
+            access_policies,
             agent_harness_access,
             own_events,
         }

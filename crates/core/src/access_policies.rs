@@ -1,0 +1,400 @@
+//! Helm's `accessPolicies` and `serviceAccounts`, read from
+//! `ACCESS_POLICIES_JSON` and `SERVICE_ACCOUNTS_JSON`, beside the open
+//! compatibility policies generated from today's `workspaces` entries and
+//! role defaults.
+//!
+//! Declaring `accessPolicies` opts the deployment in: from then on every
+//! `auth.users` entry names its policy. Until then each user takes its role's
+//! compatibility policy, which restricts nothing.
+
+use std::collections::BTreeMap;
+
+use moatless_access::{
+    COMPATIBILITY_PREFIX, Declared, Known, LeverKey, LeverRow, Names, Policies, PolicyBody,
+    PolicyError, Value,
+};
+use moatless_types::user::{DeclaredUser, UserRole};
+use moatless_workspace_types::config::WorkspaceConfig;
+use serde::Deserialize;
+
+use crate::declared_workspaces::DeclaredWorkspaces;
+use crate::sandbox_profiles::SandboxProfiles;
+use crate::service_proxies::ServiceProxies;
+
+/// `accessPolicies` as Helm writes it.
+#[derive(Debug, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+#[serde(rename_all = "camelCase")]
+struct Declaration {
+    ceiling: Option<PolicyBody>,
+    #[serde(default)]
+    policies: BTreeMap<String, PolicyBody>,
+    /// The policy of the accounts the deployment seeds and `auth.users`
+    /// never lists: the bootstrap admin and the `TEST_API_KEY` user.
+    built_in_admins: Option<String>,
+}
+
+/// One `serviceAccounts` entry: the RBAC a zone calling the API server as it
+/// holds. Declared and checked only; the chart still binds `kubernetes.access`.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ServiceAccount {
+    #[serde(default)]
+    pub cluster_rules: Vec<serde_json::Value>,
+    #[serde(default)]
+    pub namespace_rules: Vec<NamespaceRules>,
+    #[serde(default)]
+    pub annotations: BTreeMap<String, String>,
+}
+
+/// Rules a [`ServiceAccount`] holds in the namespaces it names.
+#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct NamespaceRules {
+    pub namespaces: Vec<String>,
+    /// The pod security level those namespaces enforce; `restricted` is
+    /// required once a rule creates pods.
+    pub pod_security: Option<String>,
+    #[serde(default)]
+    pub rules: Vec<serde_json::Value>,
+}
+
+/// Every Access policy this deployment defines, and which one each declared
+/// user and Workspace takes.
+#[derive(Debug, Clone)]
+pub struct AccessPolicies {
+    policies: Policies,
+    declared: bool,
+    built_in_admins: Option<String>,
+    service_accounts: BTreeMap<String, ServiceAccount>,
+}
+
+/// A deployment that declares nothing: the role and default-Workspace
+/// compatibility policies alone.
+impl Default for AccessPolicies {
+    fn default() -> Self {
+        let compatibility = compatibility(&DeclaredWorkspaces::default());
+        AccessPolicies {
+            policies: Policies::new(Declared::default(), compatibility, Known::default())
+                .unwrap_or_default(),
+            declared: false,
+            built_in_admins: None,
+            service_accounts: BTreeMap::new(),
+        }
+    }
+}
+
+/// The compatibility policy of the Workspace `ws_<key>`.
+pub fn workspace_compatibility(key: &str) -> String {
+    format!("{COMPATIBILITY_PREFIX}workspace:{key}")
+}
+
+/// The compatibility policy of every derived default Workspace.
+pub const WORKSPACE_DEFAULT_COMPATIBILITY: &str = "compatibility:workspace-default";
+
+/// The compatibility policy of a user of `role` in a deployment that
+/// declares no `accessPolicies`.
+pub fn role_compatibility(role: UserRole) -> String {
+    let role = match role {
+        UserRole::Admin => "admin",
+        UserRole::User => "user",
+    };
+    format!("{COMPATIBILITY_PREFIX}role:{role}")
+}
+
+impl AccessPolicies {
+    /// Read `accessPolicies` (`access`) and `serviceAccounts` (`accounts`),
+    /// blank meaning unset, and check every reference to them.
+    pub fn load(
+        access: Option<&str>,
+        accounts: Option<&str>,
+        users: &[DeclaredUser],
+        workspaces: &DeclaredWorkspaces,
+        profiles: &SandboxProfiles,
+        services: &ServiceProxies,
+    ) -> Result<AccessPolicies, String> {
+        let declaration: Option<Declaration> = non_blank(access)
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| format!("ACCESS_POLICIES_JSON: {e}"))?;
+        let service_accounts: BTreeMap<String, ServiceAccount> = non_blank(accounts)
+            .map(serde_json::from_str)
+            .transpose()
+            .map_err(|e| format!("SERVICE_ACCOUNTS_JSON: {e}"))?
+            .unwrap_or_default();
+        check_service_accounts(&service_accounts, profiles)?;
+        let declared = declaration.is_some();
+        let declaration = declaration.unwrap_or_default();
+        if declared && declaration.policies.is_empty() {
+            return Err(
+                "ACCESS_POLICIES_JSON: accessPolicies declares no policy, so no \
+                        account could open a Task: declare at least one under `policies`"
+                    .to_string(),
+            );
+        }
+        let built_in_admins = declaration.built_in_admins.clone();
+        let known = Known {
+            profiles: profiles
+                .iter()
+                .map(|(name, p)| (name.to_string(), p.isolation()))
+                .collect(),
+            services: services.iter().map(|s| s.name.clone()).collect(),
+        };
+        let policies = Policies::new(
+            Declared {
+                ceiling: declaration.ceiling,
+                policies: declaration.policies,
+            },
+            compatibility(workspaces),
+            known,
+        )
+        .map_err(|e| format!("ACCESS_POLICIES_JSON: {e}"))?;
+        let this = AccessPolicies {
+            policies,
+            declared,
+            built_in_admins,
+            service_accounts,
+        };
+        this.check_users(users)?;
+        this.check_workspaces(workspaces)?;
+        Ok(this)
+    }
+
+    fn check_users(&self, users: &[DeclaredUser]) -> Result<(), String> {
+        if let Some(name) = &self.built_in_admins
+            && self.account_policy(name).is_none()
+        {
+            return Err(format!(
+                "ACCESS_POLICIES_JSON: {}",
+                PolicyError::UnknownPolicy {
+                    name: name.clone(),
+                    named_by: "accessPolicies.builtInAdmins".to_string(),
+                }
+            ));
+        }
+        if self.declared && users.is_empty() && self.built_in_admins.is_none() {
+            return Err(
+                "ACCESS_POLICIES_JSON: accessPolicies is declared but neither \
+                        auth.users nor accessPolicies.builtInAdmins names a policy, so no \
+                        account could open a Task"
+                    .to_string(),
+            );
+        }
+        for user in users {
+            let key = user.sign_in_key().unwrap_or_default();
+            match &user.policy {
+                Some(name) if self.account_policy(name).is_none() => {
+                    return Err(format!(
+                        "DECLARED_USERS_JSON: {}",
+                        PolicyError::UnknownPolicy {
+                            name: name.clone(),
+                            named_by: format!("auth.users `{key}`"),
+                        }
+                    ));
+                }
+                None if self.declared => {
+                    return Err(format!(
+                        "DECLARED_USERS_JSON: auth.users `{key}` names no policy, and every \
+                         user needs one once accessPolicies is declared"
+                    ));
+                }
+                _ => {}
+            }
+        }
+        Ok(())
+    }
+
+    fn check_workspaces(&self, workspaces: &DeclaredWorkspaces) -> Result<(), String> {
+        let named = workspaces
+            .entries
+            .iter()
+            .map(|w| (format!("workspaces `{}`", w.key), &w.policy))
+            .chain([("workspaceDefaults".to_string(), &workspaces.defaults.policy)]);
+        for (label, policy) in named {
+            if let Some(policy) = policy {
+                self.policies
+                    .named(policy, &label)
+                    .map_err(|e| format!("DECLARED_WORKSPACES_JSON: {e}"))?;
+            }
+        }
+        Ok(())
+    }
+
+    /// Check that the policy `name`, which `named_by` names, exists.
+    pub fn check_name(&self, name: &str, named_by: &str) -> Result<(), String> {
+        self.policies
+            .named(name, named_by)
+            .map(|_| ())
+            .map_err(|e| e.to_string())
+    }
+
+    pub fn policies(&self) -> &Policies {
+        &self.policies
+    }
+
+    /// True iff Helm declares `accessPolicies`.
+    pub fn declared(&self) -> bool {
+        self.declared
+    }
+
+    pub fn service_accounts(&self) -> &BTreeMap<String, ServiceAccount> {
+        &self.service_accounts
+    }
+
+    /// The policy an account may name: once `accessPolicies` is declared, a
+    /// declared one only, never a generated `compatibility:` one.
+    fn account_policy(&self, name: &str) -> Option<&moatless_access::Resolved> {
+        if self.declared && name.starts_with(COMPATIBILITY_PREFIX) {
+            return None;
+        }
+        self.policies.get(name)
+    }
+
+    /// The policy an account's Tasks meet. `entry` is its `auth.users` entry
+    /// and `built_in` whether the deployment seeds it; `role` applies only
+    /// while `accessPolicies` is undeclared. An account with no policy once
+    /// it is declared is refused, never read as open.
+    pub fn user_policy(
+        &self,
+        entry: Option<&DeclaredUser>,
+        built_in: bool,
+        role: UserRole,
+    ) -> Result<String, String> {
+        if let Some(name) = entry.and_then(|e| e.policy.as_ref()) {
+            return Ok(name.clone());
+        }
+        if !self.declared {
+            return Ok(role_compatibility(
+                entry.map_or(role, DeclaredUser::effective_role),
+            ));
+        }
+        match (&self.built_in_admins, entry) {
+            (Some(name), None) if built_in => Ok(name.clone()),
+            (_, Some(entry)) => Err(format!(
+                "auth.users `{}` names no policy",
+                entry.sign_in_key().unwrap_or_default()
+            )),
+            _ => Err("the account is not in auth.users, so it has no Access policy".to_string()),
+        }
+    }
+
+    /// The policy a Task on the Workspace `entry` meets: the entry's own,
+    /// else its compatibility policy.
+    pub fn workspace_policy(&self, entry: &WorkspaceConfig, derived: bool) -> String {
+        entry.policy.clone().unwrap_or_else(|| {
+            if derived {
+                WORKSPACE_DEFAULT_COMPATIBILITY.to_string()
+            } else {
+                workspace_compatibility(&entry.key)
+            }
+        })
+    }
+
+    /// Each lever of the policy `name` and where it came from; `None` for a
+    /// name no policy has.
+    pub fn explain(&self, name: &str) -> Option<Vec<LeverRow>> {
+        self.policies.get(name).map(moatless_access::Resolved::rows)
+    }
+}
+
+fn non_blank(raw: Option<&str>) -> Option<&str> {
+    raw.map(str::trim).filter(|r| !r.is_empty())
+}
+
+/// One open policy per `workspaces` entry, naming its profile if it has one,
+/// one for the derived defaults, and one per role, which restrict nothing.
+fn compatibility(workspaces: &DeclaredWorkspaces) -> BTreeMap<String, PolicyBody> {
+    let profile = |p: &Option<String>| {
+        p.iter()
+            .map(|name| {
+                let names = Names::Only([name.clone()].into());
+                (LeverKey::Profiles, Value::Set(names))
+            })
+            .collect::<Vec<_>>()
+    };
+    workspaces
+        .entries
+        .iter()
+        .map(|w| {
+            (
+                workspace_compatibility(&w.key),
+                PolicyBody::of(profile(&w.profile)),
+            )
+        })
+        .chain([
+            (
+                WORKSPACE_DEFAULT_COMPATIBILITY.to_string(),
+                PolicyBody::default(),
+            ),
+            (role_compatibility(UserRole::Admin), PolicyBody::default()),
+            (role_compatibility(UserRole::User), PolicyBody::default()),
+        ])
+        .collect()
+}
+
+fn check_service_accounts(
+    accounts: &BTreeMap<String, ServiceAccount>,
+    profiles: &SandboxProfiles,
+) -> Result<(), String> {
+    for (name, account) in accounts {
+        if let Some(index) = account.cluster_rules.iter().position(creates_pods) {
+            return Err(format!(
+                "SERVICE_ACCOUNTS_JSON: {name}.clusterRules[{index}] creates pods in every \
+                 namespace, where no podSecurity applies: grant it under namespaceRules"
+            ));
+        }
+        for (index, scope) in account.namespace_rules.iter().enumerate() {
+            let at = format!("SERVICE_ACCOUNTS_JSON: {name}.namespaceRules[{index}]");
+            if scope.namespaces.iter().all(|n| n.trim().is_empty()) {
+                return Err(format!("{at} names no namespace"));
+            }
+            if scope.rules.iter().any(creates_pods)
+                && scope.pod_security.as_deref() != Some("restricted")
+            {
+                return Err(format!(
+                    "{at} creates pods, so it needs podSecurity: restricted: a pod it creates \
+                     could otherwise mount the node"
+                ));
+            }
+        }
+    }
+    for (profile, p) in profiles.iter() {
+        if let Some(account) = &p.kubernetes_service_account
+            && !accounts.contains_key(account)
+        {
+            return Err(format!(
+                "SANDBOX_PROFILES: {profile} names kubernetes.serviceAccount `{account}`, which \
+                 serviceAccounts does not define"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// True iff the RBAC `rule` lets its holder create pods or anything that
+/// makes them.
+fn creates_pods(rule: &serde_json::Value) -> bool {
+    let list = |key: &str| -> Vec<&str> {
+        rule.get(key)
+            .and_then(serde_json::Value::as_array)
+            .map_or_default(|a| a.iter().filter_map(serde_json::Value::as_str).collect())
+    };
+    let makes_pods = [
+        "*",
+        "pods",
+        "replicationcontrollers",
+        "deployments",
+        "replicasets",
+        "statefulsets",
+        "daemonsets",
+        "jobs",
+        "cronjobs",
+    ];
+    let writes = ["*", "create", "update", "patch"];
+    list("resources").iter().any(|r| makes_pods.contains(r))
+        && list("verbs").iter().any(|v| writes.contains(v))
+}
+
+#[cfg(test)]
+#[path = "access_policies/tests.rs"]
+mod tests;

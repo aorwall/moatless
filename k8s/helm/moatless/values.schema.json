@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser) and crates/core/src/config.rs (DeclaredLoop); change them together. Every other key stays open.",
+  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser), crates/core/src/config.rs (DeclaredLoop) and crates/core/src/access_policies.rs (Declaration, ServiceAccount); change them together. Every other key stays open.",
   "type": "object",
   "properties": {
     "connections": {
@@ -22,6 +22,49 @@
         }
       }
     },
+    "accessPolicies": {
+      "description": "Access policies, rendered as ACCESS_POLICIES_JSON. The backend checks every lever.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "ceiling": { "$ref": "#/definitions/accessPolicy" },
+        "builtInAdmins": {
+          "description": "The policy of an admin account no `auth.users` entry declares: the bootstrap admin and the TEST_API_KEY user.",
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
+        "policies": {
+          "type": "object",
+          "propertyNames": { "pattern": "^[a-z0-9-]+$" },
+          "additionalProperties": { "$ref": "#/definitions/accessPolicy" }
+        }
+      }
+    },
+    "serviceAccounts": {
+      "description": "What a profile's zone may call the API server as, rendered as SERVICE_ACCOUNTS_JSON.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "object",
+        "additionalProperties": false,
+        "properties": {
+          "clusterRules": { "type": "array", "items": { "type": "object" } },
+          "namespaceRules": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": false,
+              "required": ["namespaces"],
+              "properties": {
+                "namespaces": { "type": "array", "minItems": 1, "items": { "$ref": "#/definitions/nonBlank" } },
+                "podSecurity": { "enum": ["restricted", "baseline", "privileged"] },
+                "rules": { "type": "array", "items": { "type": "object" } }
+              }
+            }
+          },
+          "annotations": { "type": "object", "additionalProperties": { "type": "string" } }
+        }
+      }
+    },
     "auth": {
       "type": "object",
       "properties": {
@@ -36,6 +79,86 @@
   },
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
+    "accessPolicy": {
+      "description": "One Access policy's eleven keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "profiles": { "type": "array", "items": { "type": "string" } },
+        "audience": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "read": { "enum": ["owner", "team"] },
+            "drive": { "enum": ["owner", "team"] }
+          }
+        },
+        "sourceControl": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "repositories": {
+              "oneOf": [
+                { "enum": ["none", "workspace", "registered", "any"] },
+                { "type": "array", "items": { "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" } }
+              ]
+            },
+            "capabilities": {
+              "type": "array",
+              "items": { "enum": ["push", "pullRequests", "approve", "merge", "pushTags", "pushDefaultBranch"] }
+            }
+          }
+        },
+        "services": { "type": "array", "items": { "type": "string" } },
+        "secrets": { "enum": ["none", "network"] },
+        "tasks": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "read": { "enum": ["task", "tree"] },
+            "write": { "enum": ["task", "tree"] }
+          }
+        },
+        "artifacts": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "visibility": { "enum": ["none", "private", "team"] } }
+        },
+        "feedback": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "read": { "type": "boolean" } }
+        },
+        "memory": { "type": "array", "items": { "enum": ["task", "loop"] } },
+        "delegate": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "depth": { "type": "integer", "minimum": 0 },
+            "children": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "budget": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": {
+            "turnMinutes": { "type": "integer", "minimum": 0 },
+            "spendUsd": { "type": "number", "minimum": 0 },
+            "cpu": { "$ref": "#/definitions/policyQuantity" },
+            "memory": { "$ref": "#/definitions/policyQuantity" },
+            "storage": { "$ref": "#/definitions/policyQuantity" },
+            "sandboxes": { "type": "integer", "minimum": 0 }
+          }
+        }
+      }
+    },
+    "policyQuantity": {
+      "description": "A whole number or a Kubernetes quantity: `500m` for CPU, `16Gi` or `16G` for bytes.",
+      "oneOf": [
+        { "type": "integer", "minimum": 0 },
+        { "type": "string", "pattern": "^[0-9]+(m|k|M|G|T|Ki|Mi|Gi|Ti)?$" }
+      ]
+    },
     "names": {
       "type": "array",
       "items": { "$ref": "#/definitions/nonBlank" }
@@ -281,7 +404,8 @@
               }
             }
           }
-        }
+        },
+        "policy": { "type": "string", "pattern": "^[a-z0-9-]+$" }
       },
       "allOf": [{ "$ref": "#/definitions/exactlyOneOfIdentityAndBot" }],
       "if": { "required": ["passwordSecretRef"] },

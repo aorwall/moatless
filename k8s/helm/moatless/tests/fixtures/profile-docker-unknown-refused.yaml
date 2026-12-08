@@ -1,0 +1,5 @@
+# fail: sandboxProfiles.profiles.nonprod.docker="yes" is not the string "off" or "allowed"
+sandboxProfiles:
+  profiles:
+    nonprod:
+      docker: "yes"

@@ -581,6 +581,9 @@ pub struct Config {
     pub workspace_sync: WorkspaceSyncConfig,
     pub model_gateway: ModelGatewayConfig,
     pub agent_fallback_order: AgentFallbackOrder,
+    /// `ACCESS_POLICIES_JSON` and `SERVICE_ACCOUNTS_JSON`, with the
+    /// compatibility policies generated from the rest of this config.
+    pub access_policies: crate::access_policies::AccessPolicies,
 }
 
 /// Configuration validation errors.
@@ -645,7 +648,7 @@ impl Config {
             env_opt,
         )?;
 
-        let config = Self {
+        let mut config = Self {
             server: ServerConfig {
                 port: env_or("PORT", 8080),
                 metrics_port: env_or("METRICS_PORT", 9090),
@@ -928,7 +931,17 @@ impl Config {
                     |raw| AgentFallbackOrder::parse(&raw),
                 )
                 .map_err(ConfigError::Invalid)?,
+            access_policies: crate::access_policies::AccessPolicies::default(),
         };
+        config.access_policies = crate::access_policies::AccessPolicies::load(
+            env_opt("ACCESS_POLICIES_JSON").as_deref(),
+            env_opt("SERVICE_ACCOUNTS_JSON").as_deref(),
+            &config.auth.declared_users,
+            &config.declared_workspaces,
+            &config.sandbox.profiles,
+            &config.service_proxies.services,
+        )
+        .map_err(ConfigError::Invalid)?;
 
         config.validate()?;
         Ok(config)
@@ -1397,6 +1410,7 @@ impl Config {
             workspace_sync: WorkspaceSyncConfig::default(),
             model_gateway: ModelGatewayConfig::default(),
             agent_fallback_order: AgentFallbackOrder::default(),
+            access_policies: crate::access_policies::AccessPolicies::default(),
         }
     }
 }
