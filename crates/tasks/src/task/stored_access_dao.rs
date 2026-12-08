@@ -73,3 +73,27 @@ pub(super) async fn uncompiled(
     .fetch_all(pool)
     .await
 }
+
+/// Takes the session advisory lock `key` on `conn`; `false` when another
+/// session holds it.
+pub(super) async fn try_lock_backfill(
+    conn: &mut sqlx::PgConnection,
+    key: i64,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
+        .bind(key)
+        .fetch_one(conn)
+        .await
+}
+
+/// Releases the session advisory lock `key` that `conn` holds.
+pub(super) async fn unlock_backfill(
+    conn: &mut sqlx::PgConnection,
+    key: i64,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("SELECT pg_advisory_unlock($1)")
+        .bind(key)
+        .execute(conn)
+        .await?;
+    Ok(())
+}

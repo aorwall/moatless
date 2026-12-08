@@ -70,10 +70,16 @@ fn tasks(pool: &DbPool) -> PgTaskDao {
     store_over(pool)
 }
 
-/// Insert a Task and the Sandbox row task creation writes beside it.
+/// Insert a Task and the Sandbox row task creation writes beside it, with
+/// the open access creation compiles for a Task under no sealed profile: a
+/// child forked from it refuses a parent with none.
 pub async fn seed_task(pool: &DbPool, row: &Task) -> Result<(), sqlx::Error> {
     tasks(pool)
-        .insert_task(row, &crate::task::models::SandboxPlacement::default(), None)
+        .insert_task(
+            row,
+            &crate::task::models::SandboxPlacement::default(),
+            Some(moatless_access::TaskAccess::open()),
+        )
         .await
 }
 
