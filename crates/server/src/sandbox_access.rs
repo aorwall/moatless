@@ -199,7 +199,7 @@ impl SandboxAccessReader for SandboxAccesses {
 /// predating it, or a writer whose access could not be read: each writing
 /// Task's from its stored access, else its Workspace's profile, then page
 /// records from their Artifacts. What it cannot resolve stays unresolved, is
-/// counted in one line, and is retried at the next start.
+/// counted and named in the log, and is retried at the next start.
 pub(crate) async fn label_old_records(
     pool: moatless_core::db::DbPool,
     profiles: SandboxProfiles,
@@ -243,7 +243,34 @@ pub(crate) async fn label_old_records(
                 unresolved,
                 "Resolved the record labels it could"
             );
+            if unresolved > 0 {
+                report_unresolved(&pool).await;
+            }
         }
         Err(error) => warn!(%error, "Could not count the unresolved record labels"),
+    }
+}
+
+/// How many unresolved records one startup names in the log.
+const REPORTED_UNRESOLVED: i64 = 200;
+
+/// Logs each record still unresolved, for an admin to relabel by hand. A
+/// guessed label could widen a Sealed record, or hide one from the Trusted
+/// Task that wrote it, so the backfill deliberately leaves them.
+async fn report_unresolved(pool: &moatless_core::db::DbPool) {
+    match moatless_tasks::record_access::unresolved_records(pool, REPORTED_UNRESOLVED).await {
+        Ok(records) => {
+            for record in records {
+                warn!(
+                    table = %record.table_name,
+                    id = %record.id,
+                    scope_kind = %record.scope_kind,
+                    scope_id = %record.scope_id,
+                    name = %record.name,
+                    "Record label unresolved: relabel it by hand"
+                );
+            }
+        }
+        Err(error) => warn!(%error, "Could not list the unresolved record labels"),
     }
 }
