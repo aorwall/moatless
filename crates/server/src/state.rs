@@ -143,6 +143,8 @@ pub struct AppState {
     pub network_secret_placeholders: Arc<crate::network_secret_placeholder::PlaceholderLookup>,
     /// Helm's `accessPolicies`, shared by the Loop sync and the explain route.
     pub access_policies: Arc<moatless_core::access_policies::AccessPolicies>,
+    /// Answers `moat secret run` and `moat secret list` in a sandbox.
+    pub task_secret_access: Arc<crate::task_secret_use::TaskSecretAccess>,
     /// Codex credential and device-login workflows.
     pub agent_harness_access: Arc<AgentHarnessAccess>,
     /// The external events each Task made; see [`OwnEvents`].

@@ -192,3 +192,15 @@ mod tests {
         assert!(json.get("externalRef").is_none());
     }
 }
+
+/// A task secret as its own Task's sandbox lists it. Never holds the value.
+#[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskSecretMetadata {
+    pub key: String,
+    pub lifetime: moatless_types::secret::SecretLifetime,
+    pub uses: i32,
+    /// The Turn that first used it; `None` while unused.
+    pub first_used_turn: Option<i32>,
+    pub updated_at: String,
+}

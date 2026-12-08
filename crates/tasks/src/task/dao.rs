@@ -15,6 +15,7 @@ use super::settle_dao;
 use super::snooze_dao;
 use moatless_core::db::DbPool;
 use moatless_core::db_enum::decode_optional;
+use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::agent::{AgentProfile, AgentProperties};
 use moatless_types::task::TaskRelationType;
@@ -906,6 +907,10 @@ impl TaskDao for PgTaskDao {
         if let Some(close_after_settled_days) = patch.close_after_settled_days {
             run_field!("close_after_settled_days = $2", close_after_settled_days);
         }
+        // `status` ran first, so `first_affected` is whether it moved.
+        if patch.status == Some(TaskStatus::Closed) && first_affected.is_some_and(|n| n > 0) {
+            remove_task_secrets(&mut tx, task_id, TaskSecretRemoval::Closed).await?;
+        }
         // Last, after every `tasks` statement above — `record_change`'s "call
         // this last". Gated twice: on `rows_affected`, because a patch the
         // caller may not control moves nothing; and on `touches_listing`,
@@ -968,6 +973,9 @@ impl TaskDao for PgTaskDao {
         // matches nothing here, and a no-op must not advance the position.
         // Last, after the `tasks` row lock — `record_change`'s "call this last".
         if res.rows_affected() > 0 {
+            if new_status == TaskStatus::Closed {
+                remove_task_secrets(&mut tx, task_id, TaskSecretRemoval::Closed).await?;
+            }
             moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
         }
         tx.commit().await?;

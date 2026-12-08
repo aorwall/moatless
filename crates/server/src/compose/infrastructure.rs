@@ -139,6 +139,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     use crate::pull_requests::routes::PullRequestsApiDoc;
     use crate::repository_sync::routes::RepositorySyncApiDoc;
     use crate::sandbox::routes::SandboxApiDoc;
+    use crate::task_secret_use::TaskSecretApiDoc;
     use moatless_decisions::routes::DecisionApiDoc;
     use moatless_identity::auth::routes::AuthApiDoc;
     use moatless_identity::secret::routes::SecretApiDoc;
@@ -211,6 +212,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     merged.merge(PullRequestsApiDoc::openapi());
     merged.merge(SecretApiDoc::openapi());
     merged.merge(NetworkSecretPlaceholderApiDoc::openapi());
+    merged.merge(TaskSecretApiDoc::openapi());
     merged.merge(TagApiDoc::openapi());
     merged.merge(AccessSettingsApiDoc::openapi());
     merged.merge(AccessPoliciesApiDoc::openapi());

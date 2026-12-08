@@ -68,3 +68,40 @@ crate::string_enum!(
         ExternalRef => "external_ref",
     }
 );
+
+crate::string_enum!(
+    /// Where a secret lives. Secrets have their own scope rather than
+    /// [`crate::access_control::Scope`], which every other resource shares:
+    /// only a secret can belong to one Task.
+    SecretScope {
+        /// Given to one Task, read only through `moat secret run`; see
+        /// [`SecretLifetime`].
+        Task => "task",
+        User => "user",
+        Global => "global",
+    }
+);
+
+crate::string_enum!(
+    /// How long a task secret lives once saved. Settling, closing or deleting
+    /// its Task removes it whatever its lifetime.
+    SecretLifetime {
+        /// Deleted on its first use.
+        Once => "once",
+        /// Deleted when the Turn that first uses it ends.
+        Turn => "turn",
+        /// Kept until its Task settles, closes or is deleted.
+        Task => "task",
+    }
+);
+
+impl SecretLifetime {
+    /// When a secret of this lifetime is deleted, as the agent is told it.
+    pub fn deletion_rule(self) -> &'static str {
+        match self {
+            Self::Once => "on its first use",
+            Self::Turn => "when the turn that first uses it ends",
+            Self::Task => "when this task settles or closes",
+        }
+    }
+}

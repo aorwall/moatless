@@ -30,6 +30,8 @@ use crate::secret::audit::SecretAudit;
 use crate::secret::audit_dao::PgSecretAuditDao;
 use crate::secret::dao::PgSecretDao;
 use crate::secret::service::{SecretCipher, SecretService};
+use crate::secret::task_dao::PgTaskSecretDao;
+use crate::secret::task_secrets::TaskSecrets;
 
 /// The `users` and `provider_tokens` tables behind the identity ports peers
 /// read, with `auth`'s declared users deciding each account's access.
@@ -165,6 +167,11 @@ pub fn secret_service(db: DbPool, cipher: Option<Arc<dyn SecretCipher>>) -> Arc<
         secret_audit(db),
         cipher,
     ))
+}
+
+/// Task secrets, over the same table and cipher as [`secret_service`].
+pub fn task_secrets(db: DbPool, cipher: Option<Arc<dyn SecretCipher>>) -> Arc<TaskSecrets> {
+    Arc::new(TaskSecrets::new(PgTaskSecretDao(db), cipher))
 }
 
 /// The one way to append to `secret_audit_events`.

@@ -75,6 +75,20 @@ not read. `moat repos sync-config` syncs Loops only.
 
 Secrets use the singular `moat secret` group. Automation uses `moat loops`.
 
+A task secret is a value a person saves for one task; it never enters the
+sandbox's environment. `request` saves to the task by default and `--lifetime`
+picks when it is deleted: `once`, `turn` (default, when the turn that first
+uses it ends) or `task`; every task secret also goes when the task settles or
+closes. `run` passes it to one command and masks it as `***` in its output
+(an encoded or partial copy is not caught). In a sandbox, `list` with no
+`--scope` shows the task's secrets.
+
+```bash
+moat secret request GITHUB_PAT -r "<why>" --lifetime once
+moat secret run GITHUB_PAT -- ./publish.sh
+moat secret list
+```
+
 A network secret is bound to hosts, and optionally to methods (`--method`)
 and path prefixes (`--path`): the sandbox holds a placeholder, and an egress
 zone's gateway puts the value in place of it in a request header to a bound
@@ -86,7 +100,7 @@ an encoded separator with 400 `secret_ambiguous_path`.
 ```bash
 moat secret set LINEAR_API_KEY --value - --host api.linear.app   # a person only
 moat secret set LINEAR_API_KEY --value - --host api.linear.app --method POST --path /graphql
-moat secret request LINEAR_API_KEY -r "<why>" --host api.linear.app
+moat secret request LINEAR_API_KEY -r "<why>"   # a task secret: use it with `moat secret run`; a credential the gateway injects is a Helm route secret a person adds
 moat secret placeholder LINEAR_API_KEY   # this sandbox's placeholder
 ```
 

@@ -10,11 +10,12 @@ use crate::output;
 
 #[derive(Subcommand)]
 pub enum SecretAction {
-    /// List secret metadata for a scope
+    /// List secret metadata for a scope. In a sandbox with no `--scope`,
+    /// lists this task's secrets: their keys and lifetimes, never values
     List {
-        /// Secret scope: user or global
-        #[arg(long, short = 's', default_value = "user")]
-        scope: String,
+        /// Secret scope: user or global; defaults to user outside a sandbox
+        #[arg(long, short = 's')]
+        scope: Option<String>,
 
         /// Scope ID (defaults to current user for user scope)
         #[arg(long)]
@@ -83,7 +84,8 @@ pub enum SecretAction {
 
     /// Ask a person for a secret in this task's thread. They type it into a
     /// card the agent cannot read; the task is messaged once it is saved or
-    /// declined. Use instead of asking for a secret in chat or on a page
+    /// declined. Use instead of asking for a secret in chat or on a page.
+    /// A task secret never enters the environment: use it with `moat secret run`
     Request {
         /// Secret key (must match ^[A-Z_][A-Z0-9_]*$)
         key: String,
@@ -92,10 +94,17 @@ pub enum SecretAction {
         #[arg(long, short = 'r')]
         reason: String,
 
-        /// user saves to the requester's own secrets; global needs an admin to
+        /// task saves it for this task only, deleted by its lifetime; user
+        /// saves to the requester's own secrets; global needs an admin to
         /// answer
-        #[arg(long, short = 's', default_value = "user")]
+        #[arg(long, short = 's', default_value = "task")]
         scope: String,
+
+        /// For a task secret, when it is deleted: once (on its first use),
+        /// turn (when the turn that first uses it ends) or task (when the task
+        /// settles or closes). Defaults to turn
+        #[arg(long, short = 'l')]
+        lifetime: Option<String>,
 
         /// Secret kind: env or `runtime_file`
         #[arg(long, short = 'k', default_value = "env")]
@@ -108,12 +117,21 @@ pub enum SecretAction {
         /// Task to ask on; defaults to `$TASK_ID`
         #[arg(long)]
         task: Option<String>,
+    },
 
-        /// Suggest binding the secret to this host (repeatable), making it a
-        /// network secret: the sandbox then holds a placeholder, never the
-        /// value. The person answering sees and can change the hosts
-        #[arg(long = "host", value_name = "HOST")]
-        hosts: Vec<String>,
+    /// Run a command with this task's secrets in its environment only, then
+    /// exit with its status. Each use is recorded and may delete the secret
+    /// (see `request --lifetime`). The values are masked as `***` in its
+    /// output, but an encoded, transformed or partial value is not caught:
+    /// never print one
+    Run {
+        /// Task secret keys to pass, before `--`
+        #[arg(required = true, value_name = "KEY")]
+        keys: Vec<String>,
+
+        /// The command and its arguments, after `--`
+        #[arg(last = true, required = true, value_name = "COMMAND")]
+        command: Vec<String>,
     },
 
     /// Print this sandbox's placeholder for a network secret, such as one
@@ -197,25 +215,33 @@ pub enum SecretAction {
     },
 }
 
-/// `task_id` is the sandbox's own Task, the default for `request --task`.
+/// `task_id` is the sandbox's own Task, the default for `request --task`,
+/// and the Task whose secrets `run` and a scope-less `list` reach.
 pub async fn run(
     client: &MoatClient,
     action: SecretAction,
     json: bool,
     task_id: Option<&str>,
-) -> Result<(), ClientError> {
-    match action {
-        SecretAction::List { scope, scope_id } => {
-            list_secrets(client, &scope, scope_id.as_deref(), json).await
+) -> Result<(), Box<dyn std::error::Error>> {
+    let listed = match action {
+        SecretAction::Run { keys, command } => {
+            return super::secret_run::run(client, task_id, &keys, &command).await;
         }
+        SecretAction::List { scope, scope_id } => match (scope, task_id) {
+            (None, Some(task_id)) => list_task_secrets(client, task_id, json).await,
+            (scope, _) => {
+                let scope = scope.as_deref().unwrap_or("user");
+                list_secrets(client, scope, scope_id.as_deref(), json).await
+            }
+        },
         SecretAction::Request {
             key,
             reason,
             scope,
+            lifetime,
             kind,
             label,
             task,
-            hosts,
         } => {
             request_secret(
                 client,
@@ -223,10 +249,10 @@ pub async fn run(
                     key: &key,
                     reason: &reason,
                     scope: &scope,
+                    lifetime: lifetime.as_deref(),
                     kind: &kind,
                     label: label.as_deref(),
                     task: task.or_else(|| task_id.map(str::to_string)),
-                    hosts: &hosts,
                 },
                 json,
             )
@@ -330,7 +356,46 @@ pub async fn run(
             )
             .await
         }
+    };
+    Ok(listed?)
+}
+
+async fn list_task_secrets(
+    client: &MoatClient,
+    task_id: &str,
+    json: bool,
+) -> Result<(), ClientError> {
+    let resp = client
+        .raw_get(&format!("/api/v1/tasks/{task_id}/secrets"))
+        .await?;
+    if json {
+        output::print_json_typed(&resp);
+        return Ok(());
     }
+    let empty = vec![];
+    let secrets = resp.as_array().unwrap_or(&empty);
+    if secrets.is_empty() {
+        println!("This task has no secrets. Ask for one with `moat secret request`.");
+        return Ok(());
+    }
+    let field = |s: &serde_json::Value, name: &str| match s.get(name) {
+        Some(serde_json::Value::String(text)) => text.clone(),
+        Some(serde_json::Value::Number(n)) => n.to_string(),
+        _ => "-".to_string(),
+    };
+    let rows: Vec<Vec<String>> = secrets
+        .iter()
+        .map(|s| {
+            vec![
+                field(s, "key"),
+                field(s, "lifetime"),
+                field(s, "uses"),
+                field(s, "firstUsedTurn"),
+            ]
+        })
+        .collect();
+    output::print_table(&["KEY", "LIFETIME", "USES", "FIRST USED IN TURN"], &rows);
+    Ok(())
 }
 
 async fn list_secrets(
@@ -511,10 +576,10 @@ struct SecretRequestArgs<'a> {
     key: &'a str,
     reason: &'a str,
     scope: &'a str,
+    lifetime: Option<&'a str>,
     kind: &'a str,
     label: Option<&'a str>,
     task: Option<String>,
-    hosts: &'a [String],
 }
 
 async fn request_secret(
@@ -522,9 +587,9 @@ async fn request_secret(
     args: SecretRequestArgs<'_>,
     json: bool,
 ) -> Result<(), ClientError> {
-    if !matches!(args.scope, "user" | "global") {
+    if !matches!(args.scope, "task" | "user" | "global") {
         return Err(ClientError::Other(format!(
-            "Invalid scope '{}'. Must be user or global",
+            "Invalid scope '{}'. Must be task, user or global",
             args.scope
         )));
     }
@@ -540,8 +605,8 @@ async fn request_secret(
     if let Some(label) = args.label {
         body["label"] = serde_json::Value::String(label.to_string());
     }
-    if !args.hosts.is_empty() {
-        body["hosts"] = serde_json::json!(args.hosts);
+    if let Some(lifetime) = args.lifetime {
+        body["lifetime"] = serde_json::Value::String(lifetime.to_string());
     }
     let resp = client
         .raw_post(&format!("/api/v1/tasks/{task_id}/secret-requests"), &body)

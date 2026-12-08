@@ -161,15 +161,19 @@ pub struct ArtifactShown {
 pub struct SecretRequested {
     pub request_id: String,
     pub key: String,
-    pub scope: crate::access_control::Scope,
+    pub scope: crate::secret::SecretScope,
     pub kind: crate::secret::SecretKind,
+    /// Set exactly when `scope` is `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<crate::secret::SecretLifetime>,
     pub label: String,
     pub reason: String,
     /// The user whose token asked: the only one who may answer a `user`
     /// request, since the Sandbox resolves user secrets for them.
     pub requested_by: String,
-    /// The hosts the agent suggests binding the secret to. Only the hosts a
-    /// person's answer sends are bound.
+    /// The hosts a request made before task secrets suggested binding the
+    /// secret to. No request names them now; an answer to one that did is
+    /// refused, so its value never lands as a plain secret unseen.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub hosts: Vec<String>,
 }

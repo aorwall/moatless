@@ -6,6 +6,7 @@ use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
 use moatless_core::db::DbPool;
+use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 
 /// See [`super::dao::TaskDao::settle_task`].
 pub(crate) async fn settle(
@@ -37,9 +38,25 @@ pub(crate) async fn settle(
     .execute(&mut *tx)
     .await?;
     if res.rows_affected() > 0 {
+        remove_secrets_if_settled(&mut tx, task_id).await?;
         moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
     }
     tx.commit().await?;
+    Ok(())
+}
+
+/// Remove `task_id`'s task secrets when this transaction left it settled, as
+/// [`settled_since`] means it. A later unsettle does not bring them back.
+async fn remove_secrets_if_settled(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+) -> Result<(), sqlx::Error> {
+    if !settled_since(&mut *tx, &[task_id.to_string()])
+        .await?
+        .is_empty()
+    {
+        remove_task_secrets(tx, task_id, TaskSecretRemoval::Settled).await?;
+    }
     Ok(())
 }
 
@@ -148,6 +165,7 @@ pub(crate) async fn auto_settle(
     .await?;
     let moved = followers.rows_affected() > 0 || task.rows_affected() > 0;
     if moved {
+        remove_secrets_if_settled(&mut tx, task_id).await?;
         moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
     }
     tx.commit().await?;
@@ -173,7 +191,7 @@ pub(crate) async fn is_settled_for(
 
 /// See [`super::dao::TaskDao::get_settled_since_map`].
 pub(crate) async fn settled_since(
-    pool: &DbPool,
+    db: impl sqlx::PgExecutor<'_>,
     task_ids: &[String],
 ) -> Result<HashMap<String, DateTime<Utc>>, sqlx::Error> {
     if task_ids.is_empty() {
@@ -193,7 +211,7 @@ pub(crate) async fn settled_since(
               AND GREATEST(t.auto_settled_at, MAX(f.settled_at)) IS NOT NULL"#,
     )
     .bind(task_ids)
-    .fetch_all(pool)
+    .fetch_all(db)
     .await?;
 
     Ok(rows.into_iter().collect())
@@ -224,3 +242,7 @@ pub(crate) async fn clear_settled_for_all_followers(
     .await?;
     Ok(())
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "secret_removal_db_tests.rs"]
+mod secret_removal_db_tests;

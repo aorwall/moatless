@@ -48,3 +48,4 @@ pub mod state;
 pub mod supervisor;
 pub mod t3code;
 mod task_access;
+pub mod task_secret_use;

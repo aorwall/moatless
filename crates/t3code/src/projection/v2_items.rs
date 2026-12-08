@@ -26,6 +26,7 @@ use moatless_types::activity::TODO_TOOL;
 use moatless_types::activity::result_text;
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::codex::CODEX_TOOL_TODO_LIST;
+use moatless_types::secret::SecretScope;
 
 /// One tool call as its turn item, layered over `base`, or `None` for a call
 /// another row renders.
@@ -303,21 +304,23 @@ pub(super) fn secret_request_item(
         Some(SecretRequestOutcome::Saved) => ("completed", "saved"),
         Some(SecretRequestOutcome::Declined) => ("completed", "declined"),
     };
-    let mut item = layered(
-        base,
-        json!({
-            "type": "secret_request",
-            "label": asked.label,
-            "reason": asked.reason,
-            "secretStatus": secret_status,
-            "storage": {
-                "key": asked.key,
-                "scope": asked.scope,
-                "kind": asked.kind,
-                "hosts": asked.hosts,
-            },
-        }),
-    );
+    let mut fields = json!({
+        "type": "secret_request",
+        "label": asked.label,
+        "reason": asked.reason,
+        "secretStatus": secret_status,
+    });
+    // The client's `storage.scope` admits `user` and `global` only, so a task
+    // request leaves `storage` out rather than fail the item's decode.
+    if asked.scope != SecretScope::Task {
+        fields["storage"] = json!({
+            "key": asked.key,
+            "scope": asked.scope,
+            "kind": asked.kind,
+            "hosts": asked.hosts,
+        });
+    }
+    let mut item = layered(base, fields);
     item["status"] = json!(status);
     Some(item)
 }

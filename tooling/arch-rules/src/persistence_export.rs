@@ -172,7 +172,10 @@ pub const CONCERNS: &[Concern] = &[
     Concern {
         name: "secrets",
         owner: "moatless-identity",
-        roots: &["crates/identity/src/secret/dao"],
+        roots: &[
+            "crates/identity/src/secret/dao",
+            "crates/identity/src/secret/task_dao",
+        ],
         tables: &["secrets"],
         slice: 6,
     },
@@ -528,6 +531,14 @@ const FEED_OPERATIONS: &[(&str, &str)] = &[
     ("moatless-core", "change_feed::terminal::starts_after"),
 ];
 
+/// Writes another crate makes inside its own transaction, enumerated path by
+/// path like [`FEED_OPERATIONS`]: removing a Task's secrets commits with the
+/// settle, close or turn end that ends them, rather than after it.
+const TRANSACTION_OPERATIONS: &[(&str, &str)] = &[(
+    "moatless-identity",
+    "secret::task_secrets::remove_task_secrets",
+)];
+
 /// A live connection or transaction. `PgPool` is deliberately absent: the plan
 /// lets an owner's composition function take the shared pool.
 const CONNECTIONS: &[&str] = &[
@@ -644,7 +655,13 @@ fn layout_of<'a>(
 ) -> Result<Layout<'a>> {
     let roots = paths(CONCERNS.iter().flat_map(concern_roots), package);
     let exported: BTreeSet<&str> = surface.iter().map(|e| e.name.as_str()).collect();
-    let published = paths(FEED_OPERATIONS.iter().copied(), package);
+    let published = paths(
+        FEED_OPERATIONS
+            .iter()
+            .chain(TRANSACTION_OPERATIONS)
+            .copied(),
+        package,
+    );
     Ok(Layout {
         private: declared(&roots, sources)?
             .into_iter()

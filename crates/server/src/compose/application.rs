@@ -87,6 +87,7 @@ impl AppState {
             harness_credentials,
             adapter_apps,
             secrets,
+            task_secrets,
             github_apps,
             git_host_tokens,
             forgejo_instances,
@@ -292,6 +293,11 @@ impl AppState {
                 workspace_resolver.clone(),
                 config.sandbox.task_token_keys.clone(),
             ));
+        let task_secret_access = Arc::new(crate::task_secret_use::TaskSecretAccess::new(
+            sandbox_callers.clone(),
+            task_secrets.clone(),
+            task_turns.clone(),
+        ));
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(
             sandbox_callers,
             workspace_resolver.clone(),
@@ -402,6 +408,7 @@ impl AppState {
             pool.clone(),
             tasks.clone(),
             secrets.clone(),
+            task_secrets.clone(),
             message_send.clone(),
         ));
 
@@ -493,6 +500,7 @@ impl AppState {
             model_gateway,
             network_secret_placeholders,
             access_policies,
+            task_secret_access,
             agent_harness_access,
             own_events,
         }

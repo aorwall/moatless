@@ -41,6 +41,10 @@ impl TaskTurnDao for RecordingTurns {
         Ok(())
     }
 
+    async fn in_flight_turn(&self, _task_id: &str) -> Result<Option<i32>, sqlx::Error> {
+        unreachable!("in_flight_turn is `moat secret run`'s, not the ingress path")
+    }
+
     async fn fork_point(
         &self,
         _task_id: &str,

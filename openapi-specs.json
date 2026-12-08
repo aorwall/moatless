@@ -8399,6 +8399,133 @@
         }
       }
     },
+    "/api/v1/tasks/{task_id}/secrets": {
+      "get": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "This Task's task secrets, without their values. Only the Task's own\nsandbox token can call it.",
+        "operationId": "list_task_secrets",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task's secrets",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "array",
+                  "items": {
+                    "$ref": "#/components/schemas/TaskSecretMetadata"
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a sandbox token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another task's sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{task_id}/secrets/use": {
+      "post": {
+        "tags": [
+          "secrets"
+        ],
+        "summary": "The values of `keys` for one `moat secret run`, recording the use and\ndeleting what it spends. Only the Task's own sandbox token can call it.",
+        "operationId": "use_task_secrets",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UseTaskSecretsRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "The values, by key",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UseTaskSecretsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Not a sandbox token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Another task's sandbox",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "A key is not a secret of this task",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{task_id}/start": {
       "post": {
         "tags": [
@@ -16232,6 +16359,15 @@
           "internal"
         ]
       },
+      "SecretLifetime": {
+        "type": "string",
+        "description": "How long a task secret lives once saved. Settling, closing or deleting\nits Task removes it whatever its lifetime.",
+        "enum": [
+          "once",
+          "turn",
+          "task"
+        ]
+      },
       "SecretMetadataResponse": {
         "type": "object",
         "required": [
@@ -17885,6 +18021,39 @@
           }
         }
       },
+      "TaskSecretMetadata": {
+        "type": "object",
+        "description": "A task secret as its own Task's sandbox lists it. Never holds the value.",
+        "required": [
+          "key",
+          "lifetime",
+          "uses",
+          "updatedAt"
+        ],
+        "properties": {
+          "firstUsedTurn": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The Turn that first used it; `None` while unused."
+          },
+          "key": {
+            "type": "string"
+          },
+          "lifetime": {
+            "$ref": "#/components/schemas/SecretLifetime"
+          },
+          "updatedAt": {
+            "type": "string"
+          },
+          "uses": {
+            "type": "integer",
+            "format": "int32"
+          }
+        }
+      },
       "TaskSkillUsage": {
         "type": "object",
         "description": "Skill usage aggregate for a task conversation.",
@@ -18617,6 +18786,38 @@
               "string",
               "null"
             ]
+          }
+        }
+      },
+      "UseTaskSecretsRequest": {
+        "type": "object",
+        "required": [
+          "keys"
+        ],
+        "properties": {
+          "keys": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "UseTaskSecretsResponse": {
+        "type": "object",
+        "description": "The values of one use. Never logged: no `Debug`.",
+        "required": [
+          "values"
+        ],
+        "properties": {
+          "values": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            },
+            "propertyNames": {
+              "type": "string"
+            }
           }
         }
       },

@@ -8,14 +8,14 @@ use moatless_core::secret_keys::{
     CODEX_AUTH_JSON, GITHUB_TOKEN, GITLAB_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL,
     is_forgejo_credential_key, is_reserved_key, is_valid_secret_key,
 };
-use moatless_identity::secret::binding::normalize_allowed_hosts;
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
 use moatless_identity::secret::service::{SecretService, SecretWriter};
+use moatless_identity::secret::task_secrets::TaskSecrets;
 use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::credential_key::{GH_TOKEN, GIT_TOKEN};
-use moatless_types::secret::SecretKind;
+use moatless_types::secret::{SecretKind, SecretLifetime, SecretScope};
 use moatless_types::task::ExternalOrigin;
 use uuid::Uuid;
 
@@ -31,22 +31,22 @@ const MAX_REASON_CHARS: usize = 1000;
 #[derive(Debug, Clone)]
 pub struct NewSecretRequest {
     pub key: String,
-    pub scope: Scope,
+    pub scope: SecretScope,
     pub kind: SecretKind,
+    /// A task request's lifetime, `turn` when absent; refused on any other.
+    pub lifetime: Option<SecretLifetime>,
     /// The card's heading; the key when absent.
     pub label: Option<String>,
     pub reason: String,
-    /// Hosts the agent suggests binding the secret to.
-    pub hosts: Vec<String>,
 }
 
 /// A person's answer to a request.
 pub enum Answer {
     Save {
         value: String,
-        /// The hosts the person binds the secret to, as their card showed
-        /// them. `None` from a client that shows no hosts.
-        hosts: Option<Vec<String>>,
+        /// The person ticked "Save to my secrets": the value is saved as a
+        /// user secret of theirs instead of where the request asked.
+        save_to_user: bool,
     },
     Decline,
 }
@@ -54,14 +54,22 @@ pub enum Answer {
 impl std::fmt::Debug for Answer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Save { hosts, .. } => f
+            Self::Save { save_to_user, .. } => f
                 .debug_struct("Save")
                 .field("value", &"[REDACTED]")
-                .field("hosts", hosts)
+                .field("save_to_user", save_to_user)
                 .finish(),
             Self::Decline => f.write_str("Decline"),
         }
     }
+}
+
+/// Where an answer saved the value, as the agent is told it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SavedTo {
+    Task(SecretLifetime),
+    /// The answerer's own user secrets, or the deployment's.
+    Scope(Scope),
 }
 
 /// Secret requests over the Task, secret and message stores they write.
@@ -69,6 +77,7 @@ pub struct SecretRequests {
     db: DbPool,
     tasks: Arc<TaskCommands>,
     secrets: Arc<SecretService>,
+    task_secrets: Arc<TaskSecrets>,
     messages: Arc<MessageSendService>,
 }
 
@@ -77,12 +86,14 @@ impl SecretRequests {
         db: DbPool,
         tasks: Arc<TaskCommands>,
         secrets: Arc<SecretService>,
+        task_secrets: Arc<TaskSecrets>,
         messages: Arc<MessageSendService>,
     ) -> Self {
         Self {
             db,
             tasks,
             secrets,
+            task_secrets,
             messages,
         }
     }
@@ -120,13 +131,17 @@ impl SecretRequests {
         if answered {
             return Err(SecretRequestError::AlreadyAnswered);
         }
-        may_answer(viewer, &asked).map_err(SecretRequestError::Forbidden)?;
-        let (outcome, hosts) = match answer {
-            Answer::Save { value, hosts } => {
-                let hosts = self.save(viewer, &asked, value, hosts).await?;
-                (SecretRequestOutcome::Saved, hosts)
+        let (outcome, saved_to) = match answer {
+            Answer::Save {
+                value,
+                save_to_user,
+            } => {
+                let saved_to = saved_to(&asked, save_to_user)?;
+                may_answer(viewer, &asked, saved_to).map_err(SecretRequestError::Forbidden)?;
+                self.save(viewer, task_id, &asked, value, saved_to).await?;
+                (SecretRequestOutcome::Saved, Some(saved_to))
             }
-            Answer::Decline => (SecretRequestOutcome::Declined, Vec::new()),
+            Answer::Decline => (SecretRequestOutcome::Declined, None),
         };
         let answered = SecretRequestAnswered {
             request_id: asked.request_id.clone(),
@@ -137,7 +152,7 @@ impl SecretRequests {
         if !dao::record_answer(&self.db, task_id, &answered).await? {
             return Err(SecretRequestError::AlreadyAnswered);
         }
-        self.notify(task_id, &asked, &answered, &hosts).await;
+        self.notify(task_id, &asked, &answered, saved_to).await;
         Ok(())
     }
 
@@ -160,43 +175,50 @@ impl SecretRequests {
         Ok(())
     }
 
-    /// Writes the answer's value, and returns the hosts the secret is bound
-    /// to.
+    /// Writes the answer's value where `saved_to` says.
     async fn save(
         &self,
         viewer: &ScopeContext,
+        task_id: &str,
         asked: &SecretRequested,
         value: String,
-        hosts: Option<Vec<String>>,
-    ) -> Result<Vec<String>, SecretRequestError> {
+        saved_to: SavedTo,
+    ) -> Result<(), SecretRequestError> {
         if value.trim().is_empty() {
             return Err(SecretRequestError::BadRequest(
                 "The secret is empty.".to_string(),
             ));
         }
-        let hosts = answered_hosts(asked, hosts).map_err(SecretRequestError::BadRequest)?;
-        let req = PutSecretRequest {
-            scope: Some(asked.scope),
-            key: asked.key.clone(),
-            kind: asked.kind,
-            provider: None,
-            value: Some(value),
-            external_ref: None,
-            allowed_hosts: hosts,
-            allowed_methods: None,
-            allowed_paths: None,
+        let saved = match saved_to {
+            SavedTo::Task(lifetime) => self
+                .task_secrets
+                .save(task_id, &viewer.user_id, &asked.key, &value, lifetime)
+                .await
+                .map(drop),
+            SavedTo::Scope(scope) => {
+                let req = PutSecretRequest {
+                    scope: Some(scope),
+                    key: asked.key.clone(),
+                    kind: asked.kind,
+                    provider: None,
+                    value: Some(value),
+                    external_ref: None,
+                    allowed_hosts: None,
+                    allowed_methods: None,
+                    allowed_paths: None,
+                };
+                // The answer comes from a person's card, never a sandbox token.
+                self.secrets
+                    .put_secret(viewer, &viewer.user_id, SecretWriter::Person, req)
+                    .await
+                    .map(drop)
+            }
         };
-        // The answer comes from a person's card, never a sandbox token.
-        match self
-            .secrets
-            .put_secret(viewer, &viewer.user_id, SecretWriter::Person, req)
-            .await
-        {
-            Ok(saved) => Ok(saved.allowed_hosts),
-            Err(SecretError::Forbidden(message)) => Err(SecretRequestError::Forbidden(message)),
-            Err(SecretError::BadRequest(message)) => Err(SecretRequestError::BadRequest(message)),
-            Err(other) => Err(SecretRequestError::Store(other)),
-        }
+        saved.map_err(|error| match error {
+            SecretError::Forbidden(message) => SecretRequestError::Forbidden(message),
+            SecretError::BadRequest(message) => SecretRequestError::BadRequest(message),
+            other => SecretRequestError::Store(other),
+        })
     }
 
     /// Wake the Task with what happened. The answer stands when this fails:
@@ -206,9 +228,9 @@ impl SecretRequests {
         task_id: &str,
         asked: &SecretRequested,
         answered: &SecretRequestAnswered,
-        hosts: &[String],
+        saved_to: Option<SavedTo>,
     ) {
-        let text = notice_text(asked, answered, hosts);
+        let text = notice_text(asked, answered, saved_to);
         let event_id = format!("secret_request:{}", asked.request_id);
         let sent = self
             .messages
@@ -263,6 +285,19 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
             req.kind
         ));
     }
+    let lifetime = match (req.scope, req.lifetime) {
+        (SecretScope::Task, _) if req.kind != SecretKind::Env => {
+            return Err(format!(
+                "a task secret is an env secret, not {}; ask for a user secret instead",
+                req.kind
+            ));
+        }
+        (SecretScope::Task, lifetime) => Some(lifetime.unwrap_or(SecretLifetime::Turn)),
+        (SecretScope::User | SecretScope::Global, None) => None,
+        (SecretScope::User | SecretScope::Global, Some(_)) => {
+            return Err("a lifetime applies only to a task secret".to_string());
+        }
+    };
     let label = req
         .label
         .map(|label| label.trim().to_string())
@@ -277,33 +312,39 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
             "reason is longer than {MAX_REASON_CHARS} characters"
         ));
     }
-    let hosts = normalize_allowed_hosts(&req.hosts).map_err(|e| e.to_string())?;
     Ok(SecretRequested {
         request_id: Uuid::new_v4().to_string(),
         key,
         scope: req.scope,
         kind: req.kind,
+        lifetime,
         label,
         reason,
         requested_by: ctx.user_id.clone(),
-        hosts,
+        hosts: Vec::new(),
     })
 }
 
-/// The hosts an answer binds: those the person's answer sends, never
-/// `asked.hosts`, which the agent chose and a person may not have seen.
-fn answered_hosts(
-    asked: &SecretRequested,
-    hosts: Option<Vec<String>>,
-) -> Result<Option<Vec<String>>, String> {
-    if !asked.hosts.is_empty() && hosts.is_none() {
-        return Err(
-            "This request binds the secret to hosts, and this client does not show them. \
-             Answer it from a client that shows the hosts."
+/// Where an answer to `asked` saves, or why it may not be saved.
+///
+/// A request that named hosts predates task secrets; its value is refused
+/// rather than saved as a plain secret the person meant to bind.
+fn saved_to(asked: &SecretRequested, save_to_user: bool) -> Result<SavedTo, SecretRequestError> {
+    if !asked.hosts.is_empty() {
+        return Err(SecretRequestError::BadRequest(
+            "This request asked for a network secret, which a request can no longer save. \
+             Ask the agent to request it again."
                 .to_string(),
-        );
+        ));
     }
-    Ok(hosts)
+    if save_to_user {
+        return Ok(SavedTo::Scope(Scope::User));
+    }
+    Ok(match asked.scope {
+        SecretScope::Task => SavedTo::Task(asked.lifetime.unwrap_or(SecretLifetime::Turn)),
+        SecretScope::User => SavedTo::Scope(Scope::User),
+        SecretScope::Global => SavedTo::Scope(Scope::Global),
+    })
 }
 
 /// Whether a person may be asked for `key`. Platform credentials are refused:
@@ -326,50 +367,52 @@ fn is_requestable_key(key: &str) -> bool {
     !is_reserved_key(key) && !is_forgejo_credential_key(key) && !PLATFORM_CREDENTIALS.contains(&key)
 }
 
-/// Why `viewer` may not answer `asked`, if they may not.
-///
+/// Why `viewer` may not save the answer to `asked` where `saved_to` says.
+/// Anyone who can change the Task may save to it, or to their own secrets.
 /// A `user` request is the requester's alone: the Sandbox resolves user
-/// secrets for the user its token names, so a value saved under anyone else's
-/// user scope would never reach it.
-fn may_answer(viewer: &ScopeContext, asked: &SecretRequested) -> Result<(), String> {
-    match asked.scope {
-        Scope::User if viewer.user_id != asked.requested_by => Err(
+/// secrets for its token's user, so anyone else's would never reach it.
+fn may_answer(
+    viewer: &ScopeContext,
+    asked: &SecretRequested,
+    saved_to: SavedTo,
+) -> Result<(), String> {
+    match (asked.scope, saved_to) {
+        (_, SavedTo::Task(_)) | (SecretScope::Task, SavedTo::Scope(Scope::User)) => Ok(()),
+        (SecretScope::User, _) if viewer.user_id != asked.requested_by => Err(
             "This request saves to the requester's own secrets, so only they can answer it."
                 .to_string(),
         ),
-        Scope::Global if !viewer.is_admin => {
+        (_, SavedTo::Scope(Scope::Global)) if !viewer.is_admin => {
             Err("Only an admin can save a global secret.".to_string())
         }
-        Scope::User | Scope::Global => Ok(()),
+        _ => Ok(()),
     }
 }
 
 fn notice_text(
     asked: &SecretRequested,
     answered: &SecretRequestAnswered,
-    hosts: &[String],
+    saved_to: Option<SavedTo>,
 ) -> String {
     let key = &asked.key;
     let login = &answered.answered_by_login;
-    match answered.outcome {
-        SecretRequestOutcome::Saved if !hosts.is_empty() => format!(
-            "{login} saved the secret `{key}` to the {scope} secrets as a network secret \
-             bound to {hosts}. From the next turn, `{key}` holds a placeholder, which \
-             the egress gateway replaces in a credential header, such as `Authorization`, \
-             to those hosts; \
-             in this turn, `moat secret placeholder {key}` prints it. \
-             The value was never shown in the conversation.",
-            scope = asked.scope,
-            hosts = hosts.join(", "),
+    match (answered.outcome, saved_to) {
+        (SecretRequestOutcome::Saved, Some(SavedTo::Task(lifetime))) => format!(
+            "{login} saved `{key}` for this task. It is not in your environment: run a \
+             command with it as `moat secret run {key} -- <command>`. It is deleted {rule}. \
+             The value was never shown in the conversation; never print it.",
+            rule = lifetime.deletion_rule(),
         ),
-        SecretRequestOutcome::Saved => format!(
+        (SecretRequestOutcome::Saved, Some(SavedTo::Scope(scope))) => format!(
             "{login} saved the secret `{key}` to the {scope} secrets ({kind}). \
              It is in the agent's environment from the next turn, not this one; \
              the value was never shown in the conversation.",
-            scope = asked.scope,
             kind = asked.kind,
         ),
-        SecretRequestOutcome::Declined => {
+        (SecretRequestOutcome::Saved, None) => {
+            format!("{login} saved the secret `{key}`.")
+        }
+        (SecretRequestOutcome::Declined, _) => {
             format!("{login} declined the request for the secret `{key}`.")
         }
     }

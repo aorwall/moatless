@@ -21,6 +21,7 @@ pub mod policy;
 pub mod records;
 pub mod repos;
 pub mod rooms;
+pub mod secret_run;
 pub mod secrets;
 pub mod send;
 pub mod settings;

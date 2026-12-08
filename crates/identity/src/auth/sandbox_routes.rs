@@ -529,6 +529,16 @@ pub const ROUTES: &[Route] = &[
         "/api/v1/tasks/{task_id}/secret-requests",
         Records(Area::Secrets),
     ),
+    route(
+        "GET",
+        "/api/v1/tasks/{task_id}/secrets",
+        Records(Area::Secrets),
+    ),
+    route(
+        "POST",
+        "/api/v1/tasks/{task_id}/secrets/use",
+        Records(Area::Secrets),
+    ),
     route("GET", "/api/v1/events/stream", Records(Area::Events)),
     route("GET", "/api/orchestration/threads/{thread_id}", Task),
     route(
@@ -903,6 +913,12 @@ mod tests {
             (
                 Method::POST,
                 "/api/v1/tasks/sb-1/secret-requests",
+                Area::Secrets,
+            ),
+            (Method::GET, "/api/v1/tasks/sb-1/secrets", Area::Secrets),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/secrets/use",
                 Area::Secrets,
             ),
             (Method::GET, "/api/v1/workspaces/w1", Area::Workspaces),
