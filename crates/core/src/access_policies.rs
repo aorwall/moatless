@@ -35,6 +35,8 @@ struct Declaration {
     /// The policy of a GitHub App bot whose `auth.users` entry names none, or
     /// that no entry lists; a bot entry's own `policy` wins.
     bots: Option<String>,
+    /// The policy of a Loop whose LOOP.md names none.
+    loop_default: Option<String>,
 }
 
 /// One `serviceAccounts` entry: the RBAC a zone calling the API server as it
@@ -70,6 +72,7 @@ pub struct AccessPolicies {
     declared: bool,
     built_in_admins: Option<String>,
     bots: Option<String>,
+    loop_default: Option<String>,
     service_accounts: BTreeMap<String, ServiceAccount>,
 }
 
@@ -84,6 +87,7 @@ impl Default for AccessPolicies {
             declared: false,
             built_in_admins: None,
             bots: None,
+            loop_default: None,
             service_accounts: BTreeMap::new(),
         }
     }
@@ -148,6 +152,7 @@ impl AccessPolicies {
                 tracing::warn!(policy = name, "ACCESS_POLICIES_JSON: {warning}");
             }
         }
+        let loop_default = declaration.loop_default.clone();
         let known = Known {
             profiles: profiles
                 .iter()
@@ -169,10 +174,15 @@ impl AccessPolicies {
             declared,
             built_in_admins,
             bots,
+            loop_default,
             service_accounts,
         };
         this.check_users(users)?;
         this.check_workspaces(workspaces)?;
+        if let Some(name) = &this.loop_default {
+            this.check_placed(name, "accessPolicies.loopDefault")
+                .map_err(|e| format!("ACCESS_POLICIES_JSON: {e}"))?;
+        }
         Ok(this)
     }
 
@@ -248,6 +258,12 @@ impl AccessPolicies {
         self.policies
             .check_placed(name, named_by)
             .map_err(|e| e.to_string())
+    }
+
+    /// The policy every Task of a Loop whose LOOP.md names no `policy` meets:
+    /// `accessPolicies.loopDefault`, else none.
+    pub fn loop_default(&self) -> Option<&str> {
+        self.loop_default.as_deref()
     }
 
     /// The isolation class of the policy `name`, as `explain` shows it.

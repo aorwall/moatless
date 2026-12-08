@@ -1,0 +1,8 @@
+# fail: accessPolicies.loopDefault names policy "nobody", which accessPolicies.policies does not define
+accessPolicies:
+  loopDefault: nobody
+  policies:
+    member: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

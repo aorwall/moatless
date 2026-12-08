@@ -1424,8 +1424,8 @@ The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
 {{/*
 ACCESS_POLICIES_JSON: `accessPolicies` as written, or empty when unset. The
 backend checks every lever, profile and service name, and refuses each name
-this fails on too: a Workspace's policy that is neither declared nor
-`compatibility:`, and once `accessPolicies` is set, a user, `builtInAdmins` or
+this fails on too: a Workspace's or `loopDefault`'s policy that is neither
+declared nor `compatibility:`, and once `accessPolicies` is set, a user, `builtInAdmins` or
 `bots` without a declared policy, or no account to take one.
 */}}
 {{- define "moatless.accessPoliciesJson" -}}
@@ -1435,6 +1435,7 @@ this fails on too: a Workspace's policy that is neither declared nor
 {{- with $w.policy }}{{ $named = append $named (list (printf "workspaces[%d]" $i) .) }}{{ end -}}
 {{- end -}}
 {{- with (.Values.workspaceDefaults | default dict).policy }}{{ $named = append $named (list "workspaceDefaults" .) }}{{ end -}}
+{{- with (.Values.accessPolicies | default dict).loopDefault }}{{ $named = append $named (list "accessPolicies.loopDefault" .) }}{{ end -}}
 {{- $profiles := (.Values.sandboxProfiles | default dict).profiles | default dict -}}
 {{- range $entry := $named -}}
 {{- if not (or (hasPrefix "compatibility:" (index . 1)) (hasKey $policies (index . 1))) -}}

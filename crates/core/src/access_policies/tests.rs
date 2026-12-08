@@ -446,3 +446,28 @@ fn a_deprecated_secrets_word_still_loads() {
     assert_eq!(secrets("member").as_deref(), Some("task"));
     assert_eq!(secrets("sealed").as_deref(), Some("none"));
 }
+
+#[test]
+fn a_loop_default_names_a_declared_policy_that_does_not_mix_isolation() {
+    let mut values = values(&["grafana-prod"]);
+    for user in &mut values.users {
+        user.policy = Some("admin".into());
+    }
+    let with_default = |name: &str| {
+        let mut policies: Json = serde_json::from_str(EXAMPLE_POLICIES).expect("JSON");
+        policies["loopDefault"] = json!(name);
+        policies.to_string()
+    };
+    let none = load_with(&values, Some(EXAMPLE_POLICIES)).expect("loads");
+    assert_eq!(none.loop_default(), None);
+    let loaded = load_with(&values, Some(&with_default("observe"))).expect("loads");
+    assert_eq!(loaded.loop_default(), Some("observe"));
+
+    let err = load_with(&values, Some(&with_default("nobody"))).expect_err("unknown");
+    assert!(err.contains("`nobody`"), "{err}");
+    let err = load_with(&values, Some(&with_default("admin"))).expect_err("mixed");
+    assert!(
+        err.contains("which accessPolicies.loopDefault names"),
+        "{err}"
+    );
+}

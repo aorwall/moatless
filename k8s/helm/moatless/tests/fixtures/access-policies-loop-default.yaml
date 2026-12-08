@@ -1,0 +1,9 @@
+# expect: \"loopDefault\":\"loop-ops\"
+accessPolicies:
+  loopDefault: loop-ops
+  policies:
+    member: {}
+    loop-ops: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

@@ -38,6 +38,11 @@
           "type": "string",
           "pattern": "^[a-z0-9-]+$"
         },
+        "loopDefault": {
+          "description": "The policy every Task of a Loop whose LOOP.md names no policy meets.",
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
         "policies": {
           "type": "object",
           "propertyNames": { "pattern": "^[a-z0-9-]+$" },

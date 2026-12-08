@@ -577,7 +577,9 @@ workspaceDefaults: {}
 # does not name. Setting this makes `auth.users[].policy` required;
 # `builtInAdmins` names the policy of the admins no entry declares (the
 # bootstrap admin, the TEST_API_KEY user), and `bots` the policy of a GitHub
-# App bot whose entry names none. `secrets` lists whose stored secrets a Task
+# App bot whose entry names none, and `loopDefault` the policy of a Loop whose
+# LOOP.md names no `policy`, so a bot-run Loop never runs on its bot's whole
+# policy. `secrets` lists whose stored secrets a Task
 # reads, task > user > team; route secrets belong to the profile's zone, and
 # the old `none` and `network` read as [] and [task]. An unknown lever or policy name
 # fails the backend's startup. A policy a Workspace or Loop names lists only
@@ -590,6 +592,7 @@ workspaceDefaults: {}
 # e.g. accessPolicies:
 #   ceiling: {delegate: {depth: 3}}
 #   builtInAdmins: member
+#   loopDefault: loop-ops
 #   bots: member
 #   policies:
 #     member: {profiles: [nonprod], tasks: {read: tree, write: tree},

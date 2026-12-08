@@ -111,8 +111,8 @@ impl AccessCompiler for PolicyCompiler {
                 .policy(loop_id)
                 .await
                 .map_err(|e| StoreError::with_source("read the Loop's policy", e))?;
-            if let Some(policy) = stored {
-                let named_by = format!("loop {loop_id}");
+            let named = loop_policy(loop_id, stored, self.policies().loop_default());
+            if let Some((policy, named_by)) = named {
                 self.policies()
                     .check_placed(&policy, &named_by)
                     .map_err(|reason| refuse(&named_by, reason))?;
@@ -194,6 +194,23 @@ pub(crate) async fn backfill(compiler: PolicyCompiler) {
     }
 }
 
+/// The policy a Loop's Tasks meet and what names it: the LOOP.md's `stored`
+/// one, else the deployment's `default`.
+fn loop_policy(
+    loop_id: &str,
+    stored: Option<String>,
+    default: Option<&str>,
+) -> Option<(String, String)> {
+    match (stored, default) {
+        (Some(policy), _) => Some((policy, format!("loop {loop_id}"))),
+        (None, Some(policy)) => Some((
+            policy.to_string(),
+            format!("accessPolicies.loopDefault for loop {loop_id}"),
+        )),
+        (None, None) => None,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -217,5 +234,15 @@ mod tests {
             parent_term("p1", Stored::Compiled(Box::new(open.clone()))).ok(),
             Some(open)
         );
+    }
+
+    #[test]
+    fn a_loop_naming_no_policy_meets_the_deployments_default() {
+        let named = |stored: Option<&str>, default| {
+            loop_policy("l1", stored.map(str::to_string), default).map(|(policy, _)| policy)
+        };
+        assert_eq!(named(Some("ops"), Some("bots")).as_deref(), Some("ops"));
+        assert_eq!(named(None, Some("bots")).as_deref(), Some("bots"));
+        assert_eq!(named(None, None), None);
     }
 }
