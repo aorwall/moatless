@@ -1,6 +1,7 @@
 ---
 on: schedule
 name: Feedback Triage
+policy: feedback-triage
 workspace: moatless-feedback
 agentProfile: claude-code
 model: opus
