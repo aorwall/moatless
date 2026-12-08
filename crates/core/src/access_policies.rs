@@ -291,13 +291,13 @@ impl AccessPolicies {
     }
 
     /// The policy a Task on the Workspace `id` meets: its declared entry's,
-    /// matched on `ws_<key>` or a `previousIds` entry, else the derived
-    /// defaults' policy, which also binds a Workspace no entry declares.
+    /// matched on `ws_<key>`, else the derived defaults' policy, which also
+    /// binds a Workspace no entry declares.
     pub fn workspace_policy_of(&self, workspaces: &DeclaredWorkspaces, id: &str) -> String {
-        let declared = workspaces.entries.iter().find(|w| {
-            crate::declared_workspaces::workspace_id(&w.key) == id
-                || w.previous_ids.iter().any(|p| p == id)
-        });
+        let declared = workspaces
+            .entries
+            .iter()
+            .find(|w| crate::declared_workspaces::workspace_id(&w.key) == id);
         match declared {
             Some(entry) => self.workspace_policy(entry, false),
             None => workspaces
