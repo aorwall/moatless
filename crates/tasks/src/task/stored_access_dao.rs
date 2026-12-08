@@ -46,10 +46,12 @@ pub(super) struct Uncompiled {
     pub(super) parent: Option<String>,
 }
 
-/// Up to `limit` Tasks not closed whose access is not compiled, oldest
-/// first, skipping the `skip` ids an earlier batch could not compile.
+/// Up to `limit` Tasks, closed or not as `closed` says, whose access is not
+/// compiled, oldest first, skipping the `skip` ids an earlier batch could not
+/// compile.
 pub(super) async fn uncompiled(
     pool: &PgPool,
+    closed: bool,
     skip: &[String],
     limit: i64,
 ) -> Result<Vec<Uncompiled>, sqlx::Error> {
@@ -63,13 +65,14 @@ pub(super) async fn uncompiled(
                  WHERE relation_type = 'created_by'
                  ORDER BY from_task_id, created_at
            ) p ON p.from_task_id = t.task_id
-          WHERE t.access IS NULL AND t.status <> 'closed' AND t.workspace_id IS NOT NULL
+          WHERE t.access IS NULL AND t.workspace_id IS NOT NULL AND (t.status = 'closed') = $3
             AND NOT (t.task_id = ANY($1))
           ORDER BY t.created_at ASC, t.task_id ASC
           LIMIT $2",
     )
     .bind(skip)
     .bind(limit)
+    .bind(closed)
     .fetch_all(pool)
     .await
 }

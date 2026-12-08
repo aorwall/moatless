@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_access::{DECISION_LOG, Source, TaskAccess, compile, outside_parent};
+use moatless_access::{DECISION_LOG, Source, TaskAccess, Today, compile, outside_parent};
 use moatless_core::access_policies::AccessPolicies;
 use moatless_core::config::Config;
 use moatless_core::decision_log::record_outside_parent;
@@ -69,18 +69,8 @@ impl PolicyCompiler {
         Ok((policy, admin))
     }
 
-    /// The stored access of `parent`. A parent without one, or with one that
-    /// does not read, refuses: a child never runs wider than an unknown parent.
     async fn parent(&self, parent: &str) -> Result<TaskAccess, AccessCompileError> {
-        let named_by = format!("parent task {parent}");
-        match self.accesses.stored(parent).await? {
-            Stored::Compiled(access) => Ok(*access),
-            Stored::Uncompiled => Err(refuse(&named_by, "it has no compiled access".into())),
-            Stored::Unreadable(reason) => Err(refuse(
-                &named_by,
-                format!("its stored access does not read: {reason}"),
-            )),
-        }
+        parent_term(parent, self.accesses.stored(parent).await?)
     }
 }
 
@@ -138,10 +128,15 @@ impl AccessCompiler for PolicyCompiler {
         // whose people are all admins.
         let profiles = &self.config.sandbox.profiles;
         let admin = admins && subject.loop_id.is_none() && !subject.public;
-        let today = workspace
-            .and_then(|w| w.profile)
-            .or_else(|| profiles.role_defaults().for_role(admin).map(str::to_string));
-        let access = compile(&sources, today.as_deref(), |name| profiles.facts(name))
+        let workspace_profile = workspace.and_then(|w| w.profile);
+        let role_default = profiles.role_defaults().for_role(admin);
+        let current = match (&workspace_profile, role_default) {
+            (Some(name), _) => Today::Workspace(name),
+            (None, Some(name)) => Today::RoleDefault(name),
+            (None, None) => Today::None,
+        };
+        let today = current.profile().map(str::to_string);
+        let access = compile(&sources, current, |name| profiles.facts(name))
             .map_err(|e| refuse(&format!("task {}", subject.task_id), e.to_string()))?;
         if let Some((parent, parent_access)) = parent_access
             && let Some(outside) = outside_parent(&parent_access, &access)
@@ -149,6 +144,24 @@ impl AccessCompiler for PolicyCompiler {
             record_outside_parent(&subject.task_id, parent, &outside);
         }
         Ok(Compiled { access, today })
+    }
+}
+
+/// The access term of `parent`, whose `tasks.access` is `stored`. A parent
+/// without one, or with one that does not read, refuses: a child never runs
+/// wider than a parent whose access is unknown.
+fn parent_term(parent: &str, stored: Stored) -> Result<TaskAccess, AccessCompileError> {
+    let named_by = format!("parent task {parent}");
+    match stored {
+        Stored::Compiled(access) => Ok(*access),
+        Stored::Uncompiled => Err(refuse(
+            &named_by,
+            "its access is not computed yet; the startup backfill fills it".into(),
+        )),
+        Stored::Unreadable(reason) => Err(refuse(
+            &named_by,
+            format!("its stored access does not read: {reason}"),
+        )),
     }
 }
 
@@ -165,22 +178,47 @@ fn refuse(named_by: &str, reason: String) -> AccessCompileError {
     AccessCompileError::Refused(format!("{named_by}: {reason}"))
 }
 
-/// Compile and store the access of every open Task created before access was
-/// compiled. Idempotent, and one replica at a time runs it.
+/// Compile and store the access of every Task created before access was
+/// compiled, closed ones too. Idempotent, and one replica at a time runs it.
 pub(crate) async fn backfill(compiler: PolicyCompiler) {
     match compiler.accesses.backfill(&compiler).await {
         Ok(Some(done)) if done.refused > 0 => tracing::warn!(
             stored = done.stored,
             refused = done.refused,
-            "Compiled the Task access of open tasks; refused ones keep their Workspace's profile"
+            "Compiled the Task access of tasks; refused ones keep their Workspace's profile"
         ),
-        Ok(Some(done)) if done.stored > 0 => tracing::info!(
-            stored = done.stored,
-            "Compiled the Task access of open tasks"
-        ),
+        Ok(Some(done)) if done.stored > 0 => {
+            tracing::info!(stored = done.stored, "Compiled the Task access of tasks");
+        }
         Ok(_) => {}
         Err(error) => {
             tracing::warn!(%error, "Task access backfill failed; it reruns at the next start");
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_parent_without_a_readable_access_refuses_its_child() {
+        for stored in [Stored::Uncompiled, Stored::Unreadable("version 2".into())] {
+            let refused = parent_term("p1", stored);
+            assert!(
+                matches!(&refused, Err(AccessCompileError::Refused(m)) if m.starts_with("parent task p1")),
+                "{refused:?}"
+            );
+        }
+        let waiting = parent_term("p1", Stored::Uncompiled);
+        assert!(
+            matches!(&waiting, Err(AccessCompileError::Refused(m)) if m.contains("not computed yet")),
+            "the 403 names the cause: {waiting:?}"
+        );
+        let open = TaskAccess::open();
+        assert_eq!(
+            parent_term("p1", Stored::Compiled(Box::new(open.clone()))).ok(),
+            Some(open)
+        );
     }
 }

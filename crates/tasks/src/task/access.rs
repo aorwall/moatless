@@ -100,10 +100,11 @@ impl TaskAccesses {
         self.of_task(sandbox_id).await
     }
 
-    /// Compile and store the access of every Task not closed that has none,
-    /// parents before children, in batches of [`BACKFILL_BATCH`]. A refused
-    /// Task stays uncompiled, and its gates keep reading its Workspace's
-    /// profile. `None` when another replica holds the backfill's lock.
+    /// Compile and store the access of every Task that has none, parents
+    /// before children, in batches of [`BACKFILL_BATCH`]: open Tasks first,
+    /// then closed ones, which can still be a fork source or a parent. A
+    /// refused Task stays uncompiled. `None` when another replica holds the
+    /// backfill's lock.
     pub async fn backfill(
         &self,
         compiler: &dyn AccessCompiler,
@@ -127,23 +128,50 @@ impl TaskAccesses {
         done.map(Some)
     }
 
+    /// Open Tasks, then closed ones, in passes until one refuses nothing or
+    /// stores nothing: an open child refuses until its closed parent, compiled
+    /// after it, has access, so each switch in an ancestry takes a pass.
     async fn backfill_batches(
         &self,
         compiler: &dyn AccessCompiler,
     ) -> Result<Backfilled, StoreError> {
         let mut done = Backfilled::default();
+        loop {
+            let pass = self.backfill_pass(compiler).await?;
+            done.stored += pass.stored;
+            done.refused = pass.refused;
+            if pass.stored == 0 || pass.refused == 0 {
+                return Ok(done);
+            }
+        }
+    }
+
+    async fn backfill_pass(&self, compiler: &dyn AccessCompiler) -> Result<Backfilled, StoreError> {
+        let mut done = Backfilled::default();
+        for closed in [false, true] {
+            self.backfill_status(compiler, closed, &mut done).await?;
+        }
+        Ok(done)
+    }
+
+    async fn backfill_status(
+        &self,
+        compiler: &dyn AccessCompiler,
+        closed: bool,
+        done: &mut Backfilled,
+    ) -> Result<(), StoreError> {
         let mut refused = Vec::new();
         loop {
-            let rows = dao::uncompiled(&self.pool, &refused, BACKFILL_BATCH)
+            let rows = dao::uncompiled(&self.pool, closed, &refused, BACKFILL_BATCH)
                 .await
                 .map_err(|e| StoreError::with_source("task access", e))?;
             if rows.is_empty() {
                 break;
             }
-            self.backfill_rows(compiler, rows, &mut done, &mut refused)
+            self.backfill_rows(compiler, rows, done, &mut refused)
                 .await?;
         }
-        Ok(done)
+        Ok(())
     }
 
     async fn backfill_rows(

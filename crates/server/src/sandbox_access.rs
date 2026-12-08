@@ -29,8 +29,9 @@ pub(crate) struct SandboxAccesses {
     /// Workspace for life.
     workspace_of: Cache<String, String>,
     stored: TaskAccesses,
-    /// `sandbox_id` to its stored access. Never stale: only creation and the
-    /// backfill write it, each once, so only a found value is cached.
+    /// `sandbox_id` to its founding Task's stored access, the row keyed by
+    /// the same id. Never stale: that row's access is written once and never
+    /// changes, so only a found value is cached.
     compiled: Cache<String, TaskAccess>,
 }
 

@@ -73,16 +73,27 @@ pub fn outside_parent(parent: &TaskAccess, child: &TaskAccess) -> Option<Outside
     })
 }
 
-/// Why a Task's sources leave it nothing to run with.
+/// Why a Task's sources leave it nothing to run with, or nothing to run on
+/// its Workspace's profile with.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError {
+    /// The Workspace's profile, when the meet allows others but not it.
+    pub workspace_profile: Option<String>,
     /// Each source and the profiles it allows.
     pub profiles: Vec<(String, String)>,
 }
 
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        f.write_str("no Sandbox profile is allowed by every policy this task meets:")?;
+        match &self.workspace_profile {
+            Some(profile) => write!(
+                f,
+                "the Workspace's Sandbox profile {profile} is not allowed by every policy this task meets:"
+            )?,
+            None => {
+                f.write_str("no Sandbox profile is allowed by every policy this task meets:")?;
+            }
+        }
         for (label, allows) in &self.profiles {
             write!(f, " {label} allows {allows};")?;
         }
@@ -92,14 +103,36 @@ impl std::fmt::Display for CompileError {
 
 impl std::error::Error for CompileError {}
 
+/// The profile a Task's pod runs on by today's rules, which compiling does
+/// not change yet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Today<'s> {
+    /// The Workspace names it, so a meet that does not allow it refuses:
+    /// the pod would run there whatever the stored access says.
+    Workspace(&'s str),
+    /// The role default, for a Workspace that names none.
+    RoleDefault(&'s str),
+    None,
+}
+
+impl<'s> Today<'s> {
+    pub fn profile(self) -> Option<&'s str> {
+        match self {
+            Today::Workspace(name) | Today::RoleDefault(name) => Some(name),
+            Today::None => None,
+        }
+    }
+}
+
 /// The meet of `sources`, and the Sandbox profile it runs on.
 ///
-/// `today` (today's rules' profile) when the meet allows it, else its single
-/// profile, else none, sealed if any it allows is. Refuses a meet allowing no
-/// profile; one `facts` does not know is never picked.
+/// `today`'s profile when the meet allows it, else its single profile, else
+/// none, sealed if any it allows or `today`'s is. Refuses a meet allowing no
+/// profile, and one that does not allow the Workspace's; one `facts` does not
+/// know is never picked.
 pub fn compile<'a>(
     sources: &[Source],
-    today: Option<&str>,
+    today: Today<'_>,
     facts: impl Fn(&str) -> Option<Profile<'a>>,
 ) -> Result<TaskAccess, CompileError> {
     let levers = sources
@@ -113,8 +146,13 @@ pub fn compile<'a>(
         Names::Any => true,
         Names::Only(names) => names.contains(name),
     };
-    if matches!(&allowed, Names::Only(names) if names.is_empty()) {
+    let outside = match today {
+        Today::Workspace(name) if !allows(name) => Some(name.to_string()),
+        _ => None,
+    };
+    if outside.is_some() || matches!(&allowed, Names::Only(names) if names.is_empty()) {
         return Err(CompileError {
+            workspace_profile: outside,
             profiles: sources
                 .iter()
                 .map(|s| {
@@ -130,22 +168,29 @@ pub fn compile<'a>(
         Names::Only(names) => names.iter().filter_map(|n| facts(n)).collect(),
         Names::Any => Vec::new(),
     };
+    let current = today.profile();
     let picked =
-        today
+        current
             .filter(|name| allows(name))
             .and_then(&facts)
             .or(match candidates.as_slice() {
                 [single] => Some(*single),
                 _ => None,
             });
-    let sealed = match picked {
-        Some(profile) => profile.sealed.then_some(Sealed {
-            service_proxy: profile.services,
-        }),
-        None => candidates.iter().any(|p| p.sealed).then(|| Sealed {
-            service_proxy: candidates.iter().any(|p| p.sealed && p.services),
-        }),
+    // The pod runs on `today`'s profile whatever is picked, so a sealed one
+    // seals the access too.
+    let mut possible = match picked {
+        Some(profile) => vec![profile],
+        None => candidates,
     };
+    if let Some(current) = current.and_then(&facts)
+        && picked.map(|p| p.name) != Some(current.name)
+    {
+        possible.push(current);
+    }
+    let sealed = possible.iter().any(|p| p.sealed).then(|| Sealed {
+        service_proxy: possible.iter().any(|p| p.sealed && p.services),
+    });
     Ok(TaskAccess {
         profile: picked.map(|p| p.name.to_string()),
         sealed,
@@ -206,7 +251,7 @@ mod tests {
     struct Case {
         name: &'static str,
         sources: Vec<Source>,
-        today: Option<&'static str>,
+        today: Today<'static>,
         profile: Option<&'static str>,
         sealed: bool,
     }
@@ -217,45 +262,52 @@ mod tests {
             Case {
                 name: "open sources keep today's choice",
                 sources: vec![source("ceiling", None, None), source("role", None, None)],
-                today: Some("reader"),
+                today: Today::RoleDefault("reader"),
                 profile: Some("reader"),
                 sealed: false,
             },
             Case {
                 name: "open sources and no choice leave none",
                 sources: vec![source("ceiling", None, None)],
-                today: None,
+                today: Today::None,
                 profile: None,
                 sealed: false,
             },
             Case {
                 name: "a workspace naming its profile keeps it",
                 sources: vec![source("workspace", Some(&["obs"]), None)],
-                today: Some("obs"),
+                today: Today::Workspace("obs"),
                 profile: Some("obs"),
                 sealed: true,
             },
             Case {
-                name: "today's choice outside the meet gives way to its single profile",
+                name: "a role default outside the meet gives way to its single profile",
                 sources: vec![
                     source("workspace", Some(&["nonprod", "reader"]), None),
                     source("member", Some(&["reader", "obs"]), None),
                 ],
-                today: Some("nonprod"),
+                today: Today::RoleDefault("nonprod"),
                 profile: Some("reader"),
                 sealed: false,
             },
             Case {
                 name: "an ambiguous meet picks none but reads sealed if any is",
                 sources: vec![source("member", Some(&["reader", "obs"]), None)],
-                today: Some("nonprod"),
+                today: Today::RoleDefault("nonprod"),
                 profile: None,
+                sealed: true,
+            },
+            Case {
+                name: "a sealed role default outside the meet seals the access it gives way to",
+                sources: vec![source("member", Some(&["nonprod"]), None)],
+                today: Today::RoleDefault("obs"),
+                profile: Some("nonprod"),
                 sealed: true,
             },
             Case {
                 name: "an undefined profile is never picked",
                 sources: vec![source("member", Some(&["gone", "reader"]), None)],
-                today: Some("gone"),
+                today: Today::Workspace("gone"),
                 profile: Some("reader"),
                 sealed: false,
             },
@@ -274,12 +326,12 @@ mod tests {
             source("member", None, Some(&["linear", "sentry"])),
             source("loop", None, None),
         ];
-        let access = compile(&sources, None, facts).expect("compiles");
+        let access = compile(&sources, Today::None, facts).expect("compiles");
         assert_eq!(
             access.levers().get(LeverKey::Services),
             &Value::Set(Names::Only(["linear".to_string()].into()))
         );
-        let none = compile(&[], None, facts).expect("compiles");
+        let none = compile(&[], Today::None, facts).expect("compiles");
         assert_eq!(none, TaskAccess::open());
     }
 
@@ -290,7 +342,7 @@ mod tests {
             source("member", Some(&["nonprod"]), None),
             source("ceiling", None, None),
         ];
-        let err = compile(&sources, Some("obs"), facts).expect_err("no profile");
+        let err = compile(&sources, Today::Workspace("obs"), facts).expect_err("no profile");
         let message = err.to_string();
         for expected in [
             "workspace prod-logs allows obs",
@@ -303,19 +355,23 @@ mod tests {
 
     #[test]
     fn a_child_on_another_workspace_runs_on_its_own_workspaces_profile() {
-        let parent = compile(&[source("workspace a", Some(&["obs"]), None)], None, facts)
-            .expect("parent compiles");
+        let parent = compile(
+            &[source("workspace a", Some(&["obs"]), None)],
+            Today::None,
+            facts,
+        )
+        .expect("parent compiles");
         let sources = [
             source("workspace b", Some(&["nonprod"]), None),
             Source::parent("parent task", &parent),
         ];
-        let child = compile(&sources, Some("nonprod"), facts).expect("child compiles");
+        let child = compile(&sources, Today::Workspace("nonprod"), facts).expect("child compiles");
         assert_eq!(child.profile(), Some("nonprod"));
         assert!(!child.is_sealed());
 
         let unnamed = compile(
             &[Source::parent("parent task", &parent)],
-            Some("reader"),
+            Today::RoleDefault("reader"),
             facts,
         )
         .expect("compiles");
@@ -324,14 +380,18 @@ mod tests {
 
     #[test]
     fn a_sealed_parents_child_on_another_profile_is_outside_its_parent() {
-        let parent = compile(&[source("workspace a", Some(&["obs"]), None)], None, facts)
-            .expect("parent compiles");
+        let parent = compile(
+            &[source("workspace a", Some(&["obs"]), None)],
+            Today::None,
+            facts,
+        )
+        .expect("parent compiles");
         let child = compile(
             &[
                 source("workspace b", Some(&["nonprod"]), None),
                 Source::parent("parent task", &parent),
             ],
-            Some("nonprod"),
+            Today::Workspace("nonprod"),
             facts,
         )
         .expect("child compiles");
@@ -347,11 +407,31 @@ mod tests {
         );
         let sibling = compile(
             &[Source::parent("parent task", &parent)],
-            Some("obs"),
+            Today::Workspace("obs"),
             facts,
         )
         .expect("compiles");
         assert_eq!(outside_parent(&parent, &sibling), None);
         assert_eq!(outside_parent(&TaskAccess::open(), &child), None);
+    }
+
+    #[test]
+    fn a_workspace_profile_outside_the_meet_is_refused_rather_than_stored_as_another() {
+        let sources = [
+            source("workspace prod-logs", Some(&["obs"]), None),
+            source("member", Some(&["nonprod", "obs"]), None),
+            source("loop", Some(&["nonprod"]), None),
+        ];
+        let err = compile(&sources, Today::Workspace("obs"), facts).expect_err("obs is outside");
+        assert_eq!(err.workspace_profile.as_deref(), Some("obs"));
+        assert!(err.to_string().contains("loop allows nonprod"), "{err}");
+
+        let member_only = [source("member", Some(&["nonprod"]), None)];
+        let err = compile(&member_only, Today::Workspace("obs"), facts).expect_err("outside");
+        assert!(
+            err.to_string()
+                .starts_with("the Workspace's Sandbox profile obs"),
+            "{err}"
+        );
     }
 }
