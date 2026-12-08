@@ -48,6 +48,7 @@ mod pull_request_list;
 mod pull_request_review;
 mod pull_request_writes;
 mod reads;
+mod revalidation;
 mod review;
 mod routes;
 mod rpc;

@@ -293,10 +293,11 @@ pub(crate) async fn serve(
                 HeaderValue::from_static("nosniff"),
             ),
             // A checkout changes under the person looking at it, and the URL
-            // does not change with it.
+            // does not change with it, so every use revalidates against the
+            // `ETag` [`crate::revalidation::revalidate`] puts on it.
             (
                 header::CACHE_CONTROL,
-                HeaderValue::from_static("private, no-store"),
+                HeaderValue::from_static("private, no-cache"),
             ),
         ],
         disposition.map(|value| [(header::CONTENT_DISPOSITION, value)]),
