@@ -151,7 +151,7 @@ impl LoopSyncService {
                 }
             }
             if let Some(message) =
-                super::resolve::unknown_policy(&parsed.frontmatter, &self.access_policies)
+                super::resolve::unusable_policy(&parsed.frontmatter, &self.access_policies)
             {
                 summary.warnings.push(LoopSyncWarning {
                     loop_name: parsed.dir_name.clone(),

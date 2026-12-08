@@ -1435,9 +1435,29 @@ without a declared policy, or no account to take one.
 {{- with $w.policy }}{{ $named = append $named (list (printf "workspaces[%d]" $i) .) }}{{ end -}}
 {{- end -}}
 {{- with (.Values.workspaceDefaults | default dict).policy }}{{ $named = append $named (list "workspaceDefaults" .) }}{{ end -}}
-{{- range $named -}}
+{{- $profiles := (.Values.sandboxProfiles | default dict).profiles | default dict -}}
+{{- range $entry := $named -}}
 {{- if not (or (hasPrefix "compatibility:" (index . 1)) (hasKey $policies (index . 1))) -}}
 {{- fail (printf "%s names policy %q, which accessPolicies.policies does not define" (index . 0) (index . 1)) -}}
+{{- end -}}
+{{- with index $policies (index . 1) -}}
+{{- $listed := .profiles | default list -}}
+{{- $any := kindIs "string" $listed -}}
+{{- $sealed := list -}}
+{{- $trusted := list -}}
+{{- range $name := ternary (keys $profiles | sortAlpha) $listed $any -}}
+{{- if ((index $profiles $name | default dict).egress | default dict).sealed -}}
+{{- $sealed = append $sealed $name -}}
+{{- else -}}
+{{- $trusted = append $trusted $name -}}
+{{- end -}}
+{{- end -}}
+{{- if and $sealed $any -}}
+{{- fail (printf "%s names policy %q, which allows any profile, Sealed ones (%s) included: a policy a Workspace or Loop names lists only Sealed or only Trusted profiles" (index $entry 0) (index $entry 1) (join ", " $sealed)) -}}
+{{- end -}}
+{{- if and $sealed $trusted -}}
+{{- fail (printf "%s names policy %q, which lists Sealed profiles (%s) beside Trusted ones (%s): a policy a Workspace or Loop names lists only Sealed or only Trusted profiles" (index $entry 0) (index $entry 1) (join ", " $sealed) (join ", " $trusted)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- with .Values.accessPolicies -}}

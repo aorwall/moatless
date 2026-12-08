@@ -3,7 +3,7 @@
 
 use crate::access::{Profile, Sealed, TaskAccess};
 use crate::lever::{LeverKey, Levers, Names, Value};
-use crate::policies::{Isolation, Resolved};
+use crate::policies::Resolved;
 
 /// One policy a Task's access meets, labelled for a refusal and `explain`.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -11,6 +11,9 @@ pub struct Source {
     /// What it is: `ceiling`, `workspace member`, `parent task`.
     pub label: String,
     pub levers: Levers,
+    /// Whether the profile the Task runs on must be in this source's
+    /// `profiles` however it is picked, a role default included.
+    pub pins_profile: bool,
 }
 
 impl Source {
@@ -18,81 +21,65 @@ impl Source {
         Source {
             label: label.into(),
             levers: policy.levers().clone(),
+            pins_profile: false,
         }
     }
 
-    /// The stored access of the Task that created this one, on every lever
-    /// but `profiles`: a child runs on its own Workspace's profile. The Pod
-    /// gate removes this exception; [`outside_parent`] logs each use of it.
+    /// The stored access of the Task that creates this one, on every lever:
+    /// a child runs only on a profile its parent's `profiles` allows, so a
+    /// sealed parent cannot hand work to a trusted zone.
     pub fn parent(label: impl Into<String>, access: &TaskAccess) -> Source {
-        let mut levers = access.levers.clone();
-        levers.set(LeverKey::Profiles, Value::widest(LeverKey::Profiles));
         Source {
             label: label.into(),
-            levers,
+            levers: access.levers.clone(),
+            pins_profile: true,
         }
     }
-}
 
-/// A child whose profile its parent's `profiles` does not allow: what
-/// [`Source::parent`] lets through during the rollout, and the Pod gate is to
-/// refuse.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct OutsideParent {
-    pub parent_profile: Option<String>,
-    pub parent_isolation: Isolation,
-    /// The parent's `profiles` setting, as `explain` shows it.
-    pub parent_profiles: String,
-    pub child_profile: Option<String>,
-    pub child_isolation: Isolation,
-}
-
-/// The [`OutsideParent`] `child` is, if its parent's `profiles` does not
-/// allow the profile it compiled to; a child with no profile is outside any
-/// list.
-pub fn outside_parent(parent: &TaskAccess, child: &TaskAccess) -> Option<OutsideParent> {
-    let profiles = parent.levers.get(LeverKey::Profiles);
-    let allowed = match (profiles, child.profile()) {
-        (Value::Set(Names::Any), _) => true,
-        (Value::Set(Names::Only(names)), Some(name)) => names.contains(name),
-        _ => false,
-    };
-    let isolation = |a: &TaskAccess| {
-        if a.is_sealed() {
-            Isolation::Sealed
-        } else {
-            Isolation::Trusted
+    fn allows_profile(&self, profile: Option<&str>) -> bool {
+        match (self.levers.get(LeverKey::Profiles), profile) {
+            (Value::Set(Names::Only(names)), Some(name)) => names.contains(name),
+            (Value::Set(Names::Only(_)), None) => false,
+            _ => true,
         }
-    };
-    (!allowed).then(|| OutsideParent {
-        parent_profile: parent.profile.clone(),
-        parent_isolation: isolation(parent),
-        parent_profiles: profiles.display(LeverKey::Profiles),
-        child_profile: child.profile.clone(),
-        child_isolation: isolation(child),
-    })
+    }
 }
 
 /// Why a Task's sources leave it nothing to run with, or nothing to run on
-/// its Workspace's profile with.
+/// the profile it would run on.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct CompileError {
-    /// The Workspace's profile, when the meet allows others but not it.
-    pub workspace_profile: Option<String>,
+    pub reason: Unrunnable,
     /// Each source and the profiles it allows.
     pub profiles: Vec<(String, String)>,
 }
 
+/// What [`CompileError`] refuses.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Unrunnable {
+    /// The meet allows no profile.
+    NoProfile,
+    /// The profile the Task would run on, which the meet, or a source that
+    /// pins it, does not allow.
+    Outside(String),
+    /// The Task would run on no profile, and a source that pins it lists
+    /// some.
+    Unprofiled,
+}
+
 impl std::fmt::Display for CompileError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        match &self.workspace_profile {
-            Some(profile) => write!(
-                f,
-                "the Workspace's Sandbox profile {profile} is not allowed by every policy this task meets:"
-            )?,
-            None => {
+        match &self.reason {
+            Unrunnable::NoProfile => {
                 f.write_str("no Sandbox profile is allowed by every policy this task meets:")?;
             }
+            Unrunnable::Outside(profile) => write!(
+                f,
+                "the Sandbox profile {profile} this task runs on is not allowed by every policy it meets:"
+            )?,
+            Unrunnable::Unprofiled => f.write_str(
+                "this task runs on no Sandbox profile, which a policy it meets does not allow:",
+            )?,
         }
         for (label, allows) in &self.profiles {
             write!(f, " {label} allows {allows};")?;
@@ -128,8 +115,8 @@ impl<'s> Today<'s> {
 ///
 /// `today`'s profile when the meet allows it, else its single profile, else
 /// none, sealed if any it allows or `today`'s is. Refuses a meet allowing no
-/// profile, and one that does not allow the Workspace's; one `facts` does not
-/// know is never picked.
+/// profile, one that does not allow the Workspace's, and `today`'s outside a
+/// source that pins it; one `facts` does not know is never picked.
 pub fn compile<'a>(
     sources: &[Source],
     today: Today<'_>,
@@ -146,13 +133,25 @@ pub fn compile<'a>(
         Names::Any => true,
         Names::Only(names) => names.contains(name),
     };
-    let outside = match today {
-        Today::Workspace(name) if !allows(name) => Some(name.to_string()),
+    let pinned = |profile| {
+        sources
+            .iter()
+            .all(|s| !s.pins_profile || s.allows_profile(profile))
+    };
+    let reason = match today {
+        Today::Workspace(name) if !allows(name) => Some(Unrunnable::Outside(name.to_string())),
+        _ if matches!(&allowed, Names::Only(names) if names.is_empty()) => {
+            Some(Unrunnable::NoProfile)
+        }
+        Today::RoleDefault(name) if !pinned(Some(name)) => {
+            Some(Unrunnable::Outside(name.to_string()))
+        }
+        Today::None if !pinned(None) => Some(Unrunnable::Unprofiled),
         _ => None,
     };
-    if outside.is_some() || matches!(&allowed, Names::Only(names) if names.is_empty()) {
+    if let Some(reason) = reason {
         return Err(CompileError {
-            workspace_profile: outside,
+            reason,
             profiles: sources
                 .iter()
                 .map(|s| {
@@ -245,6 +244,7 @@ mod tests {
         Source {
             label: label.to_string(),
             levers,
+            pins_profile: false,
         }
     }
 
@@ -353,66 +353,56 @@ mod tests {
         }
     }
 
-    #[test]
-    fn a_child_on_another_workspace_runs_on_its_own_workspaces_profile() {
-        let parent = compile(
+    fn sealed_parent() -> TaskAccess {
+        compile(
             &[source("workspace a", Some(&["obs"]), None)],
             Today::None,
             facts,
         )
-        .expect("parent compiles");
-        let sources = [
-            source("workspace b", Some(&["nonprod"]), None),
-            Source::parent("parent task", &parent),
-        ];
-        let child = compile(&sources, Today::Workspace("nonprod"), facts).expect("child compiles");
-        assert_eq!(child.profile(), Some("nonprod"));
-        assert!(!child.is_sealed());
-
-        let unnamed = compile(
-            &[Source::parent("parent task", &parent)],
-            Today::RoleDefault("reader"),
-            facts,
-        )
-        .expect("compiles");
-        assert_eq!(unnamed.profile(), Some("reader"));
+        .expect("parent compiles")
     }
 
     #[test]
-    fn a_sealed_parents_child_on_another_profile_is_outside_its_parent() {
-        let parent = compile(
-            &[source("workspace a", Some(&["obs"]), None)],
-            Today::None,
-            facts,
-        )
-        .expect("parent compiles");
-        let child = compile(
-            &[
-                source("workspace b", Some(&["nonprod"]), None),
-                Source::parent("parent task", &parent),
-            ],
-            Today::Workspace("nonprod"),
-            facts,
-        )
-        .expect("child compiles");
-        assert_eq!(
-            outside_parent(&parent, &child),
-            Some(OutsideParent {
-                parent_profile: Some("obs".into()),
-                parent_isolation: Isolation::Sealed,
-                parent_profiles: "obs".into(),
-                child_profile: Some("nonprod".into()),
-                child_isolation: Isolation::Trusted,
-            })
-        );
+    fn a_child_runs_only_on_a_profile_its_parent_allows() {
+        let parent = sealed_parent();
+        let cases = [
+            (
+                Today::Workspace("nonprod"),
+                Unrunnable::Outside("nonprod".into()),
+            ),
+            (
+                Today::RoleDefault("reader"),
+                Unrunnable::Outside("reader".into()),
+            ),
+            (Today::None, Unrunnable::Unprofiled),
+        ];
+        for (today, reason) in cases {
+            let sources = [
+                source("workspace b", None, None),
+                Source::parent("parent task p1", &parent),
+            ];
+            let err = compile(&sources, today, facts).expect_err("outside the parent");
+            assert_eq!(err.reason, reason, "{today:?}");
+            assert!(
+                err.to_string().contains("parent task p1 allows obs"),
+                "{err}"
+            );
+        }
+
         let sibling = compile(
-            &[Source::parent("parent task", &parent)],
+            &[Source::parent("parent task p1", &parent)],
             Today::Workspace("obs"),
             facts,
         )
-        .expect("compiles");
-        assert_eq!(outside_parent(&parent, &sibling), None);
-        assert_eq!(outside_parent(&TaskAccess::open(), &child), None);
+        .expect("the parent's own profile");
+        assert_eq!(sibling.profile(), Some("obs"));
+        let open = compile(
+            &[Source::parent("parent task p1", &TaskAccess::open())],
+            Today::RoleDefault("reader"),
+            facts,
+        )
+        .expect("an open parent allows any profile");
+        assert_eq!(open.profile(), Some("reader"));
     }
 
     #[test]
@@ -423,14 +413,14 @@ mod tests {
             source("loop", Some(&["nonprod"]), None),
         ];
         let err = compile(&sources, Today::Workspace("obs"), facts).expect_err("obs is outside");
-        assert_eq!(err.workspace_profile.as_deref(), Some("obs"));
+        assert_eq!(err.reason, Unrunnable::Outside("obs".into()));
         assert!(err.to_string().contains("loop allows nonprod"), "{err}");
 
         let member_only = [source("member", Some(&["nonprod"]), None)];
         let err = compile(&member_only, Today::Workspace("obs"), facts).expect_err("outside");
         assert!(
             err.to_string()
-                .starts_with("the Workspace's Sandbox profile obs"),
+                .starts_with("the Sandbox profile obs this task runs on"),
             "{err}"
         );
     }

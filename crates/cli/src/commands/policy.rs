@@ -48,6 +48,9 @@ fn render(resp: &serde_json::Value) -> String {
         .max()
         .unwrap_or(0);
     let mut out = String::new();
+    if let Some(isolation) = resp.get("isolation").and_then(serde_json::Value::as_str) {
+        let _ = writeln!(out, "A {isolation} policy");
+    }
     for l in &levers {
         let _ = writeln!(
             out,
@@ -74,6 +77,18 @@ mod tests {
             render(&resp),
             "services                     grafana  member\n\
              tasks.read                   task     unset: narrowest\n"
+        );
+    }
+
+    #[test]
+    fn a_policy_with_an_isolation_class_names_it_first() {
+        let resp = serde_json::json!({"name": "prod-read", "isolation": "sealed", "levers": [
+            {"lever": "profiles", "value": "prod-observability", "source": "prod-read"},
+        ]});
+        assert_eq!(
+            render(&resp),
+            "A sealed policy\n\
+             profiles                     prod-observability  prod-read\n"
         );
     }
 }

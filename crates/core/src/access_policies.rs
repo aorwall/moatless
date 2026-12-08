@@ -212,20 +212,25 @@ impl AccessPolicies {
             .chain([("workspaceDefaults".to_string(), &workspaces.defaults.policy)]);
         for (label, policy) in named {
             if let Some(policy) = policy {
-                self.policies
-                    .named(policy, &label)
+                self.check_placed(policy, &label)
                     .map_err(|e| format!("DECLARED_WORKSPACES_JSON: {e}"))?;
             }
         }
         Ok(())
     }
 
-    /// Check that the policy `name`, which `named_by` names, exists.
-    pub fn check_name(&self, name: &str, named_by: &str) -> Result<(), String> {
+    /// Check that the policy `name`, which the Workspace or Loop `named_by`
+    /// names, exists and does not mix Sealed and Trusted profiles
+    /// ([`moatless_access::Policies::check_placed`]).
+    pub fn check_placed(&self, name: &str, named_by: &str) -> Result<(), String> {
         self.policies
-            .named(name, named_by)
-            .map(|_| ())
+            .check_placed(name, named_by)
             .map_err(|e| e.to_string())
+    }
+
+    /// The isolation class of the policy `name`, as `explain` shows it.
+    pub fn isolation(&self, name: &str) -> Option<moatless_access::Isolation> {
+        self.policies.policy_isolation(name)
     }
 
     pub fn policies(&self) -> &Policies {

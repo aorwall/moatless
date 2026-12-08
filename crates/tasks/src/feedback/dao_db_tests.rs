@@ -534,9 +534,9 @@ async fn a_sandbox_lists_trusted_feedback_and_sealed_feedback_from_its_reach_or_
     assert_eq!(read(user_scope(USER)).await.1, 5);
 }
 
-/// A child of a sealed parent runs on its own Workspace's profile, so it may be
-/// trusted. Even reaching the parent's tree, it reads no sealed row of the
-/// parent's, while a sealed child on the parent's profile does.
+/// Task creation refuses a trusted child of a sealed parent; should one exist,
+/// the label read still keeps it from the parent's sealed rows even within the
+/// parent's tree, while a sealed child on the parent's profile reads them.
 #[sqlx::test]
 async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
     seed_task(&pool, "task-parent", "repo-1", KEEP_FIXTURE_WORKSPACE).await;

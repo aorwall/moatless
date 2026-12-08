@@ -198,6 +198,41 @@ fn a_reference_to_an_unknown_policy_or_lever_fails_the_load() {
 }
 
 #[test]
+fn a_policy_a_workspace_names_does_not_mix_sealed_and_trusted_profiles() {
+    let mut values = values(&["grafana-prod"]);
+    for user in &mut values.users {
+        user.policy = Some("admin".into());
+    }
+    load_with(&values, Some(EXAMPLE_POLICIES)).expect("a user policy may mix them");
+
+    let prod_logs = values
+        .workspaces
+        .entries
+        .iter()
+        .position(|w| w.key == "prod-logs")
+        .expect("prod-logs");
+    values.workspaces.entries[prod_logs].policy = Some("observe".into());
+    let loaded = load_with(&values, Some(EXAMPLE_POLICIES)).expect("a sealed policy");
+    assert_eq!(
+        loaded.isolation("observe"),
+        Some(moatless_access::Isolation::Sealed)
+    );
+    assert_eq!(loaded.isolation("admin"), None);
+
+    values.workspaces.entries[prod_logs].policy = Some("admin".into());
+    let err = load_with(&values, Some(EXAMPLE_POLICIES)).expect_err("a workspace's mixed policy");
+    assert!(
+        err.contains("policy `admin`, which workspaces `prod-logs` names, lists Sealed profiles (prod-observability) beside Trusted ones (default-user, nonprod)"),
+        "{err}"
+    );
+    values.workspaces.entries[prod_logs].policy = None;
+
+    values.workspaces.defaults.policy = Some("admin".into());
+    let err = load_with(&values, Some(EXAMPLE_POLICIES)).expect_err("the defaults' mixed policy");
+    assert!(err.contains("which workspaceDefaults names"), "{err}");
+}
+
+#[test]
 fn a_workspace_policy_is_a_name_and_never_an_inline_body() {
     let workspaces = json!([{"key": "api", "repositories": [], "policy": {"services": []}}]);
     let err = crate::declared_workspaces::parse(Some(workspaces.to_string()), None)

@@ -1,0 +1,23 @@
+# A policy a Workspace names lists only Sealed or only Trusted profiles.
+# fail: workspaces[0] names policy "mixed", which lists Sealed profiles (prod-read) beside Trusted ones (nonprod)
+accessPolicies:
+  builtInAdmins: mixed
+  policies:
+    mixed: {profiles: [nonprod, prod-read]}
+workspaces:
+  - {key: bench, repos: [{url: https://github.com/example/bench.git}], policy: mixed}
+sandboxProfiles:
+  profiles:
+    nonprod: {}
+    prod-read:
+      egress: {sealed: true, gateway: prod}
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    prod:
+      clusterIp: 172.20.200.10

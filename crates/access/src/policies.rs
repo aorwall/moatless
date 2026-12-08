@@ -206,6 +206,54 @@ impl Policies {
         })
     }
 
+    /// The isolation class of the policy `name`: `Sealed` when its `profiles`
+    /// lists only Sealed profiles, `Trusted` when it allows only Trusted ones,
+    /// `any` included while no profile is Sealed; `None` when it mixes them,
+    /// lists none, or no such policy exists.
+    pub fn policy_isolation(&self, name: &str) -> Option<Isolation> {
+        let (sealed, trusted) = self.split_profiles(self.get(name)?);
+        match (sealed.is_empty(), trusted) {
+            (false, Some(trusted)) if trusted.is_empty() => Some(Isolation::Sealed),
+            (true, Some(trusted)) if trusted.is_empty() => None,
+            (true, _) => Some(Isolation::Trusted),
+            (false, _) => None,
+        }
+    }
+
+    /// Check that the policy `name`, which the Workspace or Loop `named_by`
+    /// names, does not mix Sealed and Trusted profiles. A generated
+    /// `compatibility:` policy is exempt, as are the ceiling and a policy only
+    /// users name: the Workspace term picks one profile for each Task.
+    pub fn check_placed(&self, name: &str, named_by: &str) -> Result<(), PolicyError> {
+        if name.starts_with(COMPATIBILITY_PREFIX) {
+            return Ok(());
+        }
+        let (sealed, trusted) = self.split_profiles(self.named(name, named_by)?);
+        let mixed = !sealed.is_empty() && trusted.as_ref().is_none_or(|t| !t.is_empty());
+        if mixed {
+            return Err(PolicyError::MixedProfiles {
+                policy: name.to_string(),
+                named_by: named_by.to_string(),
+                sealed,
+                trusted,
+            });
+        }
+        Ok(())
+    }
+
+    /// The Sealed profiles `policy` allows, and the Trusted ones, `None` for
+    /// `any`.
+    fn split_profiles(&self, policy: &Resolved) -> (Vec<String>, Option<Vec<String>>) {
+        let is_sealed = |p: &String| self.isolation(p) == Some(Isolation::Sealed);
+        if let Value::Set(Names::Only(names)) = policy.levers.get(LeverKey::Profiles) {
+            let (sealed, trusted) = names.iter().cloned().partition(|p| is_sealed(p));
+            (sealed, Some(trusted))
+        } else {
+            let sealed = self.known.profiles.keys().filter(|p| is_sealed(p));
+            (sealed.cloned().collect(), None)
+        }
+    }
+
     /// The isolation class of the Sandbox profile `name`.
     pub fn isolation(&self, profile: &str) -> Option<Isolation> {
         self.known.profiles.get(profile).copied()
@@ -331,6 +379,113 @@ mod tests {
             row(&policies, &name, "tasks.read"),
             ("tree".into(), "unset: unrestricted".into())
         );
+    }
+
+    #[test]
+    fn a_placed_policy_lists_only_sealed_or_only_trusted_profiles() {
+        let declared = Declared {
+            ceiling: None,
+            policies: [
+                ("trusted", json!({"profiles": ["nonprod"]})),
+                (
+                    "sealed",
+                    json!({"profiles": ["prod-observability", "sealed-test"]}),
+                ),
+                (
+                    "mixed",
+                    json!({"profiles": ["nonprod", "prod-observability"]}),
+                ),
+                ("nowhere", json!({})),
+            ]
+            .into_iter()
+            .map(|(name, b)| (name.to_string(), body(b)))
+            .chain([(
+                "any".to_string(),
+                PolicyBody::of(vec![(LeverKey::Profiles, Value::Set(Names::Any))]),
+            )])
+            .collect(),
+        };
+        let compatibility = [(
+            "compatibility:role:admin".to_string(),
+            PolicyBody::default(),
+        )];
+        let policies = Policies::new(declared, compatibility.into(), known()).expect("loads");
+        struct Case {
+            policy: &'static str,
+            isolation: Option<Isolation>,
+            refused: Option<&'static str>,
+        }
+        let cases = [
+            Case {
+                policy: "trusted",
+                isolation: Some(Isolation::Trusted),
+                refused: None,
+            },
+            Case {
+                policy: "sealed",
+                isolation: Some(Isolation::Sealed),
+                refused: None,
+            },
+            Case {
+                policy: "mixed",
+                isolation: None,
+                refused: Some(
+                    "policy `mixed`, which workspaces `ops` names, lists Sealed profiles \
+                     (prod-observability) beside Trusted ones (nonprod)",
+                ),
+            },
+            Case {
+                policy: "any",
+                isolation: None,
+                refused: Some(
+                    "policy `any`, which workspaces `ops` names, allows any profile, Sealed \
+                     ones (prod-observability, sealed-test) included",
+                ),
+            },
+            Case {
+                policy: "nowhere",
+                isolation: None,
+                refused: None,
+            },
+            Case {
+                policy: "compatibility:role:admin",
+                isolation: None,
+                refused: None,
+            },
+        ];
+        for case in cases {
+            assert_eq!(
+                policies.policy_isolation(case.policy),
+                case.isolation,
+                "{}",
+                case.policy
+            );
+            let checked = policies.check_placed(case.policy, "workspaces `ops`");
+            match case.refused {
+                None => assert!(checked.is_ok(), "{}: {checked:?}", case.policy),
+                Some(prefix) => {
+                    let message = checked.expect_err(case.policy).to_string();
+                    assert!(message.starts_with(prefix), "{message}");
+                }
+            }
+        }
+        assert!(policies.check_placed("gone", "workspaces `ops`").is_err());
+
+        let trusted_only = Known {
+            profiles: [("nonprod".to_string(), Isolation::Trusted)].into(),
+            services: BTreeSet::new(),
+        };
+        let declared = Declared {
+            ceiling: None,
+            policies: [(
+                "any".to_string(),
+                PolicyBody::of(vec![(LeverKey::Profiles, Value::Set(Names::Any))]),
+            )]
+            .into(),
+        };
+        let open = Policies::new(declared, BTreeMap::new(), trusted_only).expect("loads");
+        assert_eq!(open.policy_isolation("any"), Some(Isolation::Trusted));
+        assert!(open.check_placed("any", "a Loop").is_ok());
     }
 
     #[test]

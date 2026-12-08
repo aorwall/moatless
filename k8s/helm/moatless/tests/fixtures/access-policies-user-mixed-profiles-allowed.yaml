@@ -1,0 +1,28 @@
+# A policy only users name may list Sealed and Trusted profiles; a Workspace
+# names a Sealed-only one.
+# expect: \"admin\":{\"profiles\":[\"nonprod\",\"prod-read\"]}
+accessPolicies:
+  builtInAdmins: admin
+  policies:
+    admin: {profiles: [nonprod, prod-read]}
+    prod: {profiles: [prod-read]}
+workspaces:
+  - {key: logs, repos: [{url: https://github.com/example/logs.git}], policy: prod}
+auth:
+  users:
+    - {identity: "github|1", role: admin, policy: admin}
+sandboxProfiles:
+  profiles:
+    nonprod: {}
+    prod-read:
+      egress: {sealed: true, gateway: prod}
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    prod:
+      clusterIp: 172.20.200.10

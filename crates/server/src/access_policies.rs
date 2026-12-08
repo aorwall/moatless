@@ -27,6 +27,9 @@ pub struct PolicyLever {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct PolicyExplanation {
     pub name: String,
+    /// `sealed` when every profile the policy allows is Sealed, `trusted`
+    /// when none is; absent when it mixes them or allows none.
+    pub isolation: Option<String>,
     pub levers: Vec<PolicyLever>,
 }
 
@@ -51,8 +54,10 @@ pub async fn explain_policy(
         return Err(StatusCode::FORBIDDEN);
     }
     let rows = policies.explain(&name).ok_or(StatusCode::NOT_FOUND)?;
+    let isolation = policies.isolation(&name).map(|i| i.as_str().to_string());
     Ok(Json(PolicyExplanation {
         name,
+        isolation,
         levers: rows
             .into_iter()
             .map(|row| PolicyLever {
