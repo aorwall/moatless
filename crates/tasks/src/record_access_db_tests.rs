@@ -338,3 +338,40 @@ async fn a_scoped_collections_old_records_resolve_from_its_creating_task(pool: P
     }
     assert_eq!(count_unresolved(&pool).await.unwrap(), 2);
 }
+
+#[sqlx::test]
+async fn each_unresolved_record_is_named_with_its_scope(pool: PgPool) {
+    for statement in [
+        "INSERT INTO record_collections (collection_id, scope_kind, scope_id, name) \
+         VALUES ('c1', 'repository', 'repo-x', 'shared')",
+        "INSERT INTO collection_records (collection_id, key, data, submitted_by) \
+         VALUES ('c1', 'k', '{}', 'user-1')",
+        "INSERT INTO memory_entries (entry_id, scope_kind, scope_id, key, summary) \
+         VALUES ('e1', 'global', 'global', 'note', 's')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let named: Vec<_> = super::unresolved_records(&pool, 10)
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|r| (r.table_name, r.id, r.scope_kind, r.scope_id, r.name))
+        .collect();
+    let row = |t: &str, id: &str, kind: &str, scope: &str, name: &str| {
+        (t.into(), id.into(), kind.into(), scope.into(), name.into())
+    };
+    assert_eq!(
+        named,
+        [
+            row(
+                "collection_records",
+                "c1/k",
+                "repository",
+                "repo-x",
+                "shared"
+            ),
+            row("memory_entries", "e1", "global", "global", "note"),
+        ]
+    );
+    assert_eq!(super::unresolved_records(&pool, 1).await.unwrap().len(), 1);
+}

@@ -275,6 +275,26 @@ pub async fn count_unresolved(pool: &DbPool) -> Result<i64, sqlx::Error> {
     dao::count_unresolved(pool).await
 }
 
+/// A row whose label is still unresolved, named for an admin to relabel by
+/// hand: `id` is `collection_id/key` for a collection record.
+#[derive(Debug, sqlx::FromRow)]
+pub struct UnresolvedRecord {
+    pub table_name: String,
+    pub id: String,
+    pub scope_kind: String,
+    pub scope_id: String,
+    /// The memory key or collection name; empty for feedback and Artifacts.
+    pub name: String,
+}
+
+/// The first `limit` rows [`count_unresolved`] counts, by table and id.
+pub async fn unresolved_records(
+    pool: &DbPool,
+    limit: i64,
+) -> Result<Vec<UnresolvedRecord>, sqlx::Error> {
+    dao::unresolved_records(pool, limit).await
+}
+
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "record_access_db_tests.rs"]
 mod record_access_db_tests;
