@@ -118,6 +118,7 @@ async fn reads_with(subscribers: usize) -> Arc<Database> {
                 Arc::new(AgentModelDefaults::default()),
                 ScopeContext::user("viewer"),
                 listing,
+                crate::projection::ShellWire::default(),
             )
         });
         threads.push(changes.thread(&format!("task-{subscriber}")));
@@ -281,6 +282,7 @@ async fn a_shell_behind_by_more_than_one_batch_reads_the_rest_without_another_mo
             Arc::new(AgentModelDefaults::default()),
             ScopeContext::user("viewer"),
             listing,
+            crate::projection::ShellWire::default(),
         )
     });
 
