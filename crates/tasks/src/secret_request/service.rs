@@ -32,7 +32,8 @@ const MAX_REASON_CHARS: usize = 1000;
 pub struct NewSecretRequest {
     pub key: String,
     pub scope: SecretScope,
-    pub kind: SecretKind,
+    /// A user or global request's kind, `env` when absent.
+    pub kind: Option<SecretKind>,
     /// A task request's lifetime, `turn` when absent; refused on any other.
     pub lifetime: Option<SecretLifetime>,
     /// The card's heading; the key when absent.
@@ -279,19 +280,22 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
             "{key} is a platform credential; set it with `moat secret set` or the provider's own sign-in"
         ));
     }
-    if !matches!(req.kind, SecretKind::Env | SecretKind::RuntimeFile) {
+    let kind = match (req.scope, req.kind) {
+        // `Some(Env)` too: a CLI from before task secrets always sends it.
+        (SecretScope::Task, None | Some(SecretKind::Env)) => SecretKind::Env,
+        (SecretScope::Task, Some(kind)) => {
+            return Err(format!(
+                "a task secret has no kind; ask for a user secret to get a {kind} secret"
+            ));
+        }
+        (SecretScope::User | SecretScope::Global, kind) => kind.unwrap_or(SecretKind::Env),
+    };
+    if !matches!(kind, SecretKind::Env | SecretKind::RuntimeFile) {
         return Err(format!(
-            "a request may ask only for an env or runtime_file secret, not {}",
-            req.kind
+            "a request may ask only for an env or runtime_file secret, not {kind}"
         ));
     }
     let lifetime = match (req.scope, req.lifetime) {
-        (SecretScope::Task, _) if req.kind != SecretKind::Env => {
-            return Err(format!(
-                "a task secret is an env secret, not {}; ask for a user secret instead",
-                req.kind
-            ));
-        }
         (SecretScope::Task, lifetime) => Some(lifetime.unwrap_or(SecretLifetime::Turn)),
         (SecretScope::User | SecretScope::Global, None) => None,
         (SecretScope::User | SecretScope::Global, Some(_)) => {
@@ -316,7 +320,7 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
         request_id: Uuid::new_v4().to_string(),
         key,
         scope: req.scope,
-        kind: req.kind,
+        kind,
         lifetime,
         label,
         reason,

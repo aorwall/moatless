@@ -8,7 +8,7 @@ fn new_request(key: &str, scope: SecretScope, kind: SecretKind) -> NewSecretRequ
     NewSecretRequest {
         key: key.to_string(),
         scope,
-        kind,
+        kind: Some(kind),
         lifetime: None,
         label: None,
         reason: "To call the staging API".to_string(),
@@ -109,6 +109,12 @@ fn a_task_request_defaults_to_the_turn_lifetime_and_takes_env_secrets_only() {
 
     let file = new_request("KEY", SecretScope::Task, SecretKind::RuntimeFile);
     assert!(asked(file, &ctx("u1", false)).is_err());
+    let mut kindless = new_request("KEY", SecretScope::Task, SecretKind::Env);
+    kindless.kind = None;
+    assert_eq!(
+        asked(kindless, &ctx("u1", false)).unwrap().kind,
+        SecretKind::Env
+    );
     let mut user = new_request("KEY", SecretScope::User, SecretKind::Env);
     user.lifetime = Some(SecretLifetime::Once);
     assert!(asked(user, &ctx("u1", false)).is_err());

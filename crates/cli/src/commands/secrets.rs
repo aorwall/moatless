@@ -106,9 +106,10 @@ pub enum SecretAction {
         #[arg(long, short = 'l')]
         lifetime: Option<String>,
 
-        /// Secret kind: env or `runtime_file`
-        #[arg(long, short = 'k', default_value = "env")]
-        kind: String,
+        /// A user or global secret's kind: env (default) or `runtime_file`. A
+        /// task secret has none
+        #[arg(long, short = 'k')]
+        kind: Option<String>,
 
         /// The card's heading; defaults to the key
         #[arg(long)]
@@ -250,7 +251,7 @@ pub async fn run(
                     reason: &reason,
                     scope: &scope,
                     lifetime: lifetime.as_deref(),
-                    kind: &kind,
+                    kind: kind.as_deref(),
                     label: label.as_deref(),
                     task: task.or_else(|| task_id.map(str::to_string)),
                 },
@@ -577,7 +578,7 @@ struct SecretRequestArgs<'a> {
     reason: &'a str,
     scope: &'a str,
     lifetime: Option<&'a str>,
-    kind: &'a str,
+    kind: Option<&'a str>,
     label: Option<&'a str>,
     task: Option<String>,
 }
@@ -593,15 +594,22 @@ async fn request_secret(
             args.scope
         )));
     }
+    if args.scope == "task" && args.kind.is_some() {
+        return Err(ClientError::Other(
+            "A task secret has no kind; drop --kind, or ask with --scope user".into(),
+        ));
+    }
     let task_id = args
         .task
         .ok_or_else(|| ClientError::Other("--task is required outside a sandbox".into()))?;
     let mut body = serde_json::json!({
         "key": args.key,
         "scope": args.scope,
-        "kind": args.kind,
         "reason": args.reason,
     });
+    if let Some(kind) = args.kind {
+        body["kind"] = serde_json::Value::String(kind.to_string());
+    }
     if let Some(label) = args.label {
         body["label"] = serde_json::Value::String(label.to_string());
     }

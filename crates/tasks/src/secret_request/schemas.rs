@@ -11,7 +11,10 @@ pub struct CreateSecretRequestRequest {
     /// `task` when absent: the value is given to this Task alone.
     #[serde(default)]
     pub scope: Option<SecretScope>,
-    pub kind: SecretKind,
+    /// A user or global secret's kind, `env` when absent. A task secret has
+    /// none.
+    #[serde(default)]
+    pub kind: Option<SecretKind>,
     /// A task secret's lifetime; `turn` when absent.
     #[serde(default)]
     pub lifetime: Option<SecretLifetime>,
