@@ -201,7 +201,6 @@ pub struct NewLoopConfig {
     /// See [`ManagedLoopUpsert::policy`].
     pub policy: Option<String>,
     pub agent_properties: AgentProperties,
-    pub run_as_user_id: Option<String>,
     pub agent_profile: AgentProfile,
     pub model: Option<String>,
     pub close_after_settled_days: Option<i32>,
@@ -291,16 +290,6 @@ pub struct ResolvedDeclaredLoop {
     pub source_repository_id: String,
     pub source_key: String,
     pub run_as_user_id: String,
-}
-
-/// What [`crate::loops::dao::LoopDao::apply_declared_loops`] changed.
-#[derive(Debug, Default)]
-pub struct DeclaredLoopsApplied {
-    /// Declared entries that matched a Loop row, now active.
-    pub matched: Vec<(String, String)>,
-    pub deactivated: u64,
-    pub tombstoned: u64,
-    pub reset_to_git: u64,
 }
 
 #[derive(Debug, Default)]

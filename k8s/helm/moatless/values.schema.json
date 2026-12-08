@@ -9,7 +9,7 @@
       "items": { "$ref": "#/definitions/connection" }
     },
     "loops": {
-      "description": "The Loops this deployment activates, rendered as DECLARED_LOOPS_JSON; null leaves stored activation alone.",
+      "description": "The Loops this deployment activates, rendered as DECLARED_LOOPS_JSON; null activates none.",
       "type": ["array", "null"],
       "items": {
         "type": "object",

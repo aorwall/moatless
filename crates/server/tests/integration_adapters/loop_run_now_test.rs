@@ -78,8 +78,9 @@ async fn seeded(pool: &PgPool, kind: &str) -> AppState {
         .expect("seed repository");
     common::seed_workspace_placing(pool, FIXTURE_WORKSPACE, "repo-1", USER_1);
     sqlx::query(
-        "INSERT INTO loops (id, name, kind, active, scope, created_by, owner_user_id) \
-         VALUES ($1, 'Run now', $2, false, 'user', $3, $3)",
+        "INSERT INTO loops (id, name, kind, scope, created_by, owner_user_id, \
+                            source_repository_id, source_key) \
+         VALUES ($1, 'Run now', $2, 'user', $3, $3, 'repo-1', $1)",
     )
     .bind(LOOP)
     .bind(kind)
@@ -112,7 +113,7 @@ async fn seeded(pool: &PgPool, kind: &str) -> AppState {
 #[sqlx::test]
 async fn a_run_opens_a_loop_task_whose_loop_memory_is_the_loops(pool: PgPool) {
     let state = seeded(&pool, "schedule").await;
-    activate_loop(&pool, LOOP, USER_1).await.unwrap();
+    assert!(activate_loop(&state.loops, LOOP, USER_1).await.unwrap());
 
     let (status, fired) = run(&state, UserRole::Admin, serde_json::json!({})).await;
     assert_eq!(status, StatusCode::OK, "{fired}");
@@ -173,7 +174,7 @@ async fn a_run_opens_a_loop_task_whose_loop_memory_is_the_loops(pool: PgPool) {
 #[sqlx::test]
 async fn only_an_administrator_may_run_a_loop(pool: PgPool) {
     let state = seeded(&pool, "schedule").await;
-    activate_loop(&pool, LOOP, USER_1).await.unwrap();
+    assert!(activate_loop(&state.loops, LOOP, USER_1).await.unwrap());
 
     let (status, _) = run(
         &state,
@@ -199,7 +200,7 @@ async fn a_loop_without_a_run_as_user_is_refused(pool: PgPool) {
 #[sqlx::test]
 async fn only_a_schedule_loop_runs_without_a_message(pool: PgPool) {
     let state = seeded(&pool, "manual").await;
-    activate_loop(&pool, LOOP, USER_1).await.unwrap();
+    assert!(activate_loop(&state.loops, LOOP, USER_1).await.unwrap());
     let (status, body) = run(&state, UserRole::Admin, serde_json::json!({})).await;
     assert_eq!(status, StatusCode::BAD_REQUEST, "{body}");
 }

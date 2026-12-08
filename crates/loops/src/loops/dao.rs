@@ -7,6 +7,7 @@
 //! transactions share one home.
 
 use std::collections::{BTreeMap, HashSet};
+use std::sync::{PoisonError, RwLock};
 
 use chrono::{DateTime, Utc};
 use sqlx::AssertSqlSafe;
@@ -16,10 +17,10 @@ use moatless_types::access_control::{Scope, ScopeContext, ScopedEntity};
 use super::persistence::LoopSpawnConfigRow;
 use super::persistence::SubscriptionMatchRow;
 use crate::loops::models::{
-    DeclaredLoopsApplied, LoopAgentChoice, LoopConfigRow, LoopListFilter, LoopRecord, LoopRow,
-    LoopSourceRow, LoopSpawnConfig, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary,
-    ManagedLoopUpsert, NewAdapterEventSource, NewLoopConfig, NewScheduleSource,
-    ResolvedDeclaredLoop, Schedule, ScheduleRow, SubscriptionRow,
+    LoopAgentChoice, LoopConfigRow, LoopListFilter, LoopRecord, LoopRow, LoopSourceRow,
+    LoopSpawnConfig, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary, ManagedLoopUpsert,
+    NewAdapterEventSource, NewLoopConfig, NewScheduleSource, ResolvedDeclaredLoop, Schedule,
+    ScheduleRow, SubscriptionRow,
 };
 use moatless_core::db::DbPool;
 use moatless_core::db_enum::decode_required;
@@ -180,7 +181,7 @@ const LOOP_RECORD_SELECT: &str = r#"
     SELECT t.id,
            t.name,
            t.kind,
-           t.active,
+           (d.user_id IS NOT NULL AND NOT t.deleted) AS active,
            t.scope,
            t.owner_user_id,
            t.created_by,
@@ -200,7 +201,7 @@ const LOOP_RECORD_SELECT: &str = r#"
            r.skills,
            r.memory_preload,
            r.agent_properties,
-           r.run_as_user_id,
+           d.user_id AS run_as_user_id,
            r.agent_profile,
            r.model,
            r.close_after_settled_days,
@@ -237,13 +238,113 @@ const LOOP_RECORD_SELECT: &str = r#"
 // =============================================================================
 
 /// The single owner of persistence for the four Loop tables.
+///
+/// A Loop's `active` and run-as user are not stored: every read joins the
+/// declared Loops this process holds, see [`Self::declare`].
 pub struct LoopDao {
     db: DbPool,
+    declared: RwLock<DeclaredLoops>,
+}
+
+/// The declared Loops as three parallel columns, bound to [`declared_join`].
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+struct DeclaredLoops {
+    repositories: Vec<String>,
+    keys: Vec<String>,
+    users: Vec<String>,
+}
+
+/// `LEFT JOIN` of the declared Loops as `d`, on the Loop `t`, bound from
+/// parameter `$first`. `d.user_id` is the run-as user, null when undeclared.
+fn declared_join(first: usize) -> String {
+    let (users, keys) = (first + 2, first + 1);
+    format!(
+        " LEFT JOIN unnest(${first}::text[], ${keys}::text[], ${users}::text[]) AS d(repo, key, user_id) \
+         ON d.repo = t.source_repository_id AND d.key = t.source_key "
+    )
 }
 
 impl LoopDao {
     pub fn new(db: DbPool) -> Self {
-        Self { db }
+        Self {
+            db,
+            declared: RwLock::default(),
+        }
+    }
+
+    /// Replace the declared Loops: each `(repository, source_key)` Loop runs
+    /// as its user, and every other Loop is inactive. `true` when that changed
+    /// the set.
+    pub(crate) fn declare(&self, declared: &[ResolvedDeclaredLoop]) -> bool {
+        let mut set = DeclaredLoops::default();
+        for d in declared {
+            set.repositories.push(d.source_repository_id.clone());
+            set.keys.push(d.source_key.clone());
+            set.users.push(d.run_as_user_id.clone());
+        }
+        let mut held = self
+            .declared
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        let changed = *held != set;
+        *held = set;
+        changed
+    }
+
+    /// Add one declared Loop; see [`crate::loops::test_support::activate_loop`].
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn declare_one(&self, declared: ResolvedDeclaredLoop) {
+        let mut set = self
+            .declared
+            .write()
+            .unwrap_or_else(PoisonError::into_inner);
+        // Replaced rather than repeated: a second entry would double every
+        // row `declared_join` matches.
+        if let Some(i) = (0..set.keys.len()).find(|&i| {
+            set.repositories[i] == declared.source_repository_id
+                && set.keys[i] == declared.source_key
+        }) {
+            set.users[i] = declared.run_as_user_id;
+            return;
+        }
+        set.repositories.push(declared.source_repository_id);
+        set.keys.push(declared.source_key);
+        set.users.push(declared.run_as_user_id);
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(crate) fn pool(&self) -> &DbPool {
+        &self.db
+    }
+
+    fn declared(&self) -> DeclaredLoops {
+        self.declared
+            .read()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    /// Which of `declared` have a live Loop row, as `(repository, source_key)`.
+    pub(crate) async fn matching_declared(
+        &self,
+        declared: &[ResolvedDeclaredLoop],
+    ) -> Result<HashSet<(String, String)>, sqlx::Error> {
+        let repositories: Vec<&str> = declared
+            .iter()
+            .map(|d| d.source_repository_id.as_str())
+            .collect();
+        let keys: Vec<&str> = declared.iter().map(|d| d.source_key.as_str()).collect();
+        let rows: Vec<(String, String)> = sqlx::query_as(
+            "SELECT l.source_repository_id, l.source_key
+             FROM loops l JOIN unnest($1::text[], $2::text[]) d(repo, key)
+               ON d.repo = l.source_repository_id AND d.key = l.source_key
+             WHERE NOT l.deleted",
+        )
+        .bind(&repositories)
+        .bind(&keys)
+        .fetch_all(&self.db)
+        .await?;
+        Ok(rows.into_iter().collect())
     }
 
     // ---------------------------------------------------------------------
@@ -258,13 +359,18 @@ impl LoopDao {
         let access =
             moatless_core::db::access_control::access_filter(ScopedEntity::Resource, "t.", 2);
         let sql = format!(
-            "{LOOP_RECORD_SELECT} WHERE t.id = $1 AND {} AND (t.deleted = false OR $2)",
+            "{LOOP_RECORD_SELECT} {} WHERE t.id = $1 AND {} AND (t.deleted = false OR $2)",
+            declared_join(access.next_param()),
             access.sql()
         );
+        let declared = self.declared();
         let row = sqlx::query_as::<_, JoinedLoopRecordRow>(AssertSqlSafe(sql))
             .bind(id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(&declared.repositories)
+            .bind(&declared.keys)
+            .bind(&declared.users)
             .fetch_optional(&self.db)
             .await?;
 
@@ -278,21 +384,24 @@ impl LoopDao {
     ) -> Result<Vec<LoopRecord>, sqlx::Error> {
         let access =
             moatless_core::db::access_control::access_filter(ScopedEntity::Resource, "t.", 1);
-        let mut sql = format!(
-            "{LOOP_RECORD_SELECT} WHERE {} AND (t.deleted = false OR $1)",
-            access.sql()
-        );
         let mut next_param = access.next_param();
+        let mut filters = String::new();
         if filter.kind.is_some() {
-            sql.push_str(" AND t.kind = $");
-            sql.push_str(&next_param.to_string());
+            filters.push_str(" AND t.kind = $");
+            filters.push_str(&next_param.to_string());
             next_param += 1;
         }
         if filter.adapter_kind.is_some() {
-            sql.push_str(" AND aes.adapter_kind = $");
-            sql.push_str(&next_param.to_string());
+            filters.push_str(" AND aes.adapter_kind = $");
+            filters.push_str(&next_param.to_string());
+            next_param += 1;
         }
-        sql.push_str(" ORDER BY t.created_at DESC");
+        let sql = format!(
+            "{LOOP_RECORD_SELECT} {} WHERE {} AND (t.deleted = false OR $1){filters} \
+             ORDER BY t.created_at DESC",
+            declared_join(next_param),
+            access.sql()
+        );
 
         let mut query = sqlx::query_as::<_, JoinedLoopRecordRow>(AssertSqlSafe(sql))
             .bind(ctx.is_admin)
@@ -303,7 +412,13 @@ impl LoopDao {
         if let Some(adapter_kind) = filter.adapter_kind {
             query = query.bind(adapter_kind);
         }
-        let rows = query.fetch_all(&self.db).await?;
+        let declared = self.declared();
+        let rows = query
+            .bind(&declared.repositories)
+            .bind(&declared.keys)
+            .bind(&declared.users)
+            .fetch_all(&self.db)
+            .await?;
         rows.into_iter()
             .map(JoinedLoopRecordRow::into_record)
             .collect()
@@ -317,10 +432,15 @@ impl LoopDao {
         &self,
         id: &str,
     ) -> Result<Option<SubscriptionMatch>, sqlx::Error> {
+        let declared = self.declared();
         let row = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE t.id = $1"
+            "{SUBSCRIPTION_MATCH_SELECT} {} WHERE t.id = $1",
+            declared_join(2)
         )))
         .bind(id)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(SubscriptionMatch::from))
@@ -330,14 +450,15 @@ impl LoopDao {
         &self,
         id: &str,
     ) -> Result<Option<SubscriptionMatch>, sqlx::Error> {
+        let declared = self.declared();
         let row = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT}
-             WHERE t.id = $1
-               AND t.active = true
-               AND t.deleted = false
-               AND r.run_as_user_id IS NOT NULL"
+            "{SUBSCRIPTION_MATCH_SELECT} {} WHERE t.id = $1 AND {RUNNABLE}",
+            declared_join(2)
         )))
         .bind(id)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(SubscriptionMatch::from))
@@ -348,11 +469,16 @@ impl LoopDao {
         provider: &str,
         source_matcher: &str,
     ) -> Result<Option<SubscriptionMatch>, sqlx::Error> {
+        let declared = self.declared();
         let row = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC LIMIT 1"
+            "{SUBSCRIPTION_MATCH_SELECT} {} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND {RUNNABLE} ORDER BY t.created_at ASC LIMIT 1",
+            declared_join(3)
         )))
         .bind(provider)
         .bind(source_matcher)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(SubscriptionMatch::from))
@@ -365,11 +491,16 @@ impl LoopDao {
         provider: &str,
         source_matcher: &str,
     ) -> Result<Vec<SubscriptionMatch>, sqlx::Error> {
+        let declared = self.declared();
         let rows = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC"
+            "{SUBSCRIPTION_MATCH_SELECT} {} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND {RUNNABLE} ORDER BY t.created_at ASC",
+            declared_join(3)
         )))
         .bind(provider)
         .bind(source_matcher)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_all(&self.db)
         .await?;
         Ok(rows.into_iter().map(SubscriptionMatch::from).collect())
@@ -379,10 +510,15 @@ impl LoopDao {
         &self,
         provider: &str,
     ) -> Result<Option<SubscriptionMatch>, sqlx::Error> {
+        let declared = self.declared();
         let row = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND aes.source_matcher = '*' AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL LIMIT 1"
+            "{SUBSCRIPTION_MATCH_SELECT} {} WHERE aes.adapter_kind = $1 AND aes.source_matcher = '*' AND {RUNNABLE} LIMIT 1",
+            declared_join(2)
         )))
         .bind(provider)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_optional(&self.db)
         .await?;
         Ok(row.map(SubscriptionMatch::from))
@@ -403,13 +539,12 @@ impl LoopDao {
 
         sqlx::query(
             r#"INSERT INTO loops
-               (id, name, kind, active, scope, owner_user_id,
-                created_by, created_at, updated_at)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+               (id, name, kind, scope, owner_user_id,
+                created_by, created_at, updated_at, source_repository_id, source_key)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $1)
                ON CONFLICT (id) DO UPDATE
                SET name            = EXCLUDED.name,
                    kind            = EXCLUDED.kind,
-                   active          = EXCLUDED.active,
                    scope           = EXCLUDED.scope,
                    owner_user_id   = EXCLUDED.owner_user_id,
                    updated_at      = EXCLUDED.updated_at"#,
@@ -419,22 +554,22 @@ impl LoopDao {
         // the matcher it listens on.
         .bind(row.source_name.as_deref().unwrap_or(&row.source_matcher))
         .bind("adapter_event")
-        .bind(row.active)
         .bind(row.scope.as_str())
         .bind(&row.owner_user_id)
         .bind(&row.created_by)
         .bind(row.created_at)
         .bind(row.updated_at)
+        .bind(crate::loops::test_support::FIXTURE_REPOSITORY)
         .execute(&mut *tx)
         .await?;
 
         sqlx::query(
             r#"INSERT INTO loop_configs
                (loop_id, routing_mode, ongoing_task_id, prompt,
-                task_name, tag_ids, skills, run_as_user_id, agent_profile,
+                task_name, tag_ids, skills, agent_profile,
                 close_after_settled_days, model, workspace_id, node_selector, stop_when_done,
                 message_buffer_seconds, memory_preload, settle_after_hours, agent_properties)
-               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18)
+               VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17)
                ON CONFLICT (loop_id) DO UPDATE
                SET routing_mode      = EXCLUDED.routing_mode,
                    ongoing_task_id   = EXCLUDED.ongoing_task_id,
@@ -442,7 +577,6 @@ impl LoopDao {
                    task_name         = EXCLUDED.task_name,
                    tag_ids           = EXCLUDED.tag_ids,
                    skills            = EXCLUDED.skills,
-                   run_as_user_id    = EXCLUDED.run_as_user_id,
                    agent_profile        = EXCLUDED.agent_profile,
                    close_after_settled_days = EXCLUDED.close_after_settled_days,
                    model             = EXCLUDED.model,
@@ -461,7 +595,6 @@ impl LoopDao {
         .bind(&row.task_name)
         .bind(&row.tag_ids)
         .bind(&row.skills)
-        .bind(&row.run_as_user_id)
         .bind(row.agent_profile.as_str())
         .bind(row.close_after_settled_days)
         .bind(&row.model)
@@ -519,9 +652,7 @@ impl LoopDao {
     /// Reconcile one complete repository snapshot in one transaction.
     ///
     /// `present_keys` must include malformed/unresolved directories, or a bad
-    /// `LOOP.md` reads as removal. A `manual` or deleted row is skipped until
-    /// [`Self::apply_declared_loops`] resets it, and `active`/`run_as_user_id`
-    /// always carry across a re-sync untouched.
+    /// `LOOP.md` reads as removal. A `manual` or deleted row is skipped.
     pub async fn reconcile_managed_loops(
         &self,
         source_repository_id: &str,
@@ -583,10 +714,10 @@ impl LoopDao {
                     let id = format!("tr_{}", uuid::Uuid::new_v4());
                     sqlx::query(
                         "INSERT INTO loops
-                         (id, name, kind, active, scope, owner_user_id, created_by,
+                         (id, name, kind, scope, owner_user_id, created_by,
                           config_source, source_repository_id, source_key,
                           source_config_path, deleted, created_at, updated_at)
-                         VALUES ($1, $2, $3, false, $4, $5, $6, 'git', $7, $8, $9,
+                         VALUES ($1, $2, $3, $4, $5, $6, 'git', $7, $8, $9,
                                  false, $10, $10)",
                     )
                     .bind(&id)
@@ -642,105 +773,6 @@ impl LoopDao {
         Ok(summary)
     }
 
-    /// Every live Loop that carries a run-as user, as `(id, name, user id)`.
-    pub async fn stored_run_as(&self) -> Result<Vec<(String, String, String)>, sqlx::Error> {
-        sqlx::query_as(
-            "SELECT l.id, l.name, c.run_as_user_id
-             FROM loops l JOIN loop_configs c ON c.loop_id = l.id
-             WHERE NOT l.deleted AND c.run_as_user_id IS NOT NULL
-             ORDER BY l.name, l.id",
-        )
-        .fetch_all(&self.db)
-        .await
-    }
-
-    /// Make Loop activation match `declared` in one transaction. Unlisted
-    /// Loops lose their run-as user, sourceless Loops are tombstoned, and an
-    /// overridden Git Loop goes back to `git` for the next sync to rewrite.
-    ///
-    /// Writes `loops` before `loop_configs`, as `reconcile_managed_loops` does;
-    /// the reverse order deadlocks against a concurrent sync.
-    pub async fn apply_declared_loops(
-        &self,
-        declared: &[ResolvedDeclaredLoop],
-    ) -> Result<DeclaredLoopsApplied, sqlx::Error> {
-        let repositories: Vec<&str> = declared
-            .iter()
-            .map(|d| d.source_repository_id.as_str())
-            .collect();
-        let keys: Vec<&str> = declared.iter().map(|d| d.source_key.as_str()).collect();
-        let users: Vec<&str> = declared.iter().map(|d| d.run_as_user_id.as_str()).collect();
-        let mut tx = self.db.begin().await?;
-        let tombstoned = sqlx::query(
-            "UPDATE loops SET deleted = true, active = false, updated_at = now()
-             WHERE source_repository_id IS NULL AND (deleted = false OR active)",
-        )
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        let reset_to_git = sqlx::query(
-            "UPDATE loops SET config_source = 'git', deleted = false, updated_at = now()
-             WHERE source_repository_id IS NOT NULL
-               AND (config_source <> 'git' OR deleted)",
-        )
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        let deactivated = sqlx::query(
-            "UPDATE loops l SET active = false, updated_at = now()
-             WHERE l.source_repository_id IS NOT NULL AND l.active
-               AND NOT EXISTS (
-                   SELECT 1 FROM unnest($1::text[], $2::text[]) d(repo, key)
-                   WHERE d.repo = l.source_repository_id AND d.key = l.source_key)",
-        )
-        .bind(&repositories)
-        .bind(&keys)
-        .execute(&mut *tx)
-        .await?
-        .rows_affected();
-        let matched = sqlx::query_as(
-            "UPDATE loops l SET active = true,
-                    updated_at = CASE WHEN l.active THEN l.updated_at ELSE now() END
-             FROM unnest($1::text[], $2::text[]) d(repo, key)
-             WHERE d.repo = l.source_repository_id AND d.key = l.source_key
-               AND l.deleted = false
-             RETURNING l.source_repository_id, l.source_key",
-        )
-        .bind(&repositories)
-        .bind(&keys)
-        .fetch_all(&mut *tx)
-        .await?;
-
-        sqlx::query(
-            "UPDATE loop_configs c SET run_as_user_id = NULL
-             FROM loops l
-             WHERE c.loop_id = l.id AND c.run_as_user_id IS NOT NULL
-               AND (l.source_repository_id IS NULL OR NOT l.active)",
-        )
-        .execute(&mut *tx)
-        .await?;
-        sqlx::query(
-            "UPDATE loop_configs c SET run_as_user_id = d.user_id
-             FROM loops l, unnest($1::text[], $2::text[], $3::text[]) d(repo, key, user_id)
-             WHERE c.loop_id = l.id AND l.deleted = false
-               AND d.repo = l.source_repository_id AND d.key = l.source_key
-               AND c.run_as_user_id IS DISTINCT FROM d.user_id",
-        )
-        .bind(&repositories)
-        .bind(&keys)
-        .bind(&users)
-        .execute(&mut *tx)
-        .await?;
-
-        tx.commit().await?;
-        Ok(DeclaredLoopsApplied {
-            matched,
-            deactivated,
-            tombstoned,
-            reset_to_git,
-        })
-    }
-
     // ---------------------------------------------------------------------
     // Schedule runner: claim due schedules, record a fire, resolve the route.
     // ---------------------------------------------------------------------
@@ -753,14 +785,15 @@ impl LoopDao {
         worker_id: &str,
         limit: i64,
     ) -> Result<Vec<Schedule>, sqlx::Error> {
+        let declared = self.declared();
         let due_jobs = sqlx::query_as::<_, super::persistence::ScheduleRow>(
             r#"SELECT t.id,
                       t.id AS loop_id,
                       sts.cron_expression,
                       sts.timezone,
                       sts.message_template,
-                      r.run_as_user_id,
-                      t.active,
+                      d.user_id AS run_as_user_id,
+                      true AS active,
                       sts.last_fired_at,
                       sts.next_fire_at,
                       sts.locked_by,
@@ -771,18 +804,20 @@ impl LoopDao {
                       t.created_at,
                       t.updated_at
                FROM loops t
-               JOIN loop_configs r ON r.loop_id = t.id
                JOIN schedules sts ON sts.loop_id = t.id
+               JOIN unnest($2::text[], $3::text[], $4::text[]) AS d(repo, key, user_id)
+                 ON d.repo = t.source_repository_id AND d.key = t.source_key
                WHERE t.kind = 'schedule'
-                 AND t.active = true
                  AND t.deleted = false
-                 AND r.run_as_user_id IS NOT NULL
                  AND sts.next_fire_at <= now()
                  AND (sts.locked_until IS NULL OR sts.locked_until < now())
                ORDER BY sts.next_fire_at ASC
                LIMIT $1"#,
         )
         .bind(limit)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_all(&self.db)
         .await?;
 
@@ -801,7 +836,7 @@ impl LoopDao {
                    touched_trigger AS (
                        UPDATE loops
                        SET updated_at = now()
-                       WHERE id = $1 AND active = true AND deleted = false AND kind = 'schedule'
+                       WHERE id = $1 AND deleted = false AND kind = 'schedule'
                        RETURNING *
                    )
                    SELECT t.id,
@@ -809,8 +844,8 @@ impl LoopDao {
                           s.cron_expression,
                           s.timezone,
                           s.message_template,
-                          r.run_as_user_id,
-                          t.active,
+                          $3::text AS run_as_user_id,
+                          true AS active,
                           s.last_fired_at,
                           s.next_fire_at,
                           s.locked_by,
@@ -821,12 +856,11 @@ impl LoopDao {
                           t.created_at,
                           t.updated_at
                    FROM touched_trigger t
-                   JOIN loop_configs r ON r.loop_id = t.id
-                   JOIN locked_source s ON s.loop_id = t.id
-                   WHERE r.run_as_user_id IS NOT NULL"#,
+                   JOIN locked_source s ON s.loop_id = t.id"#,
             )
             .bind(&job.id)
             .bind(worker_id)
+            .bind(&job.run_as_user_id)
             .fetch_optional(&self.db)
             .await?;
 
@@ -893,7 +927,8 @@ impl LoopDao {
         loop_id: &str,
     ) -> Result<LoopSpawnConfig, sqlx::Error> {
         // System-level query — schedule runner acts across all owners, no scope filter needed.
-        let row = sqlx::query_as::<_, LoopSpawnConfigRow>(
+        let declared = self.declared();
+        let row = sqlx::query_as::<_, LoopSpawnConfigRow>(AssertSqlSafe(format!(
             r#"SELECT t.id,
                       r.workspace_id,
                       r.routing_mode,
@@ -904,7 +939,7 @@ impl LoopDao {
                       r.skills,
                       r.memory_preload,
                       r.agent_properties,
-                      r.run_as_user_id,
+                      d.user_id AS run_as_user_id,
                       r.agent_profile,
                       r.model,
                       r.close_after_settled_days,
@@ -920,9 +955,14 @@ impl LoopDao {
                       t.updated_at
                FROM loops t
                JOIN loop_configs r ON r.loop_id = t.id
+               {}
                WHERE t.id = $1"#,
-        )
+            declared_join(2)
+        )))
         .bind(loop_id)
+        .bind(&declared.repositories)
+        .bind(&declared.keys)
+        .bind(&declared.users)
         .fetch_one(&self.db)
         .await?;
         Ok(LoopSpawnConfig::from(row))
@@ -950,6 +990,9 @@ impl LoopDao {
     }
 }
 
+/// A Loop that fires: declared, through [`declared_join`], and not deleted.
+const RUNNABLE: &str = "d.user_id IS NOT NULL AND t.deleted = false";
+
 const SUBSCRIPTION_MATCH_SELECT: &str = r#"
     SELECT t.id,
            t.name,
@@ -966,7 +1009,7 @@ const SUBSCRIPTION_MATCH_SELECT: &str = r#"
            r.skills,
            r.memory_preload,
            r.agent_properties,
-           r.run_as_user_id,
+           d.user_id AS run_as_user_id,
            r.agent_profile,
            r.model,
            r.close_after_settled_days,
@@ -980,7 +1023,7 @@ const SUBSCRIPTION_MATCH_SELECT: &str = r#"
            r.ongoing_task_id,
            aes.close_task_on_close,
            aes.notify_on_success,
-           t.active,
+           (d.user_id IS NOT NULL AND NOT t.deleted) AS active,
            t.created_by,
            t.scope,
            t.owner_user_id,
@@ -1000,23 +1043,21 @@ async fn replace_managed_loop_rows(
     loop_id: &str,
     input: &ManagedLoopUpsert,
 ) -> Result<(), sqlx::Error> {
-    // `ongoing_task_id` is runtime state set by firing, `run_as_user_id` is the
-    // administrator's activation decision, and `node_selector` moves the Loop's
-    // sandboxes onto dedicated capacity. None is declared in Git, so all three
-    // survive the delete-and-reinsert that replaces the Git-owned columns.
+    // `ongoing_task_id` is runtime state set by firing, and `node_selector`
+    // moves the Loop's sandboxes onto dedicated capacity. Neither is declared
+    // in Git, so both survive the delete-and-reinsert that replaces the
+    // Git-owned columns.
     type CarriedConfig = (
-        Option<String>,
         Option<String>,
         Option<sqlx::types::Json<BTreeMap<String, String>>>,
     );
     let carried: Option<CarriedConfig> = sqlx::query_as(
-        "SELECT ongoing_task_id, run_as_user_id, node_selector \
-         FROM loop_configs WHERE loop_id = $1",
+        "SELECT ongoing_task_id, node_selector FROM loop_configs WHERE loop_id = $1",
     )
     .bind(loop_id)
     .fetch_optional(&mut **tx)
     .await?;
-    let (ongoing_task_id, run_as_user_id, node_selector) = carried.unwrap_or((None, None, None));
+    let (ongoing_task_id, node_selector) = carried.unwrap_or((None, None));
 
     sqlx::query("DELETE FROM loop_configs WHERE loop_id = $1")
         .bind(loop_id)
@@ -1040,7 +1081,6 @@ async fn replace_managed_loop_rows(
             memory_preload: input.memory_preload.clone(),
             policy: input.policy.clone(),
             agent_properties: input.agent_properties.clone(),
-            run_as_user_id,
             agent_profile: input.agent_profile,
             model: input.model.clone(),
             close_after_settled_days: input.close_after_settled_days,
@@ -1109,12 +1149,12 @@ async fn insert_config(
     sqlx::query(
         r#"INSERT INTO loop_configs
            (loop_id, routing_mode, ongoing_task_id, prompt,
-            task_name, tag_ids, skills, run_as_user_id, agent_profile,
+            task_name, tag_ids, skills, agent_profile,
             close_after_settled_days, model, workspace_id, node_selector, stop_when_done,
             message_buffer_seconds, fallback_to_other_agent, memory_preload,
             settle_after_hours, room, agent_properties, policy)
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17,
-                   $18, $19, $20, $21)"#,
+                   $18, $19, $20)"#,
     )
     .bind(loop_id)
     .bind(config.routing_mode.as_str())
@@ -1123,7 +1163,6 @@ async fn insert_config(
     .bind(&config.task_name)
     .bind(&config.tag_ids)
     .bind(&config.skills)
-    .bind(&config.run_as_user_id)
     .bind(config.agent_profile.as_str())
     .bind(config.close_after_settled_days)
     .bind(&config.model)
@@ -1191,5 +1230,5 @@ async fn insert_schedule_source(
 }
 
 #[cfg(all(test, feature = "db-tests"))]
-#[path = "dao_apply_db_tests.rs"]
-mod apply_db_tests;
+#[path = "dao_declared_db_tests.rs"]
+mod declared_db_tests;

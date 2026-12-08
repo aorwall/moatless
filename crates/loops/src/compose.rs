@@ -6,7 +6,7 @@
 
 use std::sync::Arc;
 
-use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck};
+use crate::loops::activation::DeclaredLoopActivation;
 use crate::loops::sync::SyncDeclarations;
 use moatless_adapter_model::capabilities::AdapterDestinationBuilder;
 use moatless_adapter_model::connections::{AdapterConnections, ConnectionRouting};
@@ -117,8 +117,8 @@ impl LoopGraph {
         MessageBufferWorker::new(self.message_buffer.clone(), owner)
     }
 
-    /// Activation from the Helm `loops` list; `None` when it is unset, which
-    /// leaves stored activation alone.
+    /// Activation from the Helm `loops` list; `None` when it is unset, so no
+    /// Loop is active.
     pub fn declared_loop_activation(
         &self,
         users: Arc<dyn UserResolver>,
@@ -133,11 +133,6 @@ impl LoopGraph {
                 declared,
             ))
         })
-    }
-
-    /// The startup check that only bots run Loops.
-    pub fn loop_run_as_check(&self, users: Arc<dyn UserResolver>) -> LoopRunAsCheck {
-        LoopRunAsCheck::new(self.loops.clone(), users)
     }
 
     /// Reconciles a repository's git-declared Loops, over the four ports the

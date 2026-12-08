@@ -15,9 +15,9 @@ use axum::routing::any;
 use axum::{Json, Router};
 use moatless_backend::repository_sync::watch::DefaultBranchWatch;
 use moatless_backend::state::AppState;
-use moatless_loops::loops::test_support::activate_loop;
+use moatless_loops::loops::test_support::{activate_loop, run_as};
 use moatless_workspaces::compose;
-use sqlx::{PgPool, Row};
+use sqlx::PgPool;
 use tokio_util::sync::CancellationToken;
 
 use common::{make_repository_row, test_app_state_with_config, test_config};
@@ -127,17 +127,21 @@ fn nightly_only() -> Branch {
 }
 
 /// `(active, run_as_user_id)` of the Loop synced from `source_key`.
-async fn loop_approval(pool: &PgPool, source_key: &str) -> Option<(bool, Option<String>)> {
-    sqlx::query(
-        "SELECT t.active, r.run_as_user_id FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         WHERE t.source_repository_id = $1 AND t.source_key = $2",
+async fn loop_approval(
+    state: &AppState,
+    pool: &PgPool,
+    source_key: &str,
+) -> Option<(bool, Option<String>)> {
+    let id: String = sqlx::query_scalar(
+        "SELECT id FROM loops WHERE source_repository_id = $1 AND source_key = $2",
     )
     .bind(REPO)
     .bind(source_key)
     .fetch_optional(pool)
     .await
-    .unwrap()
-    .map(|row| (row.get("active"), row.get("run_as_user_id")))
+    .unwrap()?;
+    let run_as = run_as(&state.loops, &id).await.unwrap();
+    Some((run_as.is_some(), run_as))
 }
 
 async fn loop_id(pool: &PgPool, source_key: &str) -> String {
@@ -151,18 +155,18 @@ async fn loop_id(pool: &PgPool, source_key: &str) -> String {
 
 #[sqlx::test]
 async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool) {
-    let (_, watch, branch) = watched(&pool, nightly_only()).await;
+    let (state, watch, branch) = watched(&pool, nightly_only()).await;
 
     watch.tick(&CancellationToken::new()).await;
     assert_eq!(
-        loop_approval(&pool, "nightly").await,
+        loop_approval(&state, &pool, "nightly").await,
         Some((false, None)),
         "a Loop synced without an admin lands inactive with no run-as user"
     );
 
     // An admin approves the Loop.
     let nightly = loop_id(&pool, "nightly").await;
-    activate_loop(&pool, &nightly, "approved-user")
+    activate_loop(&state.loops, &nightly, "approved-user")
         .await
         .unwrap();
 
@@ -174,9 +178,12 @@ async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool)
     }
     watch.tick(&CancellationToken::new()).await;
 
-    assert_eq!(loop_approval(&pool, "weekly").await, Some((false, None)));
     assert_eq!(
-        loop_approval(&pool, "nightly").await,
+        loop_approval(&state, &pool, "weekly").await,
+        Some((false, None))
+    );
+    assert_eq!(
+        loop_approval(&state, &pool, "nightly").await,
         Some((true, Some("approved-user".to_string()))),
         "an approved Loop keeps running as its approved user"
     );
@@ -184,7 +191,7 @@ async fn a_moved_default_branch_syncs_new_loops_and_keeps_approval(pool: PgPool)
 
 #[sqlx::test]
 async fn an_unmoved_head_is_not_synced_again(pool: PgPool) {
-    let (_state, watch, branch) = watched(&pool, nightly_only()).await;
+    let (state, watch, branch) = watched(&pool, nightly_only()).await;
     watch.tick(&CancellationToken::new()).await;
 
     branch
@@ -193,16 +200,19 @@ async fn an_unmoved_head_is_not_synced_again(pool: PgPool) {
         .loops
         .insert("weekly".into(), WEEKLY.into());
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "weekly").await, None);
+    assert_eq!(loop_approval(&state, &pool, "weekly").await, None);
 
     branch.lock().unwrap().head = "sha-2".into();
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "weekly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "weekly").await,
+        Some((false, None))
+    );
 }
 
 #[sqlx::test]
 async fn a_failed_fetch_keeps_every_loop_and_retries(pool: PgPool) {
-    let (_state, watch, branch) = watched(&pool, nightly_only()).await;
+    let (state, watch, branch) = watched(&pool, nightly_only()).await;
     watch.tick(&CancellationToken::new()).await;
 
     {
@@ -211,7 +221,10 @@ async fn a_failed_fetch_keeps_every_loop_and_retries(pool: PgPool) {
         branch.listing_status = Some(StatusCode::INTERNAL_SERVER_ERROR);
     }
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "nightly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "nightly").await,
+        Some((false, None))
+    );
 
     // A 404 from a repository the credential cannot see is no confirmed removal.
     {
@@ -220,7 +233,10 @@ async fn a_failed_fetch_keeps_every_loop_and_retries(pool: PgPool) {
         branch.repo_visible = false;
     }
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "nightly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "nightly").await,
+        Some((false, None))
+    );
 
     // The failed head was never recorded, so the same head syncs once it reads.
     {
@@ -230,15 +246,21 @@ async fn a_failed_fetch_keeps_every_loop_and_retries(pool: PgPool) {
         branch.loops.insert("weekly".into(), WEEKLY.into());
     }
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "weekly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "weekly").await,
+        Some((false, None))
+    );
 }
 
 #[sqlx::test]
 async fn a_repository_read_without_a_credential_is_read_less_often(pool: PgPool) {
-    let (_state, watch, branch) = watched_without_credential(&pool, nightly_only()).await;
+    let (state, watch, branch) = watched_without_credential(&pool, nightly_only()).await;
 
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "nightly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "nightly").await,
+        Some((false, None))
+    );
     branch.lock().unwrap().head = "sha-2".into();
     watch.tick(&CancellationToken::new()).await;
     assert_eq!(
@@ -272,7 +294,10 @@ async fn an_owner_whose_webhook_delivers_pushes_syncs_from_the_push_alone(pool: 
         .unwrap();
 
     watch.tick(&CancellationToken::new()).await;
-    assert_eq!(loop_approval(&pool, "weekly").await, Some((false, None)));
+    assert_eq!(
+        loop_approval(&state, &pool, "weekly").await,
+        Some((false, None))
+    );
     watch.tick(&CancellationToken::new()).await;
     assert_eq!(
         branch.lock().unwrap().head_reads,

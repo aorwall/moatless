@@ -180,13 +180,11 @@ pub struct Ports {
     /// The loops band's stores, for `AppState` to build the routing, sync and
     /// reply services over once the ports they read exist.
     pub(crate) loop_graph: LoopGraph,
-    /// Helm's `loops`, applied at startup and after every Loop sync; `None`
+    /// Helm's `loops`, resolved at startup and after every Loop sync; `None`
     /// when unset, and on a shadow backend (`run_migrations` off), whose
-    /// values are not the deployment's.
+    /// values are not the deployment's. Either way no Loop is active.
     pub(crate) declared_loops:
         Option<Arc<moatless_loops::loops::activation::DeclaredLoopActivation>>,
-    /// Run at every startup, Helm `loops` set or not.
-    pub(crate) loop_run_as_check: Arc<moatless_loops::loops::activation::LoopRunAsCheck>,
     /// The unclaimed-user-message predicate the desired-state reconciler reads.
     pub(crate) pending_work: Arc<moatless_tasks::ports::PendingWork>,
 }
@@ -300,7 +298,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
             .then(|| config.declared_loops.clone())
             .flatten(),
     );
-    let loop_run_as_check = Arc::new(loop_graph.loop_run_as_check(user_directory.clone()));
     let task_bindings = loop_graph.bindings();
     let binding_directory = loop_graph.binding_directory();
     let loops = loop_graph.loops();
@@ -341,7 +338,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         task_graph,
         loop_graph,
         declared_loops,
-        loop_run_as_check,
         pending_work,
         task_bindings,
         binding_directory,

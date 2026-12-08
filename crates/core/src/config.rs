@@ -226,8 +226,8 @@ pub struct DeclaredLoop {
 }
 
 /// Parse `DECLARED_LOOPS_JSON`, a JSON array of `{"repo", "loop", "runAs"}`.
-/// `None` when unset, which leaves stored activation alone; malformed JSON
-/// fails the load, since read as empty it would deactivate every Loop.
+/// `None` when unset, which activates no Loop; malformed JSON fails the load,
+/// since read as empty it would deactivate every Loop.
 fn parse_declared_loops(raw: Option<String>) -> Result<Option<Vec<DeclaredLoop>>, ConfigError> {
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
         return Ok(None);
@@ -551,8 +551,8 @@ pub struct Config {
     pub skill: SkillConfig,
     /// The Plugins the deployment owns; see `Plugins::reconcile_declared`.
     pub declared_plugins: Vec<DeclaredPlugin>,
-    /// Helm's `loops` (`DECLARED_LOOPS_JSON`); `None` when unset, which leaves
-    /// stored Loop activation alone.
+    /// Helm's `loops` (`DECLARED_LOOPS_JSON`); `None` when unset, which
+    /// activates no Loop.
     pub declared_loops: Option<Vec<DeclaredLoop>>,
     /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
     pub connections: crate::declared_connections::DeclaredConnections,

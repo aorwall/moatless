@@ -81,9 +81,8 @@ impl Loops {
     }
 
     /// Fire the Loop now, as its schedule would, for an administrator, and
-    /// return the Task that took the turn. Needs an approved run-as user but
-    /// not an active Loop. Under a set Helm `loops`, only listed Loops keep a
-    /// run-as user, so an unlisted Loop is refused here.
+    /// return the Task that took the turn. Only a Loop Helm `loops` lists has
+    /// a run-as user, so an unlisted Loop is refused here.
     pub async fn run_now(
         &self,
         ports: &FiringPorts,

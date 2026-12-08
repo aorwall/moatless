@@ -446,6 +446,9 @@ pub fn user_scope(user_id: &str) -> ScopeContext {
               subset of it, so `expect` would fire in the binaries that do call this"
 )]
 pub async fn drain_linear_adapter_delivery(pool: &PgPool, worker_state: AppState) {
+    moatless_loops::loops::test_support::declare_fixtures(&worker_state.loops)
+        .await
+        .expect("declare the fixture Loops on the worker replica");
     let mut handlers = moatless_adapter_model::delivery::AdapterDeliveryHandlers::new();
     let router = Arc::new(
         moatless_backend::adapters::providers::linear::delivery::LinearInboundRouter::new(

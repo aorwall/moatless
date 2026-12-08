@@ -498,9 +498,8 @@ A standing, named definition of recurring agent work — the umbrella over autom
 Task creation. Declared in a repo (`.moatless/loops/<name>/LOOP.md`), and synced
 when that repo's default branch moves or an admin runs `moat repos sync-config`.
 Whether a Loop is active, and the user it runs as, come from the deployment's Helm
-`loops` list, applied at startup and after each sync; no API or CLI writes a Loop.
-Only bots run Loops: the run-as user must be a bot, and the backend refuses to
-start while a Loop runs as a person or as a user that no longer exists.
+`loops` list, read at run time and never stored; no API or CLI writes a Loop.
+Only bots run Loops: an entry naming a person is refused.
 A Loop fires on a Schedule or a Subscription and drives one or more
 Tasks. Manual one-off Tasks are created directly and are not part of a Loop.
 _Avoid_: trigger (as a noun / umbrella) — a Loop is *triggered*, but the thing is
@@ -509,7 +508,7 @@ a Loop
 **Loop configuration source**:
 The authority for a Loop's editable configuration (`LoopConfigSource`): `git`
 when reconciled from a repository, or `manual` on a row from before Loops were
-Git-only, which the Helm `loops` apply returns to `git`. Distinct from its
+Git-only, which migration `0294` returned to `git`. Distinct from its
 firing condition, which is a Schedule or Subscription.
 _Avoid_: bare source, Loop source
 
