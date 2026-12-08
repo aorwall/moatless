@@ -260,7 +260,6 @@ mod tests {
         let instances = ForgejoInstances::from_declared(&DeclaredConnections {
             entries: vec![DeclaredConnection {
                 key: "forgejo".into(),
-                previous_ids: vec![],
                 run_as: None,
                 provider: DeclaredProvider::Forgejo(ForgejoConnection {
                     host: "git.acme.dev".into(),

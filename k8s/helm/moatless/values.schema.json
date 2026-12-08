@@ -244,7 +244,6 @@
       "properties": {
         "provider": { "const": "github" },
         "key": { "$ref": "#/definitions/nonBlank" },
-        "previousIds": { "$ref": "#/definitions/names" },
         "runAs": { "$ref": "#/definitions/userRef" },
         "host": { "$ref": "#/definitions/nonBlank" },
         "organizations": { "$ref": "#/definitions/names" },
@@ -284,7 +283,6 @@
       "properties": {
         "provider": { "const": "forgejo" },
         "key": { "$ref": "#/definitions/nonBlank" },
-        "previousIds": { "$ref": "#/definitions/names" },
         "runAs": { "$ref": "#/definitions/userRef" },
         "host": { "$ref": "#/definitions/nonBlank" },
         "organizations": { "$ref": "#/definitions/names" },
@@ -318,7 +316,6 @@
       "properties": {
         "provider": { "const": "slack" },
         "key": { "$ref": "#/definitions/nonBlank" },
-        "previousIds": { "$ref": "#/definitions/names" },
         "runAs": { "$ref": "#/definitions/userRef" },
         "workspace": { "$ref": "#/definitions/nonBlank" },
         "botTokenSecretRef": { "$ref": "#/definitions/secretRef" },
@@ -332,7 +329,6 @@
       "properties": {
         "provider": { "const": "linear" },
         "key": { "$ref": "#/definitions/nonBlank" },
-        "previousIds": { "$ref": "#/definitions/names" },
         "runAs": { "$ref": "#/definitions/userRef" },
         "organization": { "$ref": "#/definitions/nonBlank" },
         "webhookSecretRef": { "$ref": "#/definitions/secretRef" },

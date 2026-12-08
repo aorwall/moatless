@@ -18,14 +18,11 @@ pub struct DeclaredConnections {
     pub entries: Vec<DeclaredConnection>,
 }
 
-/// One external system: its key, the ids it replaced, and its provider's
-/// fields.
+/// One external system: its key and its provider's fields.
 #[derive(Clone)]
 pub struct DeclaredConnection {
     /// The connection id Loops, bindings and events name.
     pub key: String,
-    /// Ids rows may still name; rewritten to `key` once at startup.
-    pub previous_ids: Vec<String>,
     /// Who a task opened by an event with no Loop runs as.
     pub run_as: Option<UserRef>,
     pub provider: DeclaredProvider,
@@ -172,8 +169,6 @@ enum RawEntry {
     Github {
         key: String,
         #[serde(default)]
-        previous_ids: Vec<String>,
-        #[serde(default)]
         run_as: Option<UserRef>,
         #[serde(default = "github_host")]
         host: String,
@@ -187,8 +182,6 @@ enum RawEntry {
     },
     Forgejo {
         key: String,
-        #[serde(default)]
-        previous_ids: Vec<String>,
         #[serde(default)]
         run_as: Option<UserRef>,
         host: String,
@@ -207,8 +200,6 @@ enum RawEntry {
     Slack {
         key: String,
         #[serde(default)]
-        previous_ids: Vec<String>,
-        #[serde(default)]
         run_as: Option<UserRef>,
         workspace: String,
         bot_token_env: String,
@@ -216,8 +207,6 @@ enum RawEntry {
     },
     Linear {
         key: String,
-        #[serde(default)]
-        previous_ids: Vec<String>,
         #[serde(default)]
         run_as: Option<UserRef>,
         organization: String,
@@ -276,13 +265,12 @@ pub fn parse(
     let mut entries = Vec::with_capacity(raw.len());
     for entry in raw {
         let entry = resolve(entry, &read)?;
-        for id in std::iter::once(&entry.key).chain(&entry.previous_ids) {
-            if id.trim().is_empty() {
-                return Err(invalid(format!("`{}` has an empty id", entry.key)));
-            }
-            if !ids.insert(id.clone()) {
-                return Err(invalid(format!("id `{id}` is declared twice")));
-            }
+        let id = &entry.key;
+        if id.is_empty() {
+            return Err(invalid("a connection has an empty key".to_string()));
+        }
+        if !ids.insert(id.clone()) {
+            return Err(invalid(format!("id `{id}` is declared twice")));
         }
         for account in accounts_of(&entry) {
             if !accounts.insert((entry.provider_name(), account.to_ascii_lowercase())) {
@@ -329,10 +317,9 @@ fn resolve(
     entry: RawEntry,
     read: &impl Fn(&str) -> Option<String>,
 ) -> Result<DeclaredConnection, ConfigError> {
-    let (key, previous_ids, run_as, provider) = match entry {
+    let (key, run_as, provider) = match entry {
         RawEntry::Github {
             key,
-            previous_ids,
             run_as,
             host,
             organizations,
@@ -347,11 +334,10 @@ fn resolve(
                 organizations: names(&key, organizations)?,
                 webhook_secret,
             };
-            (key, previous_ids, run_as, DeclaredProvider::Github(github))
+            (key, run_as, DeclaredProvider::Github(github))
         }
         RawEntry::Forgejo {
             key,
-            previous_ids,
             run_as,
             host,
             oauth,
@@ -393,16 +379,10 @@ fn resolve(
                     .map(|url| url.trim().trim_end_matches('/').to_owned())
                     .filter(|url| !url.is_empty()),
             };
-            (
-                key,
-                previous_ids,
-                run_as,
-                DeclaredProvider::Forgejo(forgejo),
-            )
+            (key, run_as, DeclaredProvider::Forgejo(forgejo))
         }
         RawEntry::Slack {
             key,
-            previous_ids,
             run_as,
             workspace,
             bot_token_env,
@@ -413,11 +393,10 @@ fn resolve(
                 bot_token: secret(&key, "botTokenSecretRef", &bot_token_env, read)?,
                 signing_secret: secret(&key, "signingSecretSecretRef", &signing_secret_env, read)?,
             };
-            (key, previous_ids, run_as, DeclaredProvider::Slack(slack))
+            (key, run_as, DeclaredProvider::Slack(slack))
         }
         RawEntry::Linear {
             key,
-            previous_ids,
             run_as,
             organization,
             oauth,
@@ -438,12 +417,11 @@ fn resolve(
                 },
                 webhook_secret: secret(&key, "webhookSecretRef", &webhook_env, read)?,
             };
-            (key, previous_ids, run_as, DeclaredProvider::Linear(linear))
+            (key, run_as, DeclaredProvider::Linear(linear))
         }
     };
     Ok(DeclaredConnection {
         key: key.trim().to_string(),
-        previous_ids,
         run_as,
         provider,
     })

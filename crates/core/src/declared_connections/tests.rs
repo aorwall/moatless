@@ -13,7 +13,7 @@ fn parse_str(raw: &str) -> Result<DeclaredConnections, ConfigError> {
 }
 
 const FULL: &str = r#"[
-  {"provider":"github","key":"github","previousIds":["pc_gh"],"organizations":["soaplabs"],
+  {"provider":"github","key":"github","organizations":["soaplabs"],
    "webhookEnv":"S_GH","runAs":{"identity":"google|1"},
    "apps":[{"key":"default","appId":1,"privateKeyEnv":"S_KEY"}]},
   {"provider":"forgejo","key":"forgejo","host":"Git.Example.com","webhookEnv":"S_FJ",
@@ -30,7 +30,7 @@ fn parses_every_provider_and_reads_its_secrets() {
     let parsed = parse_str(FULL).expect("valid");
     assert_eq!(parsed.entries.len(), 4);
     let (entry, github) = parsed.github().next().unwrap();
-    assert_eq!(entry.previous_ids, vec!["pc_gh"]);
+    assert_eq!(entry.key, "github");
     assert_eq!(github.host, "github.com");
     assert_eq!(github.webhook_secret.as_deref(), Some("value-of-S_GH"));
     let (_, forgejo) = parsed.forgejo().next().unwrap();
@@ -63,11 +63,10 @@ fn a_flawed_entry_fails_the_load() {
         r#"[{"provider":"slack","key":"s","workspace":"T","botTokenEnv":"S_A","signingSecretEnv":"S_B","x":1}]"#,
         // unset secret
         r#"[{"provider":"slack","key":"s","workspace":"T","botTokenEnv":"UNSET","signingSecretEnv":"S_B"}]"#,
-        // duplicate key, and a previous id reusing a key
+        // duplicate key, and the removed previousIds
         r#"[{"provider":"slack","key":"s","workspace":"T","botTokenEnv":"S_A","signingSecretEnv":"S_B"},
             {"provider":"slack","key":"s","workspace":"U","botTokenEnv":"S_A","signingSecretEnv":"S_B"}]"#,
-        r#"[{"provider":"slack","key":"s","workspace":"T","botTokenEnv":"S_A","signingSecretEnv":"S_B"},
-            {"provider":"slack","key":"t","previousIds":["s"],"workspace":"U","botTokenEnv":"S_A","signingSecretEnv":"S_B"}]"#,
+        r#"[{"provider":"slack","key":"t","previousIds":["s"],"workspace":"U","botTokenEnv":"S_A","signingSecretEnv":"S_B"}]"#,
         // one account in two entries
         r#"[{"provider":"github","key":"a","organizations":["Org"]},
             {"provider":"github","key":"b","organizations":["org"]}]"#,

@@ -1,9 +1,8 @@
-# fail: connections[1]: id "pc_old" is declared twice
+# fail: connections[1]: id "github" is declared twice
 connections:
-  - {key: github, provider: github, previousIds: [pc_old]}
-  - key: slack
+  - {key: github, provider: github}
+  - key: github
     provider: slack
-    previousIds: [pc_old]
     workspace: T0123
     botTokenSecretRef: {key: SLACK_BOT_TOKEN}
     signingSecretSecretRef: {key: SLACK_SIGNING_SECRET}

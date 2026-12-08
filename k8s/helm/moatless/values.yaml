@@ -546,7 +546,7 @@ workspaceSync:
 # `workspaceDefaults`; each `workspaces` entry adds `ws_<key>`, or takes over
 # its primary repo's default with `replacesDefault: true`. An entry's `repos[].url`
 # must name a registered repository (a global one, else the `owner`'s), or the
-# entry is left out with a warning. `previousIds` keeps old ids resolving.
+# entry is left out with a warning.
 # `owner` and `runAs` name a user as `{identity: <sign-in key>}` or
 # `{bot: {appKey: <key>}}`; `owner` makes the Workspace private to them.
 # `profile` must name an enabled `sandboxProfiles` profile. `policy` names an
@@ -559,10 +559,9 @@ workspaceSync:
 #     repos: [{url: https://github.com/soaplabs/soap-config.git, branch: main}]
 #     dockerAccess: true
 #     profile: nonprod
-#     previousIds: [ws_929249a0-96ca-4155-94f6-6b8a6e196d43]
 workspaces: []
 # -- Fields every derived default Workspace starts from, written as a
-# `workspaces` entry without `key`, `repos`, `owner` or `previousIds`.
+# `workspaces` entry without `key`, `repos` or `owner`.
 # e.g. {dockerImage: aorwall/moatless-sandbox-recipe:latest, dockerAccess: true}
 workspaceDefaults: {}
 
@@ -640,7 +639,7 @@ gitlabTokenToPods: true
 
 # -- The external systems this deployment connects to, one entry each:
 # `{key, provider, …}`, where `provider` is github, forgejo, slack or linear.
-# `key` is the connection id; `previousIds` lists ids it replaces. Each
+# `key` is the connection id. Each
 # `<name>SecretRef` is `{name, key}`, or `{key}` for the chart's Secret.
 # values.schema.json closes each entry: an unknown or missing field fails the
 # render. .agents/skills/k8s-install/references/values-schema.md has the fields.

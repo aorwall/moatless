@@ -269,7 +269,6 @@ fn declare_connection(
         .entries
         .push(moatless_core::declared_connections::DeclaredConnection {
             key: key.into(),
-            previous_ids: vec![],
             run_as: None,
             provider,
         });

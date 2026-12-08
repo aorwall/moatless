@@ -19,7 +19,6 @@ auth:
 connections:
   - key: github
     provider: github
-    previousIds: [pc_gh_org_old]
     runAs: {identity: "github|1"}
     organizations: [soaplabs]
     webhookSecretRef: {name: moatless-github, key: webhook-secret}

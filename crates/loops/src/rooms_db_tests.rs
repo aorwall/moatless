@@ -46,7 +46,6 @@ fn declared() -> moatless_core::declared_connections::DeclaredConnections {
     DeclaredConnections {
         entries: vec![DeclaredConnection {
             key: "pc_slack".into(),
-            previous_ids: vec![],
             run_as: None,
             provider: DeclaredProvider::Slack(SlackConnection {
                 workspace: "T1".into(),

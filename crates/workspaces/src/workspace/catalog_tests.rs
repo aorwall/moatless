@@ -91,11 +91,11 @@ async fn every_repository_gets_a_default_built_from_the_defaults() {
 }
 
 #[tokio::test]
-async fn a_replacing_entry_takes_the_default_and_its_old_ids() {
+async fn a_replacing_entry_takes_the_default_and_its_id() {
     let catalog = catalog(
         vec![global("r1")],
         vec![entry(serde_json::json!({
-            "key": "app", "replacesDefault": true, "previousIds": ["ws_old"],
+            "key": "app", "replacesDefault": true,
             "repos": [{"url": "https://github.com/test/r1"}], "profile": "nonprod"
         }))],
         &[],
@@ -110,7 +110,6 @@ async fn a_replacing_entry_takes_the_default_and_its_old_ids() {
             .is_some_and(|w| w.id == "ws_app"),
         "the replaced default's id resolves to the entry"
     );
-    assert_eq!(catalog.get("ws_old").unwrap().workspace.id, "ws_app");
     assert_eq!(catalog.list(&system()).await.unwrap().len(), 1);
     assert_eq!(
         catalog.get("ws_app").unwrap().config.profile.as_deref(),
@@ -118,10 +117,7 @@ async fn a_replacing_entry_takes_the_default_and_its_old_ids() {
     );
     assert_eq!(
         catalog.renamed(),
-        [
-            ("ws_old".to_string(), "ws_app".to_string()),
-            ("ws_repo_r1".to_string(), "ws_app".to_string()),
-        ]
+        [("ws_repo_r1".to_string(), "ws_app".to_string())]
     );
 }
 

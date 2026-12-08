@@ -52,8 +52,7 @@ struct Snapshot {
     /// [`WorkspaceDao::find_by_repository`]'s tie-break.
     workspaces: Vec<Arc<CatalogWorkspace>>,
     by_id: HashMap<String, usize>,
-    /// Each id a Workspace had before (`previousIds`, and a replaced default's
-    /// `ws_repo_` id) to its id now.
+    /// Each `replacesDefault` entry's replaced `ws_repo_` id to the entry's id.
     renamed: HashMap<String, String>,
     skipped: Vec<Skipped>,
     /// Each declaring person's plugin records, by their account id.
@@ -153,7 +152,8 @@ impl WorkspaceCatalog {
             .clone()
     }
 
-    /// The Workspace `id` names, or `id` names under [`WorkspaceConfig::previous_ids`].
+    /// The Workspace `id` names, or the entry that replaces `id`'s default
+    /// Workspace under [`WorkspaceConfig::replaces_default`].
     pub fn get(&self, id: &str) -> Option<Arc<CatalogWorkspace>> {
         self.current().get(id).cloned()
     }
@@ -363,9 +363,6 @@ fn build(
         match resolve_entry(entry, &by_url, users) {
             Ok(workspace) => {
                 let id = workspace.workspace.id.clone();
-                for previous in &entry.previous_ids {
-                    snapshot.renamed.insert(previous.clone(), id.clone());
-                }
                 if entry.replaces_default
                     && let Some(repo) = workspace.repos.first()
                 {

@@ -1,6 +1,5 @@
 //! The connections Helm's `connections` declares, held in memory.
 
-use std::collections::HashMap;
 use std::sync::{PoisonError, RwLock};
 
 use chrono::Utc;
@@ -14,20 +13,12 @@ use super::INSTANCE_CONNECTION;
 /// One row per declared account: a github entry yields one per organization.
 pub(crate) struct DeclaredSet {
     rows: RwLock<Vec<AdapterConnection>>,
-    /// Each `previousIds` entry, mapped to its key. A row written under an old
-    /// id after the startup rename, by a pod still running the previous
-    /// release, resolves through this rather than reading as gone.
-    aliases: HashMap<String, String>,
 }
 
 impl DeclaredSet {
     pub(crate) fn from_config(declared: &DeclaredConnections) -> Self {
         let mut rows = Vec::new();
-        let mut aliases = HashMap::new();
         for entry in &declared.entries {
-            for previous in &entry.previous_ids {
-                aliases.insert(previous.clone(), entry.key.clone());
-            }
             let row = |kind: AdapterKind,
                        connection_kind: &str,
                        account: &str,
@@ -67,20 +58,12 @@ impl DeclaredSet {
         }
         Self {
             rows: RwLock::new(rows),
-            aliases,
         }
     }
 
-    /// The key `id` names: itself, or the key of the entry listing it under
-    /// `previousIds`.
-    pub(crate) fn key_of<'a>(&'a self, id: &'a str) -> &'a str {
-        self.aliases.get(id).map_or(id, String::as_str)
-    }
-
-    /// The first row under the key `id` names; see [`Self::key_of`].
+    /// The first row under key `id`.
     pub(crate) fn by_id(&self, id: &str) -> Option<AdapterConnection> {
-        let key = self.key_of(id);
-        self.find(|row| row.id == key)
+        self.find(|row| row.id == id)
     }
 
     /// A writer panicking mid-merge leaves a whole row, so a poisoned lock is
@@ -187,7 +170,6 @@ mod tests {
     fn entry(key: &str, provider: DeclaredProvider) -> DeclaredConnection {
         DeclaredConnection {
             key: key.into(),
-            previous_ids: vec![],
             run_as: None,
             provider,
         }
@@ -227,25 +209,6 @@ mod tests {
         assert_eq!(github, [("github", "acme"), ("github", "widgets")]);
         assert!(rows.iter().all(|row| row.scope == Scope::Global));
         assert!(rows.iter().all(|row| row.created_by == "helm"));
-    }
-
-    #[test]
-    fn a_previous_id_resolves_to_its_entrys_connection() {
-        let mut slack = entry(
-            "slack",
-            DeclaredProvider::Slack(SlackConnection {
-                workspace: "T1".into(),
-                bot_token: "unused".into(),
-                signing_secret: "unused".into(),
-            }),
-        );
-        slack.previous_ids = vec!["pc_old".into()];
-        let set = DeclaredSet::from_config(&DeclaredConnections {
-            entries: vec![slack],
-        });
-        assert_eq!(set.by_id("pc_old").map(|row| row.id), Some("slack".into()));
-        assert_eq!(set.by_id("slack").map(|row| row.id), Some("slack".into()));
-        assert!(set.by_id("pc_other").is_none());
     }
 
     #[test]
