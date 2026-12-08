@@ -8,6 +8,7 @@ use chrono::{DateTime, Utc};
 use super::dao::TaskDao;
 use super::models::{SandboxIntentView, Task, TaskFilter, TaskPatch, TaskStatus};
 use super::pin_dao::OrderSlot;
+use crate::record_access::WorkspaceIsolation;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
 
 /// Who holds a caller-minted Task id, as [`TaskCommands::claim_minted_id`]
@@ -31,11 +32,42 @@ pub enum MintedIdClaim {
 /// [`crate::ports::TaskProjection`] for reads, `PreviewAccess` for the gate.
 pub struct TaskCommands {
     store: Arc<dyn TaskDao>,
+    uncompiled: Option<WorkspaceIsolation>,
 }
 
 impl TaskCommands {
     pub(crate) fn new(store: Arc<dyn TaskDao>) -> Self {
-        Self { store }
+        Self {
+            store,
+            uncompiled: None,
+        }
+    }
+
+    /// The same Tasks, labelling a person's write through an uncompiled Task
+    /// with `isolation`'s Workspace profile rather than unresolved.
+    pub(crate) fn labelling_uncompiled(mut self, isolation: Option<WorkspaceIsolation>) -> Self {
+        self.uncompiled = isolation;
+        self
+    }
+
+    /// The isolation a write by `ctx` through the uncompiled Task `task_id`
+    /// takes: its Workspace profile's, else Unknown.
+    pub(crate) async fn uncompiled_isolation(
+        &self,
+        task_id: &str,
+        ctx: &ScopeContext,
+    ) -> moatless_types::access_control::Isolation {
+        let Some(isolation) = &self.uncompiled else {
+            return moatless_types::access_control::Isolation::Unknown;
+        };
+        let workspace_id = match self.store.find_by_id(task_id, ctx).await {
+            Ok(task) => task.and_then(|task| task.workspace_id),
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Could not read the task to label a write");
+                None
+            }
+        };
+        isolation.of(workspace_id.as_deref()).await
     }
 
     /// The stored access of the Task `task_id`; `None` until it is compiled.

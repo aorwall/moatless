@@ -74,6 +74,7 @@ pub struct TaskGraph {
     artifacts: Arc<dyn ArtifactDao>,
     memories: Arc<dyn MemoryDao>,
     records: Arc<dyn RecordDao>,
+    uncompiled: Option<crate::record_access::WorkspaceIsolation>,
 }
 
 /// Build the tasks band's stores over `db`.
@@ -91,14 +92,28 @@ pub fn task_graph(db: DbPool) -> TaskGraph {
         artifacts: Arc::new(PgArtifactDao(db.clone())),
         memories: Arc::new(PgMemoryDao(db.clone())),
         records: Arc::new(PgRecordDao(db.clone())),
+        uncompiled: None,
         db,
     }
 }
 
 impl TaskGraph {
+    /// The same stores, whose [`Self::tasks`] label a person's write through
+    /// an uncompiled Task from its Workspace's profile.
+    #[must_use]
+    pub fn labelling_uncompiled(
+        mut self,
+        isolation: crate::record_access::WorkspaceIsolation,
+    ) -> Self {
+        self.uncompiled = Some(isolation);
+        self
+    }
+
     /// The `tasks` table, as a host reads and writes it.
     pub fn tasks(&self) -> Arc<TaskCommands> {
-        Arc::new(TaskCommands::new(self.tasks.clone()))
+        Arc::new(
+            TaskCommands::new(self.tasks.clone()).labelling_uncompiled(self.uncompiled.clone()),
+        )
     }
 
     /// The `tasks` table behind the published `TaskReader` seam.

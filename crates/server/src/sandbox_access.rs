@@ -10,7 +10,6 @@ use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_ports::task::TaskReader;
 use moatless_tasks::task::access::TaskAccesses;
-use moatless_types::access_control::Isolation;
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
 use moka::future::Cache;
@@ -199,6 +198,7 @@ pub(crate) async fn label_old_records(
             return;
         }
     };
+    let of_workspace = labels::WorkspaceIsolation::new(workspaces, profiles);
     let mut labelled = 0;
     for writer in writers {
         if cancel.is_cancelled() {
@@ -206,7 +206,7 @@ pub(crate) async fn label_old_records(
         }
         let isolation = match labels::stored_isolation(&writer) {
             Some(isolation) => isolation,
-            None => workspace_isolation(&profiles, workspaces.as_ref(), &writer).await,
+            None => of_workspace.of(writer.workspace_id.as_deref()).await,
         };
         match labels::label_written_by(&pool, &writer.task_id, &isolation).await {
             Ok(count) => labelled += count,
@@ -229,27 +229,5 @@ pub(crate) async fn label_old_records(
             );
         }
         Err(error) => warn!(%error, "Could not count the unresolved record labels"),
-    }
-}
-
-/// The isolation of `writer`'s Workspace profile: Unknown, which resolves
-/// nothing, when it has no Workspace or that cannot be read.
-async fn workspace_isolation(
-    profiles: &SandboxProfiles,
-    workspaces: &dyn WorkspaceResolver,
-    writer: &moatless_tasks::record_access::UnresolvedWriter,
-) -> Isolation {
-    let Some(workspace_id) = &writer.workspace_id else {
-        return Isolation::Unknown;
-    };
-    match workspaces.resolve(workspace_id).await {
-        Ok(Some(workspace)) => moatless_core::clearance::isolation_of(
-            &profiles.task_access(workspace.profile.as_deref()),
-        ),
-        Ok(None) => Isolation::Unknown,
-        Err(error) => {
-            warn!(%error, workspace_id, "Could not read a Workspace to resolve its records' labels");
-            Isolation::Unknown
-        }
     }
 }

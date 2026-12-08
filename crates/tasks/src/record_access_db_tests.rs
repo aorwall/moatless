@@ -220,3 +220,118 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
         "a Sandbox writes as its token's Task, whatever Task it writes through"
     );
 }
+
+/// A Workspace on `profile`, as the resolver answers it.
+fn workspace_on(id: &str, profile: Option<&str>) -> moatless_workspace_ports::ResolvedWorkspace {
+    moatless_workspace_ports::ResolvedWorkspace {
+        id: id.to_string(),
+        name: id.to_string(),
+        docker_image: None,
+        docker_access: None,
+        system_prompt: None,
+        setup_commands: None,
+        env_vars: None,
+        resources: None,
+        language_servers: None,
+        profile: profile.map(str::to_string),
+        node_selector: None,
+        services: Vec::new(),
+        run_as_user_id: None,
+        deleted: false,
+    }
+}
+
+/// Every Workspace on the Sealed profile `obs`.
+fn sealed_workspaces() -> super::WorkspaceIsolation {
+    let profiles = moatless_core::sandbox_profiles::SandboxProfiles::from_env(|key| match key {
+        "SANDBOX_PROFILES" => Some(
+            r#"{"obs":{"serviceAccount":"o","zone":{"gateway":"gw","gatewayHost":"obs-gateway.gw.svc.cluster.local",
+                "clusterIp":"172.20.0.50","sealed":true}}}"#
+                .to_string(),
+        ),
+        "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
+        "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
+        _ => None,
+    })
+    .expect("profiles load");
+    let mut workspaces = moatless_workspace_ports::MockWorkspaceResolver::new();
+    workspaces
+        .expect_resolve()
+        .returning(|id| Ok(Some(workspace_on(id, Some("obs")))));
+    super::WorkspaceIsolation::new(std::sync::Arc::new(workspaces), profiles)
+}
+
+#[sqlx::test]
+async fn a_persons_write_through_an_uncompiled_task_takes_its_workspaces_profile(pool: PgPool) {
+    use moatless_types::access_control::ScopeContext;
+
+    use super::{StoredLabel, label_write};
+    use crate::task::operations::TaskCommands;
+
+    seed_bare_task(&pool, "task-2", "open").await;
+    let tasks = TaskCommands::new(std::sync::Arc::new(crate::task::dao::store_over(&pool)))
+        .labelling_uncompiled(Some(sealed_workspaces()));
+    let owner = ScopeContext::user("user-1");
+    assert_eq!(
+        label_write(&tasks, &owner, "task-2", None).await,
+        StoredLabel::of(
+            &Isolation::Sealed {
+                profile: "obs".to_string()
+            },
+            None
+        )
+    );
+    assert_eq!(
+        label_write(&tasks, &ScopeContext::user("stranger"), "task-2", None).await,
+        StoredLabel::unresolved(),
+        "a Task the writer cannot read names no Workspace"
+    );
+}
+
+/// A record outside a page, written before labels existed with no writer
+/// stored, resolves from the Task that created its collection.
+#[sqlx::test]
+async fn a_scoped_collections_old_records_resolve_from_its_creating_task(pool: PgPool) {
+    seed_bare_task(&pool, "task-1", "open").await;
+    for statement in [
+        "INSERT INTO record_collections (collection_id, scope_kind, scope_id, name, created_by_task_id) \
+         VALUES ('c1', 'workspace', 'ws-1', 'pr-review-state', 'task-1'), \
+                ('c2', 'workspace', 'ws-1', 'by-a-person', NULL), \
+                ('c3', 'repository', 'repo-x', 'shared', 'task-1')",
+        "INSERT INTO collection_records (collection_id, key, data, submitted_by) \
+         VALUES ('c1', 'k', '{}', 'user-1'), ('c2', 'k', '{}', 'user-1'), \
+                ('c3', 'k', '{}', 'user-1')",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let writers = unresolved_writers(&pool).await.unwrap();
+    assert_eq!(writers.len(), 1);
+    assert_eq!(writers[0].task_id, "task-1");
+    assert_eq!(
+        label_written_by(&pool, "task-1", &Isolation::Trusted)
+            .await
+            .unwrap(),
+        1
+    );
+    assert_eq!(
+        label_of(&pool, "collection_records", "collection_id = 'c1'").await,
+        (None, None),
+        "the creator is labelled from but not stored as the writer"
+    );
+    for (collection, why) in [
+        ("c2", "a collection no Task created stays unresolved"),
+        ("c3", "a collection across Workspaces stays unresolved"),
+    ] {
+        assert_eq!(
+            label_of(
+                &pool,
+                "collection_records",
+                &format!("collection_id = '{collection}'")
+            )
+            .await,
+            (None, Some(String::new())),
+            "{why}"
+        );
+    }
+    assert_eq!(count_unresolved(&pool).await.unwrap(), 2);
+}

@@ -294,7 +294,12 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     // The tasks band's own construction root owns its stores; this process takes
     // the capabilities over them, and `AppState` consumes the graph to assemble
     // the workflow services.
-    let task_graph = moatless_tasks::compose::task_graph(pool.clone());
+    let task_graph = moatless_tasks::compose::task_graph(pool.clone()).labelling_uncompiled(
+        moatless_tasks::record_access::WorkspaceIsolation::new(
+            workspace_resolver.clone(),
+            config.sandbox.profiles.clone(),
+        ),
+    );
     let sandbox_graph = moatless_sandbox_control::compose::sandbox_graph(pool.clone());
     let sandbox_callers = Arc::new(crate::proxy::caller::SandboxCallers::new(
         sandbox_graph.sandbox_ingress(),

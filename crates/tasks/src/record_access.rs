@@ -1,10 +1,14 @@
 //! The label each record stores for whoever wrote it.
 
+use std::sync::Arc;
+
 use moatless_core::db::DbPool;
+use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_types::access_control::{
     Clearance, Isolation, RecordLabel, ScopeContext, UNRESOLVED_PROFILE,
 };
 use moatless_types::memory::MemoryScope;
+use moatless_workspace_ports::WorkspaceResolver;
 
 use crate::record_access_dao as dao;
 use crate::task::operations::TaskCommands;
@@ -102,8 +106,9 @@ pub(crate) fn narrowable_sql(stored: &str, profile: &str) -> String {
 
 /// The label a write by `ctx` through the Task `task_id`, into a scope of
 /// `kind`, stores: a Sandbox's own, written by its founding Task, else no
-/// writer and the isolation of the Task's stored access, Trusted for a scope with no Workspace, and
-/// unresolved for an uncompiled Task or a failed read.
+/// writer and the isolation of the Task's stored access, Trusted for a scope
+/// with no Workspace, its Workspace's profile for an uncompiled Task, and
+/// unresolved for a failed read.
 pub(crate) async fn label_write(
     tasks: &TaskCommands,
     ctx: &ScopeContext,
@@ -121,7 +126,11 @@ pub(crate) async fn label_write(
     ) {
         return StoredLabel::of(&Isolation::Trusted, None);
     }
-    persons_label(tasks.stored_access(task_id).await, task_id)
+    let access = tasks.stored_access(task_id).await;
+    if matches!(access, Ok(None)) {
+        return StoredLabel::of(&tasks.uncompiled_isolation(task_id, ctx).await, None);
+    }
+    persons_label(access, task_id)
 }
 
 /// A person's write through a Task whose stored access read as `access`, as
@@ -141,6 +150,41 @@ pub(crate) fn persons_label(
     StoredLabel::of(&isolation, None)
 }
 
+/// The isolation of a Task not compiled yet, read from its Workspace's
+/// Sandbox profile as `SandboxAccesses` reads such a Sandbox's access.
+#[derive(Clone)]
+pub struct WorkspaceIsolation {
+    workspaces: Arc<dyn WorkspaceResolver>,
+    profiles: SandboxProfiles,
+}
+
+impl WorkspaceIsolation {
+    pub fn new(workspaces: Arc<dyn WorkspaceResolver>, profiles: SandboxProfiles) -> Self {
+        Self {
+            workspaces,
+            profiles,
+        }
+    }
+
+    /// The isolation of a Task in `workspace_id`: Unknown, which resolves
+    /// nothing, with no Workspace or when it cannot be read.
+    pub async fn of(&self, workspace_id: Option<&str>) -> Isolation {
+        let Some(workspace_id) = workspace_id else {
+            return Isolation::Unknown;
+        };
+        match self.workspaces.resolve(workspace_id).await {
+            Ok(Some(workspace)) => moatless_core::clearance::isolation_of(
+                &self.profiles.task_access(workspace.profile.as_deref()),
+            ),
+            Ok(None) => Isolation::Unknown,
+            Err(error) => {
+                tracing::warn!(%error, workspace_id, "Could not read a Workspace to label its records");
+                Isolation::Unknown
+            }
+        }
+    }
+}
+
 /// A Task that wrote records whose label is unresolved, with its stored
 /// access and its Workspace, which resolve it.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -153,6 +197,10 @@ pub struct UnresolvedWriter {
 /// The Tasks whose records carry an unresolved label: written before
 /// migration `0283`, by a replica predating it, or by a writer whose access
 /// could not be read.
+///
+/// A record outside a page with no writer stored names the Task that
+/// created its collection, only when that is a `task` or `workspace` one:
+/// other scopes' writers may run on another profile than their creator.
 pub async fn unresolved_writers(pool: &DbPool) -> Result<Vec<UnresolvedWriter>, sqlx::Error> {
     dao::unresolved_writers(pool).await
 }
@@ -183,9 +231,8 @@ pub fn stored_isolation(writer: &UnresolvedWriter) -> Option<Isolation> {
 
 /// Gives each unresolved page record its Artifact's label, once resolved.
 ///
-/// It spans every Workspace, so call it once, after [`label_written_by`]. A
-/// record in a collection no Artifact owns stays unresolved rather than take
-/// a guessed writer's label, which could widen who reads it.
+/// It spans every Workspace, so call it once, after [`label_written_by`],
+/// which resolves a record outside a page as [`unresolved_writers`] names.
 pub async fn label_page_records(pool: &DbPool) -> Result<u64, sqlx::Error> {
     dao::label_page_records(pool).await
 }

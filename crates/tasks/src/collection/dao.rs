@@ -498,6 +498,31 @@ impl RecordDao for PgRecordDao {
     }
 }
 
+/// Labels each unresolved record outside a page that `task_id` wrote, or,
+/// with no writer stored, whose `task` or `workspace` collection `task_id`
+/// created, Sealed on `profile` or Trusted when `None`; returns how many.
+/// The creator is no writer, so its id is not stored as one.
+pub(crate) async fn label_written_by(
+    conn: &mut PgConnection,
+    task_id: &str,
+    profile: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let labelled = sqlx::query(
+        "UPDATE collection_records r SET sealed_profile = $2 \
+         FROM record_collections c \
+         WHERE c.collection_id = r.collection_id AND c.artifact_id IS NULL \
+           AND r.sealed_profile = '' \
+           AND (r.writer_task_id = $1 \
+                OR (r.writer_task_id IS NULL AND c.created_by_task_id = $1 \
+                    AND c.scope_kind IN ('task', 'workspace')))",
+    )
+    .bind(task_id)
+    .bind(profile)
+    .execute(conn)
+    .await?;
+    Ok(labelled.rows_affected())
+}
+
 /// Gives each unresolved page record its Artifact's resolved label, and
 /// returns how many it labelled. Run it after the Artifacts are resolved.
 pub(crate) async fn label_from_artifacts(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {

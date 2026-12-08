@@ -906,8 +906,8 @@ The writer's task id and `sealed_profile` stored on each **Memory entry**,
 **Artifact**, **Artifact record** and feedback: NULL for Trusted, a profile for
 Sealed on it, and `''` for unresolved, which no Sandbox reads until the startup
 backfill resolves it. A write only narrows it. A person's write has no writer
-and takes the isolation of the Task it goes through, or Trusted when its scope
-has no Workspace.
+and takes the isolation of the Task it goes through, its Workspace profile's
+while that Task is uncompiled, or Trusted when its scope has no Workspace.
 _Avoid_: access hash, tag
 
 **Sandbox listener**:

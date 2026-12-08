@@ -29,7 +29,13 @@ pub(super) async fn unresolved_writers(
              SELECT COALESCE(updated_by_task_id, created_by_task_id) FROM memory_entries \
               WHERE sealed_profile = '' \
              UNION SELECT task_id FROM feedback WHERE sealed_profile = '' \
-             UNION SELECT task_id FROM task_artifacts WHERE sealed_profile = '') \
+             UNION SELECT task_id FROM task_artifacts WHERE sealed_profile = '' \
+             UNION SELECT COALESCE(r.writer_task_id, c.created_by_task_id) \
+               FROM collection_records r \
+               JOIN record_collections c ON c.collection_id = r.collection_id \
+              WHERE r.sealed_profile = '' AND c.artifact_id IS NULL \
+                AND (r.writer_task_id IS NOT NULL \
+                     OR c.scope_kind IN ('task', 'workspace'))) \
          ORDER BY t.task_id",
     )
     .fetch_all(&mut *tx)
@@ -47,7 +53,8 @@ pub(super) async fn label_written_by(
     let conn: &mut PgConnection = &mut tx;
     let labelled = memory::dao::label_written_by(conn, task_id, profile).await?
         + feedback::dao::label_written_by(conn, task_id, profile).await?
-        + artifact::dao::label_written_by(conn, task_id, profile).await?;
+        + artifact::dao::label_written_by(conn, task_id, profile).await?
+        + collection::dao::label_written_by(conn, task_id, profile).await?;
     tx.commit().await?;
     Ok(labelled)
 }
