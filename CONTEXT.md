@@ -824,8 +824,10 @@ _Avoid_: calling it a user secret scoped to a Task; it has no owner.
 **Task access**:
 What one task may do, as a value `moatless_access::decide` reads: each gate
 maps a request to an **Operation** and asks it. Task creation compiles it once,
-as the meet of every **Access policy** the Task meets, and stores it in
-`tasks.access`. A gate reads the stored value of the Sandbox's founding Task,
+as the meet of every **Access policy** the Task meets, its parent's stored
+access included, and stores it in `tasks.access`. A child runs only on a
+profile its parent's `profiles` allows, so a sealed Task cannot hand work to
+a trusted zone; creation refuses any other with a `403`. A gate reads the stored value of the Sandbox's founding Task,
 else the Workspace's profile. It is `sealed` when its
 **Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
 task reaches its own task, `/llm`, its Task and Loop memory, the messages it
@@ -848,8 +850,13 @@ everything it allows under eleven keys: `profiles`, `audience`,
 `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, and the
 deployment `ceiling` narrows only the levers it names.
-`moat policy explain <name>`, for an admin, prints each lever and the policy
-it came from.
+A policy a Workspace or a Loop names lists only Sealed profiles (a Sealed
+policy) or only Trusted ones, never both and never `any` while a Sealed
+profile exists; one only users name, the `ceiling` and a Compatibility policy
+are exempt. Startup and the chart refuse a Workspace's, LOOP.md sync warns of
+a Loop's, and every Task that Loop opens is refused.
+`moat policy explain <name>`, for an admin, prints the policy's isolation
+class and each lever with the policy it came from.
 _Avoid_: profile (an Agent profile is the harness, a Sandbox profile the pod)
 
 **Compatibility policy**:
@@ -863,8 +870,9 @@ lever it leaves out is unrestricted.
 
 **Loop policy**:
 The policy name a `LOOP.md`'s `policy` gives, stored on `loop_configs.policy`. It only
-narrows the policy of the user the Loop runs as. A name Helm does not define is
-still stored, with a sync warning, and every Task the Loop opens is refused.
+narrows the policy of the user the Loop runs as. A name Helm does not define,
+or a policy mixing Sealed and Trusted profiles, is still stored, with a sync
+warning, and every Task the Loop opens is refused.
 
 **Audience**:
 The task's side of who may read or drive it: for each right, `owner` or

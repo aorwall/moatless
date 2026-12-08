@@ -78,11 +78,31 @@ impl<'de> Deserialize<'de> for PolicyBody {
 pub enum PolicyError {
     NotABody,
     UnknownLever(String),
-    BadValue { lever: String, reason: String },
+    BadValue {
+        lever: String,
+        reason: String,
+    },
     BadName(String),
-    UnknownPolicy { name: String, named_by: String },
-    UnknownProfile { policy: String, profile: String },
-    UnknownService { policy: String, service: String },
+    UnknownPolicy {
+        name: String,
+        named_by: String,
+    },
+    UnknownProfile {
+        policy: String,
+        profile: String,
+    },
+    UnknownService {
+        policy: String,
+        service: String,
+    },
+    /// A policy a Workspace or Loop names whose `profiles` mixes Sealed and
+    /// Trusted ones; `trusted` is `None` for `any`.
+    MixedProfiles {
+        policy: String,
+        named_by: String,
+        sealed: Vec<String>,
+        trusted: Option<Vec<String>>,
+    },
 }
 
 impl std::fmt::Display for PolicyError {
@@ -107,6 +127,29 @@ impl std::fmt::Display for PolicyError {
                 f,
                 "policy `{policy}` lists service `{service}`, which serviceProxies does not define"
             ),
+            PolicyError::MixedProfiles {
+                policy,
+                named_by,
+                sealed,
+                trusted,
+            } => {
+                let sealed = sealed.join(", ");
+                match trusted {
+                    Some(trusted) => write!(
+                        f,
+                        "policy `{policy}`, which {named_by} names, lists Sealed profiles \
+                         ({sealed}) beside Trusted ones ({}): a policy a Workspace or Loop \
+                         names lists only Sealed or only Trusted profiles",
+                        trusted.join(", ")
+                    ),
+                    None => write!(
+                        f,
+                        "policy `{policy}`, which {named_by} names, allows any profile, \
+                         Sealed ones ({sealed}) included: a policy a Workspace or Loop names \
+                         lists only Sealed or only Trusted profiles"
+                    ),
+                }
+            }
         }
     }
 }

@@ -577,8 +577,13 @@ workspaceDefaults: {}
 # does not name. Setting this makes `auth.users[].policy` required;
 # `builtInAdmins` names the policy of the admins no entry declares (the
 # bootstrap admin, the TEST_API_KEY user). An unknown lever or policy name
-# fails the backend's startup; `moat policy explain <name>` shows an admin
-# where each lever of a policy came from.
+# fails the backend's startup. A policy a Workspace or Loop names lists only
+# Sealed profiles (a zone with `sealed: true`) or only Trusted ones; a
+# Workspace's mix fails `helm template` and startup, a Loop's refuses its
+# Tasks, and a policy only users name may mix.
+# A child Task runs only on a profile its parent's policy allows.
+# `moat policy explain <name>` shows an admin the policy's isolation and
+# where each lever came from.
 # e.g. accessPolicies:
 #   ceiling: {delegate: {depth: 3}}
 #   builtInAdmins: member

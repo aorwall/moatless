@@ -73,12 +73,13 @@ fn declared_memory_preload(fm: &LoopFrontmatter) -> Result<Vec<String>, String> 
     moatless_types::memory::checked_preload(fm.memory.clone().unwrap_or_default().preload)
 }
 
-/// Why the deployment defines no policy by the name a Loop declaration's
-/// `policy` gives. The Loop still syncs with that name stored, so its Tasks
-/// are refused at compile rather than keep a policy it no longer names.
-pub(super) fn unknown_policy(fm: &LoopFrontmatter, policies: &AccessPolicies) -> Option<String> {
+/// Why the policy a Loop declaration's `policy` gives is unusable: the
+/// deployment defines none by that name, or it mixes Sealed and Trusted
+/// profiles. The Loop still syncs with that name stored, so its Tasks are
+/// refused at compile rather than keep a policy it no longer names.
+pub(super) fn unusable_policy(fm: &LoopFrontmatter, policies: &AccessPolicies) -> Option<String> {
     let policy = fm.policy.as_ref()?;
-    policies.check_name(policy, "LOOP.md `policy`").err()
+    policies.check_placed(policy, "LOOP.md `policy`").err()
 }
 
 /// `in` is required exactly when `via` is not the Loop's `on`: the triggering
@@ -727,11 +728,50 @@ mod tests {
     fn a_policy_the_deployment_does_not_define_is_reported() {
         let policies = AccessPolicies::default();
         let mut fm = linear_fm(None, None, None);
-        assert_eq!(unknown_policy(&fm, &policies), None);
+        assert_eq!(unusable_policy(&fm, &policies), None);
         fm.policy = Some("compatibility:role:user".into());
-        assert_eq!(unknown_policy(&fm, &policies), None);
+        assert_eq!(unusable_policy(&fm, &policies), None);
         fm.policy = Some("unattended".into());
-        let err = unknown_policy(&fm, &policies).expect("undefined name");
+        let err = unusable_policy(&fm, &policies).expect("undefined name");
         assert!(err.contains("`unattended`"), "{err}");
+    }
+
+    #[test]
+    fn a_policy_mixing_sealed_and_trusted_profiles_is_reported() {
+        let zone = |sealed: bool, ip: &str| {
+            serde_json::json!({"gateway": format!("g{ip}"), "gatewayHost": "gw.example.internal",
+                "clusterIp": format!("10.0.0.{ip}"), "sealed": sealed})
+        };
+        let env = |key: &str| match key {
+            "SANDBOX_PROFILES" => Some(
+                serde_json::json!({
+                    "nonprod": {"serviceAccount": "sa-nonprod", "zone": zone(false, "11")},
+                    "prod": {"serviceAccount": "sa-prod", "zone": zone(true, "12")},
+                })
+                .to_string(),
+            ),
+            "K8S_BACKEND_SERVICE_IP" => Some("10.0.0.2".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("token".to_string()),
+            _ => None,
+        };
+        let profiles =
+            moatless_core::sandbox_profiles::SandboxProfiles::from_env(env).expect("profiles load");
+        let access = r#"{"builtInAdmins": "sealed", "policies": {"mixed": {"profiles": ["nonprod", "prod"]},
+            "sealed": {"profiles": ["prod"]}}}"#;
+        let policies = AccessPolicies::load(
+            Some(access),
+            None,
+            &[],
+            &Default::default(),
+            &profiles,
+            &Default::default(),
+        )
+        .expect("policies load");
+        let mut fm = linear_fm(None, None, None);
+        fm.policy = Some("sealed".into());
+        assert_eq!(unusable_policy(&fm, &policies), None);
+        fm.policy = Some("mixed".into());
+        let err = unusable_policy(&fm, &policies).expect("a mixed policy");
+        assert!(err.contains("lists Sealed profiles (prod)"), "{err}");
     }
 }

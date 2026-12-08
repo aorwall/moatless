@@ -14530,6 +14530,13 @@
           "levers"
         ],
         "properties": {
+          "isolation": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "`sealed` when every profile the policy allows is Sealed, `trusted`\nwhen none is; absent when it mixes them or allows none."
+          },
           "levers": {
             "type": "array",
             "items": {

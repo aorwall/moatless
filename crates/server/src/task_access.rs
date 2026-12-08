@@ -4,10 +4,9 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_access::{DECISION_LOG, Source, TaskAccess, Today, compile, outside_parent};
+use moatless_access::{DECISION_LOG, Source, TaskAccess, Today, compile};
 use moatless_core::access_policies::AccessPolicies;
 use moatless_core::config::Config;
-use moatless_core::decision_log::record_outside_parent;
 use moatless_identity::ports::UserDirectory;
 use moatless_loops::loops::operations::Loops;
 use moatless_tasks::task::access::{
@@ -112,15 +111,17 @@ impl AccessCompiler for PolicyCompiler {
                 .await
                 .map_err(|e| StoreError::with_source("read the Loop's policy", e))?;
             if let Some(policy) = stored {
-                sources.push(self.resolve(&policy, &format!("loop {loop_id}"))?);
+                let named_by = format!("loop {loop_id}");
+                self.policies()
+                    .check_placed(&policy, &named_by)
+                    .map_err(|reason| refuse(&named_by, reason))?;
+                sources.push(self.resolve(&policy, &named_by)?);
             }
         }
 
-        let mut parent_access = None;
         if let Some(parent) = &subject.parent_task_id {
             let access = self.parent(parent).await?;
             sources.push(Source::parent(format!("parent task {parent}"), &access));
-            parent_access = Some((parent, access));
         }
 
         // Today's rule, as `apply_profile` picks it: the Workspace's profile,
@@ -138,11 +139,6 @@ impl AccessCompiler for PolicyCompiler {
         let today = current.profile().map(str::to_string);
         let access = compile(&sources, current, |name| profiles.facts(name))
             .map_err(|e| refuse(&format!("task {}", subject.task_id), e.to_string()))?;
-        if let Some((parent, parent_access)) = parent_access
-            && let Some(outside) = outside_parent(&parent_access, &access)
-        {
-            record_outside_parent(&subject.task_id, parent, &outside);
-        }
         Ok(Compiled { access, today })
     }
 }
