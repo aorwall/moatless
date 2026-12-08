@@ -2,7 +2,8 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::lever::Levers;
+use crate::lever::{LeverKey, Levers, Value};
+use crate::operation::SecretScope;
 
 /// The `version` of [`TaskAccess::to_stored`]'s encoding.
 const STORED_VERSION: u64 = 1;
@@ -90,6 +91,18 @@ impl TaskAccess {
 
     pub fn levers(&self) -> &Levers {
         &self.levers
+    }
+
+    /// The scopes its `secrets` lever lists, in the precedence a key resolves
+    /// by; a scope left out is skipped, not just lowered.
+    pub fn secret_scopes(&self) -> Vec<SecretScope> {
+        let Value::Set(names) = self.levers.get(LeverKey::Secrets) else {
+            return Vec::new();
+        };
+        SecretScope::ALL
+            .into_iter()
+            .filter(|scope| names.contains(scope.as_str()))
+            .collect()
     }
 
     /// The JSON `tasks.access` holds.

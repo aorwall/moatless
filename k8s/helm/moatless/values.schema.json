@@ -33,6 +33,11 @@
           "type": "string",
           "pattern": "^[a-z0-9-]+$"
         },
+        "bots": {
+          "description": "The policy of a GitHub App bot whose `auth.users` entry names none, or that no entry lists; a bot entry's own `policy` wins.",
+          "type": "string",
+          "pattern": "^[a-z0-9-]+$"
+        },
         "policies": {
           "type": "object",
           "propertyNames": { "pattern": "^[a-z0-9-]+$" },
@@ -110,7 +115,13 @@
           }
         },
         "services": { "type": "array", "items": { "type": "string" } },
-        "secrets": { "enum": ["none", "network"] },
+        "secrets": {
+          "description": "Whose stored secrets a Task reads, in precedence order task > user > team; a scope left out is skipped. `none` and `network` are deprecated and read as [] and [task].",
+          "oneOf": [
+            { "type": "array", "items": { "enum": ["task", "user", "team"] } },
+            { "enum": ["none", "network"] }
+          ]
+        },
         "tasks": {
           "type": "object",
           "additionalProperties": false,

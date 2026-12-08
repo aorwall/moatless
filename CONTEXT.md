@@ -848,8 +848,11 @@ A lever a declared policy leaves out is at its narrowest, so a policy lists
 everything it allows under eleven keys: `profiles`, `audience`,
 `sourceControl`, `services`, `secrets`, `tasks`, `artifacts`, `feedback`,
 `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
-Workspace, a user (`auth.users[].policy`) and a Loop each name one, and the
-deployment `ceiling` narrows only the levers it names.
+Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
+App bot whose entry names none takes `accessPolicies.bots`, and the deployment
+`ceiling` narrows only the levers it names. `secrets` lists whose stored
+secrets a Task reads (`task`, `user`, `team`, in that precedence); route
+secrets belong to the profile's zone instead.
 A policy a Workspace or a Loop names lists only Sealed profiles (a Sealed
 policy) or only Trusted ones, never both and never `any` while a Sealed
 profile exists; one only users name, the `ceiling` and a Compatibility policy
@@ -865,7 +868,8 @@ per `workspaces` entry naming its profile (`compatibility:workspace:<key>`),
 one for derived default Workspaces and one per role. A Workspace that names no
 `policy` meets its own; a user takes its role's until `accessPolicies` is
 declared, and after that never: an account with no declared policy (an admin
-no `auth.users` entry names takes `builtInAdmins`) has its Tasks refused. A
+no `auth.users` entry names takes `builtInAdmins`, a bot `bots`) has its Tasks
+refused. A
 lever it leaves out is unrestricted.
 
 **Loop policy**:

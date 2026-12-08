@@ -276,12 +276,14 @@ impl CommitIdentity for UserDirectory {
 }
 
 /// What Task access reads of one account: its `auth.users` entry, if any,
-/// whether it is an active platform admin, and whether it is a built-in one.
+/// whether it is an active platform admin, whether it is a built-in one, and
+/// whether it is a GitHub App bot.
 #[derive(Debug, Clone)]
 pub struct AccountDeclaration {
     pub entry: Option<moatless_types::user::DeclaredUser>,
     pub admin: bool,
     pub built_in: bool,
+    pub bot: bool,
 }
 
 impl UserDirectory {
@@ -312,6 +314,7 @@ impl UserDirectory {
             entry,
             admin: access.is_active() && access.is_admin(),
             built_in,
+            bot: user.is_bot,
         }))
     }
 }

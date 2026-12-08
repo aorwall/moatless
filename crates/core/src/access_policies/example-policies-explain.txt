@@ -5,7 +5,7 @@ profiles                     default-user, nonprod, prod-observability admin
 sourceControl.repositories   workspace                                admin
 sourceControl.capabilities   pullRequests, push                       admin
 services                     grafana, grafana-prod, staging-auth      admin
-secrets                      network                                  admin
+secrets                      task, team, user                         admin
 tasks.read                   tree                                     admin
 tasks.write                  tree                                     admin
 artifacts.visibility         team                                     admin
@@ -26,7 +26,7 @@ profiles                     default-user                             member
 sourceControl.repositories   workspace                                member
 sourceControl.capabilities   pullRequests, push                       member
 services                     grafana                                  member
-secrets                      network                                  member
+secrets                      task, team, user                         member
 tasks.read                   tree                                     member
 tasks.write                  tree                                     member
 artifacts.visibility         team                                     member
@@ -68,7 +68,7 @@ profiles                     unattended                               reviewer
 sourceControl.repositories   workspace                                reviewer
 sourceControl.capabilities   approve, pullRequests                    reviewer
 services                     grafana                                  reviewer
-secrets                      network                                  reviewer
+secrets                      task, team, user                         reviewer
 tasks.read                   task                                     reviewer
 tasks.write                  task                                     reviewer
 artifacts.visibility         team                                     reviewer
@@ -89,7 +89,7 @@ profiles                     unattended                               unattended
 sourceControl.repositories   workspace                                unattended
 sourceControl.capabilities   pullRequests, push                       unattended
 services                     grafana                                  unattended
-secrets                      network                                  unattended
+secrets                      task, team, user                         unattended
 tasks.read                   tree                                     unattended
 tasks.write                  tree                                     unattended
 artifacts.visibility         team                                     unattended

@@ -20,7 +20,7 @@ pub use compile::{CompileError, Source, Today, Unrunnable, compile};
 pub use decide::{DECISION_LOG, Lever, Permit, Refusal, decide};
 pub use explain::{Explained, explain};
 pub use lever::{LeverKey, Levers, Names, Repositories, Value};
-pub use operation::{Area, MemoryScope, Operation, SourceControlProxy, Target};
+pub use operation::{Area, MemoryScope, Operation, SecretScope, SourceControlProxy, Target};
 pub use policies::{
     COMPATIBILITY_PREFIX, Declared, Isolation, Known, LeverRow, Origin, Policies, Resolved,
 };

@@ -32,6 +32,8 @@ pub enum LeverKey {
 
 const FLAG: &[&str] = &["false", "true"];
 const SCOPES: &[&str] = &["task", "loop"];
+/// `secrets`' scopes, in the precedence a key is resolved by.
+pub(crate) const SECRET_SCOPES: &[&str] = &["task", "user", "team"];
 
 /// How a lever's settings combine.
 #[derive(Debug, Clone, Copy)]
@@ -136,7 +138,7 @@ impl LeverKey {
                 ])),
             ),
             LeverKey::Services => def("services", Kind::Set(None)),
-            LeverKey::Secrets => def("secrets", Kind::Level(&["none", "network"])),
+            LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
             LeverKey::TasksRead => def("tasks.read", TASK_TREE),
             LeverKey::TasksWrite => def("tasks.write", TASK_TREE),
             LeverKey::ArtifactVisibility => def(
@@ -414,6 +416,27 @@ impl Value {
     }
 }
 
+/// The scopes a deprecated `secrets` word reads as, and the warning that says
+/// so: `none` is `[]`, and `network` is `[task]`, since route secrets belong
+/// to the zone rather than the policy. `None` for any other value.
+pub(crate) fn legacy_secrets(json: &Json) -> Option<(Value, String)> {
+    let Json::String(word) = json else {
+        return None;
+    };
+    let scopes: &[&str] = match word.as_str() {
+        "none" => &[],
+        "network" => &["task"],
+        _ => return None,
+    };
+    let names = scopes.iter().map(|s| (*s).to_string()).collect();
+    let warning = format!(
+        "`secrets: {word}` is deprecated and reads as [{}]: list the scopes a task's \
+         stored secrets come from (task, user, team); route secrets belong to the zone",
+        scopes.join(", ")
+    );
+    Some((Value::Set(Names::Only(names)), warning))
+}
+
 fn parse_limit(unit: Unit, json: &Json) -> Result<u64, String> {
     let non_negative = "is not a non-negative number".to_string();
     match (unit, json) {
@@ -576,6 +599,14 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
     };
     match (key.kind(), json) {
         (Kind::Set(_), Json::String(any)) if any == "any" => Ok(Value::Set(Names::Any)),
+        // `network` was the widest `secrets` level, so every unrestricted lever
+        // stored it; reading it as `[task]` would narrow tasks nothing narrowed.
+        (Kind::Set(_), Json::String(word)) if key == LeverKey::Secrets && word == "network" => {
+            Ok(Value::Set(Names::Any))
+        }
+        (Kind::Set(_), Json::String(_)) if key == LeverKey::Secrets => legacy_secrets(json)
+            .map(|(value, _)| value)
+            .ok_or("is not a stored setting".to_string()),
         (Kind::Set(_), Json::Array(items)) => Ok(Value::Set(Names::Only(set(items)?))),
         (Kind::Limit(_), Json::Null) => Ok(Value::Limit(None)),
         (Kind::Limit(_), Json::Number(n)) => n
@@ -711,6 +742,7 @@ mod tests {
             ],
             LeverKey::Services => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
             LeverKey::Memory => vec![json!([]), json!(["task"]), json!(["task", "loop"])],
+            LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
             LeverKey::TasksRead => vec![json!("task"), json!("tree")],
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
@@ -779,6 +811,14 @@ mod tests {
         assert!(Value::parse(LeverKey::Repositories, &json!(["acme"])).is_err());
         assert!(Value::parse(LeverKey::DelegateDepth, &json!(-1)).is_err());
         assert!(Value::parse(LeverKey::Cpu, &json!("four")).is_err());
+    }
+
+    #[test]
+    fn a_secrets_word_stored_before_scopes_reads_as_what_it_granted() {
+        let read = |word| unstored(LeverKey::Secrets, &json!(word));
+        assert_eq!(read("none"), Ok(Value::narrowest(LeverKey::Secrets)));
+        assert_eq!(read("network"), Ok(Value::widest(LeverKey::Secrets)));
+        assert!(read("plain").is_err());
     }
 
     #[test]

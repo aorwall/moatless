@@ -32,6 +32,9 @@ struct Declaration {
     /// The policy of the accounts the deployment seeds and `auth.users`
     /// never lists: the bootstrap admin and the `TEST_API_KEY` user.
     built_in_admins: Option<String>,
+    /// The policy of a GitHub App bot whose `auth.users` entry names none, or
+    /// that no entry lists; a bot entry's own `policy` wins.
+    bots: Option<String>,
 }
 
 /// One `serviceAccounts` entry: the RBAC a zone calling the API server as it
@@ -66,6 +69,7 @@ pub struct AccessPolicies {
     policies: Policies,
     declared: bool,
     built_in_admins: Option<String>,
+    bots: Option<String>,
     service_accounts: BTreeMap<String, ServiceAccount>,
 }
 
@@ -79,6 +83,7 @@ impl Default for AccessPolicies {
                 .unwrap_or_default(),
             declared: false,
             built_in_admins: None,
+            bots: None,
             service_accounts: BTreeMap::new(),
         }
     }
@@ -133,6 +138,16 @@ impl AccessPolicies {
             );
         }
         let built_in_admins = declaration.built_in_admins.clone();
+        let bots = declaration.bots.clone();
+        let named = declaration
+            .policies
+            .iter()
+            .map(|(name, body)| (name.as_str(), body));
+        for (name, body) in named.chain(declaration.ceiling.iter().map(|c| ("ceiling", c))) {
+            for warning in body.deprecations() {
+                tracing::warn!(policy = name, "ACCESS_POLICIES_JSON: {warning}");
+            }
+        }
         let known = Known {
             profiles: profiles
                 .iter()
@@ -153,6 +168,7 @@ impl AccessPolicies {
             policies,
             declared,
             built_in_admins,
+            bots,
             service_accounts,
         };
         this.check_users(users)?;
@@ -161,16 +177,22 @@ impl AccessPolicies {
     }
 
     fn check_users(&self, users: &[DeclaredUser]) -> Result<(), String> {
-        if let Some(name) = &self.built_in_admins
-            && self.account_policy(name).is_none()
-        {
-            return Err(format!(
-                "ACCESS_POLICIES_JSON: {}",
-                PolicyError::UnknownPolicy {
-                    name: name.clone(),
-                    named_by: "accessPolicies.builtInAdmins".to_string(),
-                }
-            ));
+        let defaults = [
+            (&self.built_in_admins, "accessPolicies.builtInAdmins"),
+            (&self.bots, "accessPolicies.bots"),
+        ];
+        for (name, named_by) in defaults {
+            if let Some(name) = name
+                && self.account_policy(name).is_none()
+            {
+                return Err(format!(
+                    "ACCESS_POLICIES_JSON: {}",
+                    PolicyError::UnknownPolicy {
+                        name: name.clone(),
+                        named_by: named_by.to_string(),
+                    }
+                ));
+            }
         }
         if self.declared && users.is_empty() && self.built_in_admins.is_none() {
             return Err(
@@ -192,7 +214,7 @@ impl AccessPolicies {
                         }
                     ));
                 }
-                None if self.declared => {
+                None if self.declared && !(user.bot.is_some() && self.bots.is_some()) => {
                     return Err(format!(
                         "DECLARED_USERS_JSON: auth.users `{key}` names no policy, and every \
                          user needs one once accessPolicies is declared"
@@ -255,14 +277,16 @@ impl AccessPolicies {
         self.policies.get(name)
     }
 
-    /// The policy an account's Tasks meet. `entry` is its `auth.users` entry
-    /// and `built_in` whether the deployment seeds it; `role` applies only
-    /// while `accessPolicies` is undeclared. An account with no policy once
-    /// it is declared is refused, never read as open.
+    /// The policy an account's Tasks meet. `entry` is its `auth.users` entry,
+    /// `built_in` whether the deployment seeds it and `bot` whether it is a
+    /// GitHub App bot; `role` applies only while `accessPolicies` is
+    /// undeclared. An account with no policy once it is declared is refused,
+    /// never read as open.
     pub fn user_policy(
         &self,
         entry: Option<&DeclaredUser>,
         built_in: bool,
+        bot: bool,
         role: UserRole,
     ) -> Result<String, String> {
         if let Some(name) = entry.and_then(|e| e.policy.as_ref()) {
@@ -272,6 +296,9 @@ impl AccessPolicies {
             return Ok(role_compatibility(
                 entry.map_or(role, DeclaredUser::effective_role),
             ));
+        }
+        if bot && let Some(name) = &self.bots {
+            return Ok(name.clone());
         }
         match (&self.built_in_admins, entry) {
             (Some(name), None) if built_in => Ok(name.clone()),

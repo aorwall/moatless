@@ -33,6 +33,7 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             row(Lever::Delegate, "allowed"),
             row(Lever::DirectMessages, "allowed"),
             row(Lever::Memory, "every scope"),
+            row(Lever::Secrets, "the policies' scopes"),
             row(Lever::Records, "driver"),
             row(Lever::Credentials, "none"),
         ];
@@ -53,6 +54,7 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         row(Lever::Delegate, "none"),
         row(Lever::DirectMessages, "none"),
         row(Lever::Memory, "task and Loop"),
+        row(Lever::Secrets, "the policies' task scope"),
         row(Lever::Records, "none"),
         row(Lever::Credentials, "none"),
     ]
@@ -83,6 +85,6 @@ mod tests {
     fn an_open_access_without_a_profile_is_the_default() {
         let rows = explain(&TaskAccess::open());
         assert!(rows.iter().all(|r| r.source == "default"));
-        assert_eq!(rows.len(), 10);
+        assert_eq!(rows.len(), 11);
     }
 }

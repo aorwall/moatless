@@ -6,6 +6,7 @@ use std::sync::Arc;
 use tonic::{Request, Response, Status};
 use tracing::{debug, info, warn};
 
+use moatless_access::{Operation, SecretScope};
 use sandbox_proto::auth::network_secret_placeholder;
 use sandbox_proto::{GetCredentialsRequest, GetCredentialsResponse};
 
@@ -337,6 +338,16 @@ pub(super) async fn get_credentials(
         ),
         None => HashMap::new(),
     };
+    // Log-only, like the lockdown: the pod gets the user and team secrets
+    // whatever the task's `secrets` lever lists.
+    if !in_sealed_zone {
+        for scope in [SecretScope::User, SecretScope::Team] {
+            service
+                .authorizer
+                .record(Some(&Operation::Secret(scope)), &grant, &req.task_id)
+                .await;
+        }
+    }
     let mut credentials = resolve_task_credentials(TaskCredentialInputs {
         task_id: &req.task_id,
         actor: &actor,

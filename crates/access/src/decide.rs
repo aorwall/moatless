@@ -1,7 +1,7 @@
 //! The one decision every gate asks for.
 
 use crate::access::TaskAccess;
-use crate::operation::{MemoryScope, Operation, Target};
+use crate::operation::{MemoryScope, Operation, SecretScope, Target};
 
 /// The `tracing` target every gate writes its decision-log line to: one line
 /// per decision, with the gate, sandbox, task, access, operation and verdict.
@@ -18,6 +18,8 @@ pub enum Lever {
     Delegate,
     DirectMessages,
     Memory,
+    /// Whose stored secrets a task reads: the `secrets` lever.
+    Secrets,
     /// Records no task owns: users, Loops, feedback, secrets and the rest.
     Records,
     Credentials,
@@ -56,6 +58,18 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::Credentials,
             "a sandbox never reaches a credential, a session or an identity",
         );
+    }
+    if let Operation::Secret(scope) = operation {
+        if !access.secret_scopes().contains(&scope) {
+            return refused(
+                Lever::Secrets,
+                "the task's policies leave out this secret scope",
+            );
+        }
+        if access.sealed.is_some() && scope != SecretScope::Task {
+            return refused(Lever::Secrets, "a sealed zone gets no user or team secret");
+        }
+        return Ok(Permit { operation });
     }
     let Some(sealed) = access.sealed else {
         return Ok(Permit { operation });
@@ -100,6 +114,7 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
 mod tests {
     use super::*;
     use crate::access::Profile;
+    use crate::lever::{LeverKey, Value};
     use crate::operation::{Area, SourceControlProxy};
 
     fn sealed(services: bool) -> TaskAccess {
@@ -141,6 +156,9 @@ mod tests {
             SourceControlProxy::PullRequests,
         ] {
             all.push(O::SourceControl(proxy));
+        }
+        for scope in SecretScope::ALL {
+            all.push(O::Secret(scope));
         }
         for scope in [
             MemoryScope::Task,
@@ -188,6 +206,7 @@ mod tests {
             | O::AnswerMessage
             | O::DirectMessage
             | O::Memory { .. }
+            | O::Secret(_)
             | O::Deployment { .. }
             | O::Credential => {}
         });
@@ -215,7 +234,9 @@ mod tests {
             } => Some(Lever::Memory),
             O::Deployment { .. } => Some(Lever::Records),
             O::Credential => Some(Lever::Credentials),
-            O::ServiceProxy
+            O::Secret(SecretScope::User | SecretScope::Team) => Some(Lever::Secrets),
+            O::Secret(SecretScope::Task)
+            | O::ServiceProxy
             | O::Model
             | O::ReadTask(Target::Own)
             | O::DriveTask(Target::Own)
@@ -252,6 +273,33 @@ mod tests {
                 assert_eq!(got, want, "{operation:?} as {}", access.name());
             }
         }
+    }
+
+    #[test]
+    fn a_secret_scope_the_policies_leave_out_is_refused_whatever_the_profile() {
+        for mut access in [open_profile(), sealed(true)] {
+            let only_task = Value::parse(LeverKey::Secrets, &serde_json::json!(["task"]));
+            access
+                .levers
+                .set(LeverKey::Secrets, only_task.expect("parses"));
+            let refused = |scope| {
+                decide(&access, Operation::Secret(scope))
+                    .err()
+                    .map(|r| r.lever)
+            };
+            assert_eq!(refused(SecretScope::Task), None);
+            assert_eq!(refused(SecretScope::User), Some(Lever::Secrets));
+            assert_eq!(refused(SecretScope::Team), Some(Lever::Secrets));
+            assert_eq!(access.secret_scopes(), vec![SecretScope::Task]);
+        }
+        let mut none = open_profile();
+        none.levers
+            .set(LeverKey::Secrets, Value::narrowest(LeverKey::Secrets));
+        assert!(none.secret_scopes().is_empty());
+        assert_eq!(
+            TaskAccess::open().secret_scopes(),
+            SecretScope::ALL.to_vec()
+        );
     }
 
     #[test]

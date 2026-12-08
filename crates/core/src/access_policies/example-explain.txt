@@ -5,7 +5,7 @@ profiles                     any                                      unset: unr
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -26,7 +26,7 @@ profiles                     any                                      unset: unr
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -47,7 +47,7 @@ profiles                     any                                      unset: unr
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -68,7 +68,7 @@ profiles                     any                                      unset: unr
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -89,7 +89,7 @@ profiles                     nonprod                                  compatibil
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -110,7 +110,7 @@ profiles                     prod-observability                       compatibil
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
@@ -131,7 +131,7 @@ profiles                     any                                      unset: unr
 sourceControl.repositories   any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 services                     any                                      unset: unrestricted
-secrets                      network                                  unset: unrestricted
+secrets                      any                                      unset: unrestricted
 tasks.read                   tree                                     unset: unrestricted
 tasks.write                  tree                                     unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted

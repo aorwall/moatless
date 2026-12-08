@@ -55,6 +55,7 @@ impl PolicyCompiler {
         let declaration = self.users.declaration(user_id).await?;
         let admin = declaration.as_ref().is_some_and(|d| d.admin);
         let built_in = declaration.as_ref().is_some_and(|d| d.built_in);
+        let bot = declaration.as_ref().is_some_and(|d| d.bot);
         let role = if admin {
             UserRole::Admin
         } else {
@@ -63,7 +64,7 @@ impl PolicyCompiler {
         let entry = declaration.as_ref().and_then(|d| d.entry.as_ref());
         let policy = self
             .policies()
-            .user_policy(entry, built_in, role)
+            .user_policy(entry, built_in, bot, role)
             .map_err(|reason| refuse(&format!("user {user_id}"), reason))?;
         Ok((policy, admin))
     }

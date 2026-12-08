@@ -32,6 +32,9 @@ pub enum Operation {
     Memory { scope: MemoryScope, write: bool },
     /// Reading or writing a record no task owns.
     Deployment { area: Area, write: bool },
+    /// Reading a stored secret of `scope` for the task: `moat secret run`'s
+    /// task secrets, or the user and team secrets its Sandbox's env carries.
+    Secret(SecretScope),
     /// Minting or reading a credential, a session or an identity: API keys,
     /// tokens, passwords, provider credentials and UI-RPC tickets.
     Credential,
@@ -57,6 +60,31 @@ pub enum SourceControlProxy {
     Forgejo,
     /// The provider-neutral pull request routes under `/api/v1/repositories`.
     PullRequests,
+}
+
+/// Whose stored secrets a task reads, in the precedence a key resolves by.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum SecretScope {
+    /// Saved for this one task, as `moat secret request` does.
+    Task,
+    /// The task's run-as user's.
+    User,
+    /// The deployment's shared secrets, stored at `global` scope.
+    Team,
+}
+
+impl SecretScope {
+    /// Every scope, in precedence order.
+    pub const ALL: [SecretScope; 3] = [SecretScope::Task, SecretScope::User, SecretScope::Team];
+
+    /// The name the `secrets` lever lists it by.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SecretScope::Task => "task",
+            SecretScope::User => "user",
+            SecretScope::Team => "team",
+        }
+    }
 }
 
 /// A memory scope, narrowest first.

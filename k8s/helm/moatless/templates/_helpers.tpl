@@ -1425,8 +1425,8 @@ The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
 ACCESS_POLICIES_JSON: `accessPolicies` as written, or empty when unset. The
 backend checks every lever, profile and service name, and refuses each name
 this fails on too: a Workspace's policy that is neither declared nor
-`compatibility:`, and once `accessPolicies` is set, a user or `builtInAdmins`
-without a declared policy, or no account to take one.
+`compatibility:`, and once `accessPolicies` is set, a user, `builtInAdmins` or
+`bots` without a declared policy, or no account to take one.
 */}}
 {{- define "moatless.accessPoliciesJson" -}}
 {{- $policies := (.Values.accessPolicies | default dict).policies | default dict -}}
@@ -1469,14 +1469,20 @@ without a declared policy, or no account to take one.
 {{- fail (printf "accessPolicies.builtInAdmins names policy %q, which accessPolicies.policies does not define" .) -}}
 {{- end -}}
 {{- end -}}
+{{- with .bots -}}
+{{- if not (hasKey $policies .) -}}
+{{- fail (printf "accessPolicies.bots names policy %q, which accessPolicies.policies does not define" .) -}}
+{{- end -}}
+{{- end -}}
+{{- $bots := .bots -}}
 {{- if not (or $.Values.auth.users .builtInAdmins) -}}
 {{- fail "accessPolicies is set but neither auth.users nor accessPolicies.builtInAdmins names a policy, so no account could open a Task" -}}
 {{- end -}}
 {{- range $i, $user := $.Values.auth.users -}}
-{{- if not $user.policy -}}
-{{- fail (printf "auth.users[%d] names no policy: every user needs one once accessPolicies is set" $i) -}}
+{{- if not (or $user.policy (and $user.bot $bots)) -}}
+{{- fail (printf "auth.users[%d] names no policy: every user needs one once accessPolicies is set, a bot one unless accessPolicies.bots is set" $i) -}}
 {{- end -}}
-{{- if not (hasKey $policies $user.policy) -}}
+{{- if and $user.policy (not (hasKey $policies $user.policy)) -}}
 {{- fail (printf "auth.users[%d] names policy %q, which accessPolicies.policies does not define" $i $user.policy) -}}
 {{- end -}}
 {{- end -}}

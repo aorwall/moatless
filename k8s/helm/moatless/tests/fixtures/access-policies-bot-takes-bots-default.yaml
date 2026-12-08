@@ -1,0 +1,15 @@
+# A bot entry with no policy takes accessPolicies.bots; one with its own keeps it.
+# expect: \"bots\":\"unattended\"
+# expect: \"secrets\":[\"task\",\"user\",\"team\"]
+# expect: \"secrets\":\"network\"
+accessPolicies:
+  bots: unattended
+  policies:
+    member: {secrets: [task, user, team]}
+    unattended: {secrets: network}
+    reviewer: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}
+    - {bot: {appKey: default}}
+    - {bot: {appKey: reviewer}, policy: reviewer}

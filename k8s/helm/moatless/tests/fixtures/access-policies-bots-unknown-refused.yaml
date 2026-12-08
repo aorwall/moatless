@@ -1,0 +1,8 @@
+# fail: accessPolicies.bots names policy "nobody"
+accessPolicies:
+  bots: nobody
+  policies:
+    member: {}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

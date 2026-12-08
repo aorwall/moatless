@@ -123,7 +123,7 @@ fn a_user_without_a_policy_takes_its_roles_compatibility_policy() {
         .iter()
         .find(|u| u.role == Some(UserRole::Admin))
         .expect("an admin");
-    let policy = |user| policies.user_policy(Some(user), false, UserRole::User);
+    let policy = |user| policies.user_policy(Some(user), false, false, UserRole::User);
     assert_eq!(policy(admin), Ok("compatibility:role:admin".into()));
     let bot = values
         .users
@@ -172,7 +172,7 @@ fn declaring_access_policies_requires_every_user_to_name_one() {
     let policies = load_with(&named, Some(&access)).expect("every user names one");
     assert!(policies.declared());
     assert_eq!(
-        policies.user_policy(Some(&named.users[0]), false, UserRole::User),
+        policies.user_policy(Some(&named.users[0]), false, false, UserRole::User),
         Ok("member".into())
     );
 }
@@ -323,23 +323,35 @@ fn once_declared_an_account_takes_only_a_declared_policy_and_without_one_is_refu
     values.users[0].policy = Some("member".into());
 
     let policies = load_with(&values, Some(&access(json!({})))).expect("loads");
-    assert!(policies.user_policy(None, false, UserRole::Admin).is_err());
-    assert!(policies.user_policy(None, true, UserRole::Admin).is_err());
+    assert!(
+        policies
+            .user_policy(None, false, false, UserRole::Admin)
+            .is_err()
+    );
+    assert!(
+        policies
+            .user_policy(None, true, false, UserRole::Admin)
+            .is_err()
+    );
     let mut unnamed = values.users[0].clone();
     unnamed.policy = None;
     assert!(
         policies
-            .user_policy(Some(&unnamed), false, UserRole::User)
+            .user_policy(Some(&unnamed), false, false, UserRole::User)
             .is_err()
     );
 
     let built_in = access(json!({"builtInAdmins": "member"}));
     let policies = load_with(&values, Some(&built_in)).expect("loads");
     assert_eq!(
-        policies.user_policy(None, true, UserRole::Admin),
+        policies.user_policy(None, true, false, UserRole::Admin),
         Ok("member".into())
     );
-    assert!(policies.user_policy(None, false, UserRole::Admin).is_err());
+    assert!(
+        policies
+            .user_policy(None, false, false, UserRole::Admin)
+            .is_err()
+    );
 
     let err = load_with(&values, Some(&access(json!({"builtInAdmins": "nobody"}))))
         .expect_err("unknown built-in policy");
@@ -374,4 +386,63 @@ fn a_workspace_id_finds_its_entry_and_an_undeclared_one_takes_the_defaults() {
             WORKSPACE_DEFAULT_COMPATIBILITY
         );
     }
+}
+
+#[test]
+fn a_bot_takes_its_own_policy_else_the_bots_default() {
+    let mut values = values(&[]);
+    for user in &mut values.users {
+        user.policy = Some("member".into());
+    }
+    let bot = values
+        .users
+        .iter()
+        .position(|u| u.bot.is_some())
+        .expect("a bot");
+    values.users[bot].policy = None;
+    let access = |bots: Option<&str>| {
+        let mut access = json!({"policies": {"member": {}, "reviewer": {}, "unattended": {}}});
+        if let Some(bots) = bots {
+            access["bots"] = json!(bots);
+        }
+        access.to_string()
+    };
+    let err = load_with(&values, Some(&access(None))).expect_err("a bot names no policy");
+    assert!(err.contains("names no policy"), "{err}");
+    let err = load_with(&values, Some(&access(Some("nobody")))).expect_err("unknown bots policy");
+    assert!(err.contains("accessPolicies.bots"), "{err}");
+
+    let policies = load_with(&values, Some(&access(Some("unattended")))).expect("loads");
+    let unnamed = values.users[bot].clone();
+    let policy = |entry, bot| policies.user_policy(entry, false, bot, UserRole::User);
+    assert_eq!(policy(Some(&unnamed), true), Ok("unattended".into()));
+    assert_eq!(policy(None, true), Ok("unattended".into()));
+    let mut named = unnamed.clone();
+    named.policy = Some("reviewer".into());
+    assert_eq!(policy(Some(&named), true), Ok("reviewer".into()));
+    assert!(policy(None, false).is_err(), "a person no entry lists");
+}
+
+#[test]
+fn a_deprecated_secrets_word_still_loads() {
+    let values = values(&[]);
+    let access = json!({
+        "policies": {"member": {"secrets": "network"}, "sealed": {"secrets": "none"}},
+        "builtInAdmins": "member",
+    });
+    let mut values = values;
+    for user in &mut values.users {
+        user.policy = Some("member".into());
+    }
+    let policies = load_with(&values, Some(&access.to_string())).expect("loads");
+    let secrets = |name| {
+        policies
+            .explain(name)
+            .expect("policy")
+            .into_iter()
+            .find(|r| r.lever == "secrets")
+            .map(|r| r.value)
+    };
+    assert_eq!(secrets("member").as_deref(), Some("task"));
+    assert_eq!(secrets("sealed").as_deref(), Some("none"));
 }

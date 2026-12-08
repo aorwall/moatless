@@ -576,7 +576,10 @@ workspaceDefaults: {}
 # the deployment) < any. `ceiling` narrows every Task and leaves out what it
 # does not name. Setting this makes `auth.users[].policy` required;
 # `builtInAdmins` names the policy of the admins no entry declares (the
-# bootstrap admin, the TEST_API_KEY user). An unknown lever or policy name
+# bootstrap admin, the TEST_API_KEY user), and `bots` the policy of a GitHub
+# App bot whose entry names none. `secrets` lists whose stored secrets a Task
+# reads, task > user > team; route secrets belong to the profile's zone, and
+# the old `none` and `network` read as [] and [task]. An unknown lever or policy name
 # fails the backend's startup. A policy a Workspace or Loop names lists only
 # Sealed profiles (a zone with `sealed: true`) or only Trusted ones; a
 # Workspace's mix fails `helm template` and startup, a Loop's refuses its
@@ -587,6 +590,7 @@ workspaceDefaults: {}
 # e.g. accessPolicies:
 #   ceiling: {delegate: {depth: 3}}
 #   builtInAdmins: member
+#   bots: member
 #   policies:
 #     member: {profiles: [nonprod], tasks: {read: tree, write: tree},
 #              services: [grafana]}

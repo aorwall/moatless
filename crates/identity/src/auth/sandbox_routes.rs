@@ -7,7 +7,7 @@
 
 use Rule::{Memory, Op, Records, Task};
 use axum::http::Method;
-use moatless_access::{Area, MemoryScope, Operation, SourceControlProxy, Target};
+use moatless_access::{Area, MemoryScope, Operation, SecretScope, SourceControlProxy, Target};
 
 /// What an entry asks of the request it matched.
 #[derive(Debug, Clone, Copy)]
@@ -532,7 +532,7 @@ pub const ROUTES: &[Route] = &[
     route(
         "POST",
         "/api/v1/tasks/{task_id}/secrets/use",
-        Records(Area::Secrets),
+        Op(Operation::Secret(SecretScope::Task)),
     ),
     route("GET", "/api/v1/events/stream", Records(Area::Events)),
     route("GET", "/api/orchestration/threads/{thread_id}", Task),
@@ -910,11 +910,6 @@ mod tests {
                 Area::Secrets,
             ),
             (Method::GET, "/api/v1/tasks/sb-1/secrets", Area::Secrets),
-            (
-                Method::POST,
-                "/api/v1/tasks/sb-1/secrets/use",
-                Area::Secrets,
-            ),
             (Method::GET, "/api/v1/workspaces/w1", Area::Workspaces),
             (Method::GET, "/api/v1/repositories", Area::Repositories),
             (Method::POST, "/api/v1/repositories", Area::Repositories),
@@ -1004,6 +999,11 @@ mod tests {
                 Operation::DirectMessage,
             ),
             (Method::POST, "/api/v1/auth/api-keys", Operation::Credential),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/secrets/use",
+                Operation::Secret(SecretScope::Task),
+            ),
             (
                 Method::GET,
                 "/api/v1/workspaces/w1/credentials",
