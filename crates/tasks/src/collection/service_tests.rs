@@ -12,6 +12,8 @@ use crate::task::test_support::make_task_row;
 /// with no Loop; `task-public` is user-2's and readable by everyone.
 fn tasks() -> TaskCommands {
     let mut store = MockTaskDao::new();
+    // No Task's access is compiled: a person's write is labelled trusted.
+    store.expect_stored_access().returning(|_| Ok(None));
     store
         .expect_find_by_id()
         .returning(|task_id, ctx| match task_id {
@@ -62,6 +64,7 @@ fn record(collection_id: &str, key: &str, data: &serde_json::Value) -> Record {
         writer: RecordWriter::Agent,
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        label: crate::record_access::StoredLabel::unresolved(),
     }
 }
 
@@ -77,7 +80,8 @@ fn writable(count: i64) -> MockRecordDao {
         .returning(move |_, key| Ok((count, key == "runs/1")));
     store
         .expect_save_record()
-        .returning(|id, key, data, _, _| Ok(record(id, key, data)));
+        .returning(|id, key, data, _, _, _| Ok(Some(record(id, key, data))));
+    store.expect_find_record().returning(|_, _| Ok(None));
     store
 }
 
@@ -107,10 +111,11 @@ async fn an_unscoped_write_lands_in_the_loop_collection_as_the_agent() {
         .returning(|_, _| Ok((0, false)));
     store
         .expect_save_record()
-        .withf(|id, _, _, by, writer| {
+        .withf(|id, _, _, by, writer, _| {
             id == "loop-loop-1-review-runs" && by == "user-1" && *writer == RecordWriter::Agent
         })
-        .returning(|id, key, data, _, _| Ok(record(id, key, data)));
+        .returning(|id, key, data, _, _, _| Ok(Some(record(id, key, data))));
+    store.expect_find_record().returning(|_, _| Ok(None));
     let written = write(
         &tasks(),
         &records(store),
@@ -359,4 +364,60 @@ async fn a_task_no_loop_opened_cannot_write_a_workspace_it_cannot_write() {
     .await
     .unwrap_err();
     assert!(matches!(err, CollectionError::Forbidden(_)), "{err:?}");
+}
+
+/// A record an enforced Sandbox may not read is one it may neither delete nor
+/// save over: both would hand it back.
+#[tokio::test]
+async fn an_enforced_sandbox_neither_deletes_nor_saves_over_a_record_it_may_not_read() {
+    use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
+
+    let sealed = || {
+        let mut stored = record("c", "runs/1", &serde_json::json!({}));
+        stored.label = crate::record_access::StoredLabel {
+            writer_task_id: Some("task-other".to_string()),
+            sealed_profile: Some("prod".to_string()),
+        };
+        stored
+    };
+    let mut store = MockRecordDao::new();
+    store
+        .expect_find_collection()
+        .returning(|kind, id, name| Ok(Some(collection(kind, id, name))));
+    store
+        .expect_ensure_collection()
+        .returning(|_, kind, id, name, _, _| Ok(collection(kind, id, name)));
+    store.expect_count_records().returning(|_, _| Ok((1, true)));
+    store
+        .expect_find_record()
+        .returning(move |_, _| Ok(Some(sealed())));
+    store.expect_delete_record_at().never();
+    store.expect_save_record().never();
+    let sandbox = ctx("user-1").with_clearance(Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "sbx".to_string(),
+        isolation: Isolation::Trusted,
+        reach: Some(Arc::from(vec!["task-1".to_string()])),
+        feedback_read: false,
+        enforced: true,
+    }));
+    let records = records(store);
+    for req in [
+        WriteArtifactRecordRequest::Delete {
+            key: "runs/1".to_string(),
+        },
+        save("runs/1"),
+    ] {
+        let err = write(
+            &tasks(),
+            &records,
+            &sandbox,
+            "task-1",
+            "review-runs",
+            None,
+            req,
+        )
+        .await
+        .unwrap_err();
+        assert!(matches!(err, CollectionError::NotFound(_)), "{err:?}");
+    }
 }

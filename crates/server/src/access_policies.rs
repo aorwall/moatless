@@ -96,6 +96,7 @@ mod tests {
             task_id: None,
             sandbox_id: None,
             is_agent_context: false,
+            clearance: Default::default(),
         }
     }
 

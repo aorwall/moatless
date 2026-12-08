@@ -8,7 +8,9 @@ use moatless_access::{Operation, TaskAccess};
 use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
+use moatless_ports::task::TaskReader;
 use moatless_tasks::task::access::TaskAccesses;
+use moatless_types::access_control::Isolation;
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
 use moka::future::Cache;
@@ -22,6 +24,7 @@ pub(crate) struct SandboxAccesses {
     profiles: SandboxProfiles,
     sandboxes: Arc<SandboxIngress>,
     workspaces: Arc<dyn WorkspaceResolver>,
+    tasks: Arc<dyn TaskReader>,
     /// `sandbox_id` to `workspace_id`. Never stale: a Sandbox keeps its
     /// Workspace for life.
     workspace_of: Cache<String, String>,
@@ -32,24 +35,34 @@ pub(crate) struct SandboxAccesses {
 }
 
 impl SandboxAccesses {
-    /// `None` when no profile is sealed: every Sandbox then has open access,
-    /// which refuses only what `sandbox_scope` already refuses.
+    /// Every Sandbox's access, which its clearance reads in any deployment;
+    /// [`Self::gated`] narrows it to the proxies' and REST gates.
     pub(crate) fn new(
         profiles: &SandboxProfiles,
         sandboxes: Arc<SandboxIngress>,
         workspaces: Arc<dyn WorkspaceResolver>,
         stored: TaskAccesses,
-    ) -> Option<Arc<Self>> {
-        profiles.zones().any(|(_, zone)| zone.sealed).then(|| {
-            Arc::new(Self {
-                profiles: profiles.clone(),
-                sandboxes,
-                workspaces,
-                workspace_of: Cache::builder().max_capacity(10_000).build(),
-                stored,
-                compiled: Cache::builder().max_capacity(10_000).build(),
-            })
+        tasks: Arc<dyn TaskReader>,
+    ) -> Arc<Self> {
+        Arc::new(Self {
+            profiles: profiles.clone(),
+            sandboxes,
+            workspaces,
+            tasks,
+            workspace_of: Cache::builder().max_capacity(10_000).build(),
+            stored,
+            compiled: Cache::builder().max_capacity(10_000).build(),
         })
+    }
+
+    /// `None` when no profile is sealed: every Sandbox then has open access,
+    /// which refuses only what `sandbox_scope` already refuses, so the gates
+    /// decide nothing.
+    pub(crate) fn gated(self: &Arc<Self>) -> Option<Arc<Self>> {
+        self.profiles
+            .zones()
+            .any(|(_, zone)| zone.sealed)
+            .then(|| self.clone())
     }
 
     /// The access of a task in `workspace_id`.
@@ -155,5 +168,87 @@ impl SandboxAccessReader for SandboxAccesses {
             .insert(sandbox_id.to_string(), workspace_id.clone())
             .await;
         Ok(self.of_workspace(&workspace_id).await?)
+    }
+
+    async fn members(
+        &self,
+        sandbox_id: &str,
+        tree: bool,
+    ) -> Result<Vec<String>, SandboxAccessError> {
+        Ok(self.tasks.sandbox_members(sandbox_id, tree).await?)
+    }
+}
+
+/// Resolves the unresolved record labels, from before `0283`, a replica
+/// predating it, or a writer whose access could not be read: each writing
+/// Task's from its stored access, else its Workspace's profile, then page
+/// records from their Artifacts. What it cannot resolve stays unresolved, is
+/// counted in one line, and is retried at the next start.
+pub(crate) async fn label_old_records(
+    pool: moatless_core::db::DbPool,
+    profiles: SandboxProfiles,
+    workspaces: Arc<dyn WorkspaceResolver>,
+    cancel: tokio_util::sync::CancellationToken,
+) {
+    use moatless_tasks::record_access as labels;
+    let writers = match labels::unresolved_writers(&pool).await {
+        Ok(writers) => writers,
+        Err(error) => {
+            warn!(%error, "Could not read which Tasks wrote unresolved records");
+            return;
+        }
+    };
+    let mut labelled = 0;
+    for writer in writers {
+        if cancel.is_cancelled() {
+            return;
+        }
+        let isolation = match labels::stored_isolation(&writer) {
+            Some(isolation) => isolation,
+            None => workspace_isolation(&profiles, workspaces.as_ref(), &writer).await,
+        };
+        match labels::label_written_by(&pool, &writer.task_id, &isolation).await {
+            Ok(count) => labelled += count,
+            Err(error) => {
+                warn!(%error, task_id = %writer.task_id, "Could not resolve the Task's record labels");
+            }
+        }
+    }
+    let pages = labels::label_page_records(&pool)
+        .await
+        .inspect_err(|error| warn!(%error, "Could not resolve the page records' labels"))
+        .unwrap_or_default();
+    match labels::count_unresolved(&pool).await {
+        Ok(unresolved) => {
+            tracing::info!(
+                labelled,
+                pages,
+                unresolved,
+                "Resolved the record labels it could"
+            );
+        }
+        Err(error) => warn!(%error, "Could not count the unresolved record labels"),
+    }
+}
+
+/// The isolation of `writer`'s Workspace profile: Unknown, which resolves
+/// nothing, when it has no Workspace or that cannot be read.
+async fn workspace_isolation(
+    profiles: &SandboxProfiles,
+    workspaces: &dyn WorkspaceResolver,
+    writer: &moatless_tasks::record_access::UnresolvedWriter,
+) -> Isolation {
+    let Some(workspace_id) = &writer.workspace_id else {
+        return Isolation::Unknown;
+    };
+    match workspaces.resolve(workspace_id).await {
+        Ok(Some(workspace)) => moatless_core::clearance::isolation_of(
+            &profiles.task_access(workspace.profile.as_deref()),
+        ),
+        Ok(None) => Isolation::Unknown,
+        Err(error) => {
+            warn!(%error, workspace_id, "Could not read a Workspace to resolve its records' labels");
+            Isolation::Unknown
+        }
     }
 }

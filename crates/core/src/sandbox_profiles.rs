@@ -188,6 +188,10 @@ impl SandboxProfiles {
 
     fn check(&self) -> Result<(), String> {
         for (name, profile) in &self.profiles {
+            // `UNRESOLVED_PROFILE` marks a record label no Sandbox reads.
+            if name.trim().is_empty() {
+                return Err("SANDBOX_PROFILES: a profile has an empty name".to_string());
+            }
             if profile.service_account.trim().is_empty() {
                 return Err(format!("SANDBOX_PROFILES: {name} has no serviceAccount"));
             }
@@ -505,6 +509,8 @@ mod tests {
         assert!(err.contains("SANDBOX_PROFILES: z is sealed"), "{err}");
         assert!(with(r#"{"z":{"serviceAccount":" "}}"#, "").is_err());
         assert!(with(r#"{"z":{"serviceAccount":"sa","networkProfile":"z"}}"#, "").is_err());
+        let err = with(r#"{"":{"serviceAccount":"sa"}}"#, "").unwrap_err();
+        assert!(err.contains("empty name"), "{err}");
     }
 
     #[test]

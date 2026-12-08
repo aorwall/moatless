@@ -303,6 +303,7 @@ async fn sync_config_binds_a_loop_to_a_declared_workspace(pool: PgPool) {
         task_id: None,
         sandbox_id: None,
         is_agent_context: false,
+        clearance: Default::default(),
     };
     let response = moatless_backend::repository_sync::handlers::sync_config(
         axum::extract::State(state.repositories.clone()),

@@ -116,6 +116,27 @@ impl Supervisor {
         });
     }
 
+    /// [`Self::supervise`] for a task with a finite job: a clean return is
+    /// success, and only a panic applies `criticality`.
+    pub fn supervise_finite(
+        &mut self,
+        name: &'static str,
+        criticality: Criticality,
+        handle: JoinHandle<()>,
+    ) {
+        info!(
+            task = name,
+            ?criticality,
+            "Supervising finite background task"
+        );
+        self.tasks.push(Supervised {
+            name,
+            criticality,
+            completion: Completion::Finite,
+            handle,
+        });
+    }
+
     /// Watch supervised tasks until a [`Criticality::Fatal`] one exits early
     /// or the root token cancels, then cancel and join the rest within
     /// `join_deadline`.

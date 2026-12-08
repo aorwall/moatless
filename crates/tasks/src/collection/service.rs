@@ -50,12 +50,16 @@ pub async fn write(
         WriteArtifactRecordRequest::Append { list, data } => (item_key(&list), data),
         // A delete never creates the collection it names.
         WriteArtifactRecordRequest::Delete { key } => {
-            let record = match find(records, &scope, name).await? {
-                Some(c) => records.store.delete_record(&c.collection_id, &key).await?,
-                None => None,
-            };
-            let record = record
-                .ok_or_else(|| CollectionError::NotFound(format!("record {key:?} in {name}")))?;
+            let not_found = || CollectionError::NotFound(format!("record {key:?} in {name}"));
+            let collection = find(records, &scope, name).await?.ok_or_else(not_found)?;
+            let stored = readable_record(records, ctx, &collection.collection_id, &key)
+                .await?
+                .ok_or_else(not_found)?;
+            let record = records
+                .store
+                .delete_record_at(&collection.collection_id, &key, stored.updated_at)
+                .await?
+                .ok_or_else(not_found)?;
             return Ok(to_response(&record, name, scope.scope));
         }
     };
@@ -71,6 +75,18 @@ pub async fn write(
         )
         .await?;
     under_cap(records, &collection, &key).await?;
+    // A save returns the record it replaced the data of, so a record this
+    // caller may not read is one it may not overwrite either.
+    if let Some(stored) = records
+        .store
+        .find_record(&collection.collection_id, &key)
+        .await?
+        && !moatless_core::clearance::admits(ctx, "record", &stored.key, stored.label.get())
+    {
+        return Err(CollectionError::NotFound(format!(
+            "record {key:?} in {name}"
+        )));
+    }
     let record = records
         .store
         .save_record(
@@ -79,9 +95,28 @@ pub async fn write(
             &data,
             &ctx.user_id,
             RecordWriter::Agent,
+            &crate::record_access::label_write(tasks, ctx, task_id, Some(scope.scope)).await,
         )
-        .await?;
+        .await?
+        .ok_or_else(|| {
+            CollectionError::Conflict(format!(
+                "record {key:?} in {name} is sealed on another profile"
+            ))
+        })?;
     Ok(to_response(&record, name, scope.scope))
+}
+
+/// The record under `key`, unless `ctx`'s clearance hides it.
+async fn readable_record(
+    records: &Records,
+    ctx: &ScopeContext,
+    collection_id: &str,
+    key: &str,
+) -> Result<Option<Record>, CollectionError> {
+    let stored = records.store.find_record(collection_id, key).await?;
+    Ok(stored.filter(|record| {
+        moatless_core::clearance::admits(ctx, "record", &record.key, record.label.get())
+    }))
 }
 
 /// The records of the collection `name` in the scope `task_id` reaches,
@@ -110,8 +145,10 @@ pub async fn list(
             filter.prefix.map(str::to_string),
         )
         .await?;
+    let mut gate = moatless_core::clearance::RecordGate::new(ctx, "record");
     Ok(rows
         .iter()
+        .filter(|record| gate.admits(&record.key, record.label.get()))
         .map(|record| to_response(record, name, scope.scope))
         .collect())
 }

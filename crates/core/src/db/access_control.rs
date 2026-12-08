@@ -3,6 +3,7 @@
 //! A Task has no `scope` column: its rows are reached by owner, Reporter,
 //! admin or public visibility, which [`access_filter`], [`write_filter`] and
 //! [`owner_filter`] spell with no scope term. Every other entity keeps one.
+//! A Task filter also takes the caller's clearance, [`clearance_filter`].
 
 use moatless_types::access_control::ScopedEntity;
 
@@ -31,6 +32,34 @@ fn owned_by(entity: ScopedEntity, prefix: &str, user_param: usize) -> String {
     }
 }
 
+/// The reach term over the Task id column `column`, bound at `param` from
+/// `Clearance::enforced_reach`. A NULL bind reads every Task.
+pub fn clearance_filter(column: &str, param: usize) -> String {
+    format!("(${param}::text[] IS NULL OR {column} = ANY(${param}::text[]))")
+}
+
+/// The audience term `audience`, narrowed by a Sandbox's reach on a Task, and the
+/// next free parameter after `start`'s two or three.
+fn with_clearance(
+    entity: ScopedEntity,
+    prefix: &str,
+    start: usize,
+    audience: String,
+) -> AccessFilter {
+    if has_visibility(entity) {
+        let clearance = clearance_filter(&format!("{prefix}task_id"), start + 2);
+        AccessFilter {
+            sql: format!("({audience} AND {clearance})"),
+            next_param: start + 3,
+        }
+    } else {
+        AccessFilter {
+            sql: audience,
+            next_param: start + 2,
+        }
+    }
+}
+
 /// Access-control predicate and the next positional parameter index.
 pub struct AccessFilter {
     sql: String,
@@ -50,12 +79,26 @@ impl AccessFilter {
     }
 }
 
-/// Build a read SQL filter for the given entity, using 2 positional parameters
-/// from `start`: `is_admin` then `user_id`, bound from `ScopeContext`.
+/// Build a read SQL filter for the given entity, using positional parameters
+/// from `start`: `is_admin`, `user_id`, and on a Task a Sandbox's reach, bound
+/// from `ScopeContext`.
 ///
 /// `prefix` is the table alias (e.g. `"t."`); the entity decides whether
 /// [`task_arms`] are included, and whether a `global` scope reads for everyone.
 pub fn access_filter(entity: ScopedEntity, prefix: &str, start: usize) -> AccessFilter {
+    with_clearance(entity, prefix, start, audience(entity, prefix, start))
+}
+
+/// [`access_filter`] without a Sandbox's reach, for a query that reads a
+/// Task's audience to admit a record on it; pair it with [`label_filter`].
+pub fn audience_filter(entity: ScopedEntity, prefix: &str, start: usize) -> AccessFilter {
+    AccessFilter {
+        sql: audience(entity, prefix, start),
+        next_param: start + 2,
+    }
+}
+
+fn audience(entity: ScopedEntity, prefix: &str, start: usize) -> String {
     let (p1, p2) = (start, start + 1);
     let vis = task_arms(entity, prefix, p2);
     let owner = owned_by(entity, prefix, p2);
@@ -64,15 +107,28 @@ pub fn access_filter(entity: ScopedEntity, prefix: &str, start: usize) -> Access
     } else {
         format!(" OR {prefix}scope = 'global'")
     };
-    let sql = format!("(${p1}{vis}{global} OR {owner})");
+    format!("(${p1}{vis}{global} OR {owner})")
+}
+
+/// The SQL form of [`crate::clearance::RecordGate::admits`] over a record's
+/// label columns.
+///
+/// `start` binds `Clearance::enforced_reach`, `start + 1`
+/// `Clearance::sealed_profile`. A NULL reach reads every row; a Sandbox reads
+/// no row labelled [`moatless_types::access_control::UNRESOLVED_PROFILE`].
+pub fn label_filter(prefix: &str, start: usize) -> AccessFilter {
+    let (reach, profile) = (start, start + 1);
     AccessFilter {
-        sql,
+        sql: format!(
+            "(${reach}::text[] IS NULL OR {prefix}sealed_profile IS NULL \
+             OR ({prefix}sealed_profile <> '' AND {prefix}sealed_profile = ${profile}::text \
+             AND ({prefix}writer_task_id IS NULL OR {prefix}writer_task_id = ANY(${reach}::text[]))))"
+        ),
         next_param: start + 2,
     }
 }
 
-/// Build a write (mutation) SQL filter, using 2 positional parameters from
-/// `start`: `is_admin` then `user_id`, bound from `ScopeContext`.
+/// Build a write (mutation) SQL filter, with [`access_filter`]'s parameters.
 ///
 /// [`owner_filter`] plus [`task_arms`], which the entity gates exactly as
 /// [`access_filter`] does. Embedding it in a mutation's `WHERE` makes check and
@@ -81,26 +137,17 @@ pub fn write_filter(entity: ScopedEntity, prefix: &str, start: usize) -> AccessF
     let (p1, p2) = (start, start + 1);
     let vis = task_arms(entity, prefix, p2);
     let owner = owned_by(entity, prefix, p2);
-    let sql = format!("(${p1}{vis} OR {owner})");
-    AccessFilter {
-        sql,
-        next_param: start + 2,
-    }
+    with_clearance(entity, prefix, start, format!("(${p1}{vis} OR {owner})"))
 }
 
-/// Build an ownership SQL filter, using 2 positional parameters from `start`:
-/// `is_admin` then `user_id`, bound from `ScopeContext`.
+/// Build an ownership SQL filter, with [`access_filter`]'s parameters.
 ///
 /// The SQL form of `ScopeContext::is_owner`. Public visibility and the
 /// Reporter never widen it, so it takes the entity only for the scope term.
 pub fn owner_filter(entity: ScopedEntity, prefix: &str, start: usize) -> AccessFilter {
     let (p1, p2) = (start, start + 1);
     let owner = owned_by(entity, prefix, p2);
-    let sql = format!("(${p1} OR {owner})");
-    AccessFilter {
-        sql,
-        next_param: start + 2,
-    }
+    with_clearance(entity, prefix, start, format!("(${p1} OR {owner})"))
 }
 
 #[cfg(test)]
@@ -113,10 +160,11 @@ mod tests {
         let f = access_filter(ScopedEntity::Task, "", 1);
         assert_eq!(
             f.sql(),
-            "($1 OR visibility = 'public' OR reporter_user_id = $2 \
-             OR COALESCE(owner_user_id, created_by) = $2)"
+            "(($1 OR visibility = 'public' OR reporter_user_id = $2 \
+             OR COALESCE(owner_user_id, created_by) = $2) \
+             AND ($3::text[] IS NULL OR task_id = ANY($3::text[])))"
         );
-        assert_eq!(f.next_param(), 3);
+        assert_eq!(f.next_param(), 4);
     }
 
     #[test]
@@ -146,8 +194,9 @@ mod tests {
         let f = access_filter(ScopedEntity::Task, "t.", 1);
         assert_eq!(
             f.sql(),
-            "($1 OR t.visibility = 'public' OR t.reporter_user_id = $2 \
-             OR COALESCE(t.owner_user_id, t.created_by) = $2)"
+            "(($1 OR t.visibility = 'public' OR t.reporter_user_id = $2 \
+             OR COALESCE(t.owner_user_id, t.created_by) = $2) \
+             AND ($3::text[] IS NULL OR t.task_id = ANY($3::text[])))"
         );
     }
 
@@ -166,16 +215,17 @@ mod tests {
         let f = owner_filter(ScopedEntity::Task, "t.", 3);
         assert_eq!(
             f.sql(),
-            "($3 OR COALESCE(t.owner_user_id, t.created_by) = $4)"
+            "(($3 OR COALESCE(t.owner_user_id, t.created_by) = $4) \
+             AND ($5::text[] IS NULL OR t.task_id = ANY($5::text[])))"
         );
-        assert_eq!(f.next_param(), 5);
+        assert_eq!(f.next_param(), 6);
     }
 
     #[test]
     fn write_filter_task_is_the_read_rule() {
         let f = write_filter(ScopedEntity::Task, "", 1);
         assert_eq!(f.sql(), access_filter(ScopedEntity::Task, "", 1).sql());
-        assert_eq!(f.next_param(), 3);
+        assert_eq!(f.next_param(), 4);
     }
 
     #[test]
@@ -201,7 +251,41 @@ mod tests {
         )]
         let ctx = ScopeContext::system();
         assert!(ctx.is_admin);
+        assert_eq!(ctx.clearance.enforced_reach(), None);
         let f = access_filter(ScopedEntity::Task, "", 1);
-        assert!(f.sql().starts_with("($1 OR"));
+        assert!(f.sql().starts_with("(($1 OR"));
+    }
+
+    #[test]
+    fn only_a_task_filter_takes_a_clearance() {
+        for entity in [ScopedEntity::Repository, ScopedEntity::Resource] {
+            assert!(!access_filter(entity, "", 1).sql().contains("ANY("));
+        }
+        for filter in [access_filter, write_filter, owner_filter] {
+            assert!(
+                filter(ScopedEntity::Task, "", 1)
+                    .sql()
+                    .contains("task_id = ANY($3")
+            );
+        }
+    }
+
+    #[test]
+    fn an_audience_filter_takes_no_reach() {
+        let f = audience_filter(ScopedEntity::Task, "t.", 1);
+        assert!(!f.sql().contains("ANY("));
+        assert_eq!(f.next_param(), 3);
+    }
+
+    #[test]
+    fn a_label_filter_reads_trusted_rows_and_sealed_ones_within_reach_or_by_a_person() {
+        let f = label_filter("f.", 3);
+        assert_eq!(
+            f.sql(),
+            "($3::text[] IS NULL OR f.sealed_profile IS NULL \
+             OR (f.sealed_profile <> '' AND f.sealed_profile = $4::text \
+             AND (f.writer_task_id IS NULL OR f.writer_task_id = ANY($3::text[]))))"
+        );
+        assert_eq!(f.next_param(), 5);
     }
 }

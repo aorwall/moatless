@@ -82,6 +82,12 @@ impl TaskAccess {
         self.profile.as_deref()
     }
 
+    /// The profile a sealed access was taken from; `None` when it is open.
+    pub fn sealed_profile(&self) -> Option<&str> {
+        self.sealed
+            .map(|_| self.profile.as_deref().unwrap_or_default())
+    }
+
     pub fn levers(&self) -> &Levers {
         &self.levers
     }

@@ -82,6 +82,7 @@ impl TaskRepositoryDao for PgTaskRepositoryDao {
             .bind(workspace_id)
             .bind(viewer.is_admin)
             .bind(&viewer.user_id)
+            .bind(viewer.clearance.enforced_reach())
             .fetch_all(&self.0)
             .await
     }

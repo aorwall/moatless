@@ -435,13 +435,16 @@ impl Ports {
         config: Arc<Config>,
     ) -> Result<moatless_identity::auth::Authentication, moatless_identity::auth::error::AuthError>
     {
-        let sandbox_access = crate::sandbox_access::SandboxAccesses::new(
+        let accesses = crate::sandbox_access::SandboxAccesses::new(
             &config.sandbox.profiles,
             self.sandbox_graph.sandbox_ingress(),
             self.workspace_resolver.clone(),
             self.task_graph.task_accesses(),
-        )
-        .map(|accesses| accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>);
+            self.task_reader.clone(),
+        );
+        let sandbox_access = accesses
+            .gated()
+            .map(|accesses| accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>);
         moatless_identity::auth::Authentication::build(
             config,
             self.pool.clone(),
@@ -453,6 +456,7 @@ impl Ports {
                 preview_access: self.preview_access.clone(),
                 token_verifier: self.token_verifier.clone(),
                 sandbox_access,
+                sandbox_clearance: Some(accesses),
                 user_access: self.user_directory.access(),
             },
         )

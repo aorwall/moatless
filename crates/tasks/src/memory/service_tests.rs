@@ -18,6 +18,8 @@ fn ctx(user: &str) -> ScopeContext {
 /// with no Loop; `task-public` is user-2's and readable by everyone.
 fn tasks() -> TaskCommands {
     let mut store = MockTaskDao::new();
+    // No Task's access is compiled: a person's write is labelled trusted.
+    store.expect_stored_access().returning(|_| Ok(None));
     store
         .expect_find_by_id()
         .returning(|task_id, ctx| match task_id {
@@ -95,6 +97,7 @@ fn row(key: &str, scope: MemoryScope, scope_id: &str) -> MemoryEntryRow {
         created_by_user_id: None,
         created_at: now,
         updated_at: now,
+        label: crate::record_access::StoredLabel::unresolved(),
         stale: false,
     }
 }
@@ -110,6 +113,7 @@ fn put_req(key: &str) -> PutMemoryRequest {
 /// A put that lands in `scope`/`id` and answers with the row it wrote.
 fn store_expecting_put(scope: MemoryScope, id: &'static str) -> MockMemoryDao {
     let mut store = MockMemoryDao::new();
+    store.expect_find().returning(|_, _| Ok(Vec::new()));
     store.expect_put().returning(move |entry| {
         assert_eq!(entry.scope.scope, scope);
         assert_eq!(entry.scope.id, id);
@@ -136,6 +140,7 @@ async fn a_put_without_a_scope_lands_in_the_tasks_loop() {
 #[tokio::test]
 async fn a_put_without_a_scope_or_a_loop_lands_in_the_task() {
     let mut store = MockMemoryDao::new();
+    store.expect_find().returning(|_, _| Ok(Vec::new()));
     store.expect_put().returning(|entry| {
         assert_eq!(entry.scope.scope, MemoryScope::Task);
         assert_eq!(entry.scope.id, "task-plain");
@@ -228,6 +233,7 @@ async fn repository_memory_on_a_shared_repository_is_refused_to_a_user() {
 #[tokio::test]
 async fn a_visitor_writes_a_public_tasks_memory() {
     let mut store = MockMemoryDao::new();
+    store.expect_find().returning(|_, _| Ok(Vec::new()));
     store.expect_put().returning(|entry| {
         Ok(PutOutcome::Written(Box::new(row(
             &entry.key,
@@ -263,6 +269,7 @@ async fn a_reader_of_someone_elses_task_cannot_write_its_memory() {
 #[tokio::test]
 async fn a_stale_if_version_is_a_conflict() {
     let mut store = MockMemoryDao::new();
+    store.expect_find().returning(|_, _| Ok(Vec::new()));
     store
         .expect_put()
         .returning(|_| Ok(PutOutcome::VersionMismatch { current: Some(4) }));
@@ -574,4 +581,36 @@ fn a_summary_carries_the_entry_expiry() {
         ..row("k", MemoryScope::Loop, "loop-1")
     };
     assert_eq!(summary_response(&kept).expires_at, None);
+}
+
+/// A Sandbox that may not read an entry may not overwrite it either: the
+/// upsert would hand back its kept fields and relabel it as this writer's.
+#[tokio::test]
+async fn an_enforced_sandbox_cannot_put_over_an_entry_it_may_not_read() {
+    use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
+
+    let mut store = MockMemoryDao::new();
+    store.expect_find().returning(|_, key| {
+        let mut sealed = row(key, MemoryScope::Loop, "loop-1");
+        sealed.label = crate::record_access::StoredLabel::of(
+            &Isolation::Sealed {
+                profile: "prod".to_string(),
+            },
+            Some("task-other"),
+        );
+        Ok(vec![sealed])
+    });
+    store.expect_put().never();
+    let sandbox = ctx("user-1").with_clearance(Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "sbx".to_string(),
+        isolation: Isolation::Trusted,
+        reach: Some(Arc::from(vec!["task-1".to_string()])),
+        feedback_read: false,
+        enforced: true,
+    }));
+    let result = put(&tasks(), &memories(store), &sandbox, "task-1", put_req("a")).await;
+    assert!(
+        matches!(result, Err(MemoryError::NotFound(_))),
+        "{result:?}"
+    );
 }

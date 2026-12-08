@@ -42,6 +42,9 @@ pub struct Artifact {
     pub created_by: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The label of the Sandbox that reserved it.
+    #[sqlx(flatten)]
+    pub label: crate::record_access::StoredLabel,
 }
 
 /// A `task_artifact_versions` row: when one version was published.
@@ -65,6 +68,7 @@ pub struct NewFork {
     pub data: DataAccess,
     pub source_artifact_id: String,
     pub source_version: i32,
+    pub label: crate::record_access::StoredLabel,
 }
 
 /// A publish as the multipart route received it, before validation.

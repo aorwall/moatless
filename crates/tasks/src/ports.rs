@@ -113,6 +113,19 @@ impl TaskReader for TaskProjection {
             .map_err(read_failed(task_id))?;
         Ok(task.map(descriptor))
     }
+
+    async fn sandbox_members(
+        &self,
+        sandbox_id: &str,
+        tree: bool,
+    ) -> Result<Vec<String>, StoreError> {
+        self.tasks
+            .sandbox_members(sandbox_id, tree)
+            .await
+            .map_err(|e| {
+                StoreError::with_source(format!("read members of sandbox {sandbox_id}"), e)
+            })
+    }
 }
 
 /// A Task's conversation, narrowed to the transcript operations a peer

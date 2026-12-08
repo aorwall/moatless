@@ -33,6 +33,7 @@ fn view(title: &str) -> PageView {
             created_by: None,
             created_at: Utc::now(),
             updated_at: Utc::now(),
+            label: crate::record_access::StoredLabel::unresolved(),
         },
         version: 2,
         versions: vec![ArtifactVersion {

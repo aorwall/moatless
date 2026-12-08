@@ -67,4 +67,13 @@ pub trait TaskReader: Send + Sync {
         task_id: &str,
         ctx: &ScopeContext,
     ) -> Result<Option<TaskDescriptor>, StoreError>;
+
+    /// The Tasks that run in the Sandbox `sandbox_id`, with every Task they
+    /// created, transitively, when `tree`: what a Sandbox reads as its own.
+    /// Unscoped: only the holder of that Sandbox's token asks.
+    async fn sandbox_members(
+        &self,
+        sandbox_id: &str,
+        tree: bool,
+    ) -> Result<Vec<String>, StoreError>;
 }

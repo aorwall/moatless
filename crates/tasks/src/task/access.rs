@@ -199,6 +199,18 @@ pub enum Stored {
     Unreadable(String),
 }
 
+/// The access a `tasks.access` read gives, as [`TaskAccesses::of_task`]
+/// answers it.
+pub(super) fn read(
+    stored: Result<Option<serde_json::Value>, sqlx::Error>,
+) -> Result<Option<TaskAccess>, StoreError> {
+    stored
+        .map_err(|e| StoreError::with_source("task access", e))?
+        .map(|json| TaskAccess::from_stored(&json))
+        .transpose()
+        .map_err(|e| StoreError::new(format!("tasks.access: {e}")))
+}
+
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "access_db_tests.rs"]
 mod db_tests;

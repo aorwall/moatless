@@ -31,6 +31,9 @@ pub struct MemoryEntryRow {
     pub created_by_user_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// The label of the entry's last writer.
+    #[sqlx(flatten)]
+    pub label: crate::record_access::StoredLabel,
     pub stale: bool,
 }
 
@@ -47,11 +50,12 @@ pub struct MemoryEventRow {
 pub use crate::scope_reach::ScopeRef;
 
 /// Who made a write, recorded on the entry and its event.
-#[derive(Debug, Clone, Default)]
+#[derive(Debug, Clone)]
 pub struct Writer {
     pub task_id: String,
     pub loop_id: Option<String>,
     pub user_id: String,
+    pub label: crate::record_access::StoredLabel,
 }
 
 /// A validated put. `None` keeps the entry's current value.
@@ -89,6 +93,8 @@ pub enum PutOutcome {
     },
     /// The key is new and the put carried no summary.
     SummaryRequired,
+    /// The entry is Sealed on another profile than the put's writer.
+    SealedElsewhere,
 }
 
 /// What became of a claim.

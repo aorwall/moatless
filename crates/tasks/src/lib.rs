@@ -32,6 +32,8 @@ pub mod inbox;
 pub mod memory;
 pub mod message;
 pub mod ports;
+pub mod record_access;
+mod record_access_dao;
 pub mod scope_reach;
 pub mod search;
 pub mod secret_request;

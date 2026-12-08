@@ -15,6 +15,9 @@ pub struct Record {
     pub writer: RecordWriter,
     pub created_at: DateTime<Utc>,
     pub updated_at: DateTime<Utc>,
+    /// See [`super::dao::RecordDao::save_record`].
+    #[sqlx(flatten)]
+    pub label: crate::record_access::StoredLabel,
 }
 
 /// A `record_collections` row, with how many records it holds and when the

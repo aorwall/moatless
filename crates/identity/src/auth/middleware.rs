@@ -52,6 +52,8 @@ pub struct AuthMiddlewareState {
     pub token_verifier: Arc<dyn UserTokenVerifier>,
     /// `None` decides nothing, as in a host with no Sandbox profiles.
     pub sandbox_access: Option<Arc<dyn SandboxAccessReader>>,
+    /// `None` gives a Sandbox caller no clearance, as in a host with no tasks.
+    pub sandbox_clearance: Option<Arc<dyn SandboxAccessReader>>,
     pub cache: AuthCache,
     pub config: Arc<Config>,
 }
@@ -359,6 +361,12 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                             req.uri().query(),
                         )
                         .await;
+                    }
+                    if let Some(reader) = &state.sandbox_clearance {
+                        let clearance =
+                            moatless_core::clearance::read(reader.as_ref(), &verified.sandbox_id)
+                                .await;
+                        req.extensions_mut().insert(clearance);
                     }
                     insert_auth_extensions(
                         &mut req,
@@ -800,6 +808,7 @@ mod tests {
 
     use moatless_access::{Profile, TaskAccess};
     use moatless_core::http_auth::SandboxAccessError;
+    use moatless_types::access_control::Clearance;
 
     /// `sb-1` sits on the sealed profile `p`; no other Sandbox exists.
     struct SealedSandboxes;
@@ -816,6 +825,37 @@ mod tests {
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
             }
         }
+
+        async fn members(
+            &self,
+            sandbox_id: &str,
+            _tree: bool,
+        ) -> Result<Vec<String>, SandboxAccessError> {
+            match sandbox_id {
+                "sb-1" => Ok(vec!["t1".to_string()]),
+                _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_reaches_its_members_and_an_unknown_ones_reach_is_unavailable() {
+        let known = moatless_core::clearance::read(&SealedSandboxes, "sb-1").await;
+        assert_eq!(known.sealed_profile(), Some("p"));
+        let Clearance::Sandbox(known) = known else {
+            panic!("a sandbox clearance")
+        };
+        assert_eq!(known.reach.as_deref(), Some(&["t1".to_string()][..]));
+        let Clearance::Sandbox(unknown) =
+            moatless_core::clearance::read(&SealedSandboxes, "sb-2").await
+        else {
+            panic!("a sandbox clearance")
+        };
+        assert_eq!(unknown.reach, None);
+        assert_eq!(
+            unknown.isolation,
+            moatless_types::access_control::Isolation::Unknown
+        );
     }
 
     #[tokio::test]

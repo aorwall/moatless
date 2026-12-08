@@ -18,7 +18,7 @@ use axum::http::request::Parts;
 use axum::response::{IntoResponse, Response};
 use uuid::Uuid;
 
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::auth::{AuthIdentity, AuthMethod};
 use moatless_types::user::UserRole;
 
@@ -45,6 +45,14 @@ pub trait SandboxAccessReader: Send + Sync {
         &self,
         sandbox_id: &str,
     ) -> Result<moatless_access::TaskAccess, SandboxAccessError>;
+
+    /// The Tasks that run in the Sandbox, with their descendants when `tree`:
+    /// its reach in the data gate.
+    async fn members(
+        &self,
+        sandbox_id: &str,
+        tree: bool,
+    ) -> Result<Vec<String>, SandboxAccessError>;
 }
 
 /// Why a Sandbox's Task access could not be read.
@@ -101,6 +109,9 @@ pub struct AuthUser {
     /// `X-User-Token` JWT (i.e. came from inside a sandbox pod, on behalf of
     /// the agent's CLI). Used to mark feedback rows as `source = 'agent'`.
     pub is_agent_context: bool,
+    /// The data gate's clearance, which the auth middleware sets on a
+    /// Sandbox's request.
+    pub clearance: Clearance,
 }
 
 impl AuthUser {
@@ -110,6 +121,7 @@ impl AuthUser {
             self.user_id.to_string(),
             self.role.as_deref() == Some("admin"),
         )
+        .with_clearance(self.clearance.clone())
     }
 }
 
@@ -159,6 +171,11 @@ where
                 task_id,
                 sandbox_id,
                 is_agent_context,
+                clearance: parts
+                    .extensions
+                    .get::<Clearance>()
+                    .cloned()
+                    .unwrap_or_default(),
             });
         }
 
@@ -194,6 +211,7 @@ where
                 task_id,
                 sandbox_id: Some(verified.sandbox_id),
                 is_agent_context: true,
+                clearance: Clearance::Unnarrowed,
             });
         }
 
@@ -236,10 +254,15 @@ impl<S: Send + Sync> FromRequestParts<S> for OptionalScope {
     type Rejection = std::convert::Infallible;
 
     async fn from_request_parts(parts: &mut Parts, _state: &S) -> Result<Self, Self::Rejection> {
-        let ctx = parts
-            .extensions
-            .get::<AuthIdentity>()
-            .map(|id| ScopeContext::new(id.user_id.to_string(), id.role == UserRole::Admin));
+        let ctx = parts.extensions.get::<AuthIdentity>().map(|id| {
+            ScopeContext::new(id.user_id.to_string(), id.role == UserRole::Admin).with_clearance(
+                parts
+                    .extensions
+                    .get::<Clearance>()
+                    .cloned()
+                    .unwrap_or_default(),
+            )
+        });
         Ok(OptionalScope(ctx))
     }
 }

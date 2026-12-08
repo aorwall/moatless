@@ -14,6 +14,7 @@ use super::schemas::{
     MemoryEntryResponse, MemoryEventResponse, MemoryLogResponse, MemorySummaryResponse,
     PutMemoryRequest,
 };
+use crate::record_access::label_write;
 use crate::scope_reach::{ScopeOwners, check_scope_write, scope_ref};
 use crate::task::models::Task;
 use crate::task::operations::TaskCommands;
@@ -80,6 +81,7 @@ async fn writable_task(
         task_id: task.task_id.clone(),
         loop_id: task.loop_id.clone(),
         user_id: ctx.user_id.clone(),
+        label: crate::record_access::StoredLabel::unresolved(),
     };
     Ok((task, writer))
 }
@@ -122,9 +124,19 @@ pub async fn put(
         ));
     }
 
-    let (task, writer) = writable_task(tasks, ctx, task_id).await?;
+    let (task, mut writer) = writable_task(tasks, ctx, task_id).await?;
     let scope = write_scope(memories, ctx, &task, req.scope).await?;
+    writer.label = label_write(tasks, ctx, task_id, Some(scope.scope)).await;
     let key = req.key;
+    // An upsert returns the fields it keeps and relabels the entry, so an
+    // entry this caller may not read is one it may not overwrite either.
+    let existing = memories
+        .store
+        .find(std::slice::from_ref(&scope), &key)
+        .await?;
+    if !existing.is_empty() && cleared(ctx, existing).is_empty() {
+        return Err(MemoryError::NotFound(key));
+    }
     let entry = PutEntry {
         scope,
         key: key.clone(),
@@ -151,6 +163,7 @@ pub async fn put(
         PutOutcome::SummaryRequired => Err(MemoryError::BadRequest(format!(
             "{key} is a new entry and needs a summary"
         ))),
+        PutOutcome::SealedElsewhere => Err(sealed_elsewhere(&key)),
     }
 }
 
@@ -180,6 +193,7 @@ pub async fn get(
         validate_key(key)?;
         memories.store.find(&scopes, key).await?
     };
+    let rows = cleared(ctx, rows);
     if rows.is_empty() {
         return Err(MemoryError::NotFound(key.to_string()));
     }
@@ -192,6 +206,20 @@ pub async fn get(
         tracing::warn!(error = %e, task_id, "Failed to record memory reads");
     }
     Ok(rows.iter().map(entry_response).collect())
+}
+
+/// A write over the entry `key` refused, since it is Sealed on another
+/// profile than the writer.
+fn sealed_elsewhere(key: &str) -> MemoryError {
+    MemoryError::Conflict(format!("{key} is sealed on another profile"))
+}
+
+/// The rows `ctx`'s clearance reads.
+fn cleared(ctx: &ScopeContext, rows: Vec<MemoryEntryRow>) -> Vec<MemoryEntryRow> {
+    let mut gate = moatless_core::clearance::RecordGate::new(ctx, "memory");
+    rows.into_iter()
+        .filter(|row| gate.admits(&row.entry_id, row.label.get()))
+        .collect()
 }
 
 /// What a listing is narrowed by.
@@ -227,7 +255,7 @@ pub async fn list(
         updated_since,
         limit: clamp_limit(params.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT),
     };
-    let rows = memories.store.list(&scopes, &filter).await?;
+    let rows = cleared(ctx, memories.store.list(&scopes, &filter).await?);
     Ok(rows.iter().map(summary_response).collect())
 }
 
@@ -248,7 +276,7 @@ pub async fn search(
     let task = readable_task(tasks, ctx, task_id).await?;
     let scopes = [scope_ref(ctx, &task, scope, "memory")?];
     let limit = clamp_limit(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
-    let rows = memories.store.search(&scopes, query, limit).await?;
+    let rows = cleared(ctx, memories.store.search(&scopes, query, limit).await?);
     Ok(rows.iter().map(summary_response).collect())
 }
 
@@ -262,12 +290,11 @@ async fn writable_entry(
     scope: Option<MemoryScope>,
 ) -> Result<(MemoryEntryRow, Writer), MemoryError> {
     validate_key(key)?;
-    let (task, writer) = writable_task(tasks, ctx, task_id).await?;
+    let (task, mut writer) = writable_task(tasks, ctx, task_id).await?;
     let scopes = [write_scope(memories, ctx, &task, scope).await?];
-    let row = memories
-        .store
-        .find(&scopes, key)
-        .await?
+    writer.label = label_write(tasks, ctx, task_id, Some(scopes[0].scope)).await;
+    let row = memories.store.find(&scopes, key).await?;
+    let row = cleared(ctx, row)
         .into_iter()
         .next()
         .ok_or_else(|| MemoryError::NotFound(key.to_string()))?;
@@ -332,6 +359,9 @@ pub async fn append(
         req.summary.clone(),
     )
     .await?;
+    if row.label.narrowed(&writer.label).is_none() {
+        return Err(sealed_elsewhere(&req.key));
+    }
     let row = memories
         .store
         .append(&row.entry_id, text, &writer)
@@ -430,10 +460,8 @@ pub async fn log(
     validate_key(key)?;
     let task = readable_task(tasks, ctx, task_id).await?;
     let scopes = [scope_ref(ctx, &task, scope, "memory")?];
-    let row = memories
-        .store
-        .find(&scopes, key)
-        .await?
+    let row = memories.store.find(&scopes, key).await?;
+    let row = cleared(ctx, row)
         .into_iter()
         .next()
         .ok_or_else(|| MemoryError::NotFound(key.to_string()))?;

@@ -6,6 +6,7 @@ use uuid::Uuid;
 
 use super::models::{Artifact, ArtifactVersion, DataAccess, NewFork, Reservation};
 use crate::conversation::projector::Projector;
+use crate::record_access::{StoredLabel, narrowable_sql, narrowed_sql};
 use crate::task_event::models::InsertTaskEvent;
 use moatless_core::db::DbPool;
 use moatless_types::activity::ArtifactShown;
@@ -17,7 +18,7 @@ use moatless_types::task::{TaskSubType, Visibility};
 const ARTIFACT_COLUMNS: &str = "artifact_id, task_id, slug, title, reserved_version,
     latest_version, published_versions, inline_versions, accepts_data, notify_on_data,
     record_rules, collections, visibility, forked_from_artifact_id, forked_from_version,
-    created_by, created_at, updated_at";
+    created_by, created_at, updated_at, writer_task_id, sealed_profile";
 
 /// DAO trait for Artifact persistence. Callers check Task access first:
 /// `task_artifacts` carries no scope columns of its own.
@@ -26,7 +27,9 @@ const ARTIFACT_COLUMNS: &str = "artifact_id, task_id, slug, title, reserved_vers
 pub trait ArtifactDao: Send + Sync {
     /// Reserve the next version of `(task_id, slug)`, creating the row and its
     /// own record collection as `new_artifact_id` when the slug is new. Two
-    /// concurrent publishes to one slug reserve different versions.
+    /// concurrent publishes to one slug reserve different versions. An
+    /// existing row takes [`StoredLabel::narrowed`], and answers `None` when
+    /// that refuses.
     async fn reserve_version(
         &self,
         new_artifact_id: &str,
@@ -34,7 +37,8 @@ pub trait ArtifactDao: Send + Sync {
         slug: &str,
         title: &str,
         created_by: &str,
-    ) -> Result<Reservation, sqlx::Error>;
+        label: &StoredLabel,
+    ) -> Result<Option<Reservation>, sqlx::Error>;
     /// Publish `version` with its [`ArtifactVersion`] and return the row, or
     /// `None` when no row carries `artifact_id`. Only a newer version sets the
     /// other arguments; a `None` visibility keeps the row's. `shown` adds it to
@@ -80,16 +84,22 @@ impl ArtifactDao for PgArtifactDao {
         slug: &str,
         title: &str,
         created_by: &str,
-    ) -> Result<Reservation, sqlx::Error> {
+        label: &StoredLabel,
+    ) -> Result<Option<Reservation>, sqlx::Error> {
+        let narrowed = narrowed_sql("task_artifacts.", "$6::text", "$7::text");
+        let narrowable = narrowable_sql("task_artifacts.", "$7::text");
         // The collection row references the Artifact row this statement
         // inserts; a foreign key is checked at the end of the statement, so
         // the one statement satisfies it.
-        sqlx::query_as::<_, Reservation>(
+        sqlx::query_as::<_, Reservation>(AssertSqlSafe(format!(
             r#"WITH reserved AS (
-                   INSERT INTO task_artifacts (artifact_id, task_id, slug, title, created_by)
-                   VALUES ($1, $2, $3, $4, $5)
+                   INSERT INTO task_artifacts (artifact_id, task_id, slug, title, created_by,
+                                               writer_task_id, sealed_profile)
+                   VALUES ($1, $2, $3, $4, $5, $6, $7)
                    ON CONFLICT (task_id, slug)
-                   DO UPDATE SET reserved_version = task_artifacts.reserved_version + 1
+                   DO UPDATE SET reserved_version = task_artifacts.reserved_version + 1,
+                       {narrowed}
+                   WHERE {narrowable}
                    RETURNING artifact_id, reserved_version
                ), collection AS (
                    INSERT INTO record_collections
@@ -99,14 +109,16 @@ impl ArtifactDao for PgArtifactDao {
                    FROM reserved
                    ON CONFLICT DO NOTHING
                )
-               SELECT artifact_id, reserved_version FROM reserved"#,
-        )
+               SELECT artifact_id, reserved_version FROM reserved"#
+        )))
         .bind(new_artifact_id)
         .bind(task_id)
         .bind(slug)
         .bind(title)
         .bind(created_by)
-        .fetch_one(&self.0)
+        .bind(&label.writer_task_id)
+        .bind(&label.sealed_profile)
+        .fetch_optional(&self.0)
         .await
     }
 
@@ -224,8 +236,10 @@ impl ArtifactDao for PgArtifactDao {
             r#"INSERT INTO task_artifacts
                    (artifact_id, task_id, slug, title, created_by, reserved_version,
                     latest_version, published_versions, accepts_data, record_rules,
-                    visibility, forked_from_artifact_id, forked_from_version)
-               VALUES ($1, $2, $3, $4, $5, 1, 1, '{{1}}', $6, $7, 'private', $8, $9)
+                    visibility, forked_from_artifact_id, forked_from_version,
+                    writer_task_id, sealed_profile)
+               VALUES ($1, $2, $3, $4, $5, 1, 1, '{{1}}', $6, $7, 'private', $8, $9,
+                       $10, $11)
                RETURNING {ARTIFACT_COLUMNS}"#,
         )))
         .bind(&fork.artifact_id)
@@ -237,6 +251,8 @@ impl ArtifactDao for PgArtifactDao {
         .bind(fork.data.rules.as_ref().map(sqlx::types::Json))
         .bind(&fork.source_artifact_id)
         .bind(fork.source_version)
+        .bind(&fork.label.writer_task_id)
+        .bind(&fork.label.sealed_profile)
         .fetch_one(&mut *tx)
         .await?;
         sqlx::query(
@@ -287,6 +303,25 @@ async fn shown_event(
         payload: serde_json::to_value(shown).unwrap_or_default(),
         timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     })
+}
+
+/// Resolves the unresolved labels of the Artifacts on the Task `task_id` to
+/// `profile`, and returns how many.
+pub(crate) async fn label_written_by(
+    conn: &mut sqlx::PgConnection,
+    task_id: &str,
+    profile: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let labelled = sqlx::query(
+        "UPDATE task_artifacts SET sealed_profile = $2, \
+             writer_task_id = COALESCE(writer_task_id, $1) \
+         WHERE sealed_profile = '' AND task_id = $1",
+    )
+    .bind(task_id)
+    .bind(profile)
+    .execute(conn)
+    .await?;
+    Ok(labelled.rows_affected())
 }
 
 #[cfg(all(test, feature = "db-tests"))]

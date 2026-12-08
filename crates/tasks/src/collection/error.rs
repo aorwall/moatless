@@ -26,6 +26,10 @@ pub enum CollectionError {
     #[error("Payload too large: {0}")]
     PayloadTooLarge(String),
 
+    /// The record is Sealed on another profile than the writer.
+    #[error("Conflict: {0}")]
+    Conflict(String),
+
     #[error("Database error")]
     Db(#[from] sqlx::Error),
 
@@ -60,6 +64,7 @@ impl IntoResponse for CollectionError {
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, self.to_string()),
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::PayloadTooLarge(_) => (StatusCode::PAYLOAD_TOO_LARGE, self.to_string()),
+            Self::Conflict(_) => (StatusCode::CONFLICT, self.to_string()),
             Self::Db(_) | Self::Store(_) => {
                 tracing::error!(
                     error = %moatless_core::error::causal_chain(&self),

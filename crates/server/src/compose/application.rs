@@ -225,7 +225,9 @@ impl AppState {
             ports.sandbox_graph.sandbox_ingress(),
             workspace_resolver.clone(),
             task_accesses,
-        );
+            ports.task_reader.clone(),
+        )
+        .gated();
         let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(
             config.github_proxy_policy_mode,
             config.github_proxy_policy_defaults.clone(),

@@ -366,6 +366,14 @@ pub struct ForkCreationPorts<'a> {
 }
 
 impl TaskForkService {
+    /// The stored access of the Task `task_id`; `None` until it is compiled.
+    pub(crate) async fn stored_access(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<moatless_access::TaskAccess>, moatless_types::store::StoreError> {
+        super::access::read(self.tasks.stored_access(task_id).await)
+    }
+
     /// Fork `request.source_task_id` into a new Task, copying its conversation
     /// up to the cut and discarding the copy when the create fails.
     ///

@@ -68,6 +68,7 @@ fn row(task_id: &str, latest_version: i32) -> Artifact {
         created_by: Some("user-1".to_string()),
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        label: crate::record_access::StoredLabel::unresolved(),
     }
 }
 

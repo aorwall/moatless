@@ -47,6 +47,7 @@ fn row(task_id: &str, accepts_data: bool) -> Artifact {
         created_by: Some("user-1".to_string()),
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        label: crate::record_access::StoredLabel::unresolved(),
     }
 }
 
@@ -144,6 +145,7 @@ fn record(key: &str, data: serde_json::Value) -> Record {
         writer: RecordWriter::Page,
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        label: crate::record_access::StoredLabel::unresolved(),
     }
 }
 
@@ -157,7 +159,7 @@ fn writable_store(count: i64) -> TestStore {
     store
         .records
         .expect_save_record()
-        .returning(|_, key, data, _, _| Ok(record(key, data.clone())));
+        .returning(|_, key, data, _, _, _| Ok(Some(record(key, data.clone()))));
     store
 }
 
@@ -465,8 +467,8 @@ async fn a_create_under_a_rule_is_an_insert_the_rule_notifies() {
     store
         .records
         .expect_insert_record()
-        .withf(|_, _, _, by, writer| by == "user-1" && *writer == RecordWriter::Page)
-        .returning(|_, key, data, _, _| Ok(Some(record(key, data.clone()))));
+        .withf(|_, _, _, by, writer, _| by == "user-1" && *writer == RecordWriter::Page)
+        .returning(|_, key, data, _, _, _| Ok(Some(record(key, data.clone()))));
     let (written, op) = write_under_rules(
         &artifacts(store),
         &ruled_row(),
@@ -517,7 +519,7 @@ async fn a_create_that_loses_a_race_is_judged_as_an_update() {
     store
         .records
         .expect_insert_record()
-        .returning(|_, _, _, _, _| Ok(None));
+        .returning(|_, _, _, _, _, _| Ok(None));
     let err = write_under_rules(
         &artifacts(store),
         &ruled_row(),
@@ -587,7 +589,7 @@ async fn an_update_whose_record_was_deleted_meanwhile_is_judged_as_a_create() {
     store
         .records
         .expect_insert_record()
-        .returning(|_, key, data, _, _| Ok(Some(record(key, data.clone()))));
+        .returning(|_, key, data, _, _, _| Ok(Some(record(key, data.clone()))));
     let (_, op) = write_under_rules(
         &artifacts(store),
         &ruled_row(),
@@ -670,12 +672,12 @@ async fn a_user_who_can_change_the_task_writes_past_the_rules_as_the_agent() {
     store
         .records
         .expect_save_record()
-        .withf(|_, _, _, _, writer| *writer == RecordWriter::Agent)
-        .returning(|_, key, data, _, writer| {
-            Ok(Record {
+        .withf(|_, _, _, _, writer, _| *writer == RecordWriter::Agent)
+        .returning(|_, key, data, _, writer, _| {
+            Ok(Some(Record {
                 writer,
                 ..record(key, data.clone())
-            })
+            }))
         });
     let written = write_as_user(
         &tasks(),

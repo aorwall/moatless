@@ -38,6 +38,7 @@ fn row(key: &str, scope: &str, stale: bool) -> MemoryEntryRow {
         created_by_user_id: None,
         created_at: at,
         updated_at: at,
+        label: crate::record_access::StoredLabel::unresolved(),
         stale,
     }
 }

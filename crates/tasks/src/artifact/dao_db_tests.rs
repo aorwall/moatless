@@ -5,15 +5,24 @@ use sqlx::PgPool;
 use super::{ArtifactDao, NewFork, PgArtifactDao};
 use crate::artifact::models::DataAccess;
 use crate::message::dao::{MessageDao, PgMessageDao};
+use crate::record_access::StoredLabel;
 use crate::task::test_support::seed_bare_task;
 use moatless_types::activity::ArtifactShown;
 use moatless_types::task::Visibility;
 
 async fn reserve(dao: &PgArtifactDao, id: &str, slug: &str, title: &str) -> (String, i32) {
     let r = dao
-        .reserve_version(id, "task-1", slug, title, "user-1")
+        .reserve_version(
+            id,
+            "task-1",
+            slug,
+            title,
+            "user-1",
+            &StoredLabel::unresolved(),
+        )
         .await
-        .expect("reserve");
+        .expect("reserve")
+        .expect("reserved");
     (r.artifact_id, r.reserved_version)
 }
 
@@ -110,6 +119,7 @@ async fn cached_artifact_writes_survive_unrelated_column_changes(pool: PgPool) {
             data: DataAccess::default(),
             source_artifact_id: "art-a".into(),
             source_version: 1,
+            label: StoredLabel::unresolved(),
         };
         dao.insert_fork(&fork).await.unwrap();
         sqlx::query(change).execute(&pool).await.unwrap();
@@ -524,6 +534,7 @@ async fn a_fork_is_a_private_first_version_with_its_own_collection(pool: PgPool)
         },
         source_artifact_id: "art-a".to_string(),
         source_version: 1,
+        label: StoredLabel::unresolved(),
     };
 
     let row = dao.insert_fork(&fork).await.unwrap();
@@ -551,4 +562,63 @@ async fn a_fork_is_a_private_first_version_with_its_own_collection(pool: PgPool)
         dao.insert_fork(&again).await.is_err(),
         "a slug the Task holds is refused"
     );
+}
+
+#[sqlx::test]
+async fn an_artifact_and_its_page_records_carry_the_publishers_label(pool: PgPool) {
+    crate::task::test_support::seed_bare_task(&pool, "task-1", "open").await;
+    let label = StoredLabel {
+        writer_task_id: Some("task-1".to_string()),
+        sealed_profile: Some("prod".to_string()),
+    };
+    let dao = PgArtifactDao(pool.clone());
+    dao.reserve_version("art-a", "task-1", "s", "t", "user-1", &label)
+        .await
+        .unwrap()
+        .expect("reserved");
+    // A person's Trusted republish keeps the narrower Sealed label.
+    let persons = StoredLabel {
+        writer_task_id: None,
+        sealed_profile: None,
+    };
+    dao.reserve_version("art-x", "task-1", "s", "t", "user-1", &persons)
+        .await
+        .unwrap()
+        .expect("reserved");
+    let stored = || async {
+        sqlx::query_as::<_, StoredLabel>(
+            "SELECT writer_task_id, sealed_profile FROM task_artifacts",
+        )
+        .fetch_one(&pool)
+        .await
+        .unwrap()
+    };
+    let row = stored().await;
+    assert_eq!(row, label);
+    // A republish Sealed on another profile is refused and changes nothing.
+    let elsewhere = StoredLabel {
+        writer_task_id: Some("task-1".to_string()),
+        sealed_profile: Some("staging".to_string()),
+    };
+    let refused = dao
+        .reserve_version("art-y", "task-1", "s", "t", "user-1", &elsewhere)
+        .await
+        .unwrap();
+    assert!(refused.is_none());
+    assert_eq!(stored().await, label);
+
+    use crate::collection::dao::RecordDao as _;
+    let record = crate::collection::dao::PgRecordDao(pool.clone())
+        .insert_record(
+            "art-a",
+            "req/1",
+            &serde_json::json!({}),
+            "reader",
+            moatless_api_schemas::artifact::RecordWriter::Page,
+            &row,
+        )
+        .await
+        .unwrap()
+        .expect("inserted");
+    assert_eq!(record.label, label);
 }

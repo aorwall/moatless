@@ -81,8 +81,12 @@ pub async fn publish(
             &slug,
             &title,
             &scope.user_id,
+            &crate::record_access::label_write(tasks, scope, task_id, None).await,
         )
-        .await?;
+        .await?
+        .ok_or_else(|| {
+            ArtifactError::Conflict(format!("Artifact {slug} is sealed on another profile"))
+        })?;
     let artifact_id = reservation.artifact_id;
     let version = reservation.reserved_version;
     artifacts
@@ -230,8 +234,10 @@ pub async fn list(
         .await?
         .ok_or_else(|| ArtifactError::TaskNotFound(task_id.to_string()))?;
     let rows = artifacts.list_for_task(task_id).await?;
+    let mut gate = moatless_core::clearance::RecordGate::new(scope, "artifact");
     Ok(rows
         .iter()
+        .filter(|row| gate.admits(&row.artifact_id, row.label.get()))
         .map(|row| to_response(row, artifacts.public_url(), row.latest_version, &row.title))
         .collect())
 }
@@ -398,6 +404,10 @@ pub(crate) async fn find_readable(
         .await?
         .filter(|row| row.latest_version > 0)
         .ok_or_else(not_found)?;
+    // Visibility widens only the audience: clearance applies to a public one.
+    if !moatless_core::clearance::admits(scope, "artifact", artifact_id, row.label.get()) {
+        return Err(not_found());
+    }
     if row.visibility == Visibility::Public {
         return Ok(row);
     }

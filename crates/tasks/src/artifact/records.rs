@@ -174,7 +174,12 @@ pub async fn list(
 ) -> Result<Vec<ArtifactRecordResponse>, ArtifactError> {
     let row = find_readable(tasks, artifacts, scope, artifact_id).await?;
     let rows = list_rows(artifacts, &row.artifact_id, filter).await?;
-    Ok(rows.iter().map(to_response).collect())
+    let mut gate = moatless_core::clearance::RecordGate::new(scope, "record");
+    Ok(rows
+        .iter()
+        .filter(|record| gate.admits(&record.key, record.label.get()))
+        .map(to_response)
+        .collect())
 }
 
 /// The records of the Artifact a page token names that its record rules let
@@ -252,16 +257,32 @@ async fn write(
         WriteArtifactRecordRequest::Save { key, data } => {
             under_cap(artifacts, row, &key).await?;
             let record = artifacts
-                .save_record(&row.artifact_id, &key, &data, submitted_by, writer)
-                .await?;
+                .save_record(
+                    &row.artifact_id,
+                    &key,
+                    &data,
+                    submitted_by,
+                    writer,
+                    &row.label,
+                )
+                .await?
+                .ok_or_else(|| sealed_elsewhere(&key, row))?;
             Ok(Written::Saved(record))
         }
         WriteArtifactRecordRequest::Append { list, data } => {
             let key = item_key(&list);
             under_cap(artifacts, row, &key).await?;
             let record = artifacts
-                .save_record(&row.artifact_id, &key, &data, submitted_by, writer)
-                .await?;
+                .save_record(
+                    &row.artifact_id,
+                    &key,
+                    &data,
+                    submitted_by,
+                    writer,
+                    &row.label,
+                )
+                .await?
+                .ok_or_else(|| sealed_elsewhere(&key, row))?;
             Ok(Written::Appended { list, record })
         }
         WriteArtifactRecordRequest::Delete { key } => artifacts
@@ -314,7 +335,7 @@ async fn write_under_rules(
                     allow(WriteOp::Create, &key, None)?;
                     under_cap(artifacts, row, &key).await?;
                     if let Some(record) = artifacts
-                        .insert_record(id, &key, &data, viewer, RecordWriter::Page)
+                        .insert_record(id, &key, &data, viewer, RecordWriter::Page, &row.label)
                         .await?
                     {
                         return Ok((Written::Saved(record), WriteOp::Create));
@@ -328,8 +349,9 @@ async fn write_under_rules(
             allow(WriteOp::Create, &key, None)?;
             under_cap(artifacts, row, &key).await?;
             let record = artifacts
-                .save_record(id, &key, &data, viewer, RecordWriter::Page)
-                .await?;
+                .save_record(id, &key, &data, viewer, RecordWriter::Page, &row.label)
+                .await?
+                .ok_or_else(|| sealed_elsewhere(&key, row))?;
             Ok((Written::Appended { list, record }, WriteOp::Create))
         }
         WriteArtifactRecordRequest::Delete { key } => {
@@ -348,6 +370,15 @@ async fn write_under_rules(
             Err(contended(&key, row))
         }
     }
+}
+
+/// The record under `key` is Sealed on another profile than `row`, which a
+/// write over it would widen: [`crate::record_access::StoredLabel::narrowed`].
+fn sealed_elsewhere(key: &str, row: &Artifact) -> ArtifactError {
+    ArtifactError::Conflict(format!(
+        "record {key:?} on {} is sealed on another profile",
+        row.slug
+    ))
 }
 
 fn contended(key: &str, row: &Artifact) -> ArtifactError {

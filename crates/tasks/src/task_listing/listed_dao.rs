@@ -167,6 +167,8 @@ async fn read(
         .await?;
     let rows = query.fetch_all(&mut *tx).await?;
     tx.commit().await?;
+    let ids: Vec<&str> = rows.iter().map(|t| t.task_id.as_str()).collect();
+    moatless_core::clearance::log_unreached(viewer, "task_listing", &ids);
     Ok(rows)
 }
 
@@ -179,8 +181,8 @@ pub(super) fn statement(
     browse: Option<&ListingFilter>,
     page: Option<&Page<'_>>,
 ) -> String {
-    // `$1`/`$2` are the access filter's admin flag and user id; `$3` is
-    // the follower. The read rule is a shared fragment, not a copy, so a
+    // The access filter's parameters start at `$1`; the follower follows
+    // them. The read rule is a shared fragment, not a copy, so a
     // change to "may read" reaches this listing too. The status filter
     // uses the enum's own spelling, not a literal: `tasks.status` has no
     // CHECK constraint, so a typo here would silently return nothing.
@@ -637,6 +639,7 @@ pub(super) fn bind<'q, O>(
     let mut query = query
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
+        .bind(viewer.clearance.enforced_reach())
         .bind(&viewer.user_id)
         .bind(QUESTION_TOOL)
         .bind(PLAN_TOOL);
@@ -660,8 +663,9 @@ pub(super) fn bind<'q, O>(
 
 /// The listing's `LEFT JOIN LATERAL … parent`: each row's first parent edge,
 /// picked as `TaskRelationSource::parent` picks it, named only when the viewer
-/// may read the parent (the listing's `$1`/`$2`). Following the parent is not
-/// required: the client lists a child on its own and links up to the parent.
+/// may read the parent (the listing's access filter, from `$1`). Following the
+/// parent is not required: the client lists a child on its own and links up to
+/// the parent.
 fn listed_parent_join() -> String {
     let access = moatless_core::db::access_control::access_filter(
         moatless_types::access_control::ScopedEntity::Task,

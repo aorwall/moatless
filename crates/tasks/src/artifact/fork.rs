@@ -4,6 +4,8 @@
 //! The Task is created idle and is sent its first message only once the copy
 //! is committed, so its agent cannot look for the copy before it exists.
 
+use crate::record_access::{StoredLabel, persons_label};
+use moatless_types::access_control::Clearance;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -145,7 +147,21 @@ where
         }
     };
 
-    let copy = copy_into(artifacts, scope, &row, version, &task.task_id, html).await?;
+    let written = match scope.clearance {
+        Clearance::Unnarrowed => persons_label(
+            ports.task_fork.stored_access(&task.task_id).await,
+            &task.task_id,
+        ),
+        Clearance::Sandbox(_) => StoredLabel::written_by(&scope.clearance, &task.task_id),
+    };
+    // A copy is read no wider than its source.
+    let label = row.label.narrowed(&written).ok_or_else(|| {
+        ArtifactError::Conflict(format!(
+            "Artifact {} is sealed on another profile than Task {}",
+            row.slug, task.task_id
+        ))
+    })?;
+    let copy = copy_into(artifacts, scope, &row, version, &task.task_id, html, label).await?;
     let text = brief(&row, version, &copy, message, fork_cut.is_some());
     let text = match fork_cut {
         Some(at_turn) => fork_first_message(&row.task_id, at_turn, &text),
@@ -249,6 +265,7 @@ async fn copy_into(
     version: i32,
     task_id: &str,
     html: Vec<u8>,
+    label: StoredLabel,
 ) -> Result<ArtifactResponse, ArtifactError> {
     let fork = NewFork {
         artifact_id: uuid::Uuid::new_v4().to_string(),
@@ -264,6 +281,7 @@ async fn copy_into(
         },
         source_artifact_id: source.artifact_id.clone(),
         source_version: version,
+        label,
     };
     artifacts
         .put_page(task_id, &fork.artifact_id, 1, html)

@@ -98,6 +98,21 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             .reconcile_declared(&config.declared_plugins)
             .await;
     }
+    // A shadow backend leaves the shared database's rows to the deployment
+    // that owns it, as it does its migrations.
+    if config.database.run_migrations {
+        supervisor.supervise_finite(
+            "record-labels",
+            // Optional: an unlabelled record is only unreadable to Sandboxes.
+            Criticality::Optional,
+            tokio::spawn(crate::sandbox_access::label_old_records(
+                db_pool.clone(),
+                config.sandbox.profiles.clone(),
+                ports.workspace_resolver.clone(),
+                cancel.clone(),
+            )),
+        );
+    }
     let event_publisher = crate::compose::infrastructure::init_event_publisher(&db_pool);
     let (sse_state, sse_feed) = startup::init_sse(
         &config,

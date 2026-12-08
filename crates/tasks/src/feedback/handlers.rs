@@ -8,6 +8,7 @@ use axum::extract::{Path, Query, State};
 use chrono::{DateTime, Utc};
 
 use crate::task::operations::TaskCommands;
+use moatless_core::clearance::{self, Right};
 use moatless_core::http_auth::AuthUser;
 use moatless_workspace_ports::RepositoryReader;
 
@@ -114,14 +115,20 @@ pub async fn list_task_feedback(
     auth: AuthUser,
     Path(task_id): Path<String>,
 ) -> Result<Json<ListFeedbackResponse>, FeedbackError> {
+    let scope = auth.scope_context();
+    if clearance::refuses(&scope, Right::FeedbackRead, &task_id) {
+        return Err(FeedbackError::Forbidden(task_id));
+    }
     let _task = tasks
-        .find_by_id(&task_id, &auth.scope_context())
+        .find_by_id(&task_id, &scope)
         .await?
         .ok_or_else(|| FeedbackError::TaskNotFound(task_id.clone()))?;
 
     let rows = feedback.list_for_task(&task_id).await?;
+    let mut gate = clearance::RecordGate::new(&scope, "feedback");
     let items = rows
         .iter()
+        .filter(|row| gate.admits(&row.feedback_id, row.label.get()))
         .map(to_response)
         .collect::<Result<Vec<_>, _>>()?;
     Ok(Json(ListFeedbackResponse { items }))
@@ -155,8 +162,12 @@ pub async fn list_all_feedback(
     let limit = query.limit.unwrap_or(DEFAULT_LIMIT).clamp(1, MAX_LIMIT);
     let offset = query.offset.unwrap_or(0).max(0);
 
+    let scope = auth.scope_context();
+    if clearance::refuses(&scope, Right::FeedbackRead, "feedback") {
+        return Err(FeedbackError::Forbidden("feedback".to_string()));
+    }
     let filter = FeedbackFilter {
-        scope: auth.scope_context(),
+        scope,
         workspace_id: query.workspace_id,
         repository_id: query.repository_id,
         task_id: query.task_id,

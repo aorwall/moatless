@@ -6,6 +6,7 @@ use super::{MemoryDao, PgMemoryDao};
 use crate::memory::models::{
     ChangedSince, ClaimOutcome, ListFilter, PutEntry, PutOutcome, ScopeRef, TtlChange, Writer,
 };
+use crate::record_access::StoredLabel;
 use crate::task::test_support::seed_bare_task;
 use moatless_types::memory::MemoryScope;
 
@@ -28,6 +29,7 @@ fn writer(task_id: &str) -> Writer {
         task_id: task_id.to_string(),
         loop_id: Some("loop-1".to_string()),
         user_id: "user-1".to_string(),
+        label: StoredLabel::unresolved(),
     }
 }
 
@@ -85,6 +87,7 @@ async fn the_creator_is_kept_when_another_task_updates_the_entry(pool: PgPool) {
         task_id: "task-2".to_string(),
         loop_id: None,
         user_id: "user-2".to_string(),
+        label: StoredLabel::unresolved(),
     };
     let row = written(&dao, &update).await;
     assert_eq!(row.updated_by_task_id.as_deref(), Some("task-2"));
@@ -370,4 +373,71 @@ async fn delete_removes_the_entry_and_its_history(pool: PgPool) {
         .await
         .expect("count");
     assert_eq!(events, 0);
+}
+
+fn labelled(task_id: &str, sealed_profile: Option<&str>) -> StoredLabel {
+    StoredLabel {
+        writer_task_id: Some(task_id.to_string()),
+        sealed_profile: sealed_profile.map(str::to_string),
+    }
+}
+
+/// Each write keeps the narrower of the entry's label and its own, and one
+/// Sealed on another profile is refused.
+#[sqlx::test]
+async fn an_entry_narrows_to_its_writers_labels(pool: PgPool) {
+    seed_bare_task(&pool, "task-sealed", "open").await;
+    seed_bare_task(&pool, "task-open", "open").await;
+    let dao = PgMemoryDao(pool);
+    let sealed = labelled("task-sealed", Some("prod"));
+    let mut put = entry("k", Some("s"), Some("v1"));
+    put.writer = Writer {
+        label: sealed.clone(),
+        ..writer("task-sealed")
+    };
+    assert_eq!(written(&dao, &put).await.label, sealed);
+
+    put.writer = Writer {
+        label: labelled("task-open", None),
+        ..writer("task-open")
+    };
+    let row = written(&dao, &put).await;
+    assert_eq!(row.label, labelled("task-open", Some("prod")));
+
+    put.writer = Writer {
+        label: labelled("task-open", Some("staging")),
+        ..writer("task-open")
+    };
+    assert!(matches!(
+        dao.put(&put).await.unwrap(),
+        PutOutcome::SealedElsewhere
+    ));
+
+    let appender = |label| Writer {
+        label,
+        ..writer("task-sealed")
+    };
+    let row = dao
+        .append(&row.entry_id, "more", &appender(sealed.clone()))
+        .await
+        .unwrap()
+        .expect("appended");
+    assert_eq!(row.label, sealed);
+    let refused = dao
+        .append(
+            &row.entry_id,
+            "more",
+            &appender(labelled("task-sealed", Some("staging"))),
+        )
+        .await
+        .unwrap();
+    assert!(refused.is_none());
+}
+
+#[sqlx::test]
+async fn a_write_with_no_resolved_label_stays_unresolved(pool: PgPool) {
+    seed_bare_task(&pool, "task-1", "open").await;
+    let dao = PgMemoryDao(pool);
+    let row = written(&dao, &entry("k", Some("s"), Some("v1"))).await;
+    assert_eq!(row.label, StoredLabel::unresolved());
 }

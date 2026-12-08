@@ -8,9 +8,17 @@ use crate::task::test_support::seed_bare_task;
 use moatless_api_schemas::artifact::RecordWriter;
 
 async fn reserve(dao: &PgArtifactDao, id: &str, slug: &str, title: &str) {
-    dao.reserve_version(id, "task-1", slug, title, "user-1")
-        .await
-        .expect("reserve");
+    dao.reserve_version(
+        id,
+        "task-1",
+        slug,
+        title,
+        "user-1",
+        &crate::record_access::StoredLabel::unresolved(),
+    )
+    .await
+    .expect("reserve")
+    .expect("reserved");
 }
 
 #[sqlx::test]
@@ -33,9 +41,11 @@ async fn reserving_an_artifact_creates_its_own_collection_which_its_task_takes_a
             &serde_json::json!({}),
             "user-1",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
 
     sqlx::query("DELETE FROM tasks WHERE task_id = 'task-1'")
         .execute(&pool)
@@ -78,9 +88,11 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
             &serde_json::json!({"ok": true}),
             "user-1",
             RecordWriter::Agent,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
 
     sqlx::query("DELETE FROM tasks WHERE task_id = 'task-1'")
         .execute(&pool)
@@ -112,9 +124,11 @@ async fn a_save_under_a_key_replaces_the_record_there(pool: PgPool) {
             &serde_json::json!({"n": 1}),
             "user-1",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
     let replaced = records
         .save_record(
             "art-a",
@@ -122,9 +136,11 @@ async fn a_save_under_a_key_replaces_the_record_there(pool: PgPool) {
             &serde_json::json!({"n": 2}),
             "user-2",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
     assert_eq!(replaced.created_at, first.created_at);
     assert_eq!(replaced.data, serde_json::json!({"n": 2}));
     assert_eq!(replaced.submitted_by, "user-2");
@@ -136,9 +152,11 @@ async fn a_save_under_a_key_replaces_the_record_there(pool: PgPool) {
                 &serde_json::json!({}),
                 "user-1",
                 RecordWriter::Page,
+                &crate::record_access::StoredLabel::unresolved(),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .expect("saved");
     }
 
     assert_eq!(
@@ -204,6 +222,7 @@ async fn an_insert_leaves_a_saved_record_alone_and_keeps_its_writer(pool: PgPool
             &serde_json::json!({"n": 1}),
             "user-1",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
         .unwrap()
@@ -216,6 +235,7 @@ async fn an_insert_leaves_a_saved_record_alone_and_keeps_its_writer(pool: PgPool
             &serde_json::json!({"n": 2}),
             "user-2",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
         .unwrap();
@@ -237,9 +257,11 @@ async fn an_insert_leaves_a_saved_record_alone_and_keeps_its_writer(pool: PgPool
             &serde_json::json!({}),
             "user-3",
             RecordWriter::Agent,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
     assert_eq!(agent.writer, RecordWriter::Agent);
     assert!(
         records
@@ -263,9 +285,11 @@ async fn a_conditional_write_keeps_the_owner_and_misses_a_record_that_changed(po
             &serde_json::json!({"n": 1}),
             "user-1",
             RecordWriter::Agent,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
 
     let updated = records
         .update_record(
@@ -324,9 +348,11 @@ async fn every_record_write_is_logged_in_order_and_the_log_keeps_the_latest(pool
             &serde_json::json!({}),
             "user-1",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
-        .unwrap();
+        .unwrap()
+        .expect("saved");
     records
         .insert_record(
             "art-a",
@@ -334,6 +360,7 @@ async fn every_record_write_is_logged_in_order_and_the_log_keeps_the_latest(pool
             &serde_json::json!({}),
             "user-1",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
         .unwrap();
@@ -349,6 +376,7 @@ async fn every_record_write_is_logged_in_order_and_the_log_keeps_the_latest(pool
             &serde_json::json!({}),
             "user-2",
             RecordWriter::Page,
+            &crate::record_access::StoredLabel::unresolved(),
         )
         .await
         .unwrap();
@@ -387,9 +415,11 @@ async fn every_record_write_is_logged_in_order_and_the_log_keeps_the_latest(pool
                 &serde_json::json!({}),
                 "user-1",
                 RecordWriter::Page,
+                &crate::record_access::StoredLabel::unresolved(),
             )
             .await
-            .unwrap();
+            .unwrap()
+            .expect("saved");
     }
     let (head, changes) = records.record_changes("art-a", 0).await.unwrap();
     assert_eq!(head, 4 + KEPT_CHANGES);

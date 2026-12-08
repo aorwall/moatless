@@ -20,7 +20,43 @@ impl moatless_core::http_auth::PreviewAccess for PgTaskDao {
     }
 }
 
+/// How long a Sandbox's reach may take to read on each of its requests; a
+/// timeout leaves it an empty reach (`moatless_core::clearance::read`).
+const MEMBERS_STATEMENT_TIMEOUT: &str = "2s";
+
 impl PgTaskDao {
+    /// The Tasks whose Sandbox is `sandbox_id`, and with `tree` every Task
+    /// they created through a `created_by` relation, ordered by id. Unscoped:
+    /// a Sandbox's reach, read for the caller holding its token.
+    pub(super) async fn members_of(
+        &self,
+        sandbox_id: &str,
+        tree: bool,
+    ) -> Result<Vec<String>, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+            .bind(MEMBERS_STATEMENT_TIMEOUT)
+            .execute(&mut *tx)
+            .await?;
+        // `UNION`, not `UNION ALL`: it ends the recursion on a relation cycle.
+        let members = sqlx::query_scalar(
+            "WITH RECURSIVE reach(task_id) AS (
+                 SELECT task_id FROM tasks WHERE sandbox_id = $1 OR task_id = $1
+                 UNION
+                 SELECT r.from_task_id FROM task_relations r
+                   JOIN reach ON r.to_task_id = reach.task_id
+                  WHERE $2 AND r.relation_type = 'created_by'
+             )
+             SELECT task_id FROM reach ORDER BY task_id",
+        )
+        .bind(sandbox_id)
+        .bind(tree)
+        .fetch_all(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(members)
+    }
+
     /// One Task under whichever rule `grant` states. `grant` must start at
     /// `$2`, since `task_id` takes `$1`; any other start binds the wrong
     /// positions.
@@ -48,8 +84,12 @@ impl PgTaskDao {
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .fetch_optional(&self.pool)
             .await?;
+        if row.is_some() {
+            moatless_core::clearance::log_unreached(ctx, "task", &[task_id]);
+        }
         row.map(Task::try_from).transpose()
     }
 
@@ -73,8 +113,12 @@ impl PgTaskDao {
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .fetch_optional(&self.pool)
             .await?;
+        if row.is_some() {
+            moatless_core::clearance::log_unreached(ctx, "task", &[task_id]);
+        }
         Ok(row.map(|row| row.status))
     }
 }
@@ -82,3 +126,7 @@ impl PgTaskDao {
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "access_dao_db_tests.rs"]
 mod access_dao_db_tests;
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "clearance_db_tests.rs"]
+mod clearance_db_tests;

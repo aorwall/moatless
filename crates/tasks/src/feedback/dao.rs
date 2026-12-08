@@ -53,8 +53,10 @@ impl FeedbackDao for PgFeedbackDao {
             r#"INSERT INTO feedback (
                 feedback_id, task_id, message_uuid, tool_use_id,
                 source, surface, category, comment, metadata, created_by, created_at,
-                status, status_note, status_updated_by, status_updated_at
-            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15)"#,
+                status, status_note, status_updated_by, status_updated_at,
+                writer_task_id, sealed_profile
+            ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15,
+                $16, $17)"#,
         )
         .bind(&row.feedback_id)
         .bind(&row.task_id)
@@ -71,6 +73,8 @@ impl FeedbackDao for PgFeedbackDao {
         .bind(&row.status_note)
         .bind(&row.status_updated_by)
         .bind(row.status_updated_at)
+        .bind(&row.label.writer_task_id)
+        .bind(&row.label.sealed_profile)
         .execute(&self.0)
         .await?;
         Ok(())
@@ -81,7 +85,8 @@ impl FeedbackDao for PgFeedbackDao {
             r#"SELECT
                 feedback_id, task_id, message_uuid, tool_use_id,
                 source, surface, category, comment, metadata, created_by, created_at,
-                status, status_note, status_updated_by, status_updated_at
+                status, status_note, status_updated_by, status_updated_at,
+                writer_task_id, sealed_profile
                FROM feedback
                WHERE feedback_id = $1"#,
         )
@@ -95,7 +100,8 @@ impl FeedbackDao for PgFeedbackDao {
             r#"SELECT
                 feedback_id, task_id, message_uuid, tool_use_id,
                 source, surface, category, comment, metadata, created_by, created_at,
-                status, status_note, status_updated_by, status_updated_at
+                status, status_note, status_updated_by, status_updated_at,
+                writer_task_id, sealed_profile
                FROM feedback
                WHERE task_id = $1
                ORDER BY created_at ASC, id ASC"#,
@@ -122,7 +128,8 @@ impl FeedbackDao for PgFeedbackDao {
             RETURNING
                 feedback_id, task_id, message_uuid, tool_use_id,
                 source, surface, category, comment, metadata, created_by, created_at,
-                status, status_note, status_updated_by, status_updated_at"#,
+                status, status_note, status_updated_by, status_updated_at,
+                writer_task_id, sealed_profile"#,
         )
         .bind(feedback_id)
         .bind(status)
@@ -193,6 +200,8 @@ impl FeedbackDao for PgFeedbackDao {
             task_description: Option<String>,
             repository_id: Option<String>,
             workspace_id: Option<String>,
+            #[sqlx(flatten)]
+            label: crate::record_access::StoredLabel,
         }
 
         impl FeedbackPageRow {
@@ -235,6 +244,7 @@ impl FeedbackDao for PgFeedbackDao {
                         status_note: self.status_note,
                         status_updated_by: self.status_updated_by,
                         status_updated_at: self.status_updated_at,
+                        label: self.label,
                     },
                     task_title,
                     repository_id: self.repository_id,
@@ -246,13 +256,16 @@ impl FeedbackDao for PgFeedbackDao {
             }
         }
 
-        // Access control reads the joined task: `feedback` has no scope
-        // columns of its own, so a row is readable exactly when its task is.
+        // Access control reads the joined task's audience: `feedback` has no
+        // scope columns of its own. A Sandbox also reads only the labels its
+        // clearance admits, never its reach: a triage bot reads others' items.
         //
         // `filtered` is the single source for both page and total, so they
         // can't drift under a filter change; `total LEFT JOIN page ON TRUE`
         // keeps the total available when the page is empty.
-        let access = moatless_core::db::access_control::access_filter(ScopedEntity::Task, "t.", 1);
+        let access =
+            moatless_core::db::access_control::audience_filter(ScopedEntity::Task, "t.", 1);
+        let label = moatless_core::db::access_control::label_filter("f.", access.next_param());
         let sql = format!(
             r#"WITH filtered AS (
                 SELECT
@@ -261,36 +274,40 @@ impl FeedbackDao for PgFeedbackDao {
                     f.created_by, f.created_at,
                     f.status, f.status_note, f.status_updated_by, f.status_updated_at,
                     t.name AS task_name, t.description AS task_description,
-                    t.repository_id, t.workspace_id
+                    t.repository_id, t.workspace_id,
+                    f.writer_task_id, f.sealed_profile
                 FROM feedback f
                 JOIN tasks t ON t.task_id = f.task_id
-                WHERE {}
-                  AND ($3::text IS NULL OR t.workspace_id = $3)
-                  AND ($4::text IS NULL OR t.repository_id = $4)
-                  AND ($5::text IS NULL OR f.task_id = $5)
-                  AND ($6::text IS NULL OR f.source = $6)
-                  AND ($7::text IS NULL OR f.surface = $7)
-                  AND ($8::text IS NULL OR f.category = $8)
-                  AND ($9::text IS NULL OR f.created_by = $9)
-                  AND ($10::timestamptz IS NULL OR f.created_at >= $10)
-                  AND ($11::text IS NULL OR f.status = $11)
+                WHERE {} AND {}
+                  AND ($5::text IS NULL OR t.workspace_id = $5)
+                  AND ($6::text IS NULL OR t.repository_id = $6)
+                  AND ($7::text IS NULL OR f.task_id = $7)
+                  AND ($8::text IS NULL OR f.source = $8)
+                  AND ($9::text IS NULL OR f.surface = $9)
+                  AND ($10::text IS NULL OR f.category = $10)
+                  AND ($11::text IS NULL OR f.created_by = $11)
+                  AND ($12::timestamptz IS NULL OR f.created_at >= $12)
+                  AND ($13::text IS NULL OR f.status = $13)
             ),
             total AS (SELECT COUNT(*) AS total_count FROM filtered),
             page AS (
                 SELECT * FROM filtered
                 ORDER BY created_at DESC, seq DESC
-                LIMIT $12 OFFSET $13
+                LIMIT $14 OFFSET $15
             )
             SELECT tot.total_count, p.*
             FROM total tot
             LEFT JOIN page p ON TRUE
             ORDER BY p.created_at DESC, p.seq DESC"#,
             access.sql(),
+            label.sql(),
         );
 
         let rows = sqlx::query_as::<_, FeedbackPageRow>(AssertSqlSafe(sql))
             .bind(filter.scope.is_admin)
             .bind(&filter.scope.user_id)
+            .bind(filter.scope.clearance.enforced_reach())
+            .bind(filter.scope.clearance.sealed_profile())
             .bind(&filter.workspace_id)
             .bind(&filter.repository_id)
             .bind(&filter.task_id)
@@ -307,10 +324,17 @@ impl FeedbackDao for PgFeedbackDao {
 
         let total = rows.first().map_or(0, |r| r.total_count);
         let mut items = Vec::with_capacity(rows.len());
+        let mut gate = moatless_core::clearance::RecordGate::new(&filter.scope, "feedback");
         for row in rows {
             if row.is_total_only() {
                 continue;
             }
+            // Logs what a log-only clearance would hide; the SQL already
+            // hid it from an enforced one.
+            gate.admits(
+                row.feedback_id.as_deref().unwrap_or_default(),
+                row.label.get(),
+            );
             let item = row.into_item().ok_or_else(|| {
                 sqlx::Error::Decode("feedback row has a NULL in a NOT NULL column".into())
             })?;
@@ -318,6 +342,25 @@ impl FeedbackDao for PgFeedbackDao {
         }
         Ok((items, total))
     }
+}
+
+/// Resolves the unresolved labels of the feedback left on the Task `task_id`
+/// to `profile`, and returns how many. A person's carries no writer.
+pub(crate) async fn label_written_by(
+    conn: &mut sqlx::PgConnection,
+    task_id: &str,
+    profile: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let labelled = sqlx::query(
+        "UPDATE feedback SET sealed_profile = $2, \
+             writer_task_id = CASE WHEN source = 'agent' THEN $1 END \
+         WHERE sealed_profile = '' AND task_id = $1",
+    )
+    .bind(task_id)
+    .bind(profile)
+    .execute(conn)
+    .await?;
+    Ok(labelled.rows_affected())
 }
 
 #[cfg(all(test, feature = "db-tests"))]

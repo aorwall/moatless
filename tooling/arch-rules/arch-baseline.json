@@ -48,6 +48,7 @@
   "duplicate-type-name::ErrorClass in moatless-sandbox, moatless-sandbox-runtime",
   "duplicate-type-name::Outcome in moatless-adapter-model, moatless-sandbox",
   "duplicate-type-name::SandboxError in moatless-sandbox, moatless-sandbox-runtime, moatless-types",
+  "floor-type-admission::moatless_types::access_control::SandboxClearance read by moatless-core",
   "floor-type-admission::moatless_types::adapter::SlackBlock read by moatless-adapter-slack",
   "floor-type-admission::moatless_types::adapter::SlackPlainText read by moatless-adapter-slack",
   "floor-type-admission::moatless_types::adapter::SlackRichTextElement read by moatless-adapter-slack",

@@ -57,6 +57,9 @@ pub struct Feedback {
     /// is untriaged.
     pub status_updated_by: Option<String>,
     pub status_updated_at: Option<DateTime<Utc>>,
+    /// The label of the Sandbox that submitted it.
+    #[sqlx(flatten)]
+    pub label: crate::record_access::StoredLabel,
 }
 
 /// A feedback row joined to its task, for the cross-task listing. The task

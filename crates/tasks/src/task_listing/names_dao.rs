@@ -12,8 +12,7 @@ pub(crate) async fn readable_names(
     viewer: &ScopeContext,
     task_ids: &[String],
 ) -> Result<HashMap<String, String>, sqlx::Error> {
-    // `$1` is the id set; the access filter binds `is_admin` then `user_id`
-    // from `$2`.
+    // `$1` is the id set; the access filter's parameters start at `$2`.
     let access = moatless_core::db::access_control::access_filter(ScopedEntity::Task, "", 2);
     let sql = format!(
         "SELECT task_id, name FROM tasks WHERE task_id = ANY($1) AND {}",
@@ -23,7 +22,10 @@ pub(crate) async fn readable_names(
         .bind(task_ids)
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
+        .bind(viewer.clearance.enforced_reach())
         .fetch_all(pool)
         .await?;
+    let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
+    moatless_core::clearance::log_unreached(viewer, "task_names", &ids);
     Ok(rows.into_iter().collect())
 }

@@ -3,7 +3,9 @@
 
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
-use sqlx::PgConnection;
+use sqlx::{AssertSqlSafe, PgConnection};
+
+use crate::record_access::{narrowable_sql, narrowed_sql};
 
 use super::models::{
     ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow, PutEntry, PutOutcome,
@@ -24,7 +26,8 @@ macro_rules! entry_columns {
              SELECT 1 FROM tasks t WHERE t.task_id = e.claimed_by_task_id AND t.status = 'open' \
          ) THEN e.claimed_by_task_id END AS claimed_by_task_id, \
          e.claim_expires_at, e.updated_by_task_id, e.created_by_task_id, \
-         e.created_by_loop_id, e.created_by_user_id, e.created_at, e.updated_at, \
+         e.created_by_loop_id, e.created_by_user_id, e.created_at, e.updated_at, e.writer_task_id, \
+         e.sealed_profile, \
          (e.stale_after_seconds IS NOT NULL AND COALESCE(e.verified_at, e.updated_at) \
              + (e.stale_after_seconds::double precision * interval '1 second') < now()) AS stale"
     };
@@ -81,6 +84,9 @@ pub trait MemoryDao: Send + Sync {
     async fn record_reads(&self, task_id: &str, reads: &[(String, i32)])
     -> Result<(), sqlx::Error>;
     /// Record an `append` event with `text`; the entry's version stays.
+    /// `None` when no entry carries `entry_id`, or when
+    /// [`crate::record_access::StoredLabel::narrowed`] refuses `writer`'s
+    /// label over the entry's.
     async fn append(
         &self,
         entry_id: &str,
@@ -199,11 +205,12 @@ async fn insert_new(
                entry_id, scope_kind, scope_id, key, summary, body, data, tags, citations,
                ttl_seconds, expires_at, stale_after_seconds,
                updated_by_task_id, updated_by_loop_id, updated_by_user_id,
-               created_by_task_id, created_by_loop_id, created_by_user_id
+               created_by_task_id, created_by_loop_id, created_by_user_id,
+               writer_task_id, sealed_profile
            ) VALUES (
                $1, $2, $3, $4, $5, $6, $7, $8, $9,
                $10, now() + ($10::double precision * interval '1 second'), $11,
-               $12, $13, $14, $12, $13, $14
+               $12, $13, $14, $12, $13, $14, $15, $16
            )
            ON CONFLICT (scope_kind, scope_id, key) DO NOTHING
            RETURNING entry_id"#,
@@ -222,22 +229,30 @@ async fn insert_new(
     .bind(&entry.writer.task_id)
     .bind(&entry.writer.loop_id)
     .bind(&entry.writer.user_id)
+    .bind(&entry.writer.label.writer_task_id)
+    .bind(&entry.writer.label.sealed_profile)
     .fetch_optional(conn)
     .await
 }
 
+/// Answers false, writing nothing, when [`StoredLabel::narrowed`] refuses
+/// the write's label over the entry's.
+///
+/// [`StoredLabel::narrowed`]: crate::record_access::StoredLabel::narrowed
 async fn update_existing(
     conn: &mut PgConnection,
     entry: &PutEntry,
     entry_id: &str,
     current_ttl: Option<i64>,
-) -> Result<(), sqlx::Error> {
+) -> Result<bool, sqlx::Error> {
     let ttl = match entry.ttl {
         TtlChange::Keep => current_ttl,
         TtlChange::Set(seconds) => Some(seconds),
         TtlChange::NoExpiry => None,
     };
-    sqlx::query(
+    let narrowed = narrowed_sql("", "$12::text", "$13::text");
+    let narrowable = narrowable_sql("", "$13::text");
+    let updated = sqlx::query(AssertSqlSafe(format!(
         r#"UPDATE memory_entries SET
                summary = COALESCE($2, summary),
                body = COALESCE($3, body),
@@ -251,9 +266,10 @@ async fn update_existing(
                updated_by_task_id = $9,
                updated_by_loop_id = $10,
                updated_by_user_id = $11,
+               {narrowed},
                updated_at = now()
-           WHERE entry_id = $1"#,
-    )
+           WHERE entry_id = $1 AND {narrowable}"#
+    )))
     .bind(entry_id)
     .bind(&entry.summary)
     .bind(&entry.body)
@@ -265,9 +281,11 @@ async fn update_existing(
     .bind(&entry.writer.task_id)
     .bind(&entry.writer.loop_id)
     .bind(&entry.writer.user_id)
+    .bind(&entry.writer.label.writer_task_id)
+    .bind(&entry.writer.label.sealed_profile)
     .execute(conn)
     .await?;
-    Ok(())
+    Ok(updated.rows_affected() > 0)
 }
 
 #[async_trait]
@@ -294,7 +312,9 @@ impl MemoryDao for PgMemoryDao {
                         current: Some(version),
                     });
                 }
-                update_existing(&mut tx, entry, &entry_id, current_ttl).await?;
+                if !update_existing(&mut tx, entry, &entry_id, current_ttl).await? {
+                    return Ok(PutOutcome::SealedElsewhere);
+                }
                 entry_id
             } else {
                 if entry.if_version.is_some_and(|v| v != 0) {
@@ -457,15 +477,20 @@ impl MemoryDao for PgMemoryDao {
         writer: &Writer,
     ) -> Result<Option<MemoryEntryRow>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let version: Option<i32> = sqlx::query_scalar(
+        let narrowed = narrowed_sql("", "$5::text", "$6::text");
+        let narrowable = narrowable_sql("", "$6::text");
+        let version: Option<i32> = sqlx::query_scalar(AssertSqlSafe(format!(
             r#"UPDATE memory_entries SET updated_at = now(), updated_by_task_id = $2,
-                   updated_by_loop_id = $3, updated_by_user_id = $4
-               WHERE entry_id = $1 RETURNING version"#,
-        )
+                   updated_by_loop_id = $3, updated_by_user_id = $4,
+                   {narrowed}
+               WHERE entry_id = $1 AND {narrowable} RETURNING version"#
+        )))
         .bind(entry_id)
         .bind(&writer.task_id)
         .bind(&writer.loop_id)
         .bind(&writer.user_id)
+        .bind(&writer.label.writer_task_id)
+        .bind(&writer.label.sealed_profile)
         .fetch_optional(&mut *tx)
         .await?;
         let Some(version) = version else {
@@ -621,6 +646,25 @@ impl MemoryDao for PgMemoryDao {
         .await?;
         Ok(())
     }
+}
+
+/// Resolves the unresolved labels of the entries the Task `task_id` last
+/// wrote to `profile`, and returns how many.
+pub(crate) async fn label_written_by(
+    conn: &mut PgConnection,
+    task_id: &str,
+    profile: Option<&str>,
+) -> Result<u64, sqlx::Error> {
+    let labelled = sqlx::query(
+        "UPDATE memory_entries SET sealed_profile = $2, \
+             writer_task_id = COALESCE(writer_task_id, $1) \
+         WHERE sealed_profile = '' AND COALESCE(updated_by_task_id, created_by_task_id) = $1",
+    )
+    .bind(task_id)
+    .bind(profile)
+    .execute(conn)
+    .await?;
+    Ok(labelled.rows_affected())
 }
 
 #[cfg(all(test, feature = "db-tests"))]

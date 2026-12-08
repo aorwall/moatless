@@ -353,6 +353,14 @@ pub const CONCERNS: &[Concern] = &[
     },
     // Writes `task_events` and reads `conversation_activities`, both owned
     // above; it holds no table of its own.
+    // Relabels rows of the record tables owned above; it holds no table.
+    Concern {
+        name: "record labels",
+        owner: "moatless-tasks",
+        roots: &["crates/tasks/src/record_access_dao"],
+        tables: &[],
+        slice: 9,
+    },
     Concern {
         name: "secret requests",
         owner: "moatless-tasks",

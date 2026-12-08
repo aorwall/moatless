@@ -91,6 +91,7 @@ pub(crate) async fn buckets(
         .bind(&window.time_zone)
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
+        .bind(viewer.clearance.enforced_reach())
         .fetch_all(pool)
         .await?;
 

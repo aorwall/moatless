@@ -59,6 +59,7 @@ impl Authentication {
             sessions: sessions.clone(),
             token_verifier: ports.token_verifier,
             sandbox_access: ports.sandbox_access,
+            sandbox_clearance: ports.sandbox_clearance,
             cache: cache.clone(),
             config: config.clone(),
         };

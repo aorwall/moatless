@@ -162,9 +162,10 @@ impl Artifacts {
         slug: &str,
         title: &str,
         created_by: &str,
-    ) -> Result<Reservation, sqlx::Error> {
+        label: &crate::record_access::StoredLabel,
+    ) -> Result<Option<Reservation>, sqlx::Error> {
         self.store
-            .reserve_version(new_artifact_id, task_id, slug, title, created_by)
+            .reserve_version(new_artifact_id, task_id, slug, title, created_by, label)
             .await
     }
 
@@ -226,10 +227,11 @@ impl Artifacts {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
-    ) -> Result<Record, sqlx::Error> {
+        label: &crate::record_access::StoredLabel,
+    ) -> Result<Option<Record>, sqlx::Error> {
         self.records
             .store
-            .save_record(collection_id, key, data, submitted_by, writer)
+            .save_record(collection_id, key, data, submitted_by, writer, label)
             .await
     }
 
@@ -241,10 +243,11 @@ impl Artifacts {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
+        label: &crate::record_access::StoredLabel,
     ) -> Result<Option<Record>, sqlx::Error> {
         self.records
             .store
-            .insert_record(collection_id, key, data, submitted_by, writer)
+            .insert_record(collection_id, key, data, submitted_by, writer, label)
             .await
     }
 

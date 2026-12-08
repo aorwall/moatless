@@ -873,9 +873,15 @@ The task's side of who may read or drive it: for each right, `owner` or
 _Avoid_: visibility (the stored field the audience is read from today)
 
 **Clearance**:
-The reader's side of who may read or drive a task: for a person it comes from
-their Access policy, for a sandbox it is its Task access. A task is reachable
-when its audience admits the reader and their clearance covers its access.
+Which rows a reader may read (`ScopeContext::clearance`). A person's narrows
+nothing. A Sandbox's is its isolation class and its reach: the Tasks it runs,
+and every Task they created when its `tasks.read` lever is `tree`. It reads a
+Task within its reach, and a record by its **Isolation label**: a Trusted one
+always, a Sealed one only from a Sandbox Sealed on the same profile with its
+writer, if a Task, in reach, and an unresolved one never. A Sandbox whose access
+or reach could not be read reads no Sealed row. The data gate only logs for now
+(`gate = "data"`).
+_Avoid_: permission level, access level
 
 **Operation**:
 One thing a task attempts, from the closed list `moatless_access::Operation`:
@@ -883,6 +889,15 @@ a source-control proxy, a service proxy, a model call, a read or drive of a
 task, creating one, answering a message, a new outward message, memory
 at a scope, a record no task owns, or a credential.
 _Avoid_: action, capability
+
+**Isolation label**:
+The writer's task id and `sealed_profile` stored on each **Memory entry**,
+**Artifact**, **Artifact record** and feedback: NULL for Trusted, a profile for
+Sealed on it, and `''` for unresolved, which no Sandbox reads until the startup
+backfill resolves it. A write only narrows it. A person's write has no writer
+and takes the isolation of the Task it goes through, or Trusted when its scope
+has no Workspace.
+_Avoid_: access hash, tag
 
 **Sandbox listener**:
 The backend's HTTP port for a sandbox's task token alone (`SANDBOX_API_PORT`),

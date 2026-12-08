@@ -1,7 +1,7 @@
 //! PostgreSQL tests for the feedback store.
 
 use chrono::Utc;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Clearance, Isolation, SandboxClearance, ScopeContext};
 use moatless_workspaces::test_support::make_repository_row;
 use sqlx::PgPool;
 
@@ -9,6 +9,7 @@ use crate::activities::mapping::ConversationWrite;
 use crate::feedback::dao::{FeedbackDao, PgFeedbackDao};
 use crate::feedback::models::{Feedback, FeedbackFilter};
 use crate::message::test_support as message_fixtures;
+use crate::record_access::StoredLabel;
 use crate::task::test_support::make_task_row;
 
 const USER: &str = "user-1";
@@ -114,6 +115,7 @@ fn sample(feedback_id: &str, task_id: &str, surface: &str) -> Feedback {
         status_note: None,
         status_updated_by: None,
         status_updated_at: None,
+        label: StoredLabel::unresolved(),
     }
 }
 
@@ -454,4 +456,131 @@ async fn latest_activity_is_none_for_a_task_with_no_messages(pool: PgPool) {
     let dao = PgFeedbackDao(pool);
 
     assert!(dao.latest_activity("task-A").await.unwrap().is_none());
+}
+
+/// The owner's enforced Sandbox, isolated as `isolation` and reaching `task-a`.
+fn sandbox(isolation: Isolation) -> ScopeContext {
+    user_scope(USER).with_clearance(Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "sbx-a".to_string(),
+        isolation,
+        reach: Some(std::sync::Arc::from(vec!["task-a".to_string()])),
+        feedback_read: true,
+        enforced: true,
+    }))
+}
+
+fn prod() -> Isolation {
+    Isolation::Sealed {
+        profile: "prod".to_string(),
+    }
+}
+
+#[sqlx::test]
+async fn a_sandbox_lists_trusted_feedback_and_sealed_feedback_from_its_reach_or_a_person(
+    pool: PgPool,
+) {
+    seed_task(&pool, "task-a", "repo-1", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-b", "repo-2", KEEP_FIXTURE_WORKSPACE).await;
+    let dao = PgFeedbackDao(pool.clone());
+    let label = |task: &str, isolation: &Isolation| {
+        StoredLabel::written_by(&sandbox(isolation.clone()).clearance, task)
+    };
+    for (id, task, label) in [
+        ("fb-a-sealed", "task-a", label("task-a", &prod())),
+        ("fb-b-sealed", "task-b", label("task-b", &prod())),
+        (
+            "fb-b-trusted",
+            "task-b",
+            label("task-b", &Isolation::Trusted),
+        ),
+        ("fb-b-unresolved", "task-b", StoredLabel::unresolved()),
+        ("fb-b-person", "task-b", StoredLabel::of(&prod(), None)),
+    ] {
+        dao.insert(&Feedback {
+            label,
+            ..sample(id, task, "task")
+        })
+        .await
+        .unwrap();
+    }
+
+    let read = |scope| {
+        let dao = PgFeedbackDao(pool.clone());
+        async move {
+            let (items, total) = dao
+                .list(&FeedbackFilter { scope, ..filter() })
+                .await
+                .unwrap();
+            let mut ids: Vec<String> = items.into_iter().map(|i| i.feedback.feedback_id).collect();
+            ids.sort();
+            (ids, total)
+        }
+    };
+    assert_eq!(
+        read(sandbox(prod())).await,
+        (
+            vec![
+                "fb-a-sealed".to_string(),
+                "fb-b-person".to_string(),
+                "fb-b-trusted".to_string()
+            ],
+            3
+        )
+    );
+    assert_eq!(
+        read(sandbox(Isolation::Trusted)).await,
+        (vec!["fb-b-trusted".to_string()], 1)
+    );
+    assert_eq!(read(user_scope(USER)).await.1, 5);
+}
+
+/// A child of a sealed parent runs on its own Workspace's profile, so it may be
+/// trusted. Even reaching the parent's tree, it reads no sealed row of the
+/// parent's, while a sealed child on the parent's profile does.
+#[sqlx::test]
+async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
+    seed_task(&pool, "task-parent", "repo-1", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-child", "repo-2", KEEP_FIXTURE_WORKSPACE).await;
+    let dao = PgFeedbackDao(pool.clone());
+    let parent = user_scope(USER).with_clearance(Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "sbx-parent".to_string(),
+        isolation: prod(),
+        reach: Some(std::sync::Arc::from(vec!["task-parent".to_string()])),
+        feedback_read: true,
+        enforced: true,
+    }));
+    dao.insert(&Feedback {
+        label: StoredLabel::written_by(&parent.clearance, "task-parent"),
+        ..sample("fb-parent", "task-parent", "task")
+    })
+    .await
+    .unwrap();
+
+    let child = |isolation: Isolation| {
+        user_scope(USER).with_clearance(Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "sbx-child".to_string(),
+            isolation,
+            reach: Some(std::sync::Arc::from(vec![
+                "task-child".to_string(),
+                "task-parent".to_string(),
+            ])),
+            feedback_read: true,
+            enforced: true,
+        }))
+    };
+    let listed = |scope| {
+        let dao = PgFeedbackDao(pool.clone());
+        async move {
+            let (items, _) = dao
+                .list(&FeedbackFilter { scope, ..filter() })
+                .await
+                .unwrap();
+            items
+                .into_iter()
+                .map(|i| i.feedback.feedback_id)
+                .collect::<Vec<_>>()
+        }
+    };
+    assert!(listed(child(Isolation::Trusted)).await.is_empty());
+    assert_eq!(listed(child(prod())).await, ["fb-parent"]);
 }

@@ -66,6 +66,8 @@ pub struct SandboxAuthorizer {
     /// Where a granted call's decision-log line goes; `None` logs nothing, as
     /// with no sealed profile.
     accesses: Option<Arc<SandboxAccesses>>,
+    /// What a Sandbox caller's clearance is read from; `None` gives none.
+    clearance: Option<Arc<SandboxAccesses>>,
 }
 
 /// What a bearer token is verified by.
@@ -90,12 +92,19 @@ impl SandboxAuthorizer {
             tasks,
             users,
             accesses: None,
+            clearance: None,
         }
     }
 
     /// Log each granted call's [`moatless_access::decide`] verdict to `accesses`.
     pub(crate) fn with_access(mut self, accesses: Option<Arc<SandboxAccesses>>) -> Self {
         self.accesses = accesses;
+        self
+    }
+
+    /// Read each Sandbox caller's clearance from `accesses`.
+    pub(crate) fn with_clearance(mut self, accesses: Arc<SandboxAccesses>) -> Self {
+        self.clearance = Some(accesses);
         self
     }
 
@@ -111,6 +120,7 @@ impl SandboxAuthorizer {
             tasks,
             users,
             accesses: None,
+            clearance: None,
         }
     }
 
@@ -446,10 +456,12 @@ impl SandboxAuthorizer {
             .user_id
             .parse::<uuid::Uuid>()
             .map_err(|_| Status::unauthenticated("Invalid user id in token"))?;
-        Ok(ScopeContext::new(
-            claims.user_id.clone(),
-            self.user_is_admin(&user_uuid).await,
-        ))
+        let ctx = ScopeContext::new(claims.user_id.clone(), self.user_is_admin(&user_uuid).await);
+        let (Some(accesses), Some(sandbox_id)) = (&self.clearance, claims.sandbox_id.as_deref())
+        else {
+            return Ok(ctx);
+        };
+        Ok(ctx.with_clearance(moatless_core::clearance::read(accesses.as_ref(), sandbox_id).await))
     }
 
     /// Platform-admin check for the control gate. Missing repo or a lookup

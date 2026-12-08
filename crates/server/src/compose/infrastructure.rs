@@ -305,17 +305,20 @@ pub fn grpc_service(
         }
     });
 
+    let accesses = crate::sandbox_access::SandboxAccesses::new(
+        &config.sandbox.profiles,
+        ports.sandbox_graph.sandbox_ingress(),
+        ports.workspace_resolver.clone(),
+        ports.task_graph.task_accesses(),
+        ports.task_reader.clone(),
+    );
     let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::new(
         ports.sandbox_callers.clone(),
         tasks.clone(),
         users.clone(),
     )
-    .with_access(crate::sandbox_access::SandboxAccesses::new(
-        &config.sandbox.profiles,
-        ports.sandbox_graph.sandbox_ingress(),
-        ports.workspace_resolver.clone(),
-        ports.task_graph.task_accesses(),
-    ));
+    .with_access(accesses.gated())
+    .with_clearance(accesses);
 
     BackendSandboxServiceImpl {
         events: Some(event_publisher),

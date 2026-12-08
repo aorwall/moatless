@@ -25,6 +25,7 @@ fn record(key: &str, submitted_by: &str, writer: RecordWriter) -> Record {
         writer,
         created_at: Utc::now(),
         updated_at: Utc::now(),
+        label: crate::record_access::StoredLabel::unresolved(),
     }
 }
 

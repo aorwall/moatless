@@ -117,6 +117,131 @@ impl ScopedResource {
 pub struct ScopeContext {
     pub user_id: String,
     pub is_admin: bool,
+    pub clearance: Clearance,
+}
+
+/// What a Sandbox caller reads beside the audience its filters test.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub enum Clearance {
+    /// A person, or the system: the audience alone decides.
+    #[default]
+    Unnarrowed,
+    /// A Sandbox, narrowed to its reach and to records its isolation reads.
+    Sandbox(SandboxClearance),
+}
+
+/// A Sandbox's clearance, taken from its Task's access.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SandboxClearance {
+    pub sandbox_id: String,
+    pub isolation: Isolation,
+    /// The Tasks it reads: its Members, plus their descendants once an access
+    /// can read its tree. `None` when they could not be read: it then reads
+    /// no row, and logs one `reach_unavailable` line rather than one per row.
+    pub reach: Option<std::sync::Arc<[String]>>,
+    /// Whether its access grants `feedback.read`.
+    pub feedback_read: bool,
+    /// False while the data gate only logs what it would hide.
+    pub enforced: bool,
+}
+
+/// The `sealed_profile` of a row whose label is not resolved yet.
+///
+/// A replica predating labels wrote it, or a writer whose access could not
+/// be read. No Sandbox reads it, and config refuses a profile with this name.
+pub const UNRESOLVED_PROFILE: &str = "";
+
+/// A Task's isolation class, which labels every record it writes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Isolation {
+    Trusted,
+    /// Its records are read only from a Sandbox on the same `profile`.
+    Sealed {
+        profile: String,
+    },
+    /// Its access could not be read. It reads no Sealed row, and labels what
+    /// it writes [`UNRESOLVED_PROFILE`].
+    Unknown,
+}
+
+impl Isolation {
+    /// The class the decision log names.
+    pub fn class(&self) -> &'static str {
+        match self {
+            Self::Trusted => "trusted",
+            Self::Sealed { .. } => "sealed",
+            Self::Unknown => "unknown",
+        }
+    }
+
+    /// The profile whose Sealed rows it reads: `None` unless Sealed.
+    pub fn profile(&self) -> Option<&str> {
+        match self {
+            Self::Sealed { profile } => Some(profile),
+            Self::Trusted | Self::Unknown => None,
+        }
+    }
+
+    /// The `sealed_profile` a record it writes stores.
+    pub fn label_profile(&self) -> Option<&str> {
+        match self {
+            Self::Trusted => None,
+            Self::Sealed { profile } => Some(profile),
+            Self::Unknown => Some(UNRESOLVED_PROFILE),
+        }
+    }
+}
+
+/// The label a record stores for whoever wrote it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct RecordLabel<'a> {
+    /// `None` for a person's write, which carries its scope's isolation.
+    pub writer_task_id: Option<&'a str>,
+    /// `None` for Trusted, a profile for Sealed on it, and
+    /// [`UNRESOLVED_PROFILE`] for a label no Sandbox reads.
+    pub sealed_profile: Option<&'a str>,
+}
+
+impl Clearance {
+    /// The Task ids a scoped query binds: `None` reads every Task the
+    /// audience reads, as a person and a log-only Sandbox do. An enforced
+    /// Sandbox whose reach is unavailable binds none.
+    pub fn enforced_reach(&self) -> Option<&[String]> {
+        match self {
+            Self::Sandbox(sandbox) if sandbox.enforced => {
+                Some(sandbox.reach.as_deref().unwrap_or_default())
+            }
+            _ => None,
+        }
+    }
+
+    /// The profile of a Sealed Sandbox, whose Sealed records it reads.
+    pub fn sealed_profile(&self) -> Option<&str> {
+        match self {
+            Self::Sandbox(sandbox) => sandbox.isolation.profile(),
+            Self::Unnarrowed => None,
+        }
+    }
+
+    /// The Sandbox clearance whose hidden rows the data gate logs.
+    pub fn logged(&self) -> Option<&SandboxClearance> {
+        match self {
+            Self::Sandbox(sandbox) if !sandbox.enforced => Some(sandbox),
+            _ => None,
+        }
+    }
+
+    /// The label a record this caller writes as `writer_task_id` stores:
+    /// `None` for a person or the system.
+    pub fn label<'a>(&'a self, writer_task_id: &'a str) -> Option<RecordLabel<'a>> {
+        match self {
+            Self::Unnarrowed => None,
+            Self::Sandbox(sandbox) => Some(RecordLabel {
+                writer_task_id: Some(writer_task_id),
+                sealed_profile: sandbox.isolation.label_profile(),
+            }),
+        }
+    }
 }
 
 impl ScopeContext {
@@ -133,6 +258,7 @@ impl ScopeContext {
         Self {
             user_id: Self::SYSTEM_USER_ID.to_string(),
             is_admin: true,
+            clearance: Clearance::Unnarrowed,
         }
     }
 
@@ -141,7 +267,20 @@ impl ScopeContext {
         Self {
             user_id: user_id.into(),
             is_admin,
+            clearance: Clearance::Unnarrowed,
         }
+    }
+
+    /// The same caller, narrowed to `clearance`. An enforced Sandbox
+    /// clearance also drops `is_admin`: a driver's role never reaches a
+    /// Sandbox.
+    #[must_use]
+    pub fn with_clearance(mut self, clearance: Clearance) -> Self {
+        if clearance.enforced_reach().is_some() {
+            self.is_admin = false;
+        }
+        self.clearance = clearance;
+        self
     }
 
     /// Non-admin context for `user_id`.
@@ -351,6 +490,72 @@ pub enum AccessControlError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn sandbox(enforced: bool) -> Clearance {
+        Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "sbx".to_string(),
+            isolation: Isolation::Sealed {
+                profile: "p".to_string(),
+            },
+            reach: Some(std::sync::Arc::from(vec!["own".to_string()])),
+            feedback_read: false,
+            enforced,
+        })
+    }
+
+    #[test]
+    fn only_an_enforced_sandbox_clearance_binds_its_reach() {
+        assert_eq!(Clearance::Unnarrowed.enforced_reach(), None);
+        assert_eq!(sandbox(false).enforced_reach(), None);
+        assert_eq!(
+            sandbox(true).enforced_reach(),
+            Some(&["own".to_string()][..])
+        );
+        assert!(sandbox(false).logged().is_some());
+        assert!(sandbox(true).logged().is_none());
+    }
+
+    #[test]
+    fn only_a_sandbox_labels_what_it_writes() {
+        assert_eq!(Clearance::Unnarrowed.label("own"), None);
+        assert_eq!(
+            sandbox(false).label("own"),
+            Some(RecordLabel {
+                writer_task_id: Some("own"),
+                sealed_profile: Some("p"),
+            })
+        );
+    }
+
+    #[test]
+    fn an_unknown_sandbox_labels_unresolved_and_an_unread_reach_binds_no_task() {
+        let Clearance::Sandbox(mut unknown) = sandbox(true) else {
+            unreachable!()
+        };
+        unknown.isolation = Isolation::Unknown;
+        unknown.reach = None;
+        let unknown = Clearance::Sandbox(unknown);
+        assert_eq!(unknown.sealed_profile(), None);
+        assert_eq!(
+            unknown.label("own").map(|l| l.sealed_profile),
+            Some(Some(UNRESOLVED_PROFILE))
+        );
+        assert_eq!(unknown.enforced_reach(), Some(&[][..]));
+    }
+
+    #[test]
+    fn an_enforced_sandbox_clearance_drops_the_drivers_admin_role() {
+        assert!(
+            !ScopeContext::admin("a")
+                .with_clearance(sandbox(true))
+                .is_admin
+        );
+        assert!(
+            ScopeContext::admin("a")
+                .with_clearance(sandbox(false))
+                .is_admin
+        );
+    }
 
     #[test]
     fn scope_serde_roundtrip() {

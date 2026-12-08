@@ -16,6 +16,8 @@ pub struct AuthenticationPorts {
     pub preview_access: Arc<dyn PreviewAccess>,
     pub token_verifier: Arc<dyn UserTokenVerifier>,
     pub sandbox_access: Option<Arc<dyn SandboxAccessReader>>,
+    /// What a Sandbox caller's clearance is read from, in any deployment.
+    pub sandbox_clearance: Option<Arc<dyn SandboxAccessReader>>,
     /// The process's one [`super::access::UserAccess`], shared with
     /// [`crate::ports::UserDirectory`] so both read one cache.
     pub user_access: Arc<super::access::UserAccess>,

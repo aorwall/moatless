@@ -6,14 +6,15 @@ use sqlx::AssertSqlSafe;
 use sqlx::PgConnection;
 
 use super::models::{CollectionRow, Record};
+use crate::record_access::{StoredLabel, narrowable_sql, narrowed_sql};
 use moatless_api_schemas::artifact::RecordWriter;
 use moatless_core::db::DbPool;
 
 /// The `collection_records` columns a [`Record`] reads, named rather than `*`:
 /// a migration adding a column changes `*`'s result type under a replica's
 /// cached plans.
-const RECORD_COLUMNS: &str =
-    "collection_id, key, data, submitted_by, writer, created_at, updated_at";
+const RECORD_COLUMNS: &str = "collection_id, key, data, submitted_by, writer, created_at, \
+    updated_at, writer_task_id, sealed_profile";
 
 /// DAO trait for record collections and their records. Callers check access
 /// first: a collection carries its scope, not who may read it.
@@ -47,6 +48,10 @@ pub trait RecordDao: Send + Sync {
     ) -> Result<Vec<CollectionRow>, sqlx::Error>;
     /// Save `data` under `key`, replacing the record already there but
     /// keeping its `created_at`.
+    ///
+    /// The record carries `label`: on an Artifact that is the Artifact's,
+    /// whoever wrote through its page. Over a record already there it takes
+    /// [`StoredLabel::narrowed`], and answers `None` when that refuses.
     async fn save_record(
         &self,
         collection_id: &str,
@@ -54,7 +59,8 @@ pub trait RecordDao: Send + Sync {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
-    ) -> Result<Record, sqlx::Error>;
+        label: &StoredLabel,
+    ) -> Result<Option<Record>, sqlx::Error>;
     /// Save `data` under `key` only when no record is there, answering `None`
     /// when one is.
     async fn insert_record(
@@ -64,6 +70,7 @@ pub trait RecordDao: Send + Sync {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
+        label: &StoredLabel,
     ) -> Result<Option<Record>, sqlx::Error>;
     /// Replace the data of the record under `key` while it is still as it was
     /// at `stored_at`, its `updated_at`, keeping its `submitted_by` and
@@ -245,17 +252,24 @@ impl RecordDao for PgRecordDao {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
-    ) -> Result<Record, sqlx::Error> {
+        label: &StoredLabel,
+    ) -> Result<Option<Record>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
+        let narrowed = narrowed_sql("collection_records.", "$6::text", "$7::text");
+        let narrowable = narrowable_sql("collection_records.", "$7::text");
         let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
-            r#"INSERT INTO collection_records (collection_id, key, data, submitted_by, writer)
-               VALUES ($1, $2, $3, $4, $5)
+            r#"INSERT INTO collection_records
+                   (collection_id, key, data, submitted_by, writer,
+                    writer_task_id, sealed_profile)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
                ON CONFLICT (collection_id, key)
                DO UPDATE SET data = EXCLUDED.data,
                              submitted_by = EXCLUDED.submitted_by,
                              writer = EXCLUDED.writer,
+                             {narrowed},
                              updated_at = now()
+               WHERE {narrowable}
                RETURNING {RECORD_COLUMNS}"#
         )))
         .bind(collection_id)
@@ -263,9 +277,13 @@ impl RecordDao for PgRecordDao {
         .bind(data)
         .bind(submitted_by)
         .bind(writer.as_str())
-        .fetch_one(&mut *tx)
+        .bind(&label.writer_task_id)
+        .bind(&label.sealed_profile)
+        .fetch_optional(&mut *tx)
         .await?;
-        tx.commit().await?;
+        if record.is_some() {
+            tx.commit().await?;
+        }
         Ok(record)
     }
 
@@ -276,12 +294,15 @@ impl RecordDao for PgRecordDao {
         data: &serde_json::Value,
         submitted_by: &str,
         writer: RecordWriter,
+        label: &StoredLabel,
     ) -> Result<Option<Record>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
         log_change(&mut tx, collection_id, key).await?;
         let record = sqlx::query_as::<_, Record>(AssertSqlSafe(format!(
-            r#"INSERT INTO collection_records (collection_id, key, data, submitted_by, writer)
-               VALUES ($1, $2, $3, $4, $5)
+            r#"INSERT INTO collection_records
+                   (collection_id, key, data, submitted_by, writer,
+                    writer_task_id, sealed_profile)
+               VALUES ($1, $2, $3, $4, $5, $6, $7)
                ON CONFLICT (collection_id, key) DO NOTHING
                RETURNING {RECORD_COLUMNS}"#
         )))
@@ -290,6 +311,8 @@ impl RecordDao for PgRecordDao {
         .bind(data)
         .bind(submitted_by)
         .bind(writer.as_str())
+        .bind(&label.writer_task_id)
+        .bind(&label.sealed_profile)
         .fetch_optional(&mut *tx)
         .await?;
         if record.is_some() {
@@ -473,6 +496,21 @@ impl RecordDao for PgRecordDao {
         .await?;
         Ok((head, changes))
     }
+}
+
+/// Gives each unresolved page record its Artifact's resolved label, and
+/// returns how many it labelled. Run it after the Artifacts are resolved.
+pub(crate) async fn label_from_artifacts(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
+    let labelled = sqlx::query(
+        "UPDATE collection_records r SET writer_task_id = a.writer_task_id, \
+             sealed_profile = a.sealed_profile \
+         FROM record_collections c JOIN task_artifacts a ON a.artifact_id = c.artifact_id \
+         WHERE r.sealed_profile = '' AND a.sealed_profile IS DISTINCT FROM '' \
+           AND c.collection_id = r.collection_id",
+    )
+    .execute(conn)
+    .await?;
+    Ok(labelled.rows_affected())
 }
 
 #[cfg(all(test, feature = "db-tests"))]

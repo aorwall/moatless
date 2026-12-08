@@ -124,6 +124,7 @@ pub(crate) async fn search(
     let result = sqlx::query_as::<_, TaskMatch>(AssertSqlSafe(sql))
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
+        .bind(viewer.clearance.enforced_reach())
         .bind(format!("%{}%", escape_like(query)))
         .bind(limit)
         .fetch_all(&mut *tx)
@@ -136,5 +137,7 @@ pub(crate) async fn search(
     }
     let rows = result?;
     tx.commit().await?;
+    let ids: Vec<&str> = rows.iter().map(|m| m.task_id.as_str()).collect();
+    moatless_core::clearance::log_unreached(viewer, "task_search", &ids);
     Ok(rows)
 }

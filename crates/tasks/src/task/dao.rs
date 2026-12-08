@@ -94,6 +94,10 @@ pub(crate) trait TaskDao: Send + Sync {
         task_id: &str,
         ctx: &ScopeContext,
     ) -> Result<Option<Task>, sqlx::Error>;
+    /// See [`super::stored_access_dao::of_task`].
+    async fn stored_access(&self, task_id: &str) -> Result<Option<serde_json::Value>, sqlx::Error>;
+    /// See [`moatless_ports::task::TaskReader::sandbox_members`].
+    async fn sandbox_members(&self, sandbox: &str, tree: bool) -> Result<Vec<String>, sqlx::Error>;
     /// Find by `task_id`, scoped to the `owner_filter` rule.
     async fn find_owned_by_id(
         &self,
@@ -376,6 +380,14 @@ impl TaskDao for PgTaskDao {
         self.find_under(task_id, ctx, &write).await
     }
 
+    async fn stored_access(&self, task_id: &str) -> Result<Option<serde_json::Value>, sqlx::Error> {
+        super::stored_access_dao::of_task(&self.pool, task_id).await
+    }
+
+    async fn sandbox_members(&self, sandbox: &str, tree: bool) -> Result<Vec<String>, sqlx::Error> {
+        self.members_of(sandbox, tree).await
+    }
+
     async fn find_owned_by_id(
         &self,
         task_id: &str,
@@ -548,13 +560,14 @@ impl TaskDao for PgTaskDao {
         task_id: &str,
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
+        moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
         // `status`, the empty conversation and the owner rule are all in this
         // one `WHERE`, so a Task that became usable between the caller's read
         // and this call is not deleted by a decision that has gone stale.
         let ctrl = moatless_core::db::access_control::owner_filter(ScopedEntity::Task, "", 2);
         let sql = format!(
             "DELETE FROM tasks \
-             WHERE task_id = $1 AND status = $4 AND {} \
+             WHERE task_id = $1 AND status = $5 AND {} \
                AND NOT EXISTS (SELECT 1 FROM conversation_messages WHERE task_id = $1) \
              RETURNING task_id, sandbox_id",
             ctrl.sql()
@@ -565,6 +578,7 @@ impl TaskDao for PgTaskDao {
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .bind(TaskStatus::Error.as_str())
             .fetch_optional(&mut *tx)
             .await?;
@@ -747,35 +761,35 @@ impl TaskDao for PgTaskDao {
                     t.memory_preload, t.agent_properties
                 FROM tasks t
                 WHERE {}
-                  AND ($3::text IS NULL OR t.status = $3)
-                  AND ($10::text IS NULL OR t.status != $10)
-                  AND ($4::text IS NULL OR t.repository_id = $4)
-                  AND ($5::text IS NULL OR t.created_by = $5)
-                  AND ($6::text IS NULL OR EXISTS (
+                  AND ($4::text IS NULL OR t.status = $4)
+                  AND ($11::text IS NULL OR t.status != $11)
+                  AND ($5::text IS NULL OR t.repository_id = $5)
+                  AND ($6::text IS NULL OR t.created_by = $6)
+                  AND ($7::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_tags tt
                       JOIN tags tg ON tg.tag_id = tt.tag_id
                       WHERE tt.task_id = t.task_id
-                        AND tg.name = $6
+                        AND tg.name = $7
                   ))
                   -- Both parent edges: a fork shows up under the Task it was
                   -- branched off, exactly as a child shows up under its creator.
-                  AND ($7::text IS NULL OR EXISTS (
+                  AND ($8::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_relations tr
                       WHERE tr.from_task_id = t.task_id
-                        AND tr.relation_type = ANY($12)
-                        AND tr.to_task_id = $7
+                        AND tr.relation_type = ANY($13)
+                        AND tr.to_task_id = $8
                   ))
-                  AND ($11::text IS NULL OR EXISTS (
+                  AND ($12::text IS NULL OR EXISTS (
                       SELECT 1 FROM task_follows tf
                       WHERE tf.task_id = t.task_id
-                        AND tf.user_id = $11
+                        AND tf.user_id = $12
                   ))
             ),
             total AS (SELECT COUNT(*) AS total_count FROM filtered),
             page AS (
                 SELECT * FROM filtered
                 ORDER BY updated_at DESC NULLS LAST
-                LIMIT $8 OFFSET $9
+                LIMIT $9 OFFSET $10
             )
             SELECT tot.total_count, p.*
             FROM total tot
@@ -786,6 +800,7 @@ impl TaskDao for PgTaskDao {
         let rows = sqlx::query_as::<_, TaskPageRow>(AssertSqlSafe(sql))
             .bind(filter.scope.is_admin)
             .bind(&filter.scope.user_id)
+            .bind(filter.scope.clearance.enforced_reach())
             .bind(filter.status.map(TaskStatus::as_str))
             .bind(&filter.repository_id)
             .bind(&filter.created_by)
@@ -820,6 +835,8 @@ impl TaskDao for PgTaskDao {
                 )
             })?);
         }
+        let ids: Vec<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
+        moatless_core::clearance::log_unreached(&filter.scope, "task_list", &ids);
 
         Ok((tasks, total))
     }
@@ -830,6 +847,7 @@ impl TaskDao for PgTaskDao {
         patch: &TaskPatch,
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
+        moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
         // Per-field UPDATE statements (type safety), each scoped by one filter:
         // `owner_filter` when the patch carries an owner-only field, so a
         // mixed patch cannot land its other fields without it.
@@ -856,6 +874,7 @@ impl TaskDao for PgTaskDao {
                     .bind($value)
                     .bind(ctx.is_admin)
                     .bind(&ctx.user_id)
+                    .bind(ctx.clearance.enforced_reach())
                     .execute(&mut *tx)
                     .await?;
                 if first_affected.is_none() {
@@ -949,6 +968,7 @@ impl TaskDao for PgTaskDao {
         new_status: TaskStatus,
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
+        moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
         let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Task, "", 3);
         // `closed_at` is a fact of `status` — the same rule `update_task`
         // applies. Without it this path leaves the two disagreeing: a task
@@ -967,6 +987,7 @@ impl TaskDao for PgTaskDao {
             .bind(new_status.as_str())
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .execute(&mut *tx)
             .await?;
         // Only when the guard let the flip through: a task already `closed`
@@ -987,6 +1008,7 @@ impl TaskDao for PgTaskDao {
         task_id: &str,
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
+        moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
         let ctrl = moatless_core::db::access_control::owner_filter(ScopedEntity::Task, "", 2);
         let sql = format!(
             "UPDATE tasks SET status = 'closed' WHERE task_id = $1 AND {} \
@@ -1000,6 +1022,7 @@ impl TaskDao for PgTaskDao {
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .execute(&self.pool)
             .await?
             .rows_affected()
@@ -1012,6 +1035,7 @@ impl TaskDao for PgTaskDao {
     }
 
     async fn delete_task(&self, task_id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
+        moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
         let ctrl = moatless_core::db::access_control::owner_filter(ScopedEntity::Task, "", 2);
         let sql = format!(
             "DELETE FROM tasks WHERE task_id = $1 AND {} RETURNING task_id, sandbox_id",
@@ -1023,6 +1047,7 @@ impl TaskDao for PgTaskDao {
             .bind(task_id)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
+            .bind(ctx.clearance.enforced_reach())
             .fetch_optional(&mut *tx)
             .await?;
         let did_delete = deleted.is_some();

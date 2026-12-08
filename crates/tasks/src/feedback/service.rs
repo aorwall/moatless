@@ -4,6 +4,7 @@ use super::operations::FeedbackNotes;
 use super::schemas::{CreateFeedbackRequest, UpdateFeedbackStatusRequest};
 use crate::task::operations::TaskCommands;
 use chrono::Utc;
+use moatless_core::clearance::Right;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::feedback::{FeedbackSource, FeedbackStatus, FeedbackSurface};
 
@@ -95,6 +96,7 @@ pub async fn create_feedback(
         status_note: None,
         status_updated_by: None,
         status_updated_at: None,
+        label: crate::record_access::label_write(tasks, scope, &req.task_id, None).await,
     };
 
     feedback.insert(&row).await?;
@@ -135,6 +137,9 @@ pub async fn set_feedback_status(
         )));
     }
 
+    if moatless_core::clearance::refuses(scope, Right::FeedbackStatus, &feedback_id) {
+        return Err(FeedbackError::Forbidden(feedback_id));
+    }
     let row = feedback
         .find_by_id(&feedback_id)
         .await?
