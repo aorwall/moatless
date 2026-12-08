@@ -81,24 +81,30 @@ impl TaskCommands {
     /// `ctx`, with `task_id` in its Sandbox's reach when the Task created
     /// that Sandbox's and reads what it writes, as
     /// `moatless_core::clearance::posting_to` requires; else `ctx` unchanged.
-    pub(crate) async fn posting_scope(
-        &self,
-        ctx: &ScopeContext,
-        task_id: &str,
-    ) -> Result<ScopeContext, sqlx::Error> {
+    pub(crate) async fn posting_scope(&self, ctx: &ScopeContext, task_id: &str) -> ScopeContext {
         let moatless_types::access_control::Clearance::Sandbox(sandbox) = &ctx.clearance else {
-            return Ok(ctx.clone());
+            return ctx.clone();
         };
         if sandbox
             .reach
             .as_ref()
             .is_none_or(|reach| reach.iter().any(|t| t == task_id))
-            || !self
-                .store
-                .created_sandbox(task_id, &sandbox.sandbox_id)
-                .await?
         {
-            return Ok(ctx.clone());
+            return ctx.clone();
+        }
+        // A failed lookup leaves the reach as it is: under the log-only gate
+        // the post still goes through; once it enforces, the post answers
+        // `NotFound` (see `docs/deferred-changes.md`).
+        let created = self
+            .store
+            .created_sandbox(task_id, &sandbox.sandbox_id)
+            .await
+            .inspect_err(|error| {
+                tracing::warn!(%error, task_id, "Could not tell whether the Task created this Sandbox's");
+            })
+            .unwrap_or(false);
+        if !created {
+            return ctx.clone();
         }
         let parent = match self.stored_access(task_id).await {
             Ok(access) => access.map_or(
@@ -111,9 +117,9 @@ impl TaskCommands {
             }
         };
         if !moatless_core::clearance::reads_isolation(&parent, &sandbox.isolation) {
-            return Ok(ctx.clone());
+            return ctx.clone();
         }
-        Ok(moatless_core::clearance::posting_to(ctx, task_id))
+        moatless_core::clearance::posting_to(ctx, task_id)
     }
 
     /// See [`TaskDao::find_by_id`].
@@ -612,8 +618,7 @@ mod tests {
             let ctx = child_sandbox(child.clone());
             let posting = TaskCommands::new(Arc::new(store))
                 .posting_scope(&ctx, "parent")
-                .await
-                .unwrap();
+                .await;
             let reach = posting.clearance.enforced_reach().unwrap_or_default();
             assert_eq!(
                 reach.iter().any(|t| t == "parent"),
@@ -622,5 +627,21 @@ mod tests {
                 parent.name()
             );
         }
+    }
+
+    #[tokio::test]
+    async fn a_failed_ancestor_lookup_leaves_the_reach_and_the_post_standing() {
+        let mut store = MockTaskDao::new();
+        store
+            .expect_created_sandbox()
+            .returning(|_, _| Err(sqlx::Error::PoolTimedOut));
+        let ctx = child_sandbox(moatless_types::access_control::Isolation::Trusted);
+        let posting = TaskCommands::new(Arc::new(store))
+            .posting_scope(&ctx, "parent")
+            .await;
+        assert_eq!(
+            posting.clearance.enforced_reach(),
+            Some(&["child".to_string()][..])
+        );
     }
 }

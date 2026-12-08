@@ -75,7 +75,7 @@ pub async fn send_user_message(
     task_id: &str,
     message: UserMessage,
 ) -> Result<Option<String>, MessageError> {
-    let posting = tasks.posting_scope(sender.scope, task_id).await?;
+    let posting = tasks.posting_scope(sender.scope, task_id).await;
     let task = tasks
         .find_by_id(task_id, &posting)
         .await?
