@@ -15,10 +15,13 @@ use crate::handlers::thread_snapshot_http;
 use crate::handlers::websocket_upgrade;
 use crate::oauth;
 use crate::observability;
+use crate::revalidation;
 use crate::state::UiRpcState;
 use axum::Router;
+use axum::middleware;
 use axum::routing::get;
 use axum::routing::post;
+use std::convert::Infallible;
 use tower_http::compression::CompressionLayer;
 
 pub(crate) fn router(state: UiRpcState) -> Router {
@@ -27,6 +30,8 @@ pub(crate) fn router(state: UiRpcState) -> Router {
     // long conversation is ~2MB against ~400KB gzipped. Scoped to the JSON reads
     // rather than applied globally because `/ws` shares this router.
     let compression = CompressionLayer::new();
+    // Inside compression, so it tags the body before it is encoded.
+    let revalidated = middleware::from_fn(revalidation::revalidate);
     Router::new()
         .route("/.well-known/t3/environment", get(environment_descriptor))
         .route("/oauth/token", post(oauth::token_exchange))
@@ -45,7 +50,10 @@ pub(crate) fn router(state: UiRpcState) -> Router {
             "/api/auth/clients/revoke-others",
             post(access::revoke_other_clients),
         )
-        .route(assets::ASSET_ROUTE_PATTERN, get(assets::serve))
+        .route(
+            assets::ASSET_ROUTE_PATTERN,
+            get(assets::serve).layer::<_, Infallible>(revalidated.clone()),
+        )
         // The token in the path is the credential — see [`attachments`] — so
         // this one route is exempt from the auth middleware's cookie handling
         // rather than authenticated by it.
@@ -55,19 +63,27 @@ pub(crate) fn router(state: UiRpcState) -> Router {
         )
         .route(
             "/api/orchestration/shell",
-            get(shell_snapshot_http).layer(compression.clone()),
+            get(shell_snapshot_http)
+                .layer::<_, Infallible>(revalidated.clone())
+                .layer(compression.clone()),
         )
         .route(
             "/api/orchestration/threads/{thread_id}",
-            get(thread_snapshot_http).layer(compression.clone()),
+            get(thread_snapshot_http)
+                .layer::<_, Infallible>(revalidated.clone())
+                .layer(compression.clone()),
         )
         .route(
             "/api/orchestration/threads/{thread_id}/bounded",
-            get(thread_bounded_snapshot_http).layer(compression.clone()),
+            get(thread_bounded_snapshot_http)
+                .layer::<_, Infallible>(revalidated.clone())
+                .layer(compression.clone()),
         )
         .route(
             "/api/orchestration/threads/{thread_id}/history",
-            get(thread_history_http).layer(compression.clone()),
+            get(thread_history_http)
+                .layer::<_, Infallible>(revalidated.clone())
+                .layer(compression.clone()),
         )
         .route(
             "/api/orchestration/scripts/{thread_id}",
