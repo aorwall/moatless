@@ -53,6 +53,10 @@ pub trait SandboxAccessReader: Send + Sync {
         sandbox_id: &str,
         tree: bool,
     ) -> Result<Vec<String>, SandboxAccessError>;
+
+    /// The Task the message `message_id` was sent to; `None` when there is
+    /// no such message.
+    async fn message_task(&self, message_id: &str) -> Result<Option<String>, SandboxAccessError>;
 }
 
 /// Why a Sandbox's Task access could not be read.

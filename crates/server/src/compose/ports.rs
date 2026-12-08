@@ -446,6 +446,7 @@ impl Ports {
             self.workspace_resolver.clone(),
             self.task_graph.task_accesses(),
             self.task_reader.clone(),
+            self.transcript.clone(),
         );
         let sandbox_access = accesses
             .gated()

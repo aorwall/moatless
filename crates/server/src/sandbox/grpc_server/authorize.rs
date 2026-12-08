@@ -102,6 +102,12 @@ impl SandboxAuthorizer {
         self
     }
 
+    /// Where a Sandbox's access is read for the lockdown; `None` with no
+    /// sealed profile.
+    pub(super) fn accesses(&self) -> Option<&Arc<SandboxAccesses>> {
+        self.accesses.as_ref()
+    }
+
     /// Read each Sandbox caller's clearance from `accesses`.
     pub(crate) fn with_clearance(mut self, accesses: Arc<SandboxAccesses>) -> Self {
         self.clearance = Some(accesses);

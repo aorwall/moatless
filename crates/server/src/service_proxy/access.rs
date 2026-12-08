@@ -1,7 +1,7 @@
 //! Which service proxies a Workspace may use, and what its pods are handed
 //! for each.
 
-use std::collections::HashMap;
+use std::collections::{BTreeSet, HashMap};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -86,11 +86,12 @@ impl ServiceAccess {
 
     /// Rewrite the credentials a pod of `workspace_id` is handed: drop every
     /// brokered secret when brokering is on, and add each enabled service's
-    /// relay URL and placeholder token.
+    /// relay URL and placeholder token, except for the services in `withheld`.
     pub async fn shape_pod_credentials(
         &self,
         workspace_id: Option<&str>,
         credentials: &mut HashMap<String, String>,
+        withheld: &BTreeSet<String>,
     ) -> Result<(), String> {
         if self.broker_secrets {
             credentials.retain(|key, _| self.services.brokering(key).is_none());
@@ -99,6 +100,9 @@ impl ServiceAccess {
             return Ok(());
         };
         for name in self.enabled(workspace_id).await?.iter() {
+            if withheld.contains(name) {
+                continue;
+            }
             let Some(expose) = self.services.get(name).and_then(|s| s.expose.as_ref()) else {
                 continue;
             };
@@ -233,11 +237,25 @@ mod tests {
     async fn an_all_service_reaches_a_workspace_that_lists_nothing() {
         let mut credentials = HashMap::new();
         ServiceAccess::new(services(), true, workspace(&[]), grant(&[]))
-            .shape_pod_credentials(Some("ws"), &mut credentials)
+            .shape_pod_credentials(Some("ws"), &mut credentials, &BTreeSet::new())
             .await
             .unwrap();
         assert_eq!(credentials["NPM_URL"], "http://127.0.0.1:7781/npm");
         assert!(!credentials.contains_key("GRAFANA_URL"));
+    }
+
+    #[tokio::test]
+    async fn a_withheld_service_adds_neither_its_url_nor_its_token() {
+        let mut credentials = HashMap::new();
+        ServiceAccess::new(services(), true, workspace(&[]), grant(&[]))
+            .shape_pod_credentials(
+                Some("ws"),
+                &mut credentials,
+                &BTreeSet::from(["npm".to_string()]),
+            )
+            .await
+            .unwrap();
+        assert!(credentials.is_empty());
     }
 
     #[tokio::test]
@@ -254,7 +272,7 @@ mod tests {
             workspace(&["grafana"]),
             grant(&["grafana"]),
         )
-        .shape_pod_credentials(Some("ws"), &mut transition)
+        .shape_pod_credentials(Some("ws"), &mut transition, &BTreeSet::new())
         .await
         .unwrap();
         assert_eq!(transition["GRAFANA_URL"], "http://127.0.0.1:7781/grafana");
@@ -267,7 +285,7 @@ mod tests {
             workspace(&["grafana"]),
             grant(&["grafana"]),
         )
-        .shape_pod_credentials(Some("ws"), &mut brokered)
+        .shape_pod_credentials(Some("ws"), &mut brokered, &BTreeSet::new())
         .await
         .unwrap();
         assert_eq!(brokered["GRAFANA_TOKEN"], BROKERED_PLACEHOLDER);
@@ -275,7 +293,7 @@ mod tests {
 
         let mut elsewhere = base;
         ServiceAccess::new(services(), true, workspace(&[]), grant(&[]))
-            .shape_pod_credentials(Some("ws"), &mut elsewhere)
+            .shape_pod_credentials(Some("ws"), &mut elsewhere, &BTreeSet::new())
             .await
             .unwrap();
         assert!(!elsewhere.contains_key("GRAFANA_TOKEN"));

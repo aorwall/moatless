@@ -353,12 +353,23 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         return sandbox_refusal();
                     }
                     if let Some(reader) = &state.sandbox_access {
+                        let body = if super::sandbox_routes::lookups(req.method(), &path).body {
+                            match buffered_body(&mut req).await {
+                                Ok(body) => Some(body),
+                                Err(status) => return status.into_response(),
+                            }
+                        } else {
+                            None
+                        };
                         decide_sandbox_request(
                             reader.as_ref(),
                             &verified.sandbox_id,
-                            req.method(),
-                            &path,
-                            req.uri().query(),
+                            SandboxRequest {
+                                method: req.method(),
+                                path: &path,
+                                query: req.uri().query(),
+                                body: body.as_deref(),
+                            },
                         )
                         .await;
                     }
@@ -461,6 +472,31 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
     )
 }
 
+/// The most a buffered body holds: axum's `Json` default, which the memory
+/// handlers keep, so a larger body gets the 413 the handler would answer.
+const BUFFERED_BODY_LIMIT: usize = 2 * 1024 * 1024;
+
+/// `req`'s body, read into memory and put back for the handler.
+async fn buffered_body(req: &mut Request<Body>) -> Result<axum::body::Bytes, StatusCode> {
+    let body = std::mem::take(req.body_mut());
+    match axum::body::to_bytes(body, BUFFERED_BODY_LIMIT).await {
+        Ok(bytes) => {
+            *req.body_mut() = Body::from(bytes.clone());
+            Ok(bytes)
+        }
+        Err(_) => Err(StatusCode::PAYLOAD_TOO_LARGE),
+    }
+}
+
+/// The parts of a sandbox-token request the route table reads.
+struct SandboxRequest<'a> {
+    method: &'a Method,
+    path: &'a str,
+    query: Option<&'a str>,
+    /// Set for a route whose [`super::sandbox_routes::Lookups::body`] is true.
+    body: Option<&'a [u8]>,
+}
+
 /// Writes the decision-log line for a sandbox-token request and returns
 /// whether the lockdown would refuse it; `None` when the access could not be
 /// read. The caller refuses nothing: the sealed lockdown is log-only for one
@@ -468,10 +504,14 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
 async fn decide_sandbox_request(
     reader: &dyn SandboxAccessReader,
     sandbox_id: &str,
-    method: &Method,
-    path: &str,
-    query: Option<&str>,
+    req: SandboxRequest<'_>,
 ) -> Option<bool> {
+    let SandboxRequest {
+        method,
+        path,
+        query,
+        body,
+    } = req;
     let access = match reader.access(sandbox_id).await {
         Ok(access) => access,
         Err(error) => {
@@ -479,7 +519,31 @@ async fn decide_sandbox_request(
             return None;
         }
     };
-    let Some(operation) = super::sandbox_routes::operation(method, path, query, sandbox_id) else {
+    let lookups = if access.is_sealed() {
+        super::sandbox_routes::lookups(method, path)
+    } else {
+        // An open access is allowed every task and message operation, so
+        // nothing fetched here could change its verdict.
+        super::sandbox_routes::Lookups::default()
+    };
+    let message_task = match lookups.message {
+        Some(message_id) => reader
+            .message_task(message_id)
+            .await
+            .inspect_err(|error| warn!(%error, sandbox_id, path, "Auth middleware: could not read whose message a route answers"))
+            .ok()
+            .flatten(),
+        None => None,
+    };
+    let members = member_tasks(reader, sandbox_id, [lookups.task, message_task.as_deref()]).await;
+    let own = |task: &str| task == sandbox_id || members.iter().any(|member| member == task);
+    let facts = super::sandbox_routes::Facts {
+        query,
+        body,
+        message_task: message_task.as_deref(),
+        own: &own,
+    };
+    let Some(operation) = super::sandbox_routes::operation(method, path, &facts) else {
         // No entry: a sealed task is refused it, rather than slip past as some
         // area; an open one keeps today's access control.
         if access.is_sealed() {
@@ -507,6 +571,24 @@ async fn decide_sandbox_request(
     }
     .record(&verdict, false);
     Some(verdict.is_err())
+}
+
+/// The Member tasks of `sandbox_id`, read only when one of `named` is a task
+/// other than the founding one, whose id is the Sandbox's. A failed read
+/// leaves them empty, so such a task reads as `Other`.
+async fn member_tasks(
+    reader: &dyn SandboxAccessReader,
+    sandbox_id: &str,
+    named: [Option<&str>; 2],
+) -> Vec<String> {
+    if named.into_iter().flatten().all(|task| task == sandbox_id) {
+        return Vec::new();
+    }
+    reader
+        .members(sandbox_id, false)
+        .await
+        .inspect_err(|error| warn!(%error, sandbox_id, "Auth middleware: could not read the sandbox's Member tasks"))
+        .unwrap_or_default()
 }
 
 fn is_unsafe(method: &Method) -> bool {
@@ -810,7 +892,8 @@ mod tests {
     use moatless_core::http_auth::SandboxAccessError;
     use moatless_types::access_control::Clearance;
 
-    /// `sb-1` sits on the sealed profile `p`; no other Sandbox exists.
+    /// `sb-1` sits on the sealed profile `p` and `sb-open` on none; no other
+    /// Sandbox exists. `sb-open`'s Members are never read.
     struct SealedSandboxes;
 
     #[async_trait::async_trait]
@@ -822,6 +905,7 @@ mod tests {
                     sealed: true,
                     services: false,
                 }))),
+                "sb-open" => Ok(TaskAccess::of_profile(None)),
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
             }
         }
@@ -832,9 +916,24 @@ mod tests {
             _tree: bool,
         ) -> Result<Vec<String>, SandboxAccessError> {
             match sandbox_id {
-                "sb-1" => Ok(vec!["t1".to_string()]),
+                "sb-1" => Ok(vec!["sb-1".to_string(), "t1".to_string()]),
+                "sb-open" => panic!("an open Sandbox's Members are never read"),
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
             }
+        }
+
+        /// `m-own` was sent to the Member task `t1`, `m-other` to `t9`;
+        /// `m-unread` is never looked up.
+        async fn message_task(
+            &self,
+            message_id: &str,
+        ) -> Result<Option<String>, SandboxAccessError> {
+            Ok(match message_id {
+                "m-own" => Some("t1".to_string()),
+                "m-other" => Some("t9".to_string()),
+                "m-unread" => panic!("an open Sandbox's messages are never looked up"),
+                _ => None,
+            })
         }
     }
 
@@ -845,7 +944,10 @@ mod tests {
         let Clearance::Sandbox(known) = known else {
             panic!("a sandbox clearance")
         };
-        assert_eq!(known.reach.as_deref(), Some(&["t1".to_string()][..]));
+        assert_eq!(
+            known.reach.as_deref(),
+            Some(&["sb-1".to_string(), "t1".to_string()][..])
+        );
         let Clearance::Sandbox(unknown) =
             moatless_core::clearance::read(&SealedSandboxes, "sb-2").await
         else {
@@ -858,25 +960,100 @@ mod tests {
         );
     }
 
+    /// Whether the lockdown would refuse `method` on `path` from `sandbox_id`.
+    async fn refuses(
+        sandbox_id: &str,
+        method: &Method,
+        path: &str,
+        body: Option<&str>,
+    ) -> Option<bool> {
+        let (path, query) = path
+            .split_once('?')
+            .map_or((path, None), |(p, q)| (p, Some(q)));
+        let req = SandboxRequest {
+            method,
+            path,
+            query,
+            body: body.map(str::as_bytes),
+        };
+        decide_sandbox_request(&SealedSandboxes, sandbox_id, req).await
+    }
+
     #[tokio::test]
     async fn a_sealed_sandbox_is_refused_records_but_not_its_own_task() {
-        let decide =
-            |method, path| decide_sandbox_request(&SealedSandboxes, "sb-1", method, path, None);
+        let decide = |method, path| refuses("sb-1", method, path, None);
         assert_eq!(decide(&Method::GET, "/api/v1/users").await, Some(true));
         assert_eq!(decide(&Method::GET, "/metrics").await, Some(true));
         assert_eq!(
             decide(&Method::GET, "/api/v1/tasks/sb-1").await,
             Some(false)
         );
-        let unknown = decide_sandbox_request(
-            &SealedSandboxes,
-            "sb-2",
-            &Method::GET,
-            "/api/v1/users",
-            None,
-        )
-        .await;
-        assert!(unknown.is_none());
+        assert!(
+            refuses("sb-2", &Method::GET, "/api/v1/users", None)
+                .await
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_sandbox_drives_its_member_tasks_and_answers_only_their_messages() {
+        let decide = |method, path| refuses("sb-1", method, path, None);
+        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t1").await, Some(false));
+        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(true));
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/messages/m-own/reply").await,
+            Some(false)
+        );
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/messages/m-other/reply").await,
+            Some(true)
+        );
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/messages/gone/reactions").await,
+            Some(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn an_open_sandbox_reads_no_message_or_member_to_decide() {
+        let decide = |method, path| refuses("sb-open", method, path, None);
+        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(false));
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/messages/m-unread/reply").await,
+            Some(false)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_memory_write_is_decided_at_the_scope_its_body_names() {
+        let path = "/api/v1/tasks/sb-1/memory/entry";
+        let write = |body| refuses("sb-1", &Method::PUT, path, Some(body));
+        assert_eq!(write(r#"{"key":"k","scope":"task"}"#).await, Some(false));
+        assert_eq!(
+            write(r#"{"key":"k","scope":"workspace"}"#).await,
+            Some(true)
+        );
+    }
+
+    #[tokio::test]
+    async fn a_buffered_body_reaches_the_handler_whole() {
+        let mut req = Request::builder()
+            .method(Method::PUT)
+            .uri("/api/v1/tasks/sb-1/memory/entry")
+            .body(Body::from(r#"{"key":"k"}"#))
+            .unwrap();
+        let read = buffered_body(&mut req).await.unwrap();
+        assert_eq!(&read[..], br#"{"key":"k"}"#);
+        let left = axum::body::to_bytes(req.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert_eq!(left, read);
+
+        let mut too_big = Request::builder()
+            .body(Body::from(vec![b' '; BUFFERED_BODY_LIMIT + 1]))
+            .unwrap();
+        let refused = buffered_body(&mut too_big).await.unwrap_err();
+        assert_eq!(refused, StatusCode::PAYLOAD_TOO_LARGE);
     }
 
     #[tokio::test]

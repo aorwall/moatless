@@ -226,6 +226,7 @@ impl AppState {
             workspace_resolver.clone(),
             task_accesses,
             ports.task_reader.clone(),
+            transcript.clone(),
         )
         .gated();
         let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(

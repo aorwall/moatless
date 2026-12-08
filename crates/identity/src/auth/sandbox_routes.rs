@@ -5,7 +5,7 @@
 //! operation in `openapi-specs.json` and every proxy route, so keep each entry
 //! a `route(method, path, rule)` call with literal strings.
 
-use Rule::{Memory, Op, Records, Task};
+use Rule::{Memory, MemoryBody, Message, Op, Records, Task};
 use axum::http::Method;
 use moatless_access::{Area, MemoryScope, Operation, SecretScope, SourceControlProxy, Target};
 
@@ -17,6 +17,11 @@ enum Rule {
     Op(Operation),
     /// [`Operation::Memory`] at the query's scope, writing by method.
     Memory,
+    /// [`Operation::Memory`] written at the scope its JSON body names.
+    MemoryBody,
+    /// [`Operation::AnswerMessage`] on a message sent to the caller's own
+    /// task; any other message's task is driven as `Other`.
+    Message,
     /// [`Operation::Deployment`] in an area, writing by method.
     Records(Area),
 }
@@ -254,21 +259,13 @@ pub const ROUTES: &[Route] = &[
     route("GET", "/api/v1/loops/{id}", Records(Area::Loops)),
     route("POST", "/api/v1/loops/{id}/run", Records(Area::Loops)),
     route("GET", "/api/v1/loops/{id}/tasks", Records(Area::Loops)),
-    route(
-        "POST",
-        "/api/v1/messages/{message_id}/reactions",
-        Op(Operation::AnswerMessage),
-    ),
+    route("POST", "/api/v1/messages/{message_id}/reactions", Message),
     route(
         "DELETE",
         "/api/v1/messages/{message_id}/reactions/{emoji}",
-        Op(Operation::AnswerMessage),
+        Message,
     ),
-    route(
-        "POST",
-        "/api/v1/messages/{message_id}/reply",
-        Op(Operation::AnswerMessage),
-    ),
+    route("POST", "/api/v1/messages/{message_id}/reply", Message),
     route("GET", "/api/v1/plugins", Records(Area::Plugins)),
     route("GET", "/api/v1/plugins/effective", Records(Area::Plugins)),
     route(
@@ -453,15 +450,15 @@ pub const ROUTES: &[Route] = &[
         Op(Operation::CreateTask),
     ),
     route("GET", "/api/v1/tasks/{task_id}/memory", Memory),
-    route("POST", "/api/v1/tasks/{task_id}/memory/append", Memory),
-    route("POST", "/api/v1/tasks/{task_id}/memory/claim", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/append", MemoryBody),
+    route("POST", "/api/v1/tasks/{task_id}/memory/claim", MemoryBody),
     route("GET", "/api/v1/tasks/{task_id}/memory/entry", Memory),
-    route("PUT", "/api/v1/tasks/{task_id}/memory/entry", Memory),
+    route("PUT", "/api/v1/tasks/{task_id}/memory/entry", MemoryBody),
     route("DELETE", "/api/v1/tasks/{task_id}/memory/entry", Memory),
     route("GET", "/api/v1/tasks/{task_id}/memory/log", Memory),
-    route("POST", "/api/v1/tasks/{task_id}/memory/release", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/release", MemoryBody),
     route("GET", "/api/v1/tasks/{task_id}/memory/search", Memory),
-    route("POST", "/api/v1/tasks/{task_id}/memory/verify", Memory),
+    route("POST", "/api/v1/tasks/{task_id}/memory/verify", MemoryBody),
     route("GET", "/api/v1/tasks/{task_id}/messages", Task),
     route("POST", "/api/v1/tasks/{task_id}/messages", Task),
     route("POST", "/api/v1/tasks/{task_id}/reopen", Task),
@@ -640,20 +637,54 @@ pub const ROUTES: &[Route] = &[
     route("*", "/llm/openai/v1/chat/completions", Op(Operation::Model)),
 ];
 
+/// What a request's rule reads beyond its method and path, which the caller
+/// fetches as [`lookups`] says.
+pub struct Facts<'a> {
+    pub query: Option<&'a str>,
+    /// The JSON body, read only by a memory write that names its scope there.
+    pub body: Option<&'a [u8]>,
+    /// The task the message a `/messages/{id}` route names was sent to;
+    /// `None` when it was not found or could not be read.
+    pub message_task: Option<&'a str>,
+    /// Whether a task id is one of the caller's Sandbox's Member tasks; the
+    /// founding task's id is the Sandbox's.
+    pub own: &'a dyn Fn(&str) -> bool,
+}
+
+/// What [`operation`] needs fetched for a request, beyond [`Facts::query`].
+#[derive(Debug, Default, PartialEq, Eq)]
+pub struct Lookups<'a> {
+    /// The task id a task route names, for [`Facts::own`].
+    pub task: Option<&'a str>,
+    /// The message id a `/messages/{id}` route names, for
+    /// [`Facts::message_task`].
+    pub message: Option<&'a str>,
+    /// Whether the route reads [`Facts::body`].
+    pub body: bool,
+}
+
+/// What `method` on `path` needs fetched before [`operation`] can name it.
+pub fn lookups<'a>(method: &Method, path: &'a str) -> Lookups<'a> {
+    let segments = segments(path);
+    let Some(entry) = matched(method, &segments) else {
+        return Lookups::default();
+    };
+    Lookups {
+        task: task_of(entry.path, &segments),
+        message: matches!(entry.rule, Message)
+            .then(|| segments.get(3).copied())
+            .flatten(),
+        body: matches!(entry.rule, MemoryBody),
+    }
+}
+
 /// The operation `method` on `path` attempts; `None` with no [`ROUTES`] entry.
 ///
-/// `query` is read only for a memory scope. `own` is the caller's Sandbox id,
-/// which its founding task shares; a route on any other task is that task's
-/// read or drive. A shared Sandbox's Member task therefore reads as `Other` on
-/// its own task (see "Sandbox token scope" in `docs/deferred-changes.md`).
-pub fn operation(method: &Method, path: &str, query: Option<&str>, own: &str) -> Option<Operation> {
-    let segments: Vec<&str> = path.split('/').filter(|s| !s.is_empty()).collect();
-    let entry = ROUTES
-        .iter()
-        .filter(|r| methods_match(r.method, method))
-        .filter_map(|r| literals_matched(r.path, &segments).map(|n| (n, r)))
-        .max_by_key(|(n, _)| *n)?
-        .1;
+/// A route on a task that is not [`Facts::own`] is that task's read or drive,
+/// whatever its rule.
+pub fn operation(method: &Method, path: &str, facts: &Facts<'_>) -> Option<Operation> {
+    let segments = segments(path);
+    let entry = matched(method, &segments)?;
     let write = !matches!(*method, Method::GET | Method::HEAD | Method::OPTIONS);
     let on_task = |target| {
         if write {
@@ -663,7 +694,7 @@ pub fn operation(method: &Method, path: &str, query: Option<&str>, own: &str) ->
         }
     };
     if let Some(task) = task_of(entry.path, &segments)
-        && task != own
+        && !(facts.own)(task)
     {
         return Some(on_task(Target::Other));
     }
@@ -671,11 +702,33 @@ pub fn operation(method: &Method, path: &str, query: Option<&str>, own: &str) ->
         Task => on_task(Target::Own),
         Op(operation) => operation,
         Memory => Operation::Memory {
-            scope: memory_scope(query),
+            scope: memory_scope(named_in_query(facts.query)),
             write,
+        },
+        MemoryBody => Operation::Memory {
+            scope: body_scope(facts.body),
+            write,
+        },
+        Message => match facts.message_task {
+            Some(task) if (facts.own)(task) => Operation::AnswerMessage,
+            _ => Operation::DriveTask(Target::Other),
         },
         Records(area) => Operation::Deployment { area, write },
     })
+}
+
+fn segments(path: &str) -> Vec<&str> {
+    path.split('/').filter(|s| !s.is_empty()).collect()
+}
+
+/// The entry with the most literal segments matching `method` on `segments`.
+fn matched(method: &Method, segments: &[&str]) -> Option<&'static Route> {
+    ROUTES
+        .iter()
+        .filter(|r| methods_match(r.method, method))
+        .filter_map(|r| literals_matched(r.path, segments).map(|n| (n, r)))
+        .max_by_key(|(n, _)| *n)
+        .map(|(_, r)| r)
 }
 
 /// `HEAD` is served by a `GET` route.
@@ -719,14 +772,30 @@ fn task_of<'a>(template: &str, segments: &[&'a str]) -> Option<&'a str> {
     segments.get(at).copied()
 }
 
-/// The scope a memory or collection request names in its query. A write's
-/// scope travels in its body, so a write without one reads as `Loop`, the
-/// scope the handler falls back to.
-fn memory_scope(query: Option<&str>) -> MemoryScope {
-    let named = query
+fn named_in_query(query: Option<&str>) -> Option<&str> {
+    query
         .into_iter()
         .flat_map(|q| q.split('&'))
-        .find_map(|pair| pair.strip_prefix("scope="));
+        .find_map(|pair| pair.strip_prefix("scope="))
+}
+
+/// The scope a memory write's JSON body names. A body that does not parse
+/// reads as the widest scope; the handler refuses it anyway.
+fn body_scope(body: Option<&[u8]>) -> MemoryScope {
+    #[derive(serde::Deserialize)]
+    struct Scoped {
+        scope: Option<String>,
+    }
+    match body.map(serde_json::from_slice::<Scoped>) {
+        None | Some(Ok(Scoped { scope: None })) => MemoryScope::Loop,
+        Some(Ok(Scoped { scope: Some(scope) })) => memory_scope(Some(&scope)),
+        Some(Err(_)) => MemoryScope::Global,
+    }
+}
+
+/// The scope a request names; none reads as `Loop`, the scope the handler
+/// falls back to.
+fn memory_scope(named: Option<&str>) -> MemoryScope {
     match named {
         None | Some("loop") => MemoryScope::Loop,
         Some("task") => MemoryScope::Task,
@@ -743,12 +812,32 @@ mod tests {
     use super::*;
 
     const OWN: &str = "sb-1";
+    /// A Member task of `OWN`'s Sandbox, other than its founding task.
+    const MEMBER: &str = "member-1";
 
     fn op(method: Method, path: &str) -> Option<Operation> {
+        with_body(method, path, None)
+    }
+
+    /// `m1` was sent to `OWN`, `m-member` to `MEMBER` and `m2` to `t2`.
+    fn with_body(method: Method, path: &str, body: Option<&str>) -> Option<Operation> {
         let (path, query) = path
             .split_once('?')
             .map_or((path, None), |(p, q)| (p, Some(q)));
-        operation(&method, path, query, OWN)
+        let message_task = match lookups(&method, path).message {
+            Some("m1") => Some(OWN),
+            Some("m-member") => Some(MEMBER),
+            Some("m2") => Some("t2"),
+            _ => None,
+        };
+        let own = |task: &str| task == OWN || task == MEMBER;
+        let facts = Facts {
+            query,
+            body: body.map(str::as_bytes),
+            message_task,
+            own: &own,
+        };
+        operation(&method, path, &facts)
     }
 
     #[test]
@@ -886,12 +975,128 @@ mod tests {
                 "{path}"
             );
         }
+    }
+
+    #[test]
+    fn a_memory_write_reads_its_scope_from_the_body() {
+        for (method, path, body, scope) in [
+            (Method::PUT, "entry", None, MemoryScope::Loop),
+            (
+                Method::PUT,
+                "entry",
+                Some(r#"{"key":"k"}"#),
+                MemoryScope::Loop,
+            ),
+            (
+                Method::PUT,
+                "entry",
+                Some(r#"{"key":"k","scope":"global"}"#),
+                MemoryScope::Global,
+            ),
+            (
+                Method::POST,
+                "append",
+                Some(r#"{"key":"k","scope":"workspace","text":"x"}"#),
+                MemoryScope::Workspace,
+            ),
+            (
+                Method::POST,
+                "verify",
+                Some(r#"{"key":"k","scope":"task"}"#),
+                MemoryScope::Task,
+            ),
+            (
+                Method::POST,
+                "claim",
+                Some(r#"{"key":"k","scope":"user"}"#),
+                MemoryScope::User,
+            ),
+            (
+                Method::POST,
+                "release",
+                Some(r#"{"key":"k","scope":"repository"}"#),
+                MemoryScope::Repository,
+            ),
+            (Method::PUT, "entry", Some("not json"), MemoryScope::Global),
+        ] {
+            let path = format!("/api/v1/tasks/sb-1/memory/{path}");
+            assert!(lookups(&method, &path).body, "{path}");
+            // A query scope is not what the handler writes at.
+            assert_eq!(
+                with_body(method, &format!("{path}?scope=loop"), body),
+                Some(Operation::Memory { scope, write: true }),
+                "{path} {body:?}"
+            );
+        }
+        assert!(!lookups(&Method::DELETE, "/api/v1/tasks/sb-1/memory/entry").body);
         assert_eq!(
-            op(Method::PUT, "/api/v1/tasks/sb-1/memory/entry"),
+            op(
+                Method::DELETE,
+                "/api/v1/tasks/sb-1/memory/entry?key=k&scope=global"
+            ),
             Some(Operation::Memory {
-                scope: MemoryScope::Loop,
+                scope: MemoryScope::Global,
                 write: true
             })
+        );
+    }
+
+    #[test]
+    fn a_member_task_of_the_sandbox_is_its_own() {
+        assert_eq!(
+            lookups(&Method::GET, "/api/v1/tasks/member-1/messages").task,
+            Some(MEMBER)
+        );
+        for (method, path, want) in [
+            (
+                Method::GET,
+                "/api/v1/tasks/member-1/messages",
+                Operation::ReadTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/sandbox/v1/tasks/member-1/files/write",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::GET,
+                "/api/v1/tasks/member-1/memory?scope=task",
+                Operation::Memory {
+                    scope: MemoryScope::Task,
+                    write: false,
+                },
+            ),
+        ] {
+            assert_eq!(op(method.clone(), path), Some(want), "{method} {path}");
+        }
+    }
+
+    #[test]
+    fn a_message_is_answered_only_on_the_callers_own_tasks() {
+        assert_eq!(
+            lookups(&Method::POST, "/api/v1/messages/m2/reply").message,
+            Some("m2")
+        );
+        for (path, want) in [
+            ("/api/v1/messages/m-member/reply", Operation::AnswerMessage),
+            (
+                "/api/v1/messages/m2/reply",
+                Operation::DriveTask(Target::Other),
+            ),
+            (
+                "/api/v1/messages/m2/reactions",
+                Operation::DriveTask(Target::Other),
+            ),
+            (
+                "/api/v1/messages/unknown/reply",
+                Operation::DriveTask(Target::Other),
+            ),
+        ] {
+            assert_eq!(op(Method::POST, path), Some(want), "{path}");
+        }
+        assert_eq!(
+            op(Method::DELETE, "/api/v1/messages/m2/reactions/eyes"),
+            Some(Operation::DriveTask(Target::Other))
         );
     }
 

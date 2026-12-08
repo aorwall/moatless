@@ -8,7 +8,7 @@ use moatless_access::{Operation, TaskAccess};
 use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
-use moatless_ports::task::TaskReader;
+use moatless_ports::task::{TaskReader, TranscriptAppend};
 use moatless_tasks::task::access::TaskAccesses;
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
@@ -24,6 +24,7 @@ pub(crate) struct SandboxAccesses {
     sandboxes: Arc<SandboxIngress>,
     workspaces: Arc<dyn WorkspaceResolver>,
     tasks: Arc<dyn TaskReader>,
+    messages: Arc<dyn TranscriptAppend>,
     /// `sandbox_id` to `workspace_id`. Never stale: a Sandbox keeps its
     /// Workspace for life.
     workspace_of: Cache<String, String>,
@@ -43,12 +44,14 @@ impl SandboxAccesses {
         workspaces: Arc<dyn WorkspaceResolver>,
         stored: TaskAccesses,
         tasks: Arc<dyn TaskReader>,
+        messages: Arc<dyn TranscriptAppend>,
     ) -> Arc<Self> {
         Arc::new(Self {
             profiles: profiles.clone(),
             sandboxes,
             workspaces,
             tasks,
+            messages,
             workspace_of: Cache::builder().max_capacity(10_000).build(),
             stored,
             compiled: Cache::builder().max_capacity(10_000).build(),
@@ -176,6 +179,14 @@ impl SandboxAccessReader for SandboxAccesses {
         tree: bool,
     ) -> Result<Vec<String>, SandboxAccessError> {
         Ok(self.tasks.sandbox_members(sandbox_id, tree).await?)
+    }
+
+    async fn message_task(&self, message_id: &str) -> Result<Option<String>, SandboxAccessError> {
+        Ok(self
+            .messages
+            .find_by_uuid(message_id)
+            .await?
+            .map(|origin| origin.task_id))
     }
 }
 

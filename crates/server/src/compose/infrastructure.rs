@@ -309,6 +309,7 @@ pub fn grpc_service(
         ports.workspace_resolver.clone(),
         ports.task_graph.task_accesses(),
         ports.task_reader.clone(),
+        ports.transcript.clone(),
     );
     let authorizer = crate::sandbox::grpc_server::SandboxAuthorizer::new(
         ports.sandbox_callers.clone(),

@@ -46,8 +46,17 @@ async fn gate(State(callers): State<Arc<SandboxCallers>>, req: Request, next: Ne
             "Task access decision: the sandbox listener takes only a task token"
         ),
         Some(sandbox_id) => {
+            // Only whether an entry names the route is logged here, so no
+            // body, Member task or message is fetched.
+            let own = |task: &str| task == sandbox_id;
+            let facts = sandbox_routes::Facts {
+                query: req.uri().query(),
+                body: None,
+                message_task: None,
+                own: &own,
+            };
             let operation: Option<Operation> =
-                sandbox_routes::operation(req.method(), path, req.uri().query(), &sandbox_id);
+                sandbox_routes::operation(req.method(), path, &facts);
             match operation {
                 None => warn!(
                     target: DECISION_LOG,

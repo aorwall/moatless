@@ -354,6 +354,13 @@ mod tests {
             *self.tree.lock().expect("unpoisoned") = Some(tree);
             Ok(vec!["t1".to_string()])
         }
+
+        async fn message_task(
+            &self,
+            _message_id: &str,
+        ) -> Result<Option<String>, crate::http_auth::SandboxAccessError> {
+            Ok(None)
+        }
     }
 
     async fn levered(levers: serde_json::Value) -> (SandboxClearance, bool) {
