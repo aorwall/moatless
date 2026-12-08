@@ -143,7 +143,14 @@ async fn read(
     page: Option<Page<'_>>,
 ) -> Result<Vec<ListedTask>, sqlx::Error> {
     let before = page.as_ref().and_then(|page| page.before);
-    let sql = statement(reach, statuses, task_ids.is_some(), browse, page.as_ref());
+    let sql = statement(
+        reach,
+        statuses,
+        viewer.clearance.enforced_reach().is_some(),
+        task_ids.is_some(),
+        browse,
+        page.as_ref(),
+    );
     let query = bind(
         sqlx::query_as::<_, ListedTask>(AssertSqlSafe(sql)),
         viewer,
@@ -177,6 +184,7 @@ async fn read(
 pub(super) fn statement(
     reach: Reach,
     statuses: &[TaskStatus],
+    reach_enforced: bool,
     narrowed: bool,
     browse: Option<&ListingFilter>,
     page: Option<&Page<'_>>,
@@ -189,6 +197,16 @@ pub(super) fn statement(
     let statuses = status_list(statuses);
     let access = moatless_core::db::access_control::access_filter(ScopedEntity::Task, "t.", 1);
     let follower = access.next_param();
+    // `picked` spells the reach only when it is enforced, rather than as
+    // `access`'s `IS NULL OR` pair, which keeps the planner off
+    // `tasks_listing_pick_reporter_idx`.
+    let audience = moatless_core::db::access_control::audience_filter(ScopedEntity::Task, "t.", 1);
+    let pick_access = if reach_enforced {
+        let at = audience.next_param();
+        format!("{} AND t.task_id = ANY(${at}::text[])", audience.sql())
+    } else {
+        audience.sql().to_string()
+    };
     let parent_join = listed_parent_join();
     let children_join = listed_children_join();
     let pull_request_segment = moatless_source_control_github::definition().pull_request_segment;
@@ -282,7 +300,7 @@ pub(super) fn statement(
         r#"WITH picked AS MATERIALIZED (
                    SELECT t.task_id
                    {follows} t.status IN ({statuses})
-                     AND {}{narrowed}{predicates}{capped}
+                     AND {pick_access}{narrowed}{predicates}{capped}
                ),
                listed AS MATERIALIZED (
                    SELECT t.*, tf.settled_override, tf.settled_at, tf.snoozed_until, tf.snoozed_at,
@@ -623,8 +641,7 @@ pub(super) fn statement(
                -- four are absent. Reading this line as the sidebar's order
                -- leads to trying to keep the server's ordering live, which
                -- nothing observes.
-               ORDER BY t.updated_at DESC NULLS LAST, t.task_id ASC"#,
-        access.sql(),
+               ORDER BY t.updated_at DESC NULLS LAST, t.task_id ASC"#
     )
 }
 

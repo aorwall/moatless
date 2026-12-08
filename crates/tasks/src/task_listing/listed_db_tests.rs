@@ -517,6 +517,7 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
         Reach::Followed,
         &[TaskStatus::Closed],
         false,
+        false,
         None,
         Some(&page),
     );
@@ -585,4 +586,50 @@ fn task_scans(node: &serde_json::Value, scans: &mut Vec<String>) {
     for child in node["Plans"].as_array().into_iter().flatten() {
         task_scans(child, scans);
     }
+}
+
+#[sqlx::test]
+async fn an_enforced_reach_narrows_the_followed_listing(pool: PgPool) {
+    use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
+
+    let repo = make_repository_row("repo-1", USER_1);
+    moatless_workspaces::compose::seed_repository(&pool, &repo)
+        .await
+        .expect("seed repo");
+    for task_id in ["reached", "unreached"] {
+        seed_task(&pool, &make_task_row(task_id, USER_1))
+            .await
+            .expect("seed task");
+    }
+    sqlx::query("INSERT INTO task_follows (user_id, task_id) SELECT $1, task_id FROM tasks ON CONFLICT DO NOTHING")
+        .bind(USER_1)
+        .execute(&pool)
+        .await
+        .expect("follow every task");
+    let sandbox = |enforced| {
+        ScopeContext::user(USER_1.to_string()).with_clearance(Clearance::Sandbox(
+            SandboxClearance {
+                sandbox_id: "reached".to_string(),
+                isolation: Isolation::Trusted,
+                reach: Some(["reached".to_string()].into_iter().collect()),
+                feedback_read: false,
+                enforced,
+            },
+        ))
+    };
+    let listed = |rows: Vec<ListedTask>| {
+        let mut ids: Vec<String> = rows.into_iter().map(|row| row.task_id).collect();
+        ids.sort();
+        ids
+    };
+
+    let listing = listing_over(&pool);
+    assert_eq!(
+        listed(listing.followed(&sandbox(true)).await.unwrap()),
+        ["reached"]
+    );
+    assert_eq!(
+        listed(listing.followed(&sandbox(false)).await.unwrap()),
+        ["reached", "unreached"]
+    );
 }
