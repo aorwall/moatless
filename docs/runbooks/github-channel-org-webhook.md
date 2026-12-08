@@ -17,8 +17,7 @@ kubectl -n moatless create secret generic github-webhook \
 ## 2. Declare the connection
 
 Add a `github` entry to the release's values. `key` is the connection id Loops
-and bindings name; never change it once events have been recorded, and list an
-id it replaces under `previousIds` (rewritten once at startup).
+and bindings name; never change it once events have been recorded.
 
 ```yaml
 connections:

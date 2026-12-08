@@ -46,7 +46,6 @@ fn declared(host: &str) -> DeclaredConnections {
     DeclaredConnections {
         entries: vec![DeclaredConnection {
             key: "forgejo".into(),
-            previous_ids: vec![],
             run_as: None,
             provider: DeclaredProvider::Forgejo(ForgejoConnection {
                 host: host.into(),

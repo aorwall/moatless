@@ -1492,12 +1492,10 @@ startup.
 {{- end -}}
 {{- $ids := list -}}
 {{- range $c, $connection := .Values.connections -}}
-{{- range prepend ($connection.previousIds | default list) $connection.key -}}
-{{- if has . $ids -}}
-{{- fail (printf "connections[%d]: id %q is declared twice" $c .) -}}
+{{- if has $connection.key $ids -}}
+{{- fail (printf "connections[%d]: id %q is declared twice" $c $connection.key) -}}
 {{- end -}}
-{{- $ids = append $ids . -}}
-{{- end -}}
+{{- $ids = append $ids $connection.key -}}
 {{- $refs := dict "runAs" $connection.runAs -}}
 {{- if $connection.bot -}}
 {{- $_ := set $refs "bot.user" $connection.bot.user -}}

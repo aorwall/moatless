@@ -384,15 +384,11 @@ async fn catalog_rebuilds_record_workspace_changes(pool: PgPool) {
     assert_eq!(subjects, vec![(1, workspace()), (2, workspace())]);
 }
 
-/// A start records every project row and every renamed id, since a silent
-/// rebuild records none and the Helm values it loaded may have renamed any.
+/// A start records every project row, since a silent rebuild records none.
 #[sqlx::test]
 async fn a_start_records_every_project(pool: PgPool) {
     let declared = moatless_core::declared_workspaces::DeclaredWorkspaces {
-        entries: vec![
-            serde_json::from_value(serde_json::json!({"key": "blank", "previousIds": ["ws_old"]}))
-                .unwrap(),
-        ],
+        entries: vec![serde_json::from_value(serde_json::json!({"key": "blank"})).unwrap()],
         ..Default::default()
     };
     let catalog = compose::workspace_catalog(
@@ -417,11 +413,7 @@ async fn a_start_records_every_project(pool: PgPool) {
     let workspace = |id: &str| ListingSubject::Workspace(id.to_string());
     assert_eq!(
         subjects,
-        vec![
-            workspace("ws_blank"),
-            workspace("ws_old"),
-            workspace("ws_repo_repo-a")
-        ]
+        vec![workspace("ws_blank"), workspace("ws_repo_repo-a")]
     );
 }
 

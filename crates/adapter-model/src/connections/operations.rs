@@ -188,10 +188,7 @@ impl ConnectionRouting {
             .events_since(event_type, since)
             .await?
             .into_iter()
-            .filter_map(|mut event| {
-                event.connection_id = self.set.key_of(&event.connection_id).to_string();
-                connection_event(&rows, event)
-            })
+            .filter_map(|event| connection_event(&rows, event))
             .collect())
     }
 
@@ -211,11 +208,6 @@ impl ConnectionRouting {
             .set
             .by_account(provider, host)
             .filter(|connection| connection.connection_kind == super::INSTANCE_CONNECTION))
-    }
-
-    /// Rewrites connection id `previous` to `key` in the recorded events.
-    pub async fn rename_events(&self, previous: &str, key: &str) -> Result<u64, StoreError> {
-        self.events.rename(previous, key).await
     }
 
     /// Sets the user connection `key` acts as for a delivery with no

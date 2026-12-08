@@ -18,10 +18,6 @@ use crate::workspace::{LanguageServer, ResourceConfig, ScriptConfig, WorkspaceIc
 pub struct WorkspaceConfig {
     /// Unique among entries; the Workspace's id is `ws_<key>`.
     pub key: String,
-    /// Ids the Workspace had before, rewritten to its id in every table that
-    /// references one, so their Tasks keep resolving.
-    #[serde(default)]
-    pub previous_ids: Vec<String>,
     /// Stands in for its primary repository's default Workspace, which is then
     /// not derived.
     #[serde(default)]
@@ -156,20 +152,21 @@ mod tests {
     #[test]
     fn an_entry_reads_every_field_and_refuses_an_unknown_one() {
         let entry: WorkspaceConfig = serde_json::from_str(
-            r#"{"key":"triage","previousIds":["ws_1"],"repos":[{"url":"https://x/a"}],
+            r#"{"key":"triage","repos":[{"url":"https://x/a"}],
                 "setupCommands":["bun install"],"languageServers":["rust"],
                 "icon":{"kind":"emoji","emoji":"x"},
                 "owner":{"bot":{"appKey":"ops"}},"runAs":{"identity":"google|1"},
                 "githubPolicy":{"capabilities":["merge"]},"egressHosts":[".x.io"]}"#,
         )
         .unwrap();
-        assert_eq!(entry.previous_ids, ["ws_1"]);
+        assert_eq!(entry.repos.len(), 1);
         assert_eq!(entry.language_servers, Some(vec![LanguageServer::Rust]));
         assert_eq!(
             entry.github_policy.unwrap().capabilities,
             [PolicyCapability::Merge]
         );
         for unknown in [
+            r#"{"key":"k","previousIds":["ws_1"]}"#,
             r#"{"key":"k","codeExecution":{}}"#,
             r#"{"key":"k","placeRepository":false}"#,
             r#"{"key":"k","repos":[{"url":"u","ref":"main"}]}"#,

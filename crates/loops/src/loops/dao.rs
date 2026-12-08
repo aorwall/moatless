@@ -243,26 +243,6 @@ impl LoopDao {
         Self { db }
     }
 
-    /// Rewrites connection id `previous` to `key` in `subscriptions` and
-    /// `task_bindings`, in one transaction; the number of rows changed.
-    pub async fn rename_connection(&self, previous: &str, key: &str) -> Result<u64, sqlx::Error> {
-        let mut tx = self.db.begin().await?;
-        let mut renamed = 0;
-        for sql in [
-            "UPDATE subscriptions SET connection_id = $2 WHERE connection_id = $1",
-            "UPDATE task_bindings SET connection_id = $2 WHERE connection_id = $1",
-        ] {
-            renamed += sqlx::query(sql)
-                .bind(previous)
-                .bind(key)
-                .execute(&mut *tx)
-                .await?
-                .rows_affected();
-        }
-        tx.commit().await?;
-        Ok(renamed)
-    }
-
     // ---------------------------------------------------------------------
     // HTTP surface: get / list
     // ---------------------------------------------------------------------
@@ -1205,10 +1185,6 @@ async fn insert_schedule_source(
     .await?;
     Ok(())
 }
-
-#[cfg(all(test, feature = "db-tests"))]
-#[path = "dao_rename_db_tests.rs"]
-mod rename_db_tests;
 
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "dao_apply_db_tests.rs"]

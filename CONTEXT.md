@@ -80,8 +80,9 @@ over its primary repo's default, and the `ws_repo_` id then resolves to it.
 
 **Declared Workspace**:
 A `workspaces` values entry, with id `ws_<key>`. It takes the Workspace fields
-plus `repos[]` (`url`, `branch`), `previousIds` (old ids that still resolve to
-it), `owner` (makes it private to that user), `runAs`, `profile`,
+plus `repos[]` (`url`, `branch`), `replacesDefault` (takes over its primary
+repository's default Workspace and its id), `owner` (makes it private to that
+user), `runAs`, `profile`,
 `nodeSelector`, `githubPolicy`, `services` and `egressHosts`. Without a
 `profile` its Sandboxes take their **Role default**. `services` opens an
 `availability: granted` **Service proxy** to it. `githubPolicy` adds the GitHub

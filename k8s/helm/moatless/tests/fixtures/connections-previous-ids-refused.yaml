@@ -1,0 +1,4 @@
+# A connection has only its key; previousIds is not a field.
+# fail: previousIds
+connections:
+  - {key: github, provider: github, previousIds: [pc_old]}

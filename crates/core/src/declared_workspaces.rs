@@ -111,9 +111,7 @@ impl DeclaredWorkspaces {
 }
 
 fn check_entries(entries: &[WorkspaceConfig]) -> Result<(), String> {
-    let ids: HashSet<String> = entries.iter().map(|e| workspace_id(&e.key)).collect();
     let mut keys = HashSet::new();
-    let mut previous = HashSet::new();
     for entry in entries {
         let key = &entry.key;
         if !valid_key(key) {
@@ -123,18 +121,6 @@ fn check_entries(entries: &[WorkspaceConfig]) -> Result<(), String> {
         }
         if !keys.insert(key.as_str()) {
             return Err(format!("`{key}` is declared twice"));
-        }
-        for id in &entry.previous_ids {
-            if !id.starts_with("ws_") || id.starts_with(DEFAULT_WORKSPACE_ID_PREFIX) {
-                return Err(format!(
-                    "`{key}`: previousIds entry `{id}` is not a `ws_` id of a declared workspace"
-                ));
-            }
-            if ids.contains(id) || !previous.insert(id.as_str()) {
-                return Err(format!(
-                    "`{key}`: previousIds entry `{id}` names another workspace too"
-                ));
-            }
         }
         if entry.replaces_default && entry.repos.is_empty() {
             return Err(format!("`{key}`: replacesDefault needs a repository"));
@@ -329,7 +315,7 @@ mod tests {
     fn an_entry_and_the_defaults_parse() {
         let declared = parse(
             Some(
-                r#"[{"key":"linear-triage","previousIds":["ws_1"],
+                r#"[{"key":"linear-triage",
                      "repos":[{"url":"https://github.com/acme/ops"}],
                      "scripts":[{"name":"dev","command":"bun dev","port":3000}],
                      "resources":{"requests":{"cpu":"1","memory":"4Gi"}},
@@ -369,16 +355,8 @@ mod tests {
                 "unknown key `resources.storge`",
             ),
             (
-                r#"[{"key":"a","previousIds":["ws_1"]},{"key":"b","previousIds":["ws_1"]}]"#,
-                "names another workspace",
-            ),
-            (
-                r#"[{"key":"a","previousIds":["ws_b"]},{"key":"b"}]"#,
-                "names another",
-            ),
-            (
-                r#"[{"key":"a","previousIds":["ws_repo_1"]}]"#,
-                "is not a `ws_` id",
+                r#"[{"key":"a","previousIds":["ws_1"]}]"#,
+                "unknown field `previousIds`",
             ),
             (
                 r#"[{"key":"a","replacesDefault":true}]"#,

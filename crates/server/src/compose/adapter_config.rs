@@ -1,5 +1,4 @@
-//! Startup steps that bring stored Adapter state in line with Helm's
-//! `connections`.
+//! Startup steps that bring Adapter state in line with Helm's `connections`.
 
 use moatless_adapter_model::connections::ConnectionRouting;
 use moatless_adapter_pull_request::hooks::HookProvisioning;
@@ -12,35 +11,17 @@ use moatless_types::source_control::SourceControlProviderKind;
 use moatless_types::user::UserRef;
 use serde_json::{Value, json};
 
-/// Renames each `previousIds` id to its key, sets the transport keys an install
-/// used to persist, and starts each Forgejo organization's hook check.
+/// Sets each connection's run-as user and the transport keys an install used
+/// to persist, and starts each Forgejo organization's hook check.
 ///
-/// `rename` is off for a shadow backend: it shares the deployment's database
-/// and Forgejo organizations but not its Helm values.
+/// `check_hooks` is off for a shadow backend: it shares the deployment's
+/// Forgejo organizations but not its Helm values.
 pub async fn prepare_declared_connections(
     config: &Config,
     ports: &crate::compose::Ports,
-    rename: bool,
+    check_hooks: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let routing = &ports.connection_routing;
-    if rename {
-        let mut renamed = 0;
-        for entry in &config.connections.entries {
-            for previous in &entry.previous_ids {
-                renamed += ports
-                    .loop_graph
-                    .rename_connection(previous, &entry.key)
-                    .await?;
-                renamed += routing.rename_events(previous, &entry.key).await?;
-            }
-        }
-        if renamed > 0 {
-            tracing::info!(
-                renamed,
-                "Rewrote previous connection ids to their Helm keys"
-            );
-        }
-    }
     for entry in &config.connections.entries {
         let Some(key) = entry.run_as.as_ref().map(UserRef::sign_in_key) else {
             continue;
@@ -60,7 +41,7 @@ pub async fn prepare_declared_connections(
             return Err(format!("the forgejo bot `{key}` for {} has no user", forgejo.host).into());
         };
         ports.forgejo_instances.set_bot(&forgejo.host, &user_id);
-        if rename {
+        if check_hooks {
             reconcile_forgejo_hooks(config, ports, forgejo, user_id.clone());
         }
         install_transport(
