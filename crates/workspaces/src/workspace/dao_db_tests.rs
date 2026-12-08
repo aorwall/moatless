@@ -38,6 +38,12 @@ async fn references_move_once_and_a_clash_stays_behind(pool: PgPool) {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query(
+        "INSERT INTO workspace_listing_changes (position, workspace_id) VALUES (1, 'ws_old')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     let renamed = [("ws_old".to_string(), "ws_new".to_string())];
 
     let moved = rewrite_workspace_ids(&pool, &renamed).await.unwrap();
@@ -54,5 +60,13 @@ async fn references_move_once_and_a_clash_stays_behind(pool: PgPool) {
         .await
         .unwrap();
     assert_eq!(scope, "ws_new");
+    let change: String = sqlx::query_scalar("SELECT workspace_id FROM workspace_listing_changes")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        change, "ws_old",
+        "a listing change names the id that changed"
+    );
     assert_eq!(rewrite_workspace_ids(&pool, &renamed).await.unwrap(), 0);
 }

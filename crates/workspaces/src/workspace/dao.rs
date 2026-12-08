@@ -120,11 +120,14 @@ pub(crate) trait WorkspaceDao: Send + Sync {
 
 /// The tables holding a Workspace id, and the column holding it. A
 /// `scope_kind` table holds one only where `scope_kind = 'workspace'`.
+///
+/// No `workspace_listing_changes`: its rows record a change to the id they
+/// name. A start records one for every renamed id, so moving them would make
+/// each start move the rows the start before it recorded.
 const WORKSPACE_ID_COLUMNS: &[(&str, &str, &[&str])] = &[
     ("tasks", "workspace_id", &[]),
     ("sandboxes", "workspace_id", &[]),
     ("loop_configs", "workspace_id", &[]),
-    ("workspace_listing_changes", "workspace_id", &[]),
     (
         "plugin_activations",
         "workspace_id",
@@ -139,7 +142,7 @@ const WORKSPACE_ID_COLUMNS: &[(&str, &str, &[&str])] = &[
 /// id, in one transaction. Idempotent: a second run finds nothing to move.
 ///
 /// A row whose move would collide with a row the new id already holds, under
-/// the table's unique key, stays on the old id.
+/// the table's unique key, stays on the old id, and is logged per table.
 pub(crate) async fn rewrite_workspace_ids(
     db: &DbPool,
     renamed: &[(String, String)],
@@ -171,12 +174,29 @@ pub(crate) async fn rewrite_workspace_ids(
              FROM unnest($1::text[], $2::text[]) AS m(old_id, new_id) \
              WHERE t.{column} = m.old_id {scoped} {guard}"
         );
-        moved += sqlx::query(sqlx::AssertSqlSafe(sql))
+        let rows = sqlx::query(sqlx::AssertSqlSafe(sql))
             .bind(&old)
             .bind(&new)
             .execute(&mut *tx)
             .await?
             .rows_affected();
+        if rows > 0 {
+            tracing::info!(
+                table,
+                moved = rows,
+                "Moved references to renamed workspace ids"
+            );
+        }
+        moved += rows;
+        let left: i64 = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+            "SELECT count(*) FROM {table} t WHERE t.{column} = ANY($1) {scoped}"
+        )))
+        .bind(&old)
+        .fetch_one(&mut *tx)
+        .await?;
+        if left > 0 {
+            tracing::warn!(table, left, "References left on renamed workspace ids");
+        }
     }
     tx.commit().await?;
     Ok(moved)
