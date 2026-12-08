@@ -26,6 +26,7 @@ use super::text::{
     review_comment_text,
 };
 use super::{external_id, reply_keys};
+use moatless_loops::bindings::refusal_notice::RefusedSubject;
 
 /// What one [`PullRequestEvent`] does to the Tasks bound to its pull request.
 #[derive(Debug)]
@@ -363,6 +364,19 @@ impl PullRequestRouter {
                         %reason,
                         "A loop could not open a Task for a pull request event"
                     );
+                    self.routing
+                        .tell_refused(
+                            connection,
+                            &rule,
+                            RefusedSubject {
+                                adapter_label: subject.binding_provider(),
+                                subject_kind: super::routing::SUBJECT_KIND,
+                                subject_key: &subject.key(),
+                                destination_config: &subject.destination_config(None),
+                            },
+                            &reason,
+                        )
+                        .await;
                 }
             }
             Inbound::Close(info) => self.close_subject(&rule, &info, false).await?,

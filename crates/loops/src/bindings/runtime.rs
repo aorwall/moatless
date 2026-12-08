@@ -13,6 +13,7 @@ use crate::bindings::buffer::{Part, combine};
 use crate::bindings::operations::Bindings;
 use crate::bindings::own_events::OwnEvents;
 use crate::bindings::recipients::{EventProvenance, resolve_recipients};
+use crate::bindings::refusal_notice::{RefusalNotices, RefusedSubject};
 use crate::loops::dao::LoopDao;
 use crate::loops::firing::inbound;
 use crate::loops::firing::receipts_dao::EventReceipts;
@@ -81,10 +82,11 @@ pub struct RoutingService {
     message_send: Arc<dyn MessageAcceptor>,
     event_receipts: Arc<EventReceipts>,
     sandbox_waker: Arc<dyn SandboxWaker>,
-    adapters: Option<Arc<Adapters>>,
+    pub(super) adapters: Option<Arc<Adapters>>,
     message_buffer: Arc<MessageBufferStore>,
     buffer_defaults: MessageBufferConfig,
     adapter_task_visibility: Visibility,
+    pub(super) refusal_notices: RefusalNotices,
 }
 
 /// Meter events a flush gave up on, so a batch lost after admission is visible
@@ -152,6 +154,7 @@ impl RoutingService {
             message_buffer,
             buffer_defaults,
             adapter_task_visibility,
+            refusal_notices: RefusalNotices::default(),
         }
     }
 
@@ -398,6 +401,18 @@ impl RoutingService {
                     self.release_task_creation(&subscription.id, claim_kind, claim_key)
                         .await?;
                     warn!(subscription_id = %subscription.id, provider = adapter_label, reason = %reason, "Skipping task creation from provider event: preflight failed");
+                    self.tell_refused(
+                        connection,
+                        subscription,
+                        RefusedSubject {
+                            adapter_label,
+                            subject_kind,
+                            subject_key,
+                            destination_config: &destination_config,
+                        },
+                        &reason,
+                    )
+                    .await;
                 }
                 // Transient failure (Db / ShortId / RepoNotFound) — propagate
                 // so the source retries.

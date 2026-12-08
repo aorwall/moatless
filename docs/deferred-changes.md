@@ -870,12 +870,6 @@ of its own.
 | An unparseable Slack `adapter_config` opens the channel | `crates/adapter-slack/src/config.rs::SlackAdapterConfig::from_config` warns and falls back to the `Open` default | After a scan of stored Slack `loop_contexts.adapter_config` rows finds none that fail to parse. Then return a disabled policy on a parse error |
 | `AUTH_PROVIDER=""` still means `local` | `crates/types/src/auth.rs` maps `""`, `disabled` and `none` to `Local`; `docker-compose/docker-compose.yml` passes `AUTH_PROVIDER: ${AUTH_PROVIDER:-}` | When env parsing treats a blank value as unset. Then reject all three spellings |
 
-## Loop firing refusals
-
-| Deferred | Anchor | Entry condition |
-|---|---|---|
-| A refused firing tells nobody on the originating channel | `crates/loops/src/bindings/runtime.rs` (the `TaskOpenError::Refused` arm) and `crates/adapter-pull-request/src/routing.rs` only `warn!`. The person who asked sees silence, and only `moatless_loop_task_refused_total` and its Grafana alert report it | When a refusal reaches a person who then asks why nothing happened, even with the alert in place. Reply on the subject with the preflight's `user_message` |
-
 ## Outbound Slack files
 
 | Deferred | Anchor | Entry condition |

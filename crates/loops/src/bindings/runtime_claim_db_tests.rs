@@ -99,6 +99,16 @@ fn router(
     task_creation: MockTaskOpener,
     sandbox_waker: Arc<dyn SandboxWaker>,
 ) -> Arc<RoutingService> {
+    router_with(pool, tasks, task_creation, sandbox_waker, None)
+}
+
+fn router_with(
+    pool: PgPool,
+    tasks: MockTaskReader,
+    task_creation: MockTaskOpener,
+    sandbox_waker: Arc<dyn SandboxWaker>,
+    adapters: Option<Arc<moatless_adapter_model::registry::Adapters>>,
+) -> Arc<RoutingService> {
     let mut message_send = MockMessageAcceptor::new();
     message_send.expect_accept().returning(|_| Ok(()));
     let connections =
@@ -113,7 +123,7 @@ fn router(
         task_creation: Arc::new(task_creation),
         message_send: Arc::new(message_send),
         sandbox_waker,
-        adapters: None,
+        adapters,
         message_buffer: MessageBufferConfig::default(),
         adapter_task_visibility: moatless_types::task::Visibility::Public,
     })
@@ -441,4 +451,81 @@ async fn a_footer_naming_another_task_does_not_bind_it(pool: PgPool) {
         .unwrap();
 
     assert_eq!(bound_tasks(&routing, THREAD_A).await, ["task-a"]);
+}
+
+/// A Slack Adapter that records the text of every binding reply.
+#[derive(Default)]
+struct RecordedReplies(std::sync::Mutex<Vec<(String, String)>>);
+
+impl moatless_adapter_model::capabilities::Adapter for RecordedReplies {
+    fn adapter_kind(&self) -> AdapterKind {
+        AdapterKind::Slack
+    }
+}
+
+impl moatless_adapter_model::capabilities::AdapterOutboundContent for RecordedReplies {}
+
+#[async_trait::async_trait]
+impl moatless_adapter_model::capabilities::AdapterBindingReply for RecordedReplies {
+    async fn send_reply(
+        &self,
+        _thread: &moatless_adapter_model::binding::BindingContext,
+        _config: &moatless_types::loops::LoopContext,
+        _message: &moatless_adapter_model::outbound::OutboundReply,
+    ) -> Result<Option<String>, AdapterError> {
+        unreachable!("the notice replies for a binding")
+    }
+
+    async fn send_reply_for_binding(
+        &self,
+        binding: &moatless_types::adapter::TaskBinding,
+        _connection: &AdapterConnection,
+        _rule: Option<&SubscriptionMatch>,
+        message: &moatless_adapter_model::outbound::OutboundReply,
+    ) -> Result<Option<String>, AdapterError> {
+        self.0
+            .lock()
+            .unwrap()
+            .push((binding.subject_key.clone(), message.text.clone()));
+        Ok(None)
+    }
+}
+
+/// What the person who fired a refused Loop sees: one notice in their
+/// thread, however often the event is retried within the quiet window.
+#[sqlx::test]
+async fn a_refused_firing_tells_its_thread_once(pool: PgPool) {
+    let mut opener = MockTaskOpener::new();
+    opener.expect_open().returning(|_| {
+        Err(moatless_ports::task::TaskOpenError::Refused(
+            "loop tr_claim: policy `prod` is not defined".into(),
+        ))
+    });
+    let replies = Arc::new(RecordedReplies::default());
+    let mut adapters = moatless_adapter_model::registry::Adapters::new();
+    adapters.register_trait_object(replies.clone());
+    adapters.register_binding_reply(replies.clone());
+    let routing = router_with(
+        pool,
+        tasks(TaskStatus::Open, |_| "alice"),
+        opener,
+        Arc::new(UnusedWaker),
+        Some(Arc::new(adapters)),
+    );
+    seed(&routing).await;
+
+    for _ in 0..2 {
+        let _ = route(&routing, &subscription(), THREAD_A).await;
+    }
+
+    let sent = replies.0.lock().unwrap().clone();
+    assert_eq!(
+        sent,
+        [(
+            THREAD_A.to_string(),
+            "Moatless could not start the `gate-review` task for this: \
+             loop tr_claim: policy `prod` is not defined"
+                .to_string()
+        )]
+    );
 }

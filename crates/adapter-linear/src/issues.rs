@@ -307,7 +307,18 @@ async fn fire_rule(
 ) -> Result<(), AdapterError> {
     if rule.routing_mode == RoutingMode::Ongoing {
         let text = ongoing_text(issue, reason);
-        return deliver_to_ongoing_task(ports, connection, rule, issue, &text, event_id).await;
+        let delivered =
+            deliver_to_ongoing_task(ports, connection, rule, issue, &text, event_id).await;
+        // The Loop opened no Task to tell, so the refusal goes on the issue
+        // that fired it, as `provision_issue_task` posts its own.
+        if let Err(AdapterError::Shared(SharedAdapterError::AccessDenied(msg))) = &delivered
+            && let Err(e) = api
+                .create_comment(&issue.id, &format!("Couldn't start this task: {msg}"), None)
+                .await
+        {
+            warn!(issue = %issue.identifier, error = %e, "Failed to post Linear refusal");
+        }
+        return delivered;
     }
     match provision_issue_task(ports, api, connection, rule, cfg, issue, event_id).await? {
         Provisioned::Created(task_id) => info!(

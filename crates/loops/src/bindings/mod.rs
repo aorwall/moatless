@@ -10,6 +10,7 @@ pub mod outbound;
 pub mod own_events;
 pub mod ports;
 pub mod recipients;
+pub mod refusal_notice;
 pub mod reply;
 pub mod runtime;
 pub mod schemas;
