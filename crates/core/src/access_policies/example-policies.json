@@ -59,6 +59,8 @@
    "sourceControl": {"repositories": "none", "capabilities": []},
    "services": ["grafana-prod"],
    "secrets": [],
+   "linear": ["OP"],
+   "slack": ["alerts-major"],
    "tasks": {"read": "task", "write": "task"},
    "artifacts": {"visibility": "private"},
    "feedback": {"read": false},

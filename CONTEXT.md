@@ -845,14 +845,20 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under eleven keys: `profiles`, `audience`,
-`sourceControl`, `services`, `secrets`, `tasks`, `artifacts`, `feedback`,
-`memory`, `delegate` and `budget`. Policies are flat: none extends another. A
+everything it allows under thirteen keys: `profiles`, `audience`,
+`sourceControl`, `services`, `secrets`, `linear`, `slack`, `tasks`,
+`artifacts`, `feedback`, `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
 `ceiling` narrows only the levers it names. `secrets` lists whose stored
 secrets a Task reads (`task`, `user`, `team`, in that precedence); route
-secrets belong to the profile's zone instead.
+secrets belong to the profile's zone instead. `linear` (team keys) and
+`slack` (channel names) are the exception to narrowest: left unset they are
+`any` on a Trusted profile and none on a Sealed one. A Task always answers
+its bound thread or issue. A Sealed Task never hands a Linear issue to an
+agent (an app assignee or delegate, a Loop's trigger label, an agent mention,
+a relation onto a Loop's issue), and reads Linear, Slack and pull request text
+inside `<untrusted>`.
 A policy a Workspace or a Loop names lists only Sealed profiles (a Sealed
 policy) or only Trusted ones, never both and never `any` while a Sealed
 profile exists; one only users name, the `ceiling` and a Compatibility policy

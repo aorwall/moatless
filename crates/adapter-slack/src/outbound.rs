@@ -8,6 +8,7 @@ use tracing::warn;
 use moatless_adapter_model::binding::BindingContext;
 use moatless_adapter_model::capabilities::{
     AdapterBindingReply, AdapterDirectDestination, AdapterDirectMessage, AdapterMessageReply,
+    DestinationPlace,
 };
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::outbound::{DestinationPostResult, OutboundReply, TaskProvenance};
@@ -315,6 +316,28 @@ impl AdapterDirectDestination for SlackAdapter {
         let (subject_key, _) =
             subject::direct_destination(&workspace_id, &channel, &thread_ts, &thread_ts);
         Ok(Some((subject::subject_kind(), subject_key)))
+    }
+
+    async fn destination_place(
+        &self,
+        destination: &str,
+    ) -> Result<Option<DestinationPlace>, AdapterError> {
+        let (channel, _) = subject::parse_destination(destination)?;
+        if subject::is_user_id(&channel) {
+            return Ok(Some(DestinationPlace::Direct));
+        }
+        let app = self
+            .app(moatless_adapter_model::apps::DEFAULT_APP_KEY)
+            .await?;
+        let info = app.api.conversation_info(&channel).await?;
+        Ok(Some(if info.is_im || info.is_mpim {
+            DestinationPlace::Direct
+        } else {
+            DestinationPlace::Channel {
+                name: info.name.unwrap_or(channel),
+                shared: info.is_ext_shared,
+            }
+        }))
     }
 
     async fn post_to_destination(

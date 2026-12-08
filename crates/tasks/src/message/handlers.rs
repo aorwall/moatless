@@ -193,6 +193,9 @@ pub async fn get_messages(
     // as the live top-level emit.
     super::hooks::hydrate_subagent_summaries_from_dao(&message_dao, &task_id, &mut ui_messages)
         .await;
+    if auth.clearance.reads_external_as_data() {
+        super::enricher::frame_history(&messages, &mut ui_messages);
+    }
 
     let total_count = ui_messages.len();
     Ok(Json(GetMessagesResponse {

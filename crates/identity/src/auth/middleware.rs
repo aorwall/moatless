@@ -361,7 +361,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         } else {
                             None
                         };
-                        decide_sandbox_request(
+                        if let Some((access, _refused)) = decide_sandbox_request(
                             reader.as_ref(),
                             &verified.sandbox_id,
                             SandboxRequest {
@@ -371,7 +371,15 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                                 body: body.as_deref(),
                             },
                         )
-                        .await;
+                        .await
+                        {
+                            req.extensions_mut().insert(
+                                moatless_core::decision_log::SandboxCaller {
+                                    sandbox_id: verified.sandbox_id.clone(),
+                                    access: std::sync::Arc::new(access),
+                                },
+                            );
+                        }
                     }
                     if let Some(reader) = &state.sandbox_clearance {
                         let clearance =
@@ -505,7 +513,7 @@ async fn decide_sandbox_request(
     reader: &dyn SandboxAccessReader,
     sandbox_id: &str,
     req: SandboxRequest<'_>,
-) -> Option<bool> {
+) -> Option<(moatless_access::TaskAccess, bool)> {
     let SandboxRequest {
         method,
         path,
@@ -559,7 +567,8 @@ async fn decide_sandbox_request(
                 "Task access decision: no operation names this route"
             );
         }
-        return Some(access.is_sealed());
+        let sealed = access.is_sealed();
+        return Some((access, sealed));
     };
     let verdict = moatless_access::decide(&access, operation);
     Decision {
@@ -570,7 +579,8 @@ async fn decide_sandbox_request(
         operation,
     }
     .record(&verdict, false);
-    Some(verdict.is_err())
+    let refused = verdict.is_err();
+    Some((access, refused))
 }
 
 /// The Member tasks of `sandbox_id`, read only when one of `named` is a task
@@ -976,7 +986,9 @@ mod tests {
             query,
             body: body.map(str::as_bytes),
         };
-        decide_sandbox_request(&SealedSandboxes, sandbox_id, req).await
+        decide_sandbox_request(&SealedSandboxes, sandbox_id, req)
+            .await
+            .map(|(_, refused)| refused)
     }
 
     #[tokio::test]

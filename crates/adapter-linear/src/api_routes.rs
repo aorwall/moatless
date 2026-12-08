@@ -1,15 +1,17 @@
 //! Typed provider HTTP extraction, response adaptation, and OpenAPI metadata.
 
 use super::adapter::LinearAdapter;
-use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 use moatless_adapter_model::error::AdapterError;
+use moatless_adapter_model::loops::LoopReader;
 use moatless_api_schemas::linear::{
     LinearCommentCreateRequest, LinearConnectionParams, LinearGraphqlRequest,
     LinearIssueCreateRequest, LinearIssueListParams, LinearIssueListResponse,
     LinearIssueRelateRequest, LinearIssueResponse, LinearIssueUpdateRequest,
     LinearLabelMutationRequest, LinearLookupParams, LinearLookupResponse, LinearOkResponse,
 };
+use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
 use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::bindings::own_events::OwnEvents;
@@ -20,6 +22,11 @@ use serde_json::Value;
 use serde_json::json;
 use std::sync::Arc;
 use tracing::warn;
+
+use super::caller_reach::LinearCaller;
+
+/// The Sandbox caller the auth middleware names; absent for a person.
+type Caller = Option<Extension<SandboxCaller>>;
 
 #[utoipa::path(
     get,
@@ -34,16 +41,31 @@ use tracing::warn;
         (status = 404, description = "Not found", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn get_issue(
     State(linear): State<Option<Arc<LinearAdapter>>>,
     State(identity): State<Arc<dyn ProviderIdentityLink>>,
+    State(task_bindings): State<Arc<Bindings>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<LinearConnectionParams>,
 ) -> Result<Json<LinearIssueResponse>, AdapterError> {
-    super::issue_commands::get_issue(linear, identity, auth.scope_context(), id, params)
-        .await
-        .map(Json)
+    super::issue_commands::get_issue(
+        linear,
+        identity,
+        task_bindings,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
+        auth.scope_context(),
+        id,
+        params,
+    )
+    .await
+    .map(Json)
 }
 
 #[utoipa::path(
@@ -69,6 +91,8 @@ pub async fn create_issue(
     State(users): State<Arc<dyn UserDisplay>>,
     State(identity): State<Arc<dyn ProviderIdentityLink>>,
     State(task_bindings): State<Arc<Bindings>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Query(params): Query<LinearConnectionParams>,
     Json(req): Json<LinearIssueCreateRequest>,
@@ -80,6 +104,7 @@ pub async fn create_issue(
         users,
         identity,
         task_bindings,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
         ctx,
         auth.login,
         params,
@@ -114,6 +139,9 @@ pub async fn update_issue(
     State(identity): State<Arc<dyn ProviderIdentityLink>>,
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
+    State(task_bindings): State<Arc<Bindings>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<LinearConnectionParams>,
@@ -124,6 +152,8 @@ pub async fn update_issue(
         identity,
         tasks,
         own_events,
+        task_bindings,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
         auth.scope_context(),
         id,
         params,
@@ -159,6 +189,8 @@ pub async fn create_comment(
     State(tasks): State<Arc<dyn TaskReader>>,
     State(task_bindings): State<Arc<Bindings>>,
     State(own_events): State<Arc<OwnEvents>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<LinearConnectionParams>,
@@ -169,6 +201,7 @@ pub async fn create_comment(
         tasks,
         task_bindings,
         own_events,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
         auth.scope_context(),
         id,
         params,
@@ -195,14 +228,23 @@ pub async fn create_comment(
 )]
 pub async fn mutate_label(
     State(linear): State<Option<Arc<LinearAdapter>>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<LinearConnectionParams>,
     Json(req): Json<LinearLabelMutationRequest>,
 ) -> Result<Json<LinearOkResponse>, AdapterError> {
-    super::issue_commands::mutate_label(linear, auth.scope_context(), id, params, req)
-        .await
-        .map(Json)
+    super::issue_commands::mutate_label(
+        linear,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
+        auth.scope_context(),
+        id,
+        params,
+        req,
+    )
+    .await
+    .map(Json)
 }
 
 #[utoipa::path(
@@ -220,16 +262,31 @@ pub async fn mutate_label(
         (status = 404, description = "Issue not found", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn relate_issue(
     State(linear): State<Option<Arc<LinearAdapter>>>,
+    State(task_bindings): State<Arc<Bindings>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Path(id): Path<String>,
     Query(params): Query<LinearConnectionParams>,
     Json(req): Json<LinearIssueRelateRequest>,
 ) -> Result<Json<LinearIssueResponse>, AdapterError> {
-    super::issue_commands::relate_issue(linear, auth.scope_context(), id, params, req)
-        .await
-        .map(Json)
+    super::issue_commands::relate_issue(
+        linear,
+        task_bindings,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
+        auth.scope_context(),
+        id,
+        params,
+        req,
+    )
+    .await
+    .map(Json)
 }
 
 #[utoipa::path(
@@ -245,12 +302,20 @@ pub async fn relate_issue(
 pub async fn list_issues(
     State(linear): State<Option<Arc<LinearAdapter>>>,
     State(identity): State<Arc<dyn ProviderIdentityLink>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Query(params): Query<LinearIssueListParams>,
 ) -> Result<Json<LinearIssueListResponse>, AdapterError> {
-    super::issue_commands::list_issues(linear, identity, auth.scope_context(), params)
-        .await
-        .map(Json)
+    super::issue_commands::list_issues(
+        linear,
+        identity,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
+        auth.scope_context(),
+        params,
+    )
+    .await
+    .map(Json)
 }
 
 #[utoipa::path(
@@ -293,13 +358,22 @@ pub async fn graphql_passthrough(
 pub async fn lookup(
     State(linear): State<Option<Arc<LinearAdapter>>>,
     State(identity): State<Arc<dyn ProviderIdentityLink>>,
+    State(loops): State<Arc<dyn LoopReader>>,
+    caller: Caller,
     auth: AuthUser,
     Query(params): Query<LinearLookupParams>,
     Query(conn_params): Query<LinearConnectionParams>,
 ) -> Result<Json<LinearLookupResponse>, AdapterError> {
-    super::issue_commands::lookup(linear, identity, auth.scope_context(), params, conn_params)
-        .await
-        .map(Json)
+    super::issue_commands::lookup(
+        linear,
+        identity,
+        LinearCaller::new(caller.map(|Extension(c)| c), loops),
+        auth.scope_context(),
+        params,
+        conn_params,
+    )
+    .await
+    .map(Json)
 }
 
 /// Tolerate callers that wrap a full `{query, variables}` envelope inside the

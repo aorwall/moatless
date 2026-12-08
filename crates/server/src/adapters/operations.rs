@@ -4,11 +4,13 @@ use moatless_api_schemas::adapters::{
 use moatless_api_schemas::user::{SendDmRequest, SendDmResponse};
 
 use super::access::{ensure_task_access_only, ensure_task_access_with};
+use moatless_access::{Names, Operation, Place};
 use moatless_adapter_model::binding::BindScope;
-use moatless_adapter_model::capabilities::AdapterDirectDestination;
+use moatless_adapter_model::capabilities::{AdapterDirectDestination, DestinationPlace};
 use moatless_adapter_model::delivery::{Admission, AdmitError};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::outbound::OutboundReply;
+use moatless_core::decision_log::SandboxCaller;
 use moatless_identity::ports::ProviderAccount;
 use moatless_loops::bindings::outbound::checked_presentation;
 use moatless_loops::bindings::outbound::outbound_files;
@@ -38,6 +40,7 @@ impl AdapterCommands {
     pub async fn adapter_send(
         &self,
         ctx: &ScopeContext,
+        caller: Option<&SandboxCaller>,
         req: AdapterSendRequest,
     ) -> Result<AdapterSendResponse, AdapterError> {
         let adapter_kind = req.adapter;
@@ -91,6 +94,15 @@ impl AdapterCommands {
             self.refuse_a_held_subject(provider, &req.destination, task_id)
                 .await?;
         }
+        // Only a caller that could be refused pays for the Bindings read and
+        // `conversations.info`, rather than every Trusted post.
+        if let Some(caller) = caller.filter(|c| {
+            c.access.sealed_profile().is_some() || c.access.slack_channels() != Names::Any
+        }) {
+            let task_id = req.task_id.as_deref().unwrap_or(&caller.sandbox_id);
+            self.log_post(caller, task_id, provider, &req.destination)
+                .await;
+        }
         let result = provider
             .post_to_destination(&req.destination, &reply)
             .await?;
@@ -126,6 +138,49 @@ impl AdapterCommands {
             subject_kind: result.subject_kind.to_string(),
             binding_id,
         })
+    }
+
+    /// Logs the decision on a Sandbox's post to `destination`: a reply in a
+    /// thread its task is bound to is [`Operation::AnswerMessage`], a person's
+    /// DM [`Operation::DirectMessage`], and a channel the `slack` lever's.
+    async fn log_post(
+        &self,
+        caller: &SandboxCaller,
+        task_id: &str,
+        provider: &dyn AdapterDirectDestination,
+        destination: &str,
+    ) {
+        if let Ok(Some((subject_kind, subject_key))) =
+            provider.destination_subject(destination).await
+            && let Ok(bindings) = self
+                .task_bindings
+                .for_subject(
+                    provider.connection_provider_key(),
+                    subject_kind,
+                    &subject_key,
+                )
+                .await
+            && bindings.iter().any(|b| b.active && b.task_id == task_id)
+        {
+            let _ = caller.decide("rest", Operation::AnswerMessage);
+            return;
+        }
+        match provider.destination_place(destination).await {
+            Ok(Some(DestinationPlace::Direct)) => {
+                let _ = caller.decide("rest", Operation::DirectMessage);
+            }
+            Ok(Some(DestinationPlace::Channel { name, shared })) => {
+                let place = Place::SlackChannel {
+                    name: &name,
+                    shared,
+                };
+                let _ = caller.decide_at("rest", Operation::Slack, place);
+            }
+            Ok(None) => {}
+            Err(error) => {
+                tracing::warn!(%error, destination, "Slack lever: could not read the destination channel");
+            }
+        }
     }
 
     /// Refuse a send that would bind `task_id` to a subject another Task

@@ -19,6 +19,8 @@ pub enum Origin {
     Narrowest,
     /// Unmentioned in an open policy: no restriction.
     Unrestricted,
+    /// Unmentioned, on a lever the task's profile decides: [`Value::Unset`].
+    ByProfile,
 }
 
 impl std::fmt::Display for Origin {
@@ -27,6 +29,7 @@ impl std::fmt::Display for Origin {
             Origin::Policy(name) => f.write_str(name),
             Origin::Narrowest => f.write_str("unset: narrowest"),
             Origin::Unrestricted => f.write_str("unset: unrestricted"),
+            Origin::ByProfile => f.write_str("unset: by profile"),
         }
     }
 }
@@ -45,9 +48,16 @@ impl Resolved {
         } else {
             (Levers::narrowest(), Origin::Narrowest)
         };
+        let origin = |key| {
+            if *levers.get(key) == Value::Unset {
+                Origin::ByProfile
+            } else {
+                origin.clone()
+            }
+        };
         Resolved {
+            origins: LeverKey::all().map(|k| (k, origin(k))).collect(),
             levers,
-            origins: LeverKey::all().map(|k| (k, origin.clone())).collect(),
         }
     }
 

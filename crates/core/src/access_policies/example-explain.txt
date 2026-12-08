@@ -19,6 +19,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:role:user
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -40,6 +42,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:workspace-default
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -61,6 +65,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:workspace:api
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -82,6 +88,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:workspace:nonprod-ops
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -103,6 +111,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:workspace:prod-logs
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -124,6 +134,8 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == compatibility:workspace:web
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -145,3 +157,5 @@ budget.cpu                   unlimited                                unset: unr
 budget.memory                unlimited                                unset: unrestricted
 budget.storage               unlimited                                unset: unrestricted
 budget.sandboxes             unlimited                                unset: unrestricted
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile

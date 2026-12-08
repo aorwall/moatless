@@ -27,6 +27,7 @@ use super::SUBJECT_KIND_ISSUE;
 use super::adapter::LinearAdapter;
 use super::agent_api::{LinearAgentApi, LookupKind};
 use super::auth::{require_linear, resolve_linear_api};
+use super::caller_reach::LinearCaller;
 use super::description_readback::lost_words_warning;
 use super::login_annotation::{annotate_issue, annotate_issues, annotate_user};
 use super::reference_resolution::*;
@@ -38,6 +39,8 @@ use super::reference_resolution::*;
 pub(crate) async fn get_issue(
     linear: Option<Arc<LinearAdapter>>,
     identity: Arc<dyn ProviderIdentityLink>,
+    task_bindings: Arc<Bindings>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
     params: LinearConnectionParams,
@@ -46,7 +49,13 @@ pub(crate) async fn get_issue(
     let (_connection, api) =
         resolve_linear_api(&linear, &ctx, params.connection_id.as_deref()).await?;
     let mut data = api.get_issue_with_comments(&id).await?;
+    caller.issue(&data, false);
+    let uuid = data.get("id").and_then(Value::as_str).unwrap_or_default();
+    if !caller.reads_bound_tasks(&ctx, &task_bindings, uuid).await {
+        return Err(SharedAdapterError::NotFound(format!("Linear issue {id} not found")).into());
+    }
     annotate_issue(identity.as_ref(), &mut data).await;
+    caller.wrap(&mut data);
     Ok(LinearIssueResponse {
         data,
         binding_id: None,
@@ -66,6 +75,7 @@ pub(crate) async fn create_issue(
     users: Arc<dyn UserDisplay>,
     identity: Arc<dyn ProviderIdentityLink>,
     task_bindings: Arc<Bindings>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     login: String,
     params: LinearConnectionParams,
@@ -88,6 +98,7 @@ pub(crate) async fn create_issue(
         Some(id) => id,
         None => default_team_id(&api).await?,
     };
+    caller.team_id(&api, &team_id, true).await;
     let state_id = resolve_optional(
         &api,
         LookupKind::State,
@@ -114,11 +125,13 @@ pub(crate) async fn create_issue(
     // Explicit assignee hard-fails on miss; when omitted, default to the
     // reporter, else a non-app caller (best-effort — never fails issue creation).
     let assignee_id = match req.assignee.as_deref() {
-        Some(value) => Some(
-            resolve_user_required(&api, identity.as_ref(), value)
-                .await?
-                .id,
-        ),
+        Some(value) => {
+            let assignee = resolve_user_required(&api, identity.as_ref(), value).await?;
+            if assignee.app {
+                caller.handoff("assignee");
+            }
+            Some(assignee.id)
+        }
         // An app reporter is skipped too: Linear would file it as a delegate.
         None if reporter.as_ref().is_some_and(|r| !r.app) => {
             reporter.as_ref().map(|r| r.id.clone())
@@ -135,7 +148,21 @@ pub(crate) async fn create_issue(
         }
     };
     let delegate_id = resolve_delegate(&api, identity.as_ref(), req.delegate.as_deref()).await?;
+    if delegate_id.as_ref().is_some_and(|d| !d.is_null()) {
+        caller.handoff("delegate");
+    }
     let parent_id = resolve_optional_issue(&api, req.parent.as_deref()).await?;
+    if let Some(parent) = parent_id.as_deref() {
+        caller
+            .hands_off_by_relation(task_bindings.as_ref(), parent)
+            .await;
+    }
+    caller
+        .hands_off_by_label(&connection, &team_id, &req.labels)
+        .await;
+    caller
+        .hands_off_by_mention(&api, req.description.as_deref())
+        .await;
     let cycle_id = resolve_cycle_id(&api, Some(&team_id), req.cycle.as_deref()).await?;
     let mut label_ids: Vec<String> = Vec::with_capacity(req.labels.len());
     for name in &req.labels {
@@ -246,8 +273,10 @@ pub(crate) async fn create_issue(
         None
     };
 
+    let warnings = description_warnings(description.as_deref(), &issue);
+    caller.wrap(&mut issue);
     Ok(LinearIssueResponse {
-        warnings: description_warnings(description.as_deref(), &issue),
+        warnings,
         data: issue,
         binding_id,
     })
@@ -263,6 +292,8 @@ pub(crate) async fn update_issue(
     identity: Arc<dyn ProviderIdentityLink>,
     tasks: Arc<dyn TaskReader>,
     own_events: Arc<OwnEvents>,
+    task_bindings: Arc<Bindings>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
     params: LinearConnectionParams,
@@ -271,6 +302,7 @@ pub(crate) async fn update_issue(
     let linear = require_linear(linear)?;
     let (_connection, api) =
         resolve_linear_api(&linear, &ctx, params.connection_id.as_deref()).await?;
+    caller.issue_ref(&api, &id, true).await;
     if let Some(task_id) = req.task_id.as_deref() {
         ensure_task_access_only(tasks.as_ref(), &ctx, task_id).await?;
     }
@@ -307,8 +339,18 @@ pub(crate) async fn update_issue(
         team_id.as_deref(),
     )
     .await?;
-    let assignee_id = resolve_assignee(&api, identity.as_ref(), req.assignee.as_deref()).await?;
+    let assignee = resolve_assignee(&api, identity.as_ref(), req.assignee.as_deref()).await?;
+    if assignee
+        .as_ref()
+        .is_some_and(|a| a.as_ref().is_some_and(|u| u.app))
+    {
+        caller.handoff("assignee");
+    }
+    let assignee_id = assignee.map(|a| a.map_or(Value::Null, |u| Value::String(u.id)));
     let delegate_id = resolve_delegate(&api, identity.as_ref(), req.delegate.as_deref()).await?;
+    if delegate_id.as_ref().is_some_and(|d| !d.is_null()) {
+        caller.handoff("delegate");
+    }
 
     let parent_id = match req.parent.as_deref() {
         Some("null") | Some("") => Some(Value::Null),
@@ -316,6 +358,14 @@ pub(crate) async fn update_issue(
             .await?
             .map(Value::String),
     };
+    if let Some(Value::String(parent)) = parent_id.as_ref() {
+        caller
+            .hands_off_by_relation(task_bindings.as_ref(), parent)
+            .await;
+    }
+    caller
+        .hands_off_by_mention(&api, description.as_deref())
+        .await;
 
     let cycle_id = resolve_cycle_id(&api, team_id.as_deref(), req.cycle.as_deref()).await?;
 
@@ -381,8 +431,10 @@ pub(crate) async fn update_issue(
     if let Some(requested) = delegate_id.as_ref() {
         require_applied(&issue, "delegate", "/delegate", requested.as_str(), "")?;
     }
+    let warnings = description_warnings(description.as_deref(), &issue);
+    caller.wrap(&mut issue);
     Ok(LinearIssueResponse {
-        warnings: description_warnings(description.as_deref(), &issue),
+        warnings,
         data: issue,
         binding_id: None,
     })
@@ -517,6 +569,7 @@ pub(crate) async fn create_comment(
     tasks: Arc<dyn TaskReader>,
     task_bindings: Arc<Bindings>,
     own_events: Arc<OwnEvents>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
     params: LinearConnectionParams,
@@ -532,6 +585,8 @@ pub(crate) async fn create_comment(
 
     // commentCreate requires the issue UUID, not the SP-123 identifier.
     let issue = api.get_issue(&id).await?;
+    caller.issue(&issue, true);
+    caller.hands_off_by_mention(&api, Some(&req.body)).await;
     let issue_uuid = issue
         .get("id")
         .and_then(Value::as_str)
@@ -553,7 +608,7 @@ pub(crate) async fn create_comment(
         }
         None => req.body.clone(),
     };
-    let comment = api.create_comment(&issue_uuid, &body, None).await?;
+    let mut comment = api.create_comment(&issue_uuid, &body, None).await?;
     let comment_id = comment
         .get("id")
         .and_then(Value::as_str)
@@ -590,6 +645,7 @@ pub(crate) async fn create_comment(
         None
     };
 
+    caller.wrap(&mut comment);
     Ok(LinearIssueResponse {
         data: comment,
         binding_id,
@@ -599,16 +655,27 @@ pub(crate) async fn create_comment(
 
 pub(crate) async fn mutate_label(
     linear: Option<Arc<LinearAdapter>>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
     params: LinearConnectionParams,
     req: LinearLabelMutationRequest,
 ) -> Result<LinearOkResponse, AdapterError> {
     let linear = require_linear(linear)?;
-    let (_connection, api) =
+    let (connection, api) =
         resolve_linear_api(&linear, &ctx, params.connection_id.as_deref()).await?;
 
     let issue = api.get_issue(&id).await?;
+    caller.issue(&issue, true);
+    if matches!(req.op, LinearLabelOp::Add) {
+        caller
+            .hands_off_by_label(
+                &connection,
+                &team_id_of(&issue)?,
+                std::slice::from_ref(&req.label),
+            )
+            .await;
+    }
     let issue_uuid = issue
         .get("id")
         .and_then(Value::as_str)
@@ -635,6 +702,8 @@ pub(crate) async fn mutate_label(
 
 pub(crate) async fn relate_issue(
     linear: Option<Arc<LinearAdapter>>,
+    task_bindings: Arc<Bindings>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
     params: LinearConnectionParams,
@@ -652,6 +721,11 @@ pub(crate) async fn relate_issue(
         .ok_or_else(|| {
             SharedAdapterError::NotFound(format!("Linear issue {} not found", req.related_issue))
         })?;
+    caller.issue_ref(&api, &issue_uuid, true).await;
+    caller.issue_ref(&api, &related_uuid, false).await;
+    caller
+        .hands_off_by_relation(task_bindings.as_ref(), &related_uuid)
+        .await;
 
     let relation = api
         .issue_relate(&issue_uuid, &related_uuid, req.relation.as_linear())
@@ -666,6 +740,7 @@ pub(crate) async fn relate_issue(
 pub(crate) async fn list_issues(
     linear: Option<Arc<LinearAdapter>>,
     identity: Arc<dyn ProviderIdentityLink>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     params: LinearIssueListParams,
 ) -> Result<LinearIssueListResponse, AdapterError> {
@@ -685,6 +760,7 @@ pub(crate) async fn list_issues(
         None => None,
     };
     if let Some(team_id) = team_id.as_deref() {
+        caller.team_id(&api, team_id, false).await;
         filter.insert("team".into(), json!({ "id": { "eq": team_id } }));
     }
     if let Some(project) = params.project.as_deref() {
@@ -722,7 +798,9 @@ pub(crate) async fn list_issues(
 
     let first = params.limit.unwrap_or(50).clamp(1, 250);
     let mut data = api.list_issues(Value::Object(filter), first).await?;
+    caller.listed(&data);
     annotate_issues(identity.as_ref(), &mut data).await;
+    data.iter_mut().for_each(|issue| caller.wrap(issue));
     Ok(LinearIssueListResponse { data })
 }
 
@@ -751,6 +829,7 @@ pub(crate) async fn graphql_passthrough(
 pub(crate) async fn lookup(
     linear: Option<Arc<LinearAdapter>>,
     identity: Arc<dyn ProviderIdentityLink>,
+    caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     params: LinearLookupParams,
     conn_params: LinearConnectionParams,
@@ -769,6 +848,9 @@ pub(crate) async fn lookup(
         Some(team) => Some(resolve_team_id(&api, team).await?),
         None => None,
     };
+    if let Some(team_id) = team_id.as_deref() {
+        caller.team_id(&api, team_id, false).await;
+    }
     let result = api.lookup(kind, &params.name, team_id.as_deref()).await?;
     Ok(match result {
         Some(r) => {
@@ -778,6 +860,7 @@ pub(crate) async fn lookup(
             if matches!(kind, LookupKind::User) {
                 annotate_user(identity.as_ref(), &mut raw).await;
             }
+            caller.wrap(&mut raw);
             LinearLookupResponse {
                 id: Some(r.id),
                 name: Some(r.name),

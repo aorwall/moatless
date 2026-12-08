@@ -166,6 +166,24 @@ pub trait AdapterDirectDestination: AdapterOutboundContent {
     ) -> Result<Option<(&'static str, String)>, AdapterError> {
         Ok(None)
     }
+
+    /// The channel a post to `destination` lands in, for the `slack` lever.
+    /// `None` when the Adapter has no such lever.
+    async fn destination_place(
+        &self,
+        _destination: &str,
+    ) -> Result<Option<DestinationPlace>, AdapterError> {
+        Ok(None)
+    }
+}
+
+/// Where a direct post lands.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum DestinationPlace {
+    /// A person's direct messages.
+    Direct,
+    /// A channel, by name; `shared` when another organization shares it.
+    Channel { name: String, shared: bool },
 }
 
 /// Resolve direct-message destinations for provider-side users.

@@ -568,10 +568,12 @@ workspaceDefaults: {}
 # Access policies: what a Task may do, lever by lever. A Task's access will be
 # the meet of the ceiling, its Workspace's policy, its owner's and run-as
 # user's, and its Loop's; nothing enforces it yet. `policies` maps a name
-# (lowercase letters, digits, `-`) to its levers under eleven keys: profiles,
-# audience, sourceControl, services, secrets, tasks, artifacts, feedback,
-# memory, delegate and budget. Policies are flat, and a lever a policy leaves
-# out is at its narrowest; `sourceControl.repositories` runs none < workspace
+# (lowercase letters, digits, `-`) to its levers under thirteen keys:
+# profiles, audience, sourceControl, services, secrets, linear, slack, tasks,
+# artifacts, feedback, memory, delegate and budget. Policies are flat, and a
+# lever a policy leaves out is at its narrowest, except `linear` (Linear team
+# keys) and `slack` (Slack channel names): left out everywhere, they are any
+# on a Trusted profile and none on a Sealed one; `sourceControl.repositories` runs none < workspace
 # < [host/owner/name patterns] < registered (every repository registered in
 # the deployment) < any. `ceiling` narrows every Task and leaves out what it
 # does not name. Setting this makes `auth.users[].policy` required;

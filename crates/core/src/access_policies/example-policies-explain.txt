@@ -19,6 +19,8 @@ budget.cpu                   4                                        admin
 budget.memory                16Gi                                     admin
 budget.storage               40Gi                                     admin
 budget.sandboxes             3                                        admin
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == member
 audience.read                team                                     member
 audience.drive               owner                                    member
@@ -40,6 +42,8 @@ budget.cpu                   4                                        member
 budget.memory                16Gi                                     member
 budget.storage               40Gi                                     member
 budget.sandboxes             3                                        member
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == observe
 audience.read                team                                     observe
 audience.drive               owner                                    observe
@@ -61,6 +65,8 @@ budget.cpu                   2                                        observe
 budget.memory                8Gi                                      observe
 budget.storage               20Gi                                     observe
 budget.sandboxes             1                                        observe
+linear                       OP                                       observe
+slack                        alerts-major                             observe
 == reviewer
 audience.read                team                                     reviewer
 audience.drive               owner                                    reviewer
@@ -82,6 +88,8 @@ budget.cpu                   4                                        reviewer
 budget.memory                16Gi                                     reviewer
 budget.storage               40Gi                                     reviewer
 budget.sandboxes             3                                        reviewer
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile
 == unattended
 audience.read                team                                     unattended
 audience.drive               owner                                    unattended
@@ -103,3 +111,5 @@ budget.cpu                   2                                        unattended
 budget.memory                8Gi                                      unattended
 budget.storage               20Gi                                     unattended
 budget.sandboxes             2                                        unattended
+linear                       any on a Trusted profile, none on a Sealed one unset: by profile
+slack                        any on a Trusted profile, none on a Sealed one unset: by profile

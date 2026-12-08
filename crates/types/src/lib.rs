@@ -43,6 +43,7 @@ pub mod source_control;
 pub mod store;
 mod string_enum;
 pub mod task;
+pub mod untrusted;
 pub mod user;
 
 pub mod activity;

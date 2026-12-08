@@ -1,7 +1,8 @@
 //! The one decision every gate asks for.
 
 use crate::access::TaskAccess;
-use crate::operation::{MemoryScope, Operation, SecretScope, Target};
+use crate::lever::Names;
+use crate::operation::{MemoryScope, Operation, Place, SecretScope, Target};
 
 /// The `tracing` target every gate writes its decision-log line to: one line
 /// per decision, with the gate, sandbox, task, access, operation and verdict.
@@ -20,6 +21,10 @@ pub enum Lever {
     Memory,
     /// Whose stored secrets a task reads: the `secrets` lever.
     Secrets,
+    /// The Linear teams a task reaches: the `linear` lever.
+    Linear,
+    /// The Slack channels a task posts new messages to: the `slack` lever.
+    Slack,
     /// Records no task owns: users, Loops, feedback, secrets and the rest.
     Records,
     Credentials,
@@ -71,6 +76,16 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
         }
         return Ok(Permit { operation });
     }
+    let empty = |names: Names| matches!(names, Names::Only(n) if n.is_empty());
+    match operation {
+        Operation::Linear { .. } if empty(access.linear_teams()) => {
+            return refused(Lever::Linear, "the task's policies list no Linear team");
+        }
+        Operation::Slack if empty(access.slack_channels()) => {
+            return refused(Lever::Slack, "the task's policies list no Slack channel");
+        }
+        _ => {}
+    }
     let Some(sealed) = access.sealed else {
         return Ok(Permit { operation });
     };
@@ -94,6 +109,10 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             refused(Lever::TaskWrites, "a sealed task drives only its own task")
         }
         Operation::CreateTask => refused(Lever::Delegate, "a sealed task creates no task"),
+        Operation::Handoff => refused(
+            Lever::Delegate,
+            "a sealed task hands no ticket to an agent: a person delegates it",
+        ),
         Operation::DirectMessage => refused(
             Lever::DirectMessages,
             "a sealed task starts no conversation with a person",
@@ -107,6 +126,40 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             "a sealed task reaches no record outside its own task",
         ),
         _ => Ok(Permit { operation }),
+    }
+}
+
+/// [`decide`], then whether `place`, which the handler resolved, is one the
+/// task's levers reach. A Linear team key matches in any case.
+pub fn decide_at(
+    access: &TaskAccess,
+    operation: Operation,
+    place: Place<'_>,
+) -> Result<Permit, Refusal> {
+    let permit = decide(access, operation)?;
+    let refused = |lever, reason| Err(Refusal { lever, reason });
+    let lists = |names: Names, name: &str| match names {
+        Names::Any => true,
+        Names::Only(names) => names.iter().any(|n| n.eq_ignore_ascii_case(name)),
+    };
+    match place {
+        Place::LinearTeam(team) if !lists(access.linear_teams(), team) => refused(
+            Lever::Linear,
+            "the task's policies leave out this Linear team",
+        ),
+        Place::SlackChannel { shared: true, .. } if access.sealed.is_some() => refused(
+            Lever::Slack,
+            "a sealed task posts to no Slack Connect channel, listed or not",
+        ),
+        Place::SlackChannel { name, .. }
+            if !lists(access.slack_channels(), name.trim_start_matches('#')) =>
+        {
+            refused(
+                Lever::Slack,
+                "the task's policies leave out this Slack channel",
+            )
+        }
+        _ => Ok(permit),
     }
 }
 
@@ -147,6 +200,10 @@ mod tests {
             O::CreateTask,
             O::AnswerMessage,
             O::DirectMessage,
+            O::Linear { write: false },
+            O::Linear { write: true },
+            O::Slack,
+            O::Handoff,
             O::Credential,
         ];
         for proxy in [
@@ -205,6 +262,9 @@ mod tests {
             | O::CreateTask
             | O::AnswerMessage
             | O::DirectMessage
+            | O::Linear { .. }
+            | O::Slack
+            | O::Handoff
             | O::Memory { .. }
             | O::Secret(_)
             | O::Deployment { .. }
@@ -224,6 +284,9 @@ mod tests {
             O::DriveTask(Target::Other) => Some(Lever::TaskWrites),
             O::CreateTask => Some(Lever::Delegate),
             O::DirectMessage => Some(Lever::DirectMessages),
+            O::Linear { .. } => Some(Lever::Linear),
+            O::Slack => Some(Lever::Slack),
+            O::Handoff => Some(Lever::Delegate),
             O::Memory {
                 scope:
                     MemoryScope::Workspace
@@ -300,6 +363,78 @@ mod tests {
             TaskAccess::open().secret_scopes(),
             SecretScope::ALL.to_vec()
         );
+    }
+
+    fn with(mut access: TaskAccess, key: LeverKey, raw: serde_json::Value) -> TaskAccess {
+        access
+            .levers
+            .set(key, Value::parse(key, &raw).expect("parses"));
+        access
+    }
+
+    #[test]
+    fn a_sealed_task_reaches_only_the_teams_and_channels_a_policy_lists() {
+        let access = with(sealed(true), LeverKey::Linear, serde_json::json!(["OP"]));
+        let access = with(access, LeverKey::Slack, serde_json::json!(["alerts-major"]));
+        let at = |operation, place| decide_at(&access, operation, place).err().map(|r| r.lever);
+        let comment = Operation::Linear { write: true };
+        assert_eq!(at(comment, Place::LinearTeam("op")), None);
+        assert_eq!(at(comment, Place::LinearTeam("SP")), Some(Lever::Linear));
+        let channel = |name, shared| Place::SlackChannel { name, shared };
+        assert_eq!(at(Operation::Slack, channel("#alerts-major", false)), None);
+        assert_eq!(
+            at(Operation::Slack, channel("general", false)),
+            Some(Lever::Slack)
+        );
+        assert_eq!(
+            at(Operation::Slack, channel("alerts-major", true)),
+            Some(Lever::Slack),
+            "Slack Connect is refused even when listed"
+        );
+        assert_eq!(
+            decide(&access, Operation::Handoff).err().map(|r| r.lever),
+            Some(Lever::Delegate)
+        );
+        assert_eq!(
+            decide(&access, Operation::DirectMessage)
+                .err()
+                .map(|r| r.lever),
+            Some(Lever::DirectMessages)
+        );
+    }
+
+    #[test]
+    fn a_trusted_task_reaches_every_team_until_a_policy_narrows_it() {
+        let open = open_profile();
+        assert!(
+            decide_at(
+                &open,
+                Operation::Slack,
+                Place::SlackChannel {
+                    name: "anything",
+                    shared: true,
+                }
+            )
+            .is_ok()
+        );
+        let narrowed = with(open, LeverKey::Linear, serde_json::json!(["OP"]));
+        let team = |key| {
+            decide_at(
+                &narrowed,
+                Operation::Linear { write: false },
+                Place::LinearTeam(key),
+            )
+        };
+        assert!(team("OP").is_ok());
+        assert_eq!(team("SP").err().map(|r| r.lever), Some(Lever::Linear));
+        let none = with(open_profile(), LeverKey::Linear, serde_json::json!([]));
+        assert_eq!(
+            decide(&none, Operation::Linear { write: false })
+                .err()
+                .map(|r| r.lever),
+            Some(Lever::Linear)
+        );
+        assert!(decide(&narrowed, Operation::Handoff).is_ok());
     }
 
     #[test]

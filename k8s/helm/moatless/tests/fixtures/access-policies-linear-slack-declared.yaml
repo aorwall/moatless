@@ -1,0 +1,9 @@
+# linear and slack take a list of names or `any`, and reach the backend as written.
+# expect: \"linear\":[\"OP\",\"INC\"]
+# expect: \"slack\":\"any\"
+accessPolicies:
+  policies:
+    member: {linear: [OP, INC], slack: any}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

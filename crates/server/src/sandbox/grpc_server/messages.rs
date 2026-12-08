@@ -295,7 +295,11 @@ pub(super) async fn get_pending_messages(
         &login_cache,
     )
     .with_memory_note(memory_read.note)
-    .with_trust_linked_senders(service.backend_config.trust_linked_senders);
+    // A Sealed task reads every external word as data, a linked member's too.
+    .with_trust_linked_senders(
+        service.backend_config.trust_linked_senders
+            && !grant.ctx.clearance.reads_external_as_data(),
+    );
     let deliveries = builder
         .build_pending_deliveries(&pending, &contexts_by_message)
         .await;

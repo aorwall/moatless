@@ -49,11 +49,13 @@ pub async fn list_adapters(State(state): State<AppState>) -> Json<Vec<String>> {
 )]
 pub async fn adapter_send(
     State(commands): State<std::sync::Arc<super::operations::AdapterCommands>>,
+    caller: Option<axum::Extension<moatless_core::decision_log::SandboxCaller>>,
     auth: AuthUser,
     Json(req): Json<AdapterSendRequest>,
 ) -> Result<Json<AdapterSendResponse>, AdapterError> {
+    let caller = caller.map(|axum::Extension(c)| c);
     commands
-        .adapter_send(&auth.scope_context(), req)
+        .adapter_send(&auth.scope_context(), caller.as_ref(), req)
         .await
         .map(Json)
 }

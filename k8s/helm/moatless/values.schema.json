@@ -90,7 +90,7 @@
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
     "accessPolicy": {
-      "description": "One Access policy's eleven keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "description": "One Access policy's thirteen keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -126,6 +126,14 @@
             { "type": "array", "items": { "enum": ["task", "user", "team"] } },
             { "enum": ["none", "network"] }
           ]
+        },
+        "linear": {
+          "description": "Linear team keys a Task reads and writes through the typed routes, or `any`. Left out: any on a Trusted profile, none on a Sealed one.",
+          "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
+        },
+        "slack": {
+          "description": "Slack channel names a Task posts new messages to, or `any`; replies in its bound thread need none. Left out: any on a Trusted profile, none on a Sealed one.",
+          "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
         },
         "tasks": {
           "type": "object",

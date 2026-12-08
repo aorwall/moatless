@@ -223,6 +223,16 @@ impl Clearance {
         }
     }
 
+    /// Whether every external word reaches this caller as data: a Sealed
+    /// Sandbox's, and one whose access did not read. Not a data-gate rule, so
+    /// it holds while the gate only logs.
+    pub fn reads_external_as_data(&self) -> bool {
+        match self {
+            Self::Sandbox(sandbox) => sandbox.isolation != Isolation::Trusted,
+            Self::Unnarrowed => false,
+        }
+    }
+
     /// The Sandbox clearance whose hidden rows the data gate logs.
     pub fn logged(&self) -> Option<&SandboxClearance> {
         match self {

@@ -139,6 +139,7 @@ pub(super) async fn default_team_id(api: &LinearAgentApi) -> Result<String, Adap
 /// A resolved Linear user with the fields needed to wire it into an issue as
 /// assignee (`id`) or reporter (`id` for the subscriber, `url` for the
 /// description mention).
+#[derive(Debug, PartialEq, Eq)]
 pub(super) struct ResolvedUser {
     pub(super) id: String,
     pub(super) url: String,
@@ -322,13 +323,11 @@ pub(super) async fn resolve_assignee(
     api: &LinearAgentApi,
     identity: &dyn ProviderIdentityLink,
     value: Option<&str>,
-) -> Result<Option<serde_json::Value>, AdapterError> {
+) -> Result<Option<Option<ResolvedUser>>, AdapterError> {
     match value {
         None => Ok(None),
-        Some("null") | Some("") => Ok(Some(serde_json::Value::Null)),
-        Some(v) => Ok(Some(serde_json::Value::String(
-            resolve_user_required(api, identity, v).await?.id,
-        ))),
+        Some("null") | Some("") => Ok(Some(None)),
+        Some(v) => Ok(Some(Some(resolve_user_required(api, identity, v).await?))),
     }
 }
 
@@ -890,7 +889,7 @@ mod tests {
             let resolved = resolve_assignee(&api, &identity, Some(sentinel))
                 .await
                 .expect("the sentinel short-circuits without a lookup");
-            assert_eq!(resolved, Some(json!(null)));
+            assert_eq!(resolved, Some(None));
         }
     }
 

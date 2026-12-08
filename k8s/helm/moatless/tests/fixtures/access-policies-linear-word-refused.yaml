@@ -1,0 +1,7 @@
+# fail: linear
+accessPolicies:
+  policies:
+    member: {linear: all}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

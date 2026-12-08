@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::lever::{LeverKey, Levers, Value};
+use crate::lever::{LeverKey, Levers, Names, Value};
 use crate::operation::SecretScope;
 
 /// The `version` of [`TaskAccess::to_stored`]'s encoding.
@@ -103,6 +103,26 @@ impl TaskAccess {
             .into_iter()
             .filter(|scope| names.contains(scope.as_str()))
             .collect()
+    }
+
+    /// The Linear team keys it reaches.
+    pub fn linear_teams(&self) -> Names {
+        self.places(LeverKey::Linear)
+    }
+
+    /// The Slack channel names it posts new messages to.
+    pub fn slack_channels(&self) -> Names {
+        self.places(LeverKey::Slack)
+    }
+
+    /// A [`Value::Unset`] lever reads as `any` on a Trusted access and none on
+    /// a Sealed one.
+    fn places(&self, key: LeverKey) -> Names {
+        match self.levers.get(key) {
+            Value::Set(names) => names.clone(),
+            _ if self.sealed.is_some() => Names::Only(Default::default()),
+            _ => Names::Any,
+        }
     }
 
     /// The JSON `tasks.access` holds.

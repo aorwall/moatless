@@ -23,6 +23,7 @@ tracing = { workspace = true }
 utoipa = { workspace = true, features = ["axum_extras"] }
 uuid = { workspace = true, features = ["v4", "serde"] }
 
+moatless-access = { workspace = true }
 moatless-adapter-model = { workspace = true }
 moatless-api-schemas = { workspace = true, features = ["openapi"] }
 moatless-ports = { workspace = true, features = [] }

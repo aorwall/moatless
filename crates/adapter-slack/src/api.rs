@@ -556,6 +556,32 @@ impl SlackApi {
         Ok(channel.id)
     }
 
+    /// A channel's name and whether it is a DM or shared with another
+    /// organization (`conversations.info`).
+    pub async fn conversation_info(&self, channel: &str) -> Result<ConversationInfo, AdapterError> {
+        let resp: ConversationsInfoResponse = self
+            .client
+            .get(format!("{}/conversations.info", self.base_url))
+            .bearer_auth(&self.token)
+            .query(&[("channel", channel)])
+            .send()
+            .await
+            .map_err(|e| SharedAdapterError::provider_unreachable("conversations.info", e))?
+            .json()
+            .await
+            .map_err(|e| SharedAdapterError::provider_response_invalid("conversations.info", e))?;
+        if !resp.ok {
+            let err = resp.error.unwrap_or_default();
+            return Err(
+                SharedAdapterError::AdapterApi(format!("conversations.info: {err}")).into(),
+            );
+        }
+        resp.channel.ok_or_else(|| {
+            SharedAdapterError::AdapterApi("conversations.info: missing channel in response".into())
+                .into()
+        })
+    }
+
     /// Create a code channel for `request.session_id`, or return the one
     /// already open for it (`agents.conversations.create`).
     pub async fn create_code_channel(
@@ -755,6 +781,27 @@ struct ConversationsOpenResponse {
 #[derive(Deserialize)]
 struct ConversationsOpenChannel {
     id: String,
+}
+
+#[derive(Deserialize)]
+struct ConversationsInfoResponse {
+    ok: bool,
+    error: Option<String>,
+    channel: Option<ConversationInfo>,
+}
+
+/// The fields of a `conversations.info` channel the `slack` lever reads.
+#[derive(Debug, Deserialize)]
+pub struct ConversationInfo {
+    #[serde(default)]
+    pub name: Option<String>,
+    #[serde(default)]
+    pub is_im: bool,
+    #[serde(default)]
+    pub is_mpim: bool,
+    /// Shared with another organization through Slack Connect.
+    #[serde(default)]
+    pub is_ext_shared: bool,
 }
 
 // ---------------------------------------------------------------------------

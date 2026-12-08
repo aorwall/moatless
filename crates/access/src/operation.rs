@@ -26,8 +26,18 @@ pub enum Operation {
     CreateTask,
     /// Replying or reacting to a message through the Binding it came in on.
     AnswerMessage,
-    /// Sending a person or a channel a new message outside any Binding.
+    /// Sending a person a new message outside any Binding.
     DirectMessage,
+    /// A typed Linear route: reading, searching, commenting on, creating or
+    /// updating an issue. Its team is a [`Place::LinearTeam`].
+    Linear { write: bool },
+    /// A new Slack post or thread outside any Binding, through
+    /// `/adapters/send`. Its channel is a [`Place::SlackChannel`].
+    Slack,
+    /// Handing a Linear ticket to an agent: an app user as delegate or
+    /// assignee, a label a Loop triggers on, an agent mention, or a parent or
+    /// relation on a ticket a Loop's task is bound to.
+    Handoff,
     /// Reading or writing memory at `scope`.
     Memory { scope: MemoryScope, write: bool },
     /// Reading or writing a record no task owns.
@@ -38,6 +48,15 @@ pub enum Operation {
     /// Minting or reading a credential, a session or an identity: API keys,
     /// tokens, passwords, provider credentials and UI-RPC tickets.
     Credential,
+}
+
+/// Where an operation lands, once its handler has resolved it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Place<'a> {
+    /// A Linear team, by key.
+    LinearTeam(&'a str),
+    /// A Slack channel, by name; `shared` for a Slack Connect channel.
+    SlackChannel { name: &'a str, shared: bool },
 }
 
 /// Which task an operation on a task names.

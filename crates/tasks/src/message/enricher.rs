@@ -456,48 +456,42 @@ pub(crate) fn frame_message(
     if trusted {
         return format!("{header}{body}");
     }
-    let _ = write!(
-        header,
-        "<untrusted source=\"{}\" from=\"{}\">\n{}\n</untrusted>",
-        escape_attribute(source_label),
-        escape_attribute(from.as_deref().unwrap_or("unknown")),
-        escape_untrusted_tags(body),
-    );
+    header.push_str(&moatless_types::untrusted::wrap(
+        source_label,
+        from.as_deref().unwrap_or("unknown"),
+        body,
+    ));
     header
+}
+
+/// `moat messages list` for a caller that reads external text as data: each
+/// external row's text as [`frame_message`] would deliver it with no trust.
+pub(crate) fn frame_history(
+    rows: &[TaskMessage],
+    messages: &mut [moatless_api_schemas::message::UiMessage],
+) {
+    let no_logins = HashMap::new();
+    for message in messages
+        .iter_mut()
+        .filter(|m| m.role == moatless_types::message::MessageRole::User)
+    {
+        let Some(row) = rows.iter().find(|r| r.uuid == message.uuid) else {
+            continue;
+        };
+        if !is_external(row) {
+            continue;
+        }
+        for block in &mut message.content {
+            if let Some(text) = block.text.as_mut() {
+                *text = frame_message(row, text, &no_logins, false);
+            }
+        }
+    }
 }
 
 /// The adapter half of a row's [`sender_key`], as the login lookup keyed it.
 fn source_label_key(row: &TaskMessage) -> &str {
     row.external_adapter.as_deref().unwrap_or("external")
-}
-
-fn escape_attribute(value: &str) -> String {
-    value
-        .replace('&', "&amp;")
-        .replace('"', "&quot;")
-        .replace('<', "&lt;")
-        .replace('>', "&gt;")
-}
-
-/// `body` with every `<untrusted` and `</untrusted`, in any case and with
-/// whitespace after `<` or `/`, turned to `&lt;…`, so the text cannot close
-/// its wrapper or open a second one.
-fn escape_untrusted_tags(body: &str) -> String {
-    // ASCII lowercasing keeps byte offsets, so `lower`'s indices index `body`.
-    let lower = body.to_ascii_lowercase();
-    let mut out = String::with_capacity(body.len());
-    let mut copied = 0;
-    for (at, _) in lower.match_indices('<') {
-        let rest = lower[at + 1..].trim_start();
-        let rest = rest.strip_prefix('/').map_or(rest, str::trim_start);
-        if rest.starts_with("untrusted") {
-            out.push_str(&body[copied..at]);
-            out.push_str("&lt;");
-            copied = at + 1;
-        }
-    }
-    out.push_str(&body[copied..]);
-    out
 }
 
 /// Build content blocks from user input + contexts + attachments.
@@ -1217,6 +1211,31 @@ mod tests {
                 .await
                 .ends_with("<untrusted source=\"slack\" from=\"aorwall\">\nhello\n</untrusted>")
         );
+    }
+
+    #[test]
+    fn a_data_readers_history_frames_external_rows_and_leaves_internal_ones() {
+        let rows = [
+            slack_row(Some("U0AAQ"), Some("aorwall")),
+            pending_message(2, "msg_ui", "from the task UI"),
+        ];
+        let mut ui =
+            super::super::transform::transform_to_ui_with_files(&rows, &[], &[], &HashMap::new());
+        frame_history(&rows, &mut ui);
+        let text = |uuid: &str| {
+            ui.iter()
+                .find(|m| m.uuid == uuid)
+                .and_then(|m| m.content.iter().find_map(|b| b.text.clone()))
+                .unwrap_or_default()
+        };
+        assert!(
+            text("msg_abc").ends_with(
+                "<untrusted source=\"slack\" from=\"slack: aorwall\">\nhello\n</untrusted>"
+            ),
+            "{}",
+            text("msg_abc")
+        );
+        assert_eq!(text("msg_ui"), "from the task UI");
     }
 
     /// An Artifact reader is a signed-in user, whatever the login lookup says.

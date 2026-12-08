@@ -211,6 +211,42 @@ pub fn log_unreached(ctx: &ScopeContext, query: &'static str, task_ids: &[&str])
     }
 }
 
+/// Whether `ctx` reads the `record` `id` that `task_ids` are bound to.
+///
+/// A Sandbox must have one of them in its reach, as a Task read does. An
+/// unbound record, and a person, read it. Logs a refusal; refuses only while
+/// clearance is enforced.
+pub fn reads_a_bound_task(
+    ctx: &ScopeContext,
+    record: &'static str,
+    id: &str,
+    task_ids: &[&str],
+) -> bool {
+    let Clearance::Sandbox(sandbox) = &ctx.clearance else {
+        return true;
+    };
+    let Some(reach) = &sandbox.reach else {
+        return !sandbox.enforced;
+    };
+    if task_ids.is_empty() || task_ids.iter().any(|t| reach.iter().any(|r| r == t)) {
+        return true;
+    }
+    tracing::warn!(
+        target: DECISION_LOG,
+        gate = "data",
+        sandbox_id = %sandbox.sandbox_id,
+        isolation = sandbox.isolation.class(),
+        record,
+        record_id = %id,
+        bound_tasks = ?task_ids.iter().take(SAMPLES).collect::<Vec<_>>(),
+        verdict = "refuse",
+        enforced = sandbox.enforced,
+        lever = "TaskReads",
+        "Task access decision: the caller reads no task bound to the record"
+    );
+    !sandbox.enforced
+}
+
 /// A right the data gate checks beside a Sandbox's reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Right {
@@ -286,6 +322,23 @@ mod tests {
             feedback_read: false,
             enforced,
         }))
+    }
+
+    #[test]
+    fn a_record_bound_to_no_task_the_caller_reaches_is_refused_only_when_enforced() {
+        let read = |enforced, bound: &[&str]| {
+            reads_a_bound_task(&sandbox(sealed("p"), enforced), "linear_issue", "i1", bound)
+        };
+        assert!(read(true, &[]), "an unbound record follows the levers");
+        assert!(read(true, &["other", "own"]));
+        assert!(!read(true, &["other"]));
+        assert!(read(false, &["other"]), "log-only admits it");
+        assert!(reads_a_bound_task(
+            &ScopeContext::user("person"),
+            "linear_issue",
+            "i1",
+            &["other"]
+        ));
     }
 
     fn sealed(profile: &str) -> Isolation {

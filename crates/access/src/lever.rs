@@ -28,6 +28,8 @@ pub enum LeverKey {
     MemoryBytes,
     Storage,
     Sandboxes,
+    Linear,
+    Slack,
 }
 
 const FLAG: &[&str] = &["false", "true"];
@@ -47,6 +49,10 @@ enum Kind {
     Limit(Unit),
     /// `none`, `workspace`, a list of patterns, `registered` or `any`.
     Repositories,
+    /// A set of names or `any`, or [`Value::Unset`] when no policy sets it:
+    /// the only kind an unmentioning closed policy leaves open, since the
+    /// task's profile decides it.
+    Places,
 }
 
 /// What a [`Kind::Limit`] counts, and how a policy writes it.
@@ -73,7 +79,7 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 20] = [
+const KEYS: [LeverKey; 22] = [
     LeverKey::AudienceRead,
     LeverKey::AudienceDrive,
     LeverKey::Profiles,
@@ -94,6 +100,8 @@ const KEYS: [LeverKey; 20] = [
     LeverKey::MemoryBytes,
     LeverKey::Storage,
     LeverKey::Sandboxes,
+    LeverKey::Linear,
+    LeverKey::Slack,
 ];
 
 impl LeverKey {
@@ -155,6 +163,8 @@ impl LeverKey {
             LeverKey::MemoryBytes => def("budget.memory", Kind::Limit(Unit::Bytes)),
             LeverKey::Storage => def("budget.storage", Kind::Limit(Unit::Bytes)),
             LeverKey::Sandboxes => def("budget.sandboxes", Kind::Limit(Unit::Count)),
+            LeverKey::Linear => def("linear", Kind::Places),
+            LeverKey::Slack => def("slack", Kind::Places),
         }
     }
 
@@ -272,17 +282,28 @@ pub enum Value {
     /// `None` is no limit.
     Limit(Option<u64>),
     Repositories(Repositories),
+    /// A [`Kind::Places`] lever no policy set: `any` on a Trusted profile and
+    /// none on a Sealed one. The widest setting, so it takes no part in a meet.
+    Unset,
 }
 
 impl Value {
-    /// The narrowest setting of `key`: what a closed policy that does not
-    /// mention it gets.
+    /// The narrowest setting of `key`.
     pub fn narrowest(key: LeverKey) -> Value {
         match key.kind() {
             Kind::Level(_) => Value::Level(0),
-            Kind::Set(_) => Value::Set(Names::Only(BTreeSet::new())),
+            Kind::Set(_) | Kind::Places => Value::Set(Names::Only(BTreeSet::new())),
             Kind::Limit(_) => Value::Limit(Some(0)),
             Kind::Repositories => Value::Repositories(Repositories::None),
+        }
+    }
+
+    /// What a closed policy that does not mention `key` gets: its narrowest,
+    /// except [`Value::Unset`] on a [`Kind::Places`] lever.
+    pub fn unmentioned(key: LeverKey) -> Value {
+        match key.kind() {
+            Kind::Places => Value::Unset,
+            _ => Value::narrowest(key),
         }
     }
 
@@ -293,12 +314,14 @@ impl Value {
             Kind::Set(_) => Value::Set(Names::Any),
             Kind::Limit(_) => Value::Limit(None),
             Kind::Repositories => Value::Repositories(Repositories::Any),
+            Kind::Places => Value::Unset,
         }
     }
 
     /// The narrowest of `self` and `other`, two settings of one lever.
     pub fn meet(&self, other: &Value) -> Value {
         match (self, other) {
+            (Value::Unset, x) | (x, Value::Unset) => x.clone(),
             (Value::Level(a), Value::Level(b)) => Value::Level(*a.min(b)),
             (Value::Set(a), Value::Set(b)) => Value::Set(a.meet(b)),
             (Value::Limit(a), Value::Limit(b)) => Value::Limit(match (a, b) {
@@ -328,7 +351,12 @@ impl Value {
                     .map(Value::Level)
                     .ok_or_else(|| format!("`{word}` is not one of {}", names.join(", ")))
             }
-            Kind::Set(members) => {
+            Kind::Places if json.as_str() == Some("any") => Ok(Value::Set(Names::Any)),
+            Kind::Set(_) | Kind::Places => {
+                let members = match key.kind() {
+                    Kind::Set(members) => members,
+                    _ => None,
+                };
                 let Json::Array(items) = json else {
                     return Err("is not a list".to_string());
                 };
@@ -381,6 +409,7 @@ impl Value {
                 .copied()
                 .unwrap_or("?")
                 .to_string(),
+            (Value::Unset, _) => "any on a Trusted profile, none on a Sealed one".to_string(),
             (Value::Set(Names::Any), _) => "any".to_string(),
             (Value::Set(Names::Only(names)), _) => list(names),
             (Value::Limit(None), _) => "unlimited".to_string(),
@@ -516,9 +545,10 @@ fn show_limit(unit: Unit, n: u64) -> String {
 pub struct Levers([Value; KEYS.len()]);
 
 impl Levers {
-    /// Every lever at its narrowest: a closed policy that mentions none.
+    /// What a closed policy that mentions no lever gets: see
+    /// [`Value::unmentioned`].
     pub fn narrowest() -> Levers {
-        Levers(KEYS.map(Value::narrowest))
+        Levers(KEYS.map(Value::unmentioned))
     }
 
     /// Every lever unrestricted: an open policy that mentions none.
@@ -550,8 +580,9 @@ impl Levers {
         )
     }
 
-    /// Read [`Levers::to_stored`]'s encoding back; a lever it lacks is at its
-    /// narrowest, so a newer lever never reads as granted.
+    /// Read [`Levers::to_stored`]'s encoding back; a lever it lacks reads as
+    /// [`Value::unmentioned`]. That grants nothing, except a place lever
+    /// (`linear`, `slack`), which reads as unset: `any` on a Trusted Task.
     pub(crate) fn from_stored(json: &Json) -> Result<Levers, String> {
         let Json::Object(map) = json else {
             return Err("stored levers are not a map".to_string());
@@ -572,6 +603,7 @@ fn stored(key: LeverKey, value: &Value) -> Json {
         Value::Level(_) => Json::String(value.level_name(key).unwrap_or_default().to_string()),
         Value::Set(Names::Any) => Json::String("any".to_string()),
         Value::Set(Names::Only(n)) => names(n),
+        Value::Unset => Json::Null,
         Value::Limit(n) => n.map_or(Json::Null, Json::from),
         Value::Repositories(r) => match r {
             Repositories::Patterns { lists, registered } => serde_json::json!({
@@ -598,7 +630,10 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
             .collect()
     };
     match (key.kind(), json) {
-        (Kind::Set(_), Json::String(any)) if any == "any" => Ok(Value::Set(Names::Any)),
+        (Kind::Places, Json::Null) => Ok(Value::Unset),
+        (Kind::Set(_) | Kind::Places, Json::String(any)) if any == "any" => {
+            Ok(Value::Set(Names::Any))
+        }
         // `network` was the widest `secrets` level, so every unrestricted lever
         // stored it; reading it as `[task]` would narrow tasks nothing narrowed.
         (Kind::Set(_), Json::String(word)) if key == LeverKey::Secrets && word == "network" => {
@@ -607,7 +642,9 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
         (Kind::Set(_), Json::String(_)) if key == LeverKey::Secrets => legacy_secrets(json)
             .map(|(value, _)| value)
             .ok_or("is not a stored setting".to_string()),
-        (Kind::Set(_), Json::Array(items)) => Ok(Value::Set(Names::Only(set(items)?))),
+        (Kind::Set(_) | Kind::Places, Json::Array(items)) => {
+            Ok(Value::Set(Names::Only(set(items)?)))
+        }
         (Kind::Limit(_), Json::Null) => Ok(Value::Limit(None)),
         (Kind::Limit(_), Json::Number(n)) => n
             .as_u64()
@@ -747,6 +784,9 @@ mod tests {
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
+            LeverKey::Linear | LeverKey::Slack => {
+                vec![json!([]), json!(["OP"]), json!(["OP", "SP"]), json!("any")]
+            }
             _ => vec![],
         };
         let mut values: Vec<Value> = raws.into_iter().map(|raw| parse(key, raw)).collect();
@@ -791,6 +831,28 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn an_unset_place_lever_takes_no_part_in_a_meet_and_survives_storage() {
+        let teams = parse(LeverKey::Linear, json!(["OP"]));
+        assert_eq!(Value::Unset.meet(&teams), teams);
+        assert_eq!(
+            parse(LeverKey::Linear, json!("any")).meet(&teams),
+            teams,
+            "any meets a list at the list"
+        );
+        let closed = Levers::narrowest();
+        assert_eq!(closed.get(LeverKey::Slack), &Value::Unset);
+        assert_eq!(
+            closed.get(LeverKey::Services),
+            &Value::narrowest(LeverKey::Services)
+        );
+        assert_eq!(
+            Levers::from_stored(&json!({})).map(|l| l.get(LeverKey::Linear).clone()),
+            Ok(Value::Unset)
+        );
+        assert!(Value::parse(LeverKey::Slack, &json!("all")).is_err());
     }
 
     #[test]

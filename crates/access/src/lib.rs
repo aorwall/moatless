@@ -17,10 +17,10 @@ mod policy;
 
 pub use access::{Profile, TaskAccess};
 pub use compile::{CompileError, Source, Today, Unrunnable, compile};
-pub use decide::{DECISION_LOG, Lever, Permit, Refusal, decide};
+pub use decide::{DECISION_LOG, Lever, Permit, Refusal, decide, decide_at};
 pub use explain::{Explained, explain};
 pub use lever::{LeverKey, Levers, Names, Repositories, Value};
-pub use operation::{Area, MemoryScope, Operation, SecretScope, SourceControlProxy, Target};
+pub use operation::{Area, MemoryScope, Operation, Place, SecretScope, SourceControlProxy, Target};
 pub use policies::{
     COMPATIBILITY_PREFIX, Declared, Isolation, Known, LeverRow, Origin, Policies, Resolved,
 };
