@@ -65,10 +65,13 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         row(Lever::DirectMessages, "none"),
         row(Lever::Memory, "task and Loop"),
         row(Lever::Secrets, "the policies' task scope"),
-        row(Lever::Linear, "the policies' teams, none when unset"),
+        row(
+            Lever::Linear,
+            "the teams every policy lists; unset or `any` alone gives none",
+        ),
         row(
             Lever::Slack,
-            "the policies' channels, none when unset, no Slack Connect",
+            "the channels every policy lists; unset or `any` alone gives none, no Slack Connect",
         ),
         row(Lever::Records, "none"),
         row(Lever::Credentials, "none"),

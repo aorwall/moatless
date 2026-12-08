@@ -26,13 +26,32 @@ impl Source {
         }
     }
 
+    /// The deployment `ceiling`, which narrows only the levers it names: an
+    /// unset `linear` or `slack` there reads as `any`, rather than as the
+    /// none a Sealed Task's meet would take it for.
+    pub fn ceiling(policy: &Resolved) -> Source {
+        let mut levers = policy.levers().clone();
+        unset_places_as_any(&mut levers);
+        Source {
+            label: "ceiling".to_string(),
+            levers,
+            pins_profile: false,
+        }
+    }
+
     /// The stored access of the Task that creates this one, on every lever:
     /// a child runs only on a profile its parent's `profiles` allows, so a
     /// sealed parent cannot hand work to a trusted zone.
+    /// A Trusted parent's unset place lever already reads as `any`, so it
+    /// narrows a Sealed child only by what it names.
     pub fn parent(label: impl Into<String>, access: &TaskAccess) -> Source {
+        let mut levers = access.levers.clone();
+        if !access.is_sealed() {
+            unset_places_as_any(&mut levers);
+        }
         Source {
             label: label.into(),
-            levers: access.levers.clone(),
+            levers,
             pins_profile: true,
         }
     }
@@ -112,6 +131,34 @@ impl<'s> Today<'s> {
     }
 }
 
+/// The levers whose unset reads by isolation class.
+const PLACE_KEYS: [LeverKey; 2] = [LeverKey::Linear, LeverKey::Slack];
+
+/// `levers` with each unset place lever read as `any`, as a Trusted Task reads it.
+fn unset_places_as_any(levers: &mut Levers) {
+    for key in PLACE_KEYS {
+        if matches!(levers.get(key), Value::Unset) {
+            levers.set(key, Value::Set(Names::Any));
+        }
+    }
+}
+
+/// A Sealed Task's reach on the place lever `key`: a source leaving it unset
+/// gives none, and `any` alone grants nothing, so only a policy naming a team
+/// or channel grants one and no Trusted `any` widens it.
+fn sealed_places(sources: &[Source], key: LeverKey) -> Value {
+    let reach = sources
+        .iter()
+        .fold(Names::Any, |acc, s| match s.levers.get(key) {
+            Value::Set(names) => acc.meet(names),
+            _ => Names::Only(Default::default()),
+        });
+    Value::Set(match reach {
+        Names::Any => Names::Only(Default::default()),
+        listed => listed,
+    })
+}
+
 /// The meet of `sources`, and the Sandbox profile it runs on.
 ///
 /// `today`'s profile when the meet allows it, else its single profile, else
@@ -123,7 +170,7 @@ pub fn compile<'a>(
     today: Today<'_>,
     facts: impl Fn(&str) -> Option<Profile<'a>>,
 ) -> Result<TaskAccess, CompileError> {
-    let levers = sources
+    let mut levers = sources
         .iter()
         .fold(Levers::widest(), |acc, s| acc.meet(&s.levers));
     let allowed = match levers.get(LeverKey::Profiles) {
@@ -201,6 +248,11 @@ pub fn compile<'a>(
         git: lists(SourceControlProxy::Git),
         pull_requests: lists(SourceControlProxy::PullRequests),
     });
+    if sealed.is_some() {
+        for key in PLACE_KEYS {
+            levers.set(key, sealed_places(sources, key));
+        }
+    }
     Ok(TaskAccess {
         profile: picked.map(|p| p.name.to_string()),
         sealed,
@@ -365,6 +417,59 @@ mod tests {
         ] {
             assert!(message.contains(expected), "{message}");
         }
+    }
+
+    fn with_linear(mut source: Source, linear: serde_json::Value) -> Source {
+        let value = Value::parse(LeverKey::Linear, &linear).expect("parses");
+        source.levers.set(LeverKey::Linear, value);
+        source
+    }
+
+    #[test]
+    fn a_sealed_task_reaches_only_teams_a_policy_names_and_no_trusted_any_widens_it() {
+        let reach = |sources: &[Source]| {
+            compile(sources, Today::Workspace("obs"), facts)
+                .expect("compiles")
+                .linear_teams()
+        };
+        let none = Names::Only(Default::default());
+        let op = Names::Only(["OP".to_string()].into());
+        let workspace = || source("workspace prod-logs", Some(&["obs"]), None);
+        let ceiling = Source::ceiling(&crate::policies::Resolved::base(true));
+
+        // The reviewer's case: the Sealed Workspace policy leaves `linear`
+        // unset and the owner's user policy says `any`.
+        let user_any = with_linear(source("user", None, None), json!("any"));
+        assert_eq!(reach(&[workspace(), user_any.clone()]), none);
+        assert_eq!(
+            reach(&[with_linear(workspace(), json!("any")), user_any.clone()]),
+            none,
+            "`any` alone grants a Sealed task nothing"
+        );
+        let listed = with_linear(workspace(), json!(["OP"]));
+        assert_eq!(reach(&[listed.clone(), user_any, ceiling.clone()]), op);
+        assert_eq!(
+            reach(&[listed.clone(), source("user", None, None)]),
+            none,
+            "a policy leaving it unset takes part in a Sealed task's meet"
+        );
+        assert_eq!(
+            reach(&[listed.clone(), ceiling]),
+            op,
+            "the ceiling narrows only what it names"
+        );
+        assert_eq!(
+            reach(&[listed, Source::parent("parent", &TaskAccess::open())]),
+            op,
+            "a Trusted parent's unset reads as any"
+        );
+
+        let trusted = compile(&[source("user", None, None)], Today::None, facts).expect("compiles");
+        assert_eq!(
+            trusted.linear_teams(),
+            Names::Any,
+            "a Trusted task keeps unset = any"
+        );
     }
 
     fn sealed_parent() -> TaskAccess {

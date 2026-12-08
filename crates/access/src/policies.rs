@@ -42,7 +42,7 @@ pub struct Resolved {
 }
 
 impl Resolved {
-    fn base(open: bool) -> Resolved {
+    pub(crate) fn base(open: bool) -> Resolved {
         let (levers, origin) = if open {
             (Levers::widest(), Origin::Unrestricted)
         } else {

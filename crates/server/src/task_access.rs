@@ -79,7 +79,7 @@ impl AccessCompiler for PolicyCompiler {
     async fn compile(&self, subject: &AccessSubject) -> Result<Compiled, AccessCompileError> {
         let policies = self.policies();
         let workspace = self.workspaces.resolve(&subject.workspace_id).await?;
-        let mut sources = vec![Source::policy("ceiling", policies.policies().ceiling())];
+        let mut sources = vec![Source::ceiling(policies.policies().ceiling())];
         let workspace_policy =
             policies.workspace_policy_of(&self.config.declared_workspaces, &subject.workspace_id);
         sources.push(self.resolve(

@@ -141,13 +141,14 @@ impl TaskAccess {
         self.places(LeverKey::Slack)
     }
 
-    /// A [`Value::Unset`] lever reads as `any` on a Trusted access and none on
-    /// a Sealed one.
+    /// A [`Value::Unset`] lever reads as `any` on a Trusted access. A Sealed
+    /// one reaches only names some policy listed: unset and `any` are none.
     fn places(&self, key: LeverKey) -> Names {
-        match self.levers.get(key) {
-            Value::Set(names) => names.clone(),
-            _ if self.sealed.is_some() => Names::Only(Default::default()),
-            _ => Names::Any,
+        match (self.sealed.is_some(), self.levers.get(key)) {
+            (false, Value::Set(names)) => names.clone(),
+            (false, _) => Names::Any,
+            (true, Value::Set(Names::Only(names))) => Names::Only(names.clone()),
+            (true, _) => Names::Only(Default::default()),
         }
     }
 

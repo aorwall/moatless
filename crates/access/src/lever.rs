@@ -189,7 +189,7 @@ impl Names {
         }
     }
 
-    fn meet(&self, other: &Names) -> Names {
+    pub(crate) fn meet(&self, other: &Names) -> Names {
         match (self, other) {
             (Names::Any, x) | (x, Names::Any) => x.clone(),
             (Names::Only(a), Names::Only(b)) => Names::Only(a.intersection(b).cloned().collect()),
@@ -282,8 +282,9 @@ pub enum Value {
     /// `None` is no limit.
     Limit(Option<u64>),
     Repositories(Repositories),
-    /// A [`Kind::Places`] lever no policy set: `any` on a Trusted profile and
-    /// none on a Sealed one. The widest setting, so it takes no part in a meet.
+    /// A [`Kind::Places`] lever no policy set: `any` on a Trusted profile.
+    /// The widest setting, so it takes no part in this meet; a Sealed Task's
+    /// is `compile::sealed_places` instead.
     Unset,
 }
 

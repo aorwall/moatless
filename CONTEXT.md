@@ -857,7 +857,8 @@ App bot whose entry names none takes `accessPolicies.bots`, and the deployment
 secrets a Task reads (`task`, `user`, `team`, in that precedence); route
 secrets belong to the profile's zone instead. `linear` (team keys) and
 `slack` (channel names) are the exception to narrowest: left unset they are
-`any` on a Trusted profile and none on a Sealed one. A Task always answers
+`any` on a Trusted profile. A Sealed Task reaches only names every policy it
+meets lists: unset there is none, and `any` alone grants nothing. A Task always answers
 its bound thread or issue. A Sealed Task never hands a Linear issue to an
 agent (an app assignee or delegate, a Loop's trigger label, an agent mention,
 a relation onto a Loop's issue), and reads Linear, Slack and pull request text
