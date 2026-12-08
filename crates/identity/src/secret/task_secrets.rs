@@ -167,13 +167,16 @@ impl TaskSecrets {
                 |row| Ok::<_, SecretError>((row.record.key.clone(), cipher.decrypt(&row.record)?)),
             )
             .await?
-            .map_err(|missing| {
-                SecretError::NotFound(format!(
-                    "{} on this task; ask for it with `moat secret request`",
-                    missing.join(", ")
-                ))
-            })
+            .map_err(|missing| not_on_task(&missing))
     }
+}
+
+/// The 404 `moat secret run` prints for keys the task has no secret of.
+fn not_on_task(missing: &[String]) -> SecretError {
+    SecretError::NotFound(format!(
+        "No task secret {} on this task; ask for it with `moat secret request`",
+        missing.join(", ")
+    ))
 }
 
 fn metadata(row: TaskSecretRow) -> Result<TaskSecretMetadata, SecretError> {
@@ -184,4 +187,23 @@ fn metadata(row: TaskSecretRow) -> Result<TaskSecretMetadata, SecretError> {
         first_used_turn: row.first_used_turn,
         updated_at: row.record.updated_at.to_rfc3339(),
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_missing_key_reads_as_not_on_this_task() {
+        let SecretError::NotFound(message) =
+            not_on_task(&["TASK_SECRET_PROBE".to_string(), "OTHER".to_string()])
+        else {
+            panic!("not a 404");
+        };
+        assert_eq!(
+            message,
+            "No task secret TASK_SECRET_PROBE, OTHER on this task; ask for it with \
+             `moat secret request`"
+        );
+    }
 }

@@ -139,8 +139,6 @@ pub struct AppState {
     pub service_proxy: Arc<crate::service_proxy::ServiceProxyGateway>,
     /// Resolves a pod's model request to an upstream and a credential.
     pub model_gateway: Arc<ModelGateway>,
-    /// Answers `moat secrets placeholder`.
-    pub network_secret_placeholders: Arc<crate::network_secret_placeholder::PlaceholderLookup>,
     /// Helm's `accessPolicies`, shared by the Loop sync and the explain route.
     pub access_policies: Arc<moatless_core::access_policies::AccessPolicies>,
     /// Answers `moat secret run` and `moat secret list` in a sandbox.

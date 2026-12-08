@@ -1,36 +1,24 @@
-//! Network secrets in a zone request: each placeholder in a
+//! Route secrets in a zone request: each placeholder in a
 //! [`CREDENTIAL_HEADERS`] header, or in the decoded credentials of
-//! `Authorization: Basic`, becomes its secret's value, for a request the
-//! secret is bound to. A valid placeholder anywhere else refuses the request
+//! `Authorization: Basic`, becomes its route secret's value, for a request
+//! its route admits. A valid placeholder anywhere else refuses the request
 //! rather than going out unchanged.
 
 use moatless_core::egress_zones::EgressZone;
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
-use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
 use base64::engine::{DecodePaddingMode, GeneralPurpose, GeneralPurposeConfig};
 
-use moatless_ports::identity::{SecretResolver, SecretValue};
-use moatless_sandbox_control::secrets::resolve_task_actor;
-use moatless_workspace_ports::WorkspaceResolver;
 use sandbox_proto::auth::{
     NETWORK_SECRET_PREFIX, parse_network_secret_placeholder, verify_network_secret_placeholder,
 };
-use tokio::time::Instant;
 
 use super::service::{ZoneRequest, host_only};
 use crate::proxy::caller::SandboxScope;
 use crate::secret_refs::SecretRefs;
-
-/// How long a resolved secret is reused, so a changed value or binding takes
-/// effect within this long.
-const SECRET_CACHE_TTL: Duration = Duration::from_secs(30);
-/// Entries held before the cache is emptied.
-const SECRET_CACHE_CAPACITY: usize = 4096;
 
 /// The only headers a placeholder is swapped in, deliberately rather than any
 /// header: a header a log prints or an upstream echoes back hands the agent
@@ -56,7 +44,7 @@ pub(crate) enum SwapError {
          Authorization, X-Api-Key, Api-Key, Private-Token or X-Goog-Api-Key"
     )]
     NotCredentialHeader(String),
-    #[error("{0} is not a network secret placeholder this sandbox was given")]
+    #[error("{0} is not the placeholder of a route secret of this sandbox's zone")]
     Unknown(String),
     /// A valid placeholder on a request outside its secret's binding.
     #[error("The network secret {key} is not bound to {target}")]
@@ -99,33 +87,29 @@ pub(crate) struct Swap {
     pub keys: Vec<String>,
 }
 
-type CacheEntry = (Instant, Option<SecretValue>);
+/// A route secret's value and the requests its route admits.
+struct RouteValue {
+    value: String,
+    host: String,
+    /// Uppercase methods; empty is any.
+    methods: Vec<String>,
+    /// Path prefixes, each matched at a `/` boundary; empty is any.
+    paths: Vec<String>,
+}
 
-/// Resolves network secrets for zone requests.
+/// Resolves route secrets for zone requests.
 pub(crate) struct NetworkSecrets {
-    secrets: Arc<dyn SecretResolver>,
-    workspaces: Arc<dyn WorkspaceResolver>,
     /// `TASK_TOKEN_SECRET`; `None` makes every placeholder unknown.
     task_token_keys: Option<TokenKeys>,
-    /// By `(user, key)`. A miss is held too; an error is not.
-    cache: Mutex<HashMap<(String, String), CacheEntry>>,
     /// Route secret values, read per request rather than cached, so a
     /// rotated Secret takes effect as soon as Kubernetes updates the mount.
     secret_refs: SecretRefs,
 }
 
 impl NetworkSecrets {
-    pub(crate) fn new(
-        secrets: Arc<dyn SecretResolver>,
-        workspaces: Arc<dyn WorkspaceResolver>,
-        task_token_keys: Option<TokenKeys>,
-        secret_refs: SecretRefs,
-    ) -> Self {
+    pub(crate) fn new(task_token_keys: Option<TokenKeys>, secret_refs: SecretRefs) -> Self {
         Self {
-            secrets,
-            workspaces,
             task_token_keys,
-            cache: Mutex::new(HashMap::new()),
             secret_refs,
         }
     }
@@ -163,13 +147,6 @@ impl NetworkSecrets {
             return Ok(None);
         }
 
-        let actor = resolve_task_actor(
-            Some(&self.workspaces),
-            Some(&scope.workspace),
-            scope.run_as.as_deref(),
-            &scope.user,
-        )
-        .await;
         let mut values: HashMap<String, String> = HashMap::new();
         let mut keys = Vec::new();
         for (_, carrier) in &carrying {
@@ -188,7 +165,7 @@ impl NetworkSecrets {
                     });
                 }
                 let secret = self
-                    .resolve(zone, actor.user_id(), key, request)
+                    .resolve(zone, key, request)
                     .await?
                     .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))?;
                 bound_to(key, &secret, request)?;
@@ -244,21 +221,20 @@ impl NetworkSecrets {
             .ok_or_else(|| SwapError::Unknown(placeholder.to_string()))
     }
 
-    /// The secret that answers `key` on `request`: a route secret of `zone`
-    /// wins over `user`'s own network secret of that key.
+    /// The route secret of `zone` that answers `key` on `request`, or `None`
+    /// when the zone declares no route secret of `key`.
     ///
-    /// A key the zone declares only on other routes is misused here rather
-    /// than falling back, so one placeholder never means two secrets.
+    /// A key the zone declares only on other hosts is misused here, so one
+    /// placeholder never means two secrets.
     async fn resolve(
         &self,
         zone: &EgressZone,
-        user: &str,
         key: &str,
         request: &ZoneRequest,
-    ) -> Result<Option<SecretValue>, SwapError> {
+    ) -> Result<Option<RouteValue>, SwapError> {
         let mut declared = zone.route_secrets_for(key).peekable();
         if declared.peek().is_none() {
-            return self.lookup(user, key).await;
+            return Ok(None);
         }
         let host = host_only(&request.host);
         let route = declared
@@ -280,46 +256,12 @@ impl NetworkSecrets {
                 );
                 SwapError::Lookup(key.to_string())
             })?;
-        Ok(Some(SecretValue {
+        Ok(Some(RouteValue {
             value,
-            allowed_hosts: vec![route.host.clone()],
-            allowed_methods: route.methods.clone(),
-            allowed_paths: route.paths.clone(),
+            host: route.host.clone(),
+            methods: route.methods.clone(),
+            paths: route.paths.clone(),
         }))
-    }
-
-    /// The secret that answers `key` for `user`, through the cache.
-    async fn lookup(&self, user: &str, key: &str) -> Result<Option<SecretValue>, SwapError> {
-        let cache_key = (user.to_string(), key.to_string());
-        let now = Instant::now();
-        if let Some((at, secret)) = self.lock().get(&cache_key)
-            && now.duration_since(*at) < SECRET_CACHE_TTL
-        {
-            return Ok(secret.clone());
-        }
-        let secret = self
-            .secrets
-            .plaintext_one(user, key)
-            .await
-            .map_err(|e| {
-                tracing::warn!(error = %e, user, key, "Failed to read a network secret");
-                SwapError::Lookup(key.to_string())
-            })?
-            // A plain secret of the key answers with no hosts: never swapped.
-            .filter(|secret| !secret.allowed_hosts.is_empty());
-        let mut cache = self.lock();
-        if cache.len() >= SECRET_CACHE_CAPACITY {
-            cache.clear();
-        }
-        cache.insert(cache_key, (now, secret.clone()));
-        Ok(secret)
-    }
-
-    fn lock(&self) -> std::sync::MutexGuard<'_, HashMap<(String, String), CacheEntry>> {
-        // reason: the map holds no invariant a panicking writer could break.
-        self.cache
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -414,20 +356,20 @@ fn placeholders(bytes: &[u8]) -> impl Iterator<Item = &str> {
 /// headers back, value included, and `OPTIONS` needs no credential.
 const NEVER_SWAPPED_METHODS: [&str; 2] = ["TRACE", "OPTIONS"];
 
-/// Refuses `request` unless `secret`'s hosts, methods and paths all admit it;
+/// Refuses `request` unless `secret`'s host, methods and paths all admit it;
 /// empty methods or paths admit any.
-fn bound_to(key: &str, secret: &SecretValue, request: &ZoneRequest) -> Result<(), SwapError> {
+fn bound_to(key: &str, secret: &RouteValue, request: &ZoneRequest) -> Result<(), SwapError> {
     let misuse = |target: String| SwapError::Misuse {
         key: key.to_string(),
         target,
     };
-    if !host_bound(&secret.allowed_hosts, &request.host) {
+    if !host_bound(std::slice::from_ref(&secret.host), &request.host) {
         return Err(misuse(request.host.clone()));
     }
-    if !secret.allowed_methods.is_empty() && !secret.allowed_methods.contains(&request.method) {
+    if !secret.methods.is_empty() && !secret.methods.contains(&request.method) {
         return Err(misuse(format!("the method {}", request.method)));
     }
-    if secret.allowed_paths.is_empty() {
+    if secret.paths.is_empty() {
         return Ok(());
     }
     let path = request.path.split(['?', '#']).next().unwrap_or_default();
@@ -436,11 +378,7 @@ fn bound_to(key: &str, secret: &SecretValue, request: &ZoneRequest) -> Result<()
             key: key.to_string(),
         });
     }
-    if !secret
-        .allowed_paths
-        .iter()
-        .any(|prefix| path_under(path, prefix))
-    {
+    if !secret.paths.iter().any(|prefix| path_under(path, prefix)) {
         return Err(misuse(format!("the path {path}")));
     }
     Ok(())

@@ -22,12 +22,12 @@ pub struct SecretMetadataResponse {
     pub version: i32,
     pub updated_at: String,
     pub last_used_at: Option<String>,
-    /// Hosts the zone gateway may send the value to; empty for a plain secret.
+    /// The hosts a network secret stored before route secrets was bound to;
+    /// empty for a plain secret. No sandbox reads a secret that has them.
     pub allowed_hosts: Vec<String>,
-    /// Methods the zone gateway may send the value with; empty is any.
-    pub allowed_methods: Vec<String>,
-    /// Path prefixes the zone gateway may send the value to; empty is any.
-    pub allowed_paths: Vec<String>,
+    /// True iff [`Self::allowed_hosts`] is set: a network secret that no
+    /// longer reaches a sandbox or the gateway, kept until its owner deletes it.
+    pub unused_network_secret: bool,
 }
 
 impl TryFrom<SecretRecord> for SecretMetadataResponse {
@@ -35,6 +35,7 @@ impl TryFrom<SecretRecord> for SecretMetadataResponse {
 
     fn try_from(record: SecretRecord) -> Result<Self, Self::Error> {
         let source = record.source();
+        let unused_network_secret = record.is_network();
         Ok(Self {
             id: record.id,
             scope: Scope::try_from(record.scope.as_str())?,
@@ -47,9 +48,8 @@ impl TryFrom<SecretRecord> for SecretMetadataResponse {
             version: record.version,
             updated_at: record.updated_at.to_rfc3339(),
             last_used_at: record.last_used_at.map(|dt| dt.to_rfc3339()),
+            unused_network_secret,
             allowed_hosts: record.allowed_hosts,
-            allowed_methods: record.allowed_methods,
-            allowed_paths: record.allowed_paths,
         })
     }
 }
@@ -70,19 +70,17 @@ pub struct PutSecretRequest {
     pub provider: Option<String>,
     pub value: Option<String>,
     pub external_ref: Option<String>,
-    /// Binds the secret to these hosts, making it a network secret. Absent
-    /// keeps the hosts of an existing secret; empty clears them.
+    /// Retired with host binding: read only so [`Self::binds`] can refuse it.
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_hosts: Option<Vec<String>>,
-    /// Limits a network secret to these methods (`GET`, `HEAD`, `POST`,
-    /// `PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is
-    /// any method.
+    /// As [`Self::allowed_hosts`].
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_methods: Option<Vec<String>>,
-    /// Limits a network secret to these path prefixes, each matched at a `/`
-    /// boundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not
-    /// `/v1/issuesx`. Absent keeps the existing ones; empty is any path.
+    /// As [`Self::allowed_hosts`].
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_paths: Option<Vec<String>>,
 }
 
@@ -111,14 +109,17 @@ pub struct PatchSecretRequest {
     pub external_ref: Option<String>,
     /// Toggle the secret active/inactive without touching its value.
     pub enabled: Option<bool>,
-    /// Same contract as [`PutSecretRequest::allowed_hosts`].
+    /// Retired with host binding: read only so [`Self::binds`] can refuse it.
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_hosts: Option<Vec<String>>,
-    /// Same contract as [`PutSecretRequest::allowed_methods`].
+    /// As [`Self::allowed_hosts`].
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_methods: Option<Vec<String>>,
-    /// Same contract as [`PutSecretRequest::allowed_paths`].
+    /// As [`Self::allowed_hosts`].
     #[serde(default)]
+    #[schema(ignore)]
     pub allowed_paths: Option<Vec<String>>,
 }
 
@@ -134,6 +135,36 @@ impl std::fmt::Debug for PatchSecretRequest {
             .field("allowed_methods", &self.allowed_methods)
             .field("allowed_paths", &self.allowed_paths)
             .finish()
+    }
+}
+
+fn binds_a_host(fields: [&Option<Vec<String>>; 3]) -> bool {
+    fields
+        .into_iter()
+        .any(|field| field.as_ref().is_some_and(|values| !values.is_empty()))
+}
+
+impl PutSecretRequest {
+    /// True iff a client older than route secrets names a host, method or
+    /// path, which the write refuses with a 400 naming what replaced binding,
+    /// rather than silently storing a plain secret.
+    pub fn binds(&self) -> bool {
+        binds_a_host([
+            &self.allowed_hosts,
+            &self.allowed_methods,
+            &self.allowed_paths,
+        ])
+    }
+}
+
+impl PatchSecretRequest {
+    /// As [`PutSecretRequest::binds`].
+    pub fn binds(&self) -> bool {
+        binds_a_host([
+            &self.allowed_hosts,
+            &self.allowed_methods,
+            &self.allowed_paths,
+        ])
     }
 }
 
@@ -182,14 +213,31 @@ mod tests {
             updated_at: Utc::now().to_rfc3339(),
             last_used_at: None,
             allowed_hosts: Vec::new(),
-            allowed_methods: Vec::new(),
-            allowed_paths: Vec::new(),
+            unused_network_secret: false,
         };
 
         let json = serde_json::to_value(resp).unwrap();
         assert!(json.get("value").is_none());
         assert!(json.get("valueCiphertext").is_none());
         assert!(json.get("externalRef").is_none());
+    }
+
+    #[test]
+    fn a_request_naming_hosts_methods_or_paths_binds() {
+        let binds = |json: serde_json::Value| {
+            serde_json::from_value::<PatchSecretRequest>(json)
+                .unwrap()
+                .binds()
+        };
+        assert!(binds(
+            serde_json::json!({"allowedHosts": ["api.linear.app"]})
+        ));
+        assert!(binds(serde_json::json!({"allowedMethods": ["GET"]})));
+        assert!(binds(serde_json::json!({"allowedPaths": ["/v1"]})));
+        assert!(!binds(
+            serde_json::json!({"allowedHosts": [], "allowedPaths": null})
+        ));
+        assert!(!binds(serde_json::json!({"value": "v"})));
     }
 }
 

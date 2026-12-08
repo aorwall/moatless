@@ -87,7 +87,7 @@ fn an_invalid_key_or_an_oversized_label_is_refused() {
 }
 
 fn plain_answer(asked: &SecretRequested) -> SavedTo {
-    saved_to(asked, false).unwrap()
+    saved_to(asked, false, None).unwrap()
 }
 
 #[test]
@@ -121,6 +121,29 @@ fn a_task_request_defaults_to_the_turn_lifetime_and_takes_env_secrets_only() {
 }
 
 #[test]
+fn the_answerer_chooses_a_task_secrets_lifetime_and_nothing_else_takes_one() {
+    let mut once = new_request("KEY", SecretScope::Task, SecretKind::Env);
+    once.lifetime = Some(SecretLifetime::Once);
+    let made = asked(once, &ctx("u1", false)).unwrap();
+    assert_eq!(
+        saved_to(&made, false, Some(SecretLifetime::Task)).unwrap(),
+        SavedTo::Task(SecretLifetime::Task)
+    );
+    assert_eq!(
+        saved_to(&made, false, None).unwrap(),
+        SavedTo::Task(SecretLifetime::Once)
+    );
+    assert!(saved_to(&made, true, Some(SecretLifetime::Task)).is_err());
+
+    let user = asked(
+        new_request("KEY", SecretScope::User, SecretKind::Env),
+        &ctx("u1", false),
+    )
+    .unwrap();
+    assert!(saved_to(&user, false, Some(SecretLifetime::Turn)).is_err());
+}
+
+#[test]
 fn anyone_who_can_change_the_task_saves_to_it_or_to_their_own_secrets() {
     let made = asked(
         new_request("KEY", SecretScope::Task, SecretKind::Env),
@@ -129,7 +152,7 @@ fn anyone_who_can_change_the_task_saves_to_it_or_to_their_own_secrets() {
     .unwrap();
     let to_task = plain_answer(&made);
     assert!(may_answer(&ctx("u2", false), &made, to_task).is_ok());
-    let to_user = saved_to(&made, true).unwrap();
+    let to_user = saved_to(&made, true, None).unwrap();
     assert_eq!(to_user, SavedTo::Scope(Scope::User));
     assert!(may_answer(&ctx("u2", false), &made, to_user).is_ok());
 }
@@ -168,8 +191,8 @@ fn a_request_that_named_hosts_is_not_saved() {
     )
     .unwrap();
     made.hosts = vec!["api.linear.app".to_string()];
-    assert!(saved_to(&made, false).is_err());
-    assert!(saved_to(&made, true).is_err());
+    assert!(saved_to(&made, false, None).is_err());
+    assert!(saved_to(&made, true, None).is_err());
 }
 
 #[test]
@@ -202,6 +225,7 @@ fn neither_the_notice_nor_the_answers_debug_carries_the_value() {
         Answer::Save {
             value: "hunter2".to_string(),
             save_to_user: false,
+            lifetime: None,
         }
     );
     assert!(!debug.contains("hunter2"), "{debug}");

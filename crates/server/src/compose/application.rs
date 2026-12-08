@@ -288,13 +288,6 @@ impl AppState {
             )
             .with_task_access(sandbox_accesses),
         );
-        let network_secret_placeholders =
-            Arc::new(crate::network_secret_placeholder::PlaceholderLookup::new(
-                sandbox_callers.clone(),
-                secrets.clone(),
-                workspace_resolver.clone(),
-                config.sandbox.task_token_keys.clone(),
-            ));
         let task_secret_access = Arc::new(crate::task_secret_use::TaskSecretAccess::new(
             sandbox_callers.clone(),
             task_secrets.clone(),
@@ -500,7 +493,6 @@ impl AppState {
             source_control_policy,
             service_proxy,
             model_gateway,
-            network_secret_placeholders,
             access_policies,
             task_secret_access,
             agent_harness_access,

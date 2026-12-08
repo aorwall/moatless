@@ -48,6 +48,9 @@ pub enum Answer {
         /// The person ticked "Save to my secrets": the value is saved as a
         /// user secret of theirs instead of where the request asked.
         save_to_user: bool,
+        /// The lifetime the person chose for a task request, over the one the
+        /// agent asked for; refused with `save_to_user` or on another scope.
+        lifetime: Option<SecretLifetime>,
     },
     Decline,
 }
@@ -55,10 +58,15 @@ pub enum Answer {
 impl std::fmt::Debug for Answer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Save { save_to_user, .. } => f
+            Self::Save {
+                save_to_user,
+                lifetime,
+                ..
+            } => f
                 .debug_struct("Save")
                 .field("value", &"[REDACTED]")
                 .field("save_to_user", save_to_user)
+                .field("lifetime", lifetime)
                 .finish(),
             Self::Decline => f.write_str("Decline"),
         }
@@ -136,8 +144,9 @@ impl SecretRequests {
             Answer::Save {
                 value,
                 save_to_user,
+                lifetime,
             } => {
-                let saved_to = saved_to(&asked, save_to_user)?;
+                let saved_to = saved_to(&asked, save_to_user, lifetime)?;
                 may_answer(viewer, &asked, saved_to).map_err(SecretRequestError::Forbidden)?;
                 self.save(viewer, task_id, &asked, value, saved_to).await?;
                 (SecretRequestOutcome::Saved, Some(saved_to))
@@ -333,7 +342,11 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
 ///
 /// A request that named hosts predates task secrets; its value is refused
 /// rather than saved as a plain secret the person meant to bind.
-fn saved_to(asked: &SecretRequested, save_to_user: bool) -> Result<SavedTo, SecretRequestError> {
+fn saved_to(
+    asked: &SecretRequested,
+    save_to_user: bool,
+    lifetime: Option<SecretLifetime>,
+) -> Result<SavedTo, SecretRequestError> {
     if !asked.hosts.is_empty() {
         return Err(SecretRequestError::BadRequest(
             "This request asked for a network secret, which a request can no longer save. \
@@ -341,11 +354,18 @@ fn saved_to(asked: &SecretRequested, save_to_user: bool) -> Result<SavedTo, Secr
                 .to_string(),
         ));
     }
+    if lifetime.is_some() && (save_to_user || asked.scope != SecretScope::Task) {
+        return Err(SecretRequestError::BadRequest(
+            "A lifetime applies only to a value saved for this task.".to_string(),
+        ));
+    }
     if save_to_user {
         return Ok(SavedTo::Scope(Scope::User));
     }
     Ok(match asked.scope {
-        SecretScope::Task => SavedTo::Task(asked.lifetime.unwrap_or(SecretLifetime::Turn)),
+        SecretScope::Task => {
+            SavedTo::Task(lifetime.or(asked.lifetime).unwrap_or(SecretLifetime::Turn))
+        }
         SecretScope::User => SavedTo::Scope(Scope::User),
         SecretScope::Global => SavedTo::Scope(Scope::Global),
     })

@@ -1,22 +1,14 @@
-//! Write-time refusals for credentials that only the backend's GitHub proxy
-//! and model gateway may present.
+//! Write-time refusals: credentials that only the backend's GitHub proxy and
+//! model gateway may present, and the network secrets route secrets replaced.
 
 use moatless_core::secret_keys::is_proxied_credential_key;
 use moatless_types::secret::SecretKind;
 
 use super::error::SecretError;
+use super::models::SecretRecord;
 
 /// Value prefixes of the GitHub tokens that the GitHub proxy presents.
 const GITHUB_TOKEN_PREFIXES: &[&str] = &["ghp_", "github_pat_", "gho_", "ghu_", "ghs_"];
-
-/// Hosts whose credentials only the GitHub proxy and the model gateway add.
-const PROXIED_HOSTS: &[&str] = &[
-    "github.com",
-    "api.github.com",
-    "uploads.github.com",
-    "api.anthropic.com",
-    "api.openai.com",
-];
 
 /// Refuses a GitHub token or an Anthropic key stored under a key that
 /// [`is_proxied_credential_key`] does not name: the pod would get it and call
@@ -64,25 +56,36 @@ pub(super) fn refuse_kind_change_out_of_internal(
     Ok(())
 }
 
-/// Refuses binding a network secret to a host in [`PROXIED_HOSTS`], where it
-/// would carry a credential past the proxy that owns that host.
-pub(super) fn refuse_proxied_hosts(hosts: Option<&[String]>) -> Result<(), SecretError> {
-    let name = |host: &str| {
-        host.split_once(':')
-            .map_or(host, |(name, _)| name)
-            .to_string()
-    };
-    match hosts
-        .unwrap_or_default()
-        .iter()
-        .map(|host| name(host))
-        .find(|host| PROXIED_HOSTS.contains(&host.as_str()))
-    {
-        Some(host) => Err(SecretError::BadRequest(format!(
-            "a secret cannot be bound to {host}: the GitHub proxy and the model gateway \
-             add the credentials for it"
+/// Where a credential for one host now lives, for each refusal of a binding.
+const BINDING_MOVED: &str = "a team credential for a host is a route secret, which a \
+     person adds to the deployment's Helm values; a one-off credential is a task secret, \
+     which the agent asks for with `moat secret request` and uses with `moat secret run`";
+
+/// Refuses a request that binds a secret to hosts, methods or paths: no
+/// secret is bound now, and dropping the binding would store a plain secret
+/// the writer meant to keep out of the pod.
+pub(super) fn refuse_binding(binds: bool) -> Result<(), SecretError> {
+    if binds {
+        return Err(SecretError::BadRequest(format!(
+            "a secret can no longer be bound to hosts, methods or paths: {BINDING_MOVED}"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses changing a network secret stored before route secrets. Deleting
+/// it is the one write left: it reaches no sandbox, and a new value or a
+/// cleared binding would make it a plain secret every pod gets.
+pub(super) fn refuse_network_secret_write(
+    existing: Option<&SecretRecord>,
+) -> Result<(), SecretError> {
+    match existing {
+        Some(record) if record.is_network() => Err(SecretError::BadRequest(format!(
+            "{} is a network secret, which is no longer used; delete it, then save it again \
+             if it should reach the sandbox as a plain secret. Otherwise {BINDING_MOVED}",
+            record.key
         ))),
-        None => Ok(()),
+        _ => Ok(()),
     }
 }
 
@@ -125,21 +128,5 @@ mod tests {
         assert!(!refused(SecretKind::Internal, "OAUTH_STASH", "ghu_abc"));
         assert!(!refused(SecretKind::Env, "LINEAR_API_KEY", "lin_api_abc"));
         assert!(refuse_proxied_credential_value(SecretKind::Env, "X", None).is_ok());
-    }
-
-    #[test]
-    fn a_secret_cannot_be_bound_to_a_github_or_model_host() {
-        for host in [
-            "api.github.com",
-            "github.com:443",
-            "api.anthropic.com",
-            "api.openai.com",
-        ] {
-            let hosts = [host.to_string()];
-            assert!(refuse_proxied_hosts(Some(&hosts)).is_err(), "{host}");
-        }
-        let fine = ["api.linear.app".to_string(), "git.example.com".to_string()];
-        assert!(refuse_proxied_hosts(Some(&fine)).is_ok());
-        assert!(refuse_proxied_hosts(None).is_ok());
     }
 }

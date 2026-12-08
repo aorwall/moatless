@@ -58,28 +58,6 @@ pub enum SecretAction {
         /// External reference (mutually exclusive with value)
         #[arg(long)]
         external_ref: Option<String>,
-
-        /// Bind the secret to this host (repeatable), making it a network
-        /// secret whose value the zone gateway puts into a request header to
-        /// this host. Left out, an existing secret keeps its binding; given,
-        /// it also resets `--method` and `--path`. A sandbox token cannot set it
-        #[arg(long = "host", value_name = "HOST")]
-        hosts: Vec<String>,
-
-        /// Limit a network secret to this method (repeatable): GET, HEAD,
-        /// POST, PUT, PATCH or DELETE
-        #[arg(long = "method", value_name = "METHOD", conflicts_with = "clear_hosts")]
-        methods: Vec<String>,
-
-        /// Limit a network secret to this path prefix (repeatable), matched at
-        /// a `/` boundary: `/v1/issues` admits `/v1/issues/7`, not `/v1/issuesx`
-        #[arg(long = "path", value_name = "PATH", conflicts_with = "clear_hosts")]
-        paths: Vec<String>,
-
-        /// Remove every host, method and path, making a network secret a
-        /// plain one again
-        #[arg(long, conflicts_with = "hosts")]
-        clear_hosts: bool,
     },
 
     /// Ask a person for a secret in this task's thread. They type it into a
@@ -133,14 +111,6 @@ pub enum SecretAction {
         /// The command and its arguments, after `--`
         #[arg(last = true, required = true, value_name = "COMMAND")]
         command: Vec<String>,
-    },
-
-    /// Print this sandbox's placeholder for a network secret, such as one
-    /// saved during this turn. Send it only in a credential header, such as
-    /// `Authorization`, to one of the secret's hosts
-    Placeholder {
-        /// Secret key
-        key: String,
     },
 
     /// Get metadata for a secret by key
@@ -259,7 +229,6 @@ pub async fn run(
             )
             .await
         }
-        SecretAction::Placeholder { key } => placeholder(client, &key, json).await,
         SecretAction::Set {
             key,
             value,
@@ -270,10 +239,6 @@ pub async fn run(
             kind,
             provider,
             external_ref,
-            hosts,
-            methods,
-            paths,
-            clear_hosts,
         } => {
             set_secret(
                 client,
@@ -286,7 +251,6 @@ pub async fn run(
                 &kind,
                 provider.as_deref(),
                 external_ref.as_deref(),
-                BindingChange::from_flags(hosts, methods, paths, clear_hosts),
                 json,
             )
             .await
@@ -424,9 +388,7 @@ async fn list_secrets(
             return Ok(());
         }
 
-        let headers = &[
-            "KEY", "TARGET", "KIND", "SOURCE", "STATE", "HOSTS", "UPDATED",
-        ];
+        let headers = &["KEY", "TARGET", "KIND", "SOURCE", "STATE", "UPDATED"];
         let rows: Vec<Vec<String>> = secrets
             .iter()
             .map(|s| {
@@ -447,11 +409,14 @@ async fn list_secrets(
                         .and_then(|v| v.as_str())
                         .unwrap_or("-")
                         .to_string(),
-                    match s.get("enabled").and_then(serde_json::Value::as_bool) {
-                        Some(false) => "disabled".to_string(),
-                        _ => "enabled".to_string(),
+                    if unused_network_secret(s) {
+                        "unused network secret: delete it".to_string()
+                    } else {
+                        match s.get("enabled").and_then(serde_json::Value::as_bool) {
+                            Some(false) => "disabled".to_string(),
+                            _ => "enabled".to_string(),
+                        }
                     },
-                    allowed_hosts(s).unwrap_or_else(|| "-".to_string()),
                     format_timestamp(s.get("updatedAt").and_then(|v| v.as_str())),
                 ]
             })
@@ -461,53 +426,6 @@ async fn list_secrets(
     }
 
     Ok(())
-}
-
-/// What `set` sends as the secret's `allowedHosts`, `allowedMethods` and
-/// `allowedPaths`; `None` keeps the existing list.
-#[derive(Debug, PartialEq, Eq)]
-struct BindingChange {
-    hosts: Option<Vec<String>>,
-    methods: Option<Vec<String>>,
-    paths: Option<Vec<String>>,
-}
-
-impl BindingChange {
-    fn from_flags(
-        hosts: Vec<String>,
-        methods: Vec<String>,
-        paths: Vec<String>,
-        clear: bool,
-    ) -> Self {
-        if clear {
-            return Self {
-                hosts: Some(Vec::new()),
-                methods: Some(Vec::new()),
-                paths: Some(Vec::new()),
-            };
-        }
-        // New hosts replace the whole binding, so a narrower one never
-        // carries over to them unseen.
-        let rebinds = !hosts.is_empty();
-        let given = |list: Vec<String>| (rebinds || !list.is_empty()).then_some(list);
-        Self {
-            methods: given(methods),
-            paths: given(paths),
-            hosts: rebinds.then_some(hosts),
-        }
-    }
-
-    fn write_into(self, body: &mut serde_json::Value) {
-        for (field, list) in [
-            ("allowedHosts", self.hosts),
-            ("allowedMethods", self.methods),
-            ("allowedPaths", self.paths),
-        ] {
-            if let Some(list) = list {
-                body[field] = serde_json::json!(list);
-            }
-        }
-    }
 }
 
 #[expect(clippy::too_many_arguments, reason = "one argument per CLI flag")]
@@ -522,7 +440,6 @@ async fn set_secret(
     kind: &str,
     provider: Option<&str>,
     external_ref: Option<&str>,
-    binding: BindingChange,
     json: bool,
 ) -> Result<(), ClientError> {
     validate_scope(scope)?;
@@ -562,7 +479,6 @@ async fn set_secret(
     if let Some(p) = provider {
         body["provider"] = serde_json::Value::String(p.to_string());
     }
-    binding.write_into(&mut body);
 
     let resp = client.raw_put("/api/v1/secrets", &body).await?;
 
@@ -625,22 +541,6 @@ async fn request_secret(
              end your turn rather than waiting.",
             args.key
         );
-    });
-    Ok(())
-}
-
-async fn placeholder(client: &MoatClient, key: &str, json: bool) -> Result<(), ClientError> {
-    let resp = client
-        .raw_get(&format!("/api/v1/secrets/{key}/placeholder"))
-        .await?;
-    output::emit(json, &resp, || {
-        let get = |field: &str| resp.get(field).and_then(|v| v.as_str()).unwrap_or("-");
-        println!("{}", get("placeholder"));
-        if let Some(hosts) = allowed_hosts(&resp) {
-            eprintln!(
-                "Works only in Authorization, X-Api-Key, Api-Key, Private-Token or X-Goog-Api-Key to: {hosts}"
-            );
-        }
     });
     Ok(())
 }
@@ -848,22 +748,21 @@ fn print_secret_detail(secret: &serde_json::Value) {
         println!("Provider:   {provider}");
     }
     println!("Source:     {}", get_str("source"));
-    if let Some(hosts) = allowed_hosts(secret) {
-        println!("Hosts:      {hosts}");
+    if unused_network_secret(secret) {
+        let hosts = joined(secret, "allowedHosts").unwrap_or_default();
+        println!(
+            "State:      network secret for {hosts}, no longer used: delete it. A route \
+             secret in the Helm values replaces it, or a task secret from `moat secret request`"
+        );
+    } else {
+        println!(
+            "State:      {}",
+            match secret.get("enabled").and_then(serde_json::Value::as_bool) {
+                Some(false) => "disabled",
+                _ => "enabled",
+            }
+        );
     }
-    if let Some(methods) = joined(secret, "allowedMethods") {
-        println!("Methods:    {methods}");
-    }
-    if let Some(paths) = joined(secret, "allowedPaths") {
-        println!("Paths:      {paths}");
-    }
-    println!(
-        "State:      {}",
-        match secret.get("enabled").and_then(serde_json::Value::as_bool) {
-            Some(false) => "disabled",
-            _ => "enabled",
-        }
-    );
     println!(
         "Version:    {}",
         secret
@@ -880,9 +779,13 @@ fn print_secret_detail(secret: &serde_json::Value) {
     }
 }
 
-/// The secret's `allowedHosts`, comma-separated, or `None` for a plain secret.
-fn allowed_hosts(secret: &serde_json::Value) -> Option<String> {
-    joined(secret, "allowedHosts")
+/// True iff `secret` is a network secret from before route secrets, which no
+/// sandbox reads.
+fn unused_network_secret(secret: &serde_json::Value) -> bool {
+    secret
+        .get("unusedNetworkSecret")
+        .and_then(serde_json::Value::as_bool)
+        .unwrap_or(false)
 }
 
 /// The string list `field` of `secret`, comma-separated, or `None` when empty.
@@ -907,58 +810,4 @@ fn format_timestamp(ts: Option<&str>) -> String {
             }
         },
     )
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    fn strings(items: &[&str]) -> Vec<String> {
-        items.iter().map(|s| (*s).to_string()).collect()
-    }
-
-    #[test]
-    fn new_hosts_replace_the_methods_and_paths_too() {
-        let change = BindingChange::from_flags(
-            strings(&["api.x.com"]),
-            Vec::new(),
-            strings(&["/v1"]),
-            false,
-        );
-        assert_eq!(
-            change,
-            BindingChange {
-                hosts: Some(strings(&["api.x.com"])),
-                methods: Some(Vec::new()),
-                paths: Some(strings(&["/v1"])),
-            }
-        );
-    }
-
-    #[test]
-    fn methods_alone_keep_the_hosts_and_paths() {
-        let change = BindingChange::from_flags(Vec::new(), strings(&["POST"]), Vec::new(), false);
-        assert_eq!(
-            change,
-            BindingChange {
-                hosts: None,
-                methods: Some(strings(&["POST"])),
-                paths: None,
-            }
-        );
-        let mut body = serde_json::json!({});
-        change.write_into(&mut body);
-        assert_eq!(body, serde_json::json!({"allowedMethods": ["POST"]}));
-    }
-
-    #[test]
-    fn clearing_hosts_clears_methods_and_paths() {
-        let change = BindingChange::from_flags(Vec::new(), Vec::new(), Vec::new(), true);
-        let mut body = serde_json::json!({});
-        change.write_into(&mut body);
-        assert_eq!(
-            body,
-            serde_json::json!({"allowedHosts": [], "allowedMethods": [], "allowedPaths": []})
-        );
-    }
 }

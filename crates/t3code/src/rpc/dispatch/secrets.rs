@@ -8,6 +8,7 @@ use crate::rpc::envelope::{RequestId, failure_exit, success_exit, typed_failure_
 use crate::rpc::errors::authorization_error;
 use crate::rpc::table::{MethodTable, Request};
 use moatless_tasks::secret_request::service::Answer;
+use moatless_types::secret::SecretLifetime;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use tracing::error;
@@ -44,9 +45,14 @@ fn answer_of(answer: &Value) -> Option<Answer> {
                 None => false,
                 Some(ticked) => ticked.as_bool()?,
             };
+            let lifetime = match answer.get("lifetime") {
+                None | Some(Value::Null) => None,
+                Some(lifetime) => Some(SecretLifetime::try_from(lifetime.as_str()?).ok()?),
+            };
             Some(Answer::Save {
                 value,
                 save_to_user,
+                lifetime,
             })
         }
         "decline" => Some(Answer::Decline),

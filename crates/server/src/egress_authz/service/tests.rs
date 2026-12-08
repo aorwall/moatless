@@ -105,7 +105,9 @@ fn zones() -> SandboxProfiles {
             "caConfigMap":"ca","sealed":true,"routeSecrets":[
               {{"host":"api.example.com","key":"EDSO_LIVE_API_KEY","secretRef":{{"name":"net","key":"LIVE"}}}},
               {{"host":"api.example.com","key":"EDSO_TEST_API_KEY","secretRef":{{"name":"net","key":"TEST"}},"methods":["GET"]}},
-              {{"host":"api.example.com","key":"SHADOWED_KEY","secretRef":{{"name":"net","key":"SHADOW"}}}}]}}}},
+              {{"host":"api.example.com","key":"LINEAR_API_KEY","secretRef":{{"name":"net","key":"LINEAR"}}}},
+              {{"host":"api.example.com","key":"GRAPHQL_KEY","secretRef":{{"name":"net","key":"GRAPHQL"}},
+                "methods":["POST"],"paths":["/graphql"]}}]}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
         "team":{{"serviceAccount":"t","zone":{}}}}}"#,
@@ -575,8 +577,6 @@ fn a_credential_header_keeps_its_slot_and_the_rest_are_dropped() {
 
 // --- network secrets ---
 
-use moatless_ports::identity::{MockSecretResolver, SecretValue};
-use moatless_workspace_ports::MockWorkspaceResolver;
 use sandbox_proto::auth::network_secret_placeholder;
 
 use super::super::network_secrets::NetworkSecrets;
@@ -586,37 +586,17 @@ const TOKEN_SECRET: &str = "task-token-secret";
 /// In `TASK_TOKEN_PREVIOUS_SECRETS`: it verifies but no longer signs.
 const PREVIOUS_TOKEN_SECRET: &str = "previous-task-token-secret";
 
-/// `user-1` holds `LINEAR_API_KEY`, bound to `api.example.com`, and
-/// `GRAPHQL_KEY`, bound to `POST /graphql` there; the resolver may be read at
-/// most `reads` times.
-fn authz_with_secrets(reads: usize) -> EgressAuthz {
-    authz_with_secret_dir(reads, std::path::Path::new("/nonexistent"))
+/// The `smoke` zone's route secrets, mounted from [`mounted_route_secrets`]:
+/// `LINEAR_API_KEY` on `api.example.com`, and `GRAPHQL_KEY` on
+/// `POST /graphql` there.
+fn authz_with_secrets() -> EgressAuthz {
+    static MOUNTED: std::sync::LazyLock<tempfile::TempDir> =
+        std::sync::LazyLock::new(mounted_route_secrets);
+    authz_with_secret_dir(MOUNTED.path())
 }
 
 /// [`authz_with_secrets`] with the route secrets' Secrets mounted under `dir`.
-/// `user-1` also holds a `SHADOWED_KEY` of its own, which the zone's route
-/// secret of that key must win over.
-fn authz_with_secret_dir(reads: usize, dir: &std::path::Path) -> EgressAuthz {
-    let mut secrets = MockSecretResolver::new();
-    secrets
-        .expect_plaintext_one()
-        .times(..=reads)
-        .returning(|user, key| {
-            let bound = |value: &str, methods: &[&str], paths: &[&str]| SecretValue {
-                value: value.to_string(),
-                allowed_hosts: vec!["api.example.com".to_string()],
-                allowed_methods: methods.iter().map(|m| (*m).to_string()).collect(),
-                allowed_paths: paths.iter().map(|p| (*p).to_string()).collect(),
-            };
-            Ok(match (user, key) {
-                ("user-1", "LINEAR_API_KEY") => Some(bound("lin_api_real", &[], &[])),
-                ("user-1", "GRAPHQL_KEY") => Some(bound("gql_real", &["POST"], &["/graphql"])),
-                ("user-1", "SHADOWED_KEY") => Some(bound("user_own", &[], &[])),
-                _ => None,
-            })
-        });
-    let mut workspaces = MockWorkspaceResolver::new();
-    workspaces.expect_resolve().returning(|_| Ok(None));
+fn authz_with_secret_dir(dir: &std::path::Path) -> EgressAuthz {
     EgressAuthz::new(
         zones(),
         Arc::new(CachedPods::new(Arc::new(Pods))),
@@ -627,8 +607,6 @@ fn authz_with_secret_dir(reads: usize, dir: &std::path::Path) -> EgressAuthz {
         }))),
         None,
         Some(Arc::new(NetworkSecrets::new(
-            Arc::new(secrets),
-            Arc::new(workspaces),
             Some(moatless_core::token_keys::TokenKeys::new(
                 TOKEN_SECRET,
                 vec![PREVIOUS_TOKEN_SECRET.into()],
@@ -654,7 +632,7 @@ fn with_bearer(host: &str, path: &str, bearer: &str) -> ZoneRequest {
 
 #[tokio::test]
 async fn a_bound_host_gets_the_value_in_the_header() {
-    let authz = authz_with_secrets(1);
+    let authz = authz_with_secrets();
     let request = with_bearer(
         "api.example.com:443",
         "/graphql",
@@ -666,13 +644,11 @@ async fn a_bound_host_gets_the_value_in_the_header() {
         remove: vec![],
     };
     assert_eq!(authz.check(&request).await, expected);
-    // The second request is answered from the cache.
-    assert_eq!(authz.check(&request).await, expected);
 }
 
 #[tokio::test]
 async fn a_placeholder_from_a_previous_token_key_is_still_swapped() {
-    let authz = authz_with_secrets(1);
+    let authz = authz_with_secrets();
     let request = with_bearer(
         "api.example.com:443",
         "/graphql",
@@ -715,7 +691,7 @@ async fn a_placeholder_password_in_basic_credentials_is_swapped() {
         )],
         remove: vec![],
     };
-    assert_eq!(authz_with_secrets(1).check(&request).await, expected);
+    assert_eq!(authz_with_secrets().check(&request).await, expected);
 }
 
 #[tokio::test]
@@ -729,7 +705,7 @@ async fn unpadded_basic_credentials_are_swapped_too() {
     assert_ne!(*value, trimmed, "the encoding must carry padding to strip");
     *value = trimmed;
 
-    let Verdict::Allow { headers, .. } = authz_with_secrets(1).check(&request).await else {
+    let Verdict::Allow { headers, .. } = authz_with_secrets().check(&request).await else {
         panic!("an unpadded Basic placeholder must be swapped");
     };
     assert_eq!(
@@ -743,7 +719,7 @@ async fn basic_credentials_without_a_placeholder_pass_unchanged() {
     let request = with_basic("api.example.com", "client-id:plain");
 
     assert_eq!(
-        authz_with_secrets(0).check(&request).await,
+        authz_with_secrets().check(&request).await,
         Verdict::Allow {
             headers: vec![],
             remove: vec![],
@@ -758,7 +734,7 @@ async fn a_placeholder_in_basic_credentials_is_refused_on_an_unbound_host() {
         &format!("id:{}", placeholder("task-1", "LINEAR_API_KEY")),
     );
 
-    let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+    let (status, message) = denied(authz_with_secrets().check(&request).await);
 
     assert_eq!(status, 403);
     assert!(
@@ -787,7 +763,7 @@ async fn an_unbound_zone_host_is_refused() {
         &placeholder("task-1", "LINEAR_API_KEY"),
     );
 
-    let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+    let (status, message) = denied(authz_with_secrets().check(&request).await);
 
     assert_eq!(status, 403);
     assert!(
@@ -807,7 +783,7 @@ async fn a_secret_for_another_host_is_not_swapped_on_a_route() {
     );
     crossed.route = Some("other.example.com".into());
 
-    let (status, message) = denied(authz_with_secrets(0).check(&crossed).await);
+    let (status, message) = denied(authz_with_secrets().check(&crossed).await);
 
     assert_eq!(status, 403);
     assert!(
@@ -824,7 +800,7 @@ async fn a_placeholder_in_the_query_or_the_body_is_refused() {
     in_body.body = format!("{{\"key\":\"{p}\"}}").into_bytes();
 
     for request in [in_query, in_body] {
-        let (status, message) = denied(authz_with_secrets(0).check(&request).await);
+        let (status, message) = denied(authz_with_secrets().check(&request).await);
         assert_eq!(status, 400);
         assert!(message.contains("only in a request header"), "{message}");
     }
@@ -838,10 +814,10 @@ async fn another_sandboxs_placeholder_or_an_unknown_key_is_refused() {
         "msk_LINEAR_API_KEY_0123456789abcdef".to_string(),
     ] {
         let request = with_bearer("api.example.com", "/", &bearer);
-        let (status, message) = denied(authz_with_secrets(1).check(&request).await);
+        let (status, message) = denied(authz_with_secrets().check(&request).await);
         assert_eq!(status, 403, "{bearer}");
         assert!(
-            message.contains("is not a network secret placeholder"),
+            message.contains("is not the placeholder of a route secret"),
             "{message}"
         );
     }
@@ -859,7 +835,7 @@ fn graphql(method: &str, path: &str) -> ZoneRequest {
 
 #[tokio::test]
 async fn a_secret_bound_to_a_method_and_path_is_swapped_there_only() {
-    let allowed = authz_with_secrets(1)
+    let allowed = authz_with_secrets()
         .check(&graphql("POST", "/graphql/v2?x=1"))
         .await;
     assert_eq!(
@@ -875,7 +851,7 @@ async fn a_secret_bound_to_a_method_and_path_is_swapped_there_only() {
         ("POST", "/graphqlx", "not bound to the path /graphqlx"),
         ("POST", "/admin", "not bound to the path /admin"),
     ] {
-        let authz = authz_with_secrets(1);
+        let authz = authz_with_secrets();
         let mut seen = Seen {
             zone: None,
             sandbox: None,
@@ -900,7 +876,7 @@ async fn an_ambiguous_path_is_refused_for_a_path_bound_secret() {
         "/graphql%2Fadmin",
         "/graphql\\admin",
     ] {
-        let (status, message) = denied(authz_with_secrets(1).check(&graphql("POST", path)).await);
+        let (status, message) = denied(authz_with_secrets().check(&graphql("POST", path)).await);
         assert_eq!(status, 400, "{path}");
         assert!(message.contains("encoded separator"), "{message}");
     }
@@ -910,7 +886,7 @@ async fn an_ambiguous_path_is_refused_for_a_path_bound_secret() {
         "/v1/../x",
         &placeholder("task-1", "LINEAR_API_KEY"),
     );
-    let verdict = authz_with_secrets(1).check(&request).await;
+    let verdict = authz_with_secrets().check(&request).await;
     assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
 }
 
@@ -923,7 +899,7 @@ async fn a_placeholder_is_never_swapped_on_trace_or_options() {
             &placeholder("task-1", "LINEAR_API_KEY"),
         );
         request.method = method.into();
-        let (status, message) = denied(authz_with_secrets(0).check(&request).await);
+        let (status, message) = denied(authz_with_secrets().check(&request).await);
         assert_eq!(status, 403, "{method}");
         assert!(
             message.contains(&format!("not bound to {method}")),
@@ -936,7 +912,7 @@ async fn a_placeholder_is_never_swapped_on_trace_or_options() {
 async fn a_placeholder_on_a_service_route_is_refused_as_misuse() {
     let mut request = relay(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
     request.headers = vec![("x-api-key".into(), placeholder("task-1", "LINEAR_API_KEY"))];
-    let authz = authz_with_secrets(0);
+    let authz = authz_with_secrets();
     let mut seen = Seen {
         zone: None,
         sandbox: None,
@@ -1056,7 +1032,7 @@ async fn a_route_host_with_a_root_dot_is_refused_a_tunnel_even_by_an_observing_z
 
 #[tokio::test]
 async fn a_placeholder_outside_a_credential_header_is_refused() {
-    let authz = authz_with_secrets(0);
+    let authz = authz_with_secrets();
     for name in ["user-agent", "x-forwarded-for", "x-request-id", "x-debug"] {
         let mut request = with_bearer("api.example.com:443", "/graphql", "no-placeholder");
         request
@@ -1068,7 +1044,7 @@ async fn a_placeholder_outside_a_credential_header_is_refused() {
 
 #[tokio::test]
 async fn a_placeholder_in_an_api_key_header_is_swapped() {
-    let authz = authz_with_secrets(1);
+    let authz = authz_with_secrets();
     let mut request = request(SANDBOX_IP, "api.example.com:443", "/");
     request.headers = vec![("x-api-key".into(), placeholder("task-1", "LINEAR_API_KEY"))];
     assert_eq!(
@@ -1099,7 +1075,7 @@ fn removed(verdict: Verdict) -> Vec<String> {
 /// An injected token could push, publish or call a model as its attacker.
 #[tokio::test]
 async fn an_outside_route_drops_each_credential_header_the_pod_sent() {
-    let authz = authz_with_secrets(0);
+    let authz = authz_with_secrets();
     for (name, value) in [
         ("authorization", "Bearer ghp_attacker"),
         ("proxy-authorization", "Basic YTpi"),
@@ -1114,7 +1090,7 @@ async fn an_outside_route_drops_each_credential_header_the_pod_sent() {
 
 #[tokio::test]
 async fn an_outside_route_keeps_a_placeholder_bound_to_its_host() {
-    let authz = authz_with_secrets(1);
+    let authz = authz_with_secrets();
     let request = outside(
         "authorization",
         &format!("Bearer {}", placeholder("task-1", "LINEAR_API_KEY")),
@@ -1137,12 +1113,12 @@ async fn an_outside_route_keeps_a_placeholder_bound_to_its_host() {
 async fn a_route_inside_the_team_drops_nothing() {
     let mut request = outside("authorization", "Bearer token");
     request.outside = false;
-    assert!(removed(authz_with_secrets(0).check(&request).await).is_empty());
+    assert!(removed(authz_with_secrets().check(&request).await).is_empty());
 }
 
 #[tokio::test]
 async fn an_outside_route_admits_only_short_plain_reads() {
-    let authz = authz_with_secrets(0);
+    let authz = authz_with_secrets();
     let head = ZoneRequest {
         method: "HEAD".into(),
         ..outside("accept", "*/*")
@@ -1249,14 +1225,15 @@ fn mounted_route_secrets() -> tempfile::TempDir {
     std::fs::create_dir(&net).unwrap();
     std::fs::write(net.join("LIVE"), "lk_live_real\n").unwrap();
     std::fs::write(net.join("TEST"), "lk_test_real").unwrap();
-    std::fs::write(net.join("SHADOW"), "team_value").unwrap();
+    std::fs::write(net.join("LINEAR"), "lin_api_real").unwrap();
+    std::fs::write(net.join("GRAPHQL"), "gql_real").unwrap();
     dir
 }
 
 #[tokio::test]
 async fn a_route_secret_is_swapped_on_its_route_from_the_mounted_secret() {
     let dir = mounted_route_secrets();
-    let authz = authz_with_secret_dir(0, dir.path());
+    let authz = authz_with_secret_dir(dir.path());
     let request = with_bearer(
         "api.example.com:443",
         "/v1/whoami",
@@ -1275,7 +1252,7 @@ async fn a_route_secret_is_swapped_on_its_route_from_the_mounted_secret() {
 #[tokio::test]
 async fn two_route_secrets_on_one_host_are_each_swapped_by_their_own_placeholder() {
     let dir = mounted_route_secrets();
-    let authz = authz_with_secret_dir(0, dir.path());
+    let authz = authz_with_secret_dir(dir.path());
     let request = with_bearer(
         "api.example.com",
         "/v1/whoami",
@@ -1291,31 +1268,25 @@ async fn two_route_secrets_on_one_host_are_each_swapped_by_their_own_placeholder
     );
 }
 
+/// A key no route of the zone declares, such as a network secret stored
+/// before route secrets, is refused rather than swapped from the database.
 #[tokio::test]
-async fn a_route_secret_wins_over_the_users_own_secret_of_its_key() {
-    let dir = mounted_route_secrets();
-    let request = with_bearer(
-        "api.example.com",
-        "/",
-        &placeholder("task-1", "SHADOWED_KEY"),
-    );
+async fn a_placeholder_for_a_key_the_zone_does_not_route_is_refused() {
+    let request = with_bearer("api.example.com", "/", &placeholder("task-1", "MY_OWN_KEY"));
 
-    // `reads: 0`: the user's own secret is never looked up.
-    let verdict = authz_with_secret_dir(0, dir.path()).check(&request).await;
+    let (status, message) = denied(authz_with_secrets().check(&request).await);
 
-    assert_eq!(
-        verdict,
-        Verdict::Allow {
-            headers: vec![("authorization".into(), "Bearer team_value".into())],
-            remove: vec![],
-        }
+    assert_eq!(status, 403);
+    assert!(
+        message.contains("MY_OWN_KEY") && message.contains("is not the placeholder"),
+        "{message}"
     );
 }
 
 #[tokio::test]
 async fn a_route_secret_is_refused_off_its_route_and_outside_its_methods() {
     let dir = mounted_route_secrets();
-    let authz = authz_with_secret_dir(0, dir.path());
+    let authz = authz_with_secret_dir(dir.path());
     let other_host = with_bearer(
         "other.example.com",
         "/",
@@ -1346,7 +1317,9 @@ async fn an_unreadable_route_secret_refuses_rather_than_sending_the_placeholder(
         &placeholder("task-1", "EDSO_LIVE_API_KEY"),
     );
 
-    let verdict = authz_with_secrets(0).check(&request).await;
+    let verdict = authz_with_secret_dir(std::path::Path::new("/nonexistent"))
+        .check(&request)
+        .await;
 
     assert!(!allowed(verdict));
 }

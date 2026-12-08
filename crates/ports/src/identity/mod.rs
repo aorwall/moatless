@@ -23,7 +23,7 @@ pub use credentials::{MockAppCredentials, MockCodexScopeReader, MockHarnessCrede
 mod secret;
 #[cfg(feature = "test-support")]
 pub use secret::{MockSecretCatalog, MockSecretResolver};
-pub use secret::{SecretCatalog, SecretResolver, SecretValue};
+pub use secret::{SecretCatalog, SecretResolver};
 
 mod git_host;
 #[cfg(feature = "test-support")]

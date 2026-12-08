@@ -89,9 +89,9 @@ impl SecretDao for InMemorySecretDao {
             last_used_at: None,
             version: 1,
             enabled: true,
-            allowed_hosts: input.allowed_hosts.to_vec(),
-            allowed_methods: input.allowed_methods.to_vec(),
-            allowed_paths: input.allowed_paths.to_vec(),
+            allowed_hosts: Vec::new(),
+            allowed_methods: Vec::new(),
+            allowed_paths: Vec::new(),
         };
         self.records.lock().expect("lock").push(record.clone());
         Ok(record)
@@ -120,9 +120,6 @@ impl SecretDao for InMemorySecretDao {
         if let Some(enabled) = input.enabled {
             record.enabled = enabled;
         }
-        record.allowed_hosts = input.allowed_hosts.to_vec();
-        record.allowed_methods = input.allowed_methods.to_vec();
-        record.allowed_paths = input.allowed_paths.to_vec();
         Ok(Some(record.clone()))
     }
 

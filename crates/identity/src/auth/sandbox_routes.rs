@@ -346,11 +346,6 @@ pub const ROUTES: &[Route] = &[
     route("PATCH", "/api/v1/secrets/{id}", Records(Area::Secrets)),
     route(
         "GET",
-        "/api/v1/secrets/{key}/placeholder",
-        Records(Area::Secrets),
-    ),
-    route(
-        "GET",
         "/api/v1/settings/codex/config",
         Op(Operation::Credential),
     ),
@@ -909,7 +904,6 @@ mod tests {
             (Method::GET, "/api/v1/tasks/sb-1/feedback", Area::Feedback),
             (Method::POST, "/api/v1/feedback", Area::Feedback),
             (Method::GET, "/api/v1/secrets", Area::Secrets),
-            (Method::GET, "/api/v1/secrets/K/placeholder", Area::Secrets),
             (
                 Method::POST,
                 "/api/v1/tasks/sb-1/secret-requests",

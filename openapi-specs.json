@@ -1221,6 +1221,9 @@
               }
             }
           },
+          "403": {
+            "description": "Admin only"
+          },
           "404": {
             "description": "No policy has this name"
           }
@@ -5671,68 +5674,6 @@
           },
           "404": {
             "description": "Secret not found",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/secrets/{key}/placeholder": {
-      "get": {
-        "tags": [
-          "secrets"
-        ],
-        "summary": "The placeholder this sandbox holds for network secret `key`. Only a\nsandbox token can call it.",
-        "operationId": "get_network_secret_placeholder",
-        "parameters": [
-          {
-            "name": "key",
-            "in": "path",
-            "description": "Secret key",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The placeholder and the hosts it works for",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/NetworkSecretPlaceholderResponse"
-                }
-              }
-            }
-          },
-          "401": {
-            "description": "Not a sandbox's own token",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "No network secret of that key",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "503": {
-            "description": "No task tokens are minted here, or a lookup failed",
             "content": {
               "application/json": {
                 "schema": {
@@ -14150,28 +14091,6 @@
           }
         }
       },
-      "NetworkSecretPlaceholderResponse": {
-        "type": "object",
-        "required": [
-          "key",
-          "placeholder",
-          "allowedHosts"
-        ],
-        "properties": {
-          "allowedHosts": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            }
-          },
-          "key": {
-            "type": "string"
-          },
-          "placeholder": {
-            "type": "string"
-          }
-        }
-      },
       "OpenTaskRoomRequest": {
         "type": "object",
         "description": "Request for `POST /api/v1/tasks/{task_id}/room`.",
@@ -14402,36 +14321,6 @@
       "PatchSecretRequest": {
         "type": "object",
         "properties": {
-          "allowedHosts": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Same contract as [`PutSecretRequest::allowed_hosts`]."
-          },
-          "allowedMethods": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Same contract as [`PutSecretRequest::allowed_methods`]."
-          },
-          "allowedPaths": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Same contract as [`PutSecretRequest::allowed_paths`]."
-          },
           "enabled": {
             "type": [
               "boolean",
@@ -15002,36 +14891,6 @@
           "kind"
         ],
         "properties": {
-          "allowedHosts": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Binds the secret to these hosts, making it a network secret. Absent\nkeeps the hosts of an existing secret; empty clears them."
-          },
-          "allowedMethods": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Limits a network secret to these methods (`GET`, `HEAD`, `POST`,\n`PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is\nany method."
-          },
-          "allowedPaths": {
-            "type": [
-              "array",
-              "null"
-            ],
-            "items": {
-              "type": "string"
-            },
-            "description": "Limits a network secret to these path prefixes, each matched at a `/`\nboundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not\n`/v1/issuesx`. Absent keeps the existing ones; empty is any path."
-          },
           "externalRef": {
             "type": [
               "string",
@@ -16380,8 +16239,7 @@
           "version",
           "updatedAt",
           "allowedHosts",
-          "allowedMethods",
-          "allowedPaths"
+          "unusedNetworkSecret"
         ],
         "properties": {
           "allowedHosts": {
@@ -16389,21 +16247,7 @@
             "items": {
               "type": "string"
             },
-            "description": "Hosts the zone gateway may send the value to; empty for a plain secret."
-          },
-          "allowedMethods": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Methods the zone gateway may send the value with; empty is any."
-          },
-          "allowedPaths": {
-            "type": "array",
-            "items": {
-              "type": "string"
-            },
-            "description": "Path prefixes the zone gateway may send the value to; empty is any."
+            "description": "The hosts a network secret stored before route secrets was bound to;\nempty for a plain secret. No sandbox reads a secret that has them."
           },
           "enabled": {
             "type": "boolean"
@@ -16440,6 +16284,10 @@
           },
           "source": {
             "$ref": "#/components/schemas/SecretSource"
+          },
+          "unusedNetworkSecret": {
+            "type": "boolean",
+            "description": "True iff [`Self::allowed_hosts`] is set: a network secret that no\nlonger reaches a sandbox or the gateway, kept until its owner deletes it."
           },
           "updatedAt": {
             "type": "string"

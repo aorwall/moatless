@@ -20,9 +20,6 @@ pub(crate) struct SecretInsert<'a> {
     pub external_ref: Option<&'a str>,
     pub kms_key_id: Option<&'a str>,
     pub encryption_version: i32,
-    pub allowed_hosts: &'a [String],
-    pub allowed_methods: &'a [String],
-    pub allowed_paths: &'a [String],
     pub actor_id: &'a str,
 }
 
@@ -39,9 +36,6 @@ pub(crate) struct SecretReplace<'a> {
     /// `None` preserves the current flag; `Some` sets it (re-enable on set,
     /// toggle on patch).
     pub enabled: Option<bool>,
-    pub allowed_hosts: &'a [String],
-    pub allowed_methods: &'a [String],
-    pub allowed_paths: &'a [String],
     pub actor_id: &'a str,
 }
 
@@ -169,11 +163,10 @@ impl SecretDao for PgSecretDao {
                        id, scope, owner_user_id, key, kind, provider,
                        value_ciphertext, encryption_nonce, encrypted_data_key,
                        external_ref, kms_key_id, encryption_version,
-                       created_by, updated_by, created_at, updated_at, version,
-                       allowed_hosts, allowed_methods, allowed_paths
+                       created_by, updated_by, created_at, updated_at, version
                    )
                    VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12,
-                           $13, $13, now(), now(), 1, $14, $15, $16)
+                           $13, $13, now(), now(), 1)
                    RETURNING {SECRET_COLUMNS}"#
         )))
         .bind(input.id)
@@ -189,9 +182,6 @@ impl SecretDao for PgSecretDao {
         .bind(input.kms_key_id)
         .bind(input.encryption_version)
         .bind(input.actor_id)
-        .bind(input.allowed_hosts)
-        .bind(input.allowed_methods)
-        .bind(input.allowed_paths)
         .fetch_one(&self.0)
         .await
     }
@@ -204,9 +194,8 @@ impl SecretDao for PgSecretDao {
         // Bind order: $1=id, $2=kind, $3=provider, $4=value_ciphertext,
         //   $5=encryption_nonce, $6=encrypted_data_key, $7=external_ref,
         //   $8=kms_key_id, $9=encryption_version, $10=actor_id, $11=enabled,
-        //   $12=allowed_hosts, $13=allowed_methods, $14=allowed_paths, then
-        //   write_filter: $15=is_admin, $16=user_id
-        let cf = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "", 15);
+        //   then write_filter: $12=is_admin, $13=user_id
+        let cf = moatless_core::db::access_control::write_filter(ScopedEntity::Resource, "", 12);
         let sql = format!(
             r#"UPDATE secrets
                SET kind = $2,
@@ -218,9 +207,6 @@ impl SecretDao for PgSecretDao {
                    kms_key_id = $8,
                    encryption_version = $9,
                    enabled = COALESCE($11, enabled),
-                   allowed_hosts = $12,
-                   allowed_methods = $13,
-                   allowed_paths = $14,
                    updated_by = $10,
                    updated_at = now(),
                    version = version + 1
@@ -240,9 +226,6 @@ impl SecretDao for PgSecretDao {
             .bind(input.encryption_version)
             .bind(input.actor_id)
             .bind(input.enabled)
-            .bind(input.allowed_hosts)
-            .bind(input.allowed_methods)
-            .bind(input.allowed_paths)
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
             .fetch_optional(&self.0)

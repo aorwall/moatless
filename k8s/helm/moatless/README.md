@@ -1139,15 +1139,16 @@ cannot sign through a role chain, so the target role must trust the gateway's.
 A key ID with no account gets 404.
 Give the gateway egress to STS and to the Pod Identity agent.
 
-A route with neither `credential` nor `awsSigning` carries a user's network
-secret, a secret bound to hosts with `moat secret set --host`, and optionally
-to methods with `--method` and path prefixes with `--path`. The sandbox holds
-a placeholder, and the backend's ext_authz answer replaces it in a request
-header to a bound host, method and path. A request that carries a valid
+A route with neither `credential` nor `awsSigning` carries its route
+`secrets`, each with its own methods and path prefixes. The sandbox holds a
+placeholder, and the backend's ext_authz answer replaces it in a request
+header to that route, method and path. A request that carries a valid
 placeholder anywhere else is refused as `network_secret_misuse` and logged
 with the secret's key, as is one on `TRACE`, `OPTIONS` or a service relay
 route. A secret bound to paths refuses a path with a dot segment, a
-backslash or `%2e`, `%2f` or `%5c` as `secret_ambiguous_path`. Such a route sets only `host` and `upstream`,
+backslash or `%2e`, `%2f` or `%5c` as `secret_ambiguous_path`. No user or
+global secret is swapped: a secret stored with hosts before route secrets
+reaches neither the gateway nor a pod. Such a route sets only `host` and `upstream`,
 and the gateway needs egress to the upstream in the gateway's `egress`, for example
 443 to `0.0.0.0/0` except RFC 1918. The gateway needs no Pod Identity for such
 a route; without the gateway's `serviceAccount.name` its ServiceAccount takes the

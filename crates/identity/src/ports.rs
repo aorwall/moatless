@@ -12,8 +12,8 @@ use moatless_adapter_model::apps::{AdapterAppReader, AdapterAppSecrets};
 use moatless_core::declared_connections::{DeclaredConnection, DeclaredConnections};
 use moatless_ports::identity::{
     AppCredentials, AppToken, CodexScopeReader, CommitIdentity, GitIdentity, HarnessCredentials,
-    LinkedUser, ProviderIdentityLink, RunAsUser, SecretCatalog, SecretResolver, SecretValue,
-    UserDisplay, UserResolver,
+    LinkedUser, ProviderIdentityLink, RunAsUser, SecretCatalog, SecretResolver, UserDisplay,
+    UserResolver,
 };
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::CodexScope;
@@ -515,20 +515,10 @@ impl SecretResolver for SecretService {
             .map_err(|e| StoreError::with_source(format!("resolve secrets for {user_id}"), e))
     }
 
-    async fn plaintext_one(
-        &self,
-        user_id: &str,
-        key: &str,
-    ) -> Result<Option<SecretValue>, StoreError> {
+    async fn plaintext_one(&self, user_id: &str, key: &str) -> Result<Option<String>, StoreError> {
         self.resolve_one(user_id, key)
             .await
             .map_err(|e| StoreError::with_source(format!("resolve {key} for {user_id}"), e))
-    }
-
-    async fn network_keys(&self, user_id: &str) -> Result<Vec<(String, Vec<String>)>, StoreError> {
-        self.network_keys(user_id).await.map_err(|e| {
-            StoreError::with_source(format!("list the network secrets of {user_id}"), e)
-        })
     }
 }
 

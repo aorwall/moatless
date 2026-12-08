@@ -1,14 +1,13 @@
-//! `secrets.allowed_hosts`, `allowed_methods` and `allowed_paths` against
-//! Postgres: the columns round-trip through the DAO, and the CHECKs keep hosts
-//! off kinds that never reach a request header and methods and paths off a
-//! secret with no hosts.
+//! The secret DAO against Postgres: a write leaves a network secret's
+//! `allowed_hosts`, `allowed_methods` and `allowed_paths` as they are, and
+//! `mark_used` is throttled.
 
 use sqlx::PgPool;
 
 use super::{PgSecretDao, SecretDao, SecretInsert, SecretReplace};
 use moatless_types::access_control::ScopeContext;
 
-fn insert<'a>(id: &'a str, kind: &'a str, hosts: &'a [String]) -> SecretInsert<'a> {
+fn insert<'a>(id: &'a str, kind: &'a str) -> SecretInsert<'a> {
     SecretInsert {
         id,
         scope: "global",
@@ -22,21 +21,23 @@ fn insert<'a>(id: &'a str, kind: &'a str, hosts: &'a [String]) -> SecretInsert<'
         external_ref: Some("ref"),
         kms_key_id: None,
         encryption_version: 1,
-        allowed_hosts: hosts,
-        allowed_methods: &[],
-        allowed_paths: &[],
         actor_id: "admin",
     }
 }
 
 #[sqlx::test]
-async fn allowed_hosts_round_trip_through_insert_and_replace(pool: PgPool) {
-    let dao = PgSecretDao(pool);
-    let hosts = vec!["api.linear.app".to_string()];
+async fn an_insert_has_no_binding_and_a_replace_keeps_one(pool: PgPool) {
+    let dao = PgSecretDao(pool.clone());
+    let inserted = dao.insert(insert("s1", "env")).await.unwrap();
+    assert!(inserted.allowed_hosts.is_empty() && !inserted.is_network());
 
-    let inserted = dao.insert(insert("s1", "env", &hosts)).await.unwrap();
-    assert_eq!(inserted.allowed_hosts, hosts);
-
+    sqlx::query(
+        "UPDATE secrets SET allowed_hosts = '{api.linear.app}', allowed_paths = '{/v1}' \
+         WHERE id = 's1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
     #[expect(clippy::disallowed_methods, reason = "a test acting as the system")]
     let ctx = ScopeContext::system();
     let replaced = dao
@@ -51,10 +52,7 @@ async fn allowed_hosts_round_trip_through_insert_and_replace(pool: PgPool) {
                 external_ref: Some("ref"),
                 kms_key_id: None,
                 encryption_version: 1,
-                enabled: None,
-                allowed_hosts: &[],
-                allowed_methods: &[],
-                allowed_paths: &[],
+                enabled: Some(false),
                 actor_id: "admin",
             },
             &ctx,
@@ -62,68 +60,15 @@ async fn allowed_hosts_round_trip_through_insert_and_replace(pool: PgPool) {
         .await
         .unwrap()
         .unwrap();
-    assert!(replaced.allowed_hosts.is_empty());
-}
-
-#[sqlx::test]
-async fn hosts_on_a_provider_token_are_refused(pool: PgPool) {
-    let dao = PgSecretDao(pool);
-    let hosts = vec!["api.github.com".to_string()];
-
-    let err = dao
-        .insert(insert("s1", "provider_token", &hosts))
-        .await
-        .unwrap_err();
-
-    let constraint = err
-        .as_database_error()
-        .and_then(|e| e.constraint())
-        .map(str::to_string);
-    assert_eq!(
-        constraint.as_deref(),
-        Some("secrets_allowed_hosts_kind_chk")
-    );
-}
-
-#[sqlx::test]
-async fn methods_and_paths_round_trip_and_need_hosts(pool: PgPool) {
-    let dao = PgSecretDao(pool);
-    let hosts = vec!["api.linear.app".to_string()];
-    let methods = vec!["POST".to_string()];
-    let paths = vec!["/graphql".to_string()];
-
-    let inserted = dao
-        .insert(SecretInsert {
-            allowed_methods: &methods,
-            allowed_paths: &paths,
-            ..insert("s1", "env", &hosts)
-        })
-        .await
-        .unwrap();
-    assert_eq!(inserted.allowed_methods, methods);
-    assert_eq!(inserted.allowed_paths, paths);
-
-    let err = dao
-        .insert(SecretInsert {
-            allowed_paths: &paths,
-            ..insert("s2", "env", &[])
-        })
-        .await
-        .unwrap_err();
-    let constraint = err
-        .as_database_error()
-        .and_then(|e| e.constraint())
-        .map(str::to_string);
-    assert_eq!(
-        constraint.as_deref(),
-        Some("secrets_allowed_methods_paths_hosts_chk")
-    );
+    assert_eq!(replaced.allowed_hosts, ["api.linear.app"]);
+    assert_eq!(replaced.allowed_paths, ["/v1"]);
+    assert!(!replaced.enabled);
 }
 
 #[sqlx::test]
 async fn mark_used_stamps_at_most_once_a_minute(pool: PgPool) {
     let dao = PgSecretDao(pool.clone());
-    dao.insert(insert("s1", "env", &[])).await.unwrap();
+    dao.insert(insert("s1", "env")).await.unwrap();
     let last_used = || async {
         sqlx::query_scalar::<_, Option<chrono::DateTime<chrono::Utc>>>(
             "SELECT last_used_at FROM secrets WHERE id = 's1'",

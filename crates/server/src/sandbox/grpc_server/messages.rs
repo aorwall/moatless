@@ -584,8 +584,7 @@ pub(super) async fn get_system_prompt(
             .flatten(),
         None => None,
     };
-    let network_secrets =
-        super::credentials::task_network_secrets(service, &req.task_id, &grant).await;
+    let network_secrets = super::credentials::task_network_secrets(service, &req.task_id).await;
 
     let system_prompt = prompt::build_for_task(
         &req.task_id,

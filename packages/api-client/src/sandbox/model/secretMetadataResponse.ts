@@ -10,12 +10,11 @@ import type { SecretKind } from './secretKind';
 import type { SecretSource } from './secretSource';
 
 export interface SecretMetadataResponse {
-  /** Hosts the zone gateway may send the value to; empty for a plain secret. */
+  /**
+     * The hosts a network secret stored before route secrets was bound to;
+     * empty for a plain secret. No sandbox reads a secret that has them.
+     */
   allowedHosts: string[];
-  /** Methods the zone gateway may send the value with; empty is any. */
-  allowedMethods: string[];
-  /** Path prefixes the zone gateway may send the value to; empty is any. */
-  allowedPaths: string[];
   enabled: boolean;
   id: string;
   key: string;
@@ -28,6 +27,11 @@ export interface SecretMetadataResponse {
   provider?: string | null;
   scope: Scope;
   source: SecretSource;
+  /**
+     * True iff [`Self::allowed_hosts`] is set: a network secret that no
+     * longer reaches a sandbox or the gateway, kept until its owner deletes it.
+     */
+  unusedNetworkSecret: boolean;
   updatedAt: string;
   version: number;
 }

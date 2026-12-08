@@ -4,6 +4,7 @@ use super::fixtures::*;
 use super::*;
 use crate::ports::{MockSecretRequestAnswerer, SecretRequestAnswerError};
 use moatless_tasks::secret_request::service::Answer;
+use moatless_types::secret::SecretLifetime;
 
 const ACTIVITY: &str = "6f1c2a52-6c9d-4f5e-9a63-3b0b9f0b6c11";
 
@@ -57,6 +58,40 @@ async fn a_saved_answer_carries_the_save_to_my_secrets_choice() {
 }
 
 #[tokio::test]
+async fn a_saved_answer_carries_the_lifetime_the_person_chose() {
+    let mut answerer = MockSecretRequestAnswerer::new();
+    answerer
+        .expect_answer()
+        .withf(|_, _, _, _, answer| {
+            matches!(
+                answer,
+                Answer::Save {
+                    lifetime: Some(SecretLifetime::Once),
+                    ..
+                }
+            )
+        })
+        .times(1)
+        .returning(|_, _, _, _, _| Ok(()));
+
+    let exit = answer(
+        answerer,
+        &format!("item:activity:{ACTIVITY}"),
+        json!({ "type": "save", "secret": "s3cret", "lifetime": "once" }),
+    )
+    .await;
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+
+    let refused = answer(
+        MockSecretRequestAnswerer::new(),
+        &format!("item:activity:{ACTIVITY}"),
+        json!({ "type": "save", "secret": "s3cret", "lifetime": "forever" }),
+    )
+    .await;
+    assert_eq!(refused["_tag"], "Failure", "{refused}");
+}
+
+#[tokio::test]
 async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
     let mut answerer = MockSecretRequestAnswerer::new();
     answerer
@@ -64,7 +99,10 @@ async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
         .withf(|_, _, task_id, activity_id, answer| {
             task_id == "task-1"
                 && activity_id.to_string() == ACTIVITY
-                && matches!(answer, Answer::Save { value, save_to_user: false } if value == "s3cret")
+                && matches!(
+                    answer,
+                    Answer::Save { value, save_to_user: false, lifetime: None } if value == "s3cret"
+                )
         })
         .times(1)
         .returning(|_, _, _, _, _| Ok(()));

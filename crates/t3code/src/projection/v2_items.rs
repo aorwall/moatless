@@ -26,7 +26,7 @@ use moatless_types::activity::TODO_TOOL;
 use moatless_types::activity::result_text;
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::codex::CODEX_TOOL_TODO_LIST;
-use moatless_types::secret::SecretScope;
+use moatless_types::secret::{SecretLifetime, SecretScope};
 
 /// One tool call as its turn item, layered over `base`, or `None` for a call
 /// another row renders.
@@ -310,15 +310,15 @@ pub(super) fn secret_request_item(
         "reason": asked.reason,
         "secretStatus": secret_status,
     });
-    // The client's `storage.scope` admits `user` and `global` only, so a task
-    // request leaves `storage` out rather than fail the item's decode.
-    if asked.scope != SecretScope::Task {
-        fields["storage"] = json!({
-            "key": asked.key,
-            "scope": asked.scope,
-            "kind": asked.kind,
-            "hosts": asked.hosts,
-        });
+    // `lifetime` is absent on a user or global request, and the card offers
+    // its choice only for a task one.
+    fields["storage"] = json!({
+        "key": asked.key,
+        "scope": asked.scope,
+        "kind": asked.kind,
+    });
+    if asked.scope == SecretScope::Task {
+        fields["storage"]["lifetime"] = json!(asked.lifetime.unwrap_or(SecretLifetime::Turn));
     }
     let mut item = layered(base, fields);
     item["status"] = json!(status);

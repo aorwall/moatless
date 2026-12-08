@@ -9,26 +9,6 @@ import type { Scope } from './scope';
 import type { SecretKind } from './secretKind';
 
 export interface PutSecretRequest {
-  /**
-     * Binds the secret to these hosts, making it a network secret. Absent
-     * keeps the hosts of an existing secret; empty clears them.
-     * @nullable
-     */
-  allowedHosts?: string[] | null;
-  /**
-     * Limits a network secret to these methods (`GET`, `HEAD`, `POST`,
-     * `PUT`, `PATCH`, `DELETE`). Absent keeps the existing ones; empty is
-     * any method.
-     * @nullable
-     */
-  allowedMethods?: string[] | null;
-  /**
-     * Limits a network secret to these path prefixes, each matched at a `/`
-     * boundary: `/v1/issues` admits `/v1/issues` and `/v1/issues/7`, not
-     * `/v1/issuesx`. Absent keeps the existing ones; empty is any path.
-     * @nullable
-     */
-  allowedPaths?: string[] | null;
   /** @nullable */
   externalRef?: string | null;
   key: string;

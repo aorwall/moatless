@@ -75,7 +75,7 @@ pub struct TaskCredentialInputs<'a> {
     /// When false, `GITLAB_TOKEN` and `GIT_TOKEN` are withheld whatever their
     /// source.
     pub gitlab_token_to_pods: bool,
-    /// The placeholder for each network secret of the actor, by key. Each
+    /// The placeholder for each route secret of the pod's zone, by key. Each
     /// fills only a slot that a Workspace pin or `env_vars` leaves empty.
     pub network_placeholders: HashMap<String, String>,
 }
@@ -191,9 +191,6 @@ pub async fn resolve_task_openai_credentials(
 
 /// The value of `key` a service proxy presents for `actor`: a Workspace pin,
 /// else the actor's user-scoped secret, else the global one.
-///
-/// A network secret answers too: the proxy presents it upstream, never to the
-/// pod.
 pub async fn resolve_brokered_secret(
     actor: &Actor,
     key: &str,
@@ -205,7 +202,7 @@ pub async fn resolve_brokered_secret(
     }
     let secrets = secrets?;
     match secrets.plaintext_one(actor.user_id(), key).await {
-        Ok(secret) => secret.map(|secret| secret.value),
+        Ok(secret) => secret,
         Err(e) => {
             warn!(key, error = %e, "Failed to resolve a brokered secret");
             None
@@ -1045,10 +1042,10 @@ mod tests {
         );
     }
 
-    /// A network secret reaches the pod as its placeholder alone, and a
+    /// A route secret reaches the pod as its placeholder alone, and a
     /// Workspace pin or `env_vars` entry of the same key keeps its precedence.
     #[tokio::test]
-    async fn a_network_secret_reaches_the_pod_as_its_placeholder() {
+    async fn a_route_secret_reaches_the_pod_as_its_placeholder() {
         let actor = Actor::of("u1");
         let issuer = issuer(None);
         let mut inputs = workspace_github_inputs(

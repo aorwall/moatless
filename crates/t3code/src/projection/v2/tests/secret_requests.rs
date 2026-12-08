@@ -63,22 +63,39 @@ fn a_secret_request_is_pending_until_its_answer_names_it() {
     assert_eq!(declined["id"], pending["id"]);
 }
 
-/// The client's `storage.scope` decodes `user` and `global` only.
+/// A task request carries its lifetime for the card's choice, and no request
+/// carries hosts, even one made before task secrets.
 #[test]
-fn a_task_request_carries_no_storage() {
+fn a_task_request_carries_its_lifetime_and_none_carries_hosts() {
     let conversation = open_turn(conversation("task-1"), 1, "completed");
-    let mut row = secret_requested("act-1", "req-1");
-    row.payload["scope"] = json!("task");
-    row.payload["lifetime"] = json!("once");
-    let transcript = Transcript {
-        activities: vec![row],
-        ..Transcript::default()
+    let card = |row: Activity| {
+        let transcript = Transcript {
+            activities: vec![row],
+            ..Transcript::default()
+        };
+        let (items, _) =
+            turn_items_and_messages(&conversation, &transcript, &origins(&HashMap::new()));
+        items
+            .into_iter()
+            .find(|item| item["type"] == json!("secret_request"))
+            .unwrap()
     };
-    let (items, _) = turn_items_and_messages(&conversation, &transcript, &origins(&HashMap::new()));
-    let card = items
-        .into_iter()
-        .find(|item| item["type"] == json!("secret_request"))
-        .unwrap();
-    assert_eq!(card["secretStatus"], json!("pending"));
-    assert!(card.get("storage").is_none(), "{card}");
+
+    let mut task = secret_requested("act-1", "req-1");
+    task.payload["scope"] = json!("task");
+    task.payload["lifetime"] = json!("once");
+    let task = card(task);
+    assert_eq!(task["secretStatus"], json!("pending"));
+    assert_eq!(
+        task["storage"],
+        json!({"key": "STAGING_API_KEY", "scope": "task", "kind": "env", "lifetime": "once"})
+    );
+
+    let mut older = secret_requested("act-1", "req-1");
+    older.payload["hosts"] = json!(["api.example.com"]);
+    let older = card(older);
+    assert_eq!(
+        older["storage"],
+        json!({"key": "STAGING_API_KEY", "scope": "user", "kind": "env"})
+    );
 }

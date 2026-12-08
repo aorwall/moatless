@@ -59,8 +59,7 @@ pub struct PromptInputs<'a> {
     /// The summaries [`crate::memory::preload::preload_index`] lists for the
     /// task's `memory_preload`.
     pub memory_index: Option<&'a str>,
-    /// The network secrets whose placeholders the pod holds, as
-    /// `(key, allowed_hosts)`.
+    /// The route secrets whose placeholders the pod holds, as `(key, hosts)`.
     pub network_secrets: &'a [(String, Vec<String>)],
     /// The resize ceiling as the agent reads it (`memory 32Gi, cpu 8`), `None`
     /// when nothing is resizable.

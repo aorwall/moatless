@@ -85,48 +85,37 @@ async fn task_actor(
     .await
 }
 
-/// The network secrets `actor` reaches from `workspace_id`'s pods, as
-/// `(key, allowed_hosts)`: their zone's route secrets, then `actor`'s own of
-/// any other key. Empty with no `TASK_TOKEN_SECRET`; a failed read leaves its
-/// keys out, so the pod lacks them and never holds a value.
+/// The route secrets of the zone `workspace_id`'s pods run in, as
+/// `(key, hosts)`. Empty with no `TASK_TOKEN_SECRET`; an unreadable Workspace
+/// leaves them all out, so the pod lacks them and never holds a value.
 async fn network_secrets(
     service: &BackendSandboxServiceImpl,
-    actor: &Actor,
     workspace_id: Option<&str>,
 ) -> Vec<(String, Vec<String>)> {
     let (Some(_), Some(handlers)) = (&service.task_token_keys, &service.handlers) else {
         return Vec::new();
-    };
-    let own = match handlers.secrets.network_keys(actor.user_id()).await {
-        Ok(keys) => keys,
-        Err(error) => {
-            warn!(%error, user_id = actor.user_id(), "Failed to list the network secrets");
-            Vec::new()
-        }
     };
     let profiles = &service.backend_config.sandbox.profiles;
     if !profiles
         .zones()
         .any(|(_, zone)| !zone.route_secrets.is_empty())
     {
-        return own;
+        return Vec::new();
     }
     let granted = match workspace_id {
         Some(id) => match handlers.workspace_resolver.resolve(id).await {
             Ok(workspace) => workspace.and_then(|w| w.profile),
             Err(error) => {
                 warn!(%error, workspace_id = id, "Failed to read the workspace's granted profile");
-                return own;
+                return Vec::new();
             }
         },
         None => None,
     };
-    let zone_known = granted.is_some();
-    with_route_secrets(
-        own,
-        route_secret_keys(profiles, granted.as_deref()),
-        zone_known,
-    )
+    route_secret_keys(profiles, granted.as_deref())
+        .into_iter()
+        .map(|(key, hosts)| (key, hosts.into_iter().collect()))
+        .collect()
 }
 
 /// The route secrets of the zone a Workspace granted `granted` runs its pods
@@ -160,43 +149,16 @@ fn route_secret_keys(
     keys
 }
 
-/// `own` with each key a route secret declares: replaced by the route
-/// secret when `zone_known`, else listed with both host sets, since the pod's
-/// zone may be one where the gateway swaps the user's own secret instead.
-fn with_route_secrets(
-    own: Vec<(String, Vec<String>)>,
-    routes: BTreeMap<String, BTreeSet<String>>,
-    zone_known: bool,
-) -> Vec<(String, Vec<String>)> {
-    let mut routes = routes;
-    let mut merged: Vec<(String, Vec<String>)> = Vec::new();
-    for (key, hosts) in own {
-        match routes.get_mut(&key) {
-            None => merged.push((key, hosts)),
-            Some(route_hosts) if !zone_known => route_hosts.extend(hosts),
-            Some(_) => {}
-        }
-    }
-    merged.extend(
-        routes
-            .into_iter()
-            .map(|(key, hosts)| (key, hosts.into_iter().collect())),
-    );
-    merged
-}
-
-/// The network secrets of the identity `task_id`'s credentials resolve for,
-/// which [`get_credentials`] gives the pod placeholders for.
+/// The route secrets of `task_id`'s zone, which [`get_credentials`] gives the
+/// pod placeholders for.
 pub(super) async fn task_network_secrets(
     service: &BackendSandboxServiceImpl,
     task_id: &str,
-    grant: &TaskGrant,
 ) -> Vec<(String, Vec<String>)> {
     let targets =
         resolve_task_credential_targets(service.handlers.as_ref().map(|h| &h.sandboxes), task_id)
             .await;
-    let actor = task_actor(service, &targets, grant).await;
-    network_secrets(service, &actor, targets.workspace_id.as_deref()).await
+    network_secrets(service, targets.workspace_id.as_deref()).await
 }
 
 /// The placeholder `sandbox_id` holds for each network secret, by key.
@@ -371,7 +333,7 @@ pub(super) async fn get_credentials(
         Some(keys) => placeholders(
             keys.signing(),
             &grant.sandbox_id,
-            network_secrets(service, &actor, targets.workspace_id.as_deref()).await,
+            network_secrets(service, targets.workspace_id.as_deref()).await,
         ),
         None => HashMap::new(),
     };
@@ -502,11 +464,10 @@ mod tests {
         assert!(runs_in_sealed_zone(&zones(), &failing, "w").await.is_err());
     }
 
-    /// The pod map holds the placeholder and never the value, in a zone (no
-    /// scoped secrets) and outside one (the plain ones). `plaintext` leaves
-    /// the network secret out, which `moatless-identity` tests.
+    /// The pod map holds the placeholder and never the value, in a sealed
+    /// zone (no scoped secrets) and outside one (the plain ones).
     #[tokio::test]
-    async fn a_pod_gets_a_placeholder_for_a_network_secret() {
+    async fn a_pod_gets_a_placeholder_for_a_route_secret() {
         use moatless_ports::identity::{MockSecretResolver, SecretResolver};
         use moatless_types::attribution::Attribution;
 
@@ -599,46 +560,5 @@ mod tests {
     fn without_a_grant_every_role_defaults_route_secrets_are_issued() {
         let keys = route_secret_keys(&route_zones(), None);
         assert_eq!(keys.keys().collect::<Vec<_>>(), ["AUDIT", "LIVE", "TEST"]);
-    }
-
-    #[test]
-    fn a_route_secret_replaces_the_users_own_network_secret_of_its_key() {
-        let own = vec![
-            (
-                "LIVE".to_string(),
-                vec!["elsewhere.example.com".to_string()],
-            ),
-            ("MINE".to_string(), vec!["mine.example.com".to_string()]),
-        ];
-        let hosts = |merged: &[(String, Vec<String>)], key: &str| {
-            merged
-                .iter()
-                .find(|(k, _)| k == key)
-                .map(|(_, h)| h.clone())
-        };
-        let granted = with_route_secrets(
-            own.clone(),
-            route_secret_keys(&route_zones(), Some("team")),
-            true,
-        );
-        assert_eq!(
-            hosts(&granted, "LIVE"),
-            Some(vec!["api.example.com".to_string()])
-        );
-        assert_eq!(
-            hosts(&granted, "MINE"),
-            Some(vec!["mine.example.com".to_string()])
-        );
-        assert_eq!(granted.len(), 3);
-
-        let unknown = with_route_secrets(own, route_secret_keys(&route_zones(), None), false);
-        assert_eq!(
-            hosts(&unknown, "LIVE"),
-            Some(vec![
-                "api.example.com".to_string(),
-                "elsewhere.example.com".to_string()
-            ])
-        );
-        assert_eq!(unknown.len(), 4);
     }
 }
