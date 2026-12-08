@@ -22,6 +22,10 @@ pub(crate) struct OrchestrationV2SubscribeShellInput {
     #[serde(default, deserialize_with = "crate::snapshots::after_sequence")]
     pub(crate) after_sequence: Option<i64>,
     pub(crate) request_completion_marker: Option<bool>,
+    #[serde(default)]
+    pub(crate) compact_shell: bool,
+    #[serde(default)]
+    pub(crate) compact_ids: bool,
 }
 
 /// The contract's `OrchestrationV2SubscribeThreadInput`.

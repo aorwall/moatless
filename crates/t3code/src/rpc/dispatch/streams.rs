@@ -8,6 +8,7 @@ use crate::config::T3_ENVIRONMENT_LABEL;
 use crate::local_servers;
 use crate::local_servers::DiscoverInput;
 use crate::oauth::Scope;
+use crate::projection::ShellWire;
 use crate::rpc::config::descriptor;
 use crate::rpc::config::server_config;
 use crate::rpc::config::sources_event;
@@ -284,7 +285,12 @@ impl ProtocolSession {
         };
         // Both halves come from `shell_subscription`: the items to send, and a
         // feed that already knows what sending them leaves the client holding.
+        let wire = ShellWire {
+            compact: payload.compact_shell,
+            intern_ids: payload.compact_ids,
+        };
         let mut values = subscription.values;
+        values.iter_mut().for_each(|value| wire.stream_item(value));
         if payload.request_completion_marker.unwrap_or(false) {
             // Last, after the snapshot or catch-up and before live events —
             // the contract's required order. The client reads it as
@@ -302,6 +308,7 @@ impl ProtocolSession {
                 model_defaults,
                 viewer,
                 listing,
+                wire,
             )
         })
     }

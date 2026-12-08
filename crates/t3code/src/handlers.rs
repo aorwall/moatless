@@ -4,6 +4,7 @@ use crate::oauth::invalid_request;
 use crate::projection;
 use crate::projection::Compactions;
 use crate::projection::HistoryCursor;
+use crate::projection::ShellWire;
 use crate::pull_request_conversation;
 use crate::pull_request_review;
 use crate::rpc::config::descriptor;
@@ -59,6 +60,7 @@ pub(crate) async fn auth_session(
 pub(crate) async fn shell_snapshot_http(
     State(state): State<UiRpcState>,
     Extension(identity): Extension<UiRpcAuthIdentity>,
+    Query(query): Query<ShellSnapshotQuery>,
 ) -> Response {
     debug!(user_id = %identity.user_id, "T3 UI shell snapshot bootstrap");
     match shell_snapshot(
@@ -68,7 +70,14 @@ pub(crate) async fn shell_snapshot_http(
     )
     .await
     {
-        Ok(snapshot) => Json(snapshot.value).into_response(),
+        Ok(mut snapshot) => {
+            let wire = ShellWire {
+                compact: opted_in(query.compact_shell.as_ref()),
+                intern_ids: opted_in(query.compact_ids.as_ref()),
+            };
+            wire.shell_snapshot(&mut snapshot.value);
+            Json(snapshot.value).into_response()
+        }
         Err(error) => shell_failure_response(&error, &identity),
     }
 }
@@ -140,6 +149,15 @@ pub(crate) async fn thread_snapshot_http(
                 .into_response()
         }
     }
+}
+
+/// The contract's `EnvironmentOrchestrationShellSnapshotQuery`, of the opt-ins
+/// this backend reads: each is on at `"1"`.
+#[derive(Debug, Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ShellSnapshotQuery {
+    compact_shell: Option<String>,
+    compact_ids: Option<String>,
 }
 
 /// The contract's `threadBoundedSnapshot` query: each opt-in is on at `"1"`.

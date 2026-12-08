@@ -52,8 +52,13 @@ pub(super) struct OrchestrationSearchThreadsInput {
 
 /// The contract's `orchestration.getArchivedShellSnapshot` input.
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 pub(super) struct OrchestrationGetArchivedShellSnapshotInput {
     before: Option<String>,
+    #[serde(default)]
+    compact_shell: bool,
+    #[serde(default)]
+    compact_ids: bool,
 }
 
 /// The contract's `ThreadShellGetInput`.
@@ -149,7 +154,14 @@ pub(super) async fn orchestration_get_archived_shell_snapshot(
         },
     };
     match archived_shell_page(&state.reads, &state.model_defaults, &viewer, before).await {
-        Ok(snapshot) => vec![success_exit(&id, snapshot)],
+        Ok(mut snapshot) => {
+            let wire = projection::ShellWire {
+                compact: payload.compact_shell,
+                intern_ids: payload.compact_ids,
+            };
+            wire.archived_snapshot(&mut snapshot);
+            vec![success_exit(&id, snapshot)]
+        }
         Err(error) => vec![shell_failure_exit(&id, &error, &identity)],
     }
 }
