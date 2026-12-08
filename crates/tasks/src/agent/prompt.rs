@@ -242,6 +242,23 @@ or your reply to the user, not here. Things you simply had to think about do not
 belong here either. Say nothing if nothing comes to mind; an empty inbox is a
 fine result.";
 
+/// How the agent asks for a secret and uses it without it entering the
+/// sandbox's environment or the conversation.
+const TASK_SECRETS_PROMPT: &str = "\
+# Task Secrets
+
+When you need a credential you do not have, ask a person for it with
+`moat secret request <KEY> --reason \"<why>\"`, then end your turn: you get a
+message once it is saved. Never ask for a value in chat or on a page.
+
+A task secret is never in your environment. Run the one command that needs it
+with `moat secret run <KEY> [<KEY>...] -- <command>`, which passes it to that
+command alone. Never print, echo, log or commit the value; the output is masked
+only where the value appears as-is. It is deleted after use, by its
+`--lifetime`: `once`, `turn` (the default, when the turn that first uses it
+ends) or `task`, and always when the task settles or closes. Ask again when it
+is gone. `moat secret list` shows this task's secrets.";
+
 /// Names `moat artifact publish` and when to use it; sent only when the
 /// backend has object storage to keep Artifacts in.
 const ARTIFACTS_PROMPT: &str = "\
@@ -453,6 +470,7 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
         sections.push(ARTIFACTS_PROMPT.to_string());
     }
     sections.push(FEEDBACK_PROMPT.to_string());
+    sections.push(TASK_SECRETS_PROMPT.to_string());
     match inputs.memory_index {
         Some(index) => sections.push(format!("{MEMORY_PROMPT}\n\n{index}")),
         None => sections.push(MEMORY_PROMPT.to_string()),
@@ -543,9 +561,10 @@ fn build_network_secrets_section(secrets: &[(String, Vec<String>)]) -> String {
          `X-Goog-Api-Key`. A placeholder in any other header, a URL, a query string or a \
          request body is refused, and so is a request that sends it to another host. \
          Outside an egress zone the placeholder does not work. You cannot read these \
-         values, and you cannot bind a secret to a host: ask a person to do that, with \
-         `moat secret request <KEY> --host <host>`. For a key saved during this turn, \
-         `moat secret placeholder <KEY>` prints its placeholder."
+         values, and you cannot bind a secret to a host. For a credential you need now, \
+         ask with `moat secret request <KEY> --reason \"<why>\"` and use it with \
+         `moat secret run` (see # Task Secrets). A credential the gateway must inject \
+         comes from a Helm route secret, which a person adds."
     )
 }
 
@@ -860,6 +879,7 @@ mod tests {
             "# Pull Requests and GitHub Access",
             "# Cheap Decisions",
             "# Artifacts",
+            "# Task Secrets",
             "# Memory",
         ] {
             assert!(prefix.contains(heading), "{heading} is per-task:\n{shared}");

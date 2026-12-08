@@ -45,7 +45,7 @@ pub(crate) struct SecretReplace<'a> {
     pub actor_id: &'a str,
 }
 
-const SECRET_COLUMNS: &str = r#"id, scope, owner_user_id, key, kind, provider,
+pub(crate) const SECRET_COLUMNS: &str = r#"id, scope, owner_user_id, key, kind, provider,
                       value_ciphertext, encryption_nonce, encrypted_data_key,
                       external_ref, kms_key_id, encryption_version,
                       created_by, updated_by, created_at, updated_at,
@@ -54,12 +54,15 @@ const SECRET_COLUMNS: &str = r#"id, scope, owner_user_id, key, kind, provider,
 
 #[async_trait]
 pub(crate) trait SecretDao: Send + Sync {
+    /// User and global secrets `ctx` may see; a task secret never, even for
+    /// an admin, since only [`super::task_secrets::TaskSecrets`] reads one.
     async fn list(
         &self,
         ctx: &ScopeContext,
         scope_filter: Option<&str>,
     ) -> Result<Vec<SecretRecord>, sqlx::Error>;
 
+    /// Like [`Self::list`], never a task secret.
     async fn find_by_id(
         &self,
         id: &str,
@@ -111,7 +114,7 @@ impl SecretDao for PgSecretDao {
         } else {
             format!(
                 "SELECT {SECRET_COLUMNS} FROM secrets \
-                 WHERE {} ORDER BY key ASC",
+                 WHERE scope <> 'task' AND {} ORDER BY key ASC",
                 af.sql()
             )
         };
@@ -130,7 +133,7 @@ impl SecretDao for PgSecretDao {
         // $1 = id; access_filter uses $2 (is_admin), $3 (user_id)
         let af = moatless_core::db::access_control::access_filter(ScopedEntity::Resource, "", 2);
         let sql = format!(
-            "SELECT {SECRET_COLUMNS} FROM secrets WHERE id = $1 AND {}",
+            "SELECT {SECRET_COLUMNS} FROM secrets WHERE id = $1 AND scope <> 'task' AND {}",
             af.sql()
         );
         sqlx::query_as::<_, SecretRecord>(AssertSqlSafe(sql))

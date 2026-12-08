@@ -156,6 +156,8 @@ pub struct Ports {
 
     /// Secret validation, encryption and resolution over the two secret DAOs.
     pub secrets: Arc<SecretService>,
+    /// Secrets given to one Task, read only through `moat secret run`.
+    pub task_secrets: Arc<moatless_identity::secret::task_secrets::TaskSecrets>,
     /// Mints and redeems the codes that pair a client on another device.
     pub pairing: Arc<DevicePairing>,
     /// Every configured GitHub App. One instance per process, so every caller
@@ -207,6 +209,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
 
     let secret_audits = moatless_identity::compose::secret_audit(pool.clone());
     let secrets = moatless_identity::compose::secret_service(pool.clone(), cipher.clone());
+    let task_secrets = moatless_identity::compose::task_secrets(pool.clone(), cipher.clone());
 
     let workspace_catalog = moatless_workspaces::compose::workspace_catalog(
         pool.clone(),
@@ -400,6 +403,7 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         secret_audits,
 
         secrets,
+        task_secrets,
         pairing,
         github_apps,
         github_app_service,

@@ -1159,3 +1159,82 @@ async fn a_superseded_turn_settles_to_terminal_and_leaves_the_newest_alone(pool:
         "a settled turn is no longer listed"
     );
 }
+
+// ── task secrets end with the Turn that first used them ─────────────────────
+
+async fn seed_turn_secret(pool: &PgPool, task_id: &str, key: &str, first_used_turn: Option<i32>) {
+    sqlx::query(
+        "INSERT INTO secrets (id, scope, task_id, key, kind, lifetime, first_used_turn, \
+             value_ciphertext, encryption_nonce, encrypted_data_key, kms_key_id, \
+             created_by, updated_by) \
+         VALUES ($1, 'task', $2, $3, 'env', 'turn', $4, '\\x01', '\\x02', '\\x03', 'local', \
+                 'user-1', 'user-1')",
+    )
+    .bind(format!("{task_id}-{key}"))
+    .bind(task_id)
+    .bind(key)
+    .bind(first_used_turn)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn task_secret_keys(pool: &PgPool, task_id: &str) -> Vec<String> {
+    sqlx::query_scalar("SELECT key FROM secrets WHERE task_id = $1 ORDER BY key")
+        .bind(task_id)
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_turn_end_removes_the_turn_secrets_it_first_used(pool: PgPool) {
+    seed_task(&pool, "task-s").await;
+    seed_turn_secret(&pool, "task-s", "THIS_TURN", Some(2)).await;
+    seed_turn_secret(&pool, "task-s", "EARLIER_TURN", Some(1)).await;
+    seed_turn_secret(&pool, "task-s", "UNUSED", None).await;
+    let repo = PgTaskTurnDao(pool.clone());
+
+    repo.apply_ingress_event(&ingress_event(
+        "task-s",
+        2,
+        "e1",
+        "active",
+        TurnTransition::Open,
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        task_secret_keys(&pool, "task-s").await.len(),
+        3,
+        "still open"
+    );
+    assert_eq!(repo.in_flight_turn("task-s").await.unwrap(), Some(2));
+
+    repo.apply_ingress_event(&ingress_event(
+        "task-s",
+        2,
+        "e2",
+        "completed",
+        TurnTransition::Terminal(TurnStatus::Completed),
+    ))
+    .await
+    .unwrap();
+    assert_eq!(
+        task_secret_keys(&pool, "task-s").await,
+        ["EARLIER_TURN", "UNUSED"]
+    );
+    assert_eq!(repo.in_flight_turn("task-s").await.unwrap(), None);
+
+    // The reaper's and the dispatcher's path end a Turn too.
+    repo.project_turn(
+        "task-s",
+        1,
+        None,
+        TurnTransition::Terminal(TurnStatus::Error),
+        Utc::now(),
+    )
+    .await
+    .unwrap();
+    assert_eq!(task_secret_keys(&pool, "task-s").await, ["UNUSED"]);
+}

@@ -1,0 +1,187 @@
+//! Task secrets: values a person gives one Task for `moat secret run`.
+//!
+//! One reaches only the child process `moat secret run` spawns, and is
+//! deleted once its [`SecretLifetime`] ends or its Task settles, closes or is
+//! deleted.
+//!
+//! A task secret never answers user or global resolution: [`super::dao`]
+//! reads and lists leave `scope = 'task'` rows out.
+
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+use sqlx::PgConnection;
+
+use super::error::SecretError;
+use super::schemas::TaskSecretMetadata;
+use super::service::SecretCipher;
+use super::task_dao::{self, PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse};
+use super::write_checks::refuse_proxied_credential_value;
+use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
+use moatless_types::secret::{SecretKind, SecretLifetime};
+
+/// Why a Task's secrets are removed outside a use. Each is the `result` of
+/// the `delete` audit row it writes; a use writes `used`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskSecretRemoval {
+    /// The Turn ended: removes the `turn` secrets it first used.
+    TurnEnded(i32),
+    /// Every follower settled the Task, or nobody follows it and the reaper
+    /// settled it.
+    Settled,
+    Closed,
+}
+
+impl TaskSecretRemoval {
+    fn reason(self) -> &'static str {
+        match self {
+            Self::TurnEnded(_) => "turn_ended",
+            Self::Settled => "settled",
+            Self::Closed => "closed",
+        }
+    }
+}
+
+/// Delete `task_id`'s secrets that `removal` ends, on the caller's
+/// transaction, so they go with the write that ended them. Returns how many
+/// went.
+pub async fn remove_task_secrets(
+    conn: &mut PgConnection,
+    task_id: &str,
+    removal: TaskSecretRemoval,
+) -> Result<u64, sqlx::Error> {
+    let turn = match removal {
+        TaskSecretRemoval::TurnEnded(turn) => Some(turn),
+        TaskSecretRemoval::Settled | TaskSecretRemoval::Closed => None,
+    };
+    task_dao::remove(conn, task_id, turn, removal.reason()).await
+}
+
+/// Saves, lists and hands out task secrets.
+pub struct TaskSecrets {
+    secrets: PgTaskSecretDao,
+    cipher: Option<Arc<dyn SecretCipher>>,
+}
+
+impl TaskSecrets {
+    pub(crate) fn new(secrets: PgTaskSecretDao, cipher: Option<Arc<dyn SecretCipher>>) -> Self {
+        Self { secrets, cipher }
+    }
+
+    /// Save `value` as `key` on `task_id`, replacing any value the key held
+    /// there. The caller has checked that `actor_id` may write the Task.
+    pub async fn save(
+        &self,
+        task_id: &str,
+        actor_id: &str,
+        key: &str,
+        value: &str,
+        lifetime: SecretLifetime,
+    ) -> Result<TaskSecretMetadata, SecretError> {
+        if !is_valid_secret_key(key) {
+            return Err(SecretError::BadRequest(format!(
+                "secret key must match ^[A-Z_][A-Z0-9_]*$: {key}"
+            )));
+        }
+        if is_reserved_key(key) {
+            return Err(SecretError::BadRequest(format!(
+                "reserved runtime key cannot be used as a sandbox secret: {key}"
+            )));
+        }
+        if value.trim().is_empty() {
+            return Err(SecretError::BadRequest("The secret is empty.".to_string()));
+        }
+        refuse_proxied_credential_value(SecretKind::Env, key, Some(value))?;
+        let cipher = self
+            .cipher
+            .as_ref()
+            .ok_or(SecretError::EncryptionNotConfigured)?;
+        let id = uuid::Uuid::new_v4().to_string();
+        let encrypted = cipher.encrypt(&id, value)?;
+        let row = self
+            .secrets
+            .replace(TaskSecretInsert {
+                id: &id,
+                task_id,
+                key,
+                lifetime: lifetime.as_str(),
+                value: &encrypted,
+                actor_id,
+            })
+            .await?;
+        metadata(row)
+    }
+
+    /// `task_id`'s secrets, by key, without their values.
+    pub async fn list(&self, task_id: &str) -> Result<Vec<TaskSecretMetadata>, SecretError> {
+        self.secrets
+            .list(task_id)
+            .await?
+            .into_iter()
+            .map(metadata)
+            .collect()
+    }
+
+    /// The values of `keys` on `task_id`, for one `moat secret run` by
+    /// `actor_id` during `turn`, the Turn in flight.
+    ///
+    /// Records the use, and deletes a `once` secret, and a `turn` secret when
+    /// no Turn is in flight, in the same transaction. Returns `NotFound`
+    /// naming every missing key, having recorded nothing.
+    pub async fn take(
+        &self,
+        task_id: &str,
+        actor_id: &str,
+        keys: &[String],
+        turn: Option<i32>,
+    ) -> Result<Vec<(String, String)>, SecretError> {
+        let keys: Vec<String> = keys
+            .iter()
+            .cloned()
+            .collect::<BTreeSet<_>>()
+            .into_iter()
+            .collect();
+        if keys.is_empty() {
+            return Err(SecretError::BadRequest(
+                "Name at least one key.".to_string(),
+            ));
+        }
+        let cipher = self
+            .cipher
+            .as_ref()
+            .ok_or(SecretError::EncryptionNotConfigured)?;
+        let deletes: &[&str] = if turn.is_some() {
+            &[SecretLifetime::Once.as_str()]
+        } else {
+            &[SecretLifetime::Once.as_str(), SecretLifetime::Turn.as_str()]
+        };
+        self.secrets
+            .take(
+                TaskSecretUse {
+                    task_id,
+                    keys: &keys,
+                    turn,
+                    actor_id,
+                    deletes,
+                },
+                |row| Ok::<_, SecretError>((row.record.key.clone(), cipher.decrypt(&row.record)?)),
+            )
+            .await?
+            .map_err(|missing| {
+                SecretError::NotFound(format!(
+                    "{} on this task; ask for it with `moat secret request`",
+                    missing.join(", ")
+                ))
+            })
+    }
+}
+
+fn metadata(row: TaskSecretRow) -> Result<TaskSecretMetadata, SecretError> {
+    Ok(TaskSecretMetadata {
+        lifetime: SecretLifetime::try_from(row.lifetime.as_str()).map_err(SecretError::Internal)?,
+        key: row.record.key,
+        uses: row.uses,
+        first_used_turn: row.first_used_turn,
+        updated_at: row.record.updated_at.to_rfc3339(),
+    })
+}

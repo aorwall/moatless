@@ -72,6 +72,11 @@ impl TaskTurns {
         self.store.resolve_turn_for_run(task_id, run_id).await
     }
 
+    /// See [`TaskTurnDao::in_flight_turn`].
+    pub async fn in_flight_turn(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error> {
+        self.store.in_flight_turn(task_id).await
+    }
+
     /// See [`TaskTurnDao::latest_turn_number`].
     pub async fn latest_turn_number(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error> {
         self.store.latest_turn_number(task_id).await

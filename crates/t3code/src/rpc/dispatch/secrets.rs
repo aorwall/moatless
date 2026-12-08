@@ -37,19 +37,17 @@ fn answer_of(answer: &Value) -> Option<Answer> {
     match answer.get("type").and_then(Value::as_str)? {
         "save" => {
             let value = answer.get("secret").and_then(Value::as_str)?.to_string();
-            // Absent from a client that shows no hosts; any other shape is
-            // unreadable rather than read as absent.
-            let hosts = match answer.get("hosts") {
-                None => None,
-                Some(hosts) => Some(
-                    hosts
-                        .as_array()?
-                        .iter()
-                        .map(|host| host.as_str().map(str::to_string))
-                        .collect::<Option<Vec<_>>>()?,
-                ),
+            // A client that shows the "Save to my secrets" choice sends it; any
+            // other shape is unreadable rather than read as unticked. A `hosts`
+            // field from an older card is ignored: no request binds hosts.
+            let save_to_user = match answer.get("saveToUserSecrets") {
+                None => false,
+                Some(ticked) => ticked.as_bool()?,
             };
-            Some(Answer::Save { value, hosts })
+            Some(Answer::Save {
+                value,
+                save_to_user,
+            })
         }
         "decline" => Some(Answer::Decline),
         _ => None,

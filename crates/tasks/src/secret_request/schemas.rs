@@ -2,22 +2,22 @@
 
 use serde::{Deserialize, Serialize};
 
-use moatless_types::access_control::Scope;
-use moatless_types::secret::SecretKind;
+use moatless_types::secret::{SecretKind, SecretLifetime, SecretScope};
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateSecretRequestRequest {
     pub key: String,
-    pub scope: Scope,
+    /// `task` when absent: the value is given to this Task alone.
+    #[serde(default)]
+    pub scope: Option<SecretScope>,
     pub kind: SecretKind,
+    /// A task secret's lifetime; `turn` when absent.
+    #[serde(default)]
+    pub lifetime: Option<SecretLifetime>,
     pub label: Option<String>,
     #[serde(default)]
     pub reason: String,
-    /// Hosts to suggest binding the secret to, making it a network secret.
-    /// The person answering sees and can change them.
-    #[serde(default)]
-    pub hosts: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, utoipa::ToSchema)]
@@ -25,8 +25,9 @@ pub struct CreateSecretRequestRequest {
 pub struct SecretRequestResponse {
     pub request_id: String,
     pub key: String,
-    pub scope: Scope,
+    pub scope: SecretScope,
     pub kind: SecretKind,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub lifetime: Option<SecretLifetime>,
     pub label: String,
-    pub hosts: Vec<String>,
 }

@@ -62,3 +62,23 @@ fn a_secret_request_is_pending_until_its_answer_names_it() {
     assert_eq!(declined["secretStatus"], json!("declined"));
     assert_eq!(declined["id"], pending["id"]);
 }
+
+/// The client's `storage.scope` decodes `user` and `global` only.
+#[test]
+fn a_task_request_carries_no_storage() {
+    let conversation = open_turn(conversation("task-1"), 1, "completed");
+    let mut row = secret_requested("act-1", "req-1");
+    row.payload["scope"] = json!("task");
+    row.payload["lifetime"] = json!("once");
+    let transcript = Transcript {
+        activities: vec![row],
+        ..Transcript::default()
+    };
+    let (items, _) = turn_items_and_messages(&conversation, &transcript, &origins(&HashMap::new()));
+    let card = items
+        .into_iter()
+        .find(|item| item["type"] == json!("secret_request"))
+        .unwrap();
+    assert_eq!(card["secretStatus"], json!("pending"));
+    assert!(card.get("storage").is_none(), "{card}");
+}

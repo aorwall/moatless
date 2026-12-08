@@ -6,6 +6,7 @@ use axum::Json;
 use axum::extract::{Path, State};
 
 use moatless_core::http_auth::AuthUser;
+use moatless_types::secret::SecretScope;
 
 use super::error::SecretRequestError;
 use super::schemas::{CreateSecretRequestRequest, SecretRequestResponse};
@@ -37,11 +38,11 @@ pub async fn create_secret_request(
             &task_id,
             NewSecretRequest {
                 key: req.key,
-                scope: req.scope,
+                scope: req.scope.unwrap_or(SecretScope::Task),
                 kind: req.kind,
+                lifetime: req.lifetime,
                 label: req.label,
                 reason: req.reason,
-                hosts: req.hosts,
             },
         )
         .await?;
@@ -50,7 +51,7 @@ pub async fn create_secret_request(
         key: asked.key,
         scope: asked.scope,
         kind: asked.kind,
+        lifetime: asked.lifetime,
         label: asked.label,
-        hosts: asked.hosts,
     }))
 }

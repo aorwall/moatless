@@ -808,8 +808,19 @@ the deployment's `adapters.taskVisibility` (`public` by default); a chat or
 schedule firing is always private. A few actions are **owner-only** (the owner or an admin, never
 widened by visibility): deleting a Task, cleaning up its Sandbox, changing its
 visibility, its run-as and ownership fields, and the interactive terminal. Secrets use
-this same Scope.
+this same Scope, plus a third of their own, `task`: a **Task secret** belongs to
+one Task, not a user (`SecretScope` in `crates/types/src/secret.rs`).
 _Avoid_: conflating with `OAuth scope` (a permission grant) — always qualify that.
+
+**Task secret**:
+A value a person saves for one Task by answering `moat secret request`, read
+only through `moat secret run KEY -- <command>`, which passes it to that one
+child process and masks it in its output. It never enters the sandbox's
+environment, a file, or the prompt. Its **lifetime** deletes it: `once` on its
+first use, `turn` (the default) when the Turn that first used it ends, `task`
+with the Task. Every Task secret also goes when the Task settles, is closed or
+is deleted, and a reopen does not restore it. Each use and removal is audited.
+_Avoid_: calling it a user secret scoped to a Task; it has no owner.
 
 **Task access**:
 What one task may do, as a value `moatless_access::decide` reads: each gate
@@ -964,7 +975,7 @@ external provider account, by the provider's id, its handle, or the address it
 reports, as the Declared user list names it. **AppCredentials** — the deployment-wide OAuth
 credential an Adapter authenticates its own app with, read and rotated.
 **SecretResolver** — the secret values an identity can reach, delivered as
-environment variables; a **Network secret** is left out of that map. **SecretCatalog** — which secrets exist for a caller, by name
+environment variables; a **Network secret** and a **Task secret** are left out of that map. **SecretCatalog** — which secrets exist for a caller, by name
 alone, with nothing decrypted. **CodexScopeReader** — the Codex scopes a
 background refresh should sweep. **GitHostTokenIssuer** — the one way to a
 source control provider token: an `Actor` — the identity the call is made as — plus a

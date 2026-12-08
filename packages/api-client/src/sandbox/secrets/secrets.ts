@@ -31,7 +31,10 @@ import type {
   PatchSecretRequest,
   PutSecretRequest,
   SecretMetadataResponse,
-  SecretMutationResponse
+  SecretMutationResponse,
+  TaskSecretMetadata,
+  UseTaskSecretsRequest,
+  UseTaskSecretsResponse
 } from '../model';
 
 import { customInstance } from '../../../custom-instance';
@@ -772,3 +775,270 @@ export const useGetNetworkSecretPlaceholder = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getGetNetworkSecretPlaceholderMutationOptions(options), queryClient);
     }
+    export type listTaskSecretsResponse200 = {
+  data: TaskSecretMetadata[]
+  status: 200
+}
+
+export type listTaskSecretsResponse401 = {
+  data: ErrorBody
+  status: 401
+}
+
+export type listTaskSecretsResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type listTaskSecretsResponseSuccess = (listTaskSecretsResponse200) & {
+  headers: Headers;
+};
+export type listTaskSecretsResponseError = (listTaskSecretsResponse401 | listTaskSecretsResponse403) & {
+  headers: Headers;
+};
+
+export type listTaskSecretsResponse = (listTaskSecretsResponseSuccess | listTaskSecretsResponseError)
+
+export const getListTaskSecretsUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tasks/${taskId}/secrets`
+}
+
+/**
+ * @summary This Task's task secrets, without their values. Only the Task's own
+sandbox token can call it.
+ */
+export const listTaskSecrets = async (taskId: string, options?: Parameters<typeof customInstance>[1]): Promise<listTaskSecretsResponse> => {
+
+  return customInstance<listTaskSecretsResponse>(getListTaskSecretsUrl(taskId),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getListTaskSecretsMutationKey = () => ['listTaskSecrets'] as const;
+
+export const getListTaskSecretsMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listTaskSecrets>>, TError,ListTaskSecretsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof listTaskSecrets>>, TError,ListTaskSecretsMutationVariables, TContext> => {
+
+const mutationKey = getListTaskSecretsMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof listTaskSecrets>>, ListTaskSecretsMutationVariables> = (props) => {
+          const {taskId} = props ?? {};
+
+          return  listTaskSecrets(taskId,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type ListTaskSecretsMutationResult = NonNullable<Awaited<ReturnType<typeof listTaskSecrets>>>
+
+    export type ListTaskSecretsMutationError = ErrorType<ErrorBody>
+    export type ListTaskSecretsMutationVariables = {taskId: string}
+
+    /**
+ * @summary This Task's task secrets, without their values. Only the Task's own
+sandbox token can call it.
+ */
+export const useListTaskSecrets = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listTaskSecrets>>, TError,ListTaskSecretsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof listTaskSecrets>>,
+        TError,
+        ListTaskSecretsMutationVariables,
+        TContext
+      > => {
+      return useMutation(getListTaskSecretsMutationOptions(options), queryClient);
+    }
+    export type useTaskSecretsResponse200 = {
+  data: UseTaskSecretsResponse
+  status: 200
+}
+
+export type useTaskSecretsResponse401 = {
+  data: ErrorBody
+  status: 401
+}
+
+export type useTaskSecretsResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type useTaskSecretsResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type useTaskSecretsResponseSuccess = (useTaskSecretsResponse200) & {
+  headers: Headers;
+};
+export type useTaskSecretsResponseError = (useTaskSecretsResponse401 | useTaskSecretsResponse403 | useTaskSecretsResponse404) & {
+  headers: Headers;
+};
+
+export type useTaskSecretsResponse = (useTaskSecretsResponseSuccess | useTaskSecretsResponseError)
+
+export const getUseTaskSecretsUrl = (taskId: string,) => {
+
+
+
+
+  return `/api/v1/tasks/${taskId}/secrets/use`
+}
+
+/**
+ * @summary The values of `keys` for one `moat secret run`, recording the use and
+deleting what it spends. Only the Task's own sandbox token can call it.
+ */
+export const useTaskSecrets = async (taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: Parameters<typeof customInstance>[1]): Promise<useTaskSecretsResponse> => {
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<useTaskSecretsResponse>(getUseTaskSecretsUrl(taskId),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...getHeaders(options?.headers) },
+    body: JSON.stringify(useTaskSecretsRequest)
+  }
+);}
+
+
+
+
+
+export const getUseTaskSecretsQueryKey = (taskId: string,
+    useTaskSecretsRequest?: UseTaskSecretsRequest,) => {
+    return [
+    'POST', `/api/v1/tasks/${taskId}/secrets/use`, useTaskSecretsRequest
+    ] as const;
+    }
+
+
+export const getUseTaskSecretsQueryOptions = <TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getUseTaskSecretsQueryKey(taskId,useTaskSecretsRequest);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof useTaskSecrets>>> = ({ signal }) => useTaskSecrets(taskId,useTaskSecretsRequest, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: taskId !== null && taskId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type UseTaskSecretsQueryResult = NonNullable<Awaited<ReturnType<typeof useTaskSecrets>>>
+export type UseTaskSecretsQueryError = ErrorType<ErrorBody>
+
+
+export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof useTaskSecrets>>,
+          TError,
+          Awaited<ReturnType<typeof useTaskSecrets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof useTaskSecrets>>,
+          TError,
+          Awaited<ReturnType<typeof useTaskSecrets>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary The values of `keys` for one `moat secret run`, recording the use and
+deleting what it spends. Only the Task's own sandbox token can call it.
+ */
+
+export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
+ taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getUseTaskSecretsQueryOptions(taskId,useTaskSecretsRequest,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary The values of `keys` for one `moat secret run`, recording the use and
+deleting what it spends. Only the Task's own sandbox token can call it.
+ */
+export const prefetchUseTaskSecretsQuery = async <TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, taskId: string,
+    useTaskSecretsRequest: UseTaskSecretsRequest, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof useTaskSecrets>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getUseTaskSecretsQueryOptions(taskId,useTaskSecretsRequest,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+

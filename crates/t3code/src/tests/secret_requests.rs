@@ -23,14 +23,17 @@ async fn answer(answerer: MockSecretRequestAnswerer, turn_item_id: &str, answer:
 }
 
 #[tokio::test]
-async fn a_saved_answer_carries_the_hosts_the_person_kept() {
+async fn a_saved_answer_carries_the_save_to_my_secrets_choice() {
     let mut answerer = MockSecretRequestAnswerer::new();
     answerer
         .expect_answer()
         .withf(|_, _, _, _, answer| {
             matches!(
                 answer,
-                Answer::Save { hosts: Some(hosts), .. } if hosts == &["api.linear.app".to_string()]
+                Answer::Save {
+                    save_to_user: true,
+                    ..
+                }
             )
         })
         .times(1)
@@ -39,7 +42,7 @@ async fn a_saved_answer_carries_the_hosts_the_person_kept() {
     let exit = answer(
         answerer,
         &format!("item:activity:{ACTIVITY}"),
-        json!({ "type": "save", "secret": "s3cret", "hosts": ["api.linear.app"] }),
+        json!({ "type": "save", "secret": "s3cret", "saveToUserSecrets": true }),
     )
     .await;
     assert_eq!(exit["_tag"], "Success", "{exit}");
@@ -47,7 +50,7 @@ async fn a_saved_answer_carries_the_hosts_the_person_kept() {
     let refused = answer(
         MockSecretRequestAnswerer::new(),
         &format!("item:activity:{ACTIVITY}"),
-        json!({ "type": "save", "secret": "s3cret", "hosts": "api.linear.app" }),
+        json!({ "type": "save", "secret": "s3cret", "saveToUserSecrets": "yes" }),
     )
     .await;
     assert_eq!(refused["_tag"], "Failure", "{refused}");
@@ -61,7 +64,7 @@ async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
         .withf(|_, _, task_id, activity_id, answer| {
             task_id == "task-1"
                 && activity_id.to_string() == ACTIVITY
-                && matches!(answer, Answer::Save { value, hosts: None } if value == "s3cret")
+                && matches!(answer, Answer::Save { value, save_to_user: false } if value == "s3cret")
         })
         .times(1)
         .returning(|_, _, _, _, _| Ok(()));
@@ -69,7 +72,7 @@ async fn a_saved_answer_reaches_the_answerer_with_its_value_and_activity() {
     let exit = answer(
         answerer,
         &format!("item:activity:{ACTIVITY}"),
-        json!({ "type": "save", "secret": "s3cret" }),
+        json!({ "type": "save", "secret": "s3cret", "hosts": ["api.linear.app"] }),
     )
     .await;
 

@@ -20,6 +20,7 @@ use super::models::{
 };
 use crate::task::dao as task_dao;
 use moatless_core::db::DbPool;
+use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 
 /// Build the idempotent `task_turns` upsert for a transition.
 ///
@@ -96,6 +97,21 @@ async fn record_turn_change(
     Ok(())
 }
 
+/// Remove the `turn` task secrets `turn_number` first used, when `transition`
+/// ends it. Runs on a redelivered end too, so a use recorded after the first
+/// one still goes.
+async fn end_turn_secrets(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+    turn_number: i32,
+    transition: TurnTransition,
+) -> Result<(), sqlx::Error> {
+    if transition.is_terminal() {
+        remove_task_secrets(tx, task_id, TaskSecretRemoval::TurnEnded(turn_number)).await?;
+    }
+    Ok(())
+}
+
 /// Repository for authoritative task-turn state.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
@@ -163,6 +179,10 @@ pub trait TaskTurnDao: Send + Sync {
     /// For rows the backend writes outside any run (harness errors, internal
     /// replies, outbound stubs), which belong to the turn already in progress.
     async fn latest_turn_number(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error>;
+
+    /// The task's latest Turn when it is still in flight (`active`, or
+    /// `interrupted` and so resumable); `None` once it has ended.
+    async fn in_flight_turn(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error>;
 
     /// The task whose message opened `turn_number`, the one told how it ended.
     /// `None` for a turn a person or nobody opened.
@@ -332,6 +352,8 @@ impl TaskTurnDao for PgTaskTurnDao {
             .await?;
         }
 
+        end_turn_secrets(&mut tx, &ev.task_id, ev.turn_number, ev.transition).await?;
+
         // 4) Record the change, when — and only when — step 2 moved the row.
         //    Last, after the `tasks` row lock step 3 takes: `record_change`'s
         //    "call this last".
@@ -364,6 +386,7 @@ impl TaskTurnDao for PgTaskTurnDao {
         )
         .execute(&mut *tx)
         .await?;
+        end_turn_secrets(&mut tx, task_id, turn_number, transition).await?;
         record_turn_change(&mut tx, task_id, projected.rows_affected()).await?;
         tx.commit().await?;
         Ok(())
@@ -620,6 +643,23 @@ impl TaskTurnDao for PgTaskTurnDao {
         .fetch_one(&self.0)
         .await?;
         Ok(latest)
+    }
+
+    async fn in_flight_turn(&self, task_id: &str) -> Result<Option<i32>, sqlx::Error> {
+        let latest: Option<(i32, String)> = sqlx::query_as(
+            "SELECT turn_number, status FROM task_turns WHERE task_id = $1 \
+             ORDER BY turn_number DESC LIMIT 1",
+        )
+        .bind(task_id)
+        .fetch_optional(&self.0)
+        .await?;
+        Ok(latest.and_then(|(turn, status)| {
+            matches!(
+                TurnStatus::parse(&status),
+                Some(TurnStatus::Active | TurnStatus::Interrupted)
+            )
+            .then_some(turn)
+        }))
     }
 
     async fn triggered_by_task_id(
