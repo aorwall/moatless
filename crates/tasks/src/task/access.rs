@@ -71,7 +71,7 @@ impl TaskAccesses {
     /// and an error for a stored value that does not read.
     pub async fn of_task(&self, task_id: &str) -> Result<Option<TaskAccess>, StoreError> {
         match self.stored(task_id).await? {
-            Stored::Compiled(access) => Ok(Some(access)),
+            Stored::Compiled(access) => Ok(Some(*access)),
             Stored::Uncompiled => Ok(None),
             Stored::Unreadable(e) => Err(StoreError::new(format!("tasks.access: {e}"))),
         }
@@ -86,7 +86,7 @@ impl TaskAccesses {
         Ok(match stored {
             None => Stored::Uncompiled,
             Some(json) => match TaskAccess::from_stored(&json) {
-                Ok(access) => Stored::Compiled(access),
+                Ok(access) => Stored::Compiled(Box::new(access)),
                 Err(e) => Stored::Unreadable(e),
             },
         })
@@ -110,9 +110,7 @@ impl TaskAccesses {
     ) -> Result<Option<Backfilled>, StoreError> {
         let store = |e| StoreError::with_source("task access backfill", e);
         let mut lock = self.pool.acquire().await.map_err(store)?;
-        let locked: bool = sqlx::query_scalar("SELECT pg_try_advisory_lock($1)")
-            .bind(BACKFILL_LOCK)
-            .fetch_one(&mut *lock)
+        let locked = dao::try_lock_backfill(&mut lock, BACKFILL_LOCK)
             .await
             .map_err(store)?;
         if !locked {
@@ -121,10 +119,7 @@ impl TaskAccesses {
         let done = self.backfill_batches(compiler).await;
         // Dropping the connection would also release it, but only once the
         // pool closes the connection, not when it takes it back.
-        let unlocked = sqlx::query("SELECT pg_advisory_unlock($1)")
-            .bind(BACKFILL_LOCK)
-            .execute(&mut *lock)
-            .await;
+        let unlocked = dao::unlock_backfill(&mut lock, BACKFILL_LOCK).await;
         if let Err(error) = unlocked {
             tracing::warn!(%error, "Could not release the Task access backfill lock");
             lock.close_on_drop();
@@ -197,7 +192,7 @@ const BACKFILL_LOCK: i64 = 0x7461_736b_6163_6373;
 /// One Task's `tasks.access`, as [`TaskAccesses::stored`] reads it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Stored {
-    Compiled(TaskAccess),
+    Compiled(Box<TaskAccess>),
     /// NULL, or no such Task.
     Uncompiled,
     /// A value [`TaskAccess::from_stored`] refuses, with its reason.

@@ -74,7 +74,7 @@ impl PolicyCompiler {
     async fn parent(&self, parent: &str) -> Result<TaskAccess, AccessCompileError> {
         let named_by = format!("parent task {parent}");
         match self.accesses.stored(parent).await? {
-            Stored::Compiled(access) => Ok(access),
+            Stored::Compiled(access) => Ok(*access),
             Stored::Uncompiled => Err(refuse(&named_by, "it has no compiled access".into())),
             Stored::Unreadable(reason) => Err(refuse(
                 &named_by,

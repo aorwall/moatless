@@ -380,7 +380,7 @@ pub async fn fork_artifact(
     Json(req): Json<ForkArtifactRequest>,
 ) -> Result<Json<ForkArtifactResponse>, ArtifactError> {
     let user_id = auth.user_id.to_string();
-    let outcome = super::fork::fork(
+    let outcome = Box::pin(super::fork::fork(
         super::fork::ArtifactForkPorts {
             create: ForkCreationPorts {
                 normalize: CreateTaskPorts {
@@ -399,11 +399,13 @@ pub async fn fork_artifact(
             task_fork: &task_fork,
         },
         artifacts.as_ref(),
-        &auth.scope_context(),
+        super::fork::ForkCaller {
+            scope: &auth.scope_context(),
+            sandbox: auth.sandbox_id.clone(),
+        },
         &artifact_id,
         &version,
         req,
-        auth.sandbox_id.clone(),
         move |task| async move {
             match task_presenter.enrich_task(&task, &user_id).await {
                 Ok(resp) => serde_json::json!({ "task": resp }),
@@ -413,7 +415,7 @@ pub async fn fork_artifact(
                 }
             }
         },
-    )
+    ))
     .await?;
     let frontend_url = config.auth.frontend_url.trim_end_matches('/');
     Ok(Json(ForkArtifactResponse {

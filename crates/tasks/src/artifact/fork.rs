@@ -35,6 +35,13 @@ pub struct ArtifactForkPorts<'a> {
     pub task_fork: &'a TaskForkService,
 }
 
+/// Who forks: the reader's scope, and the Sandbox its token names when the
+/// reader is an agent (see `CreateTaskIntent::caller_sandbox`).
+pub struct ForkCaller<'a> {
+    pub scope: &'a ScopeContext,
+    pub sandbox: Option<String>,
+}
+
 /// A fork's new Task and the copy on it.
 #[derive(Debug)]
 pub struct ArtifactForkOutcome {
@@ -48,16 +55,19 @@ pub struct ArtifactForkOutcome {
 pub async fn fork<EvFut>(
     ports: ArtifactForkPorts<'_>,
     artifacts: &Artifacts,
-    scope: &ScopeContext,
+    caller: ForkCaller<'_>,
     artifact_id: &str,
     version: &str,
     request: ForkArtifactRequest,
-    caller_sandbox: Option<String>,
     build_event_payload: impl FnOnce(Task) -> EvFut + Send,
 ) -> Result<ArtifactForkOutcome, ArtifactError>
 where
     EvFut: Future<Output = serde_json::Value> + Send,
 {
+    let ForkCaller {
+        scope,
+        sandbox: caller_sandbox,
+    } = caller;
     let message = request
         .message
         .as_deref()
@@ -122,8 +132,10 @@ where
                 ports.create.normalize,
                 ports.create.task_creation,
                 ports.create.message_send,
-                scope,
-                caller_sandbox,
+                ForkCaller {
+                    scope,
+                    sandbox: caller_sandbox,
+                },
                 workspace_id,
                 &row.title,
                 build_event_payload,
@@ -178,8 +190,7 @@ async fn create_task<EvFut>(
     normalize: CreateTaskPorts<'_>,
     task_creation: &TaskCreationService,
     message_send: Arc<MessageSendService>,
-    scope: &ScopeContext,
-    caller_sandbox: Option<String>,
+    caller: ForkCaller<'_>,
     workspace_id: String,
     title: &str,
     build_event_payload: impl FnOnce(Task) -> EvFut + Send,
@@ -187,6 +198,10 @@ async fn create_task<EvFut>(
 where
     EvFut: Future<Output = serde_json::Value> + Send,
 {
+    let ForkCaller {
+        scope,
+        sandbox: caller_sandbox,
+    } = caller;
     let request = CreateTaskRequest {
         repository_id: None,
         workspace_id: Some(workspace_id),
