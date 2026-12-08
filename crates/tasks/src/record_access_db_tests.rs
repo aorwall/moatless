@@ -213,6 +213,7 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
         sandbox_id: "sbx".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced: true,
     }));

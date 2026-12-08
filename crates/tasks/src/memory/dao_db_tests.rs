@@ -1,5 +1,6 @@
 //! PostgreSQL tests for the memory store.
 
+use crate::record_access::Reader;
 use sqlx::PgPool;
 
 use super::{MemoryDao, PgMemoryDao};
@@ -168,13 +169,18 @@ async fn list_filters_by_prefix_and_search_matches_bodies(pool: PgPool) {
         ..ListFilter::default()
     };
     let listed = dao
-        .list(&[loop_scope()], &filter, &Clearance::Unnarrowed)
+        .list(&[loop_scope()], &filter, &Reader::of(Clearance::Unnarrowed))
         .await
         .expect("list");
     assert_eq!(listed.len(), 2);
 
     let hits = dao
-        .search(&[loop_scope()], "checkout", 10, &Clearance::Unnarrowed)
+        .search(
+            &[loop_scope()],
+            "checkout",
+            10,
+            &Reader::of(Clearance::Unnarrowed),
+        )
         .await
         .expect("search");
     assert_eq!(
@@ -189,7 +195,7 @@ async fn list_filters_by_prefix_and_search_matches_bodies(pool: PgPool) {
             &["triage:".to_string()],
             None,
             10,
-            &Clearance::Unnarrowed,
+            &Reader::of(Clearance::Unnarrowed),
         )
         .await
         .expect("preload");
@@ -221,7 +227,7 @@ async fn a_changed_preload_skips_older_entries_and_the_readers_own_writes(pool: 
             &["triage:".to_string()],
             Some(changed),
             10,
-            &Clearance::Unnarrowed,
+            &Reader::of(Clearance::Unnarrowed),
         )
         .await
         .expect("preload");
@@ -466,6 +472,7 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
         sandbox_id: "task-1".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced: true,
     });
@@ -474,10 +481,17 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
         ..ListFilter::default()
     };
     let keys = |rows: Vec<MemoryEntryRow>| rows.into_iter().map(|r| r.key).collect::<Vec<_>>();
-    let listed = dao.list(&[loop_scope()], &filter, &sandbox).await;
+    let listed = dao
+        .list(&[loop_scope()], &filter, &Reader::of(sandbox.clone()))
+        .await;
     assert_eq!(keys(listed.expect("list")), ["triage:z"]);
     let found = dao
-        .search(&[loop_scope()], "readable or hidden", 1, &sandbox)
+        .search(
+            &[loop_scope()],
+            "readable or hidden",
+            1,
+            &Reader::of(sandbox.clone()),
+        )
         .await;
     assert_eq!(keys(found.expect("search")), ["triage:z"]);
     let preloaded = dao
@@ -487,8 +501,51 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
             &["triage:".to_string()],
             None,
             1,
-            &sandbox,
+            &Reader::of(sandbox),
         )
         .await;
     assert_eq!(keys(preloaded.expect("preload")), ["triage:z"]);
+}
+
+/// A run reads the Sealed rows an earlier run of its Loop wrote on its
+/// profile, though that run is outside its reach; another Loop's run does not.
+#[sqlx::test]
+async fn a_loop_run_reads_its_loops_sealed_rows_from_an_earlier_run(pool: PgPool) {
+    seed_bare_task(&pool, "run-1", "open").await;
+    seed_bare_task(&pool, "run-2", "open").await;
+    let dao = PgMemoryDao(pool);
+    let mut earlier = entry("triage:a", Some("from run 1"), None);
+    earlier.writer = Writer {
+        label: labelled("run-1", Some("obs")),
+        ..writer("run-1")
+    };
+    written(&dao, &earlier).await;
+    let run_2 = Clearance::Sandbox(SandboxClearance {
+        sandbox_id: "run-2".to_string(),
+        isolation: Isolation::Sealed {
+            profile: "obs".to_string(),
+        },
+        reach: Some(std::sync::Arc::from(vec!["run-2".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
+        feedback_read: false,
+        enforced: true,
+    });
+    let filter = ListFilter {
+        limit: 10,
+        ..ListFilter::default()
+    };
+    for (own_loop, read) in [(Some("loop-1"), 1), (Some("loop-2"), 0), (None, 0)] {
+        let listed = dao
+            .list(
+                &[loop_scope()],
+                &filter,
+                &Reader {
+                    clearance: run_2.clone(),
+                    own_loop: own_loop.map(str::to_string),
+                },
+            )
+            .await
+            .expect("list");
+        assert_eq!(listed.len(), read, "own loop {own_loop:?}");
+    }
 }

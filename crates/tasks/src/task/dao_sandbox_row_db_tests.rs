@@ -383,11 +383,14 @@ async fn no_sandbox_row_projects_as_converged_stopped(pool: PgPool) {
         .await
         .unwrap();
 
-    let views = load_sandbox_intent_views(&pool, &[String::from("t1")])
+    let views = super::super::sandbox_intent_dao::load(&pool, &[String::from("t1")])
         .await
         .unwrap();
     let view = views.get("t1").expect("existing task has a projection");
-    assert_eq!(view.desired_state, SandboxDesiredState::Stopped);
+    assert_eq!(
+        view.desired_state,
+        moatless_types::sandbox::SandboxDesiredState::Stopped
+    );
     assert!(
         !view.has_explicit_intent(),
         "a no-row task must not look like an explicit stop"

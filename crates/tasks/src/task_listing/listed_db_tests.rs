@@ -516,7 +516,10 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
     let sql = statement(
         Reach::Followed,
         &[TaskStatus::Closed],
-        false,
+        super::listed_dao::Enforced {
+            reach: false,
+            breadth: false,
+        },
         false,
         None,
         Some(&page),
@@ -612,6 +615,7 @@ async fn an_enforced_reach_narrows_the_followed_listing(pool: PgPool) {
                 sandbox_id: "reached".to_string(),
                 isolation: Isolation::Trusted,
                 reach: Some(["reached".to_string()].into_iter().collect()),
+                breadth: moatless_types::access_control::Breadth::Reach,
                 feedback_read: false,
                 enforced,
             },

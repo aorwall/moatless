@@ -146,7 +146,10 @@ async fn read(
     let sql = statement(
         reach,
         statuses,
-        viewer.clearance.enforced_reach().is_some(),
+        Enforced {
+            reach: viewer.clearance.enforced_reach().is_some(),
+            breadth: viewer.clearance.enforced_breadth().is_some(),
+        },
         task_ids.is_some(),
         browse,
         page.as_ref(),
@@ -179,12 +182,19 @@ async fn read(
     Ok(rows)
 }
 
+/// Which of a Sandbox's reach and breadth a listing's pick spells.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Enforced {
+    pub(super) reach: bool,
+    pub(super) breadth: bool,
+}
+
 /// The SQL of [`read`]; [`bind`] fills its parameters in the order it
 /// allocates them.
 pub(super) fn statement(
     reach: Reach,
     statuses: &[TaskStatus],
-    reach_enforced: bool,
+    enforced: Enforced,
     narrowed: bool,
     browse: Option<&ListingFilter>,
     page: Option<&Page<'_>>,
@@ -201,11 +211,26 @@ pub(super) fn statement(
     // `access`'s `IS NULL OR` pair, which keeps the planner off
     // `tasks_listing_pick_reporter_idx`.
     let audience = moatless_core::db::access_control::audience_filter(ScopedEntity::Task, "t.", 1);
-    let pick_access = if reach_enforced {
-        let at = audience.next_param();
-        format!("{} AND t.task_id = ANY(${at}::text[])", audience.sql())
-    } else {
-        audience.sql().to_string()
+    let pick_access = match enforced {
+        Enforced { reach: false, .. } => audience.sql().to_string(),
+        Enforced {
+            reach: true,
+            breadth: false,
+        } => {
+            let at = audience.next_param();
+            format!("{} AND t.task_id = ANY(${at}::text[])", audience.sql())
+        }
+        Enforced {
+            reach: true,
+            breadth: true,
+        } => {
+            let at = audience.next_param();
+            let breadth = moatless_core::db::access_control::breadth_filter("t.", at + 1);
+            format!(
+                "{} AND (t.task_id = ANY(${at}::text[]) OR {breadth})",
+                audience.sql()
+            )
+        }
     };
     let parent_join = listed_parent_join();
     let children_join = listed_children_join();
@@ -657,6 +682,7 @@ pub(super) fn bind<'q, O>(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
+        .bind(viewer.clearance.enforced_breadth())
         .bind(&viewer.user_id)
         .bind(QUESTION_TOOL)
         .bind(PLAN_TOOL);

@@ -14,7 +14,7 @@ use super::schemas::{
     MemoryEntryResponse, MemoryEventResponse, MemoryLogResponse, MemorySummaryResponse,
     PutMemoryRequest,
 };
-use crate::record_access::label_write;
+use crate::record_access::{Reader, label_write};
 use crate::scope_reach::{ScopeOwners, check_scope_write, scope_ref};
 use crate::task::models::Task;
 use crate::task::operations::TaskCommands;
@@ -134,7 +134,7 @@ pub async fn put(
         .store
         .find(std::slice::from_ref(&scope), &key)
         .await?;
-    if !existing.is_empty() && cleared(ctx, existing).is_empty() {
+    if !existing.is_empty() && cleared(ctx, &task, existing).is_empty() {
         return Err(MemoryError::NotFound(key));
     }
     let entry = PutEntry {
@@ -190,13 +190,13 @@ pub async fn get(
         };
         memories
             .store
-            .list(&scopes, &filter, &ctx.clearance)
+            .list(&scopes, &filter, &Reader::through(ctx, &task))
             .await?
     } else {
         validate_key(key)?;
         memories.store.find(&scopes, key).await?
     };
-    let rows = cleared(ctx, rows);
+    let rows = cleared(ctx, &task, rows);
     if rows.is_empty() {
         return Err(MemoryError::NotFound(key.to_string()));
     }
@@ -217,13 +217,29 @@ fn sealed_elsewhere(key: &str) -> MemoryError {
     MemoryError::Conflict(format!("{key} is sealed on another profile"))
 }
 
-/// The rows `ctx`'s clearance reads. A listing's SQL already narrowed to
-/// them, but `MemoryDao::find` is not narrowed in SQL: this filter is what
-/// hides `get`'s rows once the gate enforces.
-pub(crate) fn cleared(ctx: &ScopeContext, rows: Vec<MemoryEntryRow>) -> Vec<MemoryEntryRow> {
+/// The rows `ctx`'s clearance reads through `task`: one in `task`'s Loop
+/// scope as `RecordGate::in_loop_of` reads it. A listing's SQL already
+/// narrowed to them, but `MemoryDao::find` is not narrowed in SQL: this
+/// filter is what hides `get`'s rows once the gate enforces.
+pub(crate) fn cleared(
+    ctx: &ScopeContext,
+    task: &Task,
+    rows: Vec<MemoryEntryRow>,
+) -> Vec<MemoryEntryRow> {
     let mut gate = moatless_core::clearance::RecordGate::new(ctx, "memory");
+    let mut in_loop =
+        moatless_core::clearance::RecordGate::new(ctx, "memory").in_loop_of(Some(&task.task_id));
     rows.into_iter()
-        .filter(|row| gate.admits(&row.entry_id, row.label.get()))
+        .filter(|row| {
+            let label = row.label.get();
+            if row.scope_kind == MemoryScope::Loop.as_str()
+                && task.loop_id.as_deref() == Some(row.scope_id.as_str())
+            {
+                in_loop.admits(&row.entry_id, label)
+            } else {
+                gate.admits(&row.entry_id, label)
+            }
+        })
         .collect()
 }
 
@@ -260,13 +276,11 @@ pub async fn list(
         updated_since,
         limit: clamp_limit(params.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT),
     };
-    let rows = cleared(
-        ctx,
-        memories
-            .store
-            .list(&scopes, &filter, &ctx.clearance)
-            .await?,
-    );
+    let rows = memories
+        .store
+        .list(&scopes, &filter, &Reader::through(ctx, &task))
+        .await?;
+    let rows = cleared(ctx, &task, rows);
     Ok(rows.iter().map(summary_response).collect())
 }
 
@@ -289,9 +303,10 @@ pub async fn search(
     let limit = clamp_limit(limit, DEFAULT_SEARCH_LIMIT, MAX_SEARCH_LIMIT);
     let rows = cleared(
         ctx,
+        &task,
         memories
             .store
-            .search(&scopes, query, limit, &ctx.clearance)
+            .search(&scopes, query, limit, &Reader::through(ctx, &task))
             .await?,
     );
     Ok(rows.iter().map(summary_response).collect())
@@ -311,7 +326,7 @@ async fn writable_entry(
     let scopes = [write_scope(memories, ctx, &task, scope).await?];
     writer.label = label_write(tasks, ctx, task_id, Some(scopes[0].scope)).await;
     let row = memories.store.find(&scopes, key).await?;
-    let row = cleared(ctx, row)
+    let row = cleared(ctx, &task, row)
         .into_iter()
         .next()
         .ok_or_else(|| MemoryError::NotFound(key.to_string()))?;
@@ -478,7 +493,7 @@ pub async fn log(
     let task = readable_task(tasks, ctx, task_id).await?;
     let scopes = [scope_ref(ctx, &task, scope, "memory")?];
     let row = memories.store.find(&scopes, key).await?;
-    let row = cleared(ctx, row)
+    let row = cleared(ctx, &task, row)
         .into_iter()
         .next()
         .ok_or_else(|| MemoryError::NotFound(key.to_string()))?;

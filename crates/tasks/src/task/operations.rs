@@ -78,6 +78,44 @@ impl TaskCommands {
         super::access::read(self.store.stored_access(task_id).await)
     }
 
+    /// `ctx`, with `task_id` in its Sandbox's reach when the Task created
+    /// that Sandbox's and reads what it writes, as
+    /// `moatless_core::clearance::posting_to` requires; else `ctx` unchanged.
+    pub(crate) async fn posting_scope(
+        &self,
+        ctx: &ScopeContext,
+        task_id: &str,
+    ) -> Result<ScopeContext, sqlx::Error> {
+        let moatless_types::access_control::Clearance::Sandbox(sandbox) = &ctx.clearance else {
+            return Ok(ctx.clone());
+        };
+        if sandbox
+            .reach
+            .as_ref()
+            .is_none_or(|reach| reach.iter().any(|t| t == task_id))
+            || !self
+                .store
+                .created_sandbox(task_id, &sandbox.sandbox_id)
+                .await?
+        {
+            return Ok(ctx.clone());
+        }
+        let parent = match self.stored_access(task_id).await {
+            Ok(access) => access.map_or(
+                moatless_types::access_control::Isolation::Unknown,
+                |access| moatless_core::clearance::isolation_of(&access),
+            ),
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Could not read the parent's access to post to it");
+                moatless_types::access_control::Isolation::Unknown
+            }
+        };
+        if !moatless_core::clearance::reads_isolation(&parent, &sandbox.isolation) {
+            return Ok(ctx.clone());
+        }
+        Ok(moatless_core::clearance::posting_to(ctx, task_id))
+    }
+
     /// See [`TaskDao::find_by_id`].
     pub async fn find_by_id(
         &self,
@@ -524,6 +562,64 @@ mod tests {
             assert_eq!(
                 claim, expected,
                 "owner {owner}, row {row}, deleted {deleted}"
+            );
+        }
+    }
+
+    /// A Sandbox on `child`, isolated as `isolation`, reaching only `child`.
+    fn child_sandbox(isolation: moatless_types::access_control::Isolation) -> ScopeContext {
+        use moatless_types::access_control::{Breadth, Clearance, SandboxClearance};
+        ScopeContext::user("u-1").with_clearance(Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "child".to_string(),
+            isolation,
+            reach: Some(Arc::from(vec!["child".to_string()])),
+            breadth: Breadth::Reach,
+            feedback_read: false,
+            enforced: true,
+        }))
+    }
+
+    #[tokio::test]
+    async fn a_child_posts_to_a_parent_that_created_it_and_reads_what_it_writes() {
+        use moatless_access::{Profile, TaskAccess};
+        use moatless_types::access_control::Isolation;
+        let prod = || {
+            TaskAccess::of_profile(Some(Profile {
+                name: "prod",
+                sealed: true,
+                services: false,
+                source_control: &[],
+            }))
+        };
+        let sealed = Isolation::Sealed {
+            profile: "prod".to_string(),
+        };
+        for (created, parent, child, posts) in [
+            (true, TaskAccess::open(), Isolation::Trusted, true),
+            (true, prod(), Isolation::Trusted, true),
+            (true, prod(), sealed.clone(), true),
+            (true, TaskAccess::open(), sealed.clone(), false),
+            (false, TaskAccess::open(), Isolation::Trusted, false),
+        ] {
+            let mut store = MockTaskDao::new();
+            store
+                .expect_created_sandbox()
+                .returning(move |_, _| Ok(created));
+            let stored = parent.to_stored();
+            store
+                .expect_stored_access()
+                .returning(move |_| Ok(Some(stored.clone())));
+            let ctx = child_sandbox(child.clone());
+            let posting = TaskCommands::new(Arc::new(store))
+                .posting_scope(&ctx, "parent")
+                .await
+                .unwrap();
+            let reach = posting.clearance.enforced_reach().unwrap_or_default();
+            assert_eq!(
+                reach.iter().any(|t| t == "parent"),
+                posts,
+                "created {created}, parent {}, child {child:?}",
+                parent.name()
             );
         }
     }

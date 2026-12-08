@@ -139,7 +139,7 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "read": { "enum": ["task", "tree"] },
+            "read": { "enum": ["task", "tree", "workspace", "any"] },
             "write": { "enum": ["task", "tree"] }
           }
         },

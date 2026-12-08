@@ -75,8 +75,9 @@ pub async fn send_user_message(
     task_id: &str,
     message: UserMessage,
 ) -> Result<Option<String>, MessageError> {
+    let posting = tasks.posting_scope(sender.scope, task_id).await?;
     let task = tasks
-        .find_by_id(task_id, sender.scope)
+        .find_by_id(task_id, &posting)
         .await?
         .ok_or_else(|| MessageError::NotFound(task_id.to_string()))?;
     // Existence hiding, as on every other write.

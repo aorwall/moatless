@@ -464,6 +464,7 @@ fn sandbox(isolation: Isolation) -> ScopeContext {
         sandbox_id: "sbx-a".to_string(),
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-a".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: true,
         enforced: true,
     }))
@@ -546,6 +547,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
         sandbox_id: "sbx-parent".to_string(),
         isolation: prod(),
         reach: Some(std::sync::Arc::from(vec!["task-parent".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: true,
         enforced: true,
     }));
@@ -564,6 +566,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
                 "task-child".to_string(),
                 "task-parent".to_string(),
             ])),
+            breadth: moatless_types::access_control::Breadth::Reach,
             feedback_read: true,
             enforced: true,
         }))

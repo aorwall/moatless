@@ -605,6 +605,7 @@ async fn an_enforced_sandbox_cannot_put_over_an_entry_it_may_not_read() {
         sandbox_id: "sbx".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(Arc::from(vec!["task-1".to_string()])),
+        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced: true,
     }));

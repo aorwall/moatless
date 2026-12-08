@@ -946,6 +946,10 @@ mod tests {
                 _ => None,
             })
         }
+
+        async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError> {
+            Err(SandboxAccessError::NoSandbox(sandbox_id.to_string()))
+        }
     }
 
     #[tokio::test]

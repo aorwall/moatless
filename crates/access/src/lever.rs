@@ -129,6 +129,9 @@ impl LeverKey {
     fn def(self) -> Def {
         const OWNER_TEAM: Kind = Kind::Level(&["owner", "team"]);
         const TASK_TREE: Kind = Kind::Level(&["task", "tree"]);
+        // A chain, so the lower of two settings reads only what both read:
+        // `workspace` and `any` each add to `tree`'s reach.
+        const TASK_READS: Kind = Kind::Level(&["task", "tree", "workspace", "any"]);
         match self {
             LeverKey::AudienceRead => def("audience.read", OWNER_TEAM),
             LeverKey::AudienceDrive => def("audience.drive", OWNER_TEAM),
@@ -147,7 +150,7 @@ impl LeverKey {
             ),
             LeverKey::Services => def("services", Kind::Set(None)),
             LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
-            LeverKey::TasksRead => def("tasks.read", TASK_TREE),
+            LeverKey::TasksRead => def("tasks.read", TASK_READS),
             LeverKey::TasksWrite => def("tasks.write", TASK_TREE),
             LeverKey::ArtifactVisibility => def(
                 "artifacts.visibility",
@@ -698,6 +701,12 @@ mod tests {
         let task = parse(LeverKey::TasksRead, json!("task"));
         let tree = parse(LeverKey::TasksRead, json!("tree"));
         assert_eq!(tree.meet(&task), task);
+        let workspace = parse(LeverKey::TasksRead, json!("workspace"));
+        let any = parse(LeverKey::TasksRead, json!("any"));
+        assert_eq!(any.meet(&workspace), workspace);
+        assert_eq!(workspace.meet(&tree), tree);
+        assert_eq!(Value::widest(LeverKey::TasksRead), any);
+        assert!(Value::parse(LeverKey::TasksWrite, &json!("workspace")).is_err());
         let a = parse(LeverKey::Services, json!(["grafana", "auth"]));
         let b = parse(LeverKey::Services, json!(["grafana"]));
         assert_eq!(a.meet(&b), b);
@@ -781,7 +790,12 @@ mod tests {
             LeverKey::Services => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
             LeverKey::Memory => vec![json!([]), json!(["task"]), json!(["task", "loop"])],
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
-            LeverKey::TasksRead => vec![json!("task"), json!("tree")],
+            LeverKey::TasksRead => vec![
+                json!("task"),
+                json!("tree"),
+                json!("workspace"),
+                json!("any"),
+            ],
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
