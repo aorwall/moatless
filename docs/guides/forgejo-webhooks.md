@@ -98,6 +98,14 @@ job (context `{workflow} / {job} ({event})`, `target_url`
 `.../actions/runs/{index}/jobs/{n}`), which a reader of statuses must not count
 twice.
 
+A run that fails before any job starts sends no `action_run_*` event: a
+reusable workflow that does not expand, or a workflow that does not parse
+("Workflow was not executed due to an error"). Forgejo 15 inserts it already
+failed. Only its failed job status shows it, and its run, read with
+`GET /repos/{owner}/{repo}/actions/runs?run_number={index}`, reports a
+`started` of the Unix epoch. The reconciliation poll reads it from there, so
+its notice can arrive up to ten minutes late.
+
 `fixtures/webhooks/` has a failed pull request run, a failed and a passing
 push run on `main`, a default-branch `push` and a `repository` creation.
 

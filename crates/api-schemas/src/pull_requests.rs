@@ -114,3 +114,29 @@ pub struct PullRequestCommentResponse {
     pub id: u64,
     pub html_url: String,
 }
+
+/// `GET …/pull-requests/{number}/checks`: the head commit's checks.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestChecksResponse {
+    pub checks: Vec<PullRequestCheckResponse>,
+}
+
+/// One check run or commit status.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestCheckResponse {
+    pub name: String,
+    /// `pass`, `fail`, `pending`, `skipping` or `cancel`, as `gh pr checks`
+    /// buckets a check.
+    pub bucket: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub description: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub link: Option<String>,
+    /// `None` where the host does not say whether the base branch requires it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub required: Option<bool>,
+}

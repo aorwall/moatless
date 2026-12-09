@@ -359,9 +359,11 @@ impl ForgejoEvents {
             .collect())
     }
 
-    /// The failed commit statuses on `head_sha` updated after `since`, less
-    /// those of Forgejo Actions: its runs arrive as their own webhook, and a
-    /// status per job would tell a Task the same failure twice.
+    /// The failed commit statuses on `head_sha` updated after `since`. A
+    /// Forgejo Actions status is kept only per [`never_notified`], named for
+    /// its run's workflow as its webhook would be: any other Actions run
+    /// arrives as its own webhook, and a status per job would tell a Task the
+    /// same failure twice.
     async fn failed_statuses(
         &self,
         repo: &SourceControlRepo,
@@ -383,26 +385,82 @@ impl ForgejoEvents {
             )
             .await?
             .unwrap_or_default();
-        Ok(statuses
+        let mut failed = Vec::new();
+        let mut runs_read = Vec::new();
+        for status in statuses
             .into_iter()
             .filter(|status| matches!(status.status.as_str(), "failure" | "error"))
             .filter(|status| status.updated_at.is_some_and(|at| at > since))
-            .filter(|status| !status.target_url.contains("/actions/runs/"))
-            .map(|status| {
-                (
-                    status.updated_at,
-                    CiRun {
-                        id: status.id,
-                        name: status.context,
-                        conclusion: status.status,
-                        head_sha: head_sha.to_string(),
-                        html_url: status.target_url,
-                        post_merge: false,
-                    },
-                )
-            })
-            .collect())
+        {
+            let at = status.updated_at;
+            let index = match run_index(&status.target_url) {
+                Some(index) if self.actions => index,
+                _ => {
+                    failed.push((at, status.into_ci(head_sha)));
+                    continue;
+                }
+            };
+            if runs_read.contains(&index) {
+                continue;
+            }
+            runs_read.push(index);
+            // A failed read costs only this notice, rather than the comments
+            // and reviews the same reconcile pass recovers.
+            let run = match self.run_by_number(repo, index, token).await {
+                Ok(run) => run,
+                Err(error) => {
+                    tracing::warn!(%error, index, "Failed to read the Actions run of a failed status");
+                    None
+                }
+            };
+            if let Some(run) = run
+                && never_notified(&run)
+            {
+                failed.push((at, run.into_ci(head_sha)));
+            }
+        }
+        Ok(failed)
     }
+
+    /// The Actions run numbered `index` in `repo`, as `/actions/runs/{index}`
+    /// links it; `run_id` in the API is another number.
+    async fn run_by_number(
+        &self,
+        repo: &SourceControlRepo,
+        index: u64,
+        token: &str,
+    ) -> Result<Option<WireListedRun>, SourceControlError> {
+        let listed: Option<WireRunList> = self
+            .client
+            .rest()
+            .get_json(
+                &format!("{}/actions/runs?run_number={index}", repo_api(repo)),
+                JSON,
+                Some(token),
+            )
+            .await?;
+        // A host that ignores `run_number` lists its newest runs instead.
+        Ok(listed.and_then(|list| {
+            list.workflow_runs
+                .into_iter()
+                .find(|run| run.index_in_repo == index)
+        }))
+    }
+}
+
+/// The run number an Actions commit status links to, from its
+/// `…/actions/runs/{index}/jobs/{n}` target.
+fn run_index(target_url: &str) -> Option<u64> {
+    let (_, rest) = target_url.split_once("/actions/runs/")?;
+    rest.split('/').next()?.parse().ok()
+}
+
+/// Whether Forgejo sent no `action_run_*` webhook for `run`: a run that
+/// failed before any job started (an unexpandable reusable workflow, a
+/// workflow that does not parse) is inserted already failed, which Forgejo
+/// 15's `InsertRun` and `FailRunPreExecutionError` do without notifying.
+fn never_notified(run: &WireListedRun) -> bool {
+    run.status == "failure" && run.started.is_none_or(|at| at.timestamp() <= 0)
 }
 
 /// What every event of one webhook shares.
@@ -794,6 +852,43 @@ struct WireRunPush {
     ref_name: String,
 }
 
+/// `GET …/actions/runs`.
+#[derive(Deserialize)]
+struct WireRunList {
+    #[serde(default)]
+    workflow_runs: Vec<WireListedRun>,
+}
+
+/// One run of [`WireRunList`].
+#[derive(Deserialize)]
+struct WireListedRun {
+    id: u64,
+    #[serde(default)]
+    index_in_repo: u64,
+    #[serde(default)]
+    workflow_id: String,
+    #[serde(default)]
+    status: String,
+    /// The Unix epoch for a run that never started.
+    #[serde(default)]
+    started: Option<DateTime<Utc>>,
+    #[serde(default)]
+    html_url: String,
+}
+
+impl WireListedRun {
+    fn into_ci(self, head_sha: &str) -> CiRun {
+        CiRun {
+            id: self.id,
+            name: self.workflow_id,
+            conclusion: self.status,
+            head_sha: head_sha.to_string(),
+            html_url: self.html_url,
+            post_merge: false,
+        }
+    }
+}
+
 #[derive(Deserialize)]
 struct WireStatus {
     id: u64,
@@ -805,6 +900,19 @@ struct WireStatus {
     target_url: String,
     #[serde(default)]
     updated_at: Option<DateTime<Utc>>,
+}
+
+impl WireStatus {
+    fn into_ci(self, head_sha: &str) -> CiRun {
+        CiRun {
+            id: self.id,
+            name: self.context,
+            conclusion: self.status,
+            head_sha: head_sha.to_string(),
+            html_url: self.target_url,
+            post_merge: false,
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -967,6 +1075,48 @@ mod tests {
             .unwrap(),
             true,
         )
+    }
+
+    #[test]
+    fn an_actions_status_links_its_run_number() {
+        assert_eq!(
+            run_index("https://git.example.com/o/r/actions/runs/622/jobs/0"),
+            Some(622)
+        );
+        assert_eq!(run_index("/o/r/actions/runs/7"), Some(7));
+        assert_eq!(run_index("https://ci.example.com/build/7"), None);
+    }
+
+    fn listed(status: &str, started: &str) -> WireListedRun {
+        serde_json::from_value(json!({
+            "id": 901,
+            "workflow_id": "validate.yaml",
+            "index_in_repo": 622,
+            "status": status,
+            "started": started,
+            "html_url": "https://git.example.com/o/r/actions/runs/622",
+        }))
+        .unwrap()
+    }
+
+    /// Run 622 of config-juni-dev: its reusable workflow did not expand, so
+    /// no job started and Forgejo sent no `action_run_failure`.
+    #[test]
+    fn only_a_run_that_failed_before_starting_was_never_notified() {
+        assert!(never_notified(&listed("failure", "1970-01-01T00:00:00Z")));
+        assert!(never_notified(&listed(
+            "failure",
+            "1970-01-01T01:00:00+01:00"
+        )));
+        assert!(!never_notified(&listed("failure", "2026-12-09T08:20:06Z")));
+        assert!(!never_notified(&listed(
+            "cancelled",
+            "1970-01-01T00:00:00Z"
+        )));
+        let ci = listed("failure", "1970-01-01T00:00:00Z").into_ci("20395ac");
+        assert_eq!(ci.name, "validate.yaml");
+        assert_eq!(ci.head_sha, "20395ac");
+        assert!(!ci.post_merge);
     }
 
     #[test]

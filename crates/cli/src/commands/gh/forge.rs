@@ -7,12 +7,13 @@ use clap::Parser;
 use moatless_api_client::WithRaw;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, EditPullRequestRequest, ListPullRequestsQuery,
-    PullRequestCommentRequest, PullRequestResponse, ViewPullRequestQuery,
+    PullRequestCheckResponse, PullRequestCommentRequest, PullRequestResponse, ViewPullRequestQuery,
 };
 
 use super::repo::{ForgeRepo, current_git_branch};
 use super::typed::{CommentArgs, PrCreateArgs, read_body, required_body, with_argv0};
 use crate::client::MoatClient;
+use crate::commands::CommandExit;
 use crate::config::Config;
 use crate::output;
 
@@ -44,6 +45,21 @@ struct EditArgs {
     body_file: Option<std::path::PathBuf>,
     #[arg(long, short = 'B')]
     base: Option<String>,
+    #[arg(long = "task")]
+    task: Option<String>,
+    #[arg(long)]
+    json: bool,
+}
+
+/// `moat pr checks`.
+#[derive(Parser, Debug)]
+#[command(name = "moat pr checks")]
+struct ChecksArgs {
+    /// Pull request number. Defaults to the current branch's.
+    number: Option<u64>,
+    /// Only the checks the base branch requires.
+    #[arg(long)]
+    required: bool,
     #[arg(long = "task")]
     task: Option<String>,
     #[arg(long)]
@@ -114,6 +130,16 @@ pub(super) async fn run(
             )
             .await
         }
+        "checks" => {
+            checks(
+                client,
+                cfg,
+                forge,
+                parse(ChecksArgs::try_parse_from(argv))?,
+                json,
+            )
+            .await
+        }
         "list" => {
             list(
                 client,
@@ -126,7 +152,7 @@ pub(super) async fn run(
         }
         other => Err(format!(
             "`moat pr {other}` is not supported on {} yet; \
-             it serves create, comment, view, edit and list",
+             it serves create, comment, view, edit, list and checks",
             forge.provider
         )
         .into()),
@@ -236,15 +262,9 @@ async fn view(
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let task_id = task_id(cfg, args.task);
-    let number = if let Some(number) = args.number {
-        number
-    } else {
-        let head = current_git_branch()?;
-        open_for_head(client, forge, &head, task_id.clone())
-            .await?
-            .first()
-            .map(|pr| pr.number)
-            .ok_or_else(|| format!("no open pull request for branch `{head}`"))?
+    let number = match args.number {
+        Some(number) => number,
+        None => current_number(client, forge, task_id.clone()).await?,
     };
     let pr = client
         .api()
@@ -257,6 +277,77 @@ async fn view(
         .map_err(|e| failed(forge, e))?;
     output::emit(json || args.json, &pr, || print!("{}", render(&pr)));
     Ok(())
+}
+
+/// Prints as `gh pr checks` does off a terminal, and exits as it does: 1
+/// when a check failed, 8 when one is still pending.
+async fn checks(
+    client: &MoatClient,
+    cfg: &Config,
+    forge: &ForgeRepo,
+    args: ChecksArgs,
+    json: bool,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let task_id = task_id(cfg, args.task);
+    let number = match args.number {
+        Some(number) => number,
+        None => current_number(client, forge, task_id.clone()).await?,
+    };
+    let (mut checks, mut raw) = client
+        .api()
+        .pull_request_checks(
+            &forge.repository_id,
+            number,
+            &ViewPullRequestQuery { task_id },
+        )
+        .await
+        .map_err(|e| failed(forge, e))?
+        .project("checks", |resp| resp.checks)
+        .into_parts();
+    if args.required {
+        checks.retain(|check| check.required == Some(true));
+        if let Some(rows) = raw.as_array_mut() {
+            rows.retain(|row| row["required"] == true);
+        }
+    }
+    if checks.is_empty() {
+        let which = if args.required { "required " } else { "" };
+        return Err(format!("no {which}checks reported on pull request #{number}").into());
+    }
+    output::emit(json || args.json, &raw, || {
+        print!("{}", render_checks(&checks));
+    });
+    match checks_exit(&checks) {
+        0 => Ok(()),
+        code => Err(CommandExit(code).into()),
+    }
+}
+
+fn render_checks(checks: &[PullRequestCheckResponse]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for check in checks {
+        let _ = writeln!(
+            out,
+            "{}\t{}\t\t{}\t{}",
+            check.name,
+            check.bucket,
+            check.link.as_deref().unwrap_or(""),
+            check.description.as_deref().unwrap_or(""),
+        );
+    }
+    out
+}
+
+/// `gh pr checks`' exit status: a failure outranks a pending check.
+fn checks_exit(checks: &[PullRequestCheckResponse]) -> i32 {
+    if checks.iter().any(|check| check.bucket == "fail") {
+        1
+    } else if checks.iter().any(|check| check.bucket == "pending") {
+        8
+    } else {
+        0
+    }
 }
 
 async fn edit(
@@ -299,6 +390,20 @@ async fn list(
         }
     });
     Ok(())
+}
+
+/// The open pull request from the current branch.
+async fn current_number(
+    client: &MoatClient,
+    forge: &ForgeRepo,
+    task_id: Option<String>,
+) -> Result<u64, Box<dyn std::error::Error>> {
+    let head = current_git_branch()?;
+    open_for_head(client, forge, &head, task_id)
+        .await?
+        .first()
+        .map(|pr| pr.number)
+        .ok_or_else(|| format!("no open pull request for branch `{head}`").into())
 }
 
 async fn open_for_head(
@@ -366,6 +471,31 @@ mod tests {
         ));
         assert!(!serves_github_read("view", &rest("--web")));
         assert!(!serves_github_read("comment", &rest("7 --body x")));
+    }
+
+    fn check(name: &str, bucket: &str) -> PullRequestCheckResponse {
+        PullRequestCheckResponse {
+            name: name.into(),
+            bucket: bucket.into(),
+            description: Some("Failing after 3s".into()),
+            link: Some("https://git.example.com/acme/api/actions/runs/622/jobs/0".into()),
+            required: Some(true),
+        }
+    }
+
+    #[test]
+    fn checks_print_and_exit_as_gh_pr_checks_does_off_a_terminal() {
+        let failing = [
+            check("ci / validate (pull_request)", "fail"),
+            check("lint", "pending"),
+        ];
+        assert_eq!(
+            render_checks(&failing[..1]),
+            "ci / validate (pull_request)\tfail\t\thttps://git.example.com/acme/api/actions/runs/622/jobs/0\tFailing after 3s\n"
+        );
+        assert_eq!(checks_exit(&failing), 1);
+        assert_eq!(checks_exit(&failing[1..]), 8);
+        assert_eq!(checks_exit(&[check("lint", "pass")]), 0);
     }
 
     #[test]

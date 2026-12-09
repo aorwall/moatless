@@ -5243,6 +5243,89 @@
         }
       }
     },
+    "/api/v1/repositories/{repository_id}/pull-requests/{number}/checks": {
+      "get": {
+        "tags": [
+          "repositories"
+        ],
+        "operationId": "pull_request_checks",
+        "parameters": [
+          {
+            "name": "repository_id",
+            "in": "path",
+            "description": "Repository identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "number",
+            "in": "path",
+            "description": "Pull request number",
+            "required": true,
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The head commit's checks",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PullRequestChecksResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The provider cannot serve the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Repository, task or pull request not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "The provider refused the request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/repositories/{repository_id}/pull-requests/{number}/comments": {
       "post": {
         "tags": [
@@ -14576,6 +14659,57 @@
                 "description": "`private` limits the page and its records to readers of the Task;\n`public` lets any signed-in user read them. Omitted keeps the\nArtifact's current visibility, `public` for a new one. Every version\nfollows the latest choice."
               }
             ]
+          }
+        }
+      },
+      "PullRequestCheckResponse": {
+        "type": "object",
+        "description": "One check run or commit status.",
+        "required": [
+          "name",
+          "bucket"
+        ],
+        "properties": {
+          "bucket": {
+            "type": "string",
+            "description": "`pass`, `fail`, `pending`, `skipping` or `cancel`, as `gh pr checks`\nbuckets a check."
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "link": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "required": {
+            "type": [
+              "boolean",
+              "null"
+            ],
+            "description": "`None` where the host does not say whether the base branch requires it."
+          }
+        }
+      },
+      "PullRequestChecksResponse": {
+        "type": "object",
+        "description": "`GET …/pull-requests/{number}/checks`: the head commit's checks.",
+        "required": [
+          "checks"
+        ],
+        "properties": {
+          "checks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/PullRequestCheckResponse"
+            }
           }
         }
       },

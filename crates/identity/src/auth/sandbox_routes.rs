@@ -334,6 +334,11 @@ pub const ROUTES: &[Route] = &[
         )),
     ),
     route(
+        "GET",
+        "/api/v1/repositories/{repository_id}/pull-requests/{number}/checks",
+        Op(Operation::SourceControl(SourceControlProxy::PullRequests)),
+    ),
+    route(
         "POST",
         "/api/v1/repositories/{repository_id}/pull-requests/{number}/comments",
         Op(Operation::SourceControlWrite(
@@ -1205,6 +1210,11 @@ mod tests {
             (
                 Method::GET,
                 "/api/v1/repositories/r1/pull-requests/7",
+                Operation::SourceControl(SourceControlProxy::PullRequests),
+            ),
+            (
+                Method::GET,
+                "/api/v1/repositories/r1/pull-requests/7/checks",
                 Operation::SourceControl(SourceControlProxy::PullRequests),
             ),
             (
