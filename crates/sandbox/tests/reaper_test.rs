@@ -56,6 +56,11 @@ exit 3"#;
     let code = run_as_init(Command::new("sh").args(["-c", forwarded])).unwrap();
     assert_eq!(code, 5);
     println!("ok    SIGTERM forwarded to the child");
+
+    let unmasked = r#"grep -q '^SigBlk:[[:space:]]*0*$' /proc/self/status && exit 7"#;
+    let code = run_as_init(Command::new("sh").args(["-c", unmasked])).unwrap();
+    assert_eq!(code, 7, "the child inherited the reaper's blocked signals");
+    println!("ok    the child starts with no signal blocked");
 }
 
 #[cfg(not(target_os = "linux"))]

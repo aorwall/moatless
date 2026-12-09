@@ -9,6 +9,7 @@
 use nix::sys::signal::{SigSet, Signal, kill};
 use nix::sys::wait::{WaitPidFlag, WaitStatus, waitpid};
 use nix::unistd::Pid;
+use std::os::unix::process::CommandExt;
 use std::process::Command;
 
 /// Only the signals the sandbox handles (`crate::shutdown`). Any other signal
@@ -43,8 +44,20 @@ pub fn run_as_init(command: &mut Command) -> std::io::Result<i32> {
     }
     signals.add(Signal::SIGCHLD);
     // Blocked before the spawn, so a child that exits at once still leaves a
-    // pending `SIGCHLD`. `Command::spawn` clears the mask in the child.
+    // pending `SIGCHLD`.
     signals.thread_block()?;
+    // `Command::spawn` keeps the parent's mask: without this every process in
+    // the sandbox starts with `SIGTERM` blocked, so a group kill leaves it alive.
+    #[expect(unsafe_code, reason = "pre_exec is unsafe")]
+    // SAFETY: the hook only calls `pthread_sigmask`, which is async-signal-safe
+    // and allocates nothing, so it is sound between fork and exec.
+    unsafe {
+        command.pre_exec(|| {
+            SigSet::empty()
+                .thread_set_mask()
+                .map_err(std::io::Error::from)
+        });
+    }
     let child = command
         .spawn()
         .and_then(|child| i32::try_from(child.id()).map_err(std::io::Error::other));
