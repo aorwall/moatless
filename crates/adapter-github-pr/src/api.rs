@@ -432,6 +432,14 @@ impl GithubPrApi {
             let headers = resp.headers().clone();
             let text = resp.text().await.unwrap_or_default();
             warn!(status = %status, body = %text, "GitHub create_pr error");
+            // GitHub answers 404 for a repository the token cannot see: the
+            // same refusal as a 403.
+            if status == reqwest::StatusCode::NOT_FOUND {
+                return Err(SharedAdapterError::AccessDenied(format!(
+                    "GitHub create_pr returned {status}: {text}"
+                ))
+                .into());
+            }
             return Err(rejection("GitHub create_pr", status, &headers, &text));
         }
 

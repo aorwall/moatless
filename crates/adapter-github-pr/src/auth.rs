@@ -167,8 +167,10 @@ impl GithubPrAuth {
     }
 
     /// The writer to open a pull request with, and the one to retry with when
-    /// GitHub refuses it: `actor`'s own token ahead of the App
-    /// [`Self::writer_for`] picks, so GitHub shows the driver as its author.
+    /// GitHub refuses it: `actor`'s own token ahead of the App, so GitHub shows
+    /// the driver as its author. The App opens it alone only when `actor` has
+    /// no credential reaching `repo`; a `Broken` or `Store` failure is returned
+    /// rather than letting a passing fault make the App its author.
     pub(super) async fn pull_request_openers(
         &self,
         actor: &Actor,
@@ -179,20 +181,28 @@ impl GithubPrAuth {
         if !writer.by_app {
             return Ok((writer, None));
         }
-        match self.client_for(actor, repo).await {
-            Ok(api) => {
+        match self
+            .git_host_tokens
+            .token(actor, &repo.credential_account())
+            .await
+        {
+            Ok(token) => {
                 let own = RepoWriter {
-                    api,
+                    api: self.client(&token),
                     credited_login: None,
                     names_credited: false,
                     by_app: false,
                 };
                 Ok((own, Some(writer)))
             }
-            Err(error) => {
+            Err(
+                error @ (GitHostTokenError::NoCredential { .. }
+                | GitHostTokenError::Forbidden { .. }),
+            ) => {
                 warn!(%error, repository = %repo, "No driver token to open a pull request with; opening it as the App");
                 Ok((writer, None))
             }
+            Err(error) => Err(adapter_error(actor, error)),
         }
     }
 
@@ -757,16 +767,7 @@ mod tests {
     }
 
     fn app_signed_auth(own_token: bool) -> GithubPrAuth {
-        let mut tokens = moatless_ports::identity::MockGitHostTokenIssuer::new();
-        tokens.expect_github_app_write().returning(|_, _, _| {
-            Ok(Some(moatless_ports::identity::AppWriteToken {
-                token: "ghs_app".to_string(),
-            }))
-        });
-        tokens
-            .expect_credited_github_login()
-            .returning(|_| Ok(Some(("ada-id".to_string(), "ada".to_string()))));
-        tokens.expect_token().returning(move |actor, _| {
+        app_signed_auth_with(move |actor| {
             if own_token {
                 Ok("ghu_ada".to_string())
             } else {
@@ -776,7 +777,24 @@ mod tests {
                     host: None,
                 })
             }
+        })
+    }
+
+    fn app_signed_auth_with(
+        own_token: impl Fn(&Actor) -> Result<String, GitHostTokenError> + Send + Sync + 'static,
+    ) -> GithubPrAuth {
+        let mut tokens = moatless_ports::identity::MockGitHostTokenIssuer::new();
+        tokens.expect_github_app_write().returning(|_, _, _| {
+            Ok(Some(moatless_ports::identity::AppWriteToken {
+                token: "ghs_app".to_string(),
+            }))
         });
+        tokens
+            .expect_credited_github_login()
+            .returning(|_| Ok(Some(("ada-id".to_string(), "ada".to_string()))));
+        tokens
+            .expect_token()
+            .returning(move |actor, _| own_token(actor));
         GithubPrAuth::new(
             Arc::new(tokens),
             moatless_core::config::DEFAULT_GITHUB_API_BASE.to_string(),
@@ -813,5 +831,26 @@ mod tests {
             .unwrap();
         assert!(opener.by_app);
         assert!(fallback.is_none());
+    }
+
+    #[tokio::test]
+    async fn a_driver_whose_token_fails_to_resolve_opens_nothing_as_the_app() {
+        let broken = app_signed_auth_with(|actor| {
+            Err(GitHostTokenError::Broken {
+                actor: actor.clone(),
+                provider: moatless_types::source_control::SourceControlProviderKind::Github,
+                source: "refresh endpoint answered 502".into(),
+            })
+        });
+        let error = broken
+            .pull_request_openers(
+                &Actor::of("ada-id"),
+                &SourceControlRepo::github("acme", "repo"),
+                &Attribution::of_caller("ada-id", None, None),
+            )
+            .await
+            .err()
+            .expect("a passing token fault fails rather than opening as the App");
+        assert!(error.to_string().contains("unusable"), "got {error}");
     }
 }
