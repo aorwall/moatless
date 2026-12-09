@@ -94,6 +94,8 @@ pub(crate) struct OrchestrationV2ThreadLaunchInput {
     interaction_mode: Option<Value>,
     workspace_strategy: Option<OrchestrationV2ThreadLaunchWorkspaceStrategy>,
     initial_message: Option<OrchestrationV2ThreadLaunchInitialMessage>,
+    /// The `ThreadGroup` a new thread starts in, passed on unread.
+    group: Option<Value>,
 }
 
 /// The contract's `OrchestrationV2ThreadLaunchWorkspaceStrategy`, of which
@@ -320,13 +322,17 @@ pub(crate) fn launch_command(
         if reuse {
             return None;
         }
-        return Some(json!({
+        let mut command = json!({
             "type": "thread.create",
             "threadId": thread_id,
             "projectId": payload.project_id,
             "modelSelection": payload.model_selection,
             "branch": branch,
-        }));
+        });
+        if let Some(group) = &payload.group {
+            command["group"] = group.clone();
+        }
+        return Some(command);
     };
     let message_id = initial
         .message_id
@@ -352,6 +358,9 @@ pub(crate) fn launch_command(
                 "branch": branch,
             }
         });
+        if let Some(group) = &payload.group {
+            command["bootstrap"]["createThread"]["group"] = group.clone();
+        }
     }
     Some(command)
 }

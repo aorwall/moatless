@@ -171,6 +171,13 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
         }
     });
 
+    // `thread.group.set`, `group` on a row and on a launch, and the viewer's
+    // `threadGroupsEnabled` setting. Inserted here: one more key in the literal
+    // above passes `json!`'s recursion limit.
+    if let Some(capabilities) = descriptor["capabilities"].as_object_mut() {
+        capabilities.insert("threadGroups".into(), json!(true));
+    }
+
     // Both keys are `optionalKey`, absent rather than false when uploads
     // can't be served: `null` fails the client's descriptor decode outright.
     //

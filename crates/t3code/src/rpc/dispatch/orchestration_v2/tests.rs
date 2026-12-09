@@ -61,6 +61,27 @@ fn a_launch_without_a_message_only_creates_the_thread() {
 }
 
 #[test]
+fn a_new_thread_carries_the_group_it_starts_in() {
+    let group = json!({ "id": "g-1", "name": "Billing" });
+    let with_message = launch_command(
+        &launch(json!({
+            "projectId": "ws-a",
+            "group": group,
+            "initialMessage": { "messageId": "m1", "text": "hello" }
+        })),
+        "task-1",
+    )
+    .expect("a command");
+    assert_eq!(with_message["bootstrap"]["createThread"]["group"], group);
+    let without = launch_command(
+        &launch(json!({ "projectId": "ws-a", "group": group })),
+        "task-1",
+    )
+    .expect("a command");
+    assert_eq!(without["group"], group);
+}
+
+#[test]
 fn reusing_a_thread_with_nothing_to_send_issues_no_command() {
     let payload = launch(json!({ "projectId": "ws-a", "reuseExistingThread": true }));
     assert_eq!(launch_command(&payload, "task-1"), None);

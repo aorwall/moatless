@@ -78,6 +78,7 @@ const THREAD_OPTIONAL: &[&str] = &[
     "pinOrderKey",
     "activeOrderKey",
     "tags",
+    "group",
     "lastVisitedAt",
     "opens",
     "titleRegeneration",

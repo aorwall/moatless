@@ -5,6 +5,21 @@ use sqlx::PgConnection;
 use sqlx::error::ErrorKind;
 use tracing::warn;
 
+/// Record a deleted Task on the listing feed, and each of its `parents` (read
+/// before the delete) so their child counts and Waiting state are re-read.
+/// Last in the transaction, per `record_change`'s rule.
+pub(super) async fn record_deletion(
+    tx: &mut PgConnection,
+    task_id: &str,
+    parents: &[String],
+) -> Result<(), sqlx::Error> {
+    moatless_core::change_feed::listing::record_change(tx, task_id).await?;
+    for parent in parents {
+        moatless_core::change_feed::listing::record_change(tx, parent).await?;
+    }
+    Ok(())
+}
+
 /// Delete `task_id`'s events and turns, and its
 /// trajectory unless another Task's fork still points into it.
 pub(super) async fn delete_transcript(

@@ -8,6 +8,8 @@ pub mod creation;
 pub(crate) mod dao;
 pub mod error;
 pub mod fork;
+pub mod group;
+pub(crate) mod group_dao;
 pub mod handlers;
 mod merge_back;
 pub(crate) mod merge_back_dao;

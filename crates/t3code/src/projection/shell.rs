@@ -74,7 +74,12 @@ pub(super) fn conversation_row(
         "visibility": conversation.visibility.as_str(),
         // The Task's own tags, so `hiddenThreadTags` matches what `moat
         // set-tags` wrote. Read-only: `thread.tag.set` is refused.
-        "tags": conversation.tags
+        "tags": conversation.tags,
+        // The viewer's own, as the pin is. Sent whatever their
+        // `threadGroupsEnabled` says: the client hides it while that is off.
+        "group": conversation
+            .group()
+            .map_or(Value::Null, |group| json!({ "id": group.id(), "name": group.name() }))
     }) else {
         unreachable!("a json! object literal is an object")
     };

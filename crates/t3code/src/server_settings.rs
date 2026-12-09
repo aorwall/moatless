@@ -12,6 +12,10 @@ use moatless_types::ui_rpc::UiRpcAuthIdentity;
 /// [`HIDE_TAGGED_THREADS`] is on.
 const HIDDEN_THREAD_TAGS: &str = "hiddenThreadTags";
 const HIDE_TAGGED_THREADS: &str = "hideTaggedThreads";
+/// Whether the viewer sees thread groups and may change them. Also read in
+/// SQL by `moatless_tasks::task::group_dao`, which gates every group write on
+/// it: a rename here strands every stored value.
+const THREAD_GROUPS_ENABLED: &str = "threadGroupsEnabled";
 
 /// The contract's `ThreadTag` length limit.
 const MAX_TAG_CHARS: usize = 64;
@@ -33,7 +37,14 @@ pub(crate) enum PatchRefusal {
 pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Value>, PatchRefusal> {
     let mut unsupported: Vec<String> = patch
         .keys()
-        .filter(|key| ![HIDDEN_THREAD_TAGS, HIDE_TAGGED_THREADS].contains(&key.as_str()))
+        .filter(|key| {
+            ![
+                HIDDEN_THREAD_TAGS,
+                HIDE_TAGGED_THREADS,
+                THREAD_GROUPS_ENABLED,
+            ]
+            .contains(&key.as_str())
+        })
         .cloned()
         .collect();
     if !unsupported.is_empty() {
@@ -41,11 +52,13 @@ pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Val
         return Err(PatchRefusal::Unsupported(unsupported));
     }
     let mut stored = Map::new();
-    if let Some(value) = patch.get(HIDE_TAGGED_THREADS) {
-        let Some(on) = value.as_bool() else {
-            return Err(invalid(HIDE_TAGGED_THREADS, "must be true or false"));
-        };
-        stored.insert(HIDE_TAGGED_THREADS.into(), Value::Bool(on));
+    for key in [HIDE_TAGGED_THREADS, THREAD_GROUPS_ENABLED] {
+        if let Some(value) = patch.get(key) {
+            let Some(on) = value.as_bool() else {
+                return Err(invalid(key, "must be true or false"));
+            };
+            stored.insert(key.into(), Value::Bool(on));
+        }
     }
     if let Some(value) = patch.get(HIDDEN_THREAD_TAGS) {
         stored.insert(HIDDEN_THREAD_TAGS.into(), hidden_tags(value)?);
@@ -99,7 +112,7 @@ fn readable(stored: Map<String, Value>) -> Map<String, Value> {
     stored
         .into_iter()
         .filter(|(key, value)| match key.as_str() {
-            HIDE_TAGGED_THREADS => value.is_boolean(),
+            HIDE_TAGGED_THREADS | THREAD_GROUPS_ENABLED => value.is_boolean(),
             HIDDEN_THREAD_TAGS => value.is_array(),
             _ => false,
         })
@@ -159,6 +172,25 @@ mod tests {
             ),
             json!({ "hideTaggedThreads": true, "hiddenThreadTags": ["private", "review"] })
         );
+    }
+
+    #[test]
+    fn thread_groups_is_kept_as_a_switch() {
+        assert_eq!(
+            Value::Object(patch(json!({ "threadGroupsEnabled": true })).unwrap()),
+            json!({ "threadGroupsEnabled": true })
+        );
+        assert!(matches!(
+            patch(json!({ "threadGroupsEnabled": "on" })),
+            Err(PatchRefusal::Invalid {
+                key: "threadGroupsEnabled",
+                ..
+            })
+        ));
+        let Value::Object(stored) = json!({ "threadGroupsEnabled": true }) else {
+            unreachable!()
+        };
+        assert_eq!(settings_object(stored)["threadGroupsEnabled"], json!(true));
     }
 
     #[test]

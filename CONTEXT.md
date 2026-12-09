@@ -973,6 +973,13 @@ it: a Task can be made private or change hands long after someone wrote to it.
 _Avoid_: treating admin as exempt. An admin's sidebar is what they Follow, like
 everyone else's; admin bypasses Scope, not Follow.
 
+**Thread group**:
+A user's own grouping of Tasks in their T3 sidebar, kept on their Follow of each
+Task (`task_follows.group_id`, `group_name`). Tasks that share a group id form one
+group across Workspaces. A spawned child or a fork joins its parent's group when
+its creator has `threadGroupsEnabled` on.
+_Avoid_: tag (a Task's own label, the same for every viewer)
+
 **Command**:
 A named slash-command preset (`/command`) that seeds a Task or Turn.
 _Avoid_: bare "command" for a Codex shell command or the `moat` CLI — qualify

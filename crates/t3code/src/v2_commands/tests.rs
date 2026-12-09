@@ -342,6 +342,20 @@ fn pin_and_reorder_commands_keep_their_names_and_order_keys() {
 }
 
 #[test]
+fn group_set_keeps_its_name_and_both_groups() {
+    let group = json!({ "id": "g-1", "name": "Billing" });
+    let command = v1(json!({
+        "type": "thread.group.set",
+        "threadId": "task-1",
+        "group": null,
+        "expectedGroup": group,
+    }));
+    assert_eq!(command["type"], json!("thread.group.set"));
+    assert_eq!(command["group"], Value::Null);
+    assert_eq!(command["expectedGroup"], group);
+}
+
+#[test]
 fn auto_settle_set_keeps_its_name_and_enabled() {
     let command = v1(json!({
         "type": "thread.auto-settle.set",

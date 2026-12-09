@@ -181,6 +181,8 @@ mod tests {
             pin_order_key: None,
             active_order_key: None,
             auto_settle_disabled_at: None,
+            group_id: None,
+            group_name: None,
             pull_requests: None,
             issues: None,
             tags: Vec::new(),

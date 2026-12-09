@@ -14,6 +14,7 @@ use moatless_tasks::message::error::MessageError;
 use moatless_tasks::message::service as message_service;
 use moatless_tasks::task::error::TaskError;
 use moatless_tasks::task::fork;
+use moatless_tasks::task::group::{GroupChange, GroupExpectation, TaskGroup};
 use moatless_tasks::task::models::Task;
 use moatless_tasks::task::models::TaskPatch;
 use moatless_tasks::task::operations::{MintedIdClaim, TaskCommands};
@@ -941,6 +942,23 @@ impl ThreadCommandSink for AppStateCommands {
             .map_err(|e| Self::state_refusal(task_id, e))
     }
 
+    async fn set_group(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    ) -> Result<(), CommandRefusal> {
+        self.ensure_followed_open(viewer, task_id).await?;
+        let change = self
+            .0
+            .tasks
+            .set_task_group(&viewer.user_id, task_id, group, expected)
+            .await
+            .map_err(|e| Self::state_refusal(task_id, e))?;
+        group_refusal(task_id, change)
+    }
+
     async fn answer_question(
         &self,
         viewer: &ScopeContext,
@@ -1200,5 +1218,24 @@ pub(super) fn create_refusal(task_id: &str, error: TaskError) -> CommandRefusal 
                 message: "The action could not be completed.".to_string(),
             }
         }
+    }
+}
+
+/// What the client is told about a `thread.group.set` that did not land.
+pub(super) fn group_refusal(task_id: &str, change: GroupChange) -> Result<(), CommandRefusal> {
+    let rejected = |message: &str| CommandRefusal::Rejected {
+        message: message.to_string(),
+    };
+    match change {
+        GroupChange::Changed | GroupChange::Unchanged => Ok(()),
+        GroupChange::Conflict => Err(rejected(
+            "The thread group changed. Review its membership and try again.",
+        )),
+        GroupChange::Disabled => Err(rejected(
+            "Thread groups is off for you. Turn it on in Settings → Labs.",
+        )),
+        GroupChange::NotFollowed => Err(CommandRefusal::NotWritable {
+            task_id: task_id.to_string(),
+        }),
     }
 }

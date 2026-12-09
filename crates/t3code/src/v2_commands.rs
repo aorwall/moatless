@@ -72,6 +72,7 @@ pub(crate) fn translate(command: &Value) -> Result<Translated, CommandRefusal> {
         | "thread.unpin"
         | "thread.pin.reorder"
         | "thread.active.reorder"
+        | "thread.group.set"
         | "thread.follow"
         | "thread.unfollow"
         | "thread.visibility.set"

@@ -6,6 +6,8 @@ use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use sqlx::AssertSqlSafe;
 
+use super::group::{GroupChange, GroupExpectation, TaskGroup};
+use super::group_dao;
 use super::models::{
     CheckoutMode, SandboxIntentView, SandboxPlacement, Task, TaskFilter, TaskPatch, TaskStatus,
     Visibility,
@@ -273,6 +275,26 @@ pub(crate) trait TaskDao: Send + Sync {
     /// Unpin, dropping the pinned slot with the pin.
     async fn unpin_task(&self, user_id: &str, task_id: &str) -> Result<(), sqlx::Error>;
 
+    /// Put `task_id` in `group`, or ungroup it with `None`, on `user_id`'s
+    /// follow, unless its group is no longer the one `expected` names.
+    async fn set_task_group(
+        &self,
+        user_id: &str,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    ) -> Result<GroupChange, sqlx::Error>;
+
+    /// Put `task_id` in `parent_task_id`'s group on `user_id`'s follows, or in
+    /// a new one named after the parent that the parent joins too. `None` when
+    /// the setting is off, either follow is missing, or the Task is grouped.
+    async fn group_with_parent(
+        &self,
+        user_id: &str,
+        task_id: &str,
+        parent_task_id: &str,
+    ) -> Result<Option<TaskGroup>, sqlx::Error>;
+
     /// Set the fractional-index key `user_id`'s `slot` block sorts by.
     async fn set_order_key(
         &self,
@@ -508,7 +530,7 @@ impl TaskDao for PgTaskDao {
         let did_delete = deleted.is_some();
         if did_delete {
             crate::conversation::dao::delete_task(&mut tx, task_id).await?;
-            record_deletion(&mut tx, task_id, &parents).await?;
+            super::removal_dao::record_deletion(&mut tx, task_id, &parents).await?;
         }
         tx.commit().await?;
         Ok(did_delete)
@@ -594,7 +616,7 @@ impl TaskDao for PgTaskDao {
             .execute(&mut *tx)
             .await?;
 
-        record_deletion(&mut tx, &deleted_task_id, &parents).await?;
+        super::removal_dao::record_deletion(&mut tx, &deleted_task_id, &parents).await?;
         tx.commit().await?;
         Ok(true)
     }
@@ -1071,7 +1093,7 @@ impl TaskDao for PgTaskDao {
             // The record outlives the Task it names — `task_listing_changes`
             // has no foreign key so a deletion stays replayable: a watching
             // client re-reads this id, finds nothing, and drops its row.
-            record_deletion(&mut tx, &deleted_task_id, &parents).await?;
+            super::removal_dao::record_deletion(&mut tx, &deleted_task_id, &parents).await?;
         }
         tx.commit().await?;
         Ok(did_delete)
@@ -1500,6 +1522,25 @@ impl TaskDao for PgTaskDao {
         pin_dao::unpin(&self.pool, user_id, task_id).await
     }
 
+    async fn set_task_group(
+        &self,
+        user_id: &str,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    ) -> Result<GroupChange, sqlx::Error> {
+        group_dao::set_group(&self.pool, user_id, task_id, group.as_ref(), &expected).await
+    }
+
+    async fn group_with_parent(
+        &self,
+        user_id: &str,
+        task_id: &str,
+        parent_task_id: &str,
+    ) -> Result<Option<TaskGroup>, sqlx::Error> {
+        group_dao::group_with_parent(&self.pool, user_id, task_id, parent_task_id).await
+    }
+
     async fn set_order_key(
         &self,
         user_id: &str,
@@ -1542,21 +1583,6 @@ impl TaskDao for PgTaskDao {
 }
 
 pub(crate) use super::settle_dao::clear_settled_for_all_followers;
-
-/// Record a deleted Task on the listing feed, and each of its `parents` (read
-/// before the delete) so their child counts and Waiting state are re-read.
-/// Last in the transaction, per `record_change`'s rule.
-async fn record_deletion(
-    tx: &mut sqlx::PgConnection,
-    task_id: &str,
-    parents: &[String],
-) -> Result<(), sqlx::Error> {
-    moatless_core::change_feed::listing::record_change(tx, task_id).await?;
-    for parent in parents {
-        moatless_core::change_feed::listing::record_change(tx, parent).await?;
-    }
-    Ok(())
-}
 
 /// The store over a pool. Every fixture in [`crate::task::test_support`] builds
 /// on it.

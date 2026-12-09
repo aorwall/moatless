@@ -102,7 +102,8 @@ fn allowed(consumer: &str, table: &str, write: bool) -> bool {
             && !write)
         // The Task listing is one statement: a row's Binding pull requests,
         // owner name and running commands are joins in it, not reads
-        // through `loops`, `identity` or `sandbox-control`.
+        // through `loops`, `identity` or `sandbox-control`. `group_dao` reads
+        // the viewer's `threadGroupsEnabled` in the transaction it gates.
         || (consumer == "moatless-tasks"
             && matches!(
                 table,

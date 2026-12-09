@@ -302,6 +302,7 @@ fn pin_and_order_keys_are_null_when_unset() {
         "pinOrderKey",
         "activeOrderKey",
         "autoSettleDisabledAt",
+        "group",
     ] {
         assert_eq!(thread[key], Value::Null, "{key}");
     }
@@ -324,6 +325,19 @@ fn a_row_carries_the_viewers_pin_and_order_keys() {
     );
     assert_eq!(thread["pinOrderKey"], json!("a0"));
     assert_eq!(thread["activeOrderKey"], json!("Zz"));
+}
+
+#[test]
+fn a_row_carries_the_viewers_thread_group() {
+    let conversation = Conversation {
+        group_id: Some("g-1".to_string()),
+        group_name: Some("Billing".to_string()),
+        ..running_conversation("task-a", "ws-a")
+    };
+    assert_eq!(
+        one_thread(&conversation)["group"],
+        json!({ "id": "g-1", "name": "Billing" })
+    );
 }
 
 /// The contract types a key as a trimmed non-empty string, and one that fails

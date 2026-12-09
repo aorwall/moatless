@@ -1,7 +1,7 @@
 //! Unit tests for the pure translations: a binding's pull request, a refusal's
 //! shape, and which agent a thread created from T3 runs.
 
-use super::commands::{create_refusal, default_agent_for, free_thread_id};
+use super::commands::{create_refusal, default_agent_for, free_thread_id, group_refusal};
 use super::pull_request_reviews::review_error;
 use moatless_ports::source_control::SourceControlError;
 use moatless_t3code::ports::{CommandRefusal, PullRequestError};
@@ -161,6 +161,23 @@ fn an_unclassified_failure_says_nothing_about_itself() {
     assert!(matches!(
         refusal,
         CommandRefusal::Failed { message } if message == "The action could not be completed."
+    ));
+}
+
+#[test]
+fn a_group_change_that_did_not_land_says_why() {
+    use moatless_tasks::task::group::GroupChange;
+    assert!(group_refusal("t", GroupChange::Changed).is_ok());
+    assert!(group_refusal("t", GroupChange::Unchanged).is_ok());
+    let message = |change| match group_refusal("t", change) {
+        Err(CommandRefusal::Rejected { message }) => message,
+        other => panic!("{other:?}"),
+    };
+    assert!(message(GroupChange::Conflict).contains("changed"));
+    assert!(message(GroupChange::Disabled).contains("Settings → Labs"));
+    assert!(matches!(
+        group_refusal("t", GroupChange::NotFollowed),
+        Err(CommandRefusal::NotWritable { task_id }) if task_id == "t"
     ));
 }
 

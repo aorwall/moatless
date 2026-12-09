@@ -580,7 +580,7 @@ impl TaskCreationService {
         // A Task whose brief didn't persist has no second chance to deliver
         // it, so create fails rather than provisioning one — see
         // [`Self::first_message_failed`] for what it leaves behind.
-        if let Some(first_message) = req.first_message
+        if let Some(first_message) = req.first_message.take()
             && let Err(error) = send_first_message(task_id.clone(), first_message).await
         {
             tracing::warn!(
@@ -628,6 +628,8 @@ impl TaskCreationService {
             ProvisionOutcome::Skipped
         };
 
+        self.group_with_parent(&row, &req).await;
+
         if let Some(events) = &self.events {
             let payload = build_event_payload(row.clone()).await;
             events
@@ -644,6 +646,34 @@ impl TaskCreationService {
             task: row,
             provision,
         })
+    }
+
+    /// Puts a spawned child or a fork that lists as its own thread in its
+    /// parent's group, on the follows of the person it was created for. A side
+    /// chat is shown inside its source, so it joins none. Best-effort: the Task
+    /// exists either way.
+    async fn group_with_parent(&self, row: &Task, req: &NewTaskRequest) {
+        let parent = match (&req.parent, &req.forked_from) {
+            (Some(parent), _) => &parent.parent_task_id,
+            (None, Some(fork)) if !fork.side_chat => &fork.source_task_id,
+            _ => return,
+        };
+        // Only the creator follows a new Task, and a Loop's creator does not.
+        let Some(user_id) = row.created_by.as_deref().filter(|_| row.loop_id.is_none()) else {
+            return;
+        };
+        if let Err(error) = self
+            .tasks
+            .group_with_parent(user_id, &row.task_id, parent)
+            .await
+        {
+            tracing::warn!(
+                task_id = %row.task_id,
+                parent_task_id = %parent,
+                %error,
+                "Failed to put a new task in its parent's thread group"
+            );
+        }
     }
 
     /// Gives the new Task its own repository and its Workspace's, and a fork

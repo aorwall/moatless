@@ -120,6 +120,10 @@ pub struct ListedTask {
     /// When the viewer opted this Task out of auto-settle; `None` while the
     /// reaper may settle it for them.
     pub auto_settle_disabled_at: Option<DateTime<Utc>>,
+    /// The viewer's thread group (`crate::task::group`): both set or both
+    /// `None`.
+    pub group_id: Option<String>,
+    pub group_name: Option<String>,
 
     /// Every GitHub pull request this Task is bound to, primary first.
     ///
@@ -138,6 +142,14 @@ pub struct ListedTask {
 }
 
 impl ListedTask {
+    /// The viewer's thread group for this Task, if they put it in one.
+    pub fn group(&self) -> Option<crate::task::group::TaskGroup> {
+        Some(crate::task::group::TaskGroup::stored(
+            self.group_id.clone()?,
+            self.group_name.clone()?,
+        ))
+    }
+
     /// Persisted intent for this Task's Sandbox.
     pub fn sandbox_desired_state(&self) -> Option<SandboxDesiredState> {
         let raw = self.sandbox_desired_state_raw.as_deref()?;

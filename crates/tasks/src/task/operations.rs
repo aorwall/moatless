@@ -6,6 +6,7 @@ use std::sync::Arc;
 use chrono::{DateTime, Utc};
 
 use super::dao::TaskDao;
+use super::group::{GroupChange, GroupExpectation, TaskGroup};
 use super::models::{SandboxIntentView, Task, TaskFilter, TaskPatch, TaskStatus};
 use super::pin_dao::OrderSlot;
 use crate::record_access::WorkspaceIsolation;
@@ -455,6 +456,19 @@ impl TaskCommands {
     /// See [`TaskDao::unpin_task`].
     pub async fn unpin_task(&self, user_id: &str, task_id: &str) -> Result<(), sqlx::Error> {
         self.store.unpin_task(user_id, task_id).await
+    }
+
+    /// See [`TaskDao::set_task_group`].
+    pub async fn set_task_group(
+        &self,
+        user_id: &str,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    ) -> Result<GroupChange, sqlx::Error> {
+        self.store
+            .set_task_group(user_id, task_id, group, expected)
+            .await
     }
 
     /// See [`TaskDao::set_order_key`].

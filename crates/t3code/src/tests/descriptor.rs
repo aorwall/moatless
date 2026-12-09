@@ -92,6 +92,18 @@ async fn the_descriptor_advertises_thread_follow() {
     );
 }
 
+#[tokio::test]
+async fn the_descriptor_advertises_thread_groups() {
+    let frame = request("1", "server.getConfig", json!({}));
+    let mut connection = connection();
+    let output = connection.exchange(&frame, &state(), &viewer()).await;
+
+    assert_eq!(
+        output.frames[0]["exit"]["value"]["environment"]["capabilities"]["threadGroups"],
+        json!(true)
+    );
+}
+
 /// The sidebar hides its filter entirely when this key is missing, and the
 /// popover behind it is the only control that calls `threads.browse`. Drop the
 /// key and a viewer has the method and no way to reach it.

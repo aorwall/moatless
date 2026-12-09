@@ -747,6 +747,15 @@ mod tests {
         ) -> Result<(), crate::ports::CommandRefusal> {
             unreachable!()
         }
+        async fn set_group(
+            &self,
+            _viewer: &ScopeContext,
+            _task_id: &str,
+            _group: Option<moatless_tasks::task::group::TaskGroup>,
+            _expected: moatless_tasks::task::group::GroupExpectation,
+        ) -> Result<(), crate::ports::CommandRefusal> {
+            unreachable!()
+        }
         async fn watch_pull_request(
             &self,
             _viewer: &ScopeContext,

@@ -854,6 +854,15 @@ impl ports::ThreadCommandSink for UnreachableCommands {
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file changes per-viewer thread state")
     }
+    async fn set_group(
+        &self,
+        _viewer: &ScopeContext,
+        _task_id: &str,
+        _group: Option<moatless_tasks::task::group::TaskGroup>,
+        _expected: moatless_tasks::task::group::GroupExpectation,
+    ) -> Result<(), ports::CommandRefusal> {
+        unreachable!("no test in this file changes per-viewer thread state")
+    }
     async fn watch_pull_request(
         &self,
         _viewer: &ScopeContext,

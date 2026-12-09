@@ -28,6 +28,7 @@ use super::ports::{
 use super::providers;
 use crate::message_context::inline_message_text;
 use crate::skills;
+use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
 use moatless_types::activity as mapping;
 use moatless_types::agent::{AgentMode, Harness};
 use moatless_types::task::Visibility;
@@ -187,6 +188,15 @@ pub async fn dispatch(
                 .set_active_order_key(viewer, thread_id(command)?, order_key)
                 .await?;
         }
+        "thread.group.set" => {
+            let GroupExpectation::Was(group) = group_field(command, "group")? else {
+                return Err(missing("group"));
+            };
+            let expected = group_field(command, "expectedGroup")?;
+            ctx.sink
+                .set_group(viewer, thread_id(command)?, group, expected)
+                .await?;
+        }
         "thread.visibility.set" => {
             let visibility = command
                 .get("visibility")
@@ -302,6 +312,7 @@ async fn turn_start(
     command: &Value,
 ) -> Result<(), CommandRefusal> {
     let task_id = thread_id(command)?.to_string();
+    let created_id = task_id.clone();
     let message = command.get("message").ok_or_else(|| missing("message"))?;
     let text = inline_message_text(
         message
@@ -339,9 +350,9 @@ async fn turn_start(
             .ok_or_else(|| missing("bootstrap.createThread.projectId"))?
             .to_string();
         let skills = activated_skills(ctx, viewer, &workspace_id, &text).await;
+        let group = launch_group(create)?;
 
-        return ctx
-            .sink
+        ctx.sink
             .create_thread(
                 viewer,
                 NewThread {
@@ -367,7 +378,9 @@ async fn turn_start(
                     provision: false,
                 },
             )
-            .await;
+            .await?;
+        join_launch_group(ctx, viewer, &created_id, group).await;
+        return Ok(());
     }
 
     // An archived thread is accepted: the send reopens it
@@ -607,12 +620,14 @@ async fn create_thread(
     let agents = ctx.agents.list(viewer).await;
     let instance = selected_instance(command).unwrap_or(providers::CLAUDE_INSTANCE.to_string());
     let model = translate_model(&agents, &instance, command)?;
+    let task_id = thread_id(command)?.to_string();
+    let group = launch_group(command)?;
 
     ctx.sink
         .create_thread(
             viewer,
             NewThread {
-                task_id: thread_id(command)?.to_string(),
+                task_id: task_id.clone(),
                 workspace_id: command
                     .get("projectId")
                     .and_then(Value::as_str)
@@ -628,7 +643,30 @@ async fn create_thread(
                     .unwrap_or(false),
             },
         )
+        .await?;
+    join_launch_group(ctx, viewer, &task_id, group).await;
+    Ok(())
+}
+
+/// Puts a thread just created in the group its draft was started in. The
+/// thread exists either way, so a refusal is logged rather than returned: the
+/// viewer turned groups off, or the follow the create writes is missing.
+async fn join_launch_group(
+    ctx: &CommandContext<'_>,
+    viewer: &ScopeContext,
+    task_id: &str,
+    group: Option<TaskGroup>,
+) {
+    let Some(group) = group else {
+        return;
+    };
+    if let Err(refusal) = ctx
+        .sink
+        .set_group(viewer, task_id, Some(group), GroupExpectation::Was(None))
         .await
+    {
+        warn!(task_id, reason = %refusal.message(), "T3 launch could not join its thread group");
+    }
 }
 
 /// Branches a new Thread off an existing one at one of its completed turns.
@@ -1273,6 +1311,36 @@ fn thread_id(command: &Value) -> Result<&str, CommandRefusal> {
         .get("threadId")
         .and_then(Value::as_str)
         .ok_or_else(|| missing("threadId"))
+}
+
+/// The optional `group` a new thread starts in.
+fn launch_group(command: &Value) -> Result<Option<TaskGroup>, CommandRefusal> {
+    match group_field(command, "group")? {
+        GroupExpectation::Was(group) => Ok(group),
+        GroupExpectation::Any => Ok(None),
+    }
+}
+
+/// A `ThreadGroup` field: `Any` when absent, `Was(None)` when null.
+fn group_field(command: &Value, field: &str) -> Result<GroupExpectation, CommandRefusal> {
+    let Some(value) = command.get(field) else {
+        return Ok(GroupExpectation::Any);
+    };
+    if value.is_null() {
+        return Ok(GroupExpectation::Was(None));
+    }
+    let id = value.get("id").and_then(Value::as_str);
+    let name = value.get("name").and_then(Value::as_str);
+    let (Some(id), Some(name)) = (id, name) else {
+        return Err(CommandRefusal::Rejected {
+            message: format!("`{field}` needs an `id` and a `name`."),
+        });
+    };
+    TaskGroup::new(id, name)
+        .map(|group| GroupExpectation::Was(Some(group)))
+        .map_err(|error| CommandRefusal::Rejected {
+            message: format!("`{field}`: {error}."),
+        })
 }
 
 fn missing(field: &str) -> CommandRefusal {

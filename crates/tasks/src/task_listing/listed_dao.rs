@@ -328,7 +328,7 @@ pub(super) fn statement(
                listed AS MATERIALIZED (
                    SELECT t.*, tf.settled_override, tf.settled_at, tf.snoozed_until, tf.snoozed_at,
                           tf.pinned_at, tf.pin_order_key, tf.active_order_key,
-                          tf.auto_settle_disabled_at
+                          tf.auto_settle_disabled_at, tf.group_id, tf.group_name
                    FROM picked
                    JOIN tasks t ON t.task_id = picked.task_id
                    LEFT JOIN task_follows tf
@@ -376,6 +376,8 @@ pub(super) fn statement(
                    t.pin_order_key,
                    t.active_order_key,
                    t.auto_settle_disabled_at,
+                   t.group_id,
+                   t.group_name,
                    COALESCE(pr.pull_requests, '[]'::jsonb) AS pull_requests,
                    COALESCE(issue.issues, '[]'::jsonb) AS issues,
                    COALESCE(tagged.names, '[]'::jsonb) AS tags,

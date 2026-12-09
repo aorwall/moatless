@@ -136,6 +136,11 @@ pub(super) enum Call {
         task_id: String,
         order_key: String,
     },
+    SetGroup {
+        task_id: String,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    },
     WatchPullRequest {
         task_id: String,
         repository: String,
@@ -461,6 +466,20 @@ impl ThreadCommandSink for RecordingSink {
         });
         Ok(())
     }
+    async fn set_group(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
+    ) -> Result<(), CommandRefusal> {
+        self.0.lock().unwrap().push(Call::SetGroup {
+            task_id: task_id.to_string(),
+            group,
+            expected,
+        });
+        Ok(())
+    }
     async fn set_visibility(
         &self,
         _viewer: &ScopeContext,
@@ -728,6 +747,8 @@ pub(super) fn conversation(agent_profile: AgentProfile) -> Conversation {
         pin_order_key: None,
         active_order_key: None,
         auto_settle_disabled_at: None,
+        group_id: None,
+        group_name: None,
         pull_requests: None,
         issues: None,
         tags: Vec::new(),

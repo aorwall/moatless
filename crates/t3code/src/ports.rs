@@ -7,6 +7,7 @@
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use moatless_api_schemas::agent::AgentDescriptor;
+use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::issue_tracker::{
     CreatedIssue, IssueAssigneeCandidate, IssueCandidates, IssueCommentPage, IssueDetail,
@@ -1045,6 +1046,18 @@ pub trait ThreadCommandSink: Send + Sync {
         viewer: &ScopeContext,
         task_id: &str,
         order_key: String,
+    ) -> Result<(), CommandRefusal>;
+
+    /// Put this thread in `group`, or take it out of its group with `None`,
+    /// in the viewer's own listing. `expected`, when given, is the group the
+    /// client saw; a thread in another one is refused. Refused while the
+    /// viewer's `threadGroupsEnabled` is off.
+    async fn set_group(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        group: Option<TaskGroup>,
+        expected: GroupExpectation,
     ) -> Result<(), CommandRefusal>;
 
     async fn answer_question(
