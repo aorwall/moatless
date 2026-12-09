@@ -173,24 +173,24 @@ fn refuse(named_by: &str, reason: String) -> AccessCompileError {
     AccessCompileError::Refused(format!("{named_by}: {reason}"))
 }
 
-/// Compile and store the access of every Task created before access was
-/// compiled, closed ones too. Idempotent, and one replica at a time runs it.
+/// Compile the access of every open Task again from today's config, and of
+/// every Task with none. One replica at a time runs it, at each start: a
+/// config change here is always a restart, so nothing detects one.
 pub(crate) async fn backfill(compiler: PolicyCompiler) {
     match compiler.accesses.backfill(&compiler).await {
         Ok(Some(done)) if done.refused > 0 => tracing::warn!(
             stored = done.stored,
+            changed = done.changed,
+            cleared = done.cleared,
             refused = done.refused,
-            recompiled = done.recompiled,
-            "Compiled the Task access of tasks; refused ones keep their Workspace's profile"
+            "Compiled the Task access of tasks; refused open ones are cleared and read their Workspace's profile"
         ),
-        Ok(Some(done)) if done.stored + done.recompiled > 0 => {
-            tracing::info!(
-                stored = done.stored,
-                recompiled = done.recompiled,
-                "Compiled the Task access of tasks"
-            );
-        }
-        Ok(_) => {}
+        Ok(Some(done)) => tracing::info!(
+            stored = done.stored,
+            changed = done.changed,
+            "Compiled the Task access of tasks"
+        ),
+        Ok(None) => {}
         Err(error) => {
             tracing::warn!(%error, "Task access backfill failed; it reruns at the next start");
         }

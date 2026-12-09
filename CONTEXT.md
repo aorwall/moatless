@@ -824,9 +824,11 @@ _Avoid_: calling it a user secret scoped to a Task; it has no owner.
 
 **Task access**:
 What one task may do, as a value `moatless_access::decide` reads: each gate
-maps a request to an **Operation** and asks it. Task creation compiles it once,
+maps a request to an **Operation** and asks it. Task creation compiles it
 as the meet of every **Access policy** the Task meets, its parent's stored
-access included, and stores it in `tasks.access`. A child runs only on a
+access included, and stores it in `tasks.access`. Every backend start compiles
+each open Task's again from today's sources, parents first, and clears one it
+now refuses; a closed Task keeps its own. A child runs only on a
 profile its parent's `profiles` allows, so a sealed Task cannot hand work to
 a trusted zone; creation refuses any other with a `403`. A gate reads the stored value of the Sandbox's founding Task,
 else the Workspace's profile. It is `sealed` when its

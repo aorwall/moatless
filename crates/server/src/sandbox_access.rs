@@ -32,8 +32,9 @@ pub(crate) struct SandboxAccesses {
     /// Compiles a stored access that no longer reads again, on first read.
     compiler: Arc<dyn AccessCompiler>,
     /// `sandbox_id` to its founding Task's stored access, the row keyed by
-    /// the same id. Never stale: that row's access is written once and never
-    /// changes, so only a found value is cached.
+    /// the same id. Only a found value is cached; a stored access changes
+    /// only at a backend start (`TaskAccesses::backfill`), and a config
+    /// change restarts every replica, emptying this.
     compiled: Cache<String, TaskAccess>,
 }
 
