@@ -80,7 +80,7 @@ When a replacement monitor starts with an empty conversation, it adopts the open
 
 ### Investigate, then decide
 
-The investigation is read-only and lasts about 10 minutes. It is enough to name the cause and the owning repository. The monitor queries Prometheus and Loki through the sandbox's Grafana service proxy and uses read-only `kubectl` commands in the deployment's namespace. It filters every query on that namespace, because the same datasources can carry other products and environments.
+The investigation is read-only and lasts about 10 minutes. It is enough to name the cause and the owning repository. The monitor queries Prometheus and Loki through the zone's Grafana route and uses read-only `kubectl` commands in the deployment's namespace. It filters every query on that namespace, because the same datasources can carry other products and environments.
 
 The skill's alert catalog lists each expected rule, what it means, where to look first and which repository usually owns the fix. The monitor writes down what it observed, with numbers and times, apart from what it infers. That text becomes both the Slack reply and the child's brief.
 
