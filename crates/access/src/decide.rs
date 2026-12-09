@@ -2,7 +2,9 @@
 
 use crate::access::TaskAccess;
 use crate::lever::Names;
-use crate::operation::{MemoryScope, Operation, Place, SecretScope, SourceControlProxy, Target};
+use crate::operation::{
+    Area, MemoryScope, Operation, Place, SecretScope, SourceControlProxy, TaskClass,
+};
 
 /// The `tracing` target every gate writes its decision-log line to: one line
 /// per decision, with the gate, sandbox, task, access, operation and verdict.
@@ -120,11 +122,9 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::ThirdPartyModels,
             "a sealed task sends no text to an outside model provider",
         ),
-        // No `ReadTask(Other)` arm: the data gate reads a Sealed task the Trusted
-        // Tasks and those Sealed on its profile, which a route cannot tell apart.
-        Operation::DriveTask(Target::Other) => {
-            refused(Lever::TaskWrites, "a sealed task drives only its own task")
-        }
+        // No `ReadTask(Other)` or `DriveTask(Other)` arm: a route cannot tell
+        // the target's class. The data gate decides a read, and the caller
+        // passes a drive's target to `decide_at` as `Place::Task`.
         Operation::CreateTask => refused(Lever::Delegate, "a sealed task creates no task"),
         Operation::Handoff => refused(
             Lever::Delegate,
@@ -138,6 +138,12 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::Memory,
             "a sealed task reaches only its own task's and Loop's memory",
         ),
+        // Repositories it clones anyway: the list flows into the zone, as a
+        // Trusted task's answers do. A write would change what others clone.
+        Operation::Deployment {
+            area: Area::Repositories,
+            write: false,
+        } => Ok(Permit { operation }),
         Operation::Deployment { .. } => refused(
             Lever::Records,
             "a sealed task reaches no record outside its own task",
@@ -178,8 +184,31 @@ pub fn decide_at(
         }
         Place::PullRequest { own: false } if access.sealed.is_some() => refused(
             Lever::SourceControlProxies,
-            "a sealed task writes only to a pull request bound to it",
+            "a sealed task reads and writes only a pull request bound to it",
         ),
+        Place::Branch {
+            default: false,
+            own: false,
+        } if access.sealed.is_some() => refused(
+            Lever::SourceControlProxies,
+            "a sealed task fetches only the default branch and the branches it pushed",
+        ),
+        Place::Repository { registered: false } if access.sealed.is_some() => refused(
+            Lever::SourceControlProxies,
+            "a sealed task reaches only registered repositories",
+        ),
+        Place::Task(class) if access.sealed.is_some() => {
+            let same = matches!((class, access.sealed_profile()),
+                (TaskClass::Sealed(target), Some(own)) if !own.is_empty() && target == own);
+            if same {
+                Ok(permit)
+            } else {
+                refused(
+                    Lever::TaskWrites,
+                    "a sealed task drives only its own task and tasks sealed on its profile",
+                )
+            }
+        }
         _ => Ok(permit),
     }
 }
@@ -189,7 +218,7 @@ mod tests {
     use super::*;
     use crate::access::Profile;
     use crate::lever::{LeverKey, Value};
-    use crate::operation::{Area, SourceControlCapability};
+    use crate::operation::{SourceControlCapability, Target};
 
     fn sealed(services: bool) -> TaskAccess {
         TaskAccess::of_profile(Some(Profile {
@@ -317,7 +346,6 @@ mod tests {
             O::SourceControl(_) | O::SourceControlWrite(_) => Some(Lever::SourceControlProxies),
             O::ServiceProxy if !services => Some(Lever::ServiceProxies),
             O::ThirdPartyModel => Some(Lever::ThirdPartyModels),
-            O::DriveTask(Target::Other) => Some(Lever::TaskWrites),
             O::CreateTask => Some(Lever::Delegate),
             O::DirectMessage => Some(Lever::DirectMessages),
             O::Linear { .. } => Some(Lever::Linear),
@@ -331,6 +359,10 @@ mod tests {
                     | MemoryScope::Global,
                 ..
             } => Some(Lever::Memory),
+            O::Deployment {
+                area: Area::Repositories,
+                write: false,
+            } => None,
             O::Deployment { .. } => Some(Lever::Records),
             O::Credential => Some(Lever::Credentials),
             O::Secret(SecretScope::User | SecretScope::Team) => Some(Lever::Secrets),
@@ -338,14 +370,14 @@ mod tests {
             | O::ServiceProxy
             | O::Model
             | O::ReadTask(_)
-            | O::DriveTask(Target::Own)
+            | O::DriveTask(_)
             | O::AnswerMessage
             | O::Memory { .. } => None,
         }
     }
 
     #[test]
-    fn a_sealed_task_reaches_only_itself_its_model_and_its_listed_services() {
+    fn a_sealed_task_reaches_only_itself_its_model_its_listed_services_and_the_repositories() {
         for services in [false, true] {
             let access = sealed(services);
             for operation in every_operation() {
@@ -489,6 +521,97 @@ mod tests {
             Some(Lever::SourceControlProxies),
             "a policy that leaves out sourceControl lets a sealed task push nothing"
         );
+    }
+
+    #[test]
+    fn a_sealed_task_drives_only_tasks_sealed_on_its_profile() {
+        let drive = Operation::DriveTask(Target::Other);
+        let on = |access: &TaskAccess, class| {
+            decide_at(access, drive, Place::Task(class))
+                .err()
+                .map(|r| r.lever)
+        };
+        let sealed = sealed(true);
+        assert_eq!(on(&sealed, TaskClass::Sealed("prod-observability")), None);
+        for class in [
+            TaskClass::Trusted,
+            TaskClass::Sealed("sealed-test"),
+            TaskClass::Unknown,
+        ] {
+            assert_eq!(on(&sealed, class), Some(Lever::TaskWrites), "{class:?}");
+        }
+        assert_eq!(
+            on(&open_profile(), TaskClass::Sealed("prod-observability")),
+            None,
+            "a trusted task's drive is the write rules' to decide"
+        );
+    }
+
+    #[test]
+    fn a_sealed_task_fetches_only_registered_repositories_their_default_branch_and_its_own() {
+        let access = TaskAccess::of_profile(Some(Profile {
+            name: "prod-observability",
+            sealed: true,
+            services: true,
+            source_control: &[SourceControlProxy::Git, SourceControlProxy::PullRequests],
+        }));
+        let fetch = Operation::SourceControl(SourceControlProxy::Git);
+        let at =
+            |access: &TaskAccess, place| decide_at(access, fetch, place).err().map(|r| r.lever);
+        let branch = |default, own| Place::Branch { default, own };
+        assert_eq!(at(&access, branch(true, false)), None, "the default branch");
+        assert_eq!(at(&access, branch(false, true)), None, "its own branch");
+        assert_eq!(
+            at(&access, branch(false, false)),
+            Some(Lever::SourceControlProxies),
+            "somebody else's branch"
+        );
+        assert_eq!(at(&access, Place::Repository { registered: true }), None);
+        assert_eq!(
+            at(&access, Place::Repository { registered: false }),
+            Some(Lever::SourceControlProxies)
+        );
+        assert_eq!(at(&open_profile(), branch(false, false)), None);
+        assert_eq!(
+            at(&open_profile(), Place::Repository { registered: false }),
+            None
+        );
+    }
+
+    #[test]
+    fn a_sealed_task_reads_only_its_own_pull_requests() {
+        let access = TaskAccess::of_profile(Some(Profile {
+            name: "prod-observability",
+            sealed: true,
+            services: true,
+            source_control: &[SourceControlProxy::PullRequests],
+        }));
+        let read = Operation::SourceControl(SourceControlProxy::PullRequests);
+        let at = |access: &TaskAccess, own| {
+            decide_at(access, read, Place::PullRequest { own })
+                .err()
+                .map(|r| r.lever)
+        };
+        assert_eq!(at(&access, true), None);
+        assert_eq!(at(&access, false), Some(Lever::SourceControlProxies));
+        assert_eq!(at(&open_profile(), false), None);
+    }
+
+    #[test]
+    fn a_sealed_task_reads_the_repositories_and_writes_none() {
+        let refused = |write| {
+            decide(
+                &sealed(true),
+                Operation::Deployment {
+                    area: Area::Repositories,
+                    write,
+                },
+            )
+            .err()
+            .map(|r| r.lever)
+        };
+        assert_eq!(refused(false), None);
+        assert_eq!(refused(true), Some(Lever::Records));
     }
 
     fn with(mut access: TaskAccess, key: LeverKey, raw: serde_json::Value) -> TaskAccess {

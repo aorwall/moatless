@@ -13,6 +13,7 @@ use tracing::{info, warn};
 
 use crate::git_proxy::body::WatchedBody;
 use crate::git_proxy::push_watch::PushWatch;
+use crate::git_proxy::sealed_fetch;
 use crate::git_proxy::service::{GitProxy, GitProxyError, Upstream};
 use crate::proxy::forward::basic_password;
 use crate::source_control_policy::push::{self, Commands, Parsed};
@@ -290,7 +291,14 @@ async fn service_rpc(
         Err(error) => return error.into_response(),
     };
     let (body, commands, watch) = match service {
-        GitService::UploadPack => (body, None, None),
+        GitService::UploadPack => match proxy.sealed(&upstream.sandbox_id).await {
+            Some(access) => (
+                check_sealed_fetch(proxy, &upstream, &access, headers, body).await,
+                None,
+                None,
+            ),
+            None => (body, None, None),
+        },
         GitService::ReceivePack => match check_push(proxy, &upstream, headers, body).await {
             Ok((body, commands)) => {
                 let moves = commands
@@ -428,6 +436,66 @@ async fn check_push(
         )
             .into_response(),
     }))
+}
+
+/// The most of a Sealed fetch request read for its wants; past it the
+/// request goes on unchecked, with a warning.
+const FETCH_REQUEST_LIMIT: usize = 1024 * 1024;
+
+/// Reads a Sealed caller's fetch request for the branches it wants and logs
+/// them ([`GitProxy::log_sealed_fetch`]), then replays it whole.
+async fn check_sealed_fetch(
+    proxy: &GitProxy,
+    upstream: &Upstream,
+    access: &moatless_access::TaskAccess,
+    headers: &HeaderMap,
+    body: Body,
+) -> Body {
+    let mut stream = body.into_data_stream();
+    let mut buf = Vec::new();
+    let mut ended = false;
+    while buf.len() <= FETCH_REQUEST_LIMIT {
+        match stream.next().await {
+            Some(Ok(chunk)) => buf.extend_from_slice(&chunk),
+            Some(Err(error)) => {
+                warn!(%error, "A Sealed fetch request failed while it was read");
+                break;
+            }
+            None => {
+                ended = true;
+                break;
+            }
+        }
+    }
+    let gzip = headers
+        .get(header::CONTENT_ENCODING)
+        .is_some_and(|v| v.as_bytes() == b"gzip");
+    let wants = if !ended {
+        warn!(host = %upstream.host, "A Sealed fetch request is too long to check its wants");
+        None
+    } else if gzip {
+        // Capped: a small gzip body inflates about 1000:1.
+        let mut plain = Vec::new();
+        let inflated = flate2::read::GzDecoder::new(&buf[..]);
+        let limit = FETCH_REQUEST_LIMIT as u64 + 1;
+        std::io::Read::read_to_end(&mut std::io::Read::take(inflated, limit), &mut plain)
+            .ok()
+            .filter(|_| plain.len() <= FETCH_REQUEST_LIMIT)
+            .and_then(|_| sealed_fetch::wants(&plain))
+    } else {
+        sealed_fetch::wants(&buf)
+    };
+    if let Some(wants) = wants.filter(|w| !w.oids.is_empty() || !w.refs.is_empty())
+        && proxy
+            .first_round(&wants.key(&format!(
+                "{} {}/{}",
+                upstream.sandbox_id, upstream.host, upstream.path
+            )))
+            .await
+    {
+        proxy.log_sealed_fetch(upstream, access, &wants).await;
+    }
+    Body::from_stream(futures::stream::once(async move { Ok(Bytes::from(buf)) }).chain(stream))
 }
 
 async fn resolve(

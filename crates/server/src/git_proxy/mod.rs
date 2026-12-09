@@ -13,6 +13,7 @@ mod e2e_tests;
 mod handlers;
 mod push_watch;
 mod routes;
+mod sealed_fetch;
 mod service;
 
 pub use routes::git_proxy_router;

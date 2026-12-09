@@ -59,10 +59,28 @@ pub enum Place<'a> {
     LinearTeam(&'a str),
     /// A Slack channel, by name; `shared` for a Slack Connect channel.
     SlackChannel { name: &'a str, shared: bool },
-    /// A pull request, or a GitHub issue, a write lands on; `own` when an
-    /// active Binding joins it to the caller's task, as opening it through
-    /// `moat pr create` does.
+    /// A pull request, or a GitHub issue, a read or write lands on; `own`
+    /// when an active Binding joins it to the caller's task, as opening it
+    /// through `moat pr create` does.
     PullRequest { own: bool },
+    /// A branch a fetch wants: `default` is the one the host's `HEAD` names,
+    /// `own` one whose tip is a commit the caller's task pushed.
+    Branch { default: bool, own: bool },
+    /// The repository a git request names; `registered` when it is a
+    /// Moatless repository row.
+    Repository { registered: bool },
+    /// Another task an operation names, by the class its stored access has.
+    Task(TaskClass<'a>),
+}
+
+/// The isolation class of a task an operation names.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TaskClass<'a> {
+    Trusted,
+    /// Sealed on the profile it names.
+    Sealed(&'a str),
+    /// Its access could not be read, or names no profile.
+    Unknown,
 }
 
 /// Which task an operation on a task names.

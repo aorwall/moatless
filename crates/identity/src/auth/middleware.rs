@@ -23,7 +23,7 @@ use super::jwt;
 use super::sessions as session;
 use super::sessions::SessionDao;
 use super::users_dao::UserDao;
-use moatless_access::DECISION_LOG;
+use moatless_access::{DECISION_LOG, Operation, Place, Target, TaskClass};
 use moatless_api_schemas::error::ErrorBody;
 use moatless_core::config::Config;
 use moatless_core::decision_log::Decision;
@@ -536,13 +536,18 @@ async fn decide_sandbox_request(
     };
     let members = member_tasks(reader, sandbox_id, [lookups.task, message_task.as_deref()]).await;
     let own = |task: &str| task == sandbox_id || members.iter().any(|member| member == task);
-    let facts = super::sandbox_routes::Facts {
-        query,
-        body,
-        message_task: message_task.as_deref(),
-        own: &own,
+    // A block: `Facts` holds a `&dyn Fn`, which is not `Send`, so it must not
+    // live across the drive target's await below.
+    let named = {
+        let facts = super::sandbox_routes::Facts {
+            query,
+            body,
+            message_task: message_task.as_deref(),
+            own: &own,
+        };
+        super::sandbox_routes::operation(method, path, &facts)
     };
-    let Some(operation) = super::sandbox_routes::operation(method, path, &facts) else {
+    let Some(operation) = named else {
         // No entry: a sealed task is refused it, rather than slip past as some
         // area; an open one keeps today's access control.
         if access.is_sealed() {
@@ -561,17 +566,43 @@ async fn decide_sandbox_request(
         let sealed = access.is_sealed();
         return Some((access, sealed));
     };
-    let verdict = moatless_access::decide(&access, operation);
-    Decision {
+    let drive_target = lookups
+        .task
+        .filter(|task| !own(task))
+        .or(message_task.as_deref());
+    let decision = Decision {
         gate: "rest",
         sandbox_id,
         task_id: Some(sandbox_id),
         access: &access,
         operation,
-    }
-    .record(&verdict, false);
+    };
+    let verdict = if operation == Operation::DriveTask(Target::Other) && access.is_sealed() {
+        let target = match drive_target {
+            Some(task) => reader.access(task).await.ok(),
+            None => None,
+        };
+        let place = Place::Task(target.as_ref().map_or(TaskClass::Unknown, task_class));
+        let verdict = moatless_access::decide_at(&access, operation, place);
+        decision.record_at(&format!("{place:?}"), &verdict, false);
+        verdict
+    } else {
+        let verdict = moatless_access::decide(&access, operation);
+        decision.record(&verdict, false);
+        verdict
+    };
     let refused = verdict.is_err();
     Some((access, refused))
+}
+
+/// The class a task whose stored access is `access` has; a Sealed one with
+/// no profile is `Unknown`, as `moatless_core::clearance::isolation_of` says.
+fn task_class(access: &moatless_access::TaskAccess) -> TaskClass<'_> {
+    match access.sealed_profile() {
+        None => TaskClass::Trusted,
+        Some(moatless_types::access_control::UNRESOLVED_PROFILE) => TaskClass::Unknown,
+        Some(profile) => TaskClass::Sealed(profile),
+    }
 }
 
 /// The Member tasks of `sandbox_id`, read only when one of `named` is a task
@@ -897,7 +928,13 @@ mod tests {
                     services: false,
                     source_control: &[],
                 }))),
-                "sb-open" => Ok(TaskAccess::of_profile(None)),
+                "sb-open" | "t-trusted" => Ok(TaskAccess::of_profile(None)),
+                "t-same" | "t-other" => Ok(TaskAccess::of_profile(Some(Profile {
+                    name: if sandbox_id == "t-same" { "p" } else { "q" },
+                    sealed: true,
+                    services: false,
+                    source_control: &[],
+                }))),
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
             }
         }
@@ -1010,6 +1047,22 @@ mod tests {
             decide(&Method::POST, "/api/v1/messages/gone/reactions").await,
             Some(true)
         );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_sandbox_drives_another_task_only_when_sealed_on_its_profile() {
+        let cancel = |task: &str| {
+            let path = format!("/api/v1/tasks/{task}/cancel");
+            async move { refuses("sb-1", &Method::POST, &path, None).await }
+        };
+        assert_eq!(cancel("t-same").await, Some(false));
+        assert_eq!(cancel("t-trusted").await, Some(true));
+        assert_eq!(
+            cancel("t-other").await,
+            Some(true),
+            "sealed on another profile"
+        );
+        assert_eq!(cancel("t-gone").await, Some(true), "an unread access");
     }
 
     #[tokio::test]

@@ -3822,6 +3822,7 @@ dependencies = [
  "clap",
  "claude-agent-sdk",
  "envoy-types",
+ "flate2",
  "futures",
  "hex",
  "hmac 0.13.0",

@@ -10,6 +10,7 @@ description = "Backend service for Moatless (sandbox orchestration, auth, tasks,
 moatless-workspace-types = { workspace = true, features = ["schemas", "openapi"] }
 moatless-workspace-ports = { workspace = true }
 moatless-access = { workspace = true }
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Async runtime
 tokio = { workspace = true, features = ["full"] }
 

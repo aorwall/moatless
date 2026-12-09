@@ -55,6 +55,7 @@ pub async fn create_pull_request(
 )]
 pub async fn list_pull_requests(
     State(service): State<PullRequestService>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path(repository_id): Path<String>,
     Query(query): Query<ListPullRequestsQuery>,
@@ -65,6 +66,7 @@ pub async fn list_pull_requests(
             &repository_id,
             &query.head,
             query.task_id.as_deref(),
+            caller.as_deref(),
         )
         .await?;
     Ok(Json(
@@ -106,6 +108,7 @@ fn as_read_by(auth: &AuthUser, mut pr: PullRequestResponse) -> PullRequestRespon
 )]
 pub async fn view_pull_request(
     State(service): State<PullRequestService>,
+    caller: Option<Extension<SandboxCaller>>,
     auth: AuthUser,
     Path((repository_id, number)): Path<(String, u64)>,
     Query(query): Query<ViewPullRequestQuery>,
@@ -116,6 +119,7 @@ pub async fn view_pull_request(
             &repository_id,
             number,
             query.task_id.as_deref(),
+            caller.as_deref(),
         )
         .await?;
     Ok(Json(as_read_by(&auth, pr)))

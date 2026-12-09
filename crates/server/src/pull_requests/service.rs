@@ -153,8 +153,10 @@ impl PullRequestService {
         repository_id: &str,
         number: u64,
         task_id: Option<&str>,
+        caller: Option<&SandboxCaller>,
     ) -> Result<PullRequestResponse, AdapterError> {
         let target = self.target(ctx, repository_id, task_id).await?;
+        self.log_read(caller, &target, number).await;
         let found = target
             .pulls
             .get(&target.repo, number, Some(&target.token))
@@ -175,6 +177,7 @@ impl PullRequestService {
         repository_id: &str,
         head: &str,
         task_id: Option<&str>,
+        caller: Option<&SandboxCaller>,
     ) -> Result<Vec<PullRequestResponse>, AdapterError> {
         let target = self.target(ctx, repository_id, task_id).await?;
         let open = target
@@ -182,6 +185,9 @@ impl PullRequestService {
             .list_by_head(&target.repo, head, &target.token)
             .await
             .map_err(source_control_error)?;
+        for pr in &open {
+            self.log_read(caller, &target, pr.number).await;
+        }
         Ok(open.into_iter().map(|pr| response(&target, pr)).collect())
     }
 
@@ -261,6 +267,13 @@ impl PullRequestService {
             id: posted.id,
             html_url: posted.html_url,
         })
+    }
+
+    /// [`Bindings::log_pull_request_read`] for `number` on `target`.
+    async fn log_read(&self, caller: Option<&SandboxCaller>, target: &Target, number: u64) {
+        self.bindings
+            .log_pull_request_read(caller, "rest", &pull_request_ref(target, number))
+            .await;
     }
 
     /// [`Bindings::log_pull_request_write`] for `number` on `target`.

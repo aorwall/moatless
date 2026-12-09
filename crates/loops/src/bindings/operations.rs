@@ -8,7 +8,7 @@
 use std::sync::Arc;
 
 use chrono::Utc;
-use moatless_access::{Operation, Place, SourceControlCapability};
+use moatless_access::{Operation, Place, SourceControlCapability, SourceControlProxy};
 use moatless_adapter_model::binding::BindScope;
 use moatless_adapter_model::error::AdapterError;
 use moatless_core::decision_log::SandboxCaller;
@@ -105,6 +105,30 @@ impl Bindings {
         gate: &'static str,
         pull_request: &PullRequestRef,
     ) {
+        let write = Operation::SourceControlWrite(SourceControlCapability::PullRequests);
+        self.log_on_pull_request(caller, gate, write, pull_request)
+            .await;
+    }
+
+    /// [`Self::log_pull_request_write`] for a read of `pull_request`.
+    pub async fn log_pull_request_read(
+        &self,
+        caller: Option<&SandboxCaller>,
+        gate: &'static str,
+        pull_request: &PullRequestRef,
+    ) {
+        let read = Operation::SourceControl(SourceControlProxy::PullRequests);
+        self.log_on_pull_request(caller, gate, read, pull_request)
+            .await;
+    }
+
+    async fn log_on_pull_request(
+        &self,
+        caller: Option<&SandboxCaller>,
+        gate: &'static str,
+        operation: Operation,
+        pull_request: &PullRequestRef,
+    ) {
         let Some(caller) = caller.filter(|c| c.access.is_sealed()) else {
             return;
         };
@@ -115,11 +139,7 @@ impl Bindings {
                 tracing::warn!(error = %e, gate, "pull request ownership lookup failed");
                 false
             });
-        let _ = caller.decide_at(
-            gate,
-            Operation::SourceControlWrite(SourceControlCapability::PullRequests),
-            Place::PullRequest { own },
-        );
+        let _ = caller.decide_at(gate, operation, Place::PullRequest { own });
     }
 
     /// The Binding that joins one Task to one subject.

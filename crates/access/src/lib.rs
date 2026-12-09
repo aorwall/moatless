@@ -22,7 +22,7 @@ pub use explain::{Explained, explain};
 pub use lever::{LeverKey, Levers, Names, Value};
 pub use operation::{
     Area, MemoryScope, Operation, Place, SecretScope, SourceControlCapability, SourceControlProxy,
-    Target,
+    Target, TaskClass,
 };
 pub use policies::{
     COMPATIBILITY_PREFIX, Declared, Isolation, Known, LeverRow, Origin, Policies, Resolved,

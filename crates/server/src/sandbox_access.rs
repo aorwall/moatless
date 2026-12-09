@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_access::{Operation, TaskAccess};
+use moatless_access::{Operation, Place, TaskAccess};
 use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
@@ -180,6 +180,42 @@ impl SandboxAccesses {
         }
         .record(&verdict, false);
     }
+}
+
+impl SandboxAccesses {
+    /// The access of the Sandbox `sandbox_id` when it is Sealed; `None` when
+    /// it is open or cannot be read, which a gate then logs nothing more for.
+    pub(crate) async fn sealed(&self, sandbox_id: &str) -> Option<TaskAccess> {
+        SandboxAccessReader::access(self, sandbox_id)
+            .await
+            .inspect_err(
+                |error| warn!(%error, sandbox_id, "Could not read the sandbox's Task access"),
+            )
+            .ok()
+            .filter(TaskAccess::is_sealed)
+    }
+}
+
+/// Writes the decision-log line for `operation` at `place` by the Sandbox
+/// `sandbox_id`, whose access is `access`. Refuses nothing, like
+/// [`SandboxAccesses::log`]; `detail` names more of the place.
+pub(crate) fn log_at(
+    gate: &'static str,
+    sandbox_id: &str,
+    access: &TaskAccess,
+    operation: Operation,
+    place: Place<'_>,
+    detail: &str,
+) {
+    let verdict = moatless_access::decide_at(access, operation, place);
+    Decision {
+        gate,
+        sandbox_id,
+        task_id: Some(sandbox_id),
+        access,
+        operation,
+    }
+    .record_at(&format!("{place:?} {detail}"), &verdict, false);
 }
 
 #[async_trait]

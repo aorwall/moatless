@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use moatless_access::{Operation, SourceControlProxy};
+use moatless_access::{Operation, Place, SourceControlProxy, TaskAccess};
 
 use crate::source_control_policy::push::RefUpdate;
 use moatless_adapter_github_pr::own_event::{self, Made};
@@ -21,6 +21,7 @@ use moatless_workspace_types::repository::{
 use tracing::warn;
 
 use crate::git_proxy::push_watch::{PushWatch, PushWatchConfig};
+use crate::git_proxy::sealed_fetch::{self, Wants};
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
 use crate::source_control_policy::WorkspacePolicy;
 use crate::source_control_policy::push::BranchMove;
@@ -172,6 +173,9 @@ pub struct GitProxy {
     push_watch: Option<PushWatchConfig>,
     /// Where each request's Task access decision is logged; `None` logs none.
     access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    /// The [`Wants::key`] of each Sealed fetch logged in the last minutes, so
+    /// a fetch's later negotiation rounds log nothing.
+    logged_fetches: moka::future::Cache<String, ()>,
     pub(crate) http: reqwest::Client,
 }
 
@@ -215,6 +219,10 @@ impl GitProxy {
             own_events: None,
             push_watch: None,
             access: None,
+            logged_fetches: moka::future::Cache::builder()
+                .max_capacity(10_000)
+                .time_to_live(std::time::Duration::from_secs(300))
+                .build(),
             // `FORWARDED_REQUEST_HEADERS` copies git's own `User-Agent` over
             // this default, so it covers only a client that sends none. See
             // `moatless_core::USER_AGENT`.
@@ -391,6 +399,7 @@ impl GitProxy {
     ) -> Result<Upstream, GitProxyError> {
         let repo = github_repo(owner, name).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
+        self.log_registered(&caller, &repo).await;
         let actor = self.actor(&caller).await;
         if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
             return Ok(Upstream::new(
@@ -423,6 +432,7 @@ impl GitProxy {
     ) -> Result<Upstream, GitProxyError> {
         let repo = gitlab_repo(host, path).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
+        self.log_registered(&caller, &repo).await;
         let allowed = repo.host() == GITLAB_HOST
             || host_placed(&self.workspaces, &caller.workspace, &repo).await?;
         if !allowed {
@@ -454,6 +464,7 @@ impl GitProxy {
     ) -> Result<Upstream, GitProxyError> {
         let repo = forgejo_repo(host, owner, name).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
+        self.log_registered(&caller, &repo).await;
         let allowed = host_placed(&self.workspaces, &caller.workspace, &repo).await?
             || self.forgejo_declared(repo.host());
         if !allowed {
@@ -505,6 +516,147 @@ impl GitProxy {
                 .await;
         }
         Ok(scope)
+    }
+
+    /// The access of the Sandbox `sandbox_id` when it is Sealed.
+    pub(crate) async fn sealed(&self, sandbox_id: &str) -> Option<TaskAccess> {
+        self.access.as_ref()?.sealed(sandbox_id).await
+    }
+
+    /// Logs, for a Sealed caller, whether `repo`, which a URL route names, is
+    /// a registered repository. A Trusted caller costs no lookup.
+    async fn log_registered(&self, caller: &SandboxScope, repo: &SourceControlRepo) {
+        let Some(access) = self.sealed(&caller.sandbox).await else {
+            return;
+        };
+        let registered = self.registered(&caller.workspace, repo).await;
+        crate::sandbox_access::log_at(
+            "git",
+            &caller.sandbox,
+            &access,
+            Operation::SourceControl(SourceControlProxy::Git),
+            Place::Repository { registered },
+            &format!("{}/{}/{}", repo.host(), repo.owner(), repo.name()),
+        );
+    }
+
+    /// Whether `repo` is placed in `workspace_id` or is a global repository;
+    /// a failed read answers no.
+    async fn registered(&self, workspace_id: &str, repo: &SourceControlRepo) -> bool {
+        let same = |other: &SourceControlRepo| {
+            other.host().eq_ignore_ascii_case(repo.host())
+                && other.owner().eq_ignore_ascii_case(repo.owner())
+                && other.name().eq_ignore_ascii_case(repo.name())
+        };
+        let placed = self
+            .workspaces
+            .placements(workspace_id)
+            .await
+            .is_ok_and(|placements| {
+                placements
+                    .iter()
+                    .filter_map(|p| p.repository.as_ref())
+                    .filter_map(git_host_repo)
+                    .any(same)
+            });
+        let url = format!("https://{}/{}/{}", repo.host(), repo.owner(), repo.name());
+        placed
+            || matches!(
+                self.repositories.global_by_remote_url(&url).await,
+                Ok(Some(_))
+            )
+    }
+
+    /// Whether `key` ([`Wants::key`]) is a fetch not logged in the last
+    /// minutes, marking it logged.
+    pub(crate) async fn first_round(&self, key: &str) -> bool {
+        self.logged_fetches
+            .entry(key.to_string())
+            .or_insert(())
+            .await
+            .is_fresh()
+    }
+
+    /// Logs, for the Sealed `access`, the branches a fetch from `upstream`
+    /// wants: one line, naming the first refused branch and how many more.
+    /// Reads the host's advertisement for their names.
+    pub(crate) async fn log_sealed_fetch(
+        &self,
+        upstream: &Upstream,
+        access: &TaskAccess,
+        wants: &Wants,
+    ) {
+        let url = format!("{}/info/refs?service=git-upload-pack", upstream.base_url);
+        let mut request = self.http.get(url);
+        if let Some(token) = upstream.credential.token() {
+            request = request.basic_auth(upstream.username, Some(token));
+        }
+        let body = match request
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+        {
+            Ok(response) => response.bytes().await.ok(),
+            Err(error) => {
+                warn!(%error, host = %upstream.host, "Could not read the advertisement a Sealed fetch is checked against");
+                None
+            }
+        };
+        let Some(advert) = body.as_deref().and_then(sealed_fetch::advertisement) else {
+            return;
+        };
+        let pushed = self.pushed(upstream).await;
+        let (owner, repo) = upstream
+            .path
+            .split_once('/')
+            .unwrap_or((&upstream.path, ""));
+        let own = |oid: &str| {
+            let event = own_event::event(
+                moatless_types::source_control::SourceControlProviderKind::Github,
+                owner,
+                repo,
+                &Made::Push(oid.to_string()),
+            );
+            pushed.contains(&event.external_id)
+        };
+        let fetched = sealed_fetch::classify(&advert, wants, own);
+        let refused: Vec<_> = fetched.iter().filter(|f| !f.default && !f.own).collect();
+        let Some(shown) = refused.first().copied().or(fetched.first()) else {
+            return;
+        };
+        let more = match refused.len() {
+            0 | 1 => String::new(),
+            n => format!(" and {} more", n - 1),
+        };
+        crate::sandbox_access::log_at(
+            "git",
+            &upstream.sandbox_id,
+            access,
+            Operation::SourceControl(SourceControlProxy::Git),
+            Place::Branch {
+                default: shown.default,
+                own: shown.own,
+            },
+            &format!("{}/{} {}{more}", upstream.host, upstream.path, shown.name),
+        );
+    }
+
+    /// Every event id `upstream`'s Task made: GitHub pushes are claimed
+    /// ([`Self::claim_pushed_commits`]), so another host's are never own.
+    async fn pushed(&self, upstream: &Upstream) -> std::collections::HashSet<String> {
+        let (Some(own_events), Some(task_id)) = (&self.own_events, &upstream.task_id) else {
+            return Default::default();
+        };
+        if upstream.host != "github.com" {
+            return Default::default();
+        }
+        own_events
+            .made(task_id)
+            .await
+            .inspect_err(
+                |error| warn!(%error, task_id, "Could not read the commits a Sealed task pushed"),
+            )
+            .map_or_default(|made| made.into_iter().collect())
     }
 
     /// Writes a decision-log line for each capability a push to `upstream`
@@ -1196,6 +1348,14 @@ pub(super) mod tests {
             host_repo: None,
         });
         assert!(git_host_repo(&unparsable).is_none());
+    }
+
+    #[tokio::test]
+    async fn a_fetch_is_logged_on_its_first_round_only() {
+        let proxy = proxy(1);
+        assert!(proxy.first_round("sb-1 aaa bbb").await);
+        assert!(!proxy.first_round("sb-1 aaa bbb").await, "a later round");
+        assert!(proxy.first_round("sb-1 aaa").await, "another fetch");
     }
 
     /// A proxy whose sandbox row is unreadable, so a token that passes every
