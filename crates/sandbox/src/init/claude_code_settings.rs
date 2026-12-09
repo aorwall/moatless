@@ -32,8 +32,11 @@ pub(super) async fn write_claude_code_settings(
     co_author: Option<&str>,
 ) {
     let path = format!("{claude_config_dir}/settings.json");
+    // `skipWebFetchPreflight`: the preflight asks api.anthropic.com, which no
+    // egress zone allows, and WebFetch fails outright when it gets no verdict.
     let mut payload = serde_json::json!({
         "claudeMdExcludes": claude_md_excludes,
+        "skipWebFetchPreflight": true,
     });
     if let Some(co_author) = co_author {
         payload["attribution"] = serde_json::json!({
@@ -125,6 +128,11 @@ mod tests {
             .await
             .unwrap();
         serde_json::from_str(&contents).unwrap()
+    }
+
+    #[tokio::test]
+    async fn skips_the_web_fetch_preflight() {
+        assert_eq!(written_settings(None).await["skipWebFetchPreflight"], true);
     }
 
     #[tokio::test]

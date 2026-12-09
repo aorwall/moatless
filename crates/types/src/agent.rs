@@ -286,6 +286,10 @@ pub const CLAUDE_ENV_DEFAULTS: &[(&str, &str)] = &[
         "CLAUDE_CODE_SUBAGENT_MODEL",
         crate::model::ClaudeModel::Sonnet.api_id(),
     ),
+    // Stops the CLI's direct calls to api.anthropic.com (policy limits,
+    // settings, event logging), which no egress zone allows. It does not stop
+    // WebFetch's preflight: see `write_claude_code_settings`.
+    ("CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC", "1"),
     // No telemetry leaves the pod. The first two also stop feature-flag
     // fetching, which holds every flag at its code default.
     ("DISABLE_TELEMETRY", "1"),
