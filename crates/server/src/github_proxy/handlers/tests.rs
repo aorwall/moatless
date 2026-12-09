@@ -326,8 +326,8 @@ async fn a_log_download_redirect_to_storage_is_fetched_by_the_proxy() {
     .await;
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
     let mut proxy = proxy(workspaces(github_repository()), issuer(&live), &github);
-    proxy.log_storage_hosts = vec!["127.0.0.1".to_string()];
-    proxy.log_storage_scheme = "http";
+    proxy.actions_storage_hosts = vec!["127.0.0.1".to_string()];
+    proxy.actions_storage_scheme = "http";
 
     let response = get(&proxy, "/repos/o/r/actions/jobs/7/logs").await;
 
@@ -336,6 +336,34 @@ async fn a_log_download_redirect_to_storage_is_fetched_by_the_proxy() {
         .await
         .unwrap();
     assert_eq!(&body[..], b"step 1\nstep 2\n");
+}
+
+/// An artifact archive redirects to the same signed storage as a log, so
+/// `gh run download` reads it through the proxy too.
+#[tokio::test]
+async fn an_artifact_download_redirect_to_storage_is_fetched_by_the_proxy() {
+    let storage = serve(Router::new().route("/blob", any(|| async { "PK" }))).await;
+    let storage_url = format!("{storage}/blob");
+    let github = serve(Router::new().route(
+        "/repos/o/r/actions/artifacts/9/zip",
+        any(move || {
+            let storage_url = storage_url.clone();
+            async move { (StatusCode::FOUND, [(header::LOCATION, storage_url)]) }
+        }),
+    ))
+    .await;
+    let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
+    let mut proxy = proxy(workspaces(github_repository()), issuer(&live), &github);
+    proxy.actions_storage_hosts = vec!["127.0.0.1".to_string()];
+    proxy.actions_storage_scheme = "http";
+
+    let response = get(&proxy, "/repos/o/r/actions/artifacts/9/zip").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"PK");
 }
 
 /// A log redirect off the storage allowlist, or over another scheme, reaches
@@ -359,8 +387,8 @@ async fn a_log_redirect_off_the_allowlist_or_scheme_is_returned_to_gh() {
         .await;
         let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
         let mut proxy = proxy(workspaces(github_repository()), issuer(&live), &github);
-        proxy.log_storage_hosts = hosts.into_iter().map(String::from).collect();
-        proxy.log_storage_scheme = scheme;
+        proxy.actions_storage_hosts = hosts.into_iter().map(String::from).collect();
+        proxy.actions_storage_scheme = scheme;
 
         let response = get(&proxy, "/repos/o/r/actions/jobs/7/logs").await;
 

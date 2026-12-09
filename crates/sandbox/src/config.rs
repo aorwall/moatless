@@ -240,6 +240,9 @@ pub struct Config {
     pub zone_ca_file: Option<String>,
     /// Claude config directory (default: "$HOME/.claude")
     pub claude_config_dir: String,
+    /// Whether a turn with no Session id may `--continue` the newest transcript
+    /// under `workspace_dir`; see [`crate::task_context::continues_last_session`].
+    pub continues_last_session: bool,
     /// Primary repo's clone URL (env `GIT_CLONE_URL`). Mirrors `repos[0]`.
     pub git_clone_url: Option<String>,
     /// Primary repo's branch (env `GIT_BRANCH`)
@@ -719,6 +722,7 @@ impl Config {
             pi_home_dir,
             zone_ca_file,
             claude_config_dir,
+            continues_last_session: true,
             git_clone_url,
             git_branch,
             git_provider,
@@ -850,6 +854,7 @@ pub(crate) mod test_support {
             pi_home_dir: "/tmp/home/.pi/agent".to_string(),
             zone_ca_file: None,
             claude_config_dir: "/tmp/home/.claude".to_string(),
+            continues_last_session: true,
             git_clone_url: None,
             git_branch: None,
             git_provider: "github".to_string(),

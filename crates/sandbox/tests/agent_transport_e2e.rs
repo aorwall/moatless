@@ -202,6 +202,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         // is what makes the tmux JSONL-discovery path bug reproducible: the SDK
         // must resolve the transcript dir from CLAUDE_CONFIG_DIR, not $HOME.
         claude_config_dir: tmp.path().join("claude-config").display().to_string(),
+        continues_last_session: true,
         git_clone_url: None,
         git_branch: None,
         git_provider: "github".to_string(),

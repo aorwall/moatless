@@ -700,6 +700,7 @@ mod tests {
             home_dir: home_dir.display().to_string(),
             codex_home_dir: codex_home_dir.display().to_string(),
             claude_config_dir: claude_config_dir.display().to_string(),
+            continues_last_session: true,
             ..minimal_config()
         }
     }

@@ -158,6 +158,7 @@ fn test_config() -> Config {
         claude_cli_path: "/usr/bin/claude".to_string(),
         codex_cli_path: "/usr/bin/codex".to_string(),
         claude_config_dir: "/tmp/test-claude-config".to_string(),
+        continues_last_session: true,
         git_clone_url: None,
         git_branch: None,
         git_provider: "github".to_string(),

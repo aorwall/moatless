@@ -1,4 +1,5 @@
 use super::models::{CheckoutMode, RegisterTaskContextError, TaskContext};
+use crate::config::Config;
 use crate::state::SandboxState;
 use std::sync::Arc;
 
@@ -60,6 +61,8 @@ pub(crate) async fn register(
     task_config.task_id = task_id.clone();
     task_config.workspace_dir = workspace_dir;
     task_config.repo_dir = checkout_dir.clone();
+    task_config.continues_last_session =
+        continues_last_session(&state.config, &task_id, &task_config.workspace_dir);
     if let Some(raw) = agent_profile {
         task_config.agent_profile = Some(raw.to_string());
     }
@@ -74,6 +77,14 @@ pub(crate) async fn register(
     recover_interrupted_run(state, &context).await;
     report_lost_commands(state, task_id, lost_commands);
     Ok(context)
+}
+
+/// Whether `task_id`, working in `workspace_dir`, may `--continue` the newest
+/// Claude transcript there when it has no Session id. False for a Member joined
+/// to the boot Member's shared checkout: that transcript is the boot Member's,
+/// and continuing it makes the joined Task answer as its parent.
+pub(crate) fn continues_last_session(boot: &Config, task_id: &str, workspace_dir: &str) -> bool {
+    task_id == boot.task_id || workspace_dir != boot.workspace_dir
 }
 
 /// Replay a Member's interrupted Run after a pod replacement, once it joins
@@ -107,4 +118,30 @@ fn report_lost_commands(
         // owed exactly one wake and its text is what distinguishes it.
         crate::agent::dispatcher::queue_and_dispatch(&state, &task_id, text, None).await;
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::continues_last_session;
+    use crate::config::Config;
+    use crate::config::test_support::minimal_config;
+
+    fn boot() -> Config {
+        Config {
+            task_id: "boot".to_string(),
+            workspace_dir: "/opt/moatless/workspace".to_string(),
+            ..minimal_config()
+        }
+    }
+
+    #[test]
+    fn only_a_member_on_another_members_shared_checkout_stops_continuing() {
+        let boot = boot();
+        let shared = boot.workspace_dir.clone();
+        let isolated = "/opt/moatless/workspace/.moatless/members/child";
+
+        assert!(continues_last_session(&boot, "boot", &shared));
+        assert!(!continues_last_session(&boot, "child", &shared));
+        assert!(continues_last_session(&boot, "child", isolated));
+    }
 }

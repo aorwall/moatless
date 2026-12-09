@@ -1080,6 +1080,7 @@ impl CoordinatorService {
             resume_session_id.as_deref(),
             harness_family,
             start_fresh,
+            self.config.continues_last_session,
         );
 
         Ok(Input {
@@ -1134,13 +1135,14 @@ pub(super) async fn session_system_prompt(
 /// `session::resolve_resume_session`.
 ///
 /// Precedence: the pod's last known Session id, then the backend-provided id,
-/// then `--continue` for the Claude family (Codex has none, so it starts
-/// fresh).
+/// then `--continue` for the Claude family when `continues_last_session` (Codex
+/// has none, so it starts fresh).
 pub(super) fn build_resume(
     previous_session_id: &str,
     resume_session_id: Option<&str>,
     harness: moatless_types::agent::Harness,
     start_fresh: bool,
+    continues_last_session: bool,
 ) -> Option<ResumeSession> {
     if start_fresh {
         return None;
@@ -1151,9 +1153,7 @@ pub(super) fn build_resume(
     if let Some(session_id) = resume_session_id.filter(|s| !s.is_empty()) {
         return Some(ResumeSession::WithId(session_id.to_string()));
     }
-    harness
-        .resumes_last_session()
-        .then_some(ResumeSession::Last)
+    (continues_last_session && harness.resumes_last_session()).then_some(ResumeSession::Last)
 }
 
 /// A human-readable provider name for a set of flagged credential keys, for the

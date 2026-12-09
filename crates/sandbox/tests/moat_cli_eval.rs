@@ -956,6 +956,7 @@ fn build_config(tmp: &TempDir, agent: EvalAgent) -> Config {
         pi_home_dir: home.join(".pi/agent").display().to_string(),
         zone_ca_file: None,
         claude_config_dir: home.join(".claude").display().to_string(),
+        continues_last_session: true,
         git_clone_url: None,
         git_branch: None,
         git_provider: "github".to_string(),

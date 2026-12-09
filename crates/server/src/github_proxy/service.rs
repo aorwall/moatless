@@ -70,25 +70,26 @@ pub struct GitHubProxy {
     pub(crate) policy: Arc<WorkspacePolicy>,
     pub(crate) rules: Arc<dyn SourceControlPolicy>,
     pub(crate) http: reqwest::Client,
-    /// Host suffixes [`Self::fetch_log_download`] will fetch.
-    pub(crate) log_storage_hosts: Vec<String>,
+    /// Host suffixes [`Self::fetch_actions_download`] will fetch.
+    pub(crate) actions_storage_hosts: Vec<String>,
     /// The one scheme it will fetch them over: `https` outside tests.
-    pub(crate) log_storage_scheme: &'static str,
+    pub(crate) actions_storage_scheme: &'static str,
     /// Where a write's [`made`](super::made) is recorded; `None` records nothing.
     pub(crate) own_events: Option<Arc<OwnEvents>>,
     /// Where each request's Task access decision is logged; `None` logs none.
     access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
-/// Storage hosts a log download may redirect to, matched as a host suffix.
-pub(crate) const LOG_STORAGE_HOSTS: [&str; 2] =
+/// Storage hosts an Actions download may redirect to, matched as a host suffix.
+pub(crate) const ACTIONS_STORAGE_HOSTS: [&str; 2] =
     ["blob.core.windows.net", "actions.githubusercontent.com"];
 
 /// Idle, not total: a release asset streams for as long as it is big.
 ///
 /// Redirects are never followed by the client, so the token only goes to the
-/// two hosts [`GitHubUpstream`] names; the one redirect worth following, a log
-/// download's, is fetched with no token by [`GitHubProxy::fetch_log_download`].
+/// two hosts [`GitHubUpstream`] names; the one redirect worth following, an
+/// Actions download's, is fetched with no token by
+/// [`GitHubProxy::fetch_actions_download`].
 #[expect(
     clippy::disallowed_methods,
     clippy::expect_used,
@@ -128,8 +129,8 @@ impl GitHubProxy {
             policy,
             rules,
             http: http_client(timeouts),
-            log_storage_hosts: LOG_STORAGE_HOSTS.map(String::from).to_vec(),
-            log_storage_scheme: "https",
+            actions_storage_hosts: ACTIONS_STORAGE_HOSTS.map(String::from).to_vec(),
+            actions_storage_scheme: "https",
             own_events: None,
             access: None,
         }
@@ -144,26 +145,25 @@ impl GitHubProxy {
         self
     }
 
-    /// The storage download an Actions log `GET` redirected to, fetched with no
-    /// credential, since a sealed zone's pod cannot resolve that host; `None`
-    /// when `response` is no such redirect. Only [`Self::log_storage_hosts`]
-    /// over [`Self::log_storage_scheme`] are fetched, never an internal host.
-    pub(crate) async fn fetch_log_download(
+    /// Fetch, with no credential, the storage an Actions log or artifact `GET`
+    /// redirected to, which a sealed zone's pod cannot resolve; `None` when
+    /// `response` is no such redirect or leaves [`Self::actions_storage_hosts`].
+    pub(crate) async fn fetch_actions_download(
         &self,
         path_and_query: &str,
         response: &reqwest::Response,
     ) -> Option<Result<reqwest::Response, reqwest::Error>> {
-        if !response.status().is_redirection() || !reads_actions_log(path_and_query) {
+        if !response.status().is_redirection() || !reads_actions_download(path_and_query) {
             return None;
         }
         let location = response.headers().get(reqwest::header::LOCATION)?;
         let url = reqwest::Url::parse(location.to_str().ok()?).ok()?;
         let host = url.host_str()?;
         let on_storage = self
-            .log_storage_hosts
+            .actions_storage_hosts
             .iter()
             .any(|suffix| host == suffix || host.ends_with(&format!(".{suffix}")));
-        if !on_storage || url.scheme() != self.log_storage_scheme {
+        if !on_storage || url.scheme() != self.actions_storage_scheme {
             return None;
         }
         Some(self.http.get(url).send().await)
@@ -399,8 +399,15 @@ fn credential_error(error: &GitHostTokenError) -> GitHubProxyError {
     }
 }
 
-/// Whether `path_and_query` names a job's or a run's Actions log.
-fn reads_actions_log(path_and_query: &str) -> bool {
+/// Whether `path_and_query` names an Actions download GitHub redirects to
+/// signed storage: a job's or a run's log, or an artifact's `zip` archive.
+fn reads_actions_download(path_and_query: &str) -> bool {
     let path = path_and_query.split('?').next().unwrap_or_default();
-    path.contains("/actions/") && path.trim_end_matches('/').ends_with("/logs")
+    let path = path.trim_end_matches('/');
+    if !path.contains("/actions/") {
+        return false;
+    }
+    let mut tail = path.rsplit('/');
+    let (last, _id, kind) = (tail.next(), tail.next(), tail.next());
+    last == Some("logs") || (last == Some("zip") && kind == Some("artifacts"))
 }

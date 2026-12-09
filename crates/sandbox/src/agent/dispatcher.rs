@@ -295,7 +295,7 @@ async fn dispatch_pending_messages_for_context(
         let skills = crate::agent::skills::with_always_frontloaded(&state.config, skills);
         match continued_session_text(
             &state,
-            task_id,
+            &context,
             agent_profile.as_deref(),
             fork.is_some(),
             switch_harness,
@@ -458,7 +458,7 @@ const REDISPATCH_BACKOFF: Duration = Duration::from_secs(15);
 /// id. `None` for a fresh session or an unreadable trajectory.
 async fn continued_session_text(
     state: &SandboxState,
-    task_id: &str,
+    context: &TaskContext,
     agent_profile: Option<&str>,
     fork: bool,
     switch_harness: bool,
@@ -472,6 +472,13 @@ async fn continued_session_text(
     } else if switch_harness {
         WriteTarget::Switch
     } else if !start_fresh && harness.resumes_last_session() {
+        if !crate::task_context::continues_last_session(
+            &state.config,
+            &context.task_id,
+            &context.workspace_dir,
+        ) {
+            return None;
+        }
         return crate::agent::harness::claude_continued_transcript(&state.config).await;
     } else {
         return None;
@@ -479,7 +486,7 @@ async fn continued_session_text(
     session_text(
         state.backend_client.as_ref(),
         harness.as_str(),
-        task_id,
+        &context.task_id,
         &target,
     )
     .await

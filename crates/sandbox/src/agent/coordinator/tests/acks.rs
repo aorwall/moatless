@@ -469,6 +469,7 @@ async fn invalid_configuration_rejection_settles_the_batch_and_allows_a_follow_u
             None,
             moatless_types::agent::Harness::Codex,
             false,
+            true,
         );
         assert_eq!(
             resume,

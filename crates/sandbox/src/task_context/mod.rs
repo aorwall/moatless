@@ -4,4 +4,4 @@ mod checkout;
 mod models;
 mod registration;
 pub use models::{CheckoutMode, RegisterTaskContextError, TaskContext, TaskContextLookupError};
-pub(crate) use registration::register;
+pub(crate) use registration::{continues_last_session, register};

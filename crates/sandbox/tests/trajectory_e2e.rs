@@ -173,6 +173,7 @@ impl RealEnv {
             pi_home_dir: home.join(".pi/agent").display().to_string(),
             zone_ca_file: None,
             claude_config_dir: tmp.path().join("claude-config").display().to_string(),
+            continues_last_session: true,
             git_clone_url: None,
             git_branch: None,
             git_provider: "github".to_string(),

@@ -3,8 +3,22 @@
 Always type `moat gh …`, never bare `gh …`. `moat gh` proxies a PR comment
 through the backend and records what a `moat gh api` POST creates, so your own
 comments and reviews are not delivered back to you as somebody else's; what it
-does not proxy it passes through to `gh`. Pass `-R OWNER/REPO` on every call:
-a Bash call can start outside the checkout, where no repository is inferred.
+does not proxy it passes through to `gh`. Pass `-R OWNER/REPO` on every
+`moat gh pr` and `moat gh issue` call: a Bash call can start outside the
+checkout, where no repository is inferred. Never on `moat gh api`, which
+rejects it with `unknown shorthand flag: 'R'`: its path names the repository.
+
+## Your login
+
+```bash
+ME=$(moat gh api user --jq .login 2>/dev/null)
+printf '%s' "$ME" | grep -qxE '[A-Za-z0-9-]+(\[bot\])?' || ME='LOGIN'
+```
+
+`LOGIN` is the Moatless user the prompt's "Task User" section names, such as
+`soap-reviewer[bot]`. As a GitHub App, `user` answers 403, and its error body
+can reach stdout with exit 0, so `||` alone leaves that body in `$ME` and every
+filter on it matches nothing.
 
 ## Checkout
 
@@ -47,8 +61,8 @@ moat gh pr comment NUMBER -R OWNER/REPO --body "$(cat review.md)"
 ## Approve
 
 Submit an approval only when none of yours stands on the head, and pin it to
-the reviewed head so a later push is not approved by accident. `$ME` is your
-login (`SKILL.md` § "Is a comment addressed to you?"):
+the reviewed head so a later push is not approved by accident. Set `$ME` as
+§ "Your login" shows first: a wrong `$ME` finds no approval and posts another.
 
 ```bash
 moat gh api "repos/OWNER/REPO/pulls/NUMBER/reviews?per_page=100" --paginate \

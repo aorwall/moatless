@@ -168,7 +168,7 @@ pub(super) async fn forward(
     }
 }
 
-/// A read's answer, with a log download's redirect followed here rather than
+/// A read's answer, with an Actions download's redirect followed here rather than
 /// left for a pod that may be unable to reach the storage host.
 async fn answer_read(
     proxy: &GitHubProxy,
@@ -177,13 +177,15 @@ async fn answer_read(
     response: reqwest::Response,
 ) -> Response {
     if method == Method::GET
-        && let Some(download) = proxy.fetch_log_download(path_and_query, &response).await
+        && let Some(download) = proxy
+            .fetch_actions_download(path_and_query, &response)
+            .await
     {
         return match download {
             Ok(download) => stream_back(download, "github"),
             Err(error) => {
-                warn!(%error, "A GitHub log download did not reach its storage host");
-                GitHubProxyError::Upstream("GitHub's log storage is unreachable".to_string())
+                warn!(%error, "A GitHub Actions download did not reach its storage host");
+                GitHubProxyError::Upstream("GitHub's Actions storage is unreachable".to_string())
                     .into_response()
             }
         };

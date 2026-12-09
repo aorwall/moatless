@@ -541,6 +541,7 @@ fn test_config(dir: &std::path::Path) -> Config {
         claude_cli_path: path("bin/claude"),
         codex_cli_path: path("bin/codex"),
         claude_config_dir: path("claude-config"),
+        continues_last_session: true,
         git_clone_url: None,
         git_branch: None,
         git_provider: "github".to_string(),

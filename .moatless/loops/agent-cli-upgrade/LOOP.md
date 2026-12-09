@@ -33,8 +33,11 @@ bump anything this prompt does not name.
 List this loop's open PRs first:
 
 ```bash
-moat gh pr list --state open --search 'in:title "chore: bump claude-code" OR in:title "chore: move the claude catalog"'
+moat gh pr list --state open --search 'in:title "chore: bump claude-code" OR in:title "chore: bump codex" OR in:title "chore: bump pi-coding-agent" OR in:title "chore: move the claude catalog"'
 ```
+
+The query names every title section 5 allows. A title it misses leaves that
+PR unseen, and this run then rebuilds the same branch beside it.
 
 When one is open, do this run on its branch rather than beside it: check the
 branch out, `git merge origin/main`, then run every step below. Commit the
@@ -319,10 +322,13 @@ One commit, conventional-commit title, header at most 100 characters:
 ```
 chore: bump claude-code to <ver> and codex to <ver>
 chore: bump claude-code to <ver> and move <alias> to <model id>
+chore: bump pi-coding-agent to <ver>              # one CLI moved
 chore: move the claude catalog to <model ids>     # no pin moved
 ```
 
-Name only the CLIs that moved, and leave a held CLI out of the title. Use no
+Name only the CLIs that moved, by these names, and leave a held CLI out of the
+title. Start the title with `chore: bump <first CLI>` or `chore: move the
+claude catalog`, which is what section 0 searches for. Use no
 scope. The code-review loop's `ignored_title_patterns` skips `chore(deps`, and
 this PR needs a review before a human merges it.
 

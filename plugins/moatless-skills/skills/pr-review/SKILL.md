@@ -17,8 +17,8 @@ You never open the pull requests you review, so every comment is addressed to
 somebody else until it passes one of these tests:
 
 - It names you with an `@` mention. A mention outranks every silence rule
-  below. Your login is `moat gh api user --jq .login`; when that call fails you
-  post as a GitHub App, and `user.login` on a review you posted names you.
+  below. Your login is `$ME`, set as `references/commands.md` § "Your login"
+  shows; a GitHub App's `moat gh api user` answers 403, not a login.
 - It replies inside a thread you started: the message carries
   `> In reply to comment <id>`, and that id is a comment you posted.
 
