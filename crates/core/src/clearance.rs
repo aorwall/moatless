@@ -23,9 +23,11 @@ pub const ENFORCED: bool = false;
 const SAMPLES: usize = 5;
 
 /// The clearance of the Sandbox `sandbox_id`, whose Tasks and their
-/// descendants are `members`. An unread `access` is [`Isolation::Unknown`],
-/// deliberately rather than Trusted: it then reads no Task past its reach and
-/// no Sealed row, and no other Sandbox reads what it writes.
+/// descendants are `members`.
+///
+/// An unread `access` is [`Isolation::Unknown`], deliberately rather than
+/// Trusted: it then reads no Task past its reach and no Sealed row, and no
+/// other Sandbox reads what it writes.
 pub fn of_sandbox(
     sandbox_id: &str,
     access: Option<&TaskAccess>,

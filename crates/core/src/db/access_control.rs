@@ -40,8 +40,10 @@ pub fn clearance_filter(column: &str, param: usize) -> String {
 
 /// The Tasks of the `tasks` row aliased `prefix` a Sandbox reads past its
 /// reach: Trusted ones from a Trusted Sandbox, ones Sealed on its profile from
-/// a Sealed one. Bound at `param` from `Clearance::enforced_isolation`; a NULL
-/// bind, or a Task with no compiled access, reads none.
+/// a Sealed one.
+///
+/// Bound at `param` from `Clearance::enforced_isolation`; a NULL bind, or a
+/// Task with no compiled access, reads none.
 pub fn isolation_filter(prefix: &str, param: usize) -> String {
     let profile = format!("${param}::jsonb->>'profile'");
     let sealed = format!("jsonb_typeof({prefix}access->'sealed')");
