@@ -141,6 +141,107 @@ async fn a_stored_access_is_never_overwritten(pool: PgPool) {
     assert_eq!(stored(&pool, "task").await, Some(sealed().to_stored()));
 }
 
+/// A stored access that no longer reads, as one naming a removed lever, is
+/// compiled again; a readable one is kept, and a refused one stays as it was.
+#[sqlx::test]
+async fn the_backfill_recompiles_a_stored_access_that_no_longer_reads(pool: PgPool) {
+    let mut unreadable = TaskAccess::open().to_stored();
+    unreadable["levers"]["tasks.read"] = serde_json::json!("any");
+    for task_id in ["stale", "refused", "readable"] {
+        seed_bare_task(&pool, task_id, "open").await;
+    }
+    for (task_id, access) in [
+        ("stale", &unreadable),
+        ("refused", &unreadable),
+        ("readable", &TaskAccess::open().to_stored()),
+    ] {
+        sqlx::query("UPDATE tasks SET access = $2 WHERE task_id = $1")
+            .bind(task_id)
+            .bind(access)
+            .execute(&pool)
+            .await
+            .expect("store");
+    }
+    let accesses = TaskAccesses::new(pool.clone());
+    assert!(accesses.of_task("stale").await.is_err(), "does not read");
+
+    let compiler = Recording {
+        refused: "refused",
+        seen: Mutex::new(Vec::new()),
+    };
+    let done = accesses
+        .backfill(&compiler)
+        .await
+        .expect("backfill")
+        .expect("no other replica holds the lock");
+    assert_eq!((done.recompiled, done.stored), (1, 0));
+    assert_eq!(stored(&pool, "stale").await, Some(sealed().to_stored()));
+    assert_eq!(stored(&pool, "refused").await, Some(unreadable));
+    assert_eq!(
+        stored(&pool, "readable").await,
+        Some(TaskAccess::open().to_stored())
+    );
+}
+
+/// A stored access an older replica writes after the backfill compiles again
+/// on its first read, and a readable one is read as stored.
+#[sqlx::test]
+async fn a_read_compiles_a_stored_access_that_no_longer_reads(pool: PgPool) {
+    let mut unreadable = TaskAccess::open().to_stored();
+    unreadable["levers"]["tasks.write"] = serde_json::json!("tree");
+    seed_bare_task(&pool, "late", "open").await;
+    sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'late'")
+        .bind(&unreadable)
+        .execute(&pool)
+        .await
+        .expect("store");
+    let accesses = TaskAccesses::new(pool.clone());
+    let compiler = Recording {
+        refused: "",
+        seen: Mutex::new(Vec::new()),
+    };
+    let read = accesses
+        .stored_compiling("late", &compiler)
+        .await
+        .expect("reads");
+    assert_eq!(read, super::Stored::Compiled(Box::new(sealed())));
+    assert_eq!(stored(&pool, "late").await, Some(sealed().to_stored()));
+    let again = accesses
+        .stored_compiling("late", &compiler)
+        .await
+        .expect("reads");
+    assert_eq!(again, super::Stored::Compiled(Box::new(sealed())));
+    assert_eq!(
+        compiler.seen.lock().expect("lock").len(),
+        1,
+        "compiled once"
+    );
+}
+
+/// `0286` leaves a stored access naming the removed levers readable, and
+/// every other lever as it was.
+#[sqlx::test]
+async fn the_migration_drops_the_removed_levers_from_a_stored_access(pool: PgPool) {
+    let mut old = sealed().to_stored();
+    old["levers"]["tasks.read"] = serde_json::json!("any");
+    old["levers"]["tasks.write"] = serde_json::json!("tree");
+    old["levers"]["sourceControl.repositories"] = serde_json::json!("registered");
+    seed_bare_task(&pool, "old", "open").await;
+    sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'old'")
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .expect("store");
+    let migration = include_str!("../../../core/migrations/0286_drop_retired_task_levers.sql");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(migration)
+        .execute(&mut *tx)
+        .await
+        .expect("migrate");
+    tx.commit().await.expect("commit");
+    assert_eq!(stored(&pool, "old").await, Some(sealed().to_stored()));
+}
+
 #[sqlx::test]
 async fn a_sandbox_reads_its_founding_tasks_access_whoever_joined_it_earlier(pool: PgPool) {
     seed_bare_task(&pool, "founder", "open").await;

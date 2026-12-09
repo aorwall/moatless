@@ -12,13 +12,21 @@ use crate::task::test_support::{
 
 const OWNER: &str = "user-1";
 
-/// `task-sealed`, its child `task-child`, and `task-open`, all [`OWNER`]'s.
+/// `task-sealed`, its child `task-child`, and `task-open`, all [`OWNER`]'s
+/// and Sealed on `staging`, which no [`sandbox_reaching`] reads past its reach.
 async fn seed(pool: &PgPool) {
     for task_id in ["task-sealed", "task-child", "task-open"] {
         seed_task(pool, &make_task_row(task_id, OWNER))
             .await
             .unwrap();
     }
+    sqlx::query(
+        "UPDATE tasks SET access = jsonb_build_object('version', 1, 'levers', '{}'::jsonb, \
+         'profile', 'staging', 'sealed', jsonb_build_object('serviceProxy', false))",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
 }
 
 /// The owner's Sandbox on `task-sealed`, reaching `reach`.
@@ -76,7 +84,7 @@ async fn a_log_only_clearance_and_a_person_list_every_owned_task(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_enforced_clearance_reads_no_uncompiled_task_beyond_its_reach(pool: PgPool) {
+async fn an_enforced_clearance_reads_no_task_beyond_its_reach_and_isolation(pool: PgPool) {
     seed(&pool).await;
     let ctx = sealed_sandbox(true);
     assert!(
@@ -243,7 +251,7 @@ async fn a_sandbox_reads_what_its_owner_sees_within_its_isolation(pool: PgPool) 
     };
     for (isolation, read) in [
         (Isolation::Trusted, &["task-own", "task-team"][..]),
-        (prod, &["task-own", "task-prod"][..]),
+        (prod, &["task-own", "task-prod", "task-team"][..]),
         (Isolation::Unknown, &["task-own"][..]),
     ] {
         let ctx = isolated_sandbox(isolation.clone());

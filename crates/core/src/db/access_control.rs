@@ -39,18 +39,16 @@ pub fn clearance_filter(column: &str, param: usize) -> String {
 }
 
 /// The Tasks of the `tasks` row aliased `prefix` a Sandbox reads past its
-/// reach: Trusted ones from a Trusted Sandbox, ones Sealed on its profile from
-/// a Sealed one.
+/// reach: every Trusted one, and from a Sealed Sandbox also those Sealed on
+/// its profile.
 ///
 /// Bound at `param` from `Clearance::enforced_isolation`; a NULL bind, or a
 /// Task with no compiled access, reads none.
 pub fn isolation_filter(prefix: &str, param: usize) -> String {
-    let profile = format!("${param}::jsonb->>'profile'");
-    let sealed = format!("jsonb_typeof({prefix}access->'sealed')");
     format!(
         "(${param}::jsonb IS NOT NULL AND {prefix}access IS NOT NULL \
-         AND CASE WHEN {profile} IS NULL THEN {sealed} IS DISTINCT FROM 'object' \
-         ELSE {sealed} = 'object' AND {prefix}access->>'profile' = {profile} END)"
+         AND (jsonb_typeof({prefix}access->'sealed') IS DISTINCT FROM 'object' \
+         OR {prefix}access->>'profile' = ${param}::jsonb->>'profile'))"
     )
 }
 
@@ -214,14 +212,12 @@ mod tests {
     }
 
     #[test]
-    fn an_isolation_reads_a_task_of_the_same_class_and_profile() {
+    fn an_isolation_reads_a_trusted_task_or_one_on_its_profile() {
         assert_eq!(
             isolation_filter("t.", 4),
             "($4::jsonb IS NOT NULL AND t.access IS NOT NULL \
-             AND CASE WHEN $4::jsonb->>'profile' IS NULL \
-             THEN jsonb_typeof(t.access->'sealed') IS DISTINCT FROM 'object' \
-             ELSE jsonb_typeof(t.access->'sealed') = 'object' \
-             AND t.access->>'profile' = $4::jsonb->>'profile' END)"
+             AND (jsonb_typeof(t.access->'sealed') IS DISTINCT FROM 'object' \
+             OR t.access->>'profile' = $4::jsonb->>'profile'))"
         );
     }
 

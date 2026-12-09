@@ -120,8 +120,8 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::ThirdPartyModels,
             "a sealed task sends no text to an outside model provider",
         ),
-        // No `ReadTask(Other)` arm: the data gate reads a Sealed task the Tasks
-        // Sealed on its profile, which a route cannot tell apart.
+        // No `ReadTask(Other)` arm: the data gate reads a Sealed task the Trusted
+        // Tasks and those Sealed on its profile, which a route cannot tell apart.
         Operation::DriveTask(Target::Other) => {
             refused(Lever::TaskWrites, "a sealed task drives only its own task")
         }

@@ -70,7 +70,7 @@ impl PolicyCompiler {
     }
 
     async fn parent(&self, parent: &str) -> Result<TaskAccess, AccessCompileError> {
-        parent_term(parent, self.accesses.stored(parent).await?)
+        parent_term(parent, self.accesses.stored_compiling(parent, self).await?)
     }
 }
 
@@ -180,10 +180,15 @@ pub(crate) async fn backfill(compiler: PolicyCompiler) {
         Ok(Some(done)) if done.refused > 0 => tracing::warn!(
             stored = done.stored,
             refused = done.refused,
+            recompiled = done.recompiled,
             "Compiled the Task access of tasks; refused ones keep their Workspace's profile"
         ),
-        Ok(Some(done)) if done.stored > 0 => {
-            tracing::info!(stored = done.stored, "Compiled the Task access of tasks");
+        Ok(Some(done)) if done.stored + done.recompiled > 0 => {
+            tracing::info!(
+                stored = done.stored,
+                recompiled = done.recompiled,
+                "Compiled the Task access of tasks"
+            );
         }
         Ok(_) => {}
         Err(error) => {

@@ -225,6 +225,10 @@ impl AppState {
             ports.sandbox_graph.sandbox_ingress(),
             workspace_resolver.clone(),
             task_accesses,
+            Arc::new(crate::task_access::PolicyCompiler::from_ports(
+                ports,
+                config.clone(),
+            )),
             ports.task_reader.clone(),
             transcript.clone(),
         )

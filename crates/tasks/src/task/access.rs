@@ -49,11 +49,13 @@ pub trait AccessCompiler: Send + Sync {
 }
 
 /// How many Tasks one [`TaskAccesses::backfill`] run compiled and stored,
-/// and how many it left uncompiled.
+/// how many it left uncompiled, and how many stored accesses that no longer
+/// read it compiled again.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct Backfilled {
     pub stored: usize,
     pub refused: usize,
+    pub recompiled: usize,
 }
 
 /// The stored Task access of each Task, as the gates read it.
@@ -92,6 +94,29 @@ impl TaskAccesses {
         })
     }
 
+    /// [`Self::stored`], compiling a value that does not read again through
+    /// `compiler` first, as [`Self::backfill`] does: a Task an older replica
+    /// wrote after this one's backfill, during a rollout, reads on first use.
+    pub async fn stored_compiling(
+        &self,
+        task_id: &str,
+        compiler: &dyn AccessCompiler,
+    ) -> Result<Stored, StoreError> {
+        let stored = self.stored(task_id).await?;
+        if !matches!(stored, Stored::Unreadable(_)) {
+            return Ok(stored);
+        }
+        let Some(json) = dao::of_task(&self.pool, task_id)
+            .await
+            .map_err(|e| StoreError::with_source("task access", e))?
+        else {
+            return Ok(Stored::Uncompiled);
+        };
+        let unreadable = std::collections::HashMap::from([(task_id.to_string(), json)]);
+        self.recompile(compiler, &unreadable).await?;
+        self.stored(task_id).await
+    }
+
     /// The stored access of the Task that founded the Sandbox `sandbox_id`,
     /// whose access every Task joining it runs under. A Sandbox is created
     /// under its founding Task's id (`TaskDao::insert_task`), so this is that
@@ -101,10 +126,10 @@ impl TaskAccesses {
     }
 
     /// Compile and store the access of every Task that has none, parents
-    /// before children, in batches of [`BACKFILL_BATCH`]: open Tasks first,
-    /// then closed ones, which can still be a fork source or a parent. A
-    /// refused Task stays uncompiled. `None` when another replica holds the
-    /// backfill's lock.
+    /// before children, open Tasks first, then closed ones, which can still be
+    /// a fork source or a parent; first, compile again any stored access that
+    /// no longer reads. A refused Task keeps its value. `None` when another
+    /// replica holds the lock.
     pub async fn backfill(
         &self,
         compiler: &dyn AccessCompiler,
@@ -117,7 +142,13 @@ impl TaskAccesses {
         if !locked {
             return Ok(None);
         }
-        let done = self.backfill_batches(compiler).await;
+        let done = match self.recompile_unreadable(compiler).await {
+            Ok(recompiled) => self
+                .backfill_batches(compiler)
+                .await
+                .map(|done| Backfilled { recompiled, ..done }),
+            Err(e) => Err(e),
+        };
         // Dropping the connection would also release it, but only once the
         // pool closes the connection, not when it takes it back.
         let unlocked = dao::unlock_backfill(&mut lock, BACKFILL_LOCK).await;
@@ -126,6 +157,68 @@ impl TaskAccesses {
             lock.close_on_drop();
         }
         done.map(Some)
+    }
+
+    /// Compile again every Task whose stored access does not read, oldest
+    /// first; one refused keeps its unreadable value. Decodes every stored
+    /// access under the backfill lock, so its cost grows with `tasks`.
+    async fn recompile_unreadable(
+        &self,
+        compiler: &dyn AccessCompiler,
+    ) -> Result<usize, StoreError> {
+        let store = |e| StoreError::with_source("task access", e);
+        let mut unreadable = std::collections::HashMap::new();
+        let mut after = String::new();
+        loop {
+            let rows = dao::stored_after(&self.pool, &after, BACKFILL_BATCH)
+                .await
+                .map_err(store)?;
+            let Some((last, _)) = rows.last() else {
+                break;
+            };
+            after = last.clone();
+            for (task_id, json) in rows {
+                if let Err(reason) = TaskAccess::from_stored(&json) {
+                    tracing::debug!(%task_id, %reason, "Task access backfill: stored access does not read");
+                    unreadable.insert(task_id, json);
+                }
+            }
+        }
+        self.recompile(compiler, &unreadable).await
+    }
+
+    /// Compile again each Task of `unreadable`, keyed by id to the stored
+    /// value that does not read, oldest first, replacing that value only.
+    async fn recompile(
+        &self,
+        compiler: &dyn AccessCompiler,
+        unreadable: &std::collections::HashMap<String, serde_json::Value>,
+    ) -> Result<usize, StoreError> {
+        let store = |e| StoreError::with_source("task access", e);
+        if unreadable.is_empty() {
+            return Ok(0);
+        }
+        let ids: Vec<String> = unreadable.keys().cloned().collect();
+        let mut recompiled = 0;
+        for row in dao::subjects(&self.pool, &ids).await.map_err(store)? {
+            let Some(stored) = unreadable.get(&row.task_id) else {
+                continue;
+            };
+            let subject = subject_of(row);
+            match compiler.compile(&subject).await {
+                Ok(compiled) => {
+                    dao::replace_unreadable(&self.pool, &subject.task_id, stored, &compiled.access)
+                        .await
+                        .map_err(store)?;
+                    recompiled += 1;
+                }
+                Err(AccessCompileError::Refused(reason)) => {
+                    tracing::warn!(task_id = %subject.task_id, %reason, "Task access backfill: an unreadable stored access did not compile again");
+                }
+                Err(AccessCompileError::Store(e)) => return Err(e),
+            }
+        }
+        Ok(recompiled)
     }
 
     /// Open Tasks, then closed ones, in passes until one refuses nothing or
@@ -182,15 +275,7 @@ impl TaskAccesses {
         refused: &mut Vec<String>,
     ) -> Result<(), StoreError> {
         for row in rows {
-            let subject = AccessSubject {
-                task_id: row.task_id,
-                workspace_id: row.workspace_id,
-                owner_user_id: row.owner,
-                run_as_user_id: row.run_as_user_id,
-                loop_id: row.loop_id,
-                parent_task_id: row.parent,
-                public: row.visibility == "public",
-            };
+            let subject = subject_of(row);
             match compiler.compile(&subject).await {
                 Ok(compiled) => {
                     dao::store_access(&self.pool, &subject.task_id, &compiled.access)
@@ -207,6 +292,18 @@ impl TaskAccesses {
             }
         }
         Ok(())
+    }
+}
+
+fn subject_of(row: dao::Uncompiled) -> AccessSubject {
+    AccessSubject {
+        task_id: row.task_id,
+        workspace_id: row.workspace_id,
+        owner_user_id: row.owner,
+        run_as_user_id: row.run_as_user_id,
+        loop_id: row.loop_id,
+        parent_task_id: row.parent,
+        public: row.visibility == "public",
     }
 }
 

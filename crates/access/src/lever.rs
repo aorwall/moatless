@@ -458,13 +458,12 @@ impl Levers {
     /// Read [`Levers::to_stored`]'s encoding back; a lever it lacks reads as
     /// [`Value::unmentioned`]. That grants nothing, except a place lever
     /// (`linear`, `slack`), which reads as unset: `any` on a Trusted Task.
-    /// A [`RETIRED`] path is skipped.
     pub(crate) fn from_stored(json: &Json) -> Result<Levers, String> {
         let Json::Object(map) = json else {
             return Err("stored levers are not a map".to_string());
         };
         let mut levers = Levers::narrowest();
-        for (path, value) in map.iter().filter(|(p, _)| !RETIRED.contains(&p.as_str())) {
+        for (path, value) in map {
             let key = LeverKey::at(path).ok_or_else(|| format!("`{path}` is not a lever"))?;
             let value = unstored(key, value).map_err(|e| format!("`{path}` {e}"))?;
             levers.set(key, value);
@@ -472,11 +471,6 @@ impl Levers {
         Ok(levers)
     }
 }
-
-/// Paths of removed levers that a stored access may still hold: every Task
-/// compiled before their removal, and those a replica predating it writes
-/// during a rollout. Refusing them would leave each such Task unreadable.
-const RETIRED: [&str; 3] = ["tasks.read", "tasks.write", "sourceControl.repositories"];
 
 fn stored(key: LeverKey, value: &Value) -> Json {
     let names = |n: &BTreeSet<String>| Json::Array(n.iter().cloned().map(Json::String).collect());
@@ -703,18 +697,8 @@ mod tests {
     }
 
     #[test]
-    fn a_removed_levers_stored_path_is_skipped_and_any_other_unknown_one_refused() {
-        let stored = json!({
-            "tasks.read": "any",
-            "tasks.write": "tree",
-            "sourceControl.repositories": {"patterns": [["github.com/a/*"]], "registered": true},
-            "services": ["grafana"],
-        });
-        let levers = Levers::from_stored(&stored).expect("reads");
-        assert_eq!(
-            levers.get(LeverKey::Services),
-            &parse(LeverKey::Services, json!(["grafana"]))
-        );
-        assert!(Levers::from_stored(&json!({"tasks.drive": "tree"})).is_err());
+    fn a_stored_path_naming_no_lever_does_not_read() {
+        let refused = Levers::from_stored(&json!({"tasks.read": "any"}));
+        assert_eq!(refused, Err("`tasks.read` is not a lever".to_string()));
     }
 }

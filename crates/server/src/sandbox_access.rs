@@ -9,7 +9,7 @@ use moatless_core::decision_log::Decision;
 use moatless_core::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_core::sandbox_profiles::SandboxProfiles;
 use moatless_ports::task::{TaskReader, TranscriptAppend};
-use moatless_tasks::task::access::TaskAccesses;
+use moatless_tasks::task::access::{AccessCompiler, Stored, TaskAccesses};
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::WorkspaceResolver;
 use moka::future::Cache;
@@ -29,6 +29,8 @@ pub(crate) struct SandboxAccesses {
     /// Workspace for life.
     workspace_of: Cache<String, String>,
     stored: TaskAccesses,
+    /// Compiles a stored access that no longer reads again, on first read.
+    compiler: Arc<dyn AccessCompiler>,
     /// `sandbox_id` to its founding Task's stored access, the row keyed by
     /// the same id. Never stale: that row's access is written once and never
     /// changes, so only a found value is cached.
@@ -59,6 +61,7 @@ impl SandboxAccesses {
         sandboxes: Arc<SandboxIngress>,
         workspaces: Arc<dyn WorkspaceResolver>,
         stored: TaskAccesses,
+        compiler: Arc<dyn AccessCompiler>,
         tasks: Arc<dyn TaskReader>,
         messages: Arc<dyn TranscriptAppend>,
     ) -> Arc<Self> {
@@ -70,6 +73,7 @@ impl SandboxAccesses {
             messages,
             workspace_of: Cache::builder().max_capacity(10_000).build(),
             stored,
+            compiler,
             compiled: Cache::builder().max_capacity(10_000).build(),
         })
     }
@@ -99,14 +103,22 @@ impl SandboxAccesses {
         if let Some(access) = self.compiled.get(sandbox_id).await {
             return Some(access);
         }
-        match self.stored.of_sandbox(sandbox_id).await {
-            Ok(Some(access)) => {
+        match self
+            .stored
+            .stored_compiling(sandbox_id, self.compiler.as_ref())
+            .await
+        {
+            Ok(Stored::Compiled(access)) => {
                 self.compiled
-                    .insert(sandbox_id.to_string(), access.clone())
+                    .insert(sandbox_id.to_string(), (*access).clone())
                     .await;
-                Some(access)
+                Some(*access)
             }
-            Ok(None) => None,
+            Ok(Stored::Uncompiled) => None,
+            Ok(Stored::Unreadable(error)) => {
+                warn!(%error, sandbox_id, "The sandbox's stored Task access does not read");
+                None
+            }
             Err(error) => {
                 warn!(%error, sandbox_id, "Could not read the sandbox's stored Task access");
                 None

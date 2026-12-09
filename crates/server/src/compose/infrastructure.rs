@@ -308,6 +308,10 @@ pub fn grpc_service(
         ports.sandbox_graph.sandbox_ingress(),
         ports.workspace_resolver.clone(),
         ports.task_graph.task_accesses(),
+        Arc::new(crate::task_access::PolicyCompiler::from_ports(
+            ports,
+            Arc::new(config.clone()),
+        )),
         ports.task_reader.clone(),
         ports.transcript.clone(),
     );

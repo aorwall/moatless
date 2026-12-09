@@ -901,8 +901,8 @@ Which rows a reader may read (`ScopeContext::clearance`). A person's narrows
 nothing. A Sandbox's is its isolation class and its reach. Its reach is the
 Tasks it runs and every Task they created: the Tasks it writes, and, to post a
 message, also each Task that created them. It reads the Tasks its owner's
-audience admits within its isolation: a Trusted Sandbox the Trusted ones, a
-Sealed one those Sealed on its profile, one of unknown isolation none past its
+audience admits within its isolation: every Sandbox the Trusted ones, a Sealed
+one also those Sealed on its profile, one of unknown isolation none past its
 reach. It reads a record by its **Isolation label**: a Trusted one always, a
 Sealed one only from a Sandbox Sealed on the same profile, whoever wrote it,
 and an unresolved one never. A Sandbox whose access could not be read reads no

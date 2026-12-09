@@ -61,7 +61,7 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         row(Lever::ThirdPartyModels, "none"),
         row(
             Lever::TaskReads,
-            "tasks the owner sees, Sealed on its profile",
+            "tasks the owner sees, Trusted or Sealed on its profile",
         ),
         row(Lever::TaskWrites, "its own tasks"),
         row(Lever::Delegate, "none"),

@@ -451,6 +451,10 @@ impl Ports {
             self.sandbox_graph.sandbox_ingress(),
             self.workspace_resolver.clone(),
             self.task_graph.task_accesses(),
+            Arc::new(crate::task_access::PolicyCompiler::from_ports(
+                self,
+                config.clone(),
+            )),
             self.task_reader.clone(),
             self.transcript.clone(),
         );
