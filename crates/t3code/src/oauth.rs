@@ -31,6 +31,7 @@ use moatless_types::ui_rpc::UiRpcAuthIdentity;
 pub(crate) enum Scope {
     OrchestrationRead,
     OrchestrationOperate,
+    TerminalRead,
     TerminalOperate,
     ReviewWrite,
     AccessRead,
@@ -40,9 +41,10 @@ pub(crate) enum Scope {
 }
 
 impl Scope {
-    const ALL: [Scope; 8] = [
+    const ALL: [Scope; 9] = [
         Scope::OrchestrationRead,
         Scope::OrchestrationOperate,
+        Scope::TerminalRead,
         Scope::TerminalOperate,
         Scope::ReviewWrite,
         Scope::AccessRead,
@@ -55,6 +57,7 @@ impl Scope {
         match self {
             Scope::OrchestrationRead => "orchestration:read",
             Scope::OrchestrationOperate => "orchestration:operate",
+            Scope::TerminalRead => "terminal:read",
             Scope::TerminalOperate => "terminal:operate",
             Scope::ReviewWrite => "review:write",
             Scope::AccessRead => "access:read",
@@ -66,6 +69,14 @@ impl Scope {
 
     fn parse(scope: &str) -> Option<Scope> {
         Scope::ALL.into_iter().find(|known| known.as_str() == scope)
+    }
+
+    /// Whether granting `self` answers a request for `asked`: itself, or
+    /// `terminal:read` for `terminal:operate`, which T3 clients still ask for
+    /// and which this deployment narrows to reading (see [`GRANTED_SCOPES`]).
+    fn answers(self, asked: &str) -> bool {
+        asked == self.as_str()
+            || (self == Scope::TerminalRead && asked == Scope::TerminalOperate.as_str())
     }
 
     pub(crate) fn is_granted(self) -> bool {
@@ -87,16 +98,15 @@ impl std::fmt::Display for Scope {
     }
 }
 
-/// The scopes this deployment is able to grant, in the order it reports them.
-///
-/// Checked against a method's [`Scope`] before dispatch; `access:write` and
-/// `relay:write` stay out because nothing behind this deployment needs them.
-/// Asking for an ungranted scope and asking for one [`Scope`] does not name are
-/// different mistakes, answered differently.
+/// The scopes this deployment grants, checked against a method's [`Scope`]
+/// before dispatch. `terminal:read` rather than `terminal:operate`,
+/// deliberately: nobody types into a Sandbox's shell, and a T3 client without
+/// operate follows Script output read-only instead of offering a dead terminal.
+/// `access:write` and `relay:write` stay out: nothing here needs them.
 pub(super) const GRANTED_SCOPES: [Scope; 6] = [
     Scope::OrchestrationRead,
     Scope::OrchestrationOperate,
-    Scope::TerminalOperate,
+    Scope::TerminalRead,
     Scope::ReviewWrite,
     Scope::AccessRead,
     Scope::RelayRead,
@@ -234,7 +244,7 @@ fn granted_scopes(requested: Option<&str>) -> Result<Vec<String>, &'static str> 
     }
     let granted: Vec<String> = GRANTED_SCOPES
         .iter()
-        .filter(|scope| requested.split(' ').any(|asked| asked == scope.as_str()))
+        .filter(|scope| requested.split(' ').any(|asked| scope.answers(asked)))
         .map(ToString::to_string)
         .collect();
     if granted.is_empty() {
@@ -319,7 +329,7 @@ mod tests {
             [
                 "orchestration:read",
                 "orchestration:operate",
-                "terminal:operate",
+                "terminal:read",
                 "review:write",
                 "relay:read"
             ]

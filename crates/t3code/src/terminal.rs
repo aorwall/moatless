@@ -13,9 +13,8 @@ use std::sync::Arc;
 use futures::StreamExt;
 use sandbox_proto::terminal_attach_stream_event::Event as ProtoEvent;
 use sandbox_proto::{
-    TerminalAttachRequest, TerminalAttachStreamEvent, TerminalClearRequest, TerminalCloseRequest,
-    TerminalOpenRequest, TerminalResizeRequest, TerminalSessionSnapshot, TerminalSessionStatus,
-    TerminalWriteRequest,
+    TerminalAttachRequest, TerminalAttachStreamEvent, TerminalCloseRequest, TerminalOpenRequest,
+    TerminalSessionSnapshot, TerminalSessionStatus, TerminalWriteRequest,
 };
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -267,38 +266,6 @@ pub struct TerminalInput {
     pub rows: Option<u64>,
     pub env: Option<HashMap<String, String>>,
     pub data: Option<String>,
-    pub restart_if_not_running: Option<bool>,
-    pub delete_history: Option<bool>,
-    pub binary: Option<bool>,
-    pub reply: Option<bool>,
-    pub expected_pid: Option<u64>,
-    /// Read only for `abort` with no data, which has nothing to write: the
-    /// sandbox holds no paste open between chunks.
-    pub plain_write: Option<String>,
-    /// The socket the request arrived on, set by the dispatcher and never
-    /// decoded: it names the viewer whose query replies a sandbox keeps.
-    #[serde(skip)]
-    pub viewer_id: Option<String>,
-}
-
-/// Open a session for the client that asked for it.
-///
-/// Announces nothing: the reply travels back down the asking client's own
-/// socket, so the replica serving it is already current and no other replica
-/// has a viewer waiting on this session. [`open_from_environment`] is the path
-/// that does announce.
-pub async fn open(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    hub: &TerminalHub,
-    viewer: &ScopeContext,
-    input: &TerminalInput,
-) -> Result<Value, TerminalError> {
-    let cwd = required_string(&input.cwd, "cwd")?;
-    let task_id = workspace::owned_conversation(conversations, viewer, cwd).await?;
-    open_session(sandboxes, hub, &task_id, input)
-        .await
-        .map(|(snapshot, _)| terminal_snapshot(&snapshot))
 }
 
 /// Open a session for the environment, the only path that announces.
@@ -366,51 +333,36 @@ async fn open_session(
     Ok((snapshot, is_new_process))
 }
 
-pub async fn attach(
+/// Follow a session's output: its history, then every event, and nothing that
+/// can start, size or drive it.
+///
+/// The attach carries no size, no restart and no viewer id, so the sandbox
+/// neither resizes the PTY to this viewer nor makes it the one that answers
+/// terminal queries; a session that is not there is `NotFound`, not started.
+pub async fn observe(
     conversations: &dyn ConversationDao,
     sandboxes: &dyn SandboxConnector,
     viewer: &ScopeContext,
     input: &TerminalInput,
 ) -> Result<Streaming<TerminalAttachStreamEvent>, TerminalError> {
     let thread_id = required_string(&input.thread_id, "threadId")?.to_string();
-    let task_id = match optional_string(&input.cwd, "cwd")? {
-        Some(cwd) => workspace::owned_conversation(conversations, viewer, &cwd).await?,
-        None => owned_thread(conversations, viewer, &thread_id).await?,
-    };
+    let task_id = owned_thread(conversations, viewer, &thread_id).await?;
     let client = sandboxes
         .sandbox_client(&task_id)
         .await
         .map_err(as_not_running)?;
-    let mut request = TerminalAttachRequest {
+    let request = TerminalAttachRequest {
         thread_id,
         terminal_id: required_string(&input.terminal_id, "terminalId")?.to_string(),
-        cwd: optional_string(&input.cwd, "cwd")?,
-        worktree_path: optional_string(&input.worktree_path, "worktreePath")?,
-        cols: optional_u32(input.cols, "cols")?.unwrap_or(0),
-        rows: optional_u32(input.rows, "rows")?.unwrap_or(0),
-        env: input.env.clone().unwrap_or_default(),
-        restart_if_not_running: input.restart_if_not_running.unwrap_or(false),
-        viewer_id: input.viewer_id.clone(),
+        ..Default::default()
     };
-    stamp_task_id(&mut request.env, &task_id);
     client
         .terminal_attach(request)
         .await
         .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_attach")))
 }
 
-pub async fn write(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    viewer: &ScopeContext,
-    input: &TerminalInput,
-) -> Result<(), TerminalError> {
-    let thread_id = required_string(&input.thread_id, "threadId")?;
-    let task_id = owned_thread(conversations, viewer, thread_id).await?;
-    write_session(sandboxes, &task_id, thread_id, input).await
-}
-
-/// [`write`] for the environment: types a Script's own command into the
+/// Types a Script's own command into the
 /// session [`open_from_environment`] started, under the same write gate.
 pub async fn write_from_environment(
     conversations: &dyn ConversationDao,
@@ -429,78 +381,23 @@ async fn write_session(
     thread_id: &str,
     input: &TerminalInput,
 ) -> Result<(), TerminalError> {
-    if input.plain_write.as_deref() == Some("abort") && input.data.as_deref() == Some("") {
-        return Ok(());
-    }
     let request = TerminalWriteRequest {
         thread_id: thread_id.to_string(),
         terminal_id: required_string(&input.terminal_id, "terminalId")?.to_string(),
         data: required_raw_string(&input.data, "data")?.to_string(),
-        binary: input.binary.unwrap_or(false),
-        reply: input.reply.unwrap_or(false),
-        viewer_id: input.viewer_id.clone(),
-        expected_pid: optional_u32(input.expected_pid, "expectedPid")?,
+        ..Default::default()
     };
     let client = sandboxes
         .sandbox_client(task_id)
         .await
         .map_err(as_not_running)?;
-    client.terminal_write(request).await.map_err(|error| {
-        // The sandbox's answer to an `expected_pid` that no longer runs.
-        if error.code() == tonic::Code::Aborted {
-            return TerminalError::ProcessChanged;
-        }
-        TerminalError::sandbox(classify_grpc_error(error, "terminal_write"))
-    })
-}
-
-pub async fn resize(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    viewer: &ScopeContext,
-    input: &TerminalInput,
-) -> Result<(), TerminalError> {
-    let thread_id = required_string(&input.thread_id, "threadId")?.to_string();
-    let task_id = owned_thread(conversations, viewer, &thread_id).await?;
-    let client = sandboxes
-        .sandbox_client(&task_id)
-        .await
-        .map_err(as_not_running)?;
     client
-        .terminal_resize(TerminalResizeRequest {
-            thread_id,
-            terminal_id: required_string(&input.terminal_id, "terminalId")?.to_string(),
-            cols: required_u32(input.cols, "cols")?,
-            rows: required_u32(input.rows, "rows")?,
-        })
+        .terminal_write(request)
         .await
-        .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_resize")))
+        .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_write")))
 }
 
-pub async fn clear(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    viewer: &ScopeContext,
-    input: &TerminalInput,
-) -> Result<(), TerminalError> {
-    let thread_id = required_string(&input.thread_id, "threadId")?.to_string();
-    let terminal_id = required_string(&input.terminal_id, "terminalId")?.to_string();
-    let task_id = owned_thread(conversations, viewer, &thread_id).await?;
-    let client = sandboxes
-        .sandbox_client(&task_id)
-        .await
-        .map_err(as_not_running)?;
-    client
-        .terminal_clear(TerminalClearRequest {
-            thread_id: thread_id.clone(),
-            terminal_id: terminal_id.clone(),
-        })
-        .await
-        .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_clear")))?;
-    Ok(())
-}
-
-/// [`close`] for the environment: ends a Script's session under the same
+/// Ends a Script's session under the same
 /// write gate [`open_from_environment`] opened it under.
 pub async fn close_from_environment(
     conversations: &dyn ConversationDao,
@@ -524,32 +421,6 @@ pub async fn close_from_environment(
         .await
         .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_close")))?;
     hub.close(thread_id, Some(terminal_id)).await;
-    Ok(())
-}
-
-pub async fn close(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    hub: &TerminalHub,
-    viewer: &ScopeContext,
-    input: &TerminalInput,
-) -> Result<(), TerminalError> {
-    let thread_id = required_string(&input.thread_id, "threadId")?.to_string();
-    let terminal_id = optional_string(&input.terminal_id, "terminalId")?;
-    let task_id = owned_thread(conversations, viewer, &thread_id).await?;
-    let client = sandboxes
-        .sandbox_client(&task_id)
-        .await
-        .map_err(as_not_running)?;
-    client
-        .terminal_close(TerminalCloseRequest {
-            thread_id: thread_id.clone(),
-            terminal_id: terminal_id.clone(),
-            delete_history: input.delete_history.unwrap_or(false),
-        })
-        .await
-        .map_err(|error| TerminalError::sandbox(classify_grpc_error(error, "terminal_close")))?;
-    hub.close(&thread_id, terminal_id.as_deref()).await;
     Ok(())
 }
 
@@ -583,8 +454,6 @@ pub enum TerminalError {
     Workspace(WorkspaceAccessError),
     Sandbox(SandboxError),
     Malformed(&'static str),
-    /// The write named an `expectedPid` that is no longer the running shell.
-    ProcessChanged,
 }
 
 impl TerminalError {
@@ -657,7 +526,6 @@ pub fn typed_error(error: &TerminalError, input: &TerminalInput) -> Option<Value
             "cwd": cwd,
             "cause": format!("terminal request is missing {field}")
         })),
-        TerminalError::ProcessChanged => Some(json!({ "_tag": "TerminalProcessChangedError" })),
         _ => None,
     }
 }
@@ -667,7 +535,6 @@ pub fn message(error: &TerminalError) -> String {
         TerminalError::Workspace(error) => error.message(),
         TerminalError::Sandbox(error) => error.to_string(),
         TerminalError::Malformed(field) => format!("terminal request is missing {field}"),
-        TerminalError::ProcessChanged => "The terminal's process has changed".to_string(),
     }
 }
 
@@ -691,9 +558,8 @@ fn cwd_error(cwd: &str, detail: &str) -> Value {
     })
 }
 
-/// The same gate [`workspace::owned_conversation`] applies, for calls that
-/// name a thread directly rather than through a `cwd`: [`written_thread`],
-/// then owned — a public Task's visitors do not get its shell.
+/// [`written_thread`], then owned: a public Task's visitors do not follow its
+/// Scripts' output.
 async fn owned_thread(
     conversations: &dyn ConversationDao,
     viewer: &ScopeContext,
@@ -769,10 +635,6 @@ fn optional_string(
             .map(|value| Some(value.to_string()))
             .ok_or(TerminalError::Malformed(field)),
     }
-}
-
-fn required_u32(value: Option<u64>, field: &'static str) -> Result<u32, TerminalError> {
-    optional_u32(value, field)?.ok_or(TerminalError::Malformed(field))
 }
 
 fn optional_u32(value: Option<u64>, field: &'static str) -> Result<Option<u32>, TerminalError> {
@@ -977,32 +839,6 @@ mod tests {
         assert_ne!(
             first["managerId"],
             TerminalHub::default().metadata_snapshot().await["managerId"]
-        );
-    }
-
-    #[test]
-    fn a_process_changed_write_is_the_contract_error() {
-        let error = typed_error(&TerminalError::ProcessChanged, &TerminalInput::default());
-        assert_eq!(
-            error,
-            Some(json!({ "_tag": "TerminalProcessChangedError" }))
-        );
-    }
-
-    /// The sandbox holds no paste open between chunks, so an empty abort has
-    /// nothing to release and must not reach it as an empty write.
-    #[tokio::test]
-    async fn an_empty_plain_write_abort_is_answered_without_the_sandbox() {
-        let input = TerminalInput {
-            terminal_id: Some("term-1".to_string()),
-            data: Some(String::new()),
-            plain_write: Some("abort".to_string()),
-            ..Default::default()
-        };
-        assert!(
-            write_session(&NoSandbox, "task-1", "task-1", &input)
-                .await
-                .is_ok()
         );
     }
 
@@ -1243,21 +1079,15 @@ mod tests {
         ));
     }
 
-    /// The interactive paths over the same session stay with the owner.
+    /// Following a Script's output stays with the owner.
     #[tokio::test]
-    async fn the_interactive_terminal_still_refuses_a_visitor() {
+    async fn observing_a_script_still_refuses_a_visitor() {
         let viewer = ScopeContext::user("visitor");
         let visitor = visited(true);
-        let hub = TerminalHub::default();
 
-        let opened = open(&visitor, &NoSandbox, &hub, &viewer, &script_session(None)).await;
+        let observed = observe(&visitor, &NoSandbox, &viewer, &script_session(None)).await;
         assert!(matches!(
-            opened,
-            Err(TerminalError::Workspace(WorkspaceAccessError::NotOwner))
-        ));
-        let typed = write(&visitor, &NoSandbox, &viewer, &script_session(Some("ls\n"))).await;
-        assert!(matches!(
-            typed,
+            observed,
             Err(TerminalError::Workspace(WorkspaceAccessError::NotOwner))
         ));
     }

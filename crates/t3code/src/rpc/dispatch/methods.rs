@@ -37,6 +37,14 @@ const DECLARED: &[(&str, Scope)] = &[
     ("server.upsertKeybinding", Scope::OrchestrationOperate),
     ("shell.openInEditor", Scope::OrchestrationOperate),
     ("sourceControl.cloneRepository", Scope::OrchestrationOperate),
+    // A Sandbox's shell is never driven from the client, so `terminal:operate`
+    // is never granted and these answer as refused; `terminal.observe` reads.
+    ("terminal.attach", Scope::TerminalOperate),
+    ("terminal.clear", Scope::TerminalOperate),
+    ("terminal.close", Scope::TerminalOperate),
+    ("terminal.open", Scope::TerminalOperate),
+    ("terminal.resize", Scope::TerminalOperate),
+    ("terminal.write", Scope::TerminalOperate),
     (
         "sourceControl.publishRepository",
         Scope::OrchestrationOperate,
@@ -71,7 +79,6 @@ static METHODS: LazyLock<MethodTable> = LazyLock::new(|| {
         .merge(super::sandbox::sandbox_methods())
         .merge(super::projects::project_methods())
         .merge(super::preview::preview_methods())
-        .merge(super::terminal::terminal_methods())
         .merge(super::vcs::vcs_methods())
         .merge(super::issues::issue_methods())
         .merge(super::workspace_folders::workspace_folder_methods())

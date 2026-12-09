@@ -383,7 +383,7 @@ pub(crate) fn terminal_failure_exit(
     identity: &UiRpcAuthIdentity,
 ) -> Value {
     log_terminal_failure(error, identity);
-    if let Some(refusal) = terminal_access_refusal(error, Scope::TerminalOperate) {
+    if let Some(refusal) = terminal_access_refusal(error, Scope::TerminalRead) {
         return typed_failure_exit(request_id, refusal);
     }
     match terminal::typed_error(error, input) {
@@ -415,7 +415,7 @@ pub(crate) fn stop_local_server_failure_exit(
         local_servers::StopError::Unsupported => local_servers::stop_error("unsupported"),
         local_servers::StopError::Terminal(error) => {
             log_terminal_failure(error, identity);
-            terminal_access_refusal(error, Scope::TerminalOperate)
+            terminal_access_refusal(error, Scope::OrchestrationOperate)
                 .unwrap_or_else(|| local_servers::stop_error("signal-failed"))
         }
     };
@@ -438,8 +438,7 @@ fn log_terminal_failure(error: &terminal::TerminalError, identity: &UiRpcAuthIde
             | WorkspaceAccessError::NoWrite
             | WorkspaceAccessError::NotOwner,
         )
-        | terminal::TerminalError::Malformed(_)
-        | terminal::TerminalError::ProcessChanged => {
+        | terminal::TerminalError::Malformed(_) => {
             debug!(?error, user_id = %identity.user_id, "T3 UI terminal request refused");
         }
     }

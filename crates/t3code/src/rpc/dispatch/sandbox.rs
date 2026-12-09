@@ -93,11 +93,12 @@ pub(super) struct SandboxSetIdleTimeoutInput {
 pub(super) async fn scripts_run(request: Request<ScriptsRunInput>) -> Vec<Value> {
     let Request {
         id,
-        payload,
+        mut payload,
         state,
         identity,
         ..
     } = request;
+    payload.workspace_only = true;
     let viewer = viewer_scope(&identity);
     match scripts::run(
         &state.scripts,

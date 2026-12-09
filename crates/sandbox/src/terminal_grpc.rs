@@ -15,7 +15,7 @@ impl From<TerminalError> for tonic::Status {
             }
             TerminalError::NotFound => tonic::Status::not_found(error.to_string()),
             TerminalError::NotRunning => tonic::Status::failed_precondition(error.to_string()),
-            // The backend reads this code as `TerminalProcessChangedError`.
+            // A write's `expected_pid` no longer runs; no backend caller sends one today.
             TerminalError::ProcessChanged => tonic::Status::aborted(error.to_string()),
             TerminalError::Operation(_) => tonic::Status::internal(error.to_string()),
         }

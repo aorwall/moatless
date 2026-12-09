@@ -140,10 +140,10 @@ fn a_preview_of_an_unreadable_thread_is_unauthorized() {
 }
 
 /// Found in production by `moatless_ui_rpc_requests_total{outcome="die"}`: a
-/// `terminal.attach` from a visitor who may write but does not own the Task
-/// answered `Die`, so the drawer showed a server error for a correct refusal.
+/// terminal refusal answered `Die`, so the drawer showed a server error for a
+/// correct refusal.
 #[test]
-fn a_terminal_the_viewer_may_not_drive_is_a_typed_refusal_not_a_defect() {
+fn a_terminal_the_viewer_may_not_follow_is_a_typed_refusal_not_a_defect() {
     for access in [
         WorkspaceAccessError::NotOwner,
         WorkspaceAccessError::NoWrite,
@@ -159,7 +159,7 @@ fn a_terminal_the_viewer_may_not_drive_is_a_typed_refusal_not_a_defect() {
         let cause = &frames[0]["exit"]["cause"][0];
         assert_eq!(cause["_tag"], "Fail", "{message}");
         assert_eq!(cause["error"]["_tag"], "EnvironmentAuthorizationError");
-        assert_eq!(cause["error"]["requiredScope"], "terminal:operate");
+        assert_eq!(cause["error"]["requiredScope"], "terminal:read");
         assert_eq!(cause["error"]["message"], message);
         assert_eq!(
             rpc_metrics::classify(&frames),
@@ -168,8 +168,9 @@ fn a_terminal_the_viewer_may_not_drive_is_a_typed_refusal_not_a_defect() {
     }
 }
 
-/// `scripts.run` opens its session through `terminal::open`, so the same
-/// refusal reaches it and must not be a defect there either.
+/// `scripts.run` opens its session through
+/// `terminal::open_from_environment`, so the same refusal reaches it and must
+/// not be a defect there either.
 #[test]
 fn a_script_the_viewer_may_not_run_is_a_typed_refusal_not_a_defect() {
     let error = ScriptsError::Terminal(terminal::TerminalError::Workspace(

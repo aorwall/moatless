@@ -13,7 +13,6 @@ mod sandbox;
 mod secrets;
 mod server;
 mod streams;
-mod terminal;
 mod thread_reads;
 mod vcs;
 mod workspace_folders;

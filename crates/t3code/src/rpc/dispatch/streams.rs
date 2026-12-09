@@ -87,7 +87,7 @@ pub(super) fn stream_methods() -> MethodTable {
         )
         .stream(
             "subscribeTerminalMetadata",
-            Scope::TerminalOperate,
+            Scope::TerminalRead,
             |session, request| Box::pin(session.subscribe_terminal_metadata(request)),
         )
         .stream(
@@ -101,9 +101,9 @@ pub(super) fn stream_methods() -> MethodTable {
             |session, request| Box::pin(session.subscribe_vcs_status(request)),
         )
         .stream(
-            "terminal.attach",
-            Scope::TerminalOperate,
-            |session, request| Box::pin(session.terminal_attach(request)),
+            "terminal.observe",
+            Scope::TerminalRead,
+            |session, request| Box::pin(session.terminal_observe(request)),
         )
 }
 
@@ -151,18 +151,16 @@ impl ProtocolSession {
         })
     }
 
-    pub(super) async fn terminal_attach(&mut self, request: Request<TerminalInput>) -> Vec<Value> {
+    pub(super) async fn terminal_observe(&mut self, request: Request<TerminalInput>) -> Vec<Value> {
         let Request {
             id,
-            mut payload,
+            payload,
             state,
             identity,
-            shared,
             ..
         } = request;
-        payload.viewer_id = Some(shared.connection_id.as_str().to_string());
         let viewer = viewer_scope(&identity);
-        let stream = match terminal::attach(
+        let stream = match terminal::observe(
             state.reads.conversations(),
             state.sandboxes.as_ref(),
             &viewer,

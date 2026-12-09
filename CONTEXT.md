@@ -810,7 +810,7 @@ every signed-in user. A Task a pull request, check-run or Linear Loop opens take
 the deployment's `adapters.taskVisibility` (`public` by default); a chat or
 schedule firing is always private. A few actions are **owner-only** (the owner or an admin, never
 widened by visibility): deleting a Task, cleaning up its Sandbox, changing its
-visibility, its run-as and ownership fields, and the interactive terminal. Secrets use
+visibility, its run-as and ownership fields, and following a Script's output. Secrets use
 this same Scope, plus a third of their own, `task`: a **Task secret** belongs to
 one Task, not a user (`SecretScope` in `crates/types/src/secret.rs`).
 _Avoid_: conflating with `OAuth scope` (a permission grant) — always qualify that.

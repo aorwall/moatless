@@ -132,7 +132,7 @@ pub fn sandbox_access(error: SandboxError) -> WorkspaceAccessError {
 ///
 /// Re-applies the access filter: being issued a `cwd` says nothing about who
 /// holds it now. Following isn't re-checked — writes gate on
-/// [`written_conversation`], the shell on [`owned_conversation`].
+/// [`written_conversation`].
 pub(crate) async fn addressed_conversation(
     conversations: &dyn ConversationDao,
     viewer: &ScopeContext,
@@ -218,20 +218,6 @@ pub(crate) async fn written_conversation(
     let task_id = addressed_conversation(conversations, viewer, cwd).await?;
     if !conversations.writes_conversation(viewer, &task_id).await? {
         return Err(WorkspaceAccessError::NoWrite);
-    }
-    Ok(task_id)
-}
-
-/// [`written_conversation`], narrowed to the owner: the gate on an interactive
-/// terminal, which a public Task's visitors do not get.
-pub(crate) async fn owned_conversation(
-    conversations: &dyn ConversationDao,
-    viewer: &ScopeContext,
-    cwd: &str,
-) -> Result<String, WorkspaceAccessError> {
-    let task_id = written_conversation(conversations, viewer, cwd).await?;
-    if !conversations.owns_conversation(viewer, &task_id).await? {
-        return Err(WorkspaceAccessError::NotOwner);
     }
     Ok(task_id)
 }

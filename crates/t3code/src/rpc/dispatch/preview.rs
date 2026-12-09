@@ -35,7 +35,7 @@ pub(super) fn preview_methods() -> MethodTable {
         )
         .session(
             "preview.stopLocalServer",
-            Scope::TerminalOperate,
+            Scope::OrchestrationOperate,
             preview_stop_local_server,
         )
 }

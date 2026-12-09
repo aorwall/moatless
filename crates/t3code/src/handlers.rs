@@ -394,7 +394,7 @@ pub(crate) async fn scripts_run_http(
     let input = scripts::ScriptsRunInput {
         thread_id,
         script_id,
-        command: None,
+        workspace_only: false,
     };
     match scripts::run(
         &state.scripts,

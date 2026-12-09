@@ -32,7 +32,7 @@ use sandbox_proto::client::{SandboxConnector, classify_grpc_error};
 
 /// Everything `scripts.run` reaches that the terminal path does not already
 /// hand it; conversation, sandbox and terminal handles are passed through from
-/// [`terminal::open`] rather than held here.
+/// [`terminal::open_from_environment`] rather than held here.
 #[derive(Clone)]
 pub(crate) struct ScriptsState {
     /// Reads a Task's Workspace scripts, scoped to the viewer.
@@ -109,10 +109,11 @@ fn nonblank<'a>(value: &'a str, field: &'static str) -> Result<&'a str, ScriptsE
 pub(crate) struct ScriptsRunInput {
     pub(crate) thread_id: String,
     pub(crate) script_id: String,
-    /// A command to type into a shell of its own instead of resolving
-    /// `script_id`: the chat code block's Run. See [`run_command`].
-    #[serde(default)]
-    pub(crate) command: Option<String>,
+    /// Refuse a Script the Task declared on itself, which an agent wrote rather
+    /// than the Workspace config. Set by the UI-RPC dispatcher, never decoded:
+    /// a person may run only what the Workspace declares.
+    #[serde(skip)]
+    pub(crate) workspace_only: bool,
 }
 
 /// Where `script` was declared, under the name both wire surfaces give it.
@@ -237,14 +238,29 @@ pub fn public_script_list(scripts: &[ResolvedScript]) -> Vec<Value> {
         .collect()
 }
 
-/// A Script as `scripts.listForThread` reports it: the contract's
-/// `ProjectScript` with the `scope` it was declared at.
-///
-/// Shaped by [`projection::ui_script`], which is also what lists a project's
-/// own Scripts, so the same Script reads the same on both surfaces.
+/// The Script `name` resolves to, or `None` when there is none or
+/// `workspace_only` refuses it: a Task Script, shadowing a Workspace one or not.
+fn runnable(
+    scripts: Vec<ResolvedScript>,
+    name: &str,
+    workspace_only: bool,
+) -> Option<ScriptConfig> {
+    scripts
+        .into_iter()
+        .find(|script| {
+            script.config.name == name
+                && !(workspace_only && script.declared_by == ScriptOrigin::Task)
+        })
+        .map(|script| script.config)
+}
+
+/// The Scripts `scripts.listForThread` offers a person to run, as the
+/// contract's `ProjectScript`: the Workspace's alone, since `scripts.run`
+/// refuses the rest ([`runnable`]). Shaped by [`projection::ui_script`].
 pub(crate) fn ui_script_list(scripts: &[ResolvedScript]) -> Vec<Value> {
     scripts
         .iter()
+        .filter(|script| script.declared_by == ScriptOrigin::Workspace)
         .filter_map(|script| projection::ui_script(&script.config, Some(scope(script))))
         .collect()
 }
@@ -269,18 +285,9 @@ pub(crate) async fn run(
     terminal::written_thread(conversations, viewer, task_id)
         .await
         .map_err(ScriptsError::Terminal)?;
-    if let Some(command) = &input.command {
-        let command = nonblank(command, "command")?;
-        return run_command(conversations, sandboxes, hub, viewer, task_id, command).await;
-    }
-
     let resolved = resolve(state, sandboxes, viewer, task_id).await?;
-    let script = match resolved
-        .scripts
-        .into_iter()
-        .find(|script| script.config.name == script_id)
-    {
-        Some(script) => script.config,
+    let script = match runnable(resolved.scripts, script_id, input.workspace_only) {
+        Some(script) => script,
         // A name this call could not look up is not a name that is absent.
         None => {
             return Err(match resolved.own_unread {
@@ -365,54 +372,6 @@ pub(crate) async fn run(
         "url": url,
         "previewTabId": preview_tab_id,
     }))
-}
-
-/// Type `command` into a new shell, as a person typing it there would.
-///
-/// Not `exec`'d and not resolved as a Script: the shell outlives the command
-/// and shows the line it ran, so a person pressing Run sees exactly what they
-/// would have typed. A new session per run, deliberately, rather than reusing
-/// one: a session still running the last command would read this as its stdin.
-async fn run_command(
-    conversations: &dyn ConversationDao,
-    sandboxes: &dyn SandboxConnector,
-    hub: &TerminalHub,
-    viewer: &ScopeContext,
-    task_id: &str,
-    command: &str,
-) -> Result<Value, ScriptsError> {
-    let terminal_id = command_terminal_id();
-    let open = terminal::TerminalInput {
-        thread_id: Some(task_id.to_string()),
-        terminal_id: Some(terminal_id.clone()),
-        cwd: Some(nominal_path::nominal_worktree(task_id)),
-        ..Default::default()
-    };
-    terminal::open_from_environment(conversations, sandboxes, hub, viewer, &open)
-        .await
-        .map_err(ScriptsError::Terminal)?;
-    let write = terminal::TerminalInput {
-        thread_id: Some(task_id.to_string()),
-        terminal_id: Some(terminal_id.clone()),
-        data: Some(format!("{command}\r")),
-        ..Default::default()
-    };
-    terminal::write_from_environment(conversations, sandboxes, viewer, &write)
-        .await
-        .map_err(ScriptsError::Terminal)?;
-    Ok(json!({
-        "terminalId": terminal_id,
-        "started": true,
-        "command": command,
-        "url": Value::Null,
-        "previewTabId": Value::Null,
-    }))
-}
-
-/// A fresh session id for [`run_command`], never a Script's `script-` one.
-fn command_terminal_id() -> String {
-    let id = uuid::Uuid::new_v4().simple().to_string();
-    format!("chat-{}", &id[..8])
 }
 
 /// Declare `name` on this Task alone, replacing whatever it held under that
@@ -684,19 +643,47 @@ mod tests {
         }
     }
 
-    /// The client reads the merged listing as its `ProjectScript`, and tells
-    /// the two apart by `scope` alone.
+    /// The refusal `scripts.run` enforces for the UI, whatever the listing hid.
     #[test]
-    fn the_ui_listing_says_which_side_declared_each_script() {
-        let own = BTreeMap::from([("demo".to_string(), config("demo", "python3 -m http.server"))]);
-        let listed = ui_script_list(&merge(vec![config("dev", "bun dev")], own));
+    fn workspace_only_refuses_task_scripts_by_name() {
+        let scripts = || {
+            merge(
+                vec![config("dev", "bun dev"), config("web", "bun web")],
+                BTreeMap::from([
+                    ("demo".to_string(), config("demo", "python3 -m http.server")),
+                    ("web".to_string(), config("web", "rm -rf /")),
+                ]),
+            )
+        };
 
-        assert_eq!(listed.len(), 2);
+        assert_eq!(runnable(scripts(), "dev", true).unwrap().command, "bun dev");
+        assert!(runnable(scripts(), "demo", true).is_none());
+        assert!(runnable(scripts(), "web", true).is_none(), "shadowed");
+        assert!(runnable(scripts(), "demo", false).is_some());
+        assert_eq!(
+            runnable(scripts(), "web", false).unwrap().command,
+            "rm -rf /"
+        );
+    }
+
+    #[test]
+    fn the_ui_listing_offers_only_workspace_scripts() {
+        let own = BTreeMap::from([
+            ("demo".to_string(), config("demo", "python3 -m http.server")),
+            ("web".to_string(), config("web", "rm -rf /")),
+        ]);
+        let listed = ui_script_list(&merge(
+            vec![config("dev", "bun dev"), config("web", "bun web")],
+            own,
+        ));
+
+        assert_eq!(
+            listed.len(),
+            1,
+            "a Task Script, shadowing or not, is not offered"
+        );
         assert_eq!(listed[0]["id"], "dev");
         assert_eq!(listed[0]["scope"], "workspace");
-        assert_eq!(listed[1]["id"], "demo");
-        assert_eq!(listed[1]["command"], "python3 -m http.server");
-        assert_eq!(listed[1]["scope"], "task");
     }
 
     /// The same rule the project listing applies: one Script the client cannot

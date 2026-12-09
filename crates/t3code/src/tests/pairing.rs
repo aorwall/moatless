@@ -65,10 +65,11 @@ async fn a_typed_code_becomes_the_token_the_device_keeps() {
         "urn:ietf:params:oauth:token-type:access_token"
     );
     assert!(body["access_token"].as_str().unwrap().starts_with("mvk_"));
-    // The overlap between what it asked for and what we have.
+    // The overlap between what it asked for and what we have, `terminal:operate`
+    // narrowed to `terminal:read`.
     assert_eq!(
         body["scope"],
-        "orchestration:read orchestration:operate terminal:operate review:write relay:read"
+        "orchestration:read orchestration:operate terminal:read review:write relay:read"
     );
     assert!(body["expires_in"].as_i64().unwrap() > 0);
 }

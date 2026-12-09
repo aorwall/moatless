@@ -353,13 +353,10 @@ impl ScopeContext {
             || self.is_owner(resource)
     }
 
-    /// Check if this context owns a resource: its owner on a `user` row, or an
-    /// admin.
-    ///
-    /// Gates what write must not reach on a public Task: deleting it, removing
-    /// its Sandbox, changing its visibility, and the interactive terminal. The
-    /// terminal rule is no isolation: a writer reaches the same Sandbox
-    /// through file writes and turns.
+    /// Its owner on a `user` row, or an admin. Gates what write must not reach
+    /// on a public Task: deleting it, removing its Sandbox, changing its
+    /// visibility, and following a Script's output — the last no isolation,
+    /// since a writer reaches the same Sandbox through file writes and turns.
     pub fn is_owner(&self, resource: &ScopedResource) -> bool {
         if self.is_admin {
             return true;

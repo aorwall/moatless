@@ -119,7 +119,7 @@ impl StartupScripts {
             let input = scripts::ScriptsRunInput {
                 thread_id: task_id.to_string(),
                 script_id: script.name.clone(),
-                command: None,
+                workspace_only: false,
             };
             match scripts::run(
                 &self.scripts,
@@ -234,7 +234,7 @@ impl SettleScripts for StartupScripts {
             let input = scripts::ScriptsRunInput {
                 thread_id: task_id.to_string(),
                 script_id: script.config.name.clone(),
-                command: None,
+                workspace_only: false,
             };
             match scripts::run(
                 &self.scripts,
