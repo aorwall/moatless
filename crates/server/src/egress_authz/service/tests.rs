@@ -122,7 +122,8 @@ fn zones() -> SandboxProfiles {
                 "rules":[{{"methods":["POST"],"path":"/api/ds/query",
                            "body":{{"pointer":"/queries/*/datasource/uid","oneOf":["prometheus","loki"]}}}},
                          {{"methods":["GET"],"path":"/api/search",
-                           "query":{{"param":"type","oneOf":["dash-db"]}}}}]}}]}}}},
+                           "query":{{"param":"type","oneOf":["dash-db"]}}}}]}},
+              {{"host":"other.example.com","key":"OTHER_KEY","secretRef":{{"name":"net","key":"OTHER"}}}}]}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
         "team":{{"serviceAccount":"t","zone":{}}},
@@ -733,7 +734,7 @@ async fn unpadded_basic_credentials_are_swapped_too() {
 
 #[tokio::test]
 async fn basic_credentials_without_a_placeholder_pass_unchanged() {
-    let request = with_basic("api.example.com", "client-id:plain");
+    let request = with_basic("other.example.com", "client-id:plain");
 
     assert_eq!(
         authz_with_secrets().check(&request).await,
@@ -1201,10 +1202,15 @@ async fn a_placeholder_in_an_api_key_header_is_swapped() {
     );
 }
 
-/// A read on the `smoke` route `api.example.com`, marked outside the team,
-/// carrying `name: value`.
+/// A read on the `smoke` route `other.example.com`, whose route secret has no
+/// rules, marked outside the team, carrying `name: value`.
 fn outside(name: &str, value: &str) -> ZoneRequest {
-    let mut request = request(SANDBOX_IP, "api.example.com:443", "/pkg/a.tgz");
+    outside_on("other.example.com:443", name, value)
+}
+
+/// [`outside`] on the route `host`.
+fn outside_on(host: &str, name: &str, value: &str) -> ZoneRequest {
+    let mut request = request(SANDBOX_IP, host, "/pkg/a.tgz");
     request.outside = true;
     request.headers = vec![(name.into(), value.into())];
     request
@@ -1236,7 +1242,8 @@ async fn an_outside_route_drops_each_credential_header_the_pod_sent() {
 #[tokio::test]
 async fn an_outside_route_keeps_a_placeholder_bound_to_its_host() {
     let authz = authz_with_secrets();
-    let request = outside(
+    let request = outside_on(
+        "api.example.com:443",
         "authorization",
         &format!("Bearer {}", placeholder("task-1", "LINEAR_API_KEY")),
     );
@@ -1252,6 +1259,13 @@ async fn an_outside_route_keeps_a_placeholder_bound_to_its_host() {
     );
     assert!(!remove.iter().any(|r| r == "authorization"), "{remove:?}");
     assert!(remove.iter().any(|r| r == "cookie"), "{remove:?}");
+}
+
+#[tokio::test]
+async fn an_outside_route_strips_a_caller_credential_to_a_rule_bound_host() {
+    let request = outside_on("api.example.com:443", "authorization", "Bearer own");
+    let remove = removed(authz_with_secrets().check(&request).await);
+    assert!(remove.iter().any(|r| r == "authorization"), "{remove:?}");
 }
 
 #[tokio::test]
@@ -1373,6 +1387,7 @@ fn mounted_route_secrets() -> tempfile::TempDir {
     std::fs::write(net.join("LINEAR"), "lin_api_real").unwrap();
     std::fs::write(net.join("GRAPHQL"), "gql_real").unwrap();
     std::fs::write(net.join("DS"), "ds_real").unwrap();
+    std::fs::write(net.join("OTHER"), "other_real").unwrap();
     dir
 }
 
@@ -1453,6 +1468,71 @@ async fn a_route_secret_is_refused_off_its_route_and_outside_its_methods() {
             "{message}"
         );
     }
+}
+
+/// `request` with `headers` added, as a sandbox sends them.
+fn with_headers(mut request: ZoneRequest, headers: &[(&str, &str)]) -> ZoneRequest {
+    request.headers.extend(
+        headers
+            .iter()
+            .map(|(name, value)| ((*name).to_string(), (*value).to_string())),
+    );
+    request
+}
+
+#[tokio::test]
+async fn a_caller_credential_is_refused_on_a_host_whose_route_secret_has_rules() {
+    let swapped = format!("Bearer {}", placeholder("task-1", "EDSO_TEST_API_KEY"));
+    for headers in [
+        vec![("authorization", "Bearer glsa_callers_own")],
+        vec![("x-api-key", "callers_own")],
+        vec![("authorization", "Basic dXNlcjpwYXNz")],
+        vec![
+            ("authorization", swapped.as_str()),
+            ("x-api-key", "callers_own"),
+        ],
+    ] {
+        let request = with_headers(request(SANDBOX_IP, "api.example.com", "/v1"), &headers);
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        let refusal = authz_with_secrets()
+            .decide(&request, &mut seen)
+            .await
+            .unwrap_err();
+        assert_eq!(refusal.reason(), "caller_credential", "{headers:?}");
+        assert_eq!(refusal.status(), 403, "{headers:?}");
+        assert!(refusal.to_string().contains("api.example.com"), "{refusal}");
+    }
+}
+
+#[tokio::test]
+async fn a_caller_credential_passes_where_no_route_secret_has_rules_and_none_is_sent_bare() {
+    let authz = authz_with_secrets();
+    let own = with_headers(
+        request(SANDBOX_IP, "other.example.com", "/v1"),
+        &[("authorization", "Bearer callers_own")],
+    );
+    assert_eq!(
+        authz.check(&own).await,
+        Verdict::Allow {
+            headers: vec![],
+            remove: vec![],
+        }
+    );
+    let bare = with_headers(
+        request(SANDBOX_IP, "api.example.com", "/v1"),
+        &[("accept", "application/json")],
+    );
+    assert_eq!(
+        authz.check(&bare).await,
+        Verdict::Allow {
+            headers: vec![],
+            remove: vec![],
+        }
+    );
 }
 
 #[tokio::test]

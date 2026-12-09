@@ -55,6 +55,13 @@ pub(crate) enum SwapError {
          an empty segment, a backslash or an encoded separator"
     )]
     AmbiguousPath { key: String },
+    /// A credential header with no placeholder, where a route secret's rules
+    /// bind the host: sent on, it would reach the upstream past those rules.
+    #[error(
+        "The {header} header carries a credential of its own; {host} admits only a network \
+         secret placeholder there"
+    )]
+    CallerCredential { header: String, host: String },
     #[error("Failed to read the network secret {0}")]
     Lookup(String),
 }
@@ -68,6 +75,7 @@ impl SwapError {
             Self::Unknown(_) => "secret_unknown",
             Self::Misuse { .. } => "network_secret_misuse",
             Self::AmbiguousPath { .. } => "secret_ambiguous_path",
+            Self::CallerCredential { .. } => "caller_credential",
             Self::Lookup(_) => "lookup_failed",
         }
     }
@@ -343,6 +351,33 @@ fn outside_headers(request: &ZoneRequest) -> Result<(), SwapError> {
             && placeholders(value.as_bytes()).next().is_some()
     }) {
         Some((name, _)) => Err(SwapError::NotCredentialHeader(name.clone())),
+        None => Ok(()),
+    }
+}
+
+/// Refuses a [`CREDENTIAL_HEADERS`] header holding no placeholder on a host
+/// where a route secret of `zone` has rules, deliberately not where none has:
+/// such a route admits every request to its host, so a caller's own token
+/// there gets past no rule, and tasks send minted tokens to those hosts.
+pub(crate) fn caller_credential(zone: &EgressZone, request: &ZoneRequest) -> Result<(), SwapError> {
+    let host = host_only(&request.host);
+    let ruled = zone
+        .route_secrets
+        .iter()
+        .any(|secret| !secret.rules.is_empty() && secret.host.eq_ignore_ascii_case(host));
+    if !ruled {
+        return Ok(());
+    }
+    match request.headers.iter().find(|(name, value)| {
+        CREDENTIAL_HEADERS
+            .iter()
+            .any(|h| name.eq_ignore_ascii_case(h))
+            && Carrier::of(name, value).is_none()
+    }) {
+        Some((name, _)) => Err(SwapError::CallerCredential {
+            header: name.to_ascii_lowercase(),
+            host: host.to_string(),
+        }),
         None => Ok(()),
     }
 }

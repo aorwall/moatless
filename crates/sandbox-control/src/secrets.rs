@@ -68,8 +68,11 @@ pub struct TaskCredentialInputs<'a> {
     /// When false, `GITLAB_TOKEN` and `GIT_TOKEN` are withheld whatever their
     /// source.
     pub gitlab_token_to_pods: bool,
+    /// The Task's own agent environment, which outranks a Workspace env var
+    /// and a stored secret of the same name.
+    pub agent_env: Vec<(&'static str, &'static str)>,
     /// The placeholder for each route secret of the pod's zone, by key. Each
-    /// fills only a slot that `env_vars` leaves empty.
+    /// replaces any other value of its key.
     pub network_placeholders: HashMap<String, String>,
 }
 
@@ -105,10 +108,21 @@ pub async fn resolve_task_credentials(
     let scoped = resolve_scoped_secrets(input.secrets, user_id, input.task_id).await;
 
     fill_missing_from_scoped(&mut credentials, scoped);
-    fill_missing_from_scoped(
-        &mut credentials,
-        std::mem::take(&mut input.network_placeholders),
-    );
+    for (name, value) in std::mem::take(&mut input.agent_env) {
+        credentials.insert(name.to_string(), value.to_string());
+    }
+    // Deliberately over every other source: a value left under a route
+    // secret's key reaches the gateway as a caller's own credential, past the
+    // route's rules.
+    for (key, placeholder) in std::mem::take(&mut input.network_placeholders) {
+        if credentials.insert(key.clone(), placeholder).is_some() {
+            tracing::warn!(
+                key = %key,
+                task_id = input.task_id,
+                "Dropped a value stored under a route secret's key for its placeholder"
+            );
+        }
+    }
     // Screened last rather than per source: a per-host PAT secret, an OAuth stash and a model key all reach this map by different
     // routes, and none of them may leave the backend.
     credentials.retain(|key, _| {
@@ -682,6 +696,7 @@ mod tests {
             users: None,
             workspace_env_vars: HashMap::new(),
             gitlab_token_to_pods: true,
+            agent_env: Vec::new(),
             network_placeholders: HashMap::new(),
         }
     }
@@ -960,26 +975,56 @@ mod tests {
         );
     }
 
-    /// A route secret reaches the pod as its placeholder alone, and an
-    /// `env_vars` entry of the same key keeps its precedence.
+    /// A route secret reaches the pod as its placeholder, whatever else names
+    /// its key: a stored secret, a Workspace env var or the agent env.
     #[tokio::test]
-    async fn a_route_secret_reaches_the_pod_as_its_placeholder() {
+    async fn a_route_secret_reaches_the_pod_as_its_placeholder_over_any_value_of_its_key() {
+        let secrets = secrets_holding(&[("GRAFANA_TOKEN", "glsa_team"), ("PLAIN", "plain")]);
         let actor = Actor::of("u1");
         let issuer = issuer(None);
-        let mut inputs = workspace_github_inputs(&actor, &issuer, None);
-        inputs.workspace_env_vars = HashMap::from([("ENV_KEY".to_string(), "env".to_string())]);
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        inputs.workspace_env_vars = HashMap::from([
+            ("ENV_KEY".to_string(), "env".to_string()),
+            ("OTHER_ENV".to_string(), "other".to_string()),
+        ]);
+        inputs.agent_env = vec![("AGENT_KEY", "agent")];
         inputs.network_placeholders = HashMap::from([
+            (
+                "GRAFANA_TOKEN".to_string(),
+                "msk_GRAFANA_TOKEN_0123".to_string(),
+            ),
+            ("ENV_KEY".to_string(), "msk_ENV_KEY_0123".to_string()),
+            ("AGENT_KEY".to_string(), "msk_AGENT_KEY_0123".to_string()),
             (
                 "LINEAR_API_KEY".to_string(),
                 "msk_LINEAR_API_KEY_0123".to_string(),
             ),
-            ("ENV_KEY".to_string(), "msk_ENV_KEY_0123".to_string()),
         ]);
 
         let credentials = resolve_task_credentials(inputs).await;
 
+        assert_eq!(credentials["GRAFANA_TOKEN"], "msk_GRAFANA_TOKEN_0123");
+        assert_eq!(credentials["ENV_KEY"], "msk_ENV_KEY_0123");
+        assert_eq!(credentials["AGENT_KEY"], "msk_AGENT_KEY_0123");
         assert_eq!(credentials["LINEAR_API_KEY"], "msk_LINEAR_API_KEY_0123");
-        assert_eq!(credentials["ENV_KEY"], "env");
+        assert_eq!(credentials["PLAIN"], "plain");
+        assert_eq!(credentials["OTHER_ENV"], "other");
+    }
+
+    /// The agent env outranks a Workspace env var and a stored secret.
+    #[tokio::test]
+    async fn the_agent_env_outranks_a_workspace_env_var_and_a_stored_secret() {
+        let secrets = secrets_holding(&[("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")]);
+        let actor = Actor::of("u1");
+        let issuer = issuer(None);
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        inputs.workspace_env_vars =
+            HashMap::from([("CLAUDE_CODE_PROMPT_CACHE_TTL".to_string(), "5m".to_string())]);
+        inputs.agent_env = vec![("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")];
+
+        let credentials = resolve_task_credentials(inputs).await;
+
+        assert_eq!(credentials["CLAUDE_CODE_PROMPT_CACHE_TTL"], "1h");
     }
 
     #[tokio::test]

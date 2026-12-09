@@ -543,7 +543,7 @@ impl EgressAuthz {
 
     /// The headers that carry a network secret, with its value in place of
     /// its placeholder. Counted in `moatless_network_secret_total` whenever a
-    /// placeholder is seen.
+    /// placeholder is seen or a caller's own credential refused.
     async fn swap_secrets(
         &self,
         zone: &str,
@@ -554,7 +554,15 @@ impl EgressAuthz {
         let outcome = match &self.network_secrets {
             Some(secrets) => secrets.swap(scope, egress, request).await,
             None => NetworkSecrets::refuse_any(request),
-        };
+        }
+        // Not on an outside route: `stripped` drops a caller's credential
+        // headers there, so none reaches the upstream past the rules.
+        .and_then(|swap| {
+            if request.outside {
+                return Ok(swap);
+            }
+            super::network_secrets::caller_credential(egress, request).map(|()| swap)
+        });
         let label = match &outcome {
             Ok(None) => return Ok(Default::default()),
             Ok(Some(_)) => "swapped",

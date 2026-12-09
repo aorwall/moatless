@@ -194,6 +194,7 @@ mod tests {
             users: Some(users),
             workspace_env_vars: HashMap::new(),
             gitlab_token_to_pods: false,
+            agent_env: Vec::new(),
             network_placeholders: HashMap::new(),
         })
         .await;
