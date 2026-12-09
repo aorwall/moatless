@@ -261,12 +261,17 @@ impl RepoSource {
 }
 
 /// A facet failure as the [`SkillError`] callers classify: a refused
-/// credential is [`SkillError::AuthRequired`], a host no driver reads is
+/// credential is [`SkillError::AuthRequired`], a throttled one
+/// [`SkillError::RateLimited`], a host no driver reads is
 /// [`SkillError::UnsupportedProvider`].
 fn skill_error(e: SourceControlError, git_url: &str) -> SkillError {
     match e {
         SourceControlError::Unauthorized { .. } => SkillError::AuthRequired {
             git_url: git_url.to_string(),
+        },
+        SourceControlError::RateLimited { retry_at, .. } => SkillError::RateLimited {
+            git_url: git_url.to_string(),
+            retry_at,
         },
         SourceControlError::Unsupported { .. } => SkillError::UnsupportedProvider {
             git_url: git_url.to_string(),

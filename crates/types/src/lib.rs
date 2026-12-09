@@ -28,6 +28,7 @@ pub mod auth;
 pub mod credential_key;
 pub mod event;
 pub mod feedback;
+pub mod github_throttle;
 pub mod http;
 pub mod issue_tracker;
 pub mod loops;

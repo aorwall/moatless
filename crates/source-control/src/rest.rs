@@ -11,6 +11,8 @@ use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::warn;
 
+use moatless_types::github_throttle::{GithubThrottle, github_throttle};
+
 /// Bound on the error body kept from an unsuccessful answer: the host is named
 /// by a repository remote, so its response is not ours to read unbounded.
 pub const MAX_ERROR_BODY_BYTES: usize = 8 * 1024;
@@ -222,7 +224,26 @@ impl Rest {
             if status == StatusCode::NOT_FOUND {
                 return Ok(None);
             }
-            if status == StatusCode::UNAUTHORIZED || status == StatusCode::FORBIDDEN {
+            if status == StatusCode::FORBIDDEN {
+                let headers = response.headers().clone();
+                let body = read_body_prefix(response, MAX_ERROR_BODY_BYTES).await;
+                if let Some(GithubThrottle { retry_at }) = github_throttle(
+                    status.as_u16(),
+                    |name| headers.get(name).and_then(|value| value.to_str().ok()),
+                    &body,
+                    chrono::Utc::now(),
+                ) {
+                    return Err(SourceControlError::RateLimited {
+                        label: self.label,
+                        retry_at,
+                    });
+                }
+                return Err(SourceControlError::Unauthorized {
+                    label: self.label,
+                    status: status.as_u16(),
+                });
+            }
+            if status == StatusCode::UNAUTHORIZED {
                 return Err(SourceControlError::Unauthorized {
                     label: self.label,
                     status: status.as_u16(),
@@ -615,6 +636,69 @@ mod tests {
                 retry_at: Some(_),
                 ..
             }
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_forbidden_answer_with_a_spent_quota_is_a_rate_limit() {
+        let base = serve(
+            Router::new()
+                .route(
+                    "/quota",
+                    get(|| async {
+                        (
+                            StatusCode::FORBIDDEN,
+                            [
+                                ("x-ratelimit-remaining", "0"),
+                                ("x-ratelimit-reset", "4102444800"),
+                            ],
+                        )
+                            .into_response()
+                    }),
+                )
+                .route(
+                    "/secondary",
+                    get(|| async {
+                        (StatusCode::FORBIDDEN, [("retry-after", "60")]).into_response()
+                    }),
+                )
+                .route(
+                    "/refused",
+                    get(|| async {
+                        (StatusCode::FORBIDDEN, [("x-ratelimit-remaining", "4999")]).into_response()
+                    }),
+                ),
+        )
+        .await;
+
+        let err = rest()
+            .get_text(&format!("{base}/quota"), "*/*", None)
+            .await
+            .unwrap_err();
+        let SourceControlError::RateLimited { retry_at, .. } = err else {
+            panic!("expected a rate limit, got {err:?}");
+        };
+        assert_eq!(retry_at.map(|at| at.timestamp()), Some(4_102_444_800));
+
+        let err = rest()
+            .get_text(&format!("{base}/secondary"), "*/*", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SourceControlError::RateLimited {
+                retry_at: Some(_),
+                ..
+            }
+        ));
+
+        let err = rest()
+            .get_text(&format!("{base}/refused"), "*/*", None)
+            .await
+            .unwrap_err();
+        assert!(matches!(
+            err,
+            SourceControlError::Unauthorized { status: 403, .. }
         ));
     }
 

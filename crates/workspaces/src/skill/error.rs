@@ -11,6 +11,14 @@ pub enum SkillError {
     #[error("Authentication required to fetch {git_url}")]
     AuthRequired { git_url: String },
 
+    /// The git host throttled the credential; the same request may succeed
+    /// once the quota returns.
+    #[error("Rate limited fetching {git_url}")]
+    RateLimited {
+        git_url: String,
+        retry_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
+
     #[error("Unsupported git provider for {git_url} (only GitHub and Forgejo are supported)")]
     UnsupportedProvider { git_url: String },
 
