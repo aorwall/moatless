@@ -1,7 +1,12 @@
-# The backend serves the sandbox listener on its own port, and a sandbox may
-# reach it beside gRPC and 8080.
+# The backend serves the sandbox listener on its own port, and a sandbox
+# reaches the backend over HTTP on that port alone, never the main port 8080.
+# The Traefik ingress rule admits a sandbox's own 8080, so it is off here.
 # expect: name: SANDBOX_API_PORT
 # expect: value: "8081"
 # expect: targetPort: sandbox
 # expect: containerPort: 8081
 # expect: port: 8081
+# reject:           port: 8080
+networkPolicy:
+  sandbox:
+    restrictIngress: false

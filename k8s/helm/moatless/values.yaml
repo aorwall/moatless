@@ -340,8 +340,8 @@ backend:
   # -- gRPC port for backend-to-sandbox communication
   grpcPort: 50051
   # -- Port of the sandbox listener: the HTTP surface a Kubernetes sandbox
-  # reaches the backend on, which takes only a task token. Sandboxes keep
-  # port 8080 too until the listener enforces.
+  # reaches the backend on, which takes only a task token. The sandbox
+  # NetworkPolicies admit no other backend HTTP port.
   sandboxPort: 8081
   # -- Fixed `clusterIP` for the backend Service. An egress zone pod reaches
   # the backend by this address, since a privileged zone has no DNS

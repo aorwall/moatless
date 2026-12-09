@@ -31,8 +31,8 @@ use moatless_core::http_auth::{SandboxAccessReader, UserTokenVerifier};
 use moatless_types::auth::{AuthIdentity, AuthMethod};
 
 /// The `authenticated_via` of a session exchanged for a sandbox token, which
-/// would carry the driver past [`super::sandbox_scope`]. Such a session is
-/// refused until it expires.
+/// would carry the driver past the sandbox listener's route refusals, which
+/// see only a task token. Such a session is refused until it expires.
 const SANDBOX_TOKEN_SESSION_PROVIDER: &str = "sandbox-token";
 
 /// The one route that accepts a ticket in its query string.
@@ -343,15 +343,6 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                 Ok(Some((user, access))) if access.is_active() => {
                     debug!(user_id = %user_id, path = %path, "Auth middleware: user token valid");
                     tracing::Span::current().record("user_id", user_id.to_string().as_str());
-                    if super::sandbox_scope::refused(req.method(), &path) {
-                        warn!(
-                            sandbox_id = %verified.sandbox_id,
-                            method = %req.method(),
-                            path = %path,
-                            "Auth middleware: refused a sandbox token on a credential route"
-                        );
-                        return sandbox_refusal();
-                    }
                     if let Some(reader) = &state.sandbox_access {
                         let body = if super::sandbox_routes::lookups(req.method(), &path).body {
                             match buffered_body(&mut req).await {
@@ -688,16 +679,6 @@ fn unauthorized_response(path: &str, credential: Credential) -> Response {
         StatusCode::UNAUTHORIZED,
         Json(ErrorBody {
             error: "Authentication required".to_string(),
-        }),
-    )
-        .into_response()
-}
-
-fn sandbox_refusal() -> Response {
-    (
-        StatusCode::FORBIDDEN,
-        Json(ErrorBody {
-            error: "Not available to a sandbox token".to_string(),
         }),
     )
         .into_response()

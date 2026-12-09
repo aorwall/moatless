@@ -930,8 +930,11 @@ _Avoid_: access hash, tag
 **Sandbox listener**:
 The backend's HTTP port for a sandbox's task token alone (`SANDBOX_API_PORT`),
 which names each request's **Operation** from the route table
-`moatless_identity::auth::sandbox_routes::ROUTES`; a route with no entry is
-refused (today only logged). gRPC calls take theirs from `grpc_server::calls`.
+`moatless_identity::auth::sandbox_routes::ROUTES`. It refuses a request
+without a task token with a 401 challenge, which git answers with its
+credential helper, and a route with no entry or one naming a credential with a
+403; the main port refuses a task token the same routes. gRPC calls take their
+operation from `grpc_server::calls`.
 _Avoid_: sandbox port (the number, not the surface), internal API
 
 **Driver**:

@@ -79,7 +79,7 @@ impl SandboxAccesses {
     }
 
     /// `None` when no profile is sealed: every Sandbox then has open access,
-    /// which refuses only what `sandbox_scope` already refuses, so the gates
+    /// which refuses only what `sandbox_listener` already refuses, so the gates
     /// decide nothing.
     pub(crate) fn gated(self: &Arc<Self>) -> Option<Arc<Self>> {
         self.profiles

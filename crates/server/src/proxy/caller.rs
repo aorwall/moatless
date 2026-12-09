@@ -149,6 +149,11 @@ impl SandboxCallers {
         Ok((claims, sandbox_id))
     }
 
+    /// The Sandbox `task_token` was minted for, at its current generation.
+    pub(crate) async fn sandbox_of(&self, task_token: &str) -> Result<String, CallerError> {
+        Ok(self.current(task_token).await?.1)
+    }
+
     /// Read the Sandbox `sandbox_id` names, for a caller identified by its pod
     /// rather than a task token: an egress zone's gateway.
     pub async fn sandbox(&self, sandbox_id: &str) -> Result<SandboxScope, CallerError> {

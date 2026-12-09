@@ -783,11 +783,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }),
         );
     }
-    let router = if config.server.sandbox_port.is_some() {
-        crate::sandbox_listener::main_port(router, sandbox_callers)
-    } else {
-        router
-    };
+    let router = crate::sandbox_listener::main_port(router, sandbox_callers);
     // The API server is the last supervised task; binding still fails startup
     // directly, but once it is serving its termination follows the same policy
     // as every other owned task.

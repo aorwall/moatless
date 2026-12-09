@@ -52,7 +52,6 @@ spec:
         - protocol: TCP
           port: 53
     # ---------------- In-cluster: backend (gRPC + sandbox listener) ----------------
-    # 8080 stays until the sandbox listener enforces.
     - to:
         - namespaceSelector:
             matchLabels:
@@ -66,8 +65,6 @@ spec:
           port: {{ .Values.backend.grpcPort }}
         - protocol: TCP
           port: {{ .Values.backend.sandboxPort }}
-        - protocol: TCP
-          port: 8080
     {{- with .Values.networkPolicy.sandbox.extraInClusterEgress }}
     {{- toYaml . | nindent 4 }}
     {{- end }}

@@ -24,7 +24,7 @@ to the shadow backend, not to debug the RPC handler.
 ## The ticket exchange
 
 > A sandbox token cannot get a ticket: the backend answers **403** on
-> `/api/auth/websocket-ticket` and `/ws` (`sandbox_scope::refused`). From a
+> `/api/auth/websocket-ticket` and `/ws` (`sandbox_listener::refused_route`). From a
 > sandbox, probe only the HTTP routes, or run `rpc.mjs` outside a sandbox
 > with a ticket from a signed-in session.
 

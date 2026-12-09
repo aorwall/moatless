@@ -1,24 +1,24 @@
 //! The sandbox listener: the backend's HTTP surface on a port of its own
 //! (`SANDBOX_API_PORT`), for a sandbox's task token alone. Its gate is the
-//! outermost layer, and it names each request's [`Operation`] from
-//! [`moatless_identity::auth::sandbox_routes`].
-//!
-//! Log-only for one release: the gate writes what it would refuse to the
-//! decision log and passes every request on.
+//! outermost layer and refuses a request without a task token, and one whose
+//! route [`moatless_identity::auth::sandbox_routes`] names no operation for or
+//! names [`Operation::Credential`]. The main port refuses a task token the
+//! same routes, for Docker and local sandboxes, which still call it.
 
 use std::sync::Arc;
 
+use axum::Json;
 use axum::Router;
 use axum::extract::{Request, State};
-use axum::http::HeaderMap;
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::middleware::Next;
-use axum::response::Response;
+use axum::response::{IntoResponse, Response};
 use moatless_access::{DECISION_LOG, Operation};
-use moatless_core::http_auth::UserTokenVerifier;
+use moatless_api_schemas::error::ErrorBody;
 use moatless_identity::auth::sandbox_routes;
-use tracing::{debug, info, warn};
+use tracing::{debug, warn};
 
-use crate::proxy::caller::SandboxCallers;
+use crate::proxy::caller::{CallerError, SandboxCallers};
 use crate::proxy::forward::{basic_password, bearer_token};
 
 /// `router` as the sandbox port serves it.
@@ -26,81 +26,150 @@ pub(crate) fn router(router: Router, callers: Arc<SandboxCallers>) -> Router {
     router.layer(axum::middleware::from_fn_with_state(callers, gate))
 }
 
-/// `router` as the main port serves it once a sandbox listener is bound: a
-/// task token there is logged, since a pod should reach only the sandbox port.
+/// `router` as the main port serves it: a task token there gets the
+/// listener's route refusals, and every other caller passes.
 pub(crate) fn main_port(router: Router, callers: Arc<SandboxCallers>) -> Router {
-    router.layer(axum::middleware::from_fn_with_state(callers, watch))
+    router.layer(axum::middleware::from_fn_with_state(
+        callers,
+        main_port_gate,
+    ))
 }
 
 async fn gate(State(callers): State<Arc<SandboxCallers>>, req: Request, next: Next) -> Response {
-    let path = req.uri().path();
-    match sandbox_of(&callers, req.headers()).await {
-        None => warn!(
-            target: DECISION_LOG,
-            gate = "listener",
-            method = %req.method(),
-            path,
-            credential = presented(req.headers()),
-            verdict = "refuse",
-            enforced = false,
-            "Task access decision: the sandbox listener takes only a task token"
-        ),
-        Some(sandbox_id) => {
-            // Only whether an entry names the route is logged here, so no
-            // body, Member task or message is fetched.
-            let own = |task: &str| task == sandbox_id;
-            let facts = sandbox_routes::Facts {
-                query: req.uri().query(),
-                body: None,
-                message_task: None,
-                own: &own,
-            };
-            let operation: Option<Operation> =
-                sandbox_routes::operation(req.method(), path, &facts);
-            match operation {
-                None => warn!(
-                    target: DECISION_LOG,
-                    gate = "listener",
-                    sandbox_id,
-                    method = %req.method(),
-                    path,
-                    verdict = "refuse",
-                    enforced = false,
-                    "Task access decision: no operation names this route"
-                ),
-                Some(operation) => debug!(
-                    target: DECISION_LOG,
-                    gate = "listener",
-                    sandbox_id,
-                    ?operation,
-                    "Sandbox listener request"
-                ),
-            }
+    let sandbox_id = match sandbox_of(&callers, req.headers()).await {
+        Ok(Some(sandbox_id)) => Some(sandbox_id),
+        Ok(None) => None,
+        // Not a 401: git would run its credential helper again and fail, and
+        // the proxies behind this gate answer a store outage as retryable.
+        Err(error) => {
+            warn!(%error, path = req.uri().path(), "Sandbox listener: could not verify a task token");
+            return (
+                StatusCode::SERVICE_UNAVAILABLE,
+                Json(ErrorBody {
+                    error: "Could not verify the task token; retry".to_string(),
+                }),
+            )
+                .into_response();
         }
-    }
-    next.run(req).await
-}
-
-async fn watch(State(callers): State<Arc<SandboxCallers>>, req: Request, next: Next) -> Response {
-    if let Some(sandbox_id) = sandbox_of(&callers, req.headers()).await {
-        info!(
+    };
+    let Some(sandbox_id) = sandbox_id else {
+        warn!(
             target: DECISION_LOG,
             gate = "listener",
-            sandbox_id,
             method = %req.method(),
             path = req.uri().path(),
+            credential = presented(req.headers()),
             verdict = "refuse",
-            enforced = false,
-            "Task access decision: a task token reached the main port"
+            enforced = true,
+            "Task access decision: the sandbox listener takes only a task token"
         );
+        return no_task_token();
+    };
+    match refused_route(
+        &sandbox_id,
+        req.method(),
+        req.uri().path(),
+        req.uri().query(),
+    ) {
+        Some(refusal) => refusal,
+        None => next.run(req).await,
     }
-    next.run(req).await
+}
+
+async fn main_port_gate(
+    State(callers): State<Arc<SandboxCallers>>,
+    req: Request,
+    next: Next,
+) -> Response {
+    // On a store outage the auth middleware answers 401, so passing is
+    // fail-closed.
+    let Ok(Some(sandbox_id)) = sandbox_of(&callers, req.headers()).await else {
+        return next.run(req).await;
+    };
+    match refused_route(
+        &sandbox_id,
+        req.method(),
+        req.uri().path(),
+        req.uri().query(),
+    ) {
+        Some(refusal) => refusal,
+        None => next.run(req).await,
+    }
+}
+
+/// The refusal for `sandbox_id`'s task token on `method` `path`, or `None`
+/// when the route table names an operation it may attempt. Only whether an
+/// entry names the route is decided here, so no body, Member task or message
+/// is fetched; the operation's verdict is the REST gate's.
+fn refused_route(
+    sandbox_id: &str,
+    method: &Method,
+    path: &str,
+    query: Option<&str>,
+) -> Option<Response> {
+    let own = |task: &str| task == sandbox_id;
+    let facts = sandbox_routes::Facts {
+        query,
+        body: None,
+        message_task: None,
+        own: &own,
+    };
+    let message = match sandbox_routes::operation(method, path, &facts) {
+        None => "Task access decision: no operation names this route",
+        // `moatless_access::decide` refuses it for every access.
+        Some(Operation::Credential) => {
+            "Task access decision: a sandbox never reaches a credential, a session or an identity"
+        }
+        Some(operation) => {
+            debug!(target: DECISION_LOG, gate = "listener", sandbox_id, ?operation, "Sandbox listener request");
+            return None;
+        }
+    };
+    warn!(
+        target: DECISION_LOG,
+        gate = "listener",
+        sandbox_id,
+        method = %method,
+        path,
+        verdict = "refuse",
+        enforced = true,
+        "{message}"
+    );
+    Some(
+        (
+            StatusCode::FORBIDDEN,
+            Json(ErrorBody {
+                error: "Not available to a sandbox token".to_string(),
+            }),
+        )
+            .into_response(),
+    )
+}
+
+/// A 401 whose challenge makes git ask its credential helper and retry: git's
+/// first `info/refs` request carries no credential. A 404 here would end the
+/// clone instead.
+fn no_task_token() -> Response {
+    (
+        StatusCode::UNAUTHORIZED,
+        [(
+            header::WWW_AUTHENTICATE,
+            HeaderValue::from_static("Basic realm=\"moatless\""),
+        )],
+        Json(ErrorBody {
+            error: "The sandbox listener takes only a task token".to_string(),
+        }),
+    )
+        .into_response()
 }
 
 /// The Sandbox whose current task token `headers` carry, wherever a sandbox
 /// client puts it: `X-User-Token`, a bearer token, `x-api-key` or a Basic
-/// password.
-async fn sandbox_of(callers: &SandboxCallers, headers: &HeaderMap) -> Option<String> {
+/// password. An error only when no candidate verified and a store read failed.
+async fn sandbox_of(
+    callers: &SandboxCallers,
+    headers: &HeaderMap,
+) -> Result<Option<String>, CallerError> {
     let basic = basic_password(headers);
     let candidates = [
         headers.get("x-user-token").and_then(|v| v.to_str().ok()),
@@ -108,18 +177,21 @@ async fn sandbox_of(callers: &SandboxCallers, headers: &HeaderMap) -> Option<Str
         headers.get("x-api-key").and_then(|v| v.to_str().ok()),
         basic.as_deref(),
     ];
+    let mut outage = None;
     for token in candidates.into_iter().flatten() {
-        if let Ok(verified) = callers.verify_user_token(token).await {
-            return Some(verified.sandbox_id);
+        match callers.sandbox_of(token).await {
+            Ok(sandbox_id) => return Ok(Some(sandbox_id)),
+            Err(error @ CallerError::Upstream(_)) => outage = Some(error),
+            Err(_) => {}
         }
     }
-    None
+    outage.map_or(Ok(None), Err)
 }
 
 /// The kind of credential `headers` present, never its value.
 fn presented(headers: &HeaderMap) -> &'static str {
     let authorization = headers
-        .get(axum::http::header::AUTHORIZATION)
+        .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok());
     match authorization {
         Some(value) if value.starts_with("Bearer ") => "bearer",
@@ -127,7 +199,7 @@ fn presented(headers: &HeaderMap) -> &'static str {
         Some(_) => "authorization",
         None if headers.contains_key("x-user-token") => "x-user-token",
         None if headers.contains_key("x-api-key") => "x-api-key",
-        None if headers.contains_key(axum::http::header::COOKIE) => "cookie",
+        None if headers.contains_key(header::COOKIE) => "cookie",
         None => "none",
     }
 }
@@ -136,8 +208,11 @@ fn presented(headers: &HeaderMap) -> &'static str {
 mod tests {
     use super::*;
     use axum::body::Body;
-    use axum::routing::get;
-    use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
+    use axum::routing::{any, get};
+    use moatless_core::sandbox_jwt::{
+        StaticTokenGenerations, TokenGenerations, generate_user_auth_token,
+    };
+    use moatless_types::store::StoreError;
     use tower::ServiceExt;
 
     fn callers() -> Arc<SandboxCallers> {
@@ -151,6 +226,10 @@ mod tests {
         ))
     }
 
+    fn token() -> String {
+        generate_user_auth_token("user-1", "u", "sb-1", 0, &"secret".into(), 600).expect("token")
+    }
+
     fn headers(pairs: &[(&'static str, &str)]) -> HeaderMap {
         let mut headers = HeaderMap::new();
         for (name, value) in pairs {
@@ -159,12 +238,30 @@ mod tests {
         headers
     }
 
+    /// Every path answered `ok`, behind `serve`'s gate.
+    fn app(serve: fn(Router, Arc<SandboxCallers>) -> Router) -> Router {
+        serve(
+            Router::new().route("/{*rest}", any(|| async { "ok" })),
+            callers(),
+        )
+    }
+
+    async fn status(app: &Router, method: Method, path: &str, token: Option<&str>) -> Response {
+        let mut request = Request::builder().method(method).uri(path);
+        if let Some(token) = token {
+            request = request.header("x-user-token", token);
+        }
+        app.clone()
+            .oneshot(request.body(Body::empty()).unwrap())
+            .await
+            .unwrap()
+    }
+
     #[tokio::test]
     async fn a_task_token_is_found_wherever_a_sandbox_client_puts_it() {
         use base64::Engine as _;
         let callers = callers();
-        let token = generate_user_auth_token("user-1", "u", "sb-1", 0, &"secret".into(), 600)
-            .expect("token");
+        let token = token();
         let basic = base64::engine::general_purpose::STANDARD.encode(format!("x:{token}"));
         for presented in [
             headers(&[("x-user-token", &token)]),
@@ -173,7 +270,7 @@ mod tests {
             headers(&[("authorization", &format!("Basic {basic}"))]),
         ] {
             assert_eq!(
-                sandbox_of(&callers, &presented).await.as_deref(),
+                sandbox_of(&callers, &presented).await.unwrap().as_deref(),
                 Some("sb-1")
             );
         }
@@ -182,26 +279,201 @@ mod tests {
             headers(&[("cookie", "session=abc")]),
             HeaderMap::new(),
         ] {
-            assert_eq!(sandbox_of(&callers, &other).await, None);
+            assert_eq!(sandbox_of(&callers, &other).await.unwrap(), None);
         }
     }
 
     #[tokio::test]
-    async fn the_gate_refuses_nothing_while_it_only_logs() {
-        let app = router(
-            Router::new().route("/metrics", get(|| async { "ok" })),
-            callers(),
-        );
-        let response = app
+    async fn the_listener_challenges_a_request_without_a_task_token() {
+        let app = app(router);
+        for (method, path) in [
+            (Method::GET, "/git/r1/info/refs?service=git-upload-pack"),
+            (Method::HEAD, "/llm/anthropic/api/hello"),
+            (Method::GET, "/metrics"),
+        ] {
+            let response = status(&app, method.clone(), path, None).await;
+            assert_eq!(
+                response.status(),
+                StatusCode::UNAUTHORIZED,
+                "{method} {path}"
+            );
+            assert_eq!(
+                response.headers()[header::WWW_AUTHENTICATE],
+                "Basic realm=\"moatless\""
+            );
+        }
+        let api_key = app
+            .clone()
             .oneshot(
-                Request::get("/metrics")
+                Request::get("/api/v1/tasks")
                     .header("authorization", "Bearer mk_an_api_key")
                     .body(Body::empty())
                     .unwrap(),
             )
             .await
             .unwrap();
-        assert_eq!(response.status(), axum::http::StatusCode::OK);
+        assert_eq!(api_key.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    struct Broken;
+    #[async_trait::async_trait]
+    impl TokenGenerations for Broken {
+        async fn current(&self, _: &str) -> Result<Option<i64>, StoreError> {
+            Err(StoreError::new("db down"))
+        }
+        async fn token_user(&self, _: &str) -> Result<Option<String>, StoreError> {
+            Err(StoreError::new("db down"))
+        }
+    }
+
+    #[tokio::test]
+    async fn a_store_outage_is_retryable_rather_than_a_challenge() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+            .expect("lazy pool");
+        let callers = Arc::new(SandboxCallers::new(
+            moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
+            Arc::new(Broken),
+            Some("secret".into()),
+        ));
+        let app = router(
+            Router::new().route("/{*rest}", any(|| async { "ok" })),
+            callers,
+        );
+        let token = token();
+        let response = status(&app, Method::GET, "/git/r1/info/refs", Some(&token)).await;
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
+    }
+
+    #[tokio::test]
+    async fn the_listener_passes_a_task_token_on_a_listed_route() {
+        let app = app(router);
+        let token = token();
+        for (method, path) in [
+            (Method::GET, "/api/v1/auth/me"),
+            (Method::POST, "/llm/anthropic/v1/messages"),
+            (Method::GET, "/git/r1/info/refs?service=git-upload-pack"),
+            (Method::GET, "/api/v1/settings/forgejo/instances"),
+        ] {
+            let response = status(&app, method.clone(), path, Some(&token)).await;
+            assert_eq!(response.status(), StatusCode::OK, "{method} {path}");
+        }
+    }
+
+    /// The routes a sandbox token was refused before the route table decided.
+    const CREDENTIAL_ROUTES: &[(Method, &str)] = &[
+        (Method::POST, "/api/v1/auth/api-keys"),
+        (Method::GET, "/api/v1/auth/api-keys"),
+        (Method::POST, "/api/v1/auth/token/session"),
+        (Method::POST, "/api/v1/auth/pairing-codes"),
+        (Method::POST, "/api/v1/auth/logout-all"),
+        (Method::PUT, "/api/v1/auth/password"),
+        (Method::PUT, "/api/v1/settings/github/pat"),
+        (Method::POST, "/api/v1/settings/forgejo/instances"),
+        (Method::PUT, "/api/v1/settings/forgejo/pat"),
+        (Method::DELETE, "/api/v1/settings/forgejo/pat"),
+        (Method::POST, "/api/v1/settings/codex/login"),
+        (Method::GET, "/api/v1/workspaces/w1/credentials"),
+        (Method::PUT, "/api/v1/workspaces/w1/credentials/k"),
+        (
+            Method::PUT,
+            "/api/v1/admin/users/u1/provider-tokens/forgejo",
+        ),
+        (
+            Method::PUT,
+            "/api/v1/admin/settings/apps/slack/signingSecret",
+        ),
+        (Method::POST, "/api/v1/admin/settings/codex/config"),
+        (Method::PUT, "/api/v1/users/alice/password"),
+        (Method::POST, "/api/auth/websocket-ticket"),
+        (Method::GET, "/ws"),
+    ];
+
+    #[tokio::test]
+    async fn neither_port_lets_a_task_token_reach_a_credential_or_an_unlisted_route() {
+        let token = token();
+        for app in [app(router), app(main_port)] {
+            for (method, path) in CREDENTIAL_ROUTES
+                .iter()
+                .chain(&[(Method::GET, "/openapi.json"), (Method::GET, "/metrics")])
+            {
+                let response = status(&app, method.clone(), path, Some(&token)).await;
+                assert_eq!(response.status(), StatusCode::FORBIDDEN, "{method} {path}");
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn the_main_port_passes_every_caller_without_a_task_token() {
+        let app = app(main_port);
+        let response = status(&app, Method::POST, "/api/v1/auth/api-keys", None).await;
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    /// A smart-HTTP advertisement of one ref, `HEAD`, for a caller who
+    /// presents the task token as its Basic password.
+    async fn info_refs(headers: HeaderMap) -> Response {
+        if basic_password(&headers).is_none() {
+            return StatusCode::INTERNAL_SERVER_ERROR.into_response();
+        }
+        fn pkt(line: &str) -> String {
+            format!("{:04x}{line}", line.len() + 4)
+        }
+        let body = format!(
+            "{}0000{}0000",
+            pkt("# service=git-upload-pack\n"),
+            pkt(&format!("{} HEAD\0agent=test\n", "a".repeat(40)))
+        );
+        (
+            [(
+                header::CONTENT_TYPE,
+                "application/x-git-upload-pack-advertisement",
+            )],
+            body,
+        )
+            .into_response()
+    }
+
+    // `git` blocks this test's thread, so the server needs a worker of its own.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn git_retries_with_its_credential_helper_after_the_challenge() {
+        let app = router(
+            Router::new().route("/git/{repository_id}/info/refs", get(info_refs)),
+            callers(),
+        );
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+
+        let helper = format!(
+            "!f() {{ echo username=x-access-token; echo password={}; }}; f",
+            token()
+        );
+        let output = tokio::task::spawn_blocking(move || {
+            std::process::Command::new("git")
+                .env("GIT_TERMINAL_PROMPT", "0")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("HOME", std::env::temp_dir())
+                .args(["-c", "credential.helper=", "-c"])
+                .arg(format!("credential.helper={helper}"))
+                .args(["-c", "protocol.version=0", "ls-remote"])
+                .arg(format!("http://{addr}/git/r1"))
+                .output()
+                .expect("run git")
+        })
+        .await
+        .unwrap();
+
+        assert!(
+            output.status.success(),
+            "ls-remote failed: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&output.stdout),
+            format!("{}\tHEAD\n", "a".repeat(40))
+        );
     }
 
     #[test]
