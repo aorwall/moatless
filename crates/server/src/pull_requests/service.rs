@@ -12,7 +12,8 @@ use moatless_adapter_model::footer::FOOTER_MARKER;
 use moatless_adapter_pull_request::own_event;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
-    PullRequestCommentRequest, PullRequestCommentResponse, PullRequestResponse,
+    PullRequestCheckResponse, PullRequestChecksResponse, PullRequestCommentRequest,
+    PullRequestCommentResponse, PullRequestResponse,
 };
 use moatless_core::decision_log::SandboxCaller;
 use moatless_loops::adapters::access::ensure_task_access_with;
@@ -29,6 +30,7 @@ use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
 use moatless_types::attribution::Attribution;
+use moatless_types::pull_request_conversation::{PullRequestCheck, PullRequestCheckStatus};
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
 use moatless_types::source_control::{PullRequestRef, SourceControlRepo};
 use moatless_workspaces::repository::Repositories;
@@ -168,6 +170,30 @@ impl PullRequestService {
                 )))
             })?;
         Ok(response(&target, found))
+    }
+
+    /// The checks on `number`'s head commit, read as `task_id`'s run-as user.
+    pub async fn checks(
+        &self,
+        ctx: &ScopeContext,
+        repository_id: &str,
+        number: u64,
+        task_id: Option<&str>,
+    ) -> Result<PullRequestChecksResponse, AdapterError> {
+        let target = self.target(ctx, repository_id, task_id).await?;
+        let reviews = target.driver.pull_request_reviews.clone().ok_or_else(|| {
+            bad_request(format!(
+                "{} pull request checks are not read yet",
+                target.driver.definition.label
+            ))
+        })?;
+        let status = reviews
+            .status(&target.repo, number, &target.token)
+            .await
+            .map_err(source_control_error)?;
+        Ok(PullRequestChecksResponse {
+            checks: status.checks.into_iter().map(check_response).collect(),
+        })
     }
 
     /// The open pull requests whose head is `head`.
@@ -560,6 +586,23 @@ fn response(target: &Target, pr: PullRequest) -> PullRequestResponse {
         head: pr.head_ref,
         base: pr.base_ref,
         author: pr.author,
+    }
+}
+
+fn check_response(check: PullRequestCheck) -> PullRequestCheckResponse {
+    let bucket = match check.status {
+        PullRequestCheckStatus::Success => "pass",
+        PullRequestCheckStatus::Failure | PullRequestCheckStatus::ActionRequired => "fail",
+        PullRequestCheckStatus::Pending => "pending",
+        PullRequestCheckStatus::Skipped | PullRequestCheckStatus::Neutral => "skipping",
+        PullRequestCheckStatus::Cancelled => "cancel",
+    };
+    PullRequestCheckResponse {
+        name: check.name,
+        bucket: bucket.to_string(),
+        description: check.description,
+        link: check.url,
+        required: check.required,
     }
 }
 

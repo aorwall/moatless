@@ -176,6 +176,7 @@ Available `moat` commands:
   repository and `--head` are inferred from the cwd checkout)
 - `moat pr comment <n> --body \"<text>\"` — Comment on a pull request via the backend
 - `moat pr view|list|edit` — Read or edit the cwd repository's pull requests
+- `moat pr checks [<n>]` — A pull request's CI checks, as `gh pr checks` prints them
 - `moat pr reply <n> <comment_id> --body \"<text>\"` — Threaded reply to a GitHub
   PR review comment via the backend (ids appear in delivered messages; a
   conversation-comment id is posted as a new PR comment instead)

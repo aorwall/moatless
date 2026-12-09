@@ -32,6 +32,8 @@ import type {
   ErrorBody,
   ListPullRequestsParams,
   OwnerRepositoriesResponse,
+  PullRequestChecksParams,
+  PullRequestChecksResponse,
   PullRequestCommentRequest,
   PullRequestCommentResponse,
   PullRequestResponse,
@@ -1301,7 +1303,114 @@ export const prefetchEditPullRequestQuery = async <TData = Awaited<ReturnType<ty
 
 
 
-export type commentOnPullRequestResponse200 = {
+export type pullRequestChecksResponse200 = {
+  data: PullRequestChecksResponse
+  status: 200
+}
+
+export type pullRequestChecksResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type pullRequestChecksResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type pullRequestChecksResponse502 = {
+  data: ErrorBody
+  status: 502
+}
+
+export type pullRequestChecksResponseSuccess = (pullRequestChecksResponse200) & {
+  headers: Headers;
+};
+export type pullRequestChecksResponseError = (pullRequestChecksResponse400 | pullRequestChecksResponse404 | pullRequestChecksResponse502) & {
+  headers: Headers;
+};
+
+export type pullRequestChecksResponse = (pullRequestChecksResponseSuccess | pullRequestChecksResponseError)
+
+export const getPullRequestChecksUrl = (repositoryId: string,
+    number: number,
+    params?: PullRequestChecksParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/repositories/${repositoryId}/pull-requests/${number}/checks?${stringifiedParams}` : `/api/v1/repositories/${repositoryId}/pull-requests/${number}/checks`
+}
+
+export const pullRequestChecks = async (repositoryId: string,
+    number: number,
+    params?: PullRequestChecksParams, options?: Parameters<typeof customInstance>[1]): Promise<pullRequestChecksResponse> => {
+
+  return customInstance<pullRequestChecksResponse>(getPullRequestChecksUrl(repositoryId,number,params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getPullRequestChecksMutationKey = () => ['pullRequestChecks'] as const;
+
+export const getPullRequestChecksMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullRequestChecks>>, TError,PullRequestChecksMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof pullRequestChecks>>, TError,PullRequestChecksMutationVariables, TContext> => {
+
+const mutationKey = getPullRequestChecksMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof pullRequestChecks>>, PullRequestChecksMutationVariables> = (props) => {
+          const {repositoryId,number,params} = props ?? {};
+
+          return  pullRequestChecks(repositoryId,number,params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type PullRequestChecksMutationResult = NonNullable<Awaited<ReturnType<typeof pullRequestChecks>>>
+
+    export type PullRequestChecksMutationError = ErrorType<ErrorBody>
+    export type PullRequestChecksMutationVariables = {repositoryId: string;number: number;params?: PullRequestChecksParams}
+
+    export const usePullRequestChecks = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof pullRequestChecks>>, TError,PullRequestChecksMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof pullRequestChecks>>,
+        TError,
+        PullRequestChecksMutationVariables,
+        TContext
+      > => {
+      return useMutation(getPullRequestChecksMutationOptions(options), queryClient);
+    }
+    export type commentOnPullRequestResponse200 = {
   data: PullRequestCommentResponse
   status: 200
 }

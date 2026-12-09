@@ -6,8 +6,8 @@ use moatless_adapter_model::error::AdapterError;
 use moatless_api_schemas::error::ErrorBody;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
-    ListPullRequestsQuery, PullRequestCommentRequest, PullRequestCommentResponse,
-    PullRequestResponse, ViewPullRequestQuery,
+    ListPullRequestsQuery, PullRequestChecksResponse, PullRequestCommentRequest,
+    PullRequestCommentResponse, PullRequestResponse, ViewPullRequestQuery,
 };
 use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
@@ -123,6 +123,39 @@ pub async fn view_pull_request(
         )
         .await?;
     Ok(Json(as_read_by(&auth, pr)))
+}
+
+#[utoipa::path(
+    get,
+    path = "/api/v1/repositories/{repository_id}/pull-requests/{number}/checks",
+    tag = "repositories",
+    params(
+        ("repository_id" = String, Path, description = "Repository identifier"),
+        ("number" = u64, Path, description = "Pull request number"),
+        ViewPullRequestQuery,
+    ),
+    responses(
+        (status = 200, description = "The head commit's checks", body = PullRequestChecksResponse),
+        (status = 400, description = "The provider cannot serve the request", body = ErrorBody),
+        (status = 404, description = "Repository, task or pull request not found", body = ErrorBody),
+        (status = 502, description = "The provider refused the request", body = ErrorBody),
+    )
+)]
+pub async fn pull_request_checks(
+    State(service): State<PullRequestService>,
+    auth: AuthUser,
+    Path((repository_id, number)): Path<(String, u64)>,
+    Query(query): Query<ViewPullRequestQuery>,
+) -> Result<Json<PullRequestChecksResponse>, AdapterError> {
+    service
+        .checks(
+            &auth.scope_context(),
+            &repository_id,
+            number,
+            query.task_id.as_deref(),
+        )
+        .await
+        .map(Json)
 }
 
 #[utoipa::path(

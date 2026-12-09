@@ -1124,6 +1124,22 @@ impl ApiClient {
         self.parse_response(resp).await
     }
 
+    /// GET /api/v1/repositories/{repository_id}/pull-requests/{number}/checks
+    pub async fn pull_request_checks(
+        &self,
+        repository_id: &str,
+        number: u64,
+        query: &moatless_api_schemas::pull_requests::ViewPullRequestQuery,
+    ) -> Result<WithRaw<moatless_api_schemas::pull_requests::PullRequestChecksResponse>, ApiError>
+    {
+        let url = format!(
+            "{}/api/v1/repositories/{repository_id}/pull-requests/{number}/checks",
+            self.base_url
+        );
+        let resp = self.http.get(&url).query(query).send().await?;
+        self.parse_response(resp).await
+    }
+
     /// PATCH /api/v1/repositories/{repository_id}/pull-requests/{number}
     pub async fn edit_pull_request(
         &self,

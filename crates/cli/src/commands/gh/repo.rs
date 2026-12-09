@@ -262,7 +262,7 @@ pub(super) async fn registered_github(
     owner: &str,
     name: &str,
 ) -> Option<ForgeRepo> {
-    let rows = client.api().list_repositories().await.ok()?;
+    let rows = client.api().list_repositories().await.ok()?.into_inner();
     find_github(rows, owner, name)
 }
 
