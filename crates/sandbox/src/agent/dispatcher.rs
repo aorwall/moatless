@@ -280,7 +280,6 @@ async fn dispatch_pending_messages_for_context(
     // A standing skill leads every fresh session. A resumed one gets only the
     // skills this delivery names, which the backend limits to the turn's own.
     // Applied after the gate above, so a standing skill cannot open a turn.
-    let mut starts_session = resume_session_id.is_none();
     let skills = if is_slash_command(&text) {
         // A preamble ahead of `/compact` turns the command into plain text.
         if !skills.is_empty() {
@@ -290,7 +289,7 @@ async fn dispatch_pending_messages_for_context(
             );
         }
         Vec::new()
-    } else if !starts_session {
+    } else if resume_session_id.is_some() {
         skills
     } else {
         let skills = crate::agent::skills::with_always_frontloaded(&state.config, skills);
@@ -305,7 +304,6 @@ async fn dispatch_pending_messages_for_context(
         .await
         {
             Some(conversation) => {
-                starts_session = false;
                 crate::agent::skills::not_loaded_in(&state.config, skills, &conversation).await
             }
             None => skills,
@@ -320,11 +318,9 @@ async fn dispatch_pending_messages_for_context(
     if text.is_empty() {
         return;
     }
-    // The instruction files' references are named once, on the turn that starts
-    // the session; a resumed turn is scanned for its own text only.
     if !is_slash_command(&text)
         && let Some(notice) =
-            crate::agent::skill_refs::unresolved_notice(&state.config, &text, starts_session).await
+            crate::agent::skill_refs::unresolved_notice(&state.config, &text).await
     {
         text.insert_str(0, &notice);
     }

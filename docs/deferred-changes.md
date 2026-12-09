@@ -1088,6 +1088,12 @@ Advisories `deny.toml` ignores, each with its reason there.
 | A pod on the previous release cannot resolve a `ws_<key>` or `ws_repo_` id during the rollout | `crates/workspaces/src/workspace/dao.rs::rewrite_workspace_ids` rewrites `tasks.workspace_id` at startup, while a replica on the previous release still reads the `workspaces` table, which has no such ids, so a Task it serves in that window reports no Workspace | When a rollout is seen failing Tasks this way. The fix is a two-step release: ship the catalog reading both ids first, rewrite in the next |
 | A Task whose Workspace was removed from the values has none | `crates/workspaces/src/workspace/catalog.rs::WorkspaceCatalog::get` resolves only declared ids and replaced defaults, so a Task created in a Workspace no entry carries any more resolves `None` and cannot start a sandbox | When an old Task is reopened and refused for this. Move its `workspace_id` to a declared id, since no entry can alias an old id |
 
+## Skill references in repository skills
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A repository skill that names a set-aside plugin skill gets no path to it | `crates/sandbox/src/agent/skill_refs.rs::unresolved_notice` scans only the turn's text. It used to scan each checkout's AGENTS.md, CLAUDE.md and repository skills at session start, but most names it found there were only mentioned, so every task in a Workspace with a trimmed skill set opened with a list of skills that didn't matter to it. A repository skill such as `soap-app-gitops`'s `release-train`, whose Prerequisites line names `infra:prod-change`, now loads without the `.unpicked` path, and the Skill tool cannot find the prerequisite | When an agent runs a repository skill without a prerequisite plugin skill, or tells the user one does not exist, in a Workspace whose skill set leaves it out. Then scan a repository skill's text when the skill loads, not at session start |
+
 ## README
 
 | Deferred | Anchor | Entry condition |
