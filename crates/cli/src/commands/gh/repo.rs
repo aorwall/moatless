@@ -77,20 +77,9 @@ pub(super) async fn resolve_repo(
 }
 
 /// Why `origin` named no GitHub repository.
-///
-/// The two callers differ on what a failure means: [`resolve_repo`] reports
-/// either, while a passthrough falls back to `gh`'s own resolution and
-/// announces only the variant that is not simply a checkout `moat gh` does not
-/// serve.
 #[derive(Debug, thiserror::Error)]
-pub(crate) enum OriginError {
-    /// `origin` is absent, or names a repository this command has no path to.
-    #[error("{0}")]
-    Unaddressable(String),
-    /// A proxied origin whose repository row could not be read.
-    #[error("{0}")]
-    Unreadable(String),
-}
+#[error("{0}")]
+pub(crate) struct OriginError(String);
 
 /// What an `origin` URL names, before anything is read back from the backend.
 enum OriginUrl<'a> {
@@ -158,7 +147,7 @@ async fn origin_repo(client: &MoatClient) -> Result<(String, String), OriginErro
     match origin(client).await? {
         Origin::Github(owner, name) => Ok((owner, name)),
         Origin::ProxiedGithub(repo) => Ok((repo.owner, repo.name)),
-        Origin::Forge(forge) => Err(OriginError::Unaddressable(format!(
+        Origin::Forge(forge) => Err(OriginError(format!(
             "repository {} is hosted on {}, and `moat gh` serves GitHub only — \
              use `moat pr`",
             forge.repository_id, forge.provider
@@ -188,7 +177,7 @@ pub(crate) struct ForgeRepo {
 /// The repository the cwd's `origin` remote names.
 pub(crate) async fn origin(client: &MoatClient) -> Result<Origin, OriginError> {
     let url = git_stdout(&["remote", "get-url", "origin"]).map_err(|e| {
-        OriginError::Unaddressable(format!(
+        OriginError(format!(
             "could not infer the repository ({e}) — pass `-R owner/repo`"
         ))
     })?;
@@ -196,7 +185,7 @@ pub(crate) async fn origin(client: &MoatClient) -> Result<Origin, OriginError> {
     match classify_origin(client.base_url(), &bare) {
         OriginUrl::Github(owner, name) => Ok(Origin::Github(owner, name)),
         OriginUrl::Proxied(id) => proxied_repo(client, id).await,
-        OriginUrl::Foreign => Err(OriginError::Unaddressable(format!(
+        OriginUrl::Foreign => Err(OriginError(format!(
             "origin remote `{}` is neither a GitHub repository nor one `moat repos clone` \
              made — pass `-R owner/repo`",
             redact_userinfo(url.trim())
@@ -227,16 +216,16 @@ async fn proxied_repo(client: &MoatClient, repository_id: &str) -> Result<Origin
         .get_repository(repository_id)
         .await
         .map_err(|e| {
-            OriginError::Unreadable(format!(
-                "could not read the proxied origin's repository ({e})"
+            OriginError(format!(
+                "could not read the proxied origin's repository ({e}) — pass `-R owner/repo`"
             ))
         })?
         .into_inner();
-    let remote = row.remote.ok_or_else(|| {
-        OriginError::Unaddressable(format!("repository {repository_id} stores no remote URL"))
-    })?;
+    let remote = row
+        .remote
+        .ok_or_else(|| OriginError(format!("repository {repository_id} stores no remote URL")))?;
     let host = remote.host_repo.ok_or_else(|| {
-        OriginError::Unaddressable(format!(
+        OriginError(format!(
             "repository {repository_id} has no resolved git host to address"
         ))
     })?;
@@ -292,16 +281,10 @@ pub(super) async fn origin_gh_repo(client: &MoatClient, cfg: &Config) -> Option<
     if cfg.gh_repo.is_some() {
         return None;
     }
-    match origin_repo(client).await {
-        Ok((owner, name)) => Some(format!("{owner}/{name}")),
-        // A checkout `moat gh` does not serve, a Forgejo one above all, hits
-        // this on every invocation, so it stays quiet and leaves `gh` to itself.
-        Err(OriginError::Unaddressable(_)) => None,
-        Err(e @ OriginError::Unreadable(_)) => {
-            eprintln!("moat: {e}");
-            None
-        }
-    }
+    // A checkout `moat gh` does not serve, or a proxied origin whose row is
+    // gone, would otherwise warn on every passthrough; `gh` resolves it alone.
+    let (owner, name) = origin_repo(client).await.ok()?;
+    Some(format!("{owner}/{name}"))
 }
 
 /// Parse a `-R` value: `owner/repo` shorthand or any GitHub remote URL form.
