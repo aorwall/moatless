@@ -1324,6 +1324,13 @@ MissingAuthenticationToken. Trust the gateway role on the target instead. */}}
 service_name: {{ required "awsSigning.service is required" .signing.service | quote }}
 region: {{ required "awsSigning.region is required" .signing.region | quote }}
 use_unsigned_payload: false
+{{- /* The connection manager adds x-envoy-* headers before this filter, and a
+route's request_headers_to_remove strips x-envoy-external-address after it. A
+signed header that never reaches AWS fails every call with SignatureDoesNotMatch.
+Envoy appends these matchers to its defaults (x-forwarded-for,
+x-forwarded-proto, x-amzn-trace-id). */}}
+match_excluded_headers:
+  - prefix: x-envoy-
 credential_provider:
   custom_credential_provider_chain: true
   {{- if $role }}

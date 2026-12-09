@@ -7,6 +7,8 @@
 # expect: methods: "GET,HEAD"
 # expect: path: /var/run/zone-credentials/api-token.yaml
 # expect: dnsNames: ["smoke-gateway.moatless-gateways.svc.cluster.local","api.example.com","logs.eu-north-1.amazonaws.com"]
+# expect: match_excluded_headers:
+# expect: - prefix: x-envoy-
 # reject: name: forward
 # reject: proxyUrl
 # expect: \"signingRoutes\":[{\"actions\":[\"logs:FilterLogEvents\",\"logs:GetLogEvents\"]
