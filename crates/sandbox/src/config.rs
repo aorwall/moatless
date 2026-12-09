@@ -587,7 +587,9 @@ impl Config {
             env::var("CODEX_HOME").unwrap_or_else(|_| format!("{home_dir}/.codex"));
         let pi_home_dir =
             env::var("PI_CODING_AGENT_DIR").unwrap_or_else(|_| format!("{home_dir}/.pi/agent"));
-        let zone_ca_file = env::var("MOATLESS_ZONE_CA_FILE").ok().filter(|v| !v.is_empty());
+        let zone_ca_file = env::var("MOATLESS_ZONE_CA_FILE")
+            .ok()
+            .filter(|v| !v.is_empty());
 
         // The workspace is the persisted container dir; every repository the
         // task's workspace declares is cloned into a named subdirectory of it.

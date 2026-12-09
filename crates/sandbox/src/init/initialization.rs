@@ -4,8 +4,8 @@
 //! one that failed; log everything else with `info!`.
 
 use super::{
-    InitError, InitPhase, browser_trust, claude_code_settings, codex_config, dirs, git, home_skills,
-    language_servers, plugin_skills, workspace,
+    InitError, InitPhase, browser_trust, claude_code_settings, codex_config, dirs, git,
+    home_skills, language_servers, plugin_skills, workspace,
 };
 use crate::agent::restart::{WorkspaceOrigin, open_for_work};
 use crate::credentials::fetch as credentials;

@@ -10,7 +10,7 @@ use tracing::{info, warn};
 
 const NICKNAME: &str = "moatless-zone-ca";
 
-/// What [`trust_zone_ca`] did.
+/// What [`add_to_nssdb`] did.
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum Outcome {
     NoZoneCa,
@@ -20,18 +20,11 @@ pub(crate) enum Outcome {
 
 /// Trusts the zone CA in `home`'s NSS database for TLS servers. Non-fatal:
 /// without it only a browser fails, on hosts the zone gateway terminates.
-pub(crate) async fn trust_zone_ca(ca: Option<&Path>, home: &Path) -> Outcome {
+pub(crate) async fn trust_zone_ca(ca: Option<&Path>, home: &Path) {
     match add_to_nssdb(ca, home, "certutil").await {
-        Ok(outcome) => {
-            if let Outcome::Trusted(db) = &outcome {
-                info!(db = %db.display(), "Zone CA trusted for the browser");
-            }
-            outcome
-        }
-        Err(e) => {
-            warn!(error = %e, "Could not trust the zone CA for the browser (non-fatal)");
-            Outcome::NoZoneCa
-        }
+        Ok(Outcome::Trusted(db)) => info!(db = %db.display(), "Zone CA trusted for the browser"),
+        Ok(Outcome::NoZoneCa | Outcome::NoCertutil) => {}
+        Err(e) => warn!(error = %e, "Could not trust the zone CA for the browser (non-fatal)"),
     }
 }
 
@@ -52,7 +45,12 @@ async fn add_to_nssdb(ca: Option<&Path>, home: &Path, certutil: &str) -> Result<
     }
     let ca = ca.display().to_string();
     // `-A` with an existing nickname replaces the entry, so a restart is a no-op.
-    match run(certutil, &["-A", "-d", &db, "-n", NICKNAME, "-t", "C,,", "-i", &ca]).await {
+    match run(
+        certutil,
+        &["-A", "-d", &db, "-n", NICKNAME, "-t", "C,,", "-i", &ca],
+    )
+    .await
+    {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Outcome::NoCertutil),
         other => other
             .map(|()| Outcome::Trusted(db_dir))
