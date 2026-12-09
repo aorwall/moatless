@@ -364,7 +364,8 @@ async fn send_write(
     };
     if let Some(app) = app {
         if write.opens_pull_request
-            && let Some(opened) = open_as_driver(request, graphql, requested, write).await?
+            && let Some(opened) =
+                open_as_driver(request, graphql, repository.as_ref(), write).await?
         {
             return Ok((opened, repository));
         }
@@ -381,7 +382,7 @@ async fn send_write(
         }
     }
     let token = proxy
-        .token(scope, requested)
+        .token(scope, repository.as_ref())
         .await
         .map_err(|e| Box::new(e.into_response()))?;
     let (body, rewritten) = request.body(write, graphql, false).await;
@@ -395,10 +396,10 @@ async fn send_write(
 async fn open_as_driver(
     request: &Outbound<'_>,
     graphql: bool,
-    requested: Option<&SourceControlRepo>,
+    repository: Option<&SourceControlRepo>,
     write: &Write,
 ) -> Result<Option<Response>, Box<Response>> {
-    let token = match request.proxy.token(request.scope, requested).await {
+    let token = match request.proxy.token(request.scope, repository).await {
         Ok(token) => token,
         Err(error) => {
             warn!(%error, "No driver token to open a pull request with; opening it as the App");

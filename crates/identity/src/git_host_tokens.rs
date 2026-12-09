@@ -831,6 +831,13 @@ impl GitHostTokenIssuer for GitHostTokens {
         self.app_write_token(actor, owner, repository).await
     }
 
+    async fn github_app_lookup_tokens(&self) -> Vec<String> {
+        match self.github_apps.default_service() {
+            Some(app) => app.lookup_tokens().await,
+            None => Vec::new(),
+        }
+    }
+
     async fn github_app_commit_author(
         &self,
         actor: &Actor,

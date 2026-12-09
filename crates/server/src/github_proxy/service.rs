@@ -321,17 +321,32 @@ impl GitHubProxy {
     }
 
     /// The repository GraphQL node `id` belongs to, asked as `scope`'s own
-    /// identity; `None` when GitHub does not say.
+    /// identity and then as the App, whose installation reads a sibling
+    /// repository's node that the identity's capped token cannot; `None` when
+    /// GitHub does not say.
     pub async fn repository_of_node(
         &self,
         scope: &SandboxScope,
         id: &str,
     ) -> Option<SourceControlRepo> {
+        if let Ok(token) = self.token(scope, None).await
+            && let Some(repository) = self.node_repository_as(&token, id).await
+        {
+            return Some(repository);
+        }
+        for token in self.git_host_tokens.github_app_lookup_tokens().await {
+            if let Some(repository) = self.node_repository_as(&token, id).await {
+                return Some(repository);
+            }
+        }
+        None
+    }
+
+    async fn node_repository_as(&self, token: &str, id: &str) -> Option<SourceControlRepo> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { \
             ... on Repository { nameWithOwner } \
             ... on RepositoryNode { repository { nameWithOwner } } \
             ... on PullRequestReviewThread { pullRequest { repository { nameWithOwner } } } } }";
-        let token = self.token(scope, None).await.ok()?;
         let response = self
             .http
             .post(self.upstream_url(GitHubUpstream::Api, "/graphql"))

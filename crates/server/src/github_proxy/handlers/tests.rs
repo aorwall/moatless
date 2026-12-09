@@ -1154,3 +1154,62 @@ async fn a_whole_write_answer_is_read() {
     };
     assert_eq!(bytes, Bytes::from_static(b"{\"id\":42}"));
 }
+
+/// `gh pr merge --auto` from a task whose primary repository is on Forgejo,
+/// 2026-12: the mutation names only the pull request's node, which the App
+/// reads, and the write goes as the identity's token for that repository.
+#[tokio::test]
+async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token() {
+    let forgejo = repository(
+        SourceControlProviderKind::Forgejo,
+        SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            "git.example.com",
+            "owner",
+            "config",
+        ),
+    );
+    let mut tokens = MockGitHostTokenIssuer::new();
+    tokens
+        .expect_token()
+        .returning(|actor, account| match account {
+            SourceControlAccount::Github {
+                repository: Some(repository),
+                ..
+            } if repository == "sibling" => Ok("ghu_sibling".to_string()),
+            _ => Err(GitHostTokenError::NoCredential {
+                actor: actor.clone(),
+                provider: SourceControlProviderKind::Github,
+                host: None,
+            }),
+        });
+    tokens
+        .expect_github_app_lookup_tokens()
+        .returning(|| vec!["ghs_lookup".to_string()]);
+    tokens
+        .expect_github_app_write()
+        .returning(|_, _, _| Ok(None));
+    tokens
+        .expect_credited_github_login()
+        .returning(|_| Ok(None));
+    let proxy = proxy(
+        workspaces(forgejo),
+        Arc::new(tokens),
+        &recording_github().await,
+    );
+    let mutation = serde_json::json!({
+        "query": "mutation($input: EnablePullRequestAutoMergeInput!) { \
+            enablePullRequestAutoMerge(input: $input) { clientMutationId } }",
+        "variables": { "input": { "pullRequestId": "PR_kw", "mergeMethod": "SQUASH" } }
+    })
+    .to_string();
+
+    let response = send(&proxy, Method::POST, "/graphql", &mutation).await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(
+        message(response).await,
+        "Bearer ghu_sibling",
+        "the App only reads the node; the write is the identity's"
+    );
+}

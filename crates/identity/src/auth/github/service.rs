@@ -631,6 +631,35 @@ impl GitHubAppService {
         self.get_installation_token(id).await
     }
 
+    /// The default installation's token, else one per installation, per
+    /// [`GitHostTokenIssuer::github_app_lookup_tokens`](moatless_ports::identity::GitHostTokenIssuer::github_app_lookup_tokens).
+    pub async fn lookup_tokens(&self) -> Vec<String> {
+        if self.default_installation_id.is_some()
+            && let Ok(token) = self.get_default_installation_token().await
+        {
+            return vec![token];
+        }
+        let installations = match self.list_installations().await {
+            Ok(installations) => installations,
+            Err(error) => {
+                warn!(%error, "Failed to list the GitHub App's installations");
+                return Vec::new();
+            }
+        };
+        let mut tokens = Vec::new();
+        for installation in installations {
+            match self.get_installation_token(installation.id).await {
+                Ok(token) => tokens.push(token),
+                Err(error) => warn!(
+                    %error,
+                    installation = installation.id,
+                    "Failed to mint a GitHub App installation token"
+                ),
+            }
+        }
+        tokens
+    }
+
     /// List all installations of this GitHub App.
     pub async fn list_installations(&self) -> Result<Vec<Installation>, AuthError> {
         let app_jwt = self.generate_app_jwt()?;

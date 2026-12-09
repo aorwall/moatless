@@ -92,6 +92,13 @@ pub trait GitHostTokenIssuer: Send + Sync {
         Ok(None)
     }
 
+    /// The login App's default installation token, else one per installation,
+    /// for reading which repository a GraphQL node belongs to; empty with no
+    /// App. Never send a write with one: no person's role caps it.
+    async fn github_app_lookup_tokens(&self) -> Vec<String> {
+        Vec::new()
+    }
+
     /// The git author of commits `actor` makes for `owner/repository`: the
     /// bot of the App when [`Self::github_app_write`] pushes them.
     ///
