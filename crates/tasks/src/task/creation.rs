@@ -13,7 +13,7 @@ use moatless_ports::identity::UserResolver;
 use moatless_ports::sandbox::{PreflightPort, SandboxError, SandboxJoiner, SandboxStarter};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::sandbox::{SandboxEventPayload, SandboxStatus};
-use moatless_types::task::TaskSubType;
+use moatless_types::task::{TaskRelationType, TaskSubType};
 
 use crate::message::error::MessageError;
 use crate::tag::dao::TagDao;
@@ -679,7 +679,7 @@ impl TaskCreationService {
         Ok(())
     }
 
-    /// Refuses a Task whose parent edge would put it past its compiled
+    /// Refuses a `created_by` child that would put its tree past its compiled
     /// access's `delegate` levers; see [`moatless_access::decide_delegation`].
     /// Reads the tree only for a lever that has a limit.
     async fn check_delegation(
@@ -688,12 +688,7 @@ impl TaskCreationService {
         req: &NewTaskRequest,
         access: &moatless_access::TaskAccess,
     ) -> Result<(), TaskCreationError> {
-        let parent = req
-            .parent
-            .as_ref()
-            .map(|p| p.parent_task_id.as_str())
-            .or(req.forked_from.as_ref().map(|f| f.source_task_id.as_str()));
-        let Some(parent) = parent else {
+        let Some(parent) = req.parent.as_ref().map(|p| p.parent_task_id.as_str()) else {
             return Ok(());
         };
         let limits = access.delegate_limits();
@@ -702,7 +697,10 @@ impl TaskCreationService {
             None => 0,
         };
         let siblings = match limits.children {
-            Some(_) => self.children_of(parent).await?,
+            Some(_) => {
+                let open = self.relations.count_open_children(parent).await?;
+                u64::try_from(open).unwrap_or(0)
+            }
             None => 0,
         };
         let lineage = moatless_access::Lineage { depth, siblings };
@@ -723,29 +721,23 @@ impl TaskCreationService {
         })
     }
 
-    /// The ancestors a child of `parent` has, counted up to one past `max`:
-    /// enough to refuse it without walking a longer chain.
+    /// The `created_by` ancestors a child of `parent` has, counted up to one
+    /// past `max`: enough to refuse it without walking a longer chain.
     async fn depth_under(&self, parent: &str, max: u64) -> Result<u64, TaskCreationError> {
         let mut depth = 1;
         let mut current = parent.to_string();
         while depth <= max {
-            let Some(edge) = self.relations.find_parent(&current).await? else {
+            let edges = self.relations.list_outgoing(&current).await?;
+            let Some(edge) = edges
+                .into_iter()
+                .find(|r| r.relation_type == TaskRelationType::CreatedBy)
+            else {
                 break;
             };
             depth += 1;
             current = edge.to_task_id;
         }
         Ok(depth)
-    }
-
-    /// The children `parent` has, over both parent edges, closed ones included.
-    async fn children_of(&self, parent: &str) -> Result<u64, TaskCreationError> {
-        let incoming = self.relations.list_incoming(parent, None).await?;
-        let children = incoming
-            .iter()
-            .filter(|r| r.relation_type.is_parent())
-            .count();
-        Ok(u64::try_from(children).unwrap_or(u64::MAX))
     }
 
     /// Cuts a Claude `created_by` child sharing its parent's checkout at the

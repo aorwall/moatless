@@ -51,7 +51,7 @@ impl Sealed {
 pub struct DelegateLimits {
     /// The most ancestors a Task may have.
     pub depth: Option<u64>,
-    /// The most children a Task's parent may have, closed ones included.
+    /// The most open children a Task's parent may have.
     pub children: Option<u64>,
 }
 
