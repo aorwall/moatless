@@ -137,9 +137,8 @@ Give the call a 10-minute timeout: a `tasks create` refused because the
 GitHub token is rate-limited is retried at the time the refusal names, for at
 most 8 minutes (`MAX_WAIT`).
 
-The script picks the workspace whose primary repository is the group's
-`owner`, preferring the repository's git `default` Workspace, since names are
-not unique and several workspaces can share a repository. It takes each
+The script opens the task in the default Workspace of the one repository
+named `owner`: `ws_repo_<id>`, or the Helm entry that replaces it. It takes each
 `feedback:<slug>` claim for 15 minutes, rereads the entries, drops a cluster
 no longer held for that approval, creates one task, then writes
 `childTaskId`, `status: in-progress` and `decision` to each entry and its
@@ -155,7 +154,8 @@ moat memory put triage:groups --scope loop --summary "Proposed fix-task groups" 
 moat artifact data save "$page" meta/groups "$(jq -c . groups.json)" --task "$page_task"
 ```
 
-Exit 1 means the owners differ, no single workspace fits, or a claim or
+Exit 1 means the owners differ, the owner names no single repository or it
+has no default workspace, or a claim or
 `tasks create` failed, and nothing was written: the clusters stay held.
 Report it rather than guessing a workspace. When stderr names a rate limit
 past the wait, keep the group in `triage:groups` and set `followUp:

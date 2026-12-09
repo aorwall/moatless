@@ -81,9 +81,24 @@ describe('feedback-triage create-fix-task.sh', () => {
     expect(result.status, result.stderr).toBe(0)
     expect(result.stdout.trim()).toBe('11111111-2222-3333-4444-555555555555')
     expect(result.stderr).toContain('rate-limited; retrying')
+    expect(readFileSync(path.join(env.store, 'workspace'), 'utf8')).toBe('ws_moatless')
     expect(readFileSync(path.join(env.store, 'brief.md'), 'utf8')).toContain(`Member feedback ids: ${uuid(1)}, ${uuid(2)}`)
     expect(env.get('triage:cluster:lost-state').data).toMatchObject({ status: 'in-progress', childTaskId: result.stdout.trim() })
   }, 20_000)
+
+  it('refuses an owner name two repositories share, creating no task', () => {
+    const env = setup()
+    const decision = heldCluster(env)
+    const repos = JSON.stringify([
+      { name: 'moatless', id: 'r1' },
+      { name: 'moatless', id: 'r2' },
+    ])
+
+    const result = env.run(path.join(skill, 'scripts/create-fix-task.sh'), [decision], { env: { REPOS: repos } })
+    expect(result.status).toBe(1)
+    expect(result.stderr).toContain('2 repositories named moatless (r1 r2)')
+    expect(readFileSync(path.join(env.store, 'calls.log'), 'utf8')).not.toContain('tasks create')
+  })
 
   it('gives up without a task when the rate limit lasts past MAX_WAIT', () => {
     const env = setup()

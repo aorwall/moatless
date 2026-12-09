@@ -8,8 +8,9 @@
 # of them whose clusters share an `owner`. Prints the new task id. Exit 0
 # without a task id: no cluster is still held for its approval, or another run
 # holds a claim on any one of them, which skips the whole group. Exit 1: the
-# owners differ, no workspace fits, or a claim or `tasks create` failed;
-# nothing was created or written. A `tasks create` refused with a 503 rate
+# owners differ, the owner names no single repository or it has no default
+# workspace, or a claim or `tasks create` failed; nothing was created or
+# written. A `tasks create` refused with a 503 rate
 # limit is retried at the time it names, waiting at most `MAX_WAIT` seconds
 # (default 480) in all; past that it is exit 1, with the time on stderr.
 # Exit 2: the task was created and its id printed, but recording it failed on
@@ -39,18 +40,17 @@ if [[ -z "$owner" ]]; then
   exit 1
 fi
 
-# Names are not unique, and several workspaces can share a primary repository.
-# The repository's git `default` Workspace comes first: a name match can land
-# on a manual row carrying an admin identity.
-rid=$(moat repos list --json | jq -r --arg o "$owner" '.[] | select(.name == $o) | .id')
-ws=$(moat workspaces list --json | jq -r --arg id "$rid" --arg o "$owner" '
-  [.[] | select(any(.repos[]; .isPrimary and .repositoryId == $id))] as $w
-  | ([$w[] | select(.source == "git" and .sourceRepositoryId == $id and .sourceKey == "default")]
-      | if length == 1 then .[0].id else empty end)
-    // ([$w[] | select(.name == $o)] | if length == 1 then .[0].id else empty end)
-    // (if ($w | length) == 1 then $w[0].id else empty end) // ""')
+# Names are not unique, so more than one repository named $owner is refused
+# rather than guessed. `ws_repo_<id>` resolves to the repository's default
+# Workspace, or to the Helm entry declared with `replacesDefault`.
+mapfile -t rids < <(moat repos list --json | jq -r --arg o "$owner" '.[] | select(.name == $o) | .id')
+if ((${#rids[@]} != 1)); then
+  echo "create-fix-task.sh: ${#rids[@]} repositories named $owner (${rids[*]}); ${slugs[*]} stay proposed" >&2
+  exit 1
+fi
+ws=$(moat workspaces get "ws_repo_${rids[0]}" --json | jq -r '.id // empty') || ws=""
 if [[ -z "$ws" ]]; then
-  echo "create-fix-task.sh: no single workspace for $owner; ${slugs[*]} stay proposed" >&2
+  echo "create-fix-task.sh: no default workspace for $owner (${rids[0]}); ${slugs[*]} stay proposed" >&2
   exit 1
 fi
 
