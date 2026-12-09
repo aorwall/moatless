@@ -263,6 +263,38 @@ async fn the_migration_drops_the_removed_levers_from_a_stored_access(pool: PgPoo
     assert_eq!(stored(&pool, "old").await, Some(sealed().to_stored()));
 }
 
+/// `0288` rewrites a stored `secrets` word as the scopes it granted, so the
+/// access reads again.
+#[sqlx::test]
+async fn the_migration_rewrites_a_stored_secrets_word_as_its_scopes(pool: PgPool) {
+    for task in ["network", "none"] {
+        let mut old = sealed().to_stored();
+        old["levers"]["secrets"] = serde_json::json!(task);
+        seed_bare_task(&pool, task, "open").await;
+        sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = $2")
+            .bind(&old)
+            .bind(task)
+            .execute(&pool)
+            .await
+            .expect("store");
+    }
+    let migration = include_str!("../../../core/migrations/0288_rewrite_stored_secrets_words.sql");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(migration)
+        .execute(&mut *tx)
+        .await
+        .expect("migrate");
+    tx.commit().await.expect("commit");
+    for (task, scopes) in [
+        ("network", serde_json::json!("any")),
+        ("none", serde_json::json!([])),
+    ] {
+        let read = stored(&pool, task).await.expect("stored");
+        assert_eq!(read["levers"]["secrets"], scopes, "{task}");
+        assert!(TaskAccess::from_stored(&read).is_ok(), "{task}");
+    }
+}
+
 #[sqlx::test]
 async fn a_sandbox_reads_its_founding_tasks_access_whoever_joined_it_earlier(pool: PgPool) {
     seed_bare_task(&pool, "founder", "open").await;

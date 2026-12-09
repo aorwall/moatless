@@ -5,14 +5,12 @@ use std::collections::BTreeMap;
 use serde::{Deserialize, Deserializer};
 use serde_json::Value as Json;
 
-use crate::lever::{LeverKey, Value, legacy_secrets};
+use crate::lever::{LeverKey, Value};
 
 /// The levers one policy sets.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct PolicyBody {
     pub(crate) levers: BTreeMap<LeverKey, Value>,
-    /// A warning per deprecated value it was written with, for the loader to log.
-    deprecations: Vec<String>,
 }
 
 impl PolicyBody {
@@ -47,13 +45,6 @@ impl PolicyBody {
     }
 
     fn set(&mut self, lever: LeverKey, json: &Json) -> Result<(), PolicyError> {
-        if lever == LeverKey::Secrets
-            && let Some((value, warning)) = legacy_secrets(json)
-        {
-            self.levers.insert(lever, value);
-            self.deprecations.push(warning);
-            return Ok(());
-        }
         let value = Value::parse(lever, json).map_err(|reason| PolicyError::BadValue {
             lever: lever.path().to_string(),
             reason,
@@ -71,13 +62,7 @@ impl PolicyBody {
     pub fn of(levers: impl IntoIterator<Item = (LeverKey, Value)>) -> PolicyBody {
         PolicyBody {
             levers: levers.into_iter().collect(),
-            deprecations: Vec::new(),
         }
-    }
-
-    /// Why each deprecated value it was written with still loads.
-    pub fn deprecations(&self) -> &[String] {
-        &self.deprecations
     }
 }
 
@@ -208,18 +193,18 @@ mod tests {
     }
 
     #[test]
-    fn secrets_takes_scopes_and_reads_a_deprecated_word_as_its_scopes() {
+    fn secrets_takes_scopes_and_refuses_a_word() {
         let scopes = |body: &PolicyBody| {
             body.lever(LeverKey::Secrets)
                 .map(|v| v.display(LeverKey::Secrets))
         };
         let listed = PolicyBody::parse(&json!({"secrets": ["team", "task"]})).expect("parses");
         assert_eq!(scopes(&listed).as_deref(), Some("task, team"));
-        assert!(listed.deprecations().is_empty());
-        for (word, read) in [("none", "none"), ("network", "task")] {
-            let body = PolicyBody::parse(&json!({"secrets": word})).expect("parses");
-            assert_eq!(scopes(&body).as_deref(), Some(read), "{word}");
-            assert_eq!(body.deprecations().len(), 1, "{word}");
+        for word in ["none", "network"] {
+            assert!(
+                PolicyBody::parse(&json!({"secrets": word})).is_err(),
+                "{word}"
+            );
         }
         assert!(PolicyBody::parse(&json!({"secrets": ["global"]})).is_err());
         assert!(PolicyBody::parse(&json!({"secrets": "plain"})).is_err());

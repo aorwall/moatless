@@ -143,15 +143,6 @@ impl AccessPolicies {
         }
         let built_in_admins = declaration.built_in_admins.clone();
         let bots = declaration.bots.clone();
-        let named = declaration
-            .policies
-            .iter()
-            .map(|(name, body)| (name.as_str(), body));
-        for (name, body) in named.chain(declaration.ceiling.iter().map(|c| ("ceiling", c))) {
-            for warning in body.deprecations() {
-                tracing::warn!(policy = name, "ACCESS_POLICIES_JSON: {warning}");
-            }
-        }
         let loop_default = declaration.loop_default.clone();
         let known = Known {
             profiles: profiles

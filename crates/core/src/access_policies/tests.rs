@@ -427,30 +427,6 @@ fn a_bot_takes_its_own_policy_else_the_bots_default() {
 }
 
 #[test]
-fn a_deprecated_secrets_word_still_loads() {
-    let values = values(&[]);
-    let access = json!({
-        "policies": {"member": {"secrets": "network"}, "sealed": {"secrets": "none"}},
-        "builtInAdmins": "member",
-    });
-    let mut values = values;
-    for user in &mut values.users {
-        user.policy = Some("member".into());
-    }
-    let policies = load_with(&values, Some(&access.to_string())).expect("loads");
-    let secrets = |name| {
-        policies
-            .explain(name)
-            .expect("policy")
-            .into_iter()
-            .find(|r| r.lever == "secrets")
-            .map(|r| r.value)
-    };
-    assert_eq!(secrets("member").as_deref(), Some("task"));
-    assert_eq!(secrets("sealed").as_deref(), Some("none"));
-}
-
-#[test]
 fn a_loop_default_names_a_declared_policy_which_may_mix_isolation() {
     let mut values = values(&["grafana-prod"]);
     for user in &mut values.users {

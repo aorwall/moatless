@@ -115,11 +115,9 @@
         },
         "services": { "type": "array", "items": { "type": "string" } },
         "secrets": {
-          "description": "Whose stored secrets a Task reads, in precedence order task > user > team; a scope left out is skipped. `none` and `network` are deprecated and read as [] and [task].",
-          "oneOf": [
-            { "type": "array", "items": { "enum": ["task", "user", "team"] } },
-            { "enum": ["none", "network"] }
-          ]
+          "description": "Whose stored secrets a Task reads, in precedence order task > user > team; a scope left out is skipped.",
+          "type": "array",
+          "items": { "enum": ["task", "user", "team"] }
         },
         "linear": {
           "description": "Linear team keys a Task reads and writes through the typed routes, or `any`. Left out: any on a Trusted profile, none on a Sealed one.",

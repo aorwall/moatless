@@ -320,27 +320,6 @@ impl Value {
     }
 }
 
-/// The scopes a deprecated `secrets` word reads as, and the warning that says
-/// so: `none` is `[]`, and `network` is `[task]`, since route secrets belong
-/// to the zone rather than the policy. `None` for any other value.
-pub(crate) fn legacy_secrets(json: &Json) -> Option<(Value, String)> {
-    let Json::String(word) = json else {
-        return None;
-    };
-    let scopes: &[&str] = match word.as_str() {
-        "none" => &[],
-        "network" => &["task"],
-        _ => return None,
-    };
-    let names = scopes.iter().map(|s| (*s).to_string()).collect();
-    let warning = format!(
-        "`secrets: {word}` is deprecated and reads as [{}]: list the scopes a task's \
-         stored secrets come from (task, user, team); route secrets belong to the zone",
-        scopes.join(", ")
-    );
-    Some((Value::Set(Names::Only(names)), warning))
-}
-
 fn parse_limit(unit: Unit, json: &Json) -> Result<u64, String> {
     let non_negative = "is not a non-negative number".to_string();
     match (unit, json) {
@@ -499,14 +478,6 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
         (Kind::Set(_) | Kind::Places, Json::String(any)) if any == "any" => {
             Ok(Value::Set(Names::Any))
         }
-        // `network` was the widest `secrets` level, so every unrestricted lever
-        // stored it; reading it as `[task]` would narrow tasks nothing narrowed.
-        (Kind::Set(_), Json::String(word)) if key == LeverKey::Secrets && word == "network" => {
-            Ok(Value::Set(Names::Any))
-        }
-        (Kind::Set(_), Json::String(_)) if key == LeverKey::Secrets => legacy_secrets(json)
-            .map(|(value, _)| value)
-            .ok_or("is not a stored setting".to_string()),
         (Kind::Set(_) | Kind::Places, Json::Array(items)) => {
             Ok(Value::Set(Names::Only(set(items)?)))
         }
@@ -660,11 +631,10 @@ mod tests {
     }
 
     #[test]
-    fn a_secrets_word_stored_before_scopes_reads_as_what_it_granted() {
-        let read = |word| unstored(LeverKey::Secrets, &json!(word));
-        assert_eq!(read("none"), Ok(Value::narrowest(LeverKey::Secrets)));
-        assert_eq!(read("network"), Ok(Value::widest(LeverKey::Secrets)));
-        assert!(read("plain").is_err());
+    fn a_stored_secrets_word_does_not_read() {
+        for word in ["none", "network"] {
+            assert!(unstored(LeverKey::Secrets, &json!(word)).is_err(), "{word}");
+        }
     }
 
     #[test]

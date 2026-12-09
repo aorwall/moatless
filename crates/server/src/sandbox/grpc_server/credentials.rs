@@ -17,7 +17,7 @@ use crate::sandbox::secrets::{
 };
 use moatless_core::sandbox_jwt as jwt;
 use moatless_core::secret_keys;
-use moatless_types::access_control::{Actor, ScopeContext};
+use moatless_types::access_control::{Actor, Scope, ScopeContext};
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key;
 use moatless_workspace_ports::WorkspaceResolver;
@@ -274,6 +274,85 @@ async fn withheld_services(
     }
 }
 
+/// Writes a `Secrets` decision line for each scope the task's `secrets` lever
+/// leaves out that answers a key in `credentials`, naming those keys as its
+/// place. Log-only, like the lockdown: the pod still gets them.
+async fn log_withheld_secrets(
+    service: &BackendSandboxServiceImpl,
+    secrets: &dyn moatless_ports::identity::SecretResolver,
+    sandbox_id: &str,
+    task_id: &str,
+    user_id: &str,
+    credentials: &HashMap<String, String>,
+) {
+    use moatless_core::http_auth::SandboxAccessReader;
+    let Some(accesses) = service.authorizer.accesses() else {
+        return;
+    };
+    let access = match accesses.access(sandbox_id).await {
+        Ok(access) => access,
+        Err(error) => {
+            warn!(%error, sandbox_id, "Could not read the sandbox's Task access");
+            return;
+        }
+    };
+    if access.secret_scopes().len() == SecretScope::ALL.len() {
+        return;
+    }
+    let origins = match secrets.origins(user_id).await {
+        Ok(origins) => origins,
+        Err(error) => {
+            warn!(%error, task_id, "Could not read which scopes answer the task's secrets");
+            return;
+        }
+    };
+    for (scope, keys) in withheld_secrets(&access, &origins, credentials) {
+        let operation = Operation::Secret(scope);
+        moatless_core::decision_log::Decision {
+            gate: "grpc",
+            sandbox_id,
+            task_id: Some(task_id),
+            access: &access,
+            operation,
+        }
+        .record_at(
+            &keys.join(","),
+            &moatless_access::decide(&access, operation),
+            false,
+        );
+    }
+}
+
+/// The keys in `credentials`, sorted, that each scope `access` leaves out
+/// answers, by `origins`; a scope that answers none is absent.
+fn withheld_secrets<'a>(
+    access: &moatless_access::TaskAccess,
+    origins: &HashMap<String, Scope>,
+    credentials: &'a HashMap<String, String>,
+) -> Vec<(SecretScope, Vec<&'a str>)> {
+    let granted = access.secret_scopes();
+    [
+        (SecretScope::User, Scope::User),
+        (SecretScope::Team, Scope::Global),
+    ]
+    .into_iter()
+    .filter(|(scope, _)| !granted.contains(scope))
+    .filter_map(|(scope, stored)| {
+        // A brokered key holds the placeholder, not the stored value.
+        let mut keys: Vec<&str> = credentials
+            .iter()
+            .filter(|(key, value)| {
+                origins.get(key.as_str()) == Some(&stored)
+                    && value.as_str() != moatless_core::service_proxies::BROKERED_PLACEHOLDER
+            })
+            .map(|(key, _)| key.as_str())
+            .collect();
+        keys.sort_unstable();
+        (!keys.is_empty()).then_some((scope, keys))
+    })
+    .collect()
+}
+
 /// Whether a pod on the Sealed `access` reaches `service` through its zone.
 fn relays(access: &moatless_access::TaskAccess, service: &str) -> bool {
     let listed = match access.levers().get(moatless_access::LeverKey::Services) {
@@ -405,16 +484,6 @@ pub(super) async fn get_credentials(
         ),
         None => HashMap::new(),
     };
-    // Log-only, like the lockdown: the pod gets the user and team secrets
-    // whatever the task's `secrets` lever lists.
-    if !in_sealed_zone {
-        for scope in [SecretScope::User, SecretScope::Team] {
-            service
-                .authorizer
-                .record(Some(&Operation::Secret(scope)), &grant, &req.task_id)
-                .await;
-        }
-    }
     let mut credentials = resolve_task_credentials(TaskCredentialInputs {
         task_id: &req.task_id,
         actor: &actor,
@@ -460,6 +529,18 @@ pub(super) async fn get_credentials(
         }
     }
 
+    if let Some(handlers) = handlers.filter(|_| !in_sealed_zone) {
+        log_withheld_secrets(
+            service,
+            handlers.secrets.as_ref(),
+            &grant.sandbox_id,
+            &req.task_id,
+            actor.user_id(),
+            &credentials,
+        )
+        .await;
+    }
+
     if let Some(user_token) = service.mint_user_auth_token(&grant) {
         credentials.insert(CredentialKey::USER_AUTH_TOKEN.to_string(), user_token);
     }
@@ -484,6 +565,53 @@ mod tests {
     use moatless_workspace_ports::{MockWorkspaceResolver, ResolvedWorkspace};
 
     use super::*;
+
+    #[test]
+    fn a_left_out_scope_withholds_only_the_keys_it_answers_in_the_pod() {
+        let access = |scopes: serde_json::Value| {
+            moatless_access::TaskAccess::from_stored(&serde_json::json!({
+                "levers": {"secrets": scopes},
+                "version": 1,
+            }))
+            .expect("a stored access")
+        };
+        let origins: HashMap<String, Scope> = [
+            ("MINE", Scope::User),
+            ("SHARED", Scope::Global),
+            ("BROKERED", Scope::Global),
+            ("NOT_SENT", Scope::Global),
+        ]
+        .into_iter()
+        .map(|(k, s)| (k.to_string(), s))
+        .collect();
+        let credentials: HashMap<String, String> = [
+            ("MINE", "v"),
+            ("SHARED", "v"),
+            (
+                "BROKERED",
+                moatless_core::service_proxies::BROKERED_PLACEHOLDER,
+            ),
+            ("WORKSPACE", "v"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+
+        let task_only = access(serde_json::json!(["task"]));
+        assert_eq!(
+            withheld_secrets(&task_only, &origins, &credentials),
+            vec![
+                (SecretScope::User, vec!["MINE"]),
+                (SecretScope::Team, vec!["SHARED"]),
+            ]
+        );
+        let all = access(serde_json::json!("any"));
+        assert!(withheld_secrets(&all, &origins, &credentials).is_empty());
+        let no_user_keys: HashMap<String, String> =
+            [("SHARED".to_string(), "v".to_string())].into();
+        let user_team = access(serde_json::json!(["task", "team"]));
+        assert!(withheld_secrets(&user_team, &origins, &no_user_keys).is_empty());
+    }
 
     fn sealed_access(services: serde_json::Value, relays_any: bool) -> moatless_access::TaskAccess {
         moatless_access::TaskAccess::from_stored(&serde_json::json!({

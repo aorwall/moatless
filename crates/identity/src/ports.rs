@@ -523,6 +523,15 @@ impl SecretResolver for SecretService {
             .await
             .map_err(|e| StoreError::with_source(format!("resolve {key} for {user_id}"), e))
     }
+
+    async fn origins(
+        &self,
+        user_id: &str,
+    ) -> Result<HashMap<String, moatless_types::access_control::Scope>, StoreError> {
+        self.answering_scopes(user_id)
+            .await
+            .map_err(|e| StoreError::with_source(format!("list the secret scopes of {user_id}"), e))
+    }
 }
 
 #[async_trait]

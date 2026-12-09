@@ -1,12 +1,12 @@
 # A bot entry with no policy takes accessPolicies.bots; one with its own keeps it.
 # expect: \"bots\":\"unattended\"
 # expect: \"secrets\":[\"task\",\"user\",\"team\"]
-# expect: \"secrets\":\"network\"
+# expect: \"secrets\":[\"task\"]
 accessPolicies:
   bots: unattended
   policies:
     member: {secrets: [task, user, team]}
-    unattended: {secrets: network}
+    unattended: {secrets: [task]}
     reviewer: {}
 auth:
   users:

@@ -600,6 +600,26 @@ impl SecretService {
         Ok(winners)
     }
 
+    /// The scope of the record that answers each key
+    /// [`Self::resolve_accessible_plaintext`] returns for `actor_id`.
+    pub async fn answering_scopes(
+        &self,
+        actor_id: &str,
+    ) -> Result<HashMap<String, Scope>, SecretError> {
+        Ok(self
+            .winning_records(actor_id)
+            .await?
+            .into_iter()
+            .filter(|record| record.external_ref.is_none())
+            .filter_map(|record| {
+                let scope = [Scope::User, Scope::Global]
+                    .into_iter()
+                    .find(|s| s.as_str() == record.scope)?;
+                Some((record.key, scope))
+            })
+            .collect())
+    }
+
     /// Resolve accessible secrets into an env-var map with `user > global`
     /// precedence.
     pub async fn resolve_accessible_plaintext(

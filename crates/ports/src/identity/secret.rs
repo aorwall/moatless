@@ -1,5 +1,5 @@
 use async_trait::async_trait;
-use moatless_types::access_control::ScopeContext;
+use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::store::StoreError;
 use std::collections::HashMap;
 
@@ -18,6 +18,10 @@ pub trait SecretResolver: Send + Sync {
     /// The value [`Self::plaintext`] would give `key`, decrypting that secret
     /// alone.
     async fn plaintext_one(&self, user_id: &str, key: &str) -> Result<Option<String>, StoreError>;
+
+    /// The scope whose secret answers each key [`Self::plaintext`] would
+    /// return, decrypting nothing and marking nothing used.
+    async fn origins(&self, user_id: &str) -> Result<HashMap<String, Scope>, StoreError>;
 }
 
 /// Which secrets exist for a caller, by name alone.
