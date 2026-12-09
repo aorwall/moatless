@@ -105,9 +105,11 @@ async fn run_workspace_scripts(
     match action {
         WorkspaceScriptAction::List { workspace_id } => {
             let ws = client.api().get_workspace(&workspace_id).await?;
-            let scripts = ws.scripts.unwrap_or_default();
-            if json {
-                output::print_json_typed(&scripts);
+            let scripts = ws.project("scripts", |w| w.scripts.unwrap_or_default());
+            if json && scripts.raw().is_null() {
+                output::print_json_typed(&serde_json::json!([]));
+            } else if json {
+                output::print_json(&scripts);
             } else if scripts.is_empty() {
                 println!("No scripts declared on workspace {workspace_id}.");
             } else {
@@ -158,7 +160,7 @@ async fn run_credentials(
                 .list_workspace_credentials(&workspace_id)
                 .await?;
             if json {
-                output::print_json_typed(&creds);
+                output::print_json(&creds);
             } else if creds.is_empty() {
                 println!("No credentials pinned to workspace {workspace_id}.");
             } else {
@@ -207,7 +209,7 @@ async fn run_credentials(
                 .api()
                 .delete_workspace_credential(&workspace_id, &provider)
                 .await?;
-            output::emit(
+            output::emit_typed(
                 json,
                 &serde_json::json!({
                     "workspaceId": workspace_id,

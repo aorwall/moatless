@@ -82,7 +82,7 @@ pub(super) async fn resolve_same_sandbox(
                 body: "--same-sandbox needs a task id when run outside a sandbox: TASK_ID is not set, so there is no current task whose sandbox to join.".to_string(),
             })?,
     };
-    let task = client.api().get_task(&task_id).await?;
+    let task = client.api().get_task(&task_id).await?.into_inner();
     let sandbox = task.sandbox_id.ok_or_else(|| ClientError::Api {
         status: 400,
         body: format!(

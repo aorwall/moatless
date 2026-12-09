@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use clap::{ArgGroup, Args, Subcommand};
 use futures_util::{Stream, StreamExt};
-use moatless_api_client::{ApiClient, ApiError};
+use moatless_api_client::{ApiClient, ApiError, WithRaw};
 use moatless_api_schemas::decisions::{DecisionOption, PickDecisionRequest, PickDecisionResponse};
 use serde_json::Value;
 
@@ -209,7 +209,7 @@ pub fn pick_each<'a>(
     api: &'a ApiClient,
     template: &'a PickDecisionRequest,
     items: Vec<BatchItem>,
-) -> impl Stream<Item = (String, Result<PickDecisionResponse, ApiError>)> + 'a {
+) -> impl Stream<Item = (String, Result<WithRaw<PickDecisionResponse>, ApiError>)> + 'a {
     futures_util::stream::iter(items)
         .map(move |item| async move {
             let request = PickDecisionRequest {
@@ -246,7 +246,7 @@ pub fn summary(response: &PickDecisionResponse) -> String {
 }
 
 /// An error row has band `error` and the message in the last column.
-pub fn tsv_row(id: &str, result: &Result<PickDecisionResponse, ApiError>) -> String {
+pub fn tsv_row(id: &str, result: &Result<WithRaw<PickDecisionResponse>, ApiError>) -> String {
     let columns = match result {
         Ok(response) => [
             id.to_string(),
@@ -272,7 +272,7 @@ pub fn tsv_row(id: &str, result: &Result<PickDecisionResponse, ApiError>) -> Str
     columns.map(|c| tsv_cell(&c)).join("\t")
 }
 
-pub fn jsonl_row(id: &str, result: &Result<PickDecisionResponse, ApiError>) -> Value {
+pub fn jsonl_row(id: &str, result: &Result<WithRaw<PickDecisionResponse>, ApiError>) -> Value {
     match result {
         Ok(response) => serde_json::json!({"id": id, "result": response}),
         Err(e) => serde_json::json!({"id": id, "error": error_message(e)}),

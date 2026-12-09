@@ -1,7 +1,7 @@
 //! The artifact routes: publishing pages, listing them, and their records.
 
-use crate::ApiError;
 use crate::client::{ApiClient, urlenc};
+use crate::{ApiError, WithRaw};
 
 /// How [`ApiClient::publish_artifact`] shows the page and what it may do.
 #[derive(Debug, Clone, Default)]
@@ -43,7 +43,7 @@ impl ApiClient {
         options: &PageOptions,
         file_name: &str,
         html: Vec<u8>,
-    ) -> Result<moatless_api_schemas::artifact::ArtifactResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::artifact::ArtifactResponse>, ApiError> {
         let url = format!(
             "{}/api/v1/tasks/{}/artifacts",
             self.base_url(),
@@ -86,7 +86,7 @@ impl ApiClient {
     pub async fn list_task_artifacts(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::artifact::ListArtifactsResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::artifact::ListArtifactsResponse>, ApiError> {
         self.get(&format!("/api/v1/tasks/{}/artifacts", urlenc(task_id)))
             .await
     }
@@ -125,7 +125,8 @@ impl ApiClient {
         artifact_id: &str,
         prefix: Option<&str>,
         since: Option<&str>,
-    ) -> Result<moatless_api_schemas::artifact::ListArtifactRecordsResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::artifact::ListArtifactRecordsResponse>, ApiError>
+    {
         let query = query(&[("prefix", prefix), ("since", since)]);
         self.get(&format!(
             "/api/v1/artifacts/{}/records{query}",
@@ -139,7 +140,7 @@ impl ApiClient {
         &self,
         artifact_id: &str,
         req: &moatless_api_schemas::artifact::WriteArtifactRecordRequest,
-    ) -> Result<moatless_api_schemas::artifact::ArtifactRecordResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::artifact::ArtifactRecordResponse>, ApiError> {
         self.post(
             &format!("/api/v1/artifacts/{}/records", urlenc(artifact_id)),
             req,

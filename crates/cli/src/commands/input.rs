@@ -66,7 +66,7 @@ pub async fn upload_files(
             .upload_file(filename, &mime_type, data)
             .await
             .map_err(|e| format!("Failed to upload {path_str}: {e}"))?;
-        file_ids.push(upload_resp.file_id);
+        file_ids.push(upload_resp.into_inner().file_id);
     }
     Ok(file_ids)
 }

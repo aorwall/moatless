@@ -336,7 +336,7 @@ fn read_body(path: &PathBuf) -> Result<String, Box<dyn std::error::Error>> {
     std::fs::read_to_string(path).map_err(|e| format!("cannot read {}: {e}", path.display()).into())
 }
 
-fn emit_summaries<T: serde::Serialize>(json: bool, resp: &T, items: &[MemorySummaryResponse]) {
+fn emit_summaries(json: bool, resp: &impl output::ServerJson, items: &[MemorySummaryResponse]) {
     output::emit(json, resp, || {
         let rows: Vec<Vec<String>> = items
             .iter()

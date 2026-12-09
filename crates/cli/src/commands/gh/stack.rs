@@ -5,6 +5,7 @@
 
 use std::collections::HashSet;
 
+use moatless_api_client::WithRaw;
 use moatless_api_schemas::github::GithubBindPrRequest;
 
 use super::process::{command_status, gh_command, gh_command_output};
@@ -74,9 +75,10 @@ pub(super) async fn run_stack(
             .await?;
         bound.push(resp);
     }
+    let bound: WithRaw<Vec<_>> = bound.into_iter().collect();
 
     output::emit(json, &bound, || {
-        for pr in &bound {
+        for pr in bound.iter() {
             println!("Stack PR linked to task: {}", pr.html_url);
             if let Some(bid) = &pr.binding_id {
                 println!("Bound to task via: {bid}");

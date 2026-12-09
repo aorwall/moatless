@@ -3,6 +3,7 @@
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 
+use moatless_api_client::WithRaw;
 use moatless_api_schemas::sandbox::{
     ResizeCeiling, ResizeCeilingBound, ResizeErrorBody, ResizeRequest, ResizeResponse, SandboxSize,
 };
@@ -83,7 +84,12 @@ pub(super) async fn resize(
         ));
     }
     if !args.yes {
-        let current = client.api().sandbox_resources(task_id).await?.current;
+        let current = client
+            .api()
+            .sandbox_resources(task_id)
+            .await?
+            .into_inner()
+            .current;
         if let Some(reason) = rebuild_reason(&args, &current) {
             return Err(ClientError::Other(format!(
                 "{reason}, which ends the current turn when it is your own sandbox. \
@@ -107,7 +113,7 @@ pub(super) async fn resize(
             true,
             SandboxOperation::Resize,
             || client.api().resize_sandbox(task_id, &request),
-            |answer: &ResizeResponse| answer.method == "rebuild",
+            |answer: &WithRaw<ResizeResponse>| answer.method == "rebuild",
         )
         .await
     } else {

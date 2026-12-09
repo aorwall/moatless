@@ -54,12 +54,12 @@ pub async fn run(moat: &MoatClient, action: UserAction, json: bool) -> Result<()
                 "/api/v1/users"
             };
             let resp = moat.raw_get(path).await?;
-            let users = serde_json::from_value::<UserListResponse>(resp)
-                .map_err(|e| ClientError::UndecodableResponse(e.to_string()))?
-                .users;
             if json {
-                output::print_json_typed(&UserListResponse { users });
+                output::print_json(&resp);
             } else {
+                let users = serde_json::from_value::<UserListResponse>(resp)
+                    .map_err(|e| ClientError::UndecodableResponse(e.to_string()))?
+                    .users;
                 let rows: Vec<Vec<String>> = users
                     .iter()
                     .map(|u| {

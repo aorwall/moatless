@@ -1,6 +1,7 @@
 //! Adapter connection and binding commands.
 
 use clap::Subcommand;
+use moatless_api_client::WithRaw;
 use moatless_api_schemas::bindings::CreateTaskBindingRequest;
 use moatless_api_schemas::enums::AdapterKind;
 
@@ -64,7 +65,7 @@ pub async fn run_adapters(
         AdaptersAction::List => {
             let adapters = client.api().list_adapters().await?;
             output::emit(json, &adapters, || {
-                for adapter in &adapters {
+                for adapter in adapters.iter() {
                     println!("{adapter}");
                 }
             });
@@ -155,13 +156,10 @@ pub(crate) fn parse_json_opt(
         .transpose()
 }
 
-pub(crate) fn print_or_json<T>(value: &T, json: bool)
-where
-    T: serde::Serialize + std::fmt::Debug,
-{
+pub(crate) fn print_or_json<T: std::fmt::Debug>(value: &WithRaw<T>, json: bool) {
     if json {
-        output::print_json_typed(value);
+        output::print_json(value);
     } else {
-        println!("{value:#?}");
+        println!("{:#?}", **value);
     }
 }

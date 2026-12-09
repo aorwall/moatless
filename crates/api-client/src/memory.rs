@@ -5,8 +5,8 @@ use moatless_api_schemas::memory::{
     MemoryEntryResponse, MemoryKeyRequest, MemoryLogResponse, MemoryScope, PutMemoryRequest,
 };
 
-use crate::ApiError;
 use crate::client::{ApiClient, urlenc};
+use crate::{ApiError, WithRaw};
 
 /// Narrowing for [`ApiClient::list_memory`].
 #[derive(Debug, Default)]
@@ -45,7 +45,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         query: &MemoryListQuery<'_>,
-    ) -> Result<ListMemoryResponse, ApiError> {
+    ) -> Result<WithRaw<ListMemoryResponse>, ApiError> {
         let pairs = [
             ("scope", query.scope.map(|s| s.as_str().to_string())),
             ("prefix", query.prefix.map(str::to_string)),
@@ -66,7 +66,7 @@ impl ApiClient {
         task_id: &str,
         key: &str,
         scope: Option<MemoryScope>,
-    ) -> Result<GetMemoryResponse, ApiError> {
+    ) -> Result<WithRaw<GetMemoryResponse>, ApiError> {
         self.get(&memory_path(task_id, "/entry", &key_pairs(key, scope)))
             .await
     }
@@ -76,7 +76,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &PutMemoryRequest,
-    ) -> Result<MemoryEntryResponse, ApiError> {
+    ) -> Result<WithRaw<MemoryEntryResponse>, ApiError> {
         self.put(&memory_path(task_id, "/entry", &[]), req).await
     }
 
@@ -98,7 +98,7 @@ impl ApiClient {
         query: &str,
         scope: Option<MemoryScope>,
         limit: Option<i64>,
-    ) -> Result<ListMemoryResponse, ApiError> {
+    ) -> Result<WithRaw<ListMemoryResponse>, ApiError> {
         let pairs = [
             ("q", Some(query.to_string())),
             ("scope", scope.map(|s| s.as_str().to_string())),
@@ -114,7 +114,7 @@ impl ApiClient {
         key: &str,
         scope: Option<MemoryScope>,
         limit: Option<i64>,
-    ) -> Result<MemoryLogResponse, ApiError> {
+    ) -> Result<WithRaw<MemoryLogResponse>, ApiError> {
         let mut pairs = key_pairs(key, scope);
         pairs.push(("limit", limit.map(|n| n.to_string())));
         self.get(&memory_path(task_id, "/log", &pairs)).await
@@ -125,7 +125,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &AppendMemoryRequest,
-    ) -> Result<MemoryEntryResponse, ApiError> {
+    ) -> Result<WithRaw<MemoryEntryResponse>, ApiError> {
         self.post(&memory_path(task_id, "/append", &[]), req).await
     }
 
@@ -134,7 +134,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &MemoryKeyRequest,
-    ) -> Result<MemoryEntryResponse, ApiError> {
+    ) -> Result<WithRaw<MemoryEntryResponse>, ApiError> {
         self.post(&memory_path(task_id, "/verify", &[]), req).await
     }
 
@@ -143,7 +143,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &ClaimMemoryRequest,
-    ) -> Result<MemoryEntryResponse, ApiError> {
+    ) -> Result<WithRaw<MemoryEntryResponse>, ApiError> {
         self.post(&memory_path(task_id, "/claim", &[]), req).await
     }
 

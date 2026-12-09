@@ -474,7 +474,7 @@ async fn run_issue(
                 .linear_update_issue(&id, &req, connection.as_deref())
                 .await?;
             if json {
-                output::print_json_typed(&resp);
+                output::print_json(&resp);
             } else {
                 println!(
                     "{}: {} -> {}",
@@ -533,7 +533,7 @@ async fn run_issue(
                 .linear_relate_issue(&id, &req, connection.as_deref())
                 .await?;
             if json {
-                output::print_json_typed(&resp);
+                output::print_json(&resp);
             } else {
                 let kind = resp.data.get("type").and_then(Value::as_str).unwrap_or("?");
                 let left = resp
@@ -576,7 +576,7 @@ async fn run_issue(
             };
             let resp = client.api().linear_list_issues(&params).await?;
             if json {
-                output::print_json_typed(&resp);
+                output::print_json(&resp);
             } else if resp.data.is_empty() {
                 println!("(no match)");
             } else {

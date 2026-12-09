@@ -17,7 +17,7 @@ pub enum AgentAction {
 pub async fn run(client: &MoatClient, action: AgentAction, json: bool) -> Result<(), ClientError> {
     let agents = client.api().list_agents().await?;
     if json {
-        output::print_json_typed(&agents);
+        output::print_json(&agents);
         return Ok(());
     }
 

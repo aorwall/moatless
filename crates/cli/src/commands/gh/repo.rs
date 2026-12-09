@@ -230,7 +230,8 @@ async fn proxied_repo(client: &MoatClient, repository_id: &str) -> Result<Origin
             OriginError::Unreadable(format!(
                 "could not read the proxied origin's repository ({e})"
             ))
-        })?;
+        })?
+        .into_inner();
     let remote = row.remote.ok_or_else(|| {
         OriginError::Unaddressable(format!("repository {repository_id} stores no remote URL"))
     })?;

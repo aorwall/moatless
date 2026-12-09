@@ -5,9 +5,9 @@ use moatless_api_schemas::collection::{
     CollectionRecordResponse, ListCollectionRecordsResponse, ListCollectionsResponse, MemoryScope,
 };
 
-use crate::ApiError;
 use crate::artifacts::query;
 use crate::client::{ApiClient, urlenc};
+use crate::{ApiError, WithRaw};
 
 impl ApiClient {
     /// GET `/api/v1/tasks/{task_id}/collections`; `scope` defaults to the
@@ -16,7 +16,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         scope: Option<MemoryScope>,
-    ) -> Result<ListCollectionsResponse, ApiError> {
+    ) -> Result<WithRaw<ListCollectionsResponse>, ApiError> {
         let query = query(&[("scope", scope.map(MemoryScope::as_str))]);
         self.get(&format!(
             "/api/v1/tasks/{}/collections{query}",
@@ -34,7 +34,7 @@ impl ApiClient {
         scope: Option<MemoryScope>,
         prefix: Option<&str>,
         since: Option<&str>,
-    ) -> Result<ListCollectionRecordsResponse, ApiError> {
+    ) -> Result<WithRaw<ListCollectionRecordsResponse>, ApiError> {
         let query = query(&[
             ("scope", scope.map(MemoryScope::as_str)),
             ("prefix", prefix),
@@ -55,7 +55,7 @@ impl ApiClient {
         name: &str,
         scope: Option<MemoryScope>,
         req: &WriteArtifactRecordRequest,
-    ) -> Result<CollectionRecordResponse, ApiError> {
+    ) -> Result<WithRaw<CollectionRecordResponse>, ApiError> {
         let query = query(&[("scope", scope.map(MemoryScope::as_str))]);
         self.post(
             &format!(

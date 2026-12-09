@@ -334,7 +334,7 @@ async fn list_task_secrets(
         .raw_get(&format!("/api/v1/tasks/{task_id}/secrets"))
         .await?;
     if json {
-        output::print_json_typed(&resp);
+        output::print_json(&resp);
         return Ok(());
     }
     let empty = vec![];
@@ -379,7 +379,7 @@ async fn list_secrets(
     let resp = client.raw_get(&path).await?;
 
     if json {
-        output::print_json_typed(&resp);
+        output::print_json(&resp);
     } else {
         let empty = vec![];
         let secrets = resp.as_array().unwrap_or(&empty);
@@ -561,7 +561,7 @@ async fn get_secret(
 
     if json {
         if secrets.len() == 1 {
-            output::print_json_typed(&secrets[0]);
+            output::print_json(&secrets[0]);
         } else {
             output::print_json_typed(&secrets);
         }

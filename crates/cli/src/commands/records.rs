@@ -135,13 +135,14 @@ pub async fn run(
                 .list_collection_records(&task_id, &collection, target.scope, Some(&key), None)
                 .await?;
             let record = resp
-                .items
+                .project("items", |r| r.items)
+                .into_items()
                 .into_iter()
                 .find(|r| r.key == key)
                 .ok_or_else(|| {
                     format!("collection {collection} has no record under key {key:?}")
                 })?;
-            output::print_json_typed(&record);
+            output::print_json(&record);
             return Ok(());
         }
         RecordsAction::List {
@@ -160,7 +161,7 @@ pub async fn run(
                     since.as_deref(),
                 )
                 .await?;
-            output::print_json_typed(&resp);
+            output::print_json(&resp);
             return Ok(());
         }
         RecordsAction::Collections { target } => {
@@ -188,7 +189,7 @@ pub async fn run(
     let resp = api
         .write_collection_record(&task_id, &collection, target.scope, &req)
         .await?;
-    output::print_json_typed(&resp);
+    output::print_json(&resp);
     Ok(())
 }
 

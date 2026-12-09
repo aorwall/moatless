@@ -83,7 +83,7 @@ pub(super) async fn run_task_script_action(
                 .cloned()
                 .unwrap_or(serde_json::Value::Array(vec![]));
             if json {
-                output::print_json_typed(&listed);
+                output::print_json(&listed);
                 return Ok(());
             }
             let scripts: Vec<ListedScript> = serde_json::from_value(listed)

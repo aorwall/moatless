@@ -77,7 +77,7 @@ pub async fn run(
                     .api()
                     .get_messages_page(&task_id, false, limit, before_id)
                     .await?;
-                output::print_json_typed(&messages);
+                output::print_json(&messages);
             } else {
                 // Summary projection: text blocks are complete; only heavy
                 // tool inputs / results are stripped or truncated.
@@ -127,7 +127,7 @@ pub async fn run(
         } => {
             if remove {
                 moat.api().remove_message_reaction(&message, &emoji).await?;
-                output::emit(
+                output::emit_typed(
                     json,
                     &serde_json::json!({
                         "ok": true,

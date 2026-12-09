@@ -322,9 +322,10 @@ pub async fn run(
             let task_id = task.map_or_else(|| cfg.require_task_id(), Ok)?;
             let resp = moat.api().list_task_artifacts(&task_id).await?;
             if json {
-                output::print_json_typed(&resp);
+                output::print_json(&resp);
             } else {
                 let rows: Vec<Vec<String>> = resp
+                    .into_inner()
                     .items
                     .into_iter()
                     .map(|a| {
@@ -385,7 +386,7 @@ async fn run_data(
                 .api()
                 .list_artifact_records(&artifact_id, prefix.as_deref(), since.as_deref())
                 .await?;
-            output::print_json_typed(&resp);
+            output::print_json(&resp);
             return Ok(());
         }
         DataAction::Get {
@@ -399,11 +400,12 @@ async fn run_data(
                 .list_artifact_records(&artifact_id, Some(&key), None)
                 .await?;
             let record = resp
-                .items
+                .project("items", |r| r.items)
+                .into_items()
                 .into_iter()
                 .find(|r| r.key == key)
                 .ok_or_else(|| format!("artifact {artifact} has no record under key {key:?}"))?;
-            output::print_json_typed(&record);
+            output::print_json(&record);
             return Ok(());
         }
         DataAction::Save {
@@ -440,7 +442,7 @@ async fn run_data(
     };
     let artifact_id = resolve_artifact(moat, cfg, &artifact, task).await?;
     let resp = moat.api().write_artifact_record(&artifact_id, &req).await?;
-    output::print_json_typed(&resp);
+    output::print_json(&resp);
     Ok(())
 }
 
@@ -460,6 +462,7 @@ async fn resolve_artifact(
     };
     let listed = moat.api().list_task_artifacts(&task_id).await?;
     Ok(listed
+        .into_inner()
         .items
         .into_iter()
         .find(|a| a.slug == name)

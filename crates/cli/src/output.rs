@@ -1,14 +1,54 @@
 //! Table vs JSON output formatting.
 
-/// Print any `Serialize` value as pretty JSON.
-pub fn print_json_typed<T: serde::Serialize>(value: &T) {
+use moatless_api_client::WithRaw;
+
+/// A body as the server sent it, which `--json` prints unchanged.
+///
+/// [`emit`] takes only this, so a response cannot be printed through a CLI
+/// struct that drops fields newer than the CLI: a sandbox's baked-in `moat` is
+/// routinely older than the backend. A `Value` passes too, so one the CLI
+/// built goes through [`emit_typed`] instead.
+pub trait ServerJson {
+    fn server_json(&self) -> &serde_json::Value;
+}
+
+impl<T> ServerJson for WithRaw<T> {
+    fn server_json(&self) -> &serde_json::Value {
+        self.raw()
+    }
+}
+
+impl ServerJson for serde_json::Value {
+    fn server_json(&self) -> &serde_json::Value {
+        self
+    }
+}
+
+/// Print any `Serialize` value as pretty JSON. A server response goes through
+/// [`print_json`] instead.
+pub fn print_json_typed<T: serde::Serialize + ?Sized>(value: &T) {
     if let Ok(pretty) = serde_json::to_string_pretty(value) {
         println!("{pretty}");
     }
 }
 
-/// Print `value` as pretty JSON when `json` is set, otherwise run `human`.
-pub fn emit<T: serde::Serialize>(json: bool, value: &T, human: impl FnOnce()) {
+/// Print a server response as pretty JSON, with every field it carried.
+pub fn print_json(value: &impl ServerJson) {
+    print_json_typed(value.server_json());
+}
+
+/// Print `value` as the server sent it when `json` is set, otherwise run
+/// `human`.
+pub fn emit(json: bool, value: &impl ServerJson, human: impl FnOnce()) {
+    if json {
+        print_json(value);
+    } else {
+        human();
+    }
+}
+
+/// [`emit`] for a value the CLI built itself rather than received.
+pub fn emit_typed<T: serde::Serialize>(json: bool, value: &T, human: impl FnOnce()) {
     if json {
         print_json_typed(value);
     } else {

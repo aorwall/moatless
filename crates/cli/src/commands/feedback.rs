@@ -159,7 +159,7 @@ pub async fn list(
     let resp = client.api().list_all_feedback(&query).await?;
 
     if json {
-        output::print_json_typed(&resp);
+        output::print_json(&resp);
         return Ok(());
     }
 

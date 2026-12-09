@@ -414,7 +414,7 @@ pub async fn run(
                 None => "Sandbox provisioning".to_string(),
             };
             if json {
-                output::print_json_typed(&created);
+                output::print_json(&created);
             } else if has_message {
                 println!(
                     "Task {} created and started (status: {}). {sandbox_note}; agent will begin once the sandbox is ready.",
@@ -450,7 +450,7 @@ pub async fn run(
             };
             let created = client.api().fork_task(&source_task_id, &req).await?;
             if json {
-                output::print_json_typed(&created);
+                output::print_json(&created);
                 return Ok(());
             }
             let cut = match created.task.forked_from.as_ref().and_then(|f| f.at_turn) {

@@ -5,6 +5,7 @@
 //! only git-connection fields.
 
 use clap::Subcommand;
+use moatless_api_client::WithRaw;
 use moatless_api_schemas::enums::{RepositoryKind, Scope, SourceControlProviderKind};
 use moatless_api_schemas::task::AddTaskRepositoryRequest;
 use moatless_types::source_control::SourceControlOwner;
@@ -141,8 +142,11 @@ pub async fn run(
         } => {
             let filter = RepoFilter::parse(provider.as_deref(), scope.as_deref(), search)?;
             let repos = client.api().list_repositories().await?;
-            let repos: Vec<RepositoryResponse> =
-                repos.into_iter().filter(|r| filter.matches(r)).collect();
+            let repos: WithRaw<Vec<RepositoryResponse>> = repos
+                .into_items()
+                .into_iter()
+                .filter(|r| filter.matches(r))
+                .collect();
             output::emit(json, &repos, || format_repo_list(&repos));
         }
         RepoAction::Get { repo } => {
@@ -175,7 +179,7 @@ pub async fn run(
                     );
                 }
             }
-            output::emit(
+            output::emit_typed(
                 json,
                 &serde_json::json!({
                     "id": repo.id,
@@ -267,7 +271,7 @@ pub async fn run(
             })?;
             let (report, outcome) =
                 import_org(client, &org, scope, include_archived, dry_run).await;
-            output::emit(json, &report, || format_import_report(&report, dry_run));
+            output::emit_typed(json, &report, || format_import_report(&report, dry_run));
             // Report first: a failure part-way leaves the rows written so far,
             // and propagating straight out would print none of them.
             outcome?;
@@ -337,7 +341,7 @@ pub async fn run(
             }
 
             client.api().delete_repository(&id).await?;
-            output::emit(
+            output::emit_typed(
                 json,
                 &serde_json::json!({
                     "id": id,
@@ -359,14 +363,15 @@ pub async fn run(
 async fn resolve_repo(
     client: &MoatClient,
     id_or_name: &str,
-) -> Result<RepositoryResponse, ClientError> {
+) -> Result<WithRaw<RepositoryResponse>, ClientError> {
     if uuid::Uuid::parse_str(id_or_name).is_ok() {
         return Ok(client.api().get_repository(id_or_name).await?);
     }
-    let mut matches: Vec<RepositoryResponse> = client
+    let mut matches: Vec<WithRaw<RepositoryResponse>> = client
         .api()
         .list_repositories()
         .await?
+        .into_items()
         .into_iter()
         .filter(|r| r.name.eq_ignore_ascii_case(id_or_name))
         .collect();
@@ -582,7 +587,7 @@ async fn import_org(
                     "Your credential lists only {org}'s public repositories; private ones are not imported."
                 );
             }
-            listing.repositories
+            listing.into_inner().repositories
         }
         Err(e) => return (report, Err(e.into())),
     };
@@ -634,7 +639,7 @@ async fn import_org(
                         ..Default::default()
                     };
                     match client.api().update_repository(&known_id, &req).await {
-                        Ok(updated) => Some(updated.id),
+                        Ok(updated) => Some(updated.into_inner().id),
                         Err(e) => return (report, Err(e.into())),
                     }
                 };
@@ -662,7 +667,7 @@ async fn import_org(
                         scope: Some(scope),
                     };
                     match client.api().create_repository(&req).await {
-                        Ok(created) => Some(created.id),
+                        Ok(created) => Some(created.into_inner().id),
                         Err(e) => return (report, Err(e.into())),
                     }
                 };

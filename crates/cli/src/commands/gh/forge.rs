@@ -4,6 +4,7 @@
 //! [`serves_github_read`] names on one it does.
 
 use clap::Parser;
+use moatless_api_client::WithRaw;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, EditPullRequestRequest, ListPullRequestsQuery,
     PullRequestCommentRequest, PullRequestResponse, ViewPullRequestQuery,
@@ -293,7 +294,7 @@ async fn list(
     };
     let open = open_for_head(client, forge, &head, task_id(cfg, args.task)).await?;
     output::emit(json || args.json, &open, || {
-        for pr in &open {
+        for pr in open.iter() {
             println!("#{}\t{}\t{}", pr.number, pr.title, pr.html_url);
         }
     });
@@ -305,7 +306,7 @@ async fn open_for_head(
     forge: &ForgeRepo,
     head: &str,
     task_id: Option<String>,
-) -> Result<Vec<PullRequestResponse>, Box<dyn std::error::Error>> {
+) -> Result<WithRaw<Vec<PullRequestResponse>>, Box<dyn std::error::Error>> {
     client
         .api()
         .list_pull_requests(

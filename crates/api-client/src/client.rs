@@ -1,4 +1,4 @@
-use crate::ApiError;
+use crate::{ApiError, WithRaw};
 use reqwest::StatusCode;
 use serde::de::DeserializeOwned;
 
@@ -32,7 +32,7 @@ impl ApiClient {
     /// GET /api/v1/agents
     pub async fn list_agents(
         &self,
-    ) -> Result<moatless_api_schemas::agent::ListAgentsResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::agent::ListAgentsResponse>, ApiError> {
         self.get("/api/v1/agents").await
     }
 
@@ -150,7 +150,9 @@ impl ApiClient {
     // ========================================================================
 
     /// GET /api/v1/auth/me
-    pub async fn me(&self) -> Result<moatless_api_schemas::auth::SessionResponse, ApiError> {
+    pub async fn me(
+        &self,
+    ) -> Result<WithRaw<moatless_api_schemas::auth::SessionResponse>, ApiError> {
         self.get("/api/v1/auth/me").await
     }
 
@@ -158,14 +160,14 @@ impl ApiClient {
     pub async fn create_api_key(
         &self,
         req: &moatless_api_schemas::auth::CreateApiKeyRequest,
-    ) -> Result<moatless_api_schemas::auth::ApiKeyCreateResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::auth::ApiKeyCreateResponse>, ApiError> {
         self.post("/api/v1/auth/api-keys", req).await
     }
 
     /// GET /api/v1/auth/mode
     pub async fn auth_mode(
         &self,
-    ) -> Result<moatless_api_schemas::auth::AuthModeResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::auth::AuthModeResponse>, ApiError> {
         self.get("/api/v1/auth/mode").await
     }
 
@@ -177,7 +179,7 @@ impl ApiClient {
     pub async fn list_tasks(
         &self,
         query: &moatless_api_schemas::task::ListTasksQuery,
-    ) -> Result<moatless_api_schemas::task::ListTasksResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::ListTasksResponse>, ApiError> {
         let mut params = Vec::new();
         if let Some(limit) = query.limit {
             params.push(format!("limit={limit}"));
@@ -212,7 +214,7 @@ impl ApiClient {
     pub async fn cancel_task(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::task::CancelTaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::CancelTaskResponse>, ApiError> {
         self.post(
             &format!("/api/v1/tasks/{task_id}/cancel"),
             &serde_json::json!({}),
@@ -224,7 +226,7 @@ impl ApiClient {
     pub async fn get_task(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::task::TaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::TaskResponse>, ApiError> {
         self.get(&format!("/api/v1/tasks/{task_id}")).await
     }
 
@@ -232,7 +234,7 @@ impl ApiClient {
     pub async fn create_task(
         &self,
         req: &moatless_api_schemas::task::CreateTaskRequest,
-    ) -> Result<moatless_api_schemas::task::CreateTaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::CreateTaskResponse>, ApiError> {
         self.post("/api/v1/tasks", req).await
     }
 
@@ -241,7 +243,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::ForkTaskRequest,
-    ) -> Result<moatless_api_schemas::task::CreateTaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::CreateTaskResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/fork"), req)
             .await
     }
@@ -263,7 +265,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::CloseTaskRequest,
-    ) -> Result<moatless_api_schemas::task::TaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::TaskResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/close"), req)
             .await
     }
@@ -285,7 +287,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::UpdateTaskMetadataRequest,
-    ) -> Result<moatless_api_schemas::task::TaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::TaskResponse>, ApiError> {
         self.patch(&format!("/api/v1/tasks/{task_id}"), req).await
     }
 
@@ -304,7 +306,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::AddTaskRepositoryRequest,
-    ) -> Result<Vec<moatless_api_schemas::task::TaskRepositoryResponse>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::task::TaskRepositoryResponse>>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/repositories"), req)
             .await
     }
@@ -314,7 +316,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::UpdateTaskTtlRequest,
-    ) -> Result<moatless_api_schemas::task::TaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::TaskResponse>, ApiError> {
         self.put(&format!("/api/v1/tasks/{task_id}/ttl"), req).await
     }
 
@@ -323,7 +325,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::task::UpdateVisibilityRequest,
-    ) -> Result<moatless_api_schemas::task::TaskResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::task::TaskResponse>, ApiError> {
         self.put(&format!("/api/v1/tasks/{task_id}/visibility"), req)
             .await
     }
@@ -336,7 +338,7 @@ impl ApiClient {
     pub async fn sandbox_status(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::SandboxStatusFullResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::SandboxStatusFullResponse>, ApiError> {
         self.get(&format!("/api/sandbox/v1/tasks/{task_id}/status"))
             .await
     }
@@ -345,7 +347,7 @@ impl ApiClient {
     pub async fn live_status(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::LiveStatus, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::LiveStatus>, ApiError> {
         self.get(&format!("/api/sandbox/v1/tasks/{task_id}/live-status"))
             .await
     }
@@ -360,7 +362,7 @@ impl ApiClient {
     pub async fn redeploy_sandbox(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::ProvisionResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::ProvisionResponse>, ApiError> {
         self.post_no_body(&format!("/api/sandbox/v1/tasks/{task_id}/redeploy"))
             .await
     }
@@ -370,7 +372,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         request: &moatless_api_schemas::sandbox::ResizeRequest,
-    ) -> Result<moatless_api_schemas::sandbox::ResizeResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::ResizeResponse>, ApiError> {
         self.post(&format!("/api/sandbox/v1/tasks/{task_id}/resize"), request)
             .await
     }
@@ -379,7 +381,7 @@ impl ApiClient {
     pub async fn sandbox_resources(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::ResourcesResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::ResourcesResponse>, ApiError> {
         self.get(&format!("/api/sandbox/v1/tasks/{task_id}/resources"))
             .await
     }
@@ -390,7 +392,8 @@ impl ApiClient {
     pub async fn workspace_repository_access(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::WorkspaceRepositoryAccessResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::WorkspaceRepositoryAccessResponse>, ApiError>
+    {
         self.post_no_body(&format!(
             "/api/sandbox/v1/tasks/{task_id}/workspace-repository/access"
         ))
@@ -401,7 +404,7 @@ impl ApiClient {
     pub async fn list_files(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::ListFilesResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::ListFilesResponse>, ApiError> {
         self.get(&format!("/api/sandbox/v1/tasks/{task_id}/files/list"))
             .await
     }
@@ -411,7 +414,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         path: &str,
-    ) -> Result<moatless_api_schemas::sandbox::FileContentResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::FileContentResponse>, ApiError> {
         self.get(&format!(
             "/api/sandbox/v1/tasks/{task_id}/files/read?path={}",
             urlenc(path)
@@ -437,7 +440,7 @@ impl ApiClient {
     pub async fn file_tree(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::sandbox::FileTreeResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::FileTreeResponse>, ApiError> {
         self.get(&format!("/api/sandbox/v1/tasks/{task_id}/files/tree"))
             .await
     }
@@ -447,7 +450,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::sandbox::SearchByNameRequest,
-    ) -> Result<moatless_api_schemas::sandbox::SearchByNameResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::sandbox::SearchByNameResponse>, ApiError> {
         self.post(
             &format!("/api/sandbox/v1/tasks/{task_id}/files/search-by-name"),
             req,
@@ -462,8 +465,10 @@ impl ApiClient {
     /// GET /api/v1/repositories
     pub async fn list_repositories(
         &self,
-    ) -> Result<Vec<moatless_workspace_types::schemas::repository::RepositoryResponse>, ApiError>
-    {
+    ) -> Result<
+        WithRaw<Vec<moatless_workspace_types::schemas::repository::RepositoryResponse>>,
+        ApiError,
+    > {
         self.get("/api/v1/repositories").await
     }
 
@@ -471,7 +476,8 @@ impl ApiClient {
     pub async fn get_repository(
         &self,
         repo_id: &str,
-    ) -> Result<moatless_workspace_types::schemas::repository::RepositoryResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_workspace_types::schemas::repository::RepositoryResponse>, ApiError>
+    {
         self.get(&format!("/api/v1/repositories/{repo_id}")).await
     }
 
@@ -479,7 +485,8 @@ impl ApiClient {
     pub async fn create_repository(
         &self,
         req: &moatless_workspace_types::schemas::repository::CreateRepositoryRequest,
-    ) -> Result<moatless_workspace_types::schemas::repository::RepositoryResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_workspace_types::schemas::repository::RepositoryResponse>, ApiError>
+    {
         self.post("/api/v1/repositories", req).await
     }
 
@@ -488,7 +495,8 @@ impl ApiClient {
         &self,
         repo_id: &str,
         req: &moatless_workspace_types::schemas::repository::UpdateRepositoryRequest,
-    ) -> Result<moatless_workspace_types::schemas::repository::RepositoryResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_workspace_types::schemas::repository::RepositoryResponse>, ApiError>
+    {
         self.put(&format!("/api/v1/repositories/{repo_id}"), req)
             .await
     }
@@ -505,8 +513,10 @@ impl ApiClient {
         provider: &str,
         host: &str,
         owner: &str,
-    ) -> Result<moatless_workspace_types::schemas::repository::OwnerRepositoriesResponse, ApiError>
-    {
+    ) -> Result<
+        WithRaw<moatless_workspace_types::schemas::repository::OwnerRepositoriesResponse>,
+        ApiError,
+    > {
         self.get(&format!(
             "/api/v1/repositories/owners/{provider}/{host}/{owner}"
         ))
@@ -517,7 +527,7 @@ impl ApiClient {
     pub async fn sync_config(
         &self,
         repo_id: &str,
-    ) -> Result<moatless_api_schemas::loops::SyncConfigResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::loops::SyncConfigResponse>, ApiError> {
         self.post_no_body(&format!("/api/v1/repositories/{repo_id}/sync-config"))
             .await
     }
@@ -529,8 +539,10 @@ impl ApiClient {
     /// GET /api/v1/workspaces
     pub async fn list_workspaces(
         &self,
-    ) -> Result<Vec<moatless_workspace_types::schemas::workspace::WorkspaceResponse>, ApiError>
-    {
+    ) -> Result<
+        WithRaw<Vec<moatless_workspace_types::schemas::workspace::WorkspaceResponse>>,
+        ApiError,
+    > {
         self.get("/api/v1/workspaces").await
     }
 
@@ -538,7 +550,8 @@ impl ApiClient {
     pub async fn get_workspace(
         &self,
         workspace_id: &str,
-    ) -> Result<moatless_workspace_types::schemas::workspace::WorkspaceResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_workspace_types::schemas::workspace::WorkspaceResponse>, ApiError>
+    {
         self.get(&format!("/api/v1/workspaces/{workspace_id}"))
             .await
     }
@@ -550,7 +563,7 @@ impl ApiClient {
         &self,
         workspace_id: &str,
     ) -> Result<
-        Vec<moatless_workspace_types::schemas::workspace::WorkspaceCredentialResponse>,
+        WithRaw<Vec<moatless_workspace_types::schemas::workspace::WorkspaceCredentialResponse>>,
         ApiError,
     > {
         self.get(&format!("/api/v1/workspaces/{workspace_id}/credentials"))
@@ -563,8 +576,10 @@ impl ApiClient {
         workspace_id: &str,
         provider: &str,
         value: &str,
-    ) -> Result<moatless_workspace_types::schemas::workspace::WorkspaceCredentialResponse, ApiError>
-    {
+    ) -> Result<
+        WithRaw<moatless_workspace_types::schemas::workspace::WorkspaceCredentialResponse>,
+        ApiError,
+    > {
         let req = moatless_workspace_types::schemas::workspace::SetWorkspaceCredentialRequest {
             value: value.to_string(),
         };
@@ -595,7 +610,7 @@ impl ApiClient {
     pub async fn get_messages(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::message::GetMessagesResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::message::GetMessagesResponse>, ApiError> {
         self.get_messages_page(task_id, false, None, None).await
     }
 
@@ -610,7 +625,7 @@ impl ApiClient {
         summary: bool,
         limit: Option<i32>,
         before_id: Option<i32>,
-    ) -> Result<moatless_api_schemas::message::GetMessagesResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::message::GetMessagesResponse>, ApiError> {
         use std::fmt::Write as _;
         let mut url = format!("/api/v1/tasks/{task_id}/messages?summary={summary}");
         if let Some(limit) = limit {
@@ -628,7 +643,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::message::SendMessageRequest,
-    ) -> Result<moatless_api_schemas::message::SendMessageResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::message::SendMessageResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/messages"), req)
             .await
     }
@@ -638,7 +653,7 @@ impl ApiClient {
     // ========================================================================
 
     /// GET /api/v1/adapters
-    pub async fn list_adapters(&self) -> Result<Vec<String>, ApiError> {
+    pub async fn list_adapters(&self) -> Result<WithRaw<Vec<String>>, ApiError> {
         self.get("/api/v1/adapters").await
     }
 
@@ -646,7 +661,7 @@ impl ApiClient {
     pub async fn adapter_send(
         &self,
         req: &moatless_api_schemas::adapters::AdapterSendRequest,
-    ) -> Result<moatless_api_schemas::adapters::AdapterSendResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::adapters::AdapterSendResponse>, ApiError> {
         self.post("/api/v1/adapters/send", req).await
     }
 
@@ -655,7 +670,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::adapters::OpenTaskRoomRequest,
-    ) -> Result<moatless_api_schemas::adapters::OpenTaskRoomResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::adapters::OpenTaskRoomResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/room"), req)
             .await
     }
@@ -665,7 +680,7 @@ impl ApiClient {
         &self,
         login: &str,
         req: &moatless_api_schemas::user::SendDmRequest,
-    ) -> Result<moatless_api_schemas::user::SendDmResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::user::SendDmResponse>, ApiError> {
         self.post(&format!("/api/v1/users/{login}/dm"), req).await
     }
 
@@ -674,7 +689,7 @@ impl ApiClient {
         &self,
         kind: Option<&str>,
         adapter_kind: Option<&str>,
-    ) -> Result<Vec<moatless_api_schemas::loops::Loop>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::loops::Loop>>, ApiError> {
         let mut params = Vec::new();
         if let Some(kind) = kind {
             params.push(format!("kind={}", urlenc(kind)));
@@ -691,7 +706,10 @@ impl ApiClient {
     }
 
     /// GET /api/v1/loops/{id}
-    pub async fn get_loop(&self, id: &str) -> Result<moatless_api_schemas::loops::Loop, ApiError> {
+    pub async fn get_loop(
+        &self,
+        id: &str,
+    ) -> Result<WithRaw<moatless_api_schemas::loops::Loop>, ApiError> {
         self.get(&format!("/api/v1/loops/{id}")).await
     }
 
@@ -700,7 +718,7 @@ impl ApiClient {
         &self,
         id: &str,
         limit: Option<u32>,
-    ) -> Result<Vec<moatless_api_schemas::loops::LoopRecentTaskItem>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::loops::LoopRecentTaskItem>>, ApiError> {
         let qs = limit.map_or_default(|limit| format!("?limit={limit}"));
         self.get(&format!("/api/v1/loops/{id}/tasks{qs}")).await
     }
@@ -710,7 +728,7 @@ impl ApiClient {
         &self,
         id: &str,
         req: &moatless_api_schemas::loops::RunLoopRequest,
-    ) -> Result<moatless_api_schemas::loops::RunLoopResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::loops::RunLoopResponse>, ApiError> {
         self.post(&format!("/api/v1/loops/{id}/run"), req).await
     }
 
@@ -718,7 +736,7 @@ impl ApiClient {
     pub async fn list_task_bindings(
         &self,
         task_id: &str,
-    ) -> Result<Vec<moatless_api_schemas::bindings::TaskBindingResponse>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::bindings::TaskBindingResponse>>, ApiError> {
         self.get(&format!("/api/v1/tasks/{task_id}/bindings")).await
     }
 
@@ -727,7 +745,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::bindings::CreateTaskBindingRequest,
-    ) -> Result<moatless_api_schemas::bindings::TaskBindingResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::bindings::TaskBindingResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/bindings"), req)
             .await
     }
@@ -737,7 +755,7 @@ impl ApiClient {
         &self,
         message_id: &str,
         req: &moatless_api_schemas::message::AddMessageReactionRequest,
-    ) -> Result<moatless_api_schemas::message::MessageReactionResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::message::MessageReactionResponse>, ApiError> {
         self.post(&format!("/api/v1/messages/{message_id}/reactions"), req)
             .await
     }
@@ -760,7 +778,7 @@ impl ApiClient {
         &self,
         message_id: &str,
         req: &moatless_api_schemas::message::ReplyToMessageRequest,
-    ) -> Result<moatless_api_schemas::message::ReplyToMessageResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::message::ReplyToMessageResponse>, ApiError> {
         self.post(&format!("/api/v1/messages/{message_id}/reply"), req)
             .await
     }
@@ -770,7 +788,7 @@ impl ApiClient {
         &self,
         task_id: &str,
         req: &moatless_api_schemas::bindings::SendTaskReplyRequest,
-    ) -> Result<moatless_api_schemas::bindings::SendTaskReplyResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::bindings::SendTaskReplyResponse>, ApiError> {
         self.post(&format!("/api/v1/tasks/{task_id}/reply"), req)
             .await
     }
@@ -783,7 +801,7 @@ impl ApiClient {
     pub async fn pick_decision(
         &self,
         req: &moatless_api_schemas::decisions::PickDecisionRequest,
-    ) -> Result<moatless_api_schemas::decisions::PickDecisionResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::decisions::PickDecisionResponse>, ApiError> {
         self.post("/api/v1/decisions/pick", req).await
     }
 
@@ -795,7 +813,7 @@ impl ApiClient {
     pub async fn submit_feedback(
         &self,
         req: &moatless_api_schemas::feedback::CreateFeedbackRequest,
-    ) -> Result<moatless_api_schemas::feedback::FeedbackResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::feedback::FeedbackResponse>, ApiError> {
         self.post("/api/v1/feedback", req).await
     }
 
@@ -804,7 +822,7 @@ impl ApiClient {
         &self,
         feedback_id: &str,
         req: &moatless_api_schemas::feedback::UpdateFeedbackStatusRequest,
-    ) -> Result<moatless_api_schemas::feedback::FeedbackResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::feedback::FeedbackResponse>, ApiError> {
         self.patch(&format!("/api/v1/feedback/{feedback_id}/status"), req)
             .await
     }
@@ -813,7 +831,7 @@ impl ApiClient {
     pub async fn list_task_feedback(
         &self,
         task_id: &str,
-    ) -> Result<moatless_api_schemas::feedback::ListFeedbackResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::feedback::ListFeedbackResponse>, ApiError> {
         self.get(&format!("/api/v1/tasks/{task_id}/feedback")).await
     }
 
@@ -821,7 +839,7 @@ impl ApiClient {
     pub async fn list_all_feedback(
         &self,
         query: &moatless_api_schemas::feedback::ListAllFeedbackQuery,
-    ) -> Result<moatless_api_schemas::feedback::ListAllFeedbackResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::feedback::ListAllFeedbackResponse>, ApiError> {
         let mut params = Vec::new();
         if let Some(ref workspace_id) = query.workspace_id {
             params.push(format!("workspaceId={}", urlenc(workspace_id)));
@@ -874,7 +892,7 @@ impl ApiClient {
         filename: &str,
         mime_type: &str,
         data: Vec<u8>,
-    ) -> Result<moatless_api_schemas::file_storage::UploadResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::file_storage::UploadResponse>, ApiError> {
         let url = format!("{}/api/v1/uploads", self.base_url);
         let part = reqwest::multipart::Part::bytes(data)
             .file_name(filename.to_string())
@@ -890,7 +908,9 @@ impl ApiClient {
     // ========================================================================
 
     /// GET /api/v1/tags
-    pub async fn list_tags(&self) -> Result<Vec<moatless_api_schemas::tag::TagResponse>, ApiError> {
+    pub async fn list_tags(
+        &self,
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::tag::TagResponse>>, ApiError> {
         self.get("/api/v1/tags").await
     }
 
@@ -901,7 +921,8 @@ impl ApiClient {
     /// GET /api/v1/plugins
     pub async fn list_plugins(
         &self,
-    ) -> Result<Vec<moatless_workspace_types::schemas::plugin::PluginResponse>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_workspace_types::schemas::plugin::PluginResponse>>, ApiError>
+    {
         self.get("/api/v1/plugins").await
     }
 
@@ -909,7 +930,10 @@ impl ApiClient {
     pub async fn list_plugin_skills(
         &self,
         plugin_id: &str,
-    ) -> Result<Vec<moatless_workspace_types::schemas::plugin::PluginSkillResponse>, ApiError> {
+    ) -> Result<
+        WithRaw<Vec<moatless_workspace_types::schemas::plugin::PluginSkillResponse>>,
+        ApiError,
+    > {
         self.get(&format!("/api/v1/plugins/{plugin_id}/skills"))
             .await
     }
@@ -922,8 +946,10 @@ impl ApiClient {
         &self,
         workspace_id: Option<&str>,
         user_id: Option<&str>,
-    ) -> Result<Vec<moatless_workspace_types::schemas::plugin::EffectivePluginResponse>, ApiError>
-    {
+    ) -> Result<
+        WithRaw<Vec<moatless_workspace_types::schemas::plugin::EffectivePluginResponse>>,
+        ApiError,
+    > {
         let mut params: Vec<String> = Vec::new();
         if let Some(id) = workspace_id {
             params.push(format!("workspaceId={id}"));
@@ -948,7 +974,7 @@ impl ApiClient {
         &self,
         id: &str,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.get(&format!("/api/v1/linear/issues/{id}{qs}")).await
     }
@@ -958,7 +984,7 @@ impl ApiClient {
         &self,
         req: &moatless_api_schemas::linear::LinearIssueCreateRequest,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.post(&format!("/api/v1/linear/issues{qs}"), req).await
     }
@@ -969,7 +995,7 @@ impl ApiClient {
         id: &str,
         req: &moatless_api_schemas::linear::LinearIssueUpdateRequest,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.patch(&format!("/api/v1/linear/issues/{id}{qs}"), req)
             .await
@@ -981,7 +1007,7 @@ impl ApiClient {
         id: &str,
         req: &moatless_api_schemas::linear::LinearCommentCreateRequest,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.post(&format!("/api/v1/linear/issues/{id}/comments{qs}"), req)
             .await
@@ -993,7 +1019,7 @@ impl ApiClient {
         id: &str,
         req: &moatless_api_schemas::linear::LinearLabelMutationRequest,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearOkResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearOkResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.post(&format!("/api/v1/linear/issues/{id}/labels{qs}"), req)
             .await
@@ -1005,7 +1031,7 @@ impl ApiClient {
         id: &str,
         req: &moatless_api_schemas::linear::LinearIssueRelateRequest,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueResponse>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.post(&format!("/api/v1/linear/issues/{id}/relations{qs}"), req)
             .await
@@ -1015,7 +1041,7 @@ impl ApiClient {
     pub async fn linear_list_issues(
         &self,
         params: &moatless_api_schemas::linear::LinearIssueListParams,
-    ) -> Result<moatless_api_schemas::linear::LinearIssueListResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearIssueListResponse>, ApiError> {
         let qs = linear_list_issues_qs(params);
         self.get(&format!("/api/v1/linear/issues{qs}")).await
     }
@@ -1025,7 +1051,7 @@ impl ApiClient {
         &self,
         req: &moatless_api_schemas::linear::LinearGraphqlRequest,
         connection_id: Option<&str>,
-    ) -> Result<serde_json::Value, ApiError> {
+    ) -> Result<WithRaw<serde_json::Value>, ApiError> {
         let qs = linear_connection_qs(connection_id);
         self.post(&format!("/api/v1/linear/graphql{qs}"), req).await
     }
@@ -1037,7 +1063,7 @@ impl ApiClient {
         name: &str,
         team: Option<&str>,
         connection_id: Option<&str>,
-    ) -> Result<moatless_api_schemas::linear::LinearLookupResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::linear::LinearLookupResponse>, ApiError> {
         let mut qs = format!("?kind={}&name={}", urlenc(kind), urlenc(name));
         if let Some(team) = team {
             qs.push_str("&team=");
@@ -1059,7 +1085,8 @@ impl ApiClient {
         &self,
         repository_id: &str,
         req: &moatless_api_schemas::pull_requests::CreatePullRequestRequest,
-    ) -> Result<moatless_api_schemas::pull_requests::CreatePullRequestResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::pull_requests::CreatePullRequestResponse>, ApiError>
+    {
         self.post(
             &format!("/api/v1/repositories/{repository_id}/pull-requests"),
             req,
@@ -1072,7 +1099,8 @@ impl ApiClient {
         &self,
         repository_id: &str,
         query: &moatless_api_schemas::pull_requests::ListPullRequestsQuery,
-    ) -> Result<Vec<moatless_api_schemas::pull_requests::PullRequestResponse>, ApiError> {
+    ) -> Result<WithRaw<Vec<moatless_api_schemas::pull_requests::PullRequestResponse>>, ApiError>
+    {
         let url = format!(
             "{}/api/v1/repositories/{repository_id}/pull-requests",
             self.base_url
@@ -1087,7 +1115,7 @@ impl ApiClient {
         repository_id: &str,
         number: u64,
         query: &moatless_api_schemas::pull_requests::ViewPullRequestQuery,
-    ) -> Result<moatless_api_schemas::pull_requests::PullRequestResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::pull_requests::PullRequestResponse>, ApiError> {
         let url = format!(
             "{}/api/v1/repositories/{repository_id}/pull-requests/{number}",
             self.base_url
@@ -1102,7 +1130,7 @@ impl ApiClient {
         repository_id: &str,
         number: u64,
         req: &moatless_api_schemas::pull_requests::EditPullRequestRequest,
-    ) -> Result<moatless_api_schemas::pull_requests::PullRequestResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::pull_requests::PullRequestResponse>, ApiError> {
         self.patch(
             &format!("/api/v1/repositories/{repository_id}/pull-requests/{number}"),
             req,
@@ -1116,7 +1144,8 @@ impl ApiClient {
         repository_id: &str,
         number: u64,
         req: &moatless_api_schemas::pull_requests::PullRequestCommentRequest,
-    ) -> Result<moatless_api_schemas::pull_requests::PullRequestCommentResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::pull_requests::PullRequestCommentResponse>, ApiError>
+    {
         self.post(
             &format!("/api/v1/repositories/{repository_id}/pull-requests/{number}/comments"),
             req,
@@ -1130,7 +1159,7 @@ impl ApiClient {
         owner: &str,
         repo: &str,
         req: &moatless_api_schemas::github::GithubCreatePrRequest,
-    ) -> Result<moatless_api_schemas::github::GithubCreatePrResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::github::GithubCreatePrResponse>, ApiError> {
         self.post(&format!("/api/v1/github/repos/{owner}/{repo}/pulls"), req)
             .await
     }
@@ -1144,7 +1173,7 @@ impl ApiClient {
         repo: &str,
         number: u64,
         req: &moatless_api_schemas::github::GithubCommentRequest,
-    ) -> Result<moatless_api_schemas::github::GithubCommentResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::github::GithubCommentResponse>, ApiError> {
         self.post(
             &format!("/api/v1/github/repos/{owner}/{repo}/issues/{number}/comments"),
             req,
@@ -1163,7 +1192,7 @@ impl ApiClient {
         number: u64,
         comment_id: u64,
         req: &moatless_api_schemas::github::GithubReplyRequest,
-    ) -> Result<moatless_api_schemas::github::GithubCommentResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::github::GithubCommentResponse>, ApiError> {
         self.post(
             &format!(
                 "/api/v1/github/repos/{owner}/{repo}/pulls/{number}/comments/{comment_id}/replies"
@@ -1182,7 +1211,7 @@ impl ApiClient {
         repo: &str,
         number: u64,
         req: &moatless_api_schemas::github::GithubBindPrRequest,
-    ) -> Result<moatless_api_schemas::github::GithubBindPrResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::github::GithubBindPrResponse>, ApiError> {
         self.post(
             &format!("/api/v1/github/repos/{owner}/{repo}/pulls/{number}/bind"),
             req,
@@ -1197,7 +1226,7 @@ impl ApiClient {
     pub async fn github_record_external_event(
         &self,
         req: &moatless_api_schemas::github::GithubExternalEventRequest,
-    ) -> Result<moatless_api_schemas::github::GithubExternalEventResponse, ApiError> {
+    ) -> Result<WithRaw<moatless_api_schemas::github::GithubExternalEventResponse>, ApiError> {
         self.post("/api/v1/github/external-events", req).await
     }
 }

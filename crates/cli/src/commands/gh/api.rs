@@ -147,7 +147,7 @@ async fn task_footer(client: &MoatClient, cfg: &Config, task_id: &str) -> Option
         .get_task(task_id)
         .await
         .ok()
-        .and_then(|t| t.name);
+        .and_then(|t| t.into_inner().name);
     render_footer(frontend_url, task_id, name.as_deref())
 }
 

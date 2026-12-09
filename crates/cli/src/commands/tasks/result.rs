@@ -130,7 +130,7 @@ pub(super) async fn show_result(
         })
         .await?;
     let mut active_child_ids = Vec::new();
-    for child in children.items {
+    for child in children.into_inner().items {
         // A child whose status cannot be read counts as idle rather than
         // failing the whole read.
         if let Ok(child_live) = api.live_status(&child.task_id).await

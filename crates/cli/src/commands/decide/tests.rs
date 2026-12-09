@@ -128,6 +128,11 @@ fn response(confidence: Option<f64>, band: DecisionBand) -> PickDecisionResponse
     }
 }
 
+/// `response` as the client hands it back, decoded from the wire.
+fn received(response: PickDecisionResponse) -> WithRaw<PickDecisionResponse> {
+    serde_json::from_value(serde_json::to_value(response).expect("serializes")).expect("decodes")
+}
+
 #[test]
 fn a_single_decision_prints_choice_alternatives_and_usage() {
     assert_eq!(
@@ -147,7 +152,10 @@ fn a_single_decision_prints_choice_alternatives_and_usage() {
 #[test]
 fn a_batch_row_is_tab_separated_and_an_error_row_carries_the_message() {
     assert_eq!(
-        tsv_row("SP-1", &Ok(response(Some(0.93), DecisionBand::Act))),
+        tsv_row(
+            "SP-1",
+            &Ok(received(response(Some(0.93), DecisionBand::Act)))
+        ),
         "SP-1\tmoatless\t0.93\tact\tsoap-infra"
     );
     let error = ApiError::Api {

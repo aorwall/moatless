@@ -33,6 +33,6 @@ pub async fn set_tags(
     let task_id = cfg.require_task_id()?;
     let req = moatless_api_schemas::task::SetTagsRequest { tags: tags.clone() };
     moat.api().set_task_tags(&task_id, &req).await?;
-    output::emit(json, &tags, || println!("Tags set: {}", tags.join(", ")));
+    output::emit_typed(json, &tags, || println!("Tags set: {}", tags.join(", ")));
     Ok(())
 }
