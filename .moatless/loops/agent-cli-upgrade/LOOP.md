@@ -1,7 +1,6 @@
 ---
 on: schedule
 name: Agent CLI Upgrade
-policy: loop-maintenance
 workspace: moatless-global
 agentProfile: claude-code
 tags:
