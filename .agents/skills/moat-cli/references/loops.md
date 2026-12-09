@@ -50,7 +50,7 @@ Run the daily-health-check skill and file a Linear ticket for any regressions.
 ---
 on: slack
 name: CI Failure Triage
-sourceMatcher: C0123456789      # the channel id to listen on (required for slack)
+sourceMatcher: C0123456789      # the channel id to listen on (required); or a list: [C0123456789, C0987654321]
 teamId: T0123456789             # Slack workspace id; omit if only one slack connection exists
 routingMode: ongoing            # one long-lived task instead of one-per-subject
 adapterConfig:
@@ -203,8 +203,11 @@ Notes:
 - `slack` loops resolve their **connection** from `teamId` (the Slack workspace id,
   e.g. `T0123456789`); if `teamId` is omitted and exactly one slack connection
   exists it's used, otherwise the loop is **skipped** with a reason. `sourceMatcher`
-  (the channel id) is **required** — there's no `owner/repo` default. Pair with
-  `routingMode: ongoing` for a single long-lived triage task.
+  (the channel id) is **required** — there's no `owner/repo` default. It may be a
+  list of channel ids, so one loop (and with `routingMode: ongoing`, one task)
+  listens to several channels; an empty list, a repeated channel or `*` skips the
+  loop. Only `slack` accepts a list. Pair with `routingMode: ongoing` for a single
+  long-lived triage task.
 - `linear` loops listen for **issue status transitions** and spawn a task when an
   issue ENTERS one of `triggerStates` (matched against Linear's state **names**).
   This is opt-in: the synced trigger sets `create_on_status_entry: true`

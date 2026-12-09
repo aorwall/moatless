@@ -91,6 +91,10 @@ pub struct Subscription {
     pub adapter_kind: AdapterKind,
     pub connection_id: String,
     pub source_matcher: String,
+    /// Further sources the Loop listens to besides `source_matcher`; only a
+    /// Slack Loop declares any.
+    #[serde(default)]
+    pub extra_source_matchers: Vec<String>,
     pub source_name: Option<String>,
     #[cfg_attr(feature = "openapi", schema(value_type = Object))]
     pub event_filter: serde_json::Value,

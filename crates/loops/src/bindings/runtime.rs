@@ -1187,13 +1187,14 @@ impl RoutingService {
                     adapter: Some(adapter_label.to_string()),
                     subject_key: Some(binding.subject_key.clone()),
                     // The source's own name where the subscription carries one, else the
-                    // matcher that identified it — a repository full name, a channel id.
-                    // A label a reader recognises beats no label at all.
+                    // event's source — a repository full name, a channel id — rather
+                    // than the Loop's first matcher, which names another channel when
+                    // a Slack Loop lists several.
                     source_name: Some(
                         config
                             .source_name
                             .clone()
-                            .unwrap_or_else(|| config.source_id.clone()),
+                            .unwrap_or_else(|| last.source_id.clone()),
                     ),
                     author: last.author.clone(),
                     sender_id: last.sender_external_id.clone(),

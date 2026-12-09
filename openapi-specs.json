@@ -17133,6 +17133,13 @@
           "eventFilter": {
             "type": "object"
           },
+          "extraSourceMatchers": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Further sources the Loop listens to besides `source_matcher`; only a\nSlack Loop declares any."
+          },
           "notifyOnSuccess": {
             "type": "boolean"
           },

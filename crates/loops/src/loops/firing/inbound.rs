@@ -152,7 +152,7 @@ pub(crate) async fn create_task_for_external_message(
             reply_instructions,
             event_metadata: serde_json::json!({
                 "adapter": config.adapter_kind,
-                "source_id": config.source_id,
+                "source_id": msg.source_id,
             }),
             requested_by: msg.requester.clone(),
         },
@@ -284,6 +284,12 @@ mod tests {
         let task = opened_for_message("ada", Some("ada")).await;
         assert_eq!(task.created_by.as_deref(), Some("bot"));
         assert_eq!(task.reporter_user_id.as_deref(), Some("ada"));
+    }
+
+    #[tokio::test]
+    async fn a_task_records_the_source_its_event_came_from() {
+        let task = opened_for_message("ada", None).await;
+        assert_eq!(task.event_metadata["source_id"], "C1");
     }
 
     #[tokio::test]

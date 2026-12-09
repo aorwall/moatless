@@ -1,7 +1,7 @@
 //! Resolve parsed Loop declarations into persistence inputs.
 
 use super::error::LoopError;
-use super::models::{LoopFrontmatter, ParsedLoop};
+use super::models::{LoopFrontmatter, ParsedLoop, SourceMatcher};
 use super::reconcile::LoopSyncService;
 use crate::loops::models::{ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource};
 use crate::loops::schedule::next_fire_at;
@@ -44,6 +44,8 @@ struct ResolvedAdapterSource {
     adapter_kind: String,
     connection_id: String,
     source_matcher: String,
+    /// See [`NewAdapterEventSource::extra_source_matchers`].
+    extra_source_matchers: Vec<String>,
     event_filter: serde_json::Value,
     adapter_config: Option<serde_json::Value>,
 }
@@ -221,10 +223,10 @@ impl LoopSyncService {
                         parsed.host()
                     )));
                 };
-                let source_matcher = fm
-                    .source_matcher
-                    .clone()
-                    .unwrap_or_else(|| format!("{owner}/{repo_name}"));
+                let source_matcher = match single_source_matcher(fm) {
+                    Ok(matcher) => matcher.unwrap_or_else(|| format!("{owner}/{repo_name}")),
+                    Err(reason) => return Ok(ResolveOutcome::Skipped(reason)),
+                };
                 if let Some(e) = super::super::check_run_trigger::adapter_source_error(
                     adapter_kind,
                     &source_matcher,
@@ -249,6 +251,7 @@ impl LoopSyncService {
                         adapter_kind: adapter_kind.to_string(),
                         connection_id: connection.id,
                         source_matcher,
+                        extra_source_matchers: Vec::new(),
                         event_filter,
                         adapter_config: fm.adapter_config.clone(),
                     }),
@@ -285,12 +288,11 @@ impl LoopSyncService {
                         }
                     }
                 };
-                // Unlike github there is no `owner/repo` default — the channel id is required.
-                let Some(source_matcher) = fm.source_matcher.clone() else {
-                    return Ok(ResolveOutcome::Skipped(
-                        "slack loop missing sourceMatcher (channel id)".to_string(),
-                    ));
-                };
+                let (source_matcher, extra_source_matchers) =
+                    match slack_source_matchers(fm.source_matcher.as_ref()) {
+                        Ok(matchers) => matchers,
+                        Err(reason) => return Ok(ResolveOutcome::Skipped(reason)),
+                    };
                 let event_filter = fm
                     .event_filter
                     .clone()
@@ -301,6 +303,7 @@ impl LoopSyncService {
                         adapter_kind: "slack".to_string(),
                         connection_id: connection.id,
                         source_matcher,
+                        extra_source_matchers,
                         event_filter,
                         adapter_config: fm.adapter_config.clone(),
                     }),
@@ -341,10 +344,14 @@ impl LoopSyncService {
                 };
                 // The listen scope is the Linear TEAM uuid — required, no
                 // `owner/repo` default (issue events are routed by team).
-                let Some(source_matcher) = fm.source_matcher.clone() else {
-                    return Ok(ResolveOutcome::Skipped(
-                        "linear loop missing sourceMatcher (team id)".to_string(),
-                    ));
+                let source_matcher = match single_source_matcher(fm) {
+                    Ok(Some(matcher)) => matcher,
+                    Ok(None) => {
+                        return Ok(ResolveOutcome::Skipped(
+                            "linear loop missing sourceMatcher (team id)".to_string(),
+                        ));
+                    }
+                    Err(reason) => return Ok(ResolveOutcome::Skipped(reason)),
                 };
                 let event_filter = fm
                     .event_filter
@@ -356,6 +363,7 @@ impl LoopSyncService {
                         adapter_kind: "linear".to_string(),
                         connection_id: connection.id,
                         source_matcher,
+                        extra_source_matchers: Vec::new(),
                         event_filter,
                         adapter_config: Some(build_linear_adapter_config(fm)),
                     }),
@@ -445,6 +453,7 @@ pub(super) fn managed_loop_input(
         adapter_kind: a.adapter_kind.clone(),
         connection_id: a.connection_id.clone(),
         source_matcher: a.source_matcher.clone(),
+        extra_source_matchers: a.extra_source_matchers.clone(),
         source_name: None,
         event_filter: a.event_filter.clone(),
         adapter_config: a.adapter_config.clone(),
@@ -559,6 +568,43 @@ pub(crate) fn build_linear_adapter_config(fm: &LoopFrontmatter) -> serde_json::V
     serde_json::Value::Object(obj)
 }
 
+/// The one `sourceMatcher` a non-Slack Loop declares, or why a list is
+/// refused.
+fn single_source_matcher(fm: &LoopFrontmatter) -> Result<Option<String>, String> {
+    match &fm.source_matcher {
+        None => Ok(None),
+        Some(SourceMatcher::One(matcher)) => Ok(Some(matcher.clone())),
+        Some(SourceMatcher::Many(_)) => Err(format!(
+            "`on: {}` takes one sourceMatcher; only `on: slack` accepts a list",
+            fm.on.trim()
+        )),
+    }
+}
+
+/// A Slack Loop's channels: the first becomes `source_matcher`, the rest
+/// `extra_source_matchers`. A list may not hold `*`: the wildcard query reads
+/// only `source_matcher`.
+fn slack_source_matchers(matcher: Option<&SourceMatcher>) -> Result<(String, Vec<String>), String> {
+    // Unlike github there is no `owner/repo` default — the channel id is required.
+    let missing = || "slack loop missing sourceMatcher (channel id)".to_string();
+    let list = match matcher {
+        None => return Err(missing()),
+        Some(SourceMatcher::One(channel)) => return Ok((channel.clone(), Vec::new())),
+        Some(SourceMatcher::Many(list)) => list,
+    };
+    let Some((first, rest)) = list.split_first() else {
+        return Err(missing());
+    };
+    if list.iter().any(|channel| channel.trim() == "*") {
+        return Err("a sourceMatcher list cannot hold `*`".to_string());
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(dup) = list.iter().find(|channel| !seen.insert(channel.as_str())) {
+        return Err(format!("sourceMatcher lists `{dup}` more than once"));
+    }
+    Ok((first.clone(), rest.to_vec()))
+}
+
 /// Whether a LOOP.md `on:` names pull-request events: `pull_request`, or the
 /// `github_pr` existing LOOP.md files still say.
 fn is_pull_request_trigger(on: &str) -> bool {
@@ -575,6 +621,68 @@ mod tests {
         assert!(is_pull_request_trigger("pull_request"));
         assert!(is_pull_request_trigger(" github_pr "));
         assert!(!is_pull_request_trigger("slack"));
+    }
+
+    fn many(channels: &[&str]) -> SourceMatcher {
+        SourceMatcher::Many(channels.iter().map(ToString::to_string).collect())
+    }
+
+    #[test]
+    fn a_slack_list_is_a_primary_channel_and_extras() {
+        assert_eq!(
+            slack_source_matchers(Some(&many(&["C1", "C2", "C3"]))),
+            Ok(("C1".to_string(), vec!["C2".to_string(), "C3".to_string()]))
+        );
+        assert_eq!(
+            slack_source_matchers(Some(&SourceMatcher::One("C1".to_string()))),
+            Ok(("C1".to_string(), Vec::new()))
+        );
+    }
+
+    #[test]
+    fn a_slack_list_that_is_empty_repeats_or_holds_a_wildcard_is_refused() {
+        assert!(slack_source_matchers(None).unwrap_err().contains("missing"));
+        assert!(
+            slack_source_matchers(Some(&many(&[])))
+                .unwrap_err()
+                .contains("missing")
+        );
+        assert!(
+            slack_source_matchers(Some(&many(&["C1", "C2", "C1"])))
+                .unwrap_err()
+                .contains("`C1` more than once")
+        );
+        assert!(
+            slack_source_matchers(Some(&many(&["C1", "*"])))
+                .unwrap_err()
+                .contains("`*`")
+        );
+    }
+
+    #[test]
+    fn only_slack_accepts_a_source_matcher_list() {
+        let mut fm = linear_fm(None, None, None);
+        assert_eq!(
+            single_source_matcher(&fm),
+            Ok(Some("team-uuid".to_string()))
+        );
+
+        fm.source_matcher = Some(many(&["team-a", "team-b"]));
+        assert!(
+            single_source_matcher(&fm)
+                .unwrap_err()
+                .contains("`on: linear` takes one sourceMatcher")
+        );
+
+        fm.on = "pull_request".to_string();
+        assert!(
+            single_source_matcher(&fm)
+                .unwrap_err()
+                .contains("`on: pull_request` takes one sourceMatcher")
+        );
+
+        fm.source_matcher = None;
+        assert_eq!(single_source_matcher(&fm), Ok(None));
     }
 
     #[test]
@@ -602,7 +710,7 @@ mod tests {
             memory: None,
             policy: None,
             run_as_user_id: None,
-            source_matcher: Some("team-uuid".to_string()),
+            source_matcher: Some(SourceMatcher::One("team-uuid".to_string())),
             team_id: None,
             trigger_states,
             project_ids,

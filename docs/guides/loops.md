@@ -15,7 +15,7 @@ Each firing starts or feeds a task. One-off tasks you create by hand are not par
 | `on` | Fires when | Real example |
 | --- | --- | --- |
 | `schedule` | A cron time arrives | `e2e-nightly` in the moatless repo runs the API E2E suite at 03:00 UTC |
-| `slack` | A message arrives in one channel | `alerts-moatless-monitor` in the moatless repo watches the deployment's alert channel |
+| `slack` | A message arrives in one of its channels | `alerts-moatless-monitor` in the moatless repo watches the deployment's alert channel |
 | `linear` | An issue enters a state, gets a label, or the Moatless agent is mentioned, assigned or delegated to | A loop that starts one task per ticket in a team |
 | `pull_request` | A pull request opens or changes | `code-review` in the moatless repo reviews each PR |
 
@@ -111,7 +111,7 @@ No API or CLI command writes a loop. To change one, edit its `LOOP.md` and the `
 
 ### Slack
 
-A Slack loop listens to one channel. `sourceMatcher` is the channel id and is required. `teamId` is the Slack workspace id. Omit it when only one Slack connection exists. The alert monitor loop sets `allow_bot_messages: true` and `trigger: all_messages` in `adapterConfig`, so it sees every bot post and decides whether to act. See [Moatless fixing itself](../use-cases/moatless-fixing-itself.md) for the full use case.
+A Slack loop listens to the channels its `sourceMatcher` names, and it is required. Give one channel id, or a list such as `[C0123456789, C0987654321]` to run one loop, and with `routingMode: ongoing` one task, across several channels. Replies go back to the channel each message came from. A list may not be empty, repeat a channel, or hold `*`; such a loop is skipped with a reason. Only `on: slack` accepts a list. `teamId` is the Slack workspace id. Omit it when only one Slack connection exists. The alert monitor loop sets `allow_bot_messages: true` and `trigger: all_messages` in `adapterConfig`, so it sees every bot post and decides whether to act. See [Moatless fixing itself](../use-cases/moatless-fixing-itself.md) for the full use case.
 
 ### Linear
 
