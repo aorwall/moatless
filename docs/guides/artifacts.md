@@ -32,7 +32,7 @@ The server sends each page a strict content security policy and runs it in a san
 - `localStorage`, `sessionStorage` and cookies are unavailable. Keep state in memory, or in records when it must survive a reload.
 - Links open in a new tab. Put `<base target="_blank">` in the head so a page opened from its link behaves the same way.
 
-The `artifact-design` and `artifact-diagramming` skills in `plugins/moatless-skills` cover how a page should look.
+The `artifacts` skill in `plugins/moatless-skills` covers how a page should look as well as how it is published; `artifact-diagramming` covers diagrams.
 
 ## Interactive pages
 

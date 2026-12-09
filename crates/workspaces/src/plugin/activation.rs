@@ -178,7 +178,7 @@ pub fn resolve_declared(
 /// The plugin holding the skills every task's system prompt tells the agent
 /// to load (`crates/tasks/src/agent/prompt.rs`).
 const PROMPT_SKILLS_PLUGIN: &str = "moatless-skills";
-const PROMPT_SKILLS: [&str; 3] = ["artifacts", "artifact-design", "artifact-diagramming"];
+const PROMPT_SKILLS: [&str; 2] = ["artifacts", "artifact-diagramming"];
 
 /// Add [`PROMPT_SKILLS`] to [`PROMPT_SKILLS_PLUGIN`]'s picks whatever the
 /// declarations say, deliberately: the prompt names them unconditionally, so a
@@ -615,7 +615,7 @@ mod tests {
         let mut skills = stored("general", &["linear", "notion"]);
         skills.extend(stored(
             PROMPT_SKILLS_PLUGIN,
-            &["artifact-design", "artifacts", "code-review", "pr-review"],
+            &["artifacts", "code-review", "pr-review"],
         ));
 
         let only_linear = resolve_declared(
@@ -628,10 +628,7 @@ mod tests {
             None,
         );
         assert_eq!(names(&only_linear, "general"), vec!["linear"]);
-        assert_eq!(
-            names(&only_linear, PROMPT_SKILLS_PLUGIN),
-            vec!["artifact-design", "artifacts"]
-        );
+        assert_eq!(names(&only_linear, PROMPT_SKILLS_PLUGIN), vec!["artifacts"]);
 
         let with_review = resolve_declared(
             &registered,
@@ -645,7 +642,7 @@ mod tests {
         );
         assert_eq!(
             names(&with_review, PROMPT_SKILLS_PLUGIN),
-            vec!["artifact-design", "artifacts", "pr-review"]
+            vec!["artifacts", "pr-review"]
         );
     }
 

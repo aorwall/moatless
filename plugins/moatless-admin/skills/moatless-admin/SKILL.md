@@ -65,9 +65,9 @@ approves it, and the agent applies it. The page cannot change anything itself:
 it runs in a sandboxed frame without credentials, so every change runs with the
 task user's credential, whoever clicked.
 
-1. **Load the `artifacts` skill for the records API, and the `artifact-design` skill before writing any page HTML.**
+1. **Load the `artifacts` skill before writing any page HTML.**
 
-   Follow `artifact-design`'s check-once process before you publish.
+   It holds the records API and the design workflow; follow its check-once step before you publish.
 2. **Look up the previous page:** `moat memory get admin:pages:<slug> --scope global`.
 
    Publish a new page on this task even when one exists. A reader's save notifies only the task that published the page, so a version published onto another task's artifact sends its requests to that task. Start from the skill's template; a page with no template can start from the previous page's HTML. `moat api` prints a `{"status", "body"}` envelope, so check `status` and take the body: `moat api GET "/api/v1/artifacts/<id>/v<n>?download=1" | jq -r .body > page.html`.

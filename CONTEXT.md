@@ -691,9 +691,9 @@ list or changes it with `{add, remove, frontload}`, and an `auth.users` entry's
 the person's `remove` beats their own `add`, and the person beats the Workspace's
 set (`plugin::activation::resolve`). A name is a Skill, `<group>/*` for one
 sub-plugin of a marketplace plugin, or `*`; `frontload` implies `add`. Nothing is
-delivered outside the set, except `moatless-skills`' `artifacts`,
-`artifact-design` and `artifact-diagramming`, which every task gets because its
-system prompt names them (`plugin::activation::with_prompt_skills`). A
+delivered outside the set, except `moatless-skills`' `artifacts` and
+`artifact-diagramming`, which every task gets because its system prompt names
+them (`plugin::activation::with_prompt_skills`). A
 Repository's own Skills always load in work on that Repository.
 
 The Skill Set decides whether a Plugin Skill is *available* at all. It is not
