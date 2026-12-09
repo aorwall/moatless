@@ -4,8 +4,8 @@
 //! one that failed; log everything else with `info!`.
 
 use super::{
-    InitError, InitPhase, claude_code_settings, codex_config, dirs, git, home_skills,
-    language_servers, plugin_skills, workspace,
+    InitError, InitPhase, browser_trust, claude_code_settings, codex_config, dirs, git,
+    home_skills, language_servers, plugin_skills, workspace,
 };
 use crate::agent::restart::{WorkspaceOrigin, open_for_work};
 use crate::credentials::fetch as credentials;
@@ -13,7 +13,7 @@ use crate::state::SandboxState;
 use crate::{transcript_sync, workspace_sync};
 use moatless_types::sandbox::SandboxStatus;
 use sandbox_proto::PublishEventRequest;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 use tracing::{info, warn};
 
@@ -237,6 +237,11 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
     git::route_github_through_proxy(&state.config)
         .await
         .map_err(InitError::Permanent)?;
+    browser_trust::trust_zone_ca(
+        state.config.zone_ca_file.as_deref().map(Path::new),
+        Path::new(&state.config.home_dir),
+    )
+    .await;
 
     // 4. For the `s3` backend, try restoring a full-repo snapshot from S3
     //    before cloning: one carrying `.git` is a complete repo at the

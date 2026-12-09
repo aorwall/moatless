@@ -229,6 +229,10 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
         Some("/etc/moatless/zone-ca/ca.crt")
     );
     assert_eq!(
+        value("MOATLESS_ZONE_CA_FILE").as_deref(),
+        Some("/etc/moatless/zone-ca/ca.crt")
+    );
+    assert_eq!(
         value("SERVICE_RELAY_UPSTREAM").as_deref(),
         Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:8080")
     );

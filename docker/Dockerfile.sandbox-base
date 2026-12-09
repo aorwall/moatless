@@ -84,6 +84,7 @@ RUN echo "OS security refresh: ${APT_SECURITY_REFRESH}" \
         build-essential jq ripgrep unzip zip tmux \
         dnsutils iputils-ping netcat-openbsd openssh-client \
         vim less procps lsof file \
+        libnss3-tools \
     && rm -rf /var/lib/apt/lists/*
 
 # Install Node.js 24 from nodesource (includes npm)

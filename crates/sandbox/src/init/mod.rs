@@ -1,6 +1,7 @@
 //! Health stays unready through core initialization; workspace setup follows
 //! readiness and reports failures without failing the process.
 
+mod browser_trust;
 mod claude_code_settings;
 pub mod codex_config;
 mod dirs;
