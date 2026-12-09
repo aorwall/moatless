@@ -89,7 +89,7 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
         _ => {}
     }
     let Some(sealed) = access.sealed else {
-        return Ok(Permit { operation });
+        return trusted(access, operation);
     };
     match operation {
         Operation::SourceControl(SourceControlProxy::GitHub | SourceControlProxy::Forgejo) => {
@@ -150,6 +150,29 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::Records,
             "a sealed task reaches no record outside its own task",
         ),
+        _ => Ok(Permit { operation }),
+    }
+}
+
+/// [`decide`] for a Trusted task: every operation but a source-control one
+/// its profile's `sourceControl` or its policies' capabilities leave out.
+fn trusted(access: &TaskAccess, operation: Operation) -> Result<Permit, Refusal> {
+    let refused = |reason| {
+        Err(Refusal {
+            lever: Lever::SourceControlProxies,
+            reason,
+        })
+    };
+    match operation {
+        Operation::SourceControl(proxy) if !access.reaches(proxy) => {
+            refused("the task's profile does not list this source-control proxy")
+        }
+        Operation::SourceControlWrite(capability) if !access.reaches(capability.proxy()) => {
+            refused("the task's profile does not list the proxy this write goes through")
+        }
+        Operation::SourceControlWrite(capability) if !access.has_capability(capability) => {
+            refused("the task's policies leave out this sourceControl capability")
+        }
         _ => Ok(Permit { operation }),
     }
 }
@@ -257,7 +280,7 @@ mod tests {
             name: "prod-observability",
             sealed: true,
             services,
-            source_control: &[],
+            source_control: Some(&[]),
         }))
     }
 
@@ -276,7 +299,7 @@ mod tests {
             name: "nonprod",
             sealed: false,
             services: true,
-            source_control: &[],
+            source_control: None,
         }))
     }
 
@@ -472,7 +495,7 @@ mod tests {
                 name: "prod-observability",
                 sealed: true,
                 services: true,
-                source_control,
+                source_control: Some(source_control),
             }))
         };
         let refused =
@@ -585,7 +608,7 @@ mod tests {
             name: "prod-observability",
             sealed: true,
             services: true,
-            source_control: &[SourceControlProxy::Git, SourceControlProxy::PullRequests],
+            source_control: Some(&[SourceControlProxy::Git, SourceControlProxy::PullRequests]),
         }));
         let fetch = Operation::SourceControl(SourceControlProxy::Git);
         let at =
@@ -616,7 +639,7 @@ mod tests {
             name: "prod-observability",
             sealed: true,
             services: true,
-            source_control: &[SourceControlProxy::PullRequests],
+            source_control: Some(&[SourceControlProxy::PullRequests]),
         }));
         let read = Operation::SourceControl(SourceControlProxy::PullRequests);
         let at = |access: &TaskAccess, own| {
@@ -696,6 +719,66 @@ mod tests {
                 .err()
                 .map(|r| r.lever),
             Some(Lever::DirectMessages)
+        );
+    }
+
+    #[test]
+    fn a_trusted_task_reaches_only_the_proxies_its_profile_lists() {
+        let listed = |source_control| {
+            TaskAccess::of_profile(Some(Profile {
+                name: "open-internet",
+                sealed: false,
+                services: false,
+                source_control,
+            }))
+        };
+        let refused =
+            |access: &TaskAccess, operation| decide(access, operation).err().map(|r| r.lever);
+        let none = listed(Some(&[]));
+        for proxy in SourceControlProxy::ALL {
+            assert_eq!(
+                refused(&none, Operation::SourceControl(proxy)),
+                Some(Lever::SourceControlProxies),
+                "{proxy:?}"
+            );
+        }
+        for capability in CAPABILITIES {
+            assert_eq!(
+                refused(&none, Operation::SourceControlWrite(capability)),
+                Some(Lever::SourceControlProxies),
+                "{capability:?}"
+            );
+        }
+        let git = listed(Some(&[SourceControlProxy::Git]));
+        assert_eq!(
+            refused(&git, Operation::SourceControl(SourceControlProxy::Git)),
+            None
+        );
+        assert_eq!(
+            refused(&git, Operation::SourceControl(SourceControlProxy::GitHub)),
+            Some(Lever::SourceControlProxies),
+            "a profile that lists proxies leaves out every raw provider API"
+        );
+    }
+
+    #[test]
+    fn a_trusted_task_writes_only_what_its_policies_capabilities_list() {
+        let access = with(
+            open_profile(),
+            LeverKey::Capabilities,
+            serde_json::json!(["pullRequests"]),
+        );
+        for capability in CAPABILITIES {
+            let got = decide(&access, Operation::SourceControlWrite(capability))
+                .err()
+                .map(|r| r.lever);
+            let want = (capability != SourceControlCapability::PullRequests)
+                .then_some(Lever::SourceControlProxies);
+            assert_eq!(got, want, "{capability:?}");
+        }
+        assert!(
+            decide(&access, Operation::SourceControl(SourceControlProxy::Git)).is_ok(),
+            "a capability bounds writes, not a clone"
         );
     }
 

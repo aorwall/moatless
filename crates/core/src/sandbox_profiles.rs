@@ -31,10 +31,10 @@ pub struct SandboxProfile {
     /// the API server as. Declared only.
     #[serde(default)]
     pub kubernetes_service_account: Option<String>,
-    /// `sourceControl`: the proxies a Sealed profile's tasks reach. A Trusted
-    /// profile reaches every proxy whatever it lists.
+    /// `sourceControl`: the only proxies its tasks reach. Left out, a Sealed
+    /// profile reaches none and a Trusted one every proxy.
     #[serde(default)]
-    pub source_control: Vec<moatless_access::SourceControlProxy>,
+    pub source_control: Option<Vec<moatless_access::SourceControlProxy>>,
 }
 
 impl SandboxProfile {
@@ -292,7 +292,7 @@ impl SandboxProfiles {
             name,
             sealed: zone.is_some_and(|z| z.sealed),
             services: zone.is_some_and(|z| z.relay_upstream.is_some()),
-            source_control: &profile.source_control,
+            source_control: profile.source_control.as_deref(),
         })
     }
 

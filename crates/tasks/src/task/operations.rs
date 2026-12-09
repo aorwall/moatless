@@ -594,7 +594,7 @@ mod tests {
                 name: "prod",
                 sealed: true,
                 services: false,
-                source_control: &[],
+                source_control: Some(&[]),
             }))
         };
         let sealed = Isolation::Sealed {

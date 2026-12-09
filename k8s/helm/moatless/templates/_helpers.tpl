@@ -456,13 +456,14 @@ rather than returning JSON: `fromJson` turns integers into floats, which
 {{- $_ := set $entry "docker" $p.docker }}
 {{- end }}
 {{- with $p.nodeSelectors }}{{ $_ := set $entry "nodeSelectors" . }}{{ end }}
-{{- with $p.sourceControl }}
-{{- range . }}
+{{- /* `hasKey`, not `with`: an empty list reaches no proxy, which leaving it out does not mean. */}}
+{{- if hasKey $p "sourceControl" }}
+{{- range $p.sourceControl }}
 {{- if not (has . (list "git" "pullRequests")) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.sourceControl lists %q: a profile lists only git and pullRequests, never a raw provider API" $name (toString .)) }}
 {{- end }}
 {{- end }}
-{{- $_ := set $entry "sourceControl" . }}
+{{- $_ := set $entry "sourceControl" ($p.sourceControl | default list) }}
 {{- end }}
 {{- with $k.serviceAccount }}
 {{- if not (hasKey ($.Values.serviceAccounts | default dict) .) }}

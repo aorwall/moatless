@@ -581,8 +581,9 @@ workspaceDefaults: {}
 # keys) and `slack` (Slack channel names): left out everywhere, they are any
 # on a Trusted profile. A Sealed Task reaches only the names every policy it
 # meets lists; one leaving them out gives none, and `any` alone grants
-# nothing. A Task clones every registered repository, and reads the Tasks its
-# owner sees within its profile's isolation: no lever narrows either.
+# nothing. A Task clones every registered repository its profile's
+# `sourceControl` reaches, and reads the Tasks its owner sees within its
+# profile's isolation: no policy lever narrows either.
 # `ceiling` narrows every Task and leaves out what it
 # does not name. Setting this makes `auth.users[].policy` required;
 # `builtInAdmins` names the policy of the admins no entry declares (the
@@ -1533,12 +1534,13 @@ sandboxProfiles:
   #   nodeSelectors              the node pools, `[{label: value}]`, a
   #                              Workspace's `nodeSelector` may pick; empty is
   #                              any. Declared only, for now.
-  #   sourceControl              `[git, pullRequests]`: the backend proxies a
-  #                              sealed profile's tasks may use. Left out, a
-  #                              sealed task reaches none; `sourceControl` in
-  #                              its policies still decides what it writes, and
-  #                              approve, merge, tags and the default branch
-  #                              stay refused. A trusted profile ignores it.
+  #   sourceControl              `[git, pullRequests]`: the only backend proxies
+  #                              the profile's tasks may use; `[]` is none. Left
+  #                              out, a sealed task reaches none and a trusted
+  #                              one every proxy, raw provider APIs included.
+  #                              `sourceControl` in its policies still decides
+  #                              what it writes; for a sealed task approve,
+  #                              merge, tags and the default branch stay refused.
   #                              Both are backend routes, which every zone
   #                              already reaches: no `egress.routes` entry.
   #   extraEgress                NetworkPolicy egress rules: the zone's with

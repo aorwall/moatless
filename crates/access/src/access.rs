@@ -18,6 +18,9 @@ pub struct TaskAccess {
     /// The Sandbox profile it was taken from, for [`crate::explain`].
     pub(crate) profile: Option<String>,
     pub(crate) sealed: Option<Sealed>,
+    /// A Trusted profile's `sourceControl`, the only proxies its tasks reach;
+    /// `None` when the profile leaves the key out (every proxy) or is Sealed.
+    pub(crate) proxies: Option<Vec<SourceControlProxy>>,
     /// Every lever's setting; unrestricted on a value no policy compiled.
     pub(crate) levers: Levers,
     /// Compiled with at least one policy among its sources, so a widest
@@ -64,8 +67,9 @@ pub struct Profile<'a> {
     /// The zone's gateway relays `/proxy/{service}`: its `egress.services`
     /// is not empty.
     pub services: bool,
-    /// The proxies its `sourceControl` lists; read only when `sealed`.
-    pub source_control: &'a [SourceControlProxy],
+    /// The proxies its `sourceControl` lists; `None` when it leaves the key
+    /// out, so a Sealed profile reaches no proxy and a Trusted one every proxy.
+    pub source_control: Option<&'a [SourceControlProxy]>,
 }
 
 impl TaskAccess {
@@ -75,6 +79,7 @@ impl TaskAccess {
         Self {
             profile: None,
             sealed: None,
+            proxies: None,
             levers: Levers::widest(),
             from_policy: false,
         }
@@ -86,15 +91,18 @@ impl TaskAccess {
         let Some(profile) = profile else {
             return Self::open();
         };
+        let listed = profile.source_control.unwrap_or_default();
         Self {
             profile: Some(profile.name.to_string()),
             sealed: profile.sealed.then_some(Sealed {
                 service_proxy: profile.services,
-                git: profile.source_control.contains(&SourceControlProxy::Git),
-                pull_requests: profile
-                    .source_control
-                    .contains(&SourceControlProxy::PullRequests),
+                git: listed.contains(&SourceControlProxy::Git),
+                pull_requests: listed.contains(&SourceControlProxy::PullRequests),
             }),
+            proxies: profile
+                .source_control
+                .filter(|_| !profile.sealed)
+                .map(<[_]>::to_vec),
             levers: Levers::widest(),
             from_policy: false,
         }
@@ -144,6 +152,14 @@ impl TaskAccess {
             .into_iter()
             .filter(|scope| names.contains(scope.as_str()))
             .collect()
+    }
+
+    /// Whether a Trusted task's profile lets it reach `proxy`; a Sealed task's
+    /// proxies are [`crate::decide`]'s sealed arms' to judge.
+    pub fn reaches(&self, proxy: SourceControlProxy) -> bool {
+        self.proxies
+            .as_ref()
+            .is_none_or(|listed| listed.contains(&proxy))
     }
 
     /// Whether its `sourceControl.capabilities` lists `capability`.
@@ -200,6 +216,9 @@ impl TaskAccess {
                 .collect();
                 json!({"serviceProxy": s.service_proxy, "sourceControl": listed})
             }),
+            "sourceControl": self.proxies.as_ref().map(|listed| {
+                listed.iter().map(|p| p.as_str()).collect::<Vec<_>>()
+            }),
             "version": STORED_VERSION,
         })
     }
@@ -226,6 +245,16 @@ impl TaskAccess {
                 pull_requests: stored_lists(sealed, SourceControlProxy::PullRequests),
             }),
         };
+        // A row stored before Trusted profiles listed proxies reaches every one.
+        let proxies = match stored.get("sourceControl") {
+            None | Some(Json::Null) => None,
+            Some(listed) => Some(
+                SourceControlProxy::ALL
+                    .into_iter()
+                    .filter(|&proxy| stored_lists_in(listed, proxy))
+                    .collect(),
+            ),
+        };
         let levers = Levers::from_stored(stored.get("levers").unwrap_or(&Json::Null))?;
         // A row stored before the key reads as open: it widens nothing.
         let from_policy = stored
@@ -235,6 +264,7 @@ impl TaskAccess {
         Ok(TaskAccess {
             profile,
             sealed,
+            proxies,
             levers,
             from_policy,
         })
@@ -246,7 +276,12 @@ impl TaskAccess {
 fn stored_lists(sealed: &Json, proxy: SourceControlProxy) -> bool {
     sealed
         .get("sourceControl")
-        .and_then(Json::as_array)
+        .is_some_and(|listed| stored_lists_in(listed, proxy))
+}
+
+fn stored_lists_in(listed: &Json, proxy: SourceControlProxy) -> bool {
+    listed
+        .as_array()
         .is_some_and(|listed| listed.iter().any(|p| p.as_str() == Some(proxy.as_str())))
 }
 
@@ -260,7 +295,7 @@ mod tests {
             name: "obs",
             sealed: true,
             services: true,
-            source_control: &[SourceControlProxy::Git],
+            source_control: Some(&[SourceControlProxy::Git]),
         }))
     }
 
@@ -271,7 +306,13 @@ mod tests {
         access.levers.set(LeverKey::Services, services);
         let mut compiled = TaskAccess::open();
         compiled.from_policy = true;
-        for access in [TaskAccess::open(), access, compiled] {
+        let trusted = TaskAccess::of_profile(Some(Profile {
+            name: "open-internet",
+            sealed: false,
+            services: false,
+            source_control: Some(&[SourceControlProxy::PullRequests]),
+        }));
+        for access in [TaskAccess::open(), access, compiled, trusted] {
             assert_eq!(TaskAccess::from_stored(&access.to_stored()), Ok(access));
         }
     }
@@ -287,6 +328,34 @@ mod tests {
         assert_eq!(
             read.sealed.map(|s| (s.git, s.pull_requests)),
             Some((false, false))
+        );
+    }
+
+    #[test]
+    fn a_trusted_profile_limits_proxies_only_when_it_lists_them() {
+        let trusted = |source_control| {
+            TaskAccess::of_profile(Some(Profile {
+                name: "open-internet",
+                sealed: false,
+                services: false,
+                source_control,
+            }))
+        };
+        let none = trusted(Some(&[]));
+        let unlisted = trusted(None);
+        for proxy in SourceControlProxy::ALL {
+            assert!(!none.reaches(proxy), "{proxy:?}");
+            assert!(unlisted.reaches(proxy), "{proxy:?}");
+        }
+        let mut stored = none.to_stored();
+        stored
+            .as_object_mut()
+            .expect("object")
+            .remove("sourceControl");
+        let read = TaskAccess::from_stored(&stored).expect("reads");
+        assert!(
+            read.reaches(SourceControlProxy::Git),
+            "a row stored before the key"
         );
     }
 

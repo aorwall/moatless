@@ -845,7 +845,9 @@ the user directory, and the source-control proxies its profile's
 it fetches a registered repository's default branch and the branches it
 pushed, and reads and writes only the pull requests bound to it. It never
 calls a raw provider API, approves, merges, pushes a tag or pushes the default
-branch: a person lands its work.
+branch: a person lands its work. An open task reaches only the proxies its
+profile's `sourceControl` lists, every one when the profile leaves it out, and
+writes only what its policies' `sourceControl.capabilities` list.
 _Avoid_: access profile, permissions
 
 **Lever**:

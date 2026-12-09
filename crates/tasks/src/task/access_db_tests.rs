@@ -16,7 +16,7 @@ fn sealed() -> TaskAccess {
         name: "obs",
         sealed: true,
         services: false,
-        source_control: &[],
+        source_control: Some(&[]),
     }))
 }
 
@@ -472,7 +472,7 @@ fn on_profile(name: &'static str) -> TaskAccess {
         name,
         sealed: true,
         services: false,
-        source_control: &[],
+        source_control: Some(&[]),
     }))
 }
 

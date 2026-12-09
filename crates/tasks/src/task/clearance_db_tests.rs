@@ -208,7 +208,7 @@ async fn seed_isolations(pool: &PgPool) {
             name,
             sealed: true,
             services: false,
-            source_control: &[],
+            source_control: Some(&[]),
         }))
         .to_stored()
     };

@@ -2,6 +2,7 @@
 
 use crate::access::TaskAccess;
 use crate::decide::Lever;
+use crate::operation::SourceControlProxy;
 
 /// One lever's value in a Task access, and its source.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -24,8 +25,14 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         source: source.clone(),
     };
     let Some(sealed) = access.sealed else {
+        let reached = access.proxies.as_ref().map_or("all", |_| {
+            listed(
+                access.reaches(SourceControlProxy::Git),
+                access.reaches(SourceControlProxy::PullRequests),
+            )
+        });
         return vec![
-            row(Lever::SourceControlProxies, "all"),
+            row(Lever::SourceControlProxies, reached),
             row(Lever::ServiceProxies, "all"),
             row(Lever::ThirdPartyModels, "allowed"),
             row(Lever::TaskReads, "Trusted tasks the owner sees"),
@@ -46,12 +53,7 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
     vec![
         row(
             Lever::SourceControlProxies,
-            match (sealed.git, sealed.pull_requests) {
-                (false, false) => "none",
-                (true, false) => "git, as the profile lists",
-                (false, true) => "pull requests, as the profile lists",
-                (true, true) => "git and pull requests, as the profile lists",
-            },
+            listed(sealed.git, sealed.pull_requests),
         ),
         row(
             Lever::ServiceProxies,
@@ -87,6 +89,17 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
     ]
 }
 
+/// The proxies a profile's `sourceControl` lists, which never names a raw
+/// provider API.
+fn listed(git: bool, pull_requests: bool) -> &'static str {
+    match (git, pull_requests) {
+        (false, false) => "none",
+        (true, false) => "git, as the profile lists",
+        (false, true) => "pull requests, as the profile lists",
+        (true, true) => "git and pull requests, as the profile lists",
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -98,7 +111,7 @@ mod tests {
             name: "obs",
             sealed: true,
             services: false,
-            source_control: &[],
+            source_control: Some(&[]),
         }));
         let rows = explain(&access);
         assert!(rows.iter().all(|r| r.source == "profile obs"));
@@ -115,7 +128,7 @@ mod tests {
             name: "obs",
             sealed: true,
             services: false,
-            source_control: &[],
+            source_control: Some(&[]),
         }));
         let rows = explain(&access);
         let value = |lever| rows.iter().find(|r| r.lever == lever).map(|r| r.value);
@@ -126,6 +139,28 @@ mod tests {
         assert_eq!(
             value(Lever::Records),
             Some("reads the users and the repositories")
+        );
+    }
+
+    #[test]
+    fn a_trusted_access_names_the_proxies_its_profile_lists() {
+        let proxies = |source_control| {
+            let access = TaskAccess::of_profile(Some(Profile {
+                name: "open-internet",
+                sealed: false,
+                services: false,
+                source_control,
+            }));
+            explain(&access)
+                .into_iter()
+                .find(|r| r.lever == Lever::SourceControlProxies)
+                .map(|r| r.value)
+        };
+        assert_eq!(proxies(None), Some("all"));
+        assert_eq!(proxies(Some(&[])), Some("none"));
+        assert_eq!(
+            proxies(Some(&[SourceControlProxy::Git])),
+            Some("git, as the profile lists")
         );
     }
 

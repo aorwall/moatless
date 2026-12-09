@@ -253,12 +253,20 @@ pub fn compile<'a>(
         possible
             .iter()
             .filter(|p| p.sealed)
-            .all(|p| p.source_control.contains(&proxy))
+            .all(|p| p.source_control.unwrap_or_default().contains(&proxy))
     };
     let sealed = possible.iter().any(|p| p.sealed).then(|| Sealed {
         service_proxy: possible.iter().any(|p| p.sealed && p.services),
         git: lists(SourceControlProxy::Git),
         pull_requests: lists(SourceControlProxy::PullRequests),
+    });
+    let listing: Vec<&[SourceControlProxy]> =
+        possible.iter().filter_map(|p| p.source_control).collect();
+    let proxies = (sealed.is_none() && !listing.is_empty()).then(|| {
+        SourceControlProxy::ALL
+            .into_iter()
+            .filter(|proxy| listing.iter().all(|listed| listed.contains(proxy)))
+            .collect()
     });
     if sealed.is_some() {
         for key in PLACE_KEYS {
@@ -268,6 +276,7 @@ pub fn compile<'a>(
     Ok(TaskAccess {
         profile: picked.map(|p| p.name.to_string()),
         sealed,
+        proxies,
         levers,
         from_policy: sources.iter().any(|s| s.policy),
     })
@@ -284,19 +293,19 @@ mod tests {
             name: "nonprod",
             sealed: false,
             services: false,
-            source_control: &[],
+            source_control: None,
         },
         Profile {
             name: "reader",
             sealed: false,
             services: false,
-            source_control: &[],
+            source_control: None,
         },
         Profile {
             name: "obs",
             sealed: true,
             services: true,
-            source_control: &[],
+            source_control: Some(&[]),
         },
     ];
 
@@ -431,6 +440,30 @@ mod tests {
         );
         let none = compile(&[], Today::None, facts).expect("compiles");
         assert_eq!(none, TaskAccess::open());
+    }
+
+    #[test]
+    fn a_trusted_access_reaches_only_the_proxies_its_profile_lists() {
+        let open_internet = Profile {
+            name: "open-internet",
+            sealed: false,
+            services: false,
+            source_control: Some(&[]),
+        };
+        let facts = |name: &str| {
+            (name == "open-internet")
+                .then_some(open_internet)
+                .or(facts(name))
+        };
+        let sources = [source("workspace", Some(&["open-internet"]), None)];
+        let access = compile(&sources, Today::Workspace("open-internet"), facts).expect("compiles");
+        assert!(!access.reaches(SourceControlProxy::Git));
+        let nonprod = [source("workspace", Some(&["nonprod"]), None)];
+        let access = compile(&nonprod, Today::Workspace("nonprod"), facts).expect("compiles");
+        assert!(
+            access.reaches(SourceControlProxy::Git),
+            "nonprod lists none"
+        );
     }
 
     #[test]

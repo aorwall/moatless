@@ -1212,7 +1212,7 @@ async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
         name: "obs",
         sealed: true,
         services: false,
-        source_control: &[],
+        source_control: Some(&[]),
     }));
     let expected = sealed.clone();
     tasks

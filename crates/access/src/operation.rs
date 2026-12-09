@@ -112,6 +112,9 @@ pub enum SourceControlProxy {
 }
 
 impl SourceControlProxy {
+    pub const ALL: [SourceControlProxy; 4] =
+        [Self::Git, Self::GitHub, Self::Forgejo, Self::PullRequests];
+
     /// The name a Sandbox profile's `sourceControl` lists it by.
     pub fn as_str(self) -> &'static str {
         match self {

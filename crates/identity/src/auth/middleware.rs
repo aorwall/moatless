@@ -926,14 +926,14 @@ mod tests {
                     name: "p",
                     sealed: true,
                     services: false,
-                    source_control: &[],
+                    source_control: Some(&[]),
                 }))),
                 "sb-open" | "t-trusted" => Ok(TaskAccess::of_profile(None)),
                 "t-same" | "t-other" => Ok(TaskAccess::of_profile(Some(Profile {
                     name: if sandbox_id == "t-same" { "p" } else { "q" },
                     sealed: true,
                     services: false,
-                    source_control: &[],
+                    source_control: Some(&[]),
                 }))),
                 _ => Err(SandboxAccessError::NoSandbox(sandbox_id.to_string())),
             }
