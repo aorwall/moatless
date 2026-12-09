@@ -30,9 +30,10 @@ $FALLBACK_LIMIT are the last resort. Guessing the limit low inflates every "% of
 limit" and invents RAISE verdicts; treating an inherited request as zero
 suppresses every request verdict, which is what most rows inherit.
 
-Requires: GRAFANA_URL (a sandbox's relay), or GRAFANA_WORKSPACE_URL and
-GRAFANA_TOKEN (see .envrc), the
-'moat' CLI, jq. kubectl optional.
+Requires: GRAFANA_URL (or GRAFANA_WORKSPACE_URL) and GRAFANA_TOKEN, the
+'moat' CLI, jq. kubectl optional. In a sandbox GRAFANA_URL is the Grafana host
+reached through the zone's route and GRAFANA_TOKEN is a placeholder the zone
+gateway swaps for the real token; elsewhere see .envrc.
 EOF
 }
 
@@ -48,15 +49,13 @@ while [ $# -gt 0 ]; do
   esac
 done
 
-# The relay behind GRAFANA_URL drops any Authorization header and injects its own.
-GRAFANA_AUTH=()
-if [ -z "${GRAFANA_URL:-}" ]; then
-  [ -n "${GRAFANA_TOKEN:-}" ] || {
-    echo "Neither GRAFANA_URL nor GRAFANA_TOKEN is set — export GRAFANA_TOKEN in .envrc" >&2; exit 1; }
-  [ -n "$GRAFANA" ] || {
-    echo "No Grafana URL — export GRAFANA_WORKSPACE_URL or pass --grafana" >&2; exit 1; }
-  GRAFANA_AUTH=(-H "Authorization: Bearer $GRAFANA_TOKEN")
-fi
+# In a sandbox GRAFANA_TOKEN is a placeholder the zone gateway swaps for the real
+# token, so the header is sent in both cases.
+[ -n "${GRAFANA_TOKEN:-}" ] || {
+  echo "GRAFANA_TOKEN is not set — a sandbox gets it from its zone; elsewhere export it from .envrc" >&2; exit 1; }
+[ -n "$GRAFANA" ] || {
+  echo "No Grafana URL — export GRAFANA_URL or GRAFANA_WORKSPACE_URL, or pass --grafana" >&2; exit 1; }
+GRAFANA_AUTH=(-H "Authorization: Bearer $GRAFANA_TOKEN")
 command -v jq >/dev/null || { echo "jq not found" >&2; exit 1; }
 
 # The CLI may be on PATH or built locally in the moatless checkout.

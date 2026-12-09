@@ -13,19 +13,25 @@ Ad-hoc queries for digging past what `scripts/workspace-report.sh` reports.
 
 ## Grafana wrapper
 
-Everything below assumes this helper. In a sandbox `GRAFANA_URL` is the relay,
-which injects the credential, so send no `Authorization` header. On a laptop,
-set `G` to the workspace URL and add `-H "Authorization: Bearer $GRAFANA_TOKEN"`
-with the token from `.envrc`.
+Everything below assumes this helper. In a sandbox `GRAFANA_URL` is the
+deployment's Grafana host, reached through the zone's Grafana route, and
+`GRAFANA_TOKEN` is a placeholder the zone gateway swaps for the real token. Send
+it as `Authorization: Bearer $GRAFANA_TOKEN` and never print it. On a laptop,
+use the real token from `.envrc`.
+
+The gateway swaps it only on the paths the zone allows: the per-UID query paths
+of `prometheus`, `loki` and `tempo`, plus settings, search, dashboards and
+`/api/datasources/uid`. `GET /api/datasources` (the list) and `/api/ds/query`
+answer 401. Prod datasources are reachable only from a prod-observability task.
 
 ```bash
 G=$GRAFANA_URL
-q() { curl -s -G "$G/api/datasources/proxy/uid/prometheus/api/v1/query" \
+q() { curl -s -G -H "Authorization: Bearer $GRAFANA_TOKEN" "$G/api/datasources/proxy/uid/prometheus/api/v1/query" \
         --data-urlencode "query=$1"; }
 ```
 
 The datasource proxy returns native Prometheus JSON, which is far easier to
-parse than Grafana's `/api/ds/query` frame format. Use `query_range` with
+parse than Grafana's `/api/ds/query` frame format, which the zone refuses. Use `query_range` with
 `start`/`end`/`step` for trends.
 
 Check how much history a metric actually has before trusting a `[24h]` window —

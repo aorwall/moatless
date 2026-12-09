@@ -5,33 +5,37 @@ and namespace from the Loop's deployment values, and filter every query on that
 namespace: the same datasources can carry other products and environments.
 
 ```bash
-: "${GRAFANA_URL:?GRAFANA_URL is not set in this sandbox; say so in the alert thread}"
+: "${GRAFANA_URL:?GRAFANA_URL is not set in this sandbox; say so in the alert thread}" \
+  "${GRAFANA_TOKEN:?GRAFANA_TOKEN is not set in this sandbox; say so in the alert thread}"
 G=$GRAFANA_URL
+AUTH=(-H "Authorization: Bearer $GRAFANA_TOKEN")
 NS=<namespace> PROM=<prometheus-uid> LOKI=<loki-uid>
 ```
 
-`GRAFANA_URL` is the pod's relay to the `grafana` service proxy
-(`http://127.0.0.1:7781/grafana`). The backend drops any `Authorization` header
-and injects the Grafana credential itself, so send none. Never call the Grafana
-workspace URL directly or send `GRAFANA_TOKEN`: a brokered sandbox holds only a
-placeholder, and the direct call returns 401.
+`GRAFANA_URL` is the deployment's Grafana host, reached through the zone's
+Grafana route. `GRAFANA_TOKEN` is a placeholder the zone gateway swaps for the
+real token on the paths the zone allows; send it as shown and never print it.
+Those paths are the per-UID query paths of `prometheus`, `loki` and `tempo`,
+plus settings, search, dashboards and `/api/datasources/uid`. `GET
+/api/datasources` (the list) and `/api/ds/query` answer 401, so take uids from
+the deployment values. Prod datasources are reachable only from a prod
+observability task.
 
-If `GRAFANA_URL` is unset, this Workspace does not have the `grafana` service
-on. Investigate with `kubectl -n "$NS"` only, and say in the reply that
-metrics were not available. From the relay, a 403 means the service is off or
-its rules refuse that path, and a 424 that the run-as user has no
-`GRAFANA_TOKEN` secret for the backend to inject.
+If `GRAFANA_URL` or `GRAFANA_TOKEN` is unset, this task's zone has no Grafana
+route. Investigate with `kubectl -n "$NS"` only, and say in the reply that
+metrics were not available. A 401 on an allowed query path means the zone does
+not cover that datasource.
 
 ## Prometheus
 
 ```bash
 # Instant value
-curl -s -G "$G/api/datasources/proxy/uid/$PROM/api/v1/query" \
+curl -s -G "${AUTH[@]}" "$G/api/datasources/proxy/uid/$PROM/api/v1/query" \
   --data-urlencode "query=max by (pod) (moatless_database_pool_connections{namespace=\"$NS\",state=\"in_use\"})" \
   | jq -r '.data.result[] | "\(.metric.pod)  \(.value[1])"'
 
 # Range: the last hour at 1-minute steps
-curl -s -G "$G/api/datasources/proxy/uid/$PROM/api/v1/query_range" \
+curl -s -G "${AUTH[@]}" "$G/api/datasources/proxy/uid/$PROM/api/v1/query_range" \
   --data-urlencode "query=max by (pod) (container_memory_working_set_bytes{namespace=\"$NS\",container=\"backend\"}) / 1048576" \
   --data-urlencode "start=$(( $(date +%s) - 3600 ))" --data-urlencode "end=$(date +%s)" \
   --data-urlencode step=60 \
@@ -41,7 +45,7 @@ curl -s -G "$G/api/datasources/proxy/uid/$PROM/api/v1/query_range" \
 ## Loki
 
 ```bash
-curl -s -G "$G/api/datasources/proxy/uid/$LOKI/loki/api/v1/query_range" \
+curl -s -G "${AUTH[@]}" "$G/api/datasources/proxy/uid/$LOKI/loki/api/v1/query_range" \
   --data-urlencode "query={namespace=\"$NS\", service_name=\"moatless\", log_level=\"ERROR\"}" \
   --data-urlencode "start=$(( $(date +%s) - 3600 ))000000000" --data-urlencode "end=$(date +%s)000000000" \
   --data-urlencode limit=50 --data-urlencode direction=backward \
@@ -55,11 +59,8 @@ curl -s -G "$G/api/datasources/proxy/uid/$LOKI/loki/api/v1/query_range" \
 
 ## Alert state
 
-```bash
-curl -s "$G/api/prometheus/grafana/api/v1/rules" \
-  | jq -r '.data.groups[] | select(.name | test("Moatless")) | .rules[]
-           | select(.state != "inactive") | "\(.state)\t\(.name)"'
-```
+The zone does not allow Grafana's alert-rules API. Take the alert's state from
+the envelope, and confirm it by querying the metric the rule watches.
 
 Loki keeps about 7 days and Prometheus about 31. An empty result outside that
 window says nothing.
