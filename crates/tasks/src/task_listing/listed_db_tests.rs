@@ -490,12 +490,13 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
         task.status = TaskStatus::Closed;
         seed_task(&pool, &task).await.expect("seed task");
     }
-    // About 1.5 kB of incompressible prompt keeps each row inline, so the heap
-    // is a hundred pages against the index's few. Under ~2 kB TOAST moves the
-    // text out, the heap shrinks to 39 pages and a `Seq Scan` costs less.
+    // About 1.1 kB of prompt keeps each row inline, just under the ~2 kB TOAST
+    // threshold with the stored access, so the heap is 150 pages against the
+    // index's few. Past it TOAST moves the text out, the heap shrinks below
+    // 90 pages and a `Seq Scan` costs less: shrink this when the access grows.
     sqlx::query(
         "UPDATE tasks SET description = (SELECT string_agg(md5(task_id || n), '')
-                                         FROM generate_series(1, 46) n),
+                                         FROM generate_series(1, 34) n),
                           updated_at = now() - substring(task_id FROM 10)::int * interval '1 minute'",
     )
     .execute(&pool)
@@ -518,7 +519,7 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
         &[TaskStatus::Closed],
         super::listed_dao::Enforced {
             reach: false,
-            breadth: false,
+            isolation: false,
         },
         false,
         None,
@@ -592,7 +593,7 @@ fn task_scans(node: &serde_json::Value, scans: &mut Vec<String>) {
 }
 
 #[sqlx::test]
-async fn an_enforced_reach_narrows_the_followed_listing(pool: PgPool) {
+async fn an_enforced_clearance_narrows_the_followed_listing_to_its_isolation(pool: PgPool) {
     use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
 
     let repo = make_repository_row("repo-1", USER_1);
@@ -609,13 +610,19 @@ async fn an_enforced_reach_narrows_the_followed_listing(pool: PgPool) {
         .execute(&pool)
         .await
         .expect("follow every task");
+    sqlx::query(
+        "UPDATE tasks SET access = '{\"profile\": \"prod\", \"sealed\": {}}' \
+         WHERE task_id = 'unreached'",
+    )
+    .execute(&pool)
+    .await
+    .expect("seal the unreached task");
     let sandbox = |enforced| {
         ScopeContext::user(USER_1.to_string()).with_clearance(Clearance::Sandbox(
             SandboxClearance {
                 sandbox_id: "reached".to_string(),
                 isolation: Isolation::Trusted,
                 reach: Some(["reached".to_string()].into_iter().collect()),
-                breadth: moatless_types::access_control::Breadth::Reach,
                 feedback_read: false,
                 enforced,
             },

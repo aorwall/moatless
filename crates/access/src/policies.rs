@@ -359,8 +359,8 @@ mod tests {
             ("grafana".into(), "member".into())
         );
         assert_eq!(
-            row(&policies, "member", "tasks.read"),
-            ("task".into(), "unset: narrowest".into())
+            row(&policies, "member", "audience.read"),
+            ("owner".into(), "unset: narrowest".into())
         );
         assert_eq!(
             row(&policies, "member", "budget.turnMinutes"),
@@ -435,8 +435,8 @@ mod tests {
         let policies = Policies::new(Declared::default(), compat, known()).expect("loads");
         let name = format!("{COMPATIBILITY_PREFIX}workspace:obs");
         assert_eq!(
-            row(&policies, &name, "tasks.read"),
-            ("any".into(), "unset: unrestricted".into())
+            row(&policies, &name, "audience.read"),
+            ("team".into(), "unset: unrestricted".into())
         );
     }
 
@@ -557,7 +557,7 @@ mod tests {
         let rows = policies.ceiling().rows();
         let depth = rows.iter().find(|r| r.lever == "delegate.depth");
         assert_eq!(depth.map(|r| r.value.as_str()), Some("3"));
-        let read = rows.iter().find(|r| r.lever == "tasks.read");
-        assert_eq!(read.map(|r| r.value.as_str()), Some("any"));
+        let read = rows.iter().find(|r| r.lever == "audience.read");
+        assert_eq!(read.map(|r| r.value.as_str()), Some("team"));
     }
 }

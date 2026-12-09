@@ -16,7 +16,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 /// One lever of an explained policy.
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, utoipa::ToSchema)]
 pub struct PolicyLever {
-    /// The lever's path, as Helm writes it: `tasks.read`, `budget.cpu`.
+    /// The lever's path, as Helm writes it: `audience.read`, `budget.cpu`.
     pub lever: String,
     pub value: String,
     /// The policy that set it, or `unset: narrowest` / `unset: unrestricted`.
@@ -118,7 +118,7 @@ mod tests {
         let Json(found) = explain("compatibility:role:user")
             .await
             .expect("the role policy is always defined");
-        let read = found.levers.iter().find(|l| l.lever == "tasks.read");
+        let read = found.levers.iter().find(|l| l.lever == "audience.read");
         assert_eq!(read.map(|l| l.source.as_str()), Some("unset: unrestricted"));
 
         let missing = explain("member").await;

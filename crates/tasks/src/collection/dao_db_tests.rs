@@ -100,11 +100,7 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
         .await
         .unwrap();
     let listed = records
-        .list_collections(
-            "loop",
-            "loop-1",
-            &crate::record_access::Reader::of(Clearance::Unnarrowed),
-        )
+        .list_collections("loop", "loop-1", &Clearance::Unnarrowed)
         .await
         .unwrap();
     assert_eq!(listed.len(), 1);
@@ -117,12 +113,11 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
         sandbox_id: "sbx".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
-        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced: true,
     });
     let hidden = records
-        .list_collections("loop", "loop-1", &crate::record_access::Reader::of(sandbox))
+        .list_collections("loop", "loop-1", &sandbox)
         .await
         .unwrap();
     assert_eq!(

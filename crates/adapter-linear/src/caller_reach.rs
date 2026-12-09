@@ -10,6 +10,7 @@ use moatless_access::{Names, Operation, Place};
 use moatless_adapter_model::loops::LoopReader;
 use moatless_core::decision_log::SandboxCaller;
 use moatless_loops::bindings::operations::Bindings;
+use moatless_ports::task::TaskReader;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::AdapterConnection;
 use moatless_types::loops::SubscriptionMatch;
@@ -199,6 +200,7 @@ impl LinearCaller {
         &self,
         ctx: &ScopeContext,
         bindings: &Bindings,
+        reader: &dyn TaskReader,
         issue_uuid: &str,
     ) -> bool {
         if self.sandbox.is_none() {
@@ -217,7 +219,25 @@ impl LinearCaller {
             .map(|b| b.task_id.as_str())
             .collect();
         let tasks: Vec<&str> = tasks.into_iter().collect();
-        moatless_core::clearance::reads_a_bound_task(ctx, "linear_issue", issue_uuid, &tasks)
+        let enforced = moatless_core::clearance::enforced(ctx);
+        let mut reads_one = false;
+        for task_id in &tasks {
+            match reader.may_access(task_id, &enforced).await {
+                Ok(true) => {
+                    reads_one = true;
+                    break;
+                }
+                Ok(false) => {}
+                Err(error) => warn!(%error, task_id, "Linear reach: could not read a bound task"),
+            }
+        }
+        moatless_core::clearance::reads_a_bound_task(
+            ctx,
+            "linear_issue",
+            issue_uuid,
+            &tasks,
+            reads_one,
+        )
     }
 
     /// Wraps the free text of `value`, a Linear response, for a Sealed caller.

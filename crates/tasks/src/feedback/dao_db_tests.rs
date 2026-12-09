@@ -464,7 +464,6 @@ fn sandbox(isolation: Isolation) -> ScopeContext {
         sandbox_id: "sbx-a".to_string(),
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-a".to_string()])),
-        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: true,
         enforced: true,
     }))
@@ -477,9 +476,7 @@ fn prod() -> Isolation {
 }
 
 #[sqlx::test]
-async fn a_sandbox_lists_trusted_feedback_and_sealed_feedback_from_its_reach_or_a_person(
-    pool: PgPool,
-) {
+async fn a_sandbox_lists_trusted_feedback_and_sealed_feedback_on_its_profile(pool: PgPool) {
     seed_task(&pool, "task-a", "repo-1", KEEP_FIXTURE_WORKSPACE).await;
     seed_task(&pool, "task-b", "repo-2", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool.clone());
@@ -523,9 +520,10 @@ async fn a_sandbox_lists_trusted_feedback_and_sealed_feedback_from_its_reach_or_
             vec![
                 "fb-a-sealed".to_string(),
                 "fb-b-person".to_string(),
+                "fb-b-sealed".to_string(),
                 "fb-b-trusted".to_string()
             ],
-            3
+            4
         )
     );
     assert_eq!(
@@ -547,7 +545,6 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
         sandbox_id: "sbx-parent".to_string(),
         isolation: prod(),
         reach: Some(std::sync::Arc::from(vec!["task-parent".to_string()])),
-        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: true,
         enforced: true,
     }));
@@ -566,7 +563,6 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
                 "task-child".to_string(),
                 "task-parent".to_string(),
             ])),
-            breadth: moatless_types::access_control::Breadth::Reach,
             feedback_read: true,
             enforced: true,
         }))

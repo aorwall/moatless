@@ -92,7 +92,7 @@ pub(crate) async fn buckets(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
-        .bind(viewer.clearance.enforced_breadth())
+        .bind(viewer.clearance.enforced_isolation())
         .fetch_all(pool)
         .await?;
 

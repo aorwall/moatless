@@ -17,7 +17,7 @@ pub struct PolicyBody {
 
 impl PolicyBody {
     /// Parse a policy body: lever keys, each either at the top level
-    /// (`services`) or under its group (`tasks: {read}`).
+    /// (`services`) or under its group (`budget: {cpu}`).
     pub fn parse(json: &Json) -> Result<PolicyBody, PolicyError> {
         let Json::Object(entries) = json else {
             return Err(PolicyError::NotABody);
@@ -180,13 +180,13 @@ mod tests {
     fn a_lever_is_set_at_the_top_level_or_under_its_group() {
         let body = PolicyBody::parse(&json!({
             "services": ["grafana"],
-            "tasks": {"read": "tree"},
+            "audience": {"read": "team"},
             "sourceControl": {"capabilities": ["push"]},
         }))
         .expect("parses");
         assert!(body.lever(LeverKey::Services).is_some());
-        assert!(body.lever(LeverKey::TasksRead).is_some());
-        assert!(body.lever(LeverKey::TasksWrite).is_none());
+        assert!(body.lever(LeverKey::AudienceRead).is_some());
+        assert!(body.lever(LeverKey::AudienceDrive).is_none());
         assert!(body.lever(LeverKey::Capabilities).is_some());
     }
 
@@ -203,8 +203,8 @@ mod tests {
 
     #[test]
     fn a_dotted_key_is_not_a_lever() {
-        let body = PolicyBody::parse(&json!({"tasks.read": "tree"}));
-        assert_eq!(body, Err(PolicyError::UnknownLever("tasks.read".into())));
+        let body = PolicyBody::parse(&json!({"audience.read": "team"}));
+        assert_eq!(body, Err(PolicyError::UnknownLever("audience.read".into())));
     }
 
     #[test]
@@ -223,6 +223,24 @@ mod tests {
         }
         assert!(PolicyBody::parse(&json!({"secrets": ["global"]})).is_err());
         assert!(PolicyBody::parse(&json!({"secrets": "plain"})).is_err());
+    }
+
+    #[test]
+    fn a_removed_lever_is_refused_like_any_unknown_key() {
+        for (body, path) in [
+            (json!({"tasks": {"read": "tree"}}), "tasks"),
+            (json!({"tasks": {"write": "task"}}), "tasks"),
+            (
+                json!({"sourceControl": {"repositories": "registered"}}),
+                "sourceControl.repositories",
+            ),
+        ] {
+            assert_eq!(
+                PolicyBody::parse(&body),
+                Err(PolicyError::UnknownLever(path.into())),
+                "{body}"
+            );
+        }
     }
 
     #[test]

@@ -125,7 +125,7 @@ pub(crate) async fn search(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
-        .bind(viewer.clearance.enforced_breadth())
+        .bind(viewer.clearance.enforced_isolation())
         .bind(format!("%{}%", escape_like(query)))
         .bind(limit)
         .fetch_all(&mut *tx)
@@ -138,7 +138,5 @@ pub(crate) async fn search(
     }
     let rows = result?;
     tx.commit().await?;
-    let ids: Vec<&str> = rows.iter().map(|m| m.task_id.as_str()).collect();
-    moatless_core::clearance::log_unreached(viewer, "task_search", &ids);
     Ok(rows)
 }

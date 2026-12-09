@@ -114,10 +114,10 @@ async fn matching(
             &prefixes,
             changed,
             (MAX_PRELOAD_ENTRIES + 1) as i64,
-            &crate::record_access::Reader::through(reader, task),
+            &reader.clearance,
         )
         .await?;
-    Ok(super::service::cleared(reader, task, rows))
+    Ok(super::service::cleared(reader, rows))
 }
 
 /// `key*` patterns become prefixes; the rest are exact keys.

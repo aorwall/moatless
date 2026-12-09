@@ -1,9 +1,10 @@
 //! The data gate: which rows a Sandbox caller reads.
 //!
-//! A Task query narrows a Sandbox to its reach in SQL through
-//! [`crate::db::access_control::access_filter`]; a record read passes each row
-//! through a [`RecordGate`]. While a Sandbox's clearance is not enforced, both
-//! read every row and log, once per call, the rows they would hide.
+//! A Sandbox reads the Tasks its owner sees, within its isolation, and writes
+//! its own and their descendants: its reach. A Task query narrows it in SQL
+//! through [`crate::db::access_control::access_filter`]; a record read passes
+//! each row through a [`RecordGate`], by isolation alone. While a Sandbox's
+//! clearance is not enforced, both read every row and log what they would hide.
 
 use std::sync::Arc;
 
@@ -11,7 +12,7 @@ use moatless_access::{DECISION_LOG, LeverKey, TaskAccess};
 
 use crate::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_types::access_control::{
-    Breadth, Clearance, Isolation, RecordLabel, SandboxClearance, ScopeContext, UNRESOLVED_PROFILE,
+    Clearance, Isolation, RecordLabel, SandboxClearance, ScopeContext, UNRESOLVED_PROFILE,
 };
 
 /// Whether the data gate hides what it refuses. False for the log-only
@@ -21,29 +22,26 @@ pub const ENFORCED: bool = false;
 /// How many hidden row ids one decision-log line names.
 const SAMPLES: usize = 5;
 
-/// The clearance of the Sandbox `sandbox_id`, whose Tasks are `members`, in
-/// the Workspace `workspace_id`; when unread, no reach or no breadth.
-///
-/// `access` is `None` when it could not be read: the Sandbox is then
-/// [`Isolation::Unknown`], deliberately rather than Trusted, so it reads no
-/// Sealed row and no other Sandbox reads what it writes.
+/// The clearance of the Sandbox `sandbox_id`, whose Tasks and their
+/// descendants are `members`. An unread `access` is [`Isolation::Unknown`],
+/// deliberately rather than Trusted: it then reads no Task past its reach and
+/// no Sealed row, and no other Sandbox reads what it writes.
 pub fn of_sandbox(
     sandbox_id: &str,
     access: Option<&TaskAccess>,
     members: Option<Vec<String>>,
-    workspace_id: Option<String>,
 ) -> Clearance {
-    let breadth = match access.map(|access| level(access, LeverKey::TasksRead)) {
-        Some("any") => Breadth::Any,
-        Some("workspace") => workspace_id.map_or(Breadth::Reach, Breadth::Workspace),
-        _ => Breadth::Reach,
-    };
     Clearance::Sandbox(SandboxClearance {
         sandbox_id: sandbox_id.to_string(),
         isolation: access.map_or(Isolation::Unknown, isolation_of),
         reach: members.map(Arc::from),
-        breadth,
-        feedback_read: access.is_some_and(|access| level(access, LeverKey::FeedbackRead) == "true"),
+        feedback_read: access.is_some_and(|access| {
+            access
+                .levers()
+                .get(LeverKey::FeedbackRead)
+                .level_name(LeverKey::FeedbackRead)
+                == Some("true")
+        }),
         enforced: ENFORCED,
     })
 }
@@ -63,12 +61,6 @@ pub fn isolation_of(access: &TaskAccess) -> Isolation {
     }
 }
 
-/// The name `access` sets on the level lever `key`; a lever it omits reads
-/// as its narrowest.
-fn level(access: &TaskAccess, key: LeverKey) -> &'static str {
-    access.levers().get(key).level_name(key).unwrap_or_default()
-}
-
 /// The clearance of the Sandbox `sandbox_id`, read through `reader`. A failed
 /// read narrows it, as [`of_sandbox`] says; a failed reach read also writes
 /// one `reach_unavailable` decision-log line.
@@ -80,23 +72,8 @@ pub async fn read(reader: &dyn SandboxAccessReader, sandbox_id: &str) -> Clearan
             |error| tracing::warn!(%error, sandbox_id, "Could not read the sandbox's Task access"),
         )
         .ok();
-    let tasks_read = access
-        .as_ref()
-        .map_or("task", |access| level(access, LeverKey::TasksRead));
-    let tree = tasks_read != "task";
-    let workspace_id = if tasks_read == "workspace" {
-        reader
-            .workspace(sandbox_id)
-            .await
-            .inspect_err(
-                |error| tracing::warn!(%error, sandbox_id, "Could not read the sandbox's Workspace"),
-            )
-            .ok()
-    } else {
-        None
-    };
     let members = reader
-        .members(sandbox_id, tree)
+        .members(sandbox_id, true)
         .await
         .inspect_err(|error| {
             tracing::warn!(
@@ -107,11 +84,11 @@ pub async fn read(reader: &dyn SandboxAccessReader, sandbox_id: &str) -> Clearan
                 cause = if timed_out(error) { "statement_timeout" } else { "error" },
                 enforced = ENFORCED,
                 %error,
-                "Task access decision: the Sandbox's reach could not be read, so it reads no row"
+                "Task access decision: the Sandbox's reach could not be read, so it writes no Task"
             );
         })
         .ok();
-    of_sandbox(sandbox_id, access.as_ref(), members, workspace_id)
+    of_sandbox(sandbox_id, access.as_ref(), members)
 }
 
 fn timed_out(error: &SandboxAccessError) -> bool {
@@ -137,7 +114,6 @@ pub fn admits(ctx: &ScopeContext, record: &'static str, id: &str, label: RecordL
 pub struct RecordGate<'a> {
     sandbox: Option<&'a SandboxClearance>,
     record: &'static str,
-    loop_of: Option<&'a str>,
     hidden: usize,
     samples: Vec<String>,
 }
@@ -151,36 +127,21 @@ impl<'a> RecordGate<'a> {
         Self {
             sandbox,
             record,
-            loop_of: None,
             hidden: 0,
             samples: Vec::new(),
         }
     }
 
-    /// The same gate over rows in the Loop scope of the Task `task_id`, or
-    /// in another scope when `None`. Every run of a Loop on one profile then
-    /// reads the Sealed rows the others wrote there, once `task_id` is in
-    /// the caller's reach.
-    #[must_use]
-    pub fn in_loop_of(mut self, task_id: Option<&'a str>) -> Self {
-        self.loop_of = task_id;
-        self
-    }
-
     /// Whether the caller reads the row `id`, labelled `label`.
     ///
     /// A Sandbox reads a Trusted row, and a Sealed one only from the same
-    /// profile and, when a Task wrote it, with that Task in its reach or the
-    /// row in its own Loop's scope ([`Self::in_loop_of`]). While clearance
-    /// only logs, it admits the row anyway.
+    /// profile, whoever wrote it. While clearance only logs, it admits the
+    /// row anyway.
     pub fn admits(&mut self, id: &str, label: RecordLabel<'_>) -> bool {
         let Some(sandbox) = self.sandbox else {
             return true;
         };
-        if sandbox.reach.is_none() {
-            return !sandbox.enforced;
-        }
-        if reads(sandbox, label, self.loop_of) {
+        if reads(&sandbox.isolation, label) {
             return true;
         }
         self.hidden += 1;
@@ -194,23 +155,22 @@ impl<'a> RecordGate<'a> {
 impl Drop for RecordGate<'_> {
     fn drop(&mut self) {
         if let Some(sandbox) = self.sandbox.filter(|_| self.hidden > 0) {
-            hidden(sandbox, self.record, self.hidden, &self.samples);
+            hidden(
+                sandbox,
+                self.record,
+                self.hidden,
+                &self.samples,
+                "TaskReads",
+            );
         }
     }
 }
 
-fn reads(sandbox: &SandboxClearance, label: RecordLabel<'_>, loop_of: Option<&str>) -> bool {
-    let Some(reach) = &sandbox.reach else {
-        return false;
-    };
-    let reached = |task: &str| reach.iter().any(|t| t == task);
-    match (label.sealed_profile, &sandbox.isolation) {
+fn reads(isolation: &Isolation, label: RecordLabel<'_>) -> bool {
+    match (label.sealed_profile, isolation) {
         (None, _) => true,
         (Some(UNRESOLVED_PROFILE), _) => false,
-        (Some(row), Isolation::Sealed { profile }) => {
-            row == profile
-                && (label.writer_task_id.is_none_or(reached) || loop_of.is_some_and(reached))
-        }
+        (Some(row), Isolation::Sealed { profile }) => row == profile,
         (Some(_), Isolation::Trusted | Isolation::Unknown) => false,
     }
 }
@@ -249,18 +209,15 @@ pub fn posting_to(ctx: &ScopeContext, task_id: &str) -> ScopeContext {
 }
 
 /// Logs, in one line, the `task_ids` a log-only Sandbox's reach would have
-/// hidden from the Task `query` it just ran.
+/// kept the Task write `query` it just ran from.
 ///
-/// Does nothing for any other caller, for one whose reach is unavailable,
-/// which [`read`] logged, or for one with a [`Breadth`], whose rows past its
-/// reach this cannot tell apart from those its breadth reads.
+/// Does nothing for any other caller, or for one whose reach is unavailable,
+/// which [`read`] logged. Only a write: a read past the reach is decided by
+/// isolation, which Task ids alone do not show.
 pub fn log_unreached(ctx: &ScopeContext, query: &'static str, task_ids: &[&str]) {
     let Some(sandbox) = ctx.clearance.logged() else {
         return;
     };
-    if sandbox.breadth != Breadth::Reach {
-        return;
-    }
     let Some(reach) = &sandbox.reach else {
         return;
     };
@@ -275,28 +232,39 @@ pub fn log_unreached(ctx: &ScopeContext, query: &'static str, task_ids: &[&str])
             .take(SAMPLES)
             .map(|id| (*id).to_string())
             .collect();
-        hidden(sandbox, query, unreached.len(), &samples);
+        hidden(sandbox, query, unreached.len(), &samples, "TaskWrites");
     }
 }
 
-/// Whether `ctx` reads the `record` `id` that `task_ids` are bound to.
+/// `ctx` as the data gate reads it once it enforces, to ask a scoped query
+/// what a log-only read would hide.
+pub fn enforced(ctx: &ScopeContext) -> ScopeContext {
+    let Clearance::Sandbox(sandbox) = &ctx.clearance else {
+        return ctx.clone();
+    };
+    let clearance = Clearance::Sandbox(SandboxClearance {
+        enforced: true,
+        ..sandbox.clone()
+    });
+    ctx.clone().with_clearance(clearance)
+}
+
+/// Whether `ctx` reads the `record` `id` that `task_ids` are bound to;
+/// `reads_one` is whether [`enforced`] `ctx` reads one of them as a Task.
 ///
-/// A Sandbox must have one of them in its reach, as a Task read does. An
-/// unbound record, and a person, read it. Logs a refusal; refuses only while
-/// clearance is enforced.
+/// An unbound record, and a person, read it. Logs a refusal; refuses only
+/// while clearance is enforced.
 pub fn reads_a_bound_task(
     ctx: &ScopeContext,
     record: &'static str,
     id: &str,
     task_ids: &[&str],
+    reads_one: bool,
 ) -> bool {
     let Clearance::Sandbox(sandbox) = &ctx.clearance else {
         return true;
     };
-    let Some(reach) = &sandbox.reach else {
-        return !sandbox.enforced;
-    };
-    if task_ids.is_empty() || task_ids.iter().any(|t| reach.iter().any(|r| r == t)) {
+    if task_ids.is_empty() || reads_one {
         return true;
     }
     tracing::warn!(
@@ -362,7 +330,13 @@ pub fn refuses(ctx: &ScopeContext, right: Right, target: &str) -> bool {
 /// Writes the decision-log line for the `count` `record` rows, sampled by
 /// `samples`, that `sandbox`'s clearance hides, or would hide while it only
 /// logs.
-fn hidden(sandbox: &SandboxClearance, record: &'static str, count: usize, samples: &[String]) {
+fn hidden(
+    sandbox: &SandboxClearance,
+    record: &'static str,
+    count: usize,
+    samples: &[String],
+    lever: &'static str,
+) {
     tracing::warn!(
         target: DECISION_LOG,
         gate = "data",
@@ -373,8 +347,8 @@ fn hidden(sandbox: &SandboxClearance, record: &'static str, count: usize, sample
         record_ids = ?samples,
         verdict = "refuse",
         enforced = sandbox.enforced,
-        lever = "TaskReads",
-        "Task access decision: clearance does not cover the writer"
+        lever,
+        "Task access decision: clearance does not cover the row"
     );
 }
 
@@ -387,27 +361,46 @@ mod tests {
             sandbox_id: "sbx".to_string(),
             isolation,
             reach: Some(Arc::from(vec!["own".to_string()])),
-            breadth: Breadth::Reach,
             feedback_read: false,
             enforced,
         }))
     }
 
     #[test]
-    fn a_record_bound_to_no_task_the_caller_reaches_is_refused_only_when_enforced() {
-        let read = |enforced, bound: &[&str]| {
-            reads_a_bound_task(&sandbox(sealed("p"), enforced), "linear_issue", "i1", bound)
+    fn a_record_bound_to_no_task_the_caller_reads_is_refused_only_when_enforced() {
+        let read = |enforced, bound: &[&str], reads_one| {
+            let ctx = sandbox(sealed("p"), enforced);
+            reads_a_bound_task(&ctx, "linear_issue", "i1", bound, reads_one)
         };
-        assert!(read(true, &[]), "an unbound record follows the levers");
-        assert!(read(true, &["other", "own"]));
-        assert!(!read(true, &["other"]));
-        assert!(read(false, &["other"]), "log-only admits it");
+        assert!(
+            read(true, &[], false),
+            "an unbound record follows the levers"
+        );
+        assert!(read(true, &["other"], true));
+        assert!(!read(true, &["other"], false));
+        assert!(read(false, &["other"], false), "log-only admits it");
+        let person = ScopeContext::user("person");
         assert!(reads_a_bound_task(
-            &ScopeContext::user("person"),
+            &person,
             "linear_issue",
             "i1",
-            &["other"]
+            &["other"],
+            false
         ));
+    }
+
+    #[test]
+    fn the_enforced_context_keeps_the_sandbox_and_drops_the_admin_role() {
+        let mut ctx = sandbox(sealed("p"), false);
+        ctx.is_admin = true;
+        let enforced = enforced(&ctx);
+        assert_eq!(
+            enforced.clearance.enforced_reach(),
+            Some(&["own".to_string()][..])
+        );
+        assert!(!enforced.is_admin);
+        let person = ScopeContext::admin("someone");
+        assert!(super::enforced(&person).is_admin);
     }
 
     fn sealed(profile: &str) -> Isolation {
@@ -429,7 +422,6 @@ mod tests {
             "sbx",
             Some(&TaskAccess::open()),
             Some(vec!["t1".to_string()]),
-            None,
         );
         let Clearance::Sandbox(open) = open else {
             panic!("a sandbox clearance")
@@ -443,7 +435,7 @@ mod tests {
         let unnamed = TaskAccess::from_stored(&stored).expect("a stored access");
         assert_eq!(unnamed.sealed_profile(), Some(""));
         assert_eq!(isolation_of(&unnamed), Isolation::Unknown);
-        let Clearance::Sandbox(unread) = of_sandbox("sbx", None, None, None) else {
+        let Clearance::Sandbox(unread) = of_sandbox("sbx", None, None) else {
             panic!("a sandbox clearance")
         };
         assert_eq!(unread.isolation, Isolation::Unknown);
@@ -484,13 +476,6 @@ mod tests {
         ) -> Result<Option<String>, crate::http_auth::SandboxAccessError> {
             Ok(None)
         }
-
-        async fn workspace(
-            &self,
-            _sandbox_id: &str,
-        ) -> Result<String, crate::http_auth::SandboxAccessError> {
-            Ok("ws".to_string())
-        }
     }
 
     async fn levered(levers: serde_json::Value) -> (SandboxClearance, bool) {
@@ -510,45 +495,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn the_tasks_read_and_feedback_read_levers_widen_a_sandbox_clearance() {
+    async fn a_sandbox_reaches_its_tree_and_feedback_read_grants_the_right() {
         let (narrow, tree) = levered(serde_json::json!({})).await;
-        assert!(!tree, "a missing tasks.read reads as task");
+        assert!(tree, "the reach always holds the descendants");
         assert!(
             !narrow.feedback_read,
             "a missing feedback.read reads as false"
         );
-        let (wide, tree) =
-            levered(serde_json::json!({"tasks.read": "tree", "feedback.read": "true"})).await;
-        assert!(tree);
+        let (wide, _) = levered(serde_json::json!({"feedback.read": "true"})).await;
         assert!(wide.feedback_read);
-        assert_eq!(wide.breadth, Breadth::Reach);
-        let (workspace, tree) = levered(serde_json::json!({"tasks.read": "workspace"})).await;
-        assert!(tree, "a breadth reads the tree too");
-        assert_eq!(workspace.breadth, Breadth::Workspace("ws".to_string()));
-        let (any, tree) = levered(serde_json::json!({"tasks.read": "any"})).await;
-        assert!(tree);
-        assert_eq!(any.breadth, Breadth::Any);
-    }
-
-    #[test]
-    fn a_loop_run_reads_the_sealed_rows_another_run_wrote_in_its_loop_scope() {
-        let ctx = sandbox(sealed("p"), true);
-        let earlier_run = label("earlier", Some("p"));
-        assert!(!admits(&ctx, "memory", "m1", earlier_run));
-        let mut own_loop = RecordGate::new(&ctx, "memory").in_loop_of(Some("own"));
-        assert!(own_loop.admits("m1", earlier_run));
-        assert!(
-            !own_loop.admits("m2", label("earlier", Some("q"))),
-            "only on the same profile"
-        );
-        let mut unreached = RecordGate::new(&ctx, "memory").in_loop_of(Some("other"));
-        assert!(
-            !unreached.admits("m1", earlier_run),
-            "the Loop scope of a Task out of reach"
-        );
-        let trusted = sandbox(Isolation::Trusted, true);
-        let mut trusted_loop = RecordGate::new(&trusted, "memory").in_loop_of(Some("own"));
-        assert!(!trusted_loop.admits("m1", earlier_run));
     }
 
     #[test]
@@ -598,10 +553,10 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_writer_is_read_only_from_its_profile_and_within_reach() {
+    fn a_sealed_row_is_read_from_its_profile_whoever_wrote_it() {
         let ctx = sandbox(sealed("p"), true);
         assert!(admits(&ctx, "memory", "m1", label("own", Some("p"))));
-        assert!(!admits(&ctx, "memory", "m2", label("other", Some("p"))));
+        assert!(admits(&ctx, "memory", "m2", label("other", Some("p"))));
         assert!(!admits(&ctx, "memory", "m3", label("own", Some("q"))));
         assert!(!admits(
             &sandbox(Isolation::Trusted, true),
@@ -654,7 +609,7 @@ mod tests {
     #[test]
     fn a_log_only_clearance_admits_what_it_would_hide() {
         let ctx = sandbox(sealed("p"), false);
-        assert!(admits(&ctx, "memory", "m2", label("other", Some("p"))));
+        assert!(admits(&ctx, "memory", "m2", label("other", Some("q"))));
         assert!(admits(&ctx, "memory", "m3", label("other", Some(""))));
         assert_eq!(ctx.clearance.enforced_reach(), None);
     }
@@ -675,27 +630,21 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_whose_reach_is_unavailable_reads_no_row_once_enforced() {
+    fn a_sandbox_whose_reach_is_unavailable_writes_no_task_but_reads_by_isolation() {
         let unreached =
             |enforced| ScopeContext::user("driver").with_clearance(of_sandbox_unreached(enforced));
+        assert!(admits(&unreached(true), "memory", "m1", label("own", None)));
         assert!(!admits(
             &unreached(true),
             "memory",
-            "m1",
-            label("own", None)
-        ));
-        assert!(admits(
-            &unreached(false),
-            "memory",
-            "m1",
+            "m2",
             label("own", Some("p"))
         ));
         assert_eq!(unreached(true).clearance.enforced_reach(), Some(&[][..]));
     }
 
     fn of_sandbox_unreached(enforced: bool) -> Clearance {
-        let Clearance::Sandbox(mut clearance) =
-            of_sandbox("sbx", Some(&TaskAccess::open()), None, None)
+        let Clearance::Sandbox(mut clearance) = of_sandbox("sbx", Some(&TaskAccess::open()), None)
         else {
             unreachable!()
         };
@@ -708,7 +657,7 @@ mod tests {
         let ctx = sandbox(sealed("p"), false);
         let mut gate = RecordGate::new(&ctx, "memory");
         for id in 0..12 {
-            assert!(gate.admits(&id.to_string(), label("other", Some("p"))));
+            assert!(gate.admits(&id.to_string(), label("other", Some("q"))));
         }
         assert!(gate.admits("mine", label("own", Some("p"))));
         assert_eq!(gate.hidden, 12);

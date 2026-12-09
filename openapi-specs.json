@@ -14423,7 +14423,7 @@
         "properties": {
           "lever": {
             "type": "string",
-            "description": "The lever's path, as Helm writes it: `tasks.read`, `budget.cpu`."
+            "description": "The lever's path, as Helm writes it: `audience.read`, `budget.cpu`."
           },
           "source": {
             "type": "string",

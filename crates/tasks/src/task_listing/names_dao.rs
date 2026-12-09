@@ -23,10 +23,8 @@ pub(crate) async fn readable_names(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
-        .bind(viewer.clearance.enforced_breadth())
+        .bind(viewer.clearance.enforced_isolation())
         .fetch_all(pool)
         .await?;
-    let ids: Vec<&str> = rows.iter().map(|(id, _)| id.as_str()).collect();
-    moatless_core::clearance::log_unreached(viewer, "task_names", &ids);
     Ok(rows.into_iter().collect())
 }

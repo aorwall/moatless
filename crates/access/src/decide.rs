@@ -120,9 +120,8 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::ThirdPartyModels,
             "a sealed task sends no text to an outside model provider",
         ),
-        Operation::ReadTask(Target::Other) => {
-            refused(Lever::TaskReads, "a sealed task reads only its own task")
-        }
+        // No `ReadTask(Other)` arm: the data gate reads a Sealed task the Tasks
+        // Sealed on its profile, which a route cannot tell apart.
         Operation::DriveTask(Target::Other) => {
             refused(Lever::TaskWrites, "a sealed task drives only its own task")
         }
@@ -318,7 +317,6 @@ mod tests {
             O::SourceControl(_) | O::SourceControlWrite(_) => Some(Lever::SourceControlProxies),
             O::ServiceProxy if !services => Some(Lever::ServiceProxies),
             O::ThirdPartyModel => Some(Lever::ThirdPartyModels),
-            O::ReadTask(Target::Other) => Some(Lever::TaskReads),
             O::DriveTask(Target::Other) => Some(Lever::TaskWrites),
             O::CreateTask => Some(Lever::Delegate),
             O::DirectMessage => Some(Lever::DirectMessages),
@@ -339,7 +337,7 @@ mod tests {
             O::Secret(SecretScope::Task)
             | O::ServiceProxy
             | O::Model
-            | O::ReadTask(Target::Own)
+            | O::ReadTask(_)
             | O::DriveTask(Target::Own)
             | O::AnswerMessage
             | O::Memory { .. } => None,

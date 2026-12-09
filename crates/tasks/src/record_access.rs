@@ -13,38 +13,6 @@ use moatless_workspace_ports::WorkspaceResolver;
 use crate::record_access_dao as dao;
 use crate::task::operations::TaskCommands;
 
-/// The clearance a record listing through a Task narrows to.
-///
-/// `own_loop` is that Task's Loop once the Task is in reach: a Sealed row in
-/// its scope is read whoever wrote it, as `RecordGate::in_loop_of` reads it.
-#[derive(Debug, Clone)]
-pub struct Reader {
-    pub clearance: Clearance,
-    pub own_loop: Option<String>,
-}
-
-impl Reader {
-    /// `ctx` reading through `task`.
-    pub fn through(ctx: &ScopeContext, task: &crate::task::models::Task) -> Self {
-        let reached = ctx
-            .clearance
-            .enforced_reach()
-            .is_none_or(|reach| reach.contains(&task.task_id));
-        Self {
-            clearance: ctx.clearance.clone(),
-            own_loop: task.loop_id.clone().filter(|_| reached),
-        }
-    }
-
-    /// `clearance`, reading no Loop's scope past it.
-    pub fn of(clearance: Clearance) -> Self {
-        Self {
-            clearance,
-            own_loop: None,
-        }
-    }
-}
-
 /// A record's `writer_task_id` and `sealed_profile` columns, as
 /// [`RecordLabel`] reads them.
 #[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]

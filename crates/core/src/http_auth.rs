@@ -47,7 +47,7 @@ pub trait SandboxAccessReader: Send + Sync {
     ) -> Result<moatless_access::TaskAccess, SandboxAccessError>;
 
     /// The Tasks that run in the Sandbox, with their descendants when `tree`:
-    /// its reach in the data gate.
+    /// with them, its reach in the data gate.
     async fn members(
         &self,
         sandbox_id: &str,
@@ -57,9 +57,6 @@ pub trait SandboxAccessReader: Send + Sync {
     /// The Task the message `message_id` was sent to; `None` when there is
     /// no such message.
     async fn message_task(&self, message_id: &str) -> Result<Option<String>, SandboxAccessError>;
-    /// The Workspace the Sandbox runs in, which a `tasks.read: workspace`
-    /// breadth reads.
-    async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError>;
 }
 
 /// Why a Sandbox's Task access could not be read.
