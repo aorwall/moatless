@@ -833,7 +833,8 @@ profile its parent's `profiles` allows, and a Sealed parent allows only its
 own profile, so a Sealed Task cannot hand work to a trusted zone; creation
 refuses any other with a `403`. Creation also refuses a Task with more
 ancestors than its `delegate.depth`, or whose parent already has
-`delegate.children` children, closed and forked ones included. A gate reads the stored value of the Sandbox's founding Task,
+`delegate.children` open children. Both count `created_by` edges only, so a fork
+is under neither. A gate reads the stored value of the Sandbox's founding Task,
 else the Workspace's profile. It is `sealed` when its
 **Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
 task reaches its own task and Tasks Sealed on its profile, children it

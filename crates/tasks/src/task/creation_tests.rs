@@ -1349,8 +1349,8 @@ fn edge(from: &str, to: &str, kind: moatless_types::task::TaskRelationType) -> T
 }
 
 /// A service whose compiled access is `access`, over a tree where
-/// `parent-1` has `ancestors` above it and `children` children, which
-/// inserts the new Task only when `inserts`.
+/// `parent-1` has `ancestors` `created_by` ancestors, each also forked from
+/// `source`, and `children` open children; it inserts only when `inserts`.
 fn delegating_service(
     access: moatless_access::TaskAccess,
     ancestors: usize,
@@ -1368,7 +1368,7 @@ fn delegating_service(
     starter.expect_start().returning(|_| Ok(()));
     let mut relations = MockTaskRelationDao::new();
     relations.expect_insert().returning(|_| Ok(()));
-    relations.expect_find_parent().returning(move |from| {
+    relations.expect_list_outgoing().returning(move |from| {
         let level = match from {
             "parent-1" => 0,
             other => other
@@ -1376,15 +1376,15 @@ fn delegating_service(
                 .parse::<usize>()
                 .unwrap_or(usize::MAX),
         };
-        Ok((level < ancestors).then(|| edge(from, &format!("a{}", level + 1), Kind::CreatedBy)))
-    });
-    relations.expect_list_incoming().returning(move |to, _| {
-        let mut rows: Vec<TaskRelation> = (0..children)
-            .map(|i| edge(&format!("c{i}"), to, Kind::ForkedFrom))
-            .collect();
-        rows.push(edge("peer", to, Kind::RelatedTo));
+        let mut rows = vec![edge(from, "source", Kind::ForkedFrom)];
+        if level < ancestors {
+            rows.push(edge(from, &format!("a{}", level + 1), Kind::CreatedBy));
+        }
         Ok(rows)
     });
+    relations
+        .expect_count_open_children()
+        .returning(move |_| Ok(i64::try_from(children).unwrap_or(i64::MAX)));
     let mut svc = service_with(
         tasks,
         joiner_never(),
@@ -1437,7 +1437,7 @@ async fn a_child_past_delegate_depth_is_refused_before_it_is_inserted() {
 }
 
 #[tokio::test]
-async fn a_child_of_a_parent_at_delegate_children_is_refused_counting_forks_not_peers() {
+async fn a_child_of_a_parent_at_delegate_children_is_refused() {
     let svc = delegating_service(delegating(5, 2), 0, 2, false);
     let err = svc
         .create(child_of_parent_1(), empty_payload, no_message)
@@ -1447,6 +1447,26 @@ async fn a_child_of_a_parent_at_delegate_children_is_refused_counting_forks_not_
         matches!(&err, TaskCreationError::AccessRefused(m) if m.contains("delegate.children")),
         "{err:?}"
     );
+}
+
+#[tokio::test]
+async fn a_fork_reads_no_tree() {
+    // No relation expectation beyond `insert`: a tree read would panic.
+    let mut svc = delegating_service(delegating(0, 0), 0, 0, true);
+    let mut relations = MockTaskRelationDao::new();
+    relations.expect_insert().returning(|_| Ok(()));
+    svc.relations = Arc::new(relations);
+    let mut req = sample_request();
+    req.access_parent = Some("parent-1".into());
+    req.forked_from = Some(ForkedFrom {
+        side_chat: false,
+        source_task_id: "parent-1".into(),
+        at_turn: None,
+        source_event_id: None,
+    });
+    svc.create(req, empty_payload, no_message)
+        .await
+        .expect("a fork is under no delegate limit");
 }
 
 #[tokio::test]

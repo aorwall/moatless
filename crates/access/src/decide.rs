@@ -215,12 +215,12 @@ pub fn decide_at(
     }
 }
 
-/// Where a new Task sits in its tree, counted over parent edges.
+/// Where a new Task sits in its tree, counted over `created_by` edges.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Lineage {
     /// Its ancestors: 1 for a child of a root Task.
     pub depth: u64,
-    /// The children its parent has already, closed ones included.
+    /// The open children its parent has already.
     pub siblings: u64,
 }
 

@@ -27,6 +27,9 @@ pub(crate) trait TaskRelationDao: Send + Sync {
     /// spawned it or the `forked_from` task it was branched off. The returned
     /// row's `relation_type` says which.
     async fn find_parent(&self, from_task_id: &str) -> Result<Option<TaskRelation>, sqlx::Error>;
+
+    /// The `created_by` children of `to_task_id` that are not closed.
+    async fn count_open_children(&self, to_task_id: &str) -> Result<i64, sqlx::Error>;
 }
 
 pub(crate) struct PgTaskRelationDao(pub(crate) DbPool);
@@ -98,6 +101,17 @@ impl TaskRelationDao for PgTaskRelationDao {
         .fetch_optional(&self.0)
         .await
     }
+
+    async fn count_open_children(&self, to_task_id: &str) -> Result<i64, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT COUNT(*) FROM task_relations r JOIN tasks t ON t.task_id = r.from_task_id \
+             WHERE r.to_task_id = $1 AND r.relation_type = $2 AND t.status <> 'closed'",
+        )
+        .bind(to_task_id)
+        .bind(TaskRelationType::CreatedBy.as_str())
+        .fetch_one(&self.0)
+        .await
+    }
 }
 
 /// The tasks `from_task_id` is a child of. A delete reads them first: the
@@ -116,3 +130,7 @@ pub(crate) async fn parent_ids(
     .fetch_all(tx)
     .await
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "relations_dao_db_tests.rs"]
+mod relations_dao_db_tests;
