@@ -1,6 +1,6 @@
 //! Only `insert_task`, for a new Task, and the startup backfill write a Task's
-//! stored access: a gate trusts `tasks.access` as compiled when the Task was
-//! created, which a second writer could widen.
+//! stored access: a gate trusts `tasks.access` as compiled from the Task's
+//! sources, which another writer could widen.
 
 use crate::workspace::Workspace;
 use crate::{Violation, annotations, sql};
@@ -10,9 +10,9 @@ use syn::visit::Visit;
 pub const RULE: &str = "access-column-owner";
 /// The module holding the one statement that writes the stored access.
 const OWNER: &str = "moatless_tasks::task::stored_access_dao";
-/// The modules that may call `store_access`: the backfill, and `insert_task`
-/// inside the new Task's transaction.
-const CALLERS: &[&str] = &["moatless_tasks::task::access", "moatless_tasks::task::dao"];
+/// The module that may call `store_access`: `insert_task`, inside the new
+/// Task's transaction.
+const CALLERS: &[&str] = &["moatless_tasks::task::dao"];
 
 /// True iff `sql` names the `access` column.
 fn names_access(sql: &str) -> bool {
@@ -82,7 +82,7 @@ pub fn check(ws: &Workspace) -> Result<Vec<Violation>> {
                 RULE,
                 format!("{} -> store_access", r.id),
                 format!(
-                    "{} calls store_access; only task creation and the backfill store a Task's access",
+                    "{} calls store_access; only task creation stores a Task's access",
                     r.module
                 ),
                 r.location(),
@@ -101,7 +101,7 @@ mod tests {
     use crate::fixtures::Fixture;
 
     #[test]
-    fn only_the_access_module_writes_the_stored_access_and_only_insert_and_backfill_store_it() {
+    fn only_the_access_module_writes_the_stored_access_and_only_insert_stores_it() {
         let mut f = Fixture::new();
         f.member("moatless-tasks", "", "pub mod task;\n");
         f.write(

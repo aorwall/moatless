@@ -3,10 +3,11 @@
 use moatless_access::TaskAccess;
 use sqlx::PgPool;
 
-/// Writes `access` to the Task `task_id` unless it has one: a gate trusts
-/// the column as compiled at creation, so it is never widened in place.
-/// `access-column-owner` admits only `insert_task`, inside the Task's own
-/// transaction, and [`super::access::TaskAccesses::backfill`] as callers.
+/// Writes `access` to the Task `task_id` unless it has one. Only creation and
+/// [`super::access::TaskAccesses::backfill`] write the column: a gate trusts
+/// it as compiled from the Task's sources, which another writer could widen.
+/// `access-column-owner` admits `insert_task`, inside the Task's own
+/// transaction, as its caller.
 pub(crate) async fn store_access(
     db: impl sqlx::PgExecutor<'_>,
     task_id: &str,
@@ -34,105 +35,88 @@ pub(super) async fn of_task(
     Ok(stored.flatten())
 }
 
-/// A Task the backfill compiles, with its `created_by` parent.
+/// A Task the backfill compiles, with its `created_by` parent and the
+/// access it stores now.
 #[derive(sqlx::FromRow)]
-pub(super) struct Uncompiled {
+pub(super) struct Subject {
     pub(super) task_id: String,
+    pub(super) created_at: String,
     pub(super) workspace_id: String,
     pub(super) owner: Option<String>,
     pub(super) run_as_user_id: Option<String>,
     pub(super) loop_id: Option<String>,
     pub(super) visibility: String,
     pub(super) parent: Option<String>,
+    pub(super) closed: bool,
+    pub(super) access: Option<serde_json::Value>,
 }
 
-/// An [`Uncompiled`]'s columns over `tasks t`, each with its first
-/// `created_by` parent.
-const SUBJECT: &str =
-    "SELECT t.task_id, t.workspace_id, COALESCE(t.owner_user_id, t.created_by) AS owner,
-                t.run_as_user_id, t.loop_id, t.visibility, p.to_task_id AS parent
+/// A [`Subject`]'s columns over `tasks t`, each with its first `created_by`
+/// parent.
+const SUBJECT: &str = "SELECT t.task_id, t.created_at, t.workspace_id,
+                COALESCE(t.owner_user_id, t.created_by) AS owner,
+                t.run_as_user_id, t.loop_id, t.visibility, p.to_task_id AS parent,
+                t.status = 'closed' AS closed, t.access
            FROM tasks t
-           LEFT JOIN (
-                SELECT DISTINCT ON (from_task_id) from_task_id, to_task_id
-                  FROM task_relations
-                 WHERE relation_type = 'created_by'
-                 ORDER BY from_task_id, created_at
-           ) p ON p.from_task_id = t.task_id";
+           LEFT JOIN LATERAL (
+                SELECT r.to_task_id FROM task_relations r
+                 WHERE r.from_task_id = t.task_id AND r.relation_type = 'created_by'
+                 ORDER BY r.created_at LIMIT 1
+           ) p ON true";
 
-/// Up to `limit` Tasks, closed or not as `closed` says, whose access is not
-/// compiled, oldest first, skipping the `skip` ids an earlier batch could not
-/// compile.
-pub(super) async fn uncompiled(
+/// Up to `limit` Tasks with a Workspace, closed or not as `closed` says,
+/// oldest first, after the `(created_at, task_id)` key `after`, so a parent
+/// comes before its children.
+pub(super) async fn subjects_after(
     pool: &PgPool,
     closed: bool,
-    skip: &[String],
+    after: Option<&(String, String)>,
     limit: i64,
-) -> Result<Vec<Uncompiled>, sqlx::Error> {
+) -> Result<Vec<Subject>, sqlx::Error> {
     let sql = format!(
         "{SUBJECT}
-          WHERE t.access IS NULL AND t.workspace_id IS NOT NULL AND (t.status = 'closed') = $3
-            AND NOT (t.task_id = ANY($1))
+          WHERE t.workspace_id IS NOT NULL AND (t.status = 'closed') = $1
+            AND ($2::text IS NULL OR (t.created_at, t.task_id) > ($2, $3))
           ORDER BY t.created_at ASC, t.task_id ASC
-          LIMIT $2"
+          LIMIT $4"
     );
+    let (created_at, task_id) = after.cloned().unzip();
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(skip)
-        .bind(limit)
         .bind(closed)
+        .bind(created_at)
+        .bind(task_id)
+        .bind(limit)
         .fetch_all(pool)
         .await
 }
 
-/// The Tasks `task_ids` names that have a Workspace, oldest first, so a
-/// parent compiles before its children.
-pub(super) async fn subjects(
-    pool: &PgPool,
-    task_ids: &[String],
-) -> Result<Vec<Uncompiled>, sqlx::Error> {
-    let sql = format!(
-        "{SUBJECT}
-          WHERE t.task_id = ANY($1) AND t.workspace_id IS NOT NULL
-          ORDER BY t.created_at ASC, t.task_id ASC"
-    );
+/// The Task `task_id`, if it has a Workspace.
+pub(super) async fn subject(pool: &PgPool, task_id: &str) -> Result<Option<Subject>, sqlx::Error> {
+    let sql = format!("{SUBJECT} WHERE t.task_id = $1 AND t.workspace_id IS NOT NULL");
     sqlx::query_as(sqlx::AssertSqlSafe(sql))
-        .bind(task_ids)
-        .fetch_all(pool)
+        .bind(task_id)
+        .fetch_optional(pool)
         .await
 }
 
-/// Up to `limit` stored accesses by Task id, after `after`.
-pub(super) async fn stored_after(
-    pool: &PgPool,
-    after: &str,
-    limit: i64,
-) -> Result<Vec<(String, serde_json::Value)>, sqlx::Error> {
-    sqlx::query_as(
-        "SELECT task_id, access FROM tasks
-          WHERE access IS NOT NULL AND task_id > $1
-          ORDER BY task_id LIMIT $2",
-    )
-    .bind(after)
-    .bind(limit)
-    .fetch_all(pool)
-    .await
-}
-
-/// Replaces the Task `task_id`'s stored access with `access` while it still
-/// holds `unreadable`, the value the backfill could not read: a readable one
-/// written meanwhile is never overwritten.
-pub(super) async fn replace_unreadable(
+/// Replaces the Task `task_id`'s stored access with `access`, NULL for none,
+/// while it still holds `current`, the value the caller compiled from: a
+/// value written meanwhile is never overwritten. `false` when one was.
+pub(super) async fn replace_access(
     pool: &PgPool,
     task_id: &str,
-    unreadable: &serde_json::Value,
-    access: &TaskAccess,
-) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET access = $3 WHERE task_id = $1 AND access = $2")
-        .bind(task_id)
-        .bind(unreadable)
-        .bind(access.to_stored())
-        .execute(pool)
-        .await?;
-    Ok(())
+    current: Option<&serde_json::Value>,
+    access: Option<&serde_json::Value>,
+) -> Result<bool, sqlx::Error> {
+    let done = sqlx::query(
+        "UPDATE tasks SET access = $3 WHERE task_id = $1 AND access IS NOT DISTINCT FROM $2",
+    )
+    .bind(task_id)
+    .bind(current)
+    .bind(access)
+    .execute(pool)
+    .await?;
+    Ok(done.rows_affected() > 0)
 }
 
 /// Takes the session advisory lock `key` on `conn`; `false` when another
