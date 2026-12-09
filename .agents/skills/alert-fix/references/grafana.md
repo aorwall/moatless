@@ -16,15 +16,17 @@ NS=<namespace> PROM=<prometheus-uid> LOKI=<loki-uid>
 Grafana route. `GRAFANA_TOKEN` is a placeholder the zone gateway swaps for the
 real token on the paths the zone allows; send it as shown and never print it.
 Those paths are the per-UID query paths of `prometheus`, `loki` and `tempo`,
-plus settings, search, dashboards and `/api/datasources/uid`. `GET
-/api/datasources` (the list) and `/api/ds/query` answer 401, so take uids from
-the deployment values. Prod datasources are reachable only from a prod
-observability task.
+settings, search, dashboards, the datasource list and `/api/datasources/uid`,
+and `POST /api/ds/query` when every query's `datasource.uid` is one of those
+three. The gateway answers 403 to anything else, including a `ds/query` with a
+query that has only a `datasourceId` or is an `__expr__` expression: fix the
+body rather than drop the datasource. Prod datasources are reachable only from
+a prod observability task.
 
 If `GRAFANA_URL` or `GRAFANA_TOKEN` is unset, this task's zone has no Grafana
 route. Investigate with `kubectl -n "$NS"` only, and say in the reply that
-metrics were not available. A 401 on an allowed query path means the zone does
-not cover that datasource.
+metrics were not available. A 401 means Grafana refused the token itself, such
+as an expired one: say so in the reply.
 
 ## Prometheus
 
