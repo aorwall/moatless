@@ -202,10 +202,15 @@ fn glob_match(pattern: &[GlobSegment], path: &[&str]) -> bool {
 
 /// A rule on the request's JSON body: the value at `pointer` must be one of
 /// `one_of`. A missing value matches only when `one_of` holds `null`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+///
+/// A `*` segment in `pointer` reads every element of a non-empty array, and
+/// each one must match; an empty, missing or non-array value there refuses,
+/// so `/queries/*/datasource/uid` cannot pass with no queries at all.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct BodyRule {
-    /// An RFC 6901 JSON pointer, such as `/event`.
+    /// An RFC 6901 JSON pointer, such as `/event`, where a `*` segment is
+    /// every array element.
     pub pointer: String,
     pub one_of: Vec<serde_json::Value>,
 }
@@ -216,17 +221,35 @@ impl BodyRule {
         let Ok(json) = serde_json::from_slice::<serde_json::Value>(body) else {
             return false;
         };
-        let value = json
-            .pointer(&self.pointer)
-            .cloned()
-            .unwrap_or(serde_json::Value::Null);
-        self.one_of.contains(&value)
+        let tokens: Vec<&str> = self.pointer.split('/').skip(1).collect();
+        self.all_match(&json, &tokens)
     }
+
+    fn all_match(&self, value: &serde_json::Value, tokens: &[&str]) -> bool {
+        let Some(star) = tokens.iter().position(|t| *t == "*") else {
+            let leaf = pointer_at(value, tokens).unwrap_or(&serde_json::Value::Null);
+            return self.one_of.contains(leaf);
+        };
+        match pointer_at(value, &tokens[..star]) {
+            Some(serde_json::Value::Array(items)) if !items.is_empty() => items
+                .iter()
+                .all(|item| self.all_match(item, &tokens[star + 1..])),
+            _ => false,
+        }
+    }
+}
+
+/// The value `tokens` (still RFC 6901-escaped) point at below `value`.
+fn pointer_at<'a>(value: &'a serde_json::Value, tokens: &[&str]) -> Option<&'a serde_json::Value> {
+    if tokens.is_empty() {
+        return Some(value);
+    }
+    value.pointer(&format!("/{}", tokens.join("/")))
 }
 
 /// A rule on the request's query string: `param` must appear exactly once,
 /// and its form-decoded value must be one of `one_of`.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct QueryRule {
     pub param: String,
@@ -260,7 +283,7 @@ fn form_decode(raw: &str) -> Option<String> {
 }
 
 /// One allow rule as configuration writes it.
-#[derive(Debug, Clone, PartialEq, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct RuleSpec {
     pub methods: Vec<String>,
@@ -487,6 +510,7 @@ impl RuleSet {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::json;
 
     fn path(p: &str) -> NormalPath {
         NormalPath::parse(p).unwrap()
@@ -611,6 +635,46 @@ mod tests {
             rules.check("POST", &reviews, Caller::default(), None),
             Verdict::BodyRefused(_)
         ));
+    }
+
+    fn ds_query_rule() -> BodyRule {
+        BodyRule {
+            pointer: "/queries/*/datasource/uid".to_string(),
+            one_of: vec![json!("prometheus"), json!("loki")],
+        }
+    }
+
+    #[test]
+    fn a_star_in_a_body_pointer_needs_every_array_element_in_one_of() {
+        let rule = ds_query_rule();
+        let body = |uids: &str| format!(r#"{{"queries":[{uids}],"from":"now-1h"}}"#);
+        let ds = |uid: &str| format!(r#"{{"refId":"A","datasource":{{"uid":"{uid}"}}}}"#);
+
+        assert!(rule.matches(body(&ds("prometheus")).as_bytes()));
+        assert!(rule.matches(body(&format!("{},{}", ds("prometheus"), ds("loki"))).as_bytes()));
+        // One prod datasource among nonprod ones refuses the whole request.
+        let mixed = body(&format!("{},{}", ds("prometheus"), ds("prometheus-prod")));
+        assert!(!rule.matches(mixed.as_bytes()));
+        // An element without the value reads as null, which one_of lacks.
+        let unnamed = body(&format!(
+            r#"{},{{"refId":"B","datasourceId":7}}"#,
+            ds("loki")
+        ));
+        assert!(!rule.matches(unnamed.as_bytes()));
+    }
+
+    #[test]
+    fn a_star_in_a_body_pointer_refuses_an_empty_or_missing_array() {
+        let mut rule = ds_query_rule();
+        rule.one_of.push(serde_json::Value::Null);
+        for body in [
+            r#"{"queries":[]}"#,
+            r#"{"from":"now-1h"}"#,
+            r#"{"queries":{"0":{"datasource":{"uid":"loki"}}}}"#,
+            r#"{"queries":"loki"}"#,
+        ] {
+            assert!(!rule.matches(body.as_bytes()), "{body}");
+        }
     }
 
     #[test]

@@ -6,6 +6,7 @@ use std::net::IpAddr;
 
 use serde::Deserialize;
 
+use crate::proxy_rules::{Rule, RuleSet, RuleSpec};
 use crate::secret_ref::SecretRef;
 use crate::service_proxies::is_env_name;
 
@@ -104,16 +105,45 @@ pub struct RouteSecret {
     pub key: String,
     /// The Secret key that holds the value.
     pub secret_ref: SecretRef,
-    /// Upper-case methods the value is sent with; empty is any.
+    /// The requests the value is sent with, as [`RuleSet`] matches them with
+    /// no caller; empty is any request to [`Self::host`].
     #[serde(default)]
-    pub methods: Vec<String>,
-    /// Path prefixes the value is sent to, each matched at a `/` boundary;
-    /// empty is any.
-    #[serde(default)]
-    pub paths: Vec<String>,
+    pub rules: Vec<RuleSpec>,
 }
 
 impl RouteSecret {
+    /// The parsed [`Self::rules`]; [`EgressZone::check`] has refused a zone
+    /// where this fails.
+    pub fn rule_set(&self) -> Result<RuleSet, String> {
+        let rules = self
+            .rules
+            .iter()
+            .map(|spec| {
+                // The route's zone is the caller: a caller limit would read as
+                // narrowing a binding no other caller can reach.
+                if spec.service_accounts.is_some() || spec.users.is_some() || spec.zones.is_some() {
+                    return Err(format!(
+                        "rule `{}` names serviceAccounts, users or zones; the route's zone \
+                         is its only caller",
+                        spec.path
+                    ));
+                }
+                if let Some(method) = spec
+                    .methods
+                    .iter()
+                    .find(|m| m.is_empty() || !m.bytes().all(|b| b.is_ascii_uppercase()))
+                {
+                    return Err(format!(
+                        "rule `{}`: method `{method}` is not an upper-case HTTP method",
+                        spec.path
+                    ));
+                }
+                Rule::from_spec(spec)
+            })
+            .collect::<Result<Vec<_>, _>>()?;
+        Ok(RuleSet::new(rules))
+    }
+
     fn check(&self) -> Result<(), String> {
         let at = |what: String| format!("route secret {} on {}: {what}", self.key, self.host);
         if !is_host_pattern(&self.host) || self.host.starts_with('.') {
@@ -123,19 +153,7 @@ impl RouteSecret {
             return Err(at("the key is not an env var name".to_string()));
         }
         self.secret_ref.check().map_err(at)?;
-        if let Some(method) = self
-            .methods
-            .iter()
-            .find(|m| m.is_empty() || !m.bytes().all(|b| b.is_ascii_uppercase()))
-        {
-            return Err(at(format!(
-                "method `{method}` is not an upper-case HTTP method"
-            )));
-        }
-        if let Some(path) = self.paths.iter().find(|p| !p.starts_with('/')) {
-            return Err(at(format!("path `{path}` does not start with `/`")));
-        }
-        Ok(())
+        self.rule_set().map(drop).map_err(at)
     }
 }
 
@@ -365,7 +383,7 @@ impl EgressZone {
                 > 1
             {
                 return Err(format!(
-                    "route secret {} is declared twice on {}: one entry holds its methods and paths",
+                    "route secret {} is declared twice on {}: one entry holds its rules",
                     secret.key, secret.host
                 ));
             }
@@ -686,7 +704,7 @@ mod tests {
     fn a_route_secret_on_a_route_parses_and_is_found_by_key() {
         let zone = with_route_secrets(
             r#"[{"host":"api.example.com","key":"LIVE_KEY","secretRef":{"name":"s","key":"LIVE"}},
-                {"host":"api.example.com","key":"TEST_KEY","secretRef":{"name":"s","key":"TEST"},"methods":["GET"],"paths":["/v1"]}]"#,
+                {"host":"api.example.com","key":"TEST_KEY","secretRef":{"name":"s","key":"TEST"},"rules":[{"methods":["GET"],"path":"/v1/**"}]}]"#,
         )
         .unwrap();
         assert_eq!(zone.route_secrets_for("TEST_KEY").count(), 1);
@@ -717,8 +735,8 @@ mod tests {
     #[test]
     fn one_key_declared_twice_on_one_host_is_refused() {
         let err = with_route_secrets(
-            r#"[{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["GET"]},
-                {"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["POST"]}]"#,
+            r#"[{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"rules":[{"methods":["GET"],"path":"/**"}]},
+                {"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"rules":[{"methods":["POST"],"path":"/**"}]}]"#,
         )
         .unwrap_err();
         assert!(err.contains("declared twice"), "{err}");
@@ -736,16 +754,58 @@ mod tests {
                 "secretRef name",
             ),
             (
-                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["get"]}"#,
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"rules":[{"methods":["get"],"path":"/v1"}]}"#,
                 "upper-case",
             ),
             (
-                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"paths":["v1"]}"#,
-                "start with",
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"rules":[{"methods":[],"path":"/v1"}]}"#,
+                "no method",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"rules":[{"methods":["GET"],"path":"v1"}]}"#,
+                "v1",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"methods":["GET"]}"#,
+                "unknown field",
+            ),
+            (
+                r#"{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},"paths":["/v1"]}"#,
+                "unknown field",
             ),
         ] {
             let err = with_route_secrets(&format!("[{secret}]")).unwrap_err();
             assert!(err.contains(expected), "{expected}: {err}");
         }
+    }
+
+    #[test]
+    fn a_route_secret_rule_with_a_caller_limit_is_refused() {
+        for limit in [
+            r#""serviceAccounts":["sa"]"#,
+            r#""users":["u"]"#,
+            r#""zones":["z"]"#,
+        ] {
+            let err = with_route_secrets(&format!(
+                r#"[{{"host":"api.example.com","key":"K","secretRef":{{"name":"s","key":"K"}},
+                    "rules":[{{"methods":["GET"],"path":"/v1",{limit}}}]}}]"#
+            ))
+            .unwrap_err();
+            assert!(err.contains("only caller"), "{limit}: {err}");
+        }
+    }
+
+    #[test]
+    fn a_route_secret_takes_body_and_query_rules() {
+        let zone = with_route_secrets(
+            r#"[{"host":"api.example.com","key":"K","secretRef":{"name":"s","key":"K"},
+                "rules":[{"methods":["POST"],"path":"/api/ds/query",
+                          "body":{"pointer":"/queries/*/datasource/uid","oneOf":["prometheus"]}},
+                         {"methods":["GET"],"path":"/api/search","query":{"param":"type","oneOf":["dash-db"]}}]}]"#,
+        )
+        .unwrap();
+        let secret = zone.route_secrets_for("K").next().unwrap();
+        assert_eq!(secret.rules.len(), 2);
+        assert!(secret.rule_set().is_ok());
     }
 }

@@ -5,6 +5,7 @@
 //! rather than going out unchanged.
 
 use moatless_core::egress_zones::EgressZone;
+use moatless_core::proxy_rules::{Caller, NormalPath, RuleSet, Verdict};
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
 
@@ -50,8 +51,8 @@ pub(crate) enum SwapError {
     #[error("The network secret {key} is not bound to {target}")]
     Misuse { key: String, target: String },
     #[error(
-        "The network secret {key} is bound to paths, and this path has a dot segment, a \
-         backslash or an encoded separator"
+        "The network secret {key} is bound to request rules, and this path has a dot segment, \
+         an empty segment, a backslash or an encoded separator"
     )]
     AmbiguousPath { key: String },
     #[error("Failed to read the network secret {0}")]
@@ -91,10 +92,8 @@ pub(crate) struct Swap {
 struct RouteValue {
     value: String,
     host: String,
-    /// Uppercase methods; empty is any.
-    methods: Vec<String>,
-    /// Path prefixes, each matched at a `/` boundary; empty is any.
-    paths: Vec<String>,
+    /// `None` admits any request to `host`.
+    rules: Option<RuleSet>,
 }
 
 /// Resolves route secrets for zone requests.
@@ -256,11 +255,18 @@ impl NetworkSecrets {
                 );
                 SwapError::Lookup(key.to_string())
             })?;
+        let rules = if route.rules.is_empty() {
+            None
+        } else {
+            Some(route.rule_set().map_err(|e| {
+                tracing::error!(error = %e, key, "A route secret's rules do not parse");
+                SwapError::Lookup(key.to_string())
+            })?)
+        };
         Ok(Some(RouteValue {
             value,
             host: route.host.clone(),
-            methods: route.methods.clone(),
-            paths: route.paths.clone(),
+            rules,
         }))
     }
 }
@@ -356,8 +362,8 @@ fn placeholders(bytes: &[u8]) -> impl Iterator<Item = &str> {
 /// headers back, value included, and `OPTIONS` needs no credential.
 const NEVER_SWAPPED_METHODS: [&str; 2] = ["TRACE", "OPTIONS"];
 
-/// Refuses `request` unless `secret`'s host, methods and paths all admit it;
-/// empty methods or paths admit any.
+/// Refuses `request` unless `secret`'s host and rules admit it, the rules
+/// matched with no caller; a body rule refuses a body the gateway cut short.
 fn bound_to(key: &str, secret: &RouteValue, request: &ZoneRequest) -> Result<(), SwapError> {
     let misuse = |target: String| SwapError::Misuse {
         key: key.to_string(),
@@ -366,30 +372,29 @@ fn bound_to(key: &str, secret: &RouteValue, request: &ZoneRequest) -> Result<(),
     if !host_bound(std::slice::from_ref(&secret.host), &request.host) {
         return Err(misuse(request.host.clone()));
     }
-    if !secret.methods.is_empty() && !secret.methods.contains(&request.method) {
-        return Err(misuse(format!("the method {}", request.method)));
-    }
-    if secret.paths.is_empty() {
+    let Some(rules) = &secret.rules else {
         return Ok(());
+    };
+    let ambiguous = || SwapError::AmbiguousPath {
+        key: key.to_string(),
+    };
+    let raw = request.path.split('?').next().unwrap_or_default();
+    if ambiguous_path(raw) {
+        return Err(ambiguous());
     }
-    let path = request.path.split(['?', '#']).next().unwrap_or_default();
-    if ambiguous_path(path) {
-        return Err(SwapError::AmbiguousPath {
-            key: key.to_string(),
-        });
+    let path = NormalPath::parse(&request.path).map_err(|_| ambiguous())?;
+    let target = format!("{} {}", request.method, path.as_str());
+    match rules.check(
+        &request.method,
+        &path,
+        Caller::default(),
+        request.body_complete.then_some(request.body.as_slice()),
+    ) {
+        Verdict::Allow(_) => Ok(()),
+        Verdict::NoRule => Err(misuse(target)),
+        Verdict::BodyRefused(_) => Err(misuse(format!("{target} with this body"))),
+        Verdict::QueryRefused(_) => Err(misuse(format!("{target} with this query"))),
     }
-    if !secret.paths.iter().any(|prefix| path_under(path, prefix)) {
-        return Err(misuse(format!("the path {path}")));
-    }
-    Ok(())
-}
-
-/// True iff `path` is `prefix` or lies under it at a `/` boundary.
-fn path_under(path: &str, prefix: &str) -> bool {
-    prefix == "/"
-        || path
-            .strip_prefix(prefix)
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
 }
 
 /// True iff `path` could name another path to the upstream than it does to
@@ -465,15 +470,6 @@ mod tests {
         assert!(host_bound(&allowed, "api.linear.app."));
         assert!(host_bound(&allowed, "x.example.:8443"));
         assert!(!host_bound(&allowed, "x.example.:443"));
-    }
-
-    #[test]
-    fn a_path_prefix_matches_at_a_slash_boundary() {
-        assert!(path_under("/v1/issues", "/v1/issues"));
-        assert!(path_under("/v1/issues/7", "/v1/issues"));
-        assert!(!path_under("/v1/issuesx", "/v1/issues"));
-        assert!(!path_under("/v1", "/v1/issues"));
-        assert!(path_under("/anything", "/"));
     }
 
     #[test]

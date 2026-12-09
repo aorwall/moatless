@@ -590,15 +590,25 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- end }}
 {{- range $routeSecrets }}
 {{- if and (eq .key $key) (eq .host $r.host) }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s declares secret %s twice: one entry holds its methods and paths" $name $r.host $key) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s declares secret %s twice: one entry holds its rules" $name $r.host $key) }}
 {{- end }}
 {{- if and (eq .key $key) (ne (toJson .secretRef) (toJson $ref)) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress: route secret %s names two secretRefs; a zone's key holds one value" $name $key) }}
 {{- end }}
 {{- end }}
+{{- if or (hasKey . "methods") (hasKey . "paths") }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s names methods or paths: a secret takes rules, a list of {methods, path, body?, query?}" $name $r.host $key) }}
+{{- end }}
+{{- range .rules | default list }}
+{{- if or (hasKey . "serviceAccounts") (hasKey . "users") (hasKey . "zones") }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s: rule %s names serviceAccounts, users or zones; the route's zone is its only caller" $name $r.host $key (toString .path)) }}
+{{- end }}
+{{- if and .body (kindIs "bool" $r.sendBody) (not $r.sendBody) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s: rule %s has a body rule, which needs the route's sendBody on" $name $r.host $key (toString .path)) }}
+{{- end }}
+{{- end }}
 {{- $one := dict "host" $r.host "key" $key "secretRef" (dict "name" $ref.name "key" $ref.key) }}
-{{- with .methods }}{{ $_ := set $one "methods" . }}{{ end }}
-{{- with .paths }}{{ $_ := set $one "paths" . }}{{ end }}
+{{- with .rules }}{{ $_ := set $one "rules" . }}{{ end }}
 {{- $routeSecrets = append $routeSecrets $one }}
 {{- end }}
 {{- $_ := unset $r "secrets" }}

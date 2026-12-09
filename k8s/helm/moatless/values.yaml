@@ -1554,9 +1554,14 @@ sandboxProfiles:
   # `caConfigMap` (with `routes`). Two zones on one gateway that name one
   # route host must define it alike, except for `secrets`.
   #
-  # A route's `secrets: [{key, secretRef: {name, key}, methods?, paths?}]`
-  # hands the zone's pods a `msk_` placeholder in env var `key`, which the
-  # gateway swaps for the value in a credential header on that host only.
+  # A route's `secrets: [{key, secretRef: {name, key}, rules?}]` hands the
+  # zone's pods a `msk_` placeholder in env var `key`, which the gateway swaps
+  # for the value in a credential header on that host only. `rules` are
+  # `serviceProxies` rules without caller limits (`methods`, `path` glob,
+  # `body`, `query`); absent admits every request. A `body` rule needs the
+  # route's `sendBody` on; a `*` segment in its `pointer` requires every
+  # element of a non-empty array to match. Any `rules`, even `path: /**`,
+  # refuse a path with `%2F`, `%2E`, `%5C`, a dot segment or `//`.
   # The Secret is in the backend's namespace and mounted into the backend, so
   # a rotation applies without a restart. One key names one `secretRef` per
   # zone, and it wins over a user's own network secret of that name.

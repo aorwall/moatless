@@ -113,10 +113,16 @@ fn zones() -> SandboxProfiles {
             "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com"],
             "caConfigMap":"ca","sealed":true,"routeSecrets":[
               {{"host":"api.example.com","key":"EDSO_LIVE_API_KEY","secretRef":{{"name":"net","key":"LIVE"}}}},
-              {{"host":"api.example.com","key":"EDSO_TEST_API_KEY","secretRef":{{"name":"net","key":"TEST"}},"methods":["GET"]}},
+              {{"host":"api.example.com","key":"EDSO_TEST_API_KEY","secretRef":{{"name":"net","key":"TEST"}},
+                "rules":[{{"methods":["GET"],"path":"/**"}}]}},
               {{"host":"api.example.com","key":"LINEAR_API_KEY","secretRef":{{"name":"net","key":"LINEAR"}}}},
               {{"host":"api.example.com","key":"GRAPHQL_KEY","secretRef":{{"name":"net","key":"GRAPHQL"}},
-                "methods":["POST"],"paths":["/graphql"]}}]}}}},
+                "rules":[{{"methods":["POST"],"path":"/graphql/**"}}]}},
+              {{"host":"api.example.com","key":"DS_KEY","secretRef":{{"name":"net","key":"DS"}},
+                "rules":[{{"methods":["POST"],"path":"/api/ds/query",
+                           "body":{{"pointer":"/queries/*/datasource/uid","oneOf":["prometheus","loki"]}}}},
+                         {{"methods":["GET"],"path":"/api/search",
+                           "query":{{"param":"type","oneOf":["dash-db"]}}}}]}}]}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
         "team":{{"serviceAccount":"t","zone":{}}},
@@ -598,8 +604,8 @@ const TOKEN_SECRET: &str = "task-token-secret";
 const PREVIOUS_TOKEN_SECRET: &str = "previous-task-token-secret";
 
 /// The `smoke` zone's route secrets, mounted from [`mounted_route_secrets`]:
-/// `LINEAR_API_KEY` on `api.example.com`, and `GRAPHQL_KEY` on
-/// `POST /graphql` there.
+/// `LINEAR_API_KEY` on `api.example.com`, `GRAPHQL_KEY` on `POST /graphql`
+/// there, and `DS_KEY` on a `/api/ds/query` over nonprod datasources.
 fn authz_with_secrets() -> EgressAuthz {
     static MOUNTED: std::sync::LazyLock<tempfile::TempDir> =
         std::sync::LazyLock::new(mounted_route_secrets);
@@ -858,9 +864,9 @@ async fn a_secret_bound_to_a_method_and_path_is_swapped_there_only() {
     );
 
     for (method, path, refused) in [
-        ("GET", "/graphql", "not bound to the method GET"),
-        ("POST", "/graphqlx", "not bound to the path /graphqlx"),
-        ("POST", "/admin", "not bound to the path /admin"),
+        ("GET", "/graphql", "not bound to GET /graphql"),
+        ("POST", "/graphqlx", "not bound to POST /graphqlx"),
+        ("POST", "/admin", "not bound to POST /admin"),
     ] {
         let authz = authz_with_secrets();
         let mut seen = Seen {
@@ -899,6 +905,83 @@ async fn an_ambiguous_path_is_refused_for_a_path_bound_secret() {
     );
     let verdict = authz_with_secrets().check(&request).await;
     assert!(matches!(verdict, Verdict::Allow { .. }), "{verdict:?}");
+}
+
+fn ds_request(method: &str, path: &str, body: &str) -> ZoneRequest {
+    let mut request = with_bearer("api.example.com", path, &placeholder("task-1", "DS_KEY"));
+    request.method = method.into();
+    request.body = body.as_bytes().to_vec();
+    request
+}
+
+#[tokio::test]
+async fn a_ds_query_over_only_allowed_datasources_gets_the_value() {
+    let body = r#"{"queries":[{"refId":"A","datasource":{"uid":"prometheus"}},
+                              {"refId":"B","datasource":{"uid":"loki"}}],"from":"now-1h"}"#;
+    let verdict = authz_with_secrets()
+        .check(&ds_request("POST", "/api/ds/query", body))
+        .await;
+    assert_eq!(
+        verdict,
+        Verdict::Allow {
+            headers: vec![("authorization".into(), "Bearer ds_real".into())],
+            remove: vec![],
+        }
+    );
+}
+
+#[tokio::test]
+async fn a_ds_query_naming_one_other_datasource_or_none_is_refused() {
+    for body in [
+        r#"{"queries":[{"refId":"A","datasource":{"uid":"prometheus"}},
+                       {"refId":"B","datasource":{"uid":"prometheus-prod"}}]}"#,
+        r#"{"queries":[{"refId":"A","datasourceId":7}]}"#,
+        r#"{"queries":[]}"#,
+        r#"{"from":"now-1h"}"#,
+        "not json",
+    ] {
+        let (status, message) = denied(
+            authz_with_secrets()
+                .check(&ds_request("POST", "/api/ds/query", body))
+                .await,
+        );
+        assert_eq!(status, 403, "{body}");
+        assert!(
+            message.contains("not bound to POST /api/ds/query with this body"),
+            "{body}: {message}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_ds_query_whose_body_the_gateway_cut_short_is_refused() {
+    let mut request = ds_request(
+        "POST",
+        "/api/ds/query",
+        r#"{"queries":[{"refId":"A","datasource":{"uid":"prometheus"}}]}"#,
+    );
+    request.body_complete = false;
+    let (status, message) = denied(authz_with_secrets().check(&request).await);
+    assert_eq!(status, 403);
+    assert!(message.contains("with this body"), "{message}");
+}
+
+#[tokio::test]
+async fn a_query_rule_binds_a_secret_to_one_parameter_value() {
+    let allowed = authz_with_secrets()
+        .check(&ds_request("GET", "/api/search?type=dash-db", ""))
+        .await;
+    assert!(matches!(allowed, Verdict::Allow { .. }), "{allowed:?}");
+    for query in ["?type=dash-folder", "", "?type=dash-db&type=x"] {
+        let path = format!("/api/search{query}");
+        let (status, message) = denied(
+            authz_with_secrets()
+                .check(&ds_request("GET", &path, ""))
+                .await,
+        );
+        assert_eq!(status, 403, "{query}");
+        assert!(message.contains("with this query"), "{query}: {message}");
+    }
 }
 
 #[tokio::test]
@@ -1289,6 +1372,7 @@ fn mounted_route_secrets() -> tempfile::TempDir {
     std::fs::write(net.join("TEST"), "lk_test_real").unwrap();
     std::fs::write(net.join("LINEAR"), "lin_api_real").unwrap();
     std::fs::write(net.join("GRAPHQL"), "gql_real").unwrap();
+    std::fs::write(net.join("DS"), "ds_real").unwrap();
     dir
 }
 
@@ -1361,7 +1445,7 @@ async fn a_route_secret_is_refused_off_its_route_and_outside_its_methods() {
     );
     post.method = "POST".into();
 
-    for (request, target) in [(other_host, "other.example.com"), (post, "the method POST")] {
+    for (request, target) in [(other_host, "other.example.com"), (post, "POST /")] {
         let (status, message) = denied(authz.check(&request).await);
         assert_eq!(status, 403, "{message}");
         assert!(
