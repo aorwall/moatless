@@ -933,6 +933,12 @@ of its own.
 | `orchestration.getWorkflowScript` is refused | `crates/t3code/src/rpc/dispatch/thread_reads.rs` registers the other thread reads but not this one; the T3 client's contract keeps `UnsupportedMethodError` in its error union. No web or mobile client calls it, Moatless never sets `workflowScript` on a message, and the script lives in the Sandbox, which may be stopped | When a T3 client calls `getWorkflowScript`. Serve it from the Sandbox file the tool call names, failing with the contract's error when the Sandbox is gone |
 | Find counts a few rows differently from what the client renders | `crates/t3code/src/projection/find.rs::searchable_segments` searches a `$skill` token as written rather than its chip's display name (the input's `skills` is not read), counts a file link by its Markdown text rather than its shortened label, and searches neither proposed plans nor steered Messages still pending | When someone reports find stepping to the wrong highlight or skipping a match. Render the same labels server-side, or have the client clamp to the occurrences it highlights |
 
+## Slack loops on several channels
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Binding's label names the Loop's first channel, not the one its thread is in | `crates/loops/src/bindings/dao.rs::get_bindings_for_tasks` selects `aes.source_matcher` as `source_id`, and `crates/loops/src/bindings/ports.rs::summarize` uses `subscription.source_matcher`. A Slack Loop listing `extra_source_matchers` labels a thread in an extra channel with its first one. Display only: replies post to the Binding's `destination_config` channel. Fixing it here means reading Slack's `destination_config` shape in the loops crate | When a reader is misled by the label, or when an Adapter-owned Binding label exists that can name the thread's own source |
+
 ## Inbound message buffer ordering
 
 | Deferred | Anchor | Entry condition |

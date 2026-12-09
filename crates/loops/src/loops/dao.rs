@@ -86,6 +86,7 @@ struct JoinedLoopRecordRow {
     adapter_kind: Option<String>,
     connection_id: Option<String>,
     source_matcher: Option<String>,
+    extra_source_matchers: Option<Vec<String>>,
     source_name: Option<String>,
     event_filter: Option<serde_json::Value>,
     adapter_config: Option<serde_json::Value>,
@@ -147,6 +148,7 @@ impl JoinedLoopRecordRow {
                 ),
                 connection_id: self.connection_id.ok_or(sqlx::Error::RowNotFound)?,
                 source_matcher: self.source_matcher.ok_or(sqlx::Error::RowNotFound)?,
+                extra_source_matchers: self.extra_source_matchers.unwrap_or_default(),
                 source_name: self.source_name,
                 event_filter: self.event_filter.unwrap_or_else(|| serde_json::json!([])),
                 adapter_config: self.adapter_config,
@@ -210,6 +212,7 @@ const LOOP_RECORD_SELECT: &str = r#"
            aes.adapter_kind,
            aes.connection_id,
            aes.source_matcher,
+           aes.extra_source_matchers,
            aes.source_name,
            aes.event_filter,
            aes.adapter_config,
@@ -346,7 +349,7 @@ impl LoopDao {
         source_matcher: &str,
     ) -> Result<Option<SubscriptionMatch>, sqlx::Error> {
         let row = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND aes.source_matcher = $2 AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC LIMIT 1"
+            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC LIMIT 1"
         )))
         .bind(provider)
         .bind(source_matcher)
@@ -363,7 +366,7 @@ impl LoopDao {
         source_matcher: &str,
     ) -> Result<Vec<SubscriptionMatch>, sqlx::Error> {
         let rows = sqlx::query_as::<_, SubscriptionMatchRow>(AssertSqlSafe(format!(
-            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND aes.source_matcher = $2 AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC"
+            "{SUBSCRIPTION_MATCH_SELECT} WHERE aes.adapter_kind = $1 AND (aes.source_matcher = $2 OR $2 = ANY(aes.extra_source_matchers)) AND t.active = true AND t.deleted = false AND r.run_as_user_id IS NOT NULL ORDER BY t.created_at ASC"
         )))
         .bind(provider)
         .bind(source_matcher)
@@ -1148,8 +1151,8 @@ async fn insert_adapter_event_source(
         r#"INSERT INTO subscriptions
            (loop_id, adapter_kind, connection_id, source_matcher, source_name,
             event_filter, adapter_config, allow_direct_send, close_task_on_close,
-            notify_on_success)
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)"#,
+            notify_on_success, extra_source_matchers)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"#,
     )
     .bind(loop_id)
     .bind(&source.adapter_kind)
@@ -1161,6 +1164,7 @@ async fn insert_adapter_event_source(
     .bind(source.allow_direct_send)
     .bind(source.close_task_on_close)
     .bind(source.notify_on_success)
+    .bind(&source.extra_source_matchers)
     .execute(&mut **tx)
     .await?;
     Ok(())

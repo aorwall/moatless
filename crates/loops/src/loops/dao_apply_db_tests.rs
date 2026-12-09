@@ -17,7 +17,12 @@ use moatless_workspace_types::repository::{Repository, RepositoryKind};
 
 use super::LoopDao;
 use crate::loops::activation::{DeclaredLoopActivation, LoopRunAsCheck};
-use crate::loops::models::{ManagedLoopUpsert, NewScheduleSource, ResolvedDeclaredLoop};
+use crate::loops::models::{
+    LoopSourceRow, ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource,
+    ResolvedDeclaredLoop,
+};
+use moatless_adapter_model::loops::LoopReader;
+use moatless_types::access_control::ScopeContext;
 
 const REPO: &str = "repo-1";
 
@@ -365,4 +370,87 @@ async fn a_resync_stores_the_policy_the_loop_now_names_even_one_undefined(pool: 
     .await
     .unwrap();
     assert_eq!(stored.as_deref(), Some("undefined"));
+}
+
+fn slack_upsert(source_key: &str, channel: &str, extras: &[&str]) -> ManagedLoopUpsert {
+    ManagedLoopUpsert {
+        kind: "adapter_event".to_string(),
+        adapter: Some(NewAdapterEventSource {
+            adapter_kind: "slack".to_string(),
+            connection_id: "conn-slack".to_string(),
+            source_matcher: channel.to_string(),
+            extra_source_matchers: extras.iter().map(ToString::to_string).collect(),
+            source_name: None,
+            event_filter: serde_json::json!([]),
+            adapter_config: None,
+            allow_direct_send: false,
+            close_task_on_close: true,
+            notify_on_success: false,
+        }),
+        schedule: None,
+        ..upsert(source_key, source_key)
+    }
+}
+
+async fn loop_id(pool: &PgPool, source_key: &str) -> String {
+    sqlx::query_scalar("SELECT id FROM loops WHERE source_key = $1")
+        .bind(source_key)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn found(dao: &LoopDao, channel: &str) -> Option<String> {
+    dao.subscription_for_source("slack", channel)
+        .await
+        .unwrap()
+        .map(|subscription| subscription.id)
+}
+
+#[sqlx::test]
+async fn a_slack_loop_is_found_by_each_channel_it_lists(pool: PgPool) {
+    let dao = LoopDao::new(pool.clone());
+    sync(
+        &dao,
+        &[
+            slack_upsert("alerts", "C-CRITICAL", &["C-MAJOR"]),
+            slack_upsert("triage", "C-TRIAGE", &[]),
+        ],
+    )
+    .await;
+    dao.apply_declared_loops(&[declared("alerts", "user-a"), declared("triage", "user-a")])
+        .await
+        .unwrap();
+    let (alerts, triage) = (
+        loop_id(&pool, "alerts").await,
+        loop_id(&pool, "triage").await,
+    );
+
+    assert_eq!(found(&dao, "C-CRITICAL").await, Some(alerts.clone()));
+    assert_eq!(
+        found(&dao, "C-MAJOR").await,
+        Some(alerts.clone()),
+        "an extra channel"
+    );
+    assert_eq!(found(&dao, "C-TRIAGE").await, Some(triage));
+    assert_eq!(found(&dao, "C-OTHER").await, None);
+    let listed = dao
+        .subscriptions_for_source("slack", "C-MAJOR")
+        .await
+        .unwrap();
+    assert_eq!(
+        listed.into_iter().map(|s| s.id).collect::<Vec<_>>(),
+        vec![alerts.clone()]
+    );
+
+    let record = dao
+        .get(&alerts, &ScopeContext::admin("user-1"))
+        .await
+        .unwrap()
+        .unwrap();
+    let LoopSourceRow::AdapterEvent(source) = record.source else {
+        panic!("an adapter-event Loop");
+    };
+    assert_eq!(source.source_matcher, "C-CRITICAL");
+    assert_eq!(source.extra_source_matchers, vec!["C-MAJOR".to_string()]);
 }

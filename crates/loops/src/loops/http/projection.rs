@@ -31,6 +31,7 @@ pub(crate) fn loop_response(record: &LoopRecord) -> Loop {
             adapter_kind: source.adapter_kind,
             connection_id: source.connection_id.clone(),
             source_matcher: source.source_matcher.clone(),
+            extra_source_matchers: source.extra_source_matchers.clone(),
             source_name: source.source_name.clone(),
             event_filter: source.event_filter.clone(),
             adapter_config: source.adapter_config.clone(),

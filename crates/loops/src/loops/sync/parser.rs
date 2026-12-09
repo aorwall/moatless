@@ -66,6 +66,7 @@ fn split_frontmatter(contents: &str) -> Result<(String, String), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::loops::sync::models::SourceMatcher;
 
     #[test]
     fn parses_github_pr_loop_with_body() {
@@ -149,8 +150,8 @@ mod tests {
         let loop_ = parse_loop(content, "e2e-triage").expect("slack loop parses");
         assert_eq!(loop_.frontmatter.on, "slack");
         assert_eq!(
-            loop_.frontmatter.source_matcher.as_deref(),
-            Some("C0000000001")
+            loop_.frontmatter.source_matcher,
+            Some(SourceMatcher::One("C0000000001".to_string()))
         );
         assert_eq!(loop_.frontmatter.team_id.as_deref(), Some("T0000000001"));
         assert_eq!(loop_.frontmatter.routing_mode.as_deref(), Some("ongoing"));
@@ -172,13 +173,26 @@ mod tests {
     }
 
     #[test]
+    fn parses_a_slack_loop_listening_to_several_channels() {
+        let content = "---\non: slack\nname: Alerts\nsourceMatcher: [C1, C2]\n---\n\nbody\n";
+        let loop_ = parse_loop(content, "alerts").expect("slack loop parses");
+        assert_eq!(
+            loop_.frontmatter.source_matcher,
+            Some(SourceMatcher::Many(vec![
+                "C1".to_string(),
+                "C2".to_string()
+            ]))
+        );
+    }
+
+    #[test]
     fn parses_linear_loop() {
         let content = "---\non: linear\nname: Ready Pool\nsourceMatcher: team-uuid-123\ntriggerStates: [Ready]\nprojectIds: [proj-abc]\nrequireLabels: [agent]\n---\n\nPick up the ticket and implement it.\n";
         let loop_ = parse_loop(content, "ready-pool").expect("linear loop parses");
         assert_eq!(loop_.frontmatter.on, "linear");
         assert_eq!(
-            loop_.frontmatter.source_matcher.as_deref(),
-            Some("team-uuid-123")
+            loop_.frontmatter.source_matcher,
+            Some(SourceMatcher::One("team-uuid-123".to_string()))
         );
         assert_eq!(
             loop_.frontmatter.trigger_states.as_deref(),

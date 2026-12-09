@@ -2,6 +2,14 @@
 
 use serde::Deserialize;
 
+/// A LOOP.md `sourceMatcher`: one matcher, or a list of them.
+#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
+#[serde(untagged)]
+pub enum SourceMatcher {
+    One(String),
+    Many(Vec<String>),
+}
+
 /// YAML frontmatter of a `LOOP.md` (camelCase keys); field names mirror the
 /// authoring surface documented for `.moatless/loops/<name>/LOOP.md`.
 ///
@@ -55,8 +63,9 @@ pub struct LoopFrontmatter {
     #[serde(default)]
     pub run_as_user_id: Option<String>,
     /// Override the adapter-event `source_matcher` (default `owner/repo`).
+    /// Only `on: slack` accepts a list, one channel id per entry.
     #[serde(default)]
-    pub source_matcher: Option<String>,
+    pub source_matcher: Option<SourceMatcher>,
     /// Slack workspace/team id for resolving the adapter connection (`on:
     /// slack`). For `on: linear`, the Linear **workspace/organization id**,
     /// used to resolve the connection when more than one is installed; omit

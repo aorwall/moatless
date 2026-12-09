@@ -17,6 +17,11 @@ export interface Subscription {
   closeTaskOnClose: boolean;
   connectionId: string;
   eventFilter: SubscriptionEventFilter;
+  /**
+     * Further sources the Loop listens to besides `source_matcher`; only a
+     * Slack Loop declares any.
+     */
+  extraSourceMatchers?: string[];
   notifyOnSuccess: boolean;
   sourceMatcher: string;
   /** @nullable */

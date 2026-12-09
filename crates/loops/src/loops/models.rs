@@ -143,6 +143,7 @@ pub(crate) struct SubscriptionRow {
     pub adapter_kind: AdapterKind,
     pub connection_id: String,
     pub source_matcher: String,
+    pub extra_source_matchers: Vec<String>,
     pub source_name: Option<String>,
     pub event_filter: serde_json::Value,
     pub adapter_config: Option<serde_json::Value>,
@@ -225,6 +226,10 @@ pub struct NewAdapterEventSource {
     pub adapter_kind: String,
     pub connection_id: String,
     pub source_matcher: String,
+    /// Sources matched as well as `source_matcher`, by
+    /// [`crate::loops::dao::LoopDao::find_subscription_by_source_matcher`];
+    /// never `*`.
+    pub extra_source_matchers: Vec<String>,
     pub source_name: Option<String>,
     pub event_filter: serde_json::Value,
     pub adapter_config: Option<serde_json::Value>,
