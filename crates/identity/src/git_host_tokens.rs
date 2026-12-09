@@ -629,6 +629,17 @@ impl GitHostTokens {
         {
             Ok(token) => token,
             Err(error) => {
+                // A concurrent caller may have spent the single-use refresh
+                // token and stored a new pair; `row` predates that.
+                let current = self
+                    .provider_tokens
+                    .find_provider_token_full(actor.user_id(), &forgejo_provider_key(host))
+                    .await
+                    .ok()
+                    .flatten();
+                if let Some(renewed) = renewed_since(row, current.as_ref()) {
+                    return renewed;
+                }
                 warn!(
                     %error,
                     actor = %actor,
@@ -728,6 +739,17 @@ fn stash_is_fresh(stash: &StashedOAuthCredential) -> bool {
     stash
         .expires_at
         .is_some_and(|at| at > chrono::Utc::now() + chrono::Duration::minutes(5))
+}
+
+/// The access token `current` holds when another caller renewed its OAuth
+/// pair after `stale` was read, else `None`: a PAT saved meanwhile leaves a
+/// `secret_ref` placeholder there, not a token.
+fn renewed_since(stale: &ProviderToken, current: Option<&ProviderToken>) -> Option<String> {
+    current
+        .filter(|row| row.auth_method.as_deref() == Some(AUTH_METHOD_FORGEJO_OAUTH))
+        .map(|row| &row.access_token)
+        .filter(|token| !token.is_empty() && **token != stale.access_token)
+        .cloned()
 }
 
 /// `actor`'s GitHub credential reported unusable for `reason`.
@@ -941,6 +963,9 @@ fn noreply_email(row: &ProviderToken) -> Option<String> {
         .filter(|login| login.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))?;
     Some(format!("{id}+{login}@users.noreply.github.com"))
 }
+
+#[cfg(test)]
+mod forgejo_refresh_tests;
 
 #[cfg(test)]
 mod person_tests;

@@ -35,6 +35,10 @@ pub struct StubProviderTokens {
     /// asked to write, so a test can assert on the credential a caller
     /// installed rather than only that it wrote something.
     pub last_auth_method_upsert: Mutex<Option<UpsertedToken>>,
+    /// What [`ProviderTokenDao::find_provider_token_full`] answers from its
+    /// second call on, standing in for a row another caller rewrote.
+    pub reread_row: Option<ProviderToken>,
+    full_reads: AtomicUsize,
 }
 
 /// What one [`ProviderTokenDao::upsert_token_with_auth_method`] call carried.
@@ -189,10 +193,11 @@ impl ProviderTokenDao for StubProviderTokens {
         user_id: &str,
         provider: &str,
     ) -> Result<Option<ProviderToken>, sqlx::Error> {
-        Ok(self
-            .user_row(user_id)
-            .filter(|r| r.provider == provider)
-            .cloned())
+        let row = match &self.reread_row {
+            Some(reread) if self.full_reads.fetch_add(1, Ordering::SeqCst) > 0 => Some(reread),
+            _ => self.user_row(user_id),
+        };
+        Ok(row.filter(|r| r.provider == provider).cloned())
     }
 
     async fn upsert_token(
