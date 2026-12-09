@@ -64,7 +64,10 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             "tasks the owner sees, Trusted or Sealed on its profile",
         ),
         row(Lever::TaskWrites, "its own tasks"),
-        row(Lever::Delegate, "none"),
+        row(
+            Lever::Delegate,
+            "children on its own profile; no ticket handed to an agent",
+        ),
         row(Lever::DirectMessages, "none"),
         row(Lever::Memory, "task and Loop"),
         row(Lever::Secrets, "the policies' task scope"),
@@ -76,7 +79,7 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             Lever::Slack,
             "the channels every policy lists; unset or `any` alone gives none, no Slack Connect",
         ),
-        row(Lever::Records, "none"),
+        row(Lever::Records, "reads the users and the repositories"),
         row(Lever::Credentials, "none"),
     ]
 }
@@ -101,6 +104,26 @@ mod tests {
             .find(|r| r.lever == Lever::SourceControlProxies)
             .map(|r| r.value);
         assert_eq!(proxies, Some("none"));
+    }
+
+    #[test]
+    fn a_sealed_access_delegates_on_its_profile_and_reads_the_users() {
+        let access = TaskAccess::of_profile(Some(Profile {
+            name: "obs",
+            sealed: true,
+            services: false,
+            source_control: &[],
+        }));
+        let rows = explain(&access);
+        let value = |lever| rows.iter().find(|r| r.lever == lever).map(|r| r.value);
+        assert_eq!(
+            value(Lever::Delegate),
+            Some("children on its own profile; no ticket handed to an agent")
+        );
+        assert_eq!(
+            value(Lever::Records),
+            Some("reads the users and the repositories")
+        );
     }
 
     #[test]

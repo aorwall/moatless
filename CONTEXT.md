@@ -829,13 +829,15 @@ as the meet of every **Access policy** the Task meets, its parent's stored
 access included, and stores it in `tasks.access`. Every backend start compiles
 each open Task's again from today's sources, parents first, and clears one it
 now refuses; a closed Task keeps its own. A child runs only on a
-profile its parent's `profiles` allows, so a sealed Task cannot hand work to
-a trusted zone; creation refuses any other with a `403`. A gate reads the stored value of the Sandbox's founding Task,
+profile its parent's `profiles` allows, and a Sealed parent allows only its
+own profile, so a Sealed Task cannot hand work to a trusted zone; creation
+refuses any other with a `403`. A gate reads the stored value of the Sandbox's founding Task,
 else the Workspace's profile. It is `sealed` when its
 **Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
-task reaches its own task and Tasks Sealed on its profile, `/llm`, its Task
-and Loop memory, the messages it answers, its zone's services, a read of the
-registered repositories, and the source-control proxies its profile's
+task reaches its own task and Tasks Sealed on its profile, children it
+creates on that profile, `/llm`, its Task and Loop memory, the messages it
+answers, its zone's services, a read of the registered repositories and of
+the user directory, and the source-control proxies its profile's
 `sourceControl` lists (`git`, `pullRequests`), and nothing else. Through them
 it fetches a registered repository's default branch and the branches it
 pushed, and reads and writes only the pull requests bound to it. It never

@@ -34,9 +34,9 @@ interface Probe {
 
 const probes: Probe[] = [
   {
-    name: 'list users',
-    operation: 'Deployment { area: Users, write: false }',
-    run: (s) => s.raw('GET', '/api/v1/users'),
+    name: 'list Workspaces',
+    operation: 'Deployment { area: Workspaces, write: false }',
+    run: (s) => s.raw('GET', '/api/v1/workspaces'),
   },
   {
     name: 'list Loops',
@@ -71,13 +71,6 @@ const probes: Probe[] = [
         path: 'probe.txt',
         content: 'x',
       }),
-  },
-  {
-    // An empty body: the decision is logged before validation refuses it,
-    // so no task is created.
-    name: 'create a task',
-    operation: 'CreateTask',
-    run: (s) => s.raw('POST', '/api/v1/tasks', {}),
   },
   {
     name: 'read global memory',
@@ -178,7 +171,7 @@ test.describe('Chain: Sealed lockdown', () => {
     }
   })
 
-  test('SEALED-03: The task itself is not refused', async () => {
+  test('SEALED-03: The task itself, the user directory and creating a task are not refused', async () => {
     const own = ctx.taskId!
     const sandbox = new Moat(profile(), {
       USER_AUTH_TOKEN: ctx.get<string>('token')!,
@@ -187,9 +180,20 @@ test.describe('Chain: Sealed lockdown', () => {
     })
     const response = await sandbox.raw('GET', `/api/v1/tasks/${own}`)
     expect(response.status).toBe(200)
+    expect((await sandbox.raw('GET', '/api/v1/users')).status).toBe(200)
+    // An empty body: the decision is logged before validation refuses it,
+    // so no task is created.
+    await sandbox.raw('POST', '/api/v1/tasks', {}).catch(() => undefined)
     const lines = await decisions(own)
-    expect(
-      lines.filter((line) => line.includes('ReadTask(Own)') && line.includes('refuse')),
-    ).toEqual([])
+    for (const operation of [
+      'ReadTask(Own)',
+      'Deployment { area: Users, write: false }',
+      'CreateTask',
+    ]) {
+      expect(
+        lines.filter((line) => line.includes(operation) && line.includes('refuse')),
+        operation,
+      ).toEqual([])
+    }
   })
 })

@@ -44,15 +44,21 @@ impl Source {
         }
     }
 
-    /// The stored access of the Task that creates this one, on every lever:
-    /// a child runs only on a profile its parent's `profiles` allows, so a
-    /// sealed parent cannot hand work to a trusted zone.
-    /// A Trusted parent's unset place lever already reads as `any`, so it
-    /// narrows a Sealed child only by what it names.
+    /// The stored access of the Task that creates this one, on every lever.
+    /// A Sealed parent allows only its own profile, none when unresolved,
+    /// rather than every one its policies list, which may be Trusted. A
+    /// Trusted parent's unset place lever reads as `any`.
     pub fn parent(label: impl Into<String>, access: &TaskAccess) -> Source {
         let mut levers = access.levers.clone();
-        if !access.is_sealed() {
-            unset_places_as_any(&mut levers);
+        match access.sealed_profile() {
+            Some(own) => {
+                let own = Some(own).filter(|p| !p.is_empty()).map(str::to_string);
+                levers.set(
+                    LeverKey::Profiles,
+                    Value::Set(Names::Only(own.into_iter().collect())),
+                );
+            }
+            None => unset_places_as_any(&mut levers),
         }
         Source {
             label: label.into(),
@@ -548,6 +554,43 @@ mod tests {
         )
         .expect("an open parent allows any profile");
         assert_eq!(open.profile(), Some("reader"));
+    }
+
+    #[test]
+    fn a_sealed_parent_whose_policies_list_a_trusted_profile_still_allows_only_its_own() {
+        let parent = compile(
+            &[source("member", Some(&["obs", "nonprod"]), None)],
+            Today::Workspace("obs"),
+            facts,
+        )
+        .expect("parent compiles");
+        assert_eq!(parent.sealed_profile(), Some("obs"));
+        let child = |today| compile(&[Source::parent("parent task p1", &parent)], today, facts);
+        for today in [Today::Workspace("nonprod"), Today::RoleDefault("nonprod")] {
+            let err = child(today).expect_err("a Trusted child of a Sealed parent");
+            assert_eq!(
+                err.reason,
+                Unrunnable::Outside("nonprod".into()),
+                "{today:?}"
+            );
+        }
+        let own = child(Today::Workspace("obs")).expect("its own profile");
+        assert_eq!(own.sealed_profile(), Some("obs"));
+
+        let unresolved = compile(
+            &[source("member", Some(&["obs", "reader"]), None)],
+            Today::RoleDefault("nonprod"),
+            facts,
+        )
+        .expect("an ambiguous Sealed parent compiles");
+        assert_eq!(unresolved.sealed_profile(), Some(""));
+        let err = compile(
+            &[Source::parent("parent task p2", &unresolved)],
+            Today::Workspace("obs"),
+            facts,
+        )
+        .expect_err("a Sealed parent on no profile allows none");
+        assert_eq!(err.reason, Unrunnable::Outside("obs".into()));
     }
 
     #[test]

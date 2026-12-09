@@ -1013,7 +1013,7 @@ mod tests {
     #[tokio::test]
     async fn a_sealed_sandbox_is_refused_records_but_not_its_own_task() {
         let decide = |method, path| refuses("sb-1", method, path, None);
-        assert_eq!(decide(&Method::GET, "/api/v1/users").await, Some(true));
+        assert_eq!(decide(&Method::GET, "/api/v1/loops").await, Some(true));
         assert_eq!(decide(&Method::GET, "/metrics").await, Some(true));
         assert_eq!(
             decide(&Method::GET, "/api/v1/tasks/sb-1").await,
@@ -1023,6 +1023,26 @@ mod tests {
             refuses("sb-2", &Method::GET, "/api/v1/users", None)
                 .await
                 .is_none()
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_sandbox_reads_the_user_directory_and_messages_no_one() {
+        let decide = |method, path| refuses("sb-1", method, path, None);
+        for path in [
+            "/api/v1/users",
+            "/api/v1/users/alice/provider-ids",
+            "/api/v1/users/by-id/00000000-0000-4000-8000-000000000000/provider-ids",
+        ] {
+            assert_eq!(decide(&Method::GET, path).await, Some(false), "{path}");
+        }
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/users/alice/dm").await,
+            Some(true)
+        );
+        assert_eq!(
+            decide(&Method::PUT, "/api/v1/users/alice/password").await,
+            Some(true)
         );
     }
 

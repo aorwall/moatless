@@ -125,7 +125,8 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
         // No `ReadTask(Other)` or `DriveTask(Other)` arm: a route cannot tell
         // the target's class. The data gate decides a read, and the caller
         // passes a drive's target to `decide_at` as `Place::Task`.
-        Operation::CreateTask => refused(Lever::Delegate, "a sealed task creates no task"),
+        // `CreateTask` is allowed: `Source::parent` pins a Sealed parent's
+        // child to the parent's own profile, and creation refuses any other.
         Operation::Handoff => refused(
             Lever::Delegate,
             "a sealed task hands no ticket to an agent: a person delegates it",
@@ -138,10 +139,11 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             Lever::Memory,
             "a sealed task reaches only its own task's and Loop's memory",
         ),
-        // Repositories it clones anyway: the list flows into the zone, as a
-        // Trusted task's answers do. A write would change what others clone.
+        // Repositories it clones anyway, and the user directory it names an
+        // assignee from: both lists flow into the zone, as a Trusted task's
+        // answers do, and carry no credential. A write changes what others read.
         Operation::Deployment {
-            area: Area::Repositories,
+            area: Area::Repositories | Area::Users,
             write: false,
         } => Ok(Permit { operation }),
         Operation::Deployment { .. } => refused(
@@ -346,7 +348,6 @@ mod tests {
             O::SourceControl(_) | O::SourceControlWrite(_) => Some(Lever::SourceControlProxies),
             O::ServiceProxy if !services => Some(Lever::ServiceProxies),
             O::ThirdPartyModel => Some(Lever::ThirdPartyModels),
-            O::CreateTask => Some(Lever::Delegate),
             O::DirectMessage => Some(Lever::DirectMessages),
             O::Linear { .. } => Some(Lever::Linear),
             O::Slack => Some(Lever::Slack),
@@ -360,7 +361,7 @@ mod tests {
                 ..
             } => Some(Lever::Memory),
             O::Deployment {
-                area: Area::Repositories,
+                area: Area::Repositories | Area::Users,
                 write: false,
             } => None,
             O::Deployment { .. } => Some(Lever::Records),
@@ -371,6 +372,7 @@ mod tests {
             | O::Model
             | O::ReadTask(_)
             | O::DriveTask(_)
+            | O::CreateTask
             | O::AnswerMessage
             | O::Memory { .. } => None,
         }
@@ -598,20 +600,35 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_task_reads_the_repositories_and_writes_none() {
-        let refused = |write| {
-            decide(
-                &sealed(true),
-                Operation::Deployment {
-                    area: Area::Repositories,
-                    write,
-                },
-            )
-            .err()
-            .map(|r| r.lever)
+    fn a_sealed_task_reads_the_repositories_and_the_users_and_writes_neither() {
+        for area in [Area::Repositories, Area::Users] {
+            let refused = |write| {
+                decide(&sealed(true), Operation::Deployment { area, write })
+                    .err()
+                    .map(|r| r.lever)
+            };
+            assert_eq!(refused(false), None, "{area:?}");
+            assert_eq!(refused(true), Some(Lever::Records), "{area:?}");
+        }
+        let admin = Operation::Deployment {
+            area: Area::Admin,
+            write: false,
         };
-        assert_eq!(refused(false), None);
-        assert_eq!(refused(true), Some(Lever::Records));
+        assert_eq!(
+            decide(&sealed(true), admin).err().map(|r| r.lever),
+            Some(Lever::Records),
+            "the admin user pages are not the directory"
+        );
+    }
+
+    #[test]
+    fn a_sealed_task_creates_a_task_but_hands_no_ticket_to_an_agent() {
+        let access = sealed(false);
+        assert!(decide(&access, Operation::CreateTask).is_ok());
+        assert_eq!(
+            decide(&access, Operation::Handoff).err().map(|r| r.lever),
+            Some(Lever::Delegate)
+        );
     }
 
     fn with(mut access: TaskAccess, key: LeverKey, raw: serde_json::Value) -> TaskAccess {
