@@ -10,8 +10,7 @@ use tracing::warn;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 
 use crate::read_guard::{PR_TTL, ReadGuard, TokenKey};
-use crate::rejection::{graphql_rate_limited, rejection};
-use moatless_core::github_client::github_throttle;
+use crate::rejection::{github_retry_at, github_throttle, graphql_rate_limited, rejection};
 use moatless_types::http::HttpTimeouts;
 
 /// Maximum comment length for GitHub's API (64 KB).
@@ -335,7 +334,7 @@ impl GithubPrApi {
             if data.is_null() {
                 if graphql_rate_limited(errors) {
                     let now = chrono::Utc::now();
-                    let retry_at = moatless_core::github_client::github_retry_at(&headers, now);
+                    let retry_at = github_retry_at(&headers, now);
                     self.hold("GitHub GraphQL", retry_at, now);
                     return Err(SharedAdapterError::RateLimited {
                         detail: format!("GitHub GraphQL: {errors}"),

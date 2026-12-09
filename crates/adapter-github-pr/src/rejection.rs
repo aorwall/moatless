@@ -1,12 +1,31 @@
 //! Classifying a GitHub REST or GraphQL rejection, so a quota refusal carries
 //! its reset time and a permission refusal is not retried as transient.
 
-use chrono::Utc;
-use moatless_core::github_client::github_throttle;
+use chrono::{DateTime, Utc};
+use moatless_types::github_throttle::GithubThrottle;
 use reqwest::StatusCode;
 use reqwest::header::HeaderMap;
 
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+
+/// `moatless_types::github_throttle::github_throttle` over a reqwest answer.
+pub(crate) fn github_throttle(
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &str,
+    now: DateTime<Utc>,
+) -> Option<GithubThrottle> {
+    moatless_types::github_throttle::github_throttle(status.as_u16(), header(headers), body, now)
+}
+
+/// `moatless_types::github_throttle::github_retry_at` over reqwest headers.
+pub(crate) fn github_retry_at(headers: &HeaderMap, now: DateTime<Utc>) -> Option<DateTime<Utc>> {
+    moatless_types::github_throttle::github_retry_at(header(headers), now)
+}
+
+fn header<'a>(headers: &'a HeaderMap) -> impl Fn(&str) -> Option<&'a str> + 'a {
+    move |name: &str| headers.get(name).and_then(|value| value.to_str().ok())
+}
 
 /// The error for a non-success answer to `operation`.
 ///

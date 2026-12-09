@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moka::future::Cache;
-use tracing::debug;
+use tracing::{debug, warn};
 
 use super::files::plugin_files;
 use super::sync::{plugin_remote, plugin_token};
@@ -41,6 +41,9 @@ pub struct PluginArchives {
     fetcher: Arc<dyn SkillFetcher>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     archives: Cache<(String, String), Arc<Vec<u8>>>,
+    /// The version last served per repository, for [`Self::archive`] to fall
+    /// back on while the host throttles the version probe.
+    latest: Cache<String, String>,
 }
 
 impl PluginArchives {
@@ -56,15 +59,17 @@ impl PluginArchives {
                 .max_capacity(CACHE_CAPACITY_BYTES)
                 .time_to_idle(Duration::from_hours(24))
                 .build(),
+            latest: Cache::builder()
+                .time_to_idle(Duration::from_hours(24))
+                .build(),
         }
     }
 
     /// The plugin at `git_url`'s default branch head, read as `actor`, or
-    /// `None` when that head is still `known_version`.
-    ///
-    /// The version probe runs as `actor` on every call, cached archive or not:
-    /// it is how a new commit is noticed, and what refuses an `actor` who
-    /// cannot read the repository a copy from another identity is cached for.
+    /// `None` when that head is still `known_version`. The probe runs as
+    /// `actor` on every call: it notices a new commit, and refuses an `actor`
+    /// who cannot read a copy cached for another identity. A throttled probe
+    /// falls back to `last_served`.
     pub async fn archive(
         &self,
         actor: &Actor,
@@ -74,16 +79,19 @@ impl PluginArchives {
     ) -> Result<Option<PluginArchive>, SkillError> {
         let remote = plugin_remote(git_url, provider);
         let token = plugin_token(self.git_host_tokens.as_ref(), actor, &remote).await?;
-        let commit = self
-            .fetcher
-            .fetch_version(&remote, token.as_deref())
-            .await?
-            .ok_or_else(|| SkillError::Fetch {
-                git_url: git_url.to_string(),
-                message: "the host reported no commit to pin the archive to".to_string(),
-            })?;
+        let probed = match self.fetcher.fetch_version(&remote, token.as_deref()).await {
+            Err(throttled @ SkillError::RateLimited { .. }) => {
+                return self.last_served(git_url, known_version, throttled).await;
+            }
+            probed => probed?,
+        };
+        let commit = probed.ok_or_else(|| SkillError::Fetch {
+            git_url: git_url.to_string(),
+            message: "the host reported no commit to pin the archive to".to_string(),
+        })?;
         let version = format!("{commit}+{ARCHIVE_FORMAT}");
         if known_version == Some(version.as_str()) {
+            self.latest.insert(git_url.to_string(), version).await;
             return Ok(None);
         }
 
@@ -113,6 +121,37 @@ impl PluginArchives {
                     message: shared.to_string(),
                 })
             })?;
+        self.latest
+            .insert(git_url.to_string(), version.clone())
+            .await;
+        Ok(Some(PluginArchive { version, data }))
+    }
+
+    /// The last version served from `git_url`, in place of a probe the host
+    /// throttled; `throttled` when this replica has served none it still holds.
+    /// A throttle refuses no one, and the caller asks only for a plugin picked
+    /// for the task, which is the access this relies on.
+    async fn last_served(
+        &self,
+        git_url: &str,
+        known_version: Option<&str>,
+        throttled: SkillError,
+    ) -> Result<Option<PluginArchive>, SkillError> {
+        let Some(version) = self.latest.get(git_url).await else {
+            return Err(throttled);
+        };
+        if known_version == Some(version.as_str()) {
+            warn!(git_url, %version, error = %throttled, "Plugin probe throttled; the caller's copy is the last one served");
+            return Ok(None);
+        }
+        let Some(data) = self
+            .archives
+            .get(&(git_url.to_string(), version.clone()))
+            .await
+        else {
+            return Err(throttled);
+        };
+        warn!(git_url, %version, error = %throttled, "Plugin probe throttled; serving the last archive served");
         Ok(Some(PluginArchive { version, data }))
     }
 }
@@ -135,6 +174,7 @@ mod tests {
     /// Answers `version` to every probe, or refuses it, and counts downloads.
     struct StubFetcher {
         version: Mutex<Option<String>>,
+        throttled: std::sync::atomic::AtomicBool,
         downloads: AtomicUsize,
     }
 
@@ -142,6 +182,7 @@ mod tests {
         fn at(version: &str) -> Self {
             Self {
                 version: Mutex::new(Some(version.to_string())),
+                throttled: std::sync::atomic::AtomicBool::new(false),
                 downloads: AtomicUsize::new(0),
             }
         }
@@ -163,6 +204,12 @@ mod tests {
             remote: &RepositoryRemote,
             _token: Option<&str>,
         ) -> Result<Option<String>, SkillError> {
+            if self.throttled.load(Ordering::SeqCst) {
+                return Err(SkillError::RateLimited {
+                    git_url: remote.url.clone(),
+                    retry_at: None,
+                });
+            }
             match self.version.lock().unwrap().clone() {
                 Some(version) => Ok(Some(version)),
                 None => Err(SkillError::AuthRequired {
@@ -307,5 +354,44 @@ mod tests {
             .await;
 
         assert!(matches!(refused, Err(SkillError::AuthRequired { .. })));
+    }
+
+    #[tokio::test]
+    async fn a_throttled_probe_serves_the_last_archive_served() {
+        let fetcher = Arc::new(StubFetcher::at("sha-1"));
+        let archives = archives(fetcher.clone());
+        archives
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, None)
+            .await
+            .unwrap();
+
+        fetcher.throttled.store(true, Ordering::SeqCst);
+        let fresh = archives
+            .archive(&Actor::of("u2"), GIT_URL, GITHUB, None)
+            .await
+            .unwrap()
+            .unwrap();
+        let current = archives
+            .archive(&Actor::of("u2"), GIT_URL, GITHUB, Some("sha-1+files-v2"))
+            .await
+            .unwrap();
+
+        assert_eq!(fresh.version, "sha-1+files-v2");
+        assert_eq!(skill_body(&fresh), "sha-1");
+        assert!(current.is_none());
+        assert_eq!(fetcher.downloads.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn a_throttled_probe_with_nothing_served_yet_fails() {
+        let fetcher = Arc::new(StubFetcher::at("sha-1"));
+        fetcher.throttled.store(true, Ordering::SeqCst);
+        let archives = archives(fetcher);
+
+        let throttled = archives
+            .archive(&Actor::of("u1"), GIT_URL, GITHUB, None)
+            .await;
+
+        assert!(matches!(throttled, Err(SkillError::RateLimited { .. })));
     }
 }

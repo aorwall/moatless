@@ -41,7 +41,9 @@ fn archive_status(e: &SkillError) -> Status {
     match e {
         SkillError::AuthRequired { .. } => Status::permission_denied(e.to_string()),
         SkillError::UnsupportedProvider { .. } => Status::failed_precondition(e.to_string()),
-        SkillError::Fetch { .. } => Status::unavailable(e.to_string()),
+        SkillError::Fetch { .. } | SkillError::RateLimited { .. } => {
+            Status::unavailable(e.to_string())
+        }
         SkillError::RepositoryToken(RepositoryError::Store(_)) => {
             Status::internal("Failed to fetch plugin")
         }
