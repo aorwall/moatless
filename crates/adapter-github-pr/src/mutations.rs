@@ -95,7 +95,7 @@ pub(crate) async fn create_pr(
         open_pr(&writer.api, (&owner, &repo), &req, &body, &base).await
     };
     let (created, opener) = match (open(&opener).await, fallback) {
-        (Err(error), Some(fallback)) => {
+        (Err(error), Some(fallback)) if refuses_the_driver(&error) => {
             warn!(owner, repo, %error, "GitHub refused to open a pull request as the driver; opening it as the App");
             (open(&fallback).await?, fallback)
         }
@@ -167,6 +167,16 @@ async fn default_branch(
         }
         (read, _) => read,
     }
+}
+
+/// Whether a failed open as the driver goes to the App: only when GitHub
+/// refuses the driver access, so a passing fault is returned rather than
+/// making the App the pull request's author.
+fn refuses_the_driver(error: &AdapterError) -> bool {
+    matches!(
+        error,
+        AdapterError::Shared(SharedAdapterError::AccessDenied(_))
+    )
 }
 
 async fn open_pr(
@@ -781,6 +791,54 @@ mod tests {
 
         assert_eq!(base, "trunk");
         assert_eq!(spent.recorded_requests().await.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn github_hiding_the_repository_from_the_driver_is_a_refusal() {
+        use super::super::api::{GithubPrApi, http_client};
+        use super::super::test_support::{StubResponse, start_github_api_stub};
+        use axum::http::StatusCode;
+
+        for (status, refused) in [
+            (StatusCode::NOT_FOUND, true),
+            (StatusCode::FORBIDDEN, true),
+            (StatusCode::BAD_GATEWAY, false),
+        ] {
+            let stub = start_github_api_stub(move |_, _, _| {
+                StubResponse::json(status, serde_json::json!({"message": "Not Found"}))
+            })
+            .await;
+            let api = GithubPrApi::new(
+                http_client(moatless_core::config::HttpConfig::default().github),
+                "ghu_driver",
+                stub.base_url(),
+            );
+            let error = api
+                .create_pr("acme", "repo", "t", "b", "head", "main", false)
+                .await
+                .expect_err("a non-success status fails the create");
+            assert_eq!(refuses_the_driver(&error), refused, "{status}: {error}");
+        }
+    }
+
+    #[test]
+    fn only_a_refusal_hands_the_pull_request_to_the_app() {
+        assert!(refuses_the_driver(
+            &SharedAdapterError::AccessDenied("403".into()).into()
+        ));
+        for error in [
+            SharedAdapterError::AdapterApi("GitHub create_pr returned 502".into()),
+            SharedAdapterError::RateLimited {
+                detail: "secondary rate limit".into(),
+                retry_at: None,
+            },
+        ] {
+            let shown = error.to_string();
+            assert!(
+                !refuses_the_driver(&error.into()),
+                "{shown} must fail, not open as the App"
+            );
+        }
     }
 
     #[test]
