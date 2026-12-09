@@ -606,6 +606,7 @@ async fn an_enforced_sandbox_cannot_put_over_an_entry_it_may_not_read() {
         isolation: Isolation::Trusted,
         reach: Some(Arc::from(vec!["task-1".to_string()])),
         feedback_read: false,
+        reads_all_feedback: false,
         enforced: true,
     }));
     let result = put(&tasks(), &memories(store), &sandbox, "task-1", put_req("a")).await;

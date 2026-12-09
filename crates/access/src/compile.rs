@@ -15,6 +15,9 @@ pub struct Source {
     /// Whether the profile the Task runs on must be in this source's
     /// `profiles` however it is picked, a role default included.
     pub pins_profile: bool,
+    /// A policy, rather than the ceiling or a parent's access: only these
+    /// make a widest lever a grant, see [`TaskAccess::policy_grants`].
+    pub(crate) policy: bool,
 }
 
 impl Source {
@@ -23,6 +26,7 @@ impl Source {
             label: label.into(),
             levers: policy.levers().clone(),
             pins_profile: false,
+            policy: true,
         }
     }
 
@@ -36,6 +40,7 @@ impl Source {
             label: "ceiling".to_string(),
             levers,
             pins_profile: false,
+            policy: false,
         }
     }
 
@@ -53,6 +58,7 @@ impl Source {
             label: label.into(),
             levers,
             pins_profile: true,
+            policy: false,
         }
     }
 
@@ -257,6 +263,7 @@ pub fn compile<'a>(
         profile: picked.map(|p| p.name.to_string()),
         sealed,
         levers,
+        from_policy: sources.iter().any(|s| s.policy),
     })
 }
 
@@ -311,7 +318,26 @@ mod tests {
             label: label.to_string(),
             levers,
             pins_profile: false,
+            policy: true,
         }
+    }
+
+    #[test]
+    fn a_widest_lever_is_a_grant_only_when_a_policy_compiled_it() {
+        let granted =
+            compile(&[source("member", None, None)], Today::None, facts).expect("compiles");
+        assert!(granted.policy_grants(LeverKey::FeedbackRead));
+        let ceiling = Source {
+            policy: false,
+            ..source("ceiling", None, None)
+        };
+        let open = compile(&[ceiling], Today::None, facts).expect("compiles");
+        assert!(!open.policy_grants(LeverKey::FeedbackRead));
+        assert!(
+            !compile(&[], Today::None, facts)
+                .expect("compiles")
+                .policy_grants(LeverKey::FeedbackRead)
+        );
     }
 
     struct Case {

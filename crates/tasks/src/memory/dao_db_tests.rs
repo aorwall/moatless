@@ -467,6 +467,7 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
         feedback_read: false,
+        reads_all_feedback: false,
         enforced: true,
     });
     let filter = ListFilter {
@@ -512,6 +513,7 @@ async fn a_sealed_row_is_read_from_its_profile_whoever_wrote_it(pool: PgPool) {
             isolation,
             reach: Some(std::sync::Arc::from(vec!["run-2".to_string()])),
             feedback_read: false,
+            reads_all_feedback: false,
             enforced: true,
         })
     };

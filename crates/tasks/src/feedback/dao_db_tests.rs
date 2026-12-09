@@ -389,6 +389,75 @@ async fn list_hides_feedback_on_tasks_the_caller_cannot_read(pool: PgPool) {
     assert_eq!(total, 0);
 }
 
+/// `feedback.read` lets a non-admin's Sandbox read feedback on tasks its owner
+/// cannot read, as a triage Loop run as a bot does; without it the audience
+/// still hides them.
+#[sqlx::test]
+async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPool) {
+    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    let dao = PgFeedbackDao(pool);
+    dao.insert(&Feedback {
+        label: StoredLabel::of(&Isolation::Trusted, None),
+        ..sample("fb-a", "task-A", "task")
+    })
+    .await
+    .unwrap();
+
+    let bot = |reads_all_feedback| FeedbackFilter {
+        scope: user_scope("bot").with_clearance(Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "sbx-bot".to_string(),
+            isolation: Isolation::Trusted,
+            reach: Some(std::sync::Arc::from(vec!["task-bot".to_string()])),
+            feedback_read: true,
+            reads_all_feedback,
+            enforced: true,
+        })),
+        ..filter()
+    };
+    let (items, total) = dao.list(&bot(true)).await.unwrap();
+    assert_eq!(total, 1);
+    assert_eq!(items[0].feedback.feedback_id, "fb-a");
+    let (items, total) = dao.list(&bot(false)).await.unwrap();
+    assert!(items.is_empty());
+    assert_eq!(total, 0);
+}
+
+/// Open access holds `feedback.read` at its widest without any policy
+/// granting it, so a Sandbox under it still lists only its audience.
+#[sqlx::test]
+async fn open_access_lists_only_the_owners_feedback(pool: PgPool) {
+    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    let dao = PgFeedbackDao(pool);
+    dao.insert(&Feedback {
+        label: StoredLabel::of(&Isolation::Trusted, None),
+        ..sample("fb-a", "task-A", "task")
+    })
+    .await
+    .unwrap();
+
+    let open = moatless_access::TaskAccess::open();
+    let clearance = moatless_core::clearance::of_sandbox(
+        "sbx-bot",
+        Some(&open),
+        Some(vec!["task-bot".to_string()]),
+    );
+    let Clearance::Sandbox(sandbox) = &clearance else {
+        unreachable!("of_sandbox returns a Sandbox clearance")
+    };
+    assert!(sandbox.feedback_read);
+    assert!(!clearance.reads_all_feedback());
+
+    let (items, total) = dao
+        .list(&FeedbackFilter {
+            scope: user_scope("bot").with_clearance(clearance),
+            ..filter()
+        })
+        .await
+        .unwrap();
+    assert!(items.is_empty());
+    assert_eq!(total, 0);
+}
+
 /// The total counts the whole filtered set, so an offset past the end still
 /// reports it rather than coming back as zero.
 #[sqlx::test]
@@ -465,6 +534,7 @@ fn sandbox(isolation: Isolation) -> ScopeContext {
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-a".to_string()])),
         feedback_read: true,
+        reads_all_feedback: false,
         enforced: true,
     }))
 }
@@ -546,6 +616,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
         isolation: prod(),
         reach: Some(std::sync::Arc::from(vec!["task-parent".to_string()])),
         feedback_read: true,
+        reads_all_feedback: false,
         enforced: true,
     }));
     dao.insert(&Feedback {
@@ -564,6 +635,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
                 "task-parent".to_string(),
             ])),
             feedback_read: true,
+            reads_all_feedback: false,
             enforced: true,
         }))
     };

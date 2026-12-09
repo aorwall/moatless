@@ -39,7 +39,7 @@ Feedback attaches to the task in `$TASK_ID` unless you pass `--task`. Pass `--me
 
 Triage reads only the comment, so a useful comment names the thing to change and what it cost. A comment like "the skill was confusing" gives a fix task nothing to work from. One that names the skill, the wrong step and the time lost does. A one-off mistake you recovered from is `noise` to triage.
 
-`moat feedback list` reads what has been recorded, filtered by `--status`, `--category`, `--source`, `--workspace`, `--repo` or `--since`. `moat feedback status <id> --status fixed|not_relevant|open --note "..."` changes one item's state.
+`moat feedback list` reads what has been recorded, filtered by `--status`, `--category`, `--source`, `--workspace`, `--repo` or `--since`. `moat feedback status <id> --status fixed|not_relevant|open --note "..."` changes one item's state; a person runs it, since no sandbox holds that right. A sandbox lists feedback only when its access grants `feedback.read`. When a policy granted it, rather than open access holding it, the list also reads past its owner's tasks to every task, as an admin's does; once the data gate enforces, its isolation then limits that to the tasks it admits.
 
 ## Feedback triage
 
@@ -47,7 +47,7 @@ The Feedback Triage Loop (`.moatless/loops/feedback-triage/LOOP.md`) runs every 
 
 Each run:
 
-1. Acts on the decisions saved since the last run, and closes clusters whose fix has merged.
+1. Acts on the decisions saved since the last run, and lists the reports to close for clusters whose fix has merged.
 2. Groups the last week's open feedback into clusters that share one root cause. A cluster seen before keeps its name, so earlier decisions still apply.
 3. Names the repository that owns each fix and checks it for a PR that already fixes the cause.
 4. Ranks the clusters and publishes the top ones on an approval page, with a short summary in Slack.
@@ -56,7 +56,7 @@ Each run:
 
 The page is an [Artifact](artifacts.md) with one entry per cluster: its cause, sample reports, the suggested change and the owning repository. An admin approves, rejects or defers each cluster, then sends the decisions to the agent.
 
-Approved clusters that share an owner and fit in one PR are proposed as a fix-task group. Once the admin confirms the groups, the run creates one fix task per group in the owning repository. When a fix PR merges, the run closes every report in its clusters. Rejected clusters close, and deferred ones stay off the page for a while.
+Approved clusters that share an owner and fit in one PR are proposed as a fix-task group. Once the admin confirms the groups, the run creates one fix task per group in the owning repository. When a fix PR merges, the page lists every open report in its clusters as a `moat feedback status` command, and an admin runs them. Rejected clusters are listed the same way, and deferred ones stay off the page for a while.
 
 ## Memory
 

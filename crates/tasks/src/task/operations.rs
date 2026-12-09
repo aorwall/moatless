@@ -580,6 +580,7 @@ mod tests {
             isolation,
             reach: Some(Arc::from(vec!["child".to_string()])),
             feedback_read: false,
+            reads_all_feedback: false,
             enforced: true,
         }))
     }

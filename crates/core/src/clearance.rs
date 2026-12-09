@@ -44,6 +44,8 @@ pub fn of_sandbox(
                 .level_name(LeverKey::FeedbackRead)
                 == Some("true")
         }),
+        reads_all_feedback: access
+            .is_some_and(|access| access.policy_grants(LeverKey::FeedbackRead)),
         enforced: ENFORCED,
     })
 }
@@ -364,6 +366,7 @@ mod tests {
             isolation,
             reach: Some(Arc::from(vec!["own".to_string()])),
             feedback_read: false,
+            reads_all_feedback: false,
             enforced,
         }))
     }

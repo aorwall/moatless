@@ -86,6 +86,7 @@
 
   details.samples summary { cursor: pointer; color: var(--ink-2); font-size: 0.9rem; }
   blockquote { margin: 8px 0; padding: 2px 0 2px 12px; border-left: 2px solid var(--rule); color: var(--ink-2); white-space: pre-wrap; overflow-wrap: anywhere; font-size: 0.9rem; }
+  pre.commands { font-family: var(--font-data); font-size: 0.8rem; white-space: pre-wrap; overflow-wrap: anywhere; max-height: 18rem; overflow: auto; padding: 10px 12px; border: 1px solid var(--rule); margin: 8px 0; }
   blockquote .mono { display: block; margin-top: 4px; font-size: 0.78rem; }
   .ids { overflow-wrap: anywhere; font-size: 0.78rem; }
 
@@ -169,8 +170,8 @@
       Moatless admin counts. A decision saves when you click it, and the agent acts on
       it when someone presses Notify the agent, or at the next scheduled run. An approved
       cluster to fix waits for the agent to group it with related approvals; an admin's
-      Confirm then creates one fix task per group, and the items close when its PR merges. Approving one under "Close these" closes its items; rejecting
-      closes them as not relevant.
+      Confirm then creates one fix task per group, and the items close when its PR merges. Approving one under "Close these" lists its items to close; rejecting
+      lists them to close as not relevant. An admin runs the listed commands.
     </p>
   </header>
   <div class="tally" id="tally"></div>
@@ -180,6 +181,12 @@
     <div class="list" id="groups"></div>
     <form id="confirm-form"><input type="text" name="note" aria-label="Note" placeholder="Leave empty to create these tasks, or say how to regroup"><button type="submit" id="confirm">Confirm groups</button><span class="status" id="confirm-status" role="status"></span></form>
     <ul class="decisions" id="confirms"></ul>
+  </section>
+  <section class="section" id="closes-section" hidden>
+    <header><span class="eyebrow">Decided, not applied</span><h3>Items to close</h3>
+      <p class="muted">The agent cannot set a feedback item's status: triage is a person's. A Moatless admin runs these commands with their own <code>moat</code> CLI, and the next run drops what they closed.</p></header>
+    <pre class="commands" id="closes"></pre>
+    <button type="button" id="copy-closes">Copy the commands</button><span class="status" id="copy-status" role="status"></span>
   </section>
   <div id="clusters" style="display: grid; gap: 36px;"></div>
   <section class="section" id="sent-section" hidden>
@@ -196,7 +203,7 @@
   const api = window.moatless && window.moatless.artifact;
   const $ = (id) => document.getElementById(id);
   const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
-  const state = { clusters: new Map(), decisions: new Map(), notices: new Map(), confirms: new Map(), groups: null, meta: null, trend: null, people: {}, admins: null };
+  const state = { clusters: new Map(), decisions: new Map(), notices: new Map(), confirms: new Map(), closes: new Map(), groups: null, meta: null, trend: null, people: {}, admins: null };
   // Cluster text marks commands and paths with backticks.
   const prose = (s) => esc(s).replace(/`([^`]+)`/g, "<code>$1</code>");
   const day = (iso) => new Date(iso).toLocaleDateString("en-GB", { day: "numeric", month: "short", timeZone: "UTC" });
@@ -231,9 +238,9 @@
     const pr = c.pr ? ` <a href="${esc(c.pr)}">${esc(c.pr.replace(/^https:\/\/github.com\/[^/]+\//, ""))}</a>` : "";
     const lines = {
       "in-progress": () => `<span class="chip state on">In progress</span> Approved${by}. <a href="/tasks/${esc(c.childTaskId)}">The fix task</a> is working on it.${pr ? ` PR:${pr}` : ""}`,
-      fixed: () => `<span class="chip state done">Fixed</span> ${pr ? `Merged${pr}, items closed.` : `Approved${by}, items closed as fixed.`}`,
+      fixed: () => `<span class="chip state done">Fixed</span> ${pr ? `Merged${pr}; items close as fixed.` : `Approved${by}; items close as fixed.`}`,
       closed: () => `<span class="chip state done">Closed</span> Closed as not relevant${by}.`,
-      rejected: () => `<span class="chip state done">Rejected</span> Rejected${by}; items closed as not relevant.`,
+      rejected: () => `<span class="chip state done">Rejected</span> Rejected${by}; items close as not relevant.`,
       deferred: () => `<span class="chip state">Deferred</span> Deferred${by} until ${esc(c.deferUntil)}.`,
     };
     // A held approval waits for its group's `confirm/`, so it needs no new decision.
@@ -400,6 +407,14 @@
     }
   }
 
+  // `closes/<slug>` holds `{status, note, ids}`, the items a decision closes; the agent rewrites it each run.
+  const quote = (s) => `'${String(s).replace(/'/g, `'\\''`)}'`;
+  function renderCloses() {
+    const lines = [...state.closes.values()].flatMap((c) => (c.ids || []).map((id) => `moat feedback status ${quote(id)} --status ${quote(c.status)} --note ${quote(c.note || "")}`));
+    $("closes-section").hidden = !lines.length;
+    $("closes").textContent = lines.join("\n");
+  }
+
   function render() {
     const m = state.meta;
     const all = [...state.clusters.entries()];
@@ -431,7 +446,7 @@
     const cards = (list) => list.length ? list.map(([slug, c]) => renderCluster(c, slug)).join("") : `<p class="empty">None this run.</p>`;
     $("clusters").innerHTML =
       `<section class="section fix"><header><span class="eyebrow">Ranked by impact and ease</span><h3>Fix first</h3></header><div class="list">${cards(fix)}</div></section>`
-      + `<section class="section close"><header><span class="eyebrow">Already fixed, or nothing to fix</span><h3>Close these</h3><p class="muted">Approve to close the items when the agent is notified.</p></header><div class="list">${cards(close)}</div></section>`
+      + `<section class="section close"><header><span class="eyebrow">Already fixed, or nothing to fix</span><h3>Close these</h3><p class="muted">Approve, and the agent lists the items to close once it is notified.</p></header><div class="list">${cards(close)}</div></section>`
       + `<section class="section later"><details class="later"${laterOpen ? " open" : ""}><summary class="fold">Everything else (${later.length})</summary><div class="list">${cards(later)}</div></details></section>`;
     for (const el of document.querySelectorAll(".cluster")) {
       if (typed.has(el.dataset.slug)) el.querySelector("input").value = typed.get(el.dataset.slug);
@@ -439,6 +454,7 @@
     }
     renderSent();
     renderGroups();
+    renderCloses();
     renderTrend();
   }
 
@@ -514,6 +530,15 @@
     }
   });
 
+  $("copy-closes").addEventListener("click", async () => {
+    try {
+      await navigator.clipboard.writeText($("closes").textContent);
+      $("copy-status").textContent = "Copied.";
+    } catch (error) {
+      $("copy-status").textContent = "Copy failed: select the commands and copy them by hand.";
+    }
+  });
+
   if (api) {
     api.subscribe({ prefix: "", onError: (e) => { $("lede").textContent = `Stopped updating: ${e}. Reload the page.`; } }, (records) => {
       for (const r of records) {
@@ -521,6 +546,7 @@
         else if (r.key.startsWith("decisions/")) state.decisions.set(r.key, r);
         else if (r.key.startsWith("notify/")) state.notices.set(r.key, r);
         else if (r.key.startsWith("confirm/")) state.confirms.set(r.key, r);
+        else if (r.key.startsWith("closes/")) { if (r.data && (r.data.ids || []).length) state.closes.set(r.key, r.data); else state.closes.delete(r.key); }
         else if (r.key === "meta/groups") state.groups = r.data && r.data.proposedAt ? r.data : null;
         else if (r.key === "meta/run") state.meta = r.data;
         else if (r.key === "meta/trend") state.trend = r.data;

@@ -20,6 +20,9 @@ pub struct TaskAccess {
     pub(crate) sealed: Option<Sealed>,
     /// Every lever's setting; unrestricted on a value no policy compiled.
     pub(crate) levers: Levers,
+    /// Compiled with at least one policy among its sources, so a widest
+    /// lever is one a policy granted rather than one nothing narrowed.
+    pub(crate) from_policy: bool,
 }
 
 /// What a sealed profile still lists.
@@ -64,6 +67,7 @@ impl TaskAccess {
             profile: None,
             sealed: None,
             levers: Levers::widest(),
+            from_policy: false,
         }
     }
 
@@ -83,6 +87,7 @@ impl TaskAccess {
                     .contains(&SourceControlProxy::PullRequests),
             }),
             levers: Levers::widest(),
+            from_policy: false,
         }
     }
 
@@ -112,6 +117,12 @@ impl TaskAccess {
 
     pub fn levers(&self) -> &Levers {
         &self.levers
+    }
+
+    /// Whether a policy granted `key` its widest setting. Open access, which
+    /// no policy compiled, holds every lever at its widest and grants none.
+    pub fn policy_grants(&self, key: LeverKey) -> bool {
+        self.from_policy && *self.levers.get(key) == Value::widest(key)
     }
 
     /// The scopes its `secrets` lever lists, in the precedence a key resolves
@@ -156,6 +167,7 @@ impl TaskAccess {
     pub fn to_stored(&self) -> Json {
         json!({
             "levers": self.levers.to_stored(),
+            "fromPolicy": self.from_policy,
             "profile": self.profile,
             "sealed": self.sealed.map(|s| {
                 let listed: Vec<&str> = [
@@ -194,10 +206,16 @@ impl TaskAccess {
             }),
         };
         let levers = Levers::from_stored(stored.get("levers").unwrap_or(&Json::Null))?;
+        // A row stored before the key reads as open: it widens nothing.
+        let from_policy = stored
+            .get("fromPolicy")
+            .and_then(Json::as_bool)
+            .unwrap_or(false);
         Ok(TaskAccess {
             profile,
             sealed,
             levers,
+            from_policy,
         })
     }
 }
@@ -230,7 +248,9 @@ mod tests {
         let mut access = sealed();
         let services = Value::parse(LeverKey::Services, &json!(["grafana"])).expect("parses");
         access.levers.set(LeverKey::Services, services);
-        for access in [TaskAccess::open(), access] {
+        let mut compiled = TaskAccess::open();
+        compiled.from_policy = true;
+        for access in [TaskAccess::open(), access, compiled] {
             assert_eq!(TaskAccess::from_stored(&access.to_stored()), Ok(access));
         }
     }
@@ -247,6 +267,18 @@ mod tests {
             read.sealed.map(|s| (s.git, s.pull_requests)),
             Some((false, false))
         );
+    }
+
+    #[test]
+    fn only_a_policy_grants_a_lever_open_access_holds_widest() {
+        assert!(!TaskAccess::open().policy_grants(LeverKey::FeedbackRead));
+        let mut compiled = TaskAccess::open();
+        compiled.from_policy = true;
+        assert!(compiled.policy_grants(LeverKey::FeedbackRead));
+        let mut stored = compiled.to_stored();
+        stored.as_object_mut().expect("object").remove("fromPolicy");
+        let read = TaskAccess::from_stored(&stored).expect("reads");
+        assert!(!read.policy_grants(LeverKey::FeedbackRead));
     }
 
     #[test]

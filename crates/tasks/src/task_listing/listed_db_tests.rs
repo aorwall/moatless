@@ -624,6 +624,7 @@ async fn an_enforced_clearance_narrows_the_followed_listing_to_its_isolation(poo
                 isolation: Isolation::Trusted,
                 reach: Some(["reached".to_string()].into_iter().collect()),
                 feedback_read: false,
+                reads_all_feedback: false,
                 enforced,
             },
         ))

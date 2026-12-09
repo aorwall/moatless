@@ -1,6 +1,6 @@
 ---
 name: feedback-triage
-description: "Cluster open Moatless feedback by root cause, name the repository that owns each fix, publish the run's approval Artifact and post it to Slack, then act on a Moatless admin's decisions: propose fix-task groups, create one task per confirmed group, and close the items when its PR merges. Use for a feedback-triage Loop run, for a message from a triage page (`<source>artifact</source>`), or when asked to group, triage or cluster the feedback inbox (`moat feedback list`)."
+description: "Cluster open Moatless feedback by root cause, name the repository that owns each fix, publish the run's approval Artifact and post it to Slack, then act on a Moatless admin's decisions: propose fix-task groups, create one task per confirmed group, and stage the items' closes for an admin once its PR merges. Use for a feedback-triage Loop run, for a message from a triage page (`<source>artifact</source>`), or when asked to group, triage or cluster the feedback inbox (`moat feedback list`)."
 ---
 
 # Feedback triage
@@ -12,8 +12,10 @@ person reads the page, saves approve, reject or defer on a cluster, and
 presses Notify the agent to have the decisions acted on before the next run.
 A Moatless admin's approvals are grouped into proposed fix tasks, one
 repository each, with its small fixes together; once an admin confirms the
-groups, each becomes one task in the owning repository's workspace, and the
-items close when that task's PR merges.
+groups, each becomes one task in the owning repository's workspace. When
+that task's PR merges, the page lists its items to close, and an admin runs
+the listed `moat feedback status` commands: the run itself never sets a
+status.
 
 Older open feedback is left alone. Items stay open after their week passes,
 and no run reads them again: what matters is what agents hit now, and a cause
@@ -29,7 +31,7 @@ it ever held, so a fix that merges closes the earlier reports too.
 6. Cluster    → join known clusters, then group the rest by root cause
 7. Check      → open or merged work in the owning repository
 8. Rank       → at most 10 clusters to fix first
-9. Publish    → the page, then its records
+9. Publish    → the page, then its records and staged closes
 10. Record    → cluster entries, then the run
 11. Slack     → a short summary and the page link to the triage channel
 ```
@@ -53,6 +55,7 @@ or a read also returns same-named entries from the Workspace.
 | `triage:runs` | `{runs: [{date, taskId, pageSlug, processed}]}`, newest last |
 | `triage:cluster:<slug>` | One cluster, shaped as below |
 | `triage:members:<slug>:<n>` | `{ids: [...]}`, part of the cluster's full member set |
+| `triage:staged:<slug>:<n>` | `{ids: [...]}`, part of the ids whose close is staged; `scripts/staged.sh` |
 | `triage:groups` | Fix-task groups awaiting confirmation; `references/acting.md` |
 
 ```bash
@@ -109,16 +112,13 @@ jq '.members // []' "clusters/$slug.json" | <skill>/scripts/members.sh add "$slu
 `deferred`. Steps 2 and 3 set it; step 6 sets it back to `proposed` when a
 closed cause comes back.
 
-The feedback API shows a caller who is not a Moatless admin only the feedback
-on tasks it can access. Check that first:
-
-```bash
-moat whoami --json | jq -r .user.role
-```
-
-Anything but `admin` means the batch is a partial inbox. Stop and report that
-the Loop's run-as user must be an admin, rather than publishing clusters that
-miss most of the feedback.
+The run reads the whole inbox through the `feedback.read` lever, not through
+an admin role: the Loop's `feedback-triage` policy grants it, and so must the
+policies of the Loop's owner, its run-as user and its Workspace, since the
+lever is a meet. Do not check `moat whoami`: the run-as bot is not an admin
+and needs not be. A `403` from `moat feedback list` means the meet left
+`feedback.read` out: stop and report it, naming the four policies to check
+with `moat policy explain <name>`, rather than publishing a partial inbox.
 
 ## 2. Act on decisions
 
@@ -131,8 +131,8 @@ admin confirms them.
 ## 3. Follow up on fix tasks
 
 Follow `references/acting.md`, step 3: find each `in-progress` cluster's PR by
-the `Feedback-triage: <slug>` line in its body, and close the members as
-`fixed` once it merges.
+the `Feedback-triage: <slug>` line in its body, and stage the members' close
+as `fixed` once it merges.
 
 ## 4. Take the batch
 
@@ -145,6 +145,23 @@ The batch is every open item created in the last seven days, oldest first.
 Runs overlap, so one item lands on up to five weekday pages; each run clusters
 its window from scratch rather than carrying anything forward. An empty batch
 is a normal result: publish a page that says so and record the run.
+
+Then drop every item whose close is already staged. Such an item stays open
+until a person runs its command, so without this step 6 would match it to its
+own `fixed`, `closed` or `rejected` cluster and reopen that cluster as
+recurred. Read the staged ids with `scripts/staged.sh`, not the full member
+set: a member that joined after the close was staged, such as a recurrence,
+is not staged and must stay in the batch.
+
+```bash
+for f in known/*.json; do
+  [[ -e "$f" ]] && jq -e '.closes' "$f" >/dev/null || continue
+  <skill>/scripts/staged.sh read "$(basename "$f" .json)"
+done | jq -s 'add // [] | unique' > staged.json
+jq --slurpfile staged staged.json \
+  'map(select(.feedbackId as $id | $staged[0] | index($id) | not))' batch.json > batch.tmp \
+  && mv batch.tmp batch.json
+```
 
 ## 5. Give each item a first label
 
@@ -180,7 +197,7 @@ The label only seeds step 6, so a wrong one costs little.
    | `in-progress` | Joins it; the fix is coming, and step 3 closes it with the rest |
    | `deferred`, `deferUntil` not yet reached | Joins it, and the cluster stays off the page |
    | `deferred`, `deferUntil` reached | Joins it and reopens it: `status: proposed`, `deferUntil` cleared |
-   | `fixed`, the item's `createdAt` before `mergedAt` | Joins the full set only (`members.sh add`), and the cluster stays `fixed` and off the page: close the item `fixed`, note `Fixed by <pr> (feedback-triage <slug>), reported before it merged`. It predates the fix, so it is no recurrence |
+   | `fixed`, the item's `createdAt` before `mergedAt` | Joins the full set only (`members.sh add`), and the cluster stays `fixed` and off the page: add its id to the staged set (`staged.sh read`, append it, `staged.sh set`), and give the entry `closes: {status: "fixed", note: "Fixed by <pr> (feedback-triage <slug>)"}` when it has none, so the restage in `references/acting.md` § "Stage the closes" closes it as `fixed` with the cluster's note. It predates the fix, so it is no recurrence |
    | `fixed` reported after `mergedAt` or with no `mergedAt`, `closed` or `rejected` | Reopens it: `status: proposed`, `recurred: true`, keep `decision`, `pr` and `mergedAt` so the page shows the earlier outcome |
 
    A reopen also sets `bucket`, `priority.rank` and `childTaskId` to null:
@@ -307,6 +324,9 @@ moat artifact data save "$slug" meta/trend "$(jq -c . trend.json)"
 for f in clusters/*.json; do moat artifact data save "$slug" "clusters/$(basename "$f" .json)" "$(jq -c . "$f")"; done
 ```
 
+Then restage the open closes on this page, as `references/acting.md` §
+"Stage the closes" says.
+
 `meta/run` holds `{runDate, windowDays, processed, windowFrom, windowTo,
 clusters, openTotal, oldestOpen, closedThisWeek, medianDaysToClose,
 medianDaysApprovalToMerge, recurred}`:
@@ -395,7 +415,7 @@ the text to five lines a person reads in Slack without opening the page:
 ```
 Feedback triage, last 7 days: 120 items in 78 clusters, 10 to fix first.
 Top 3: <title> (<owner>), <title> (<owner>), <title> (<owner>).
-Since the last run: 2 fix tasks created, 1 PR merged, 5 items closed.
+Since the last run: 2 fix tasks created, 1 PR merged, 5 items to close on the page.
 Awaiting confirmation: 3 fix-task groups for 5 approved clusters.
 Approve or reject on the page, then press Notify the agent: <url>
 ```
@@ -405,7 +425,7 @@ decisions. A run started by a page message posts nothing: the person who
 pressed Notify the agent is on the page already. A failed send changes no
 state; report it in the reply and go on.
 
-End with one reply: what steps 2 and 3 did (tasks created, items closed,
+End with one reply: what steps 2 and 3 did (tasks created, items staged to close,
 decisions ignored and why, fix-task groups awaiting confirmation), the page
 link, how many items and clusters, the
 ranked clusters with their owners and `why`, and how many clusters to close.
@@ -422,6 +442,7 @@ ranked clusters with their owners and `why`, and how many clusters to close.
 - A full run posted its summary and page link to the triage channel.
 - Each admin decision since the last run was acted on once: an approval
   needing a fix is held in a proposed group, a task is created only for a
-  group an admin confirmed, at most one per cluster, and every member of a
-  closed cluster carries a status note that names the cluster and its
-  evidence.
+  group an admin confirmed, at most one per cluster, and every open member
+  of a closed cluster is staged in a `closes/<slug>` record on the newest
+  page, with a note that names the cluster and its evidence.
+- The run called no `moat feedback status`.

@@ -258,7 +258,8 @@ impl FeedbackDao for PgFeedbackDao {
 
         // Access control reads the joined task's audience: `feedback` has no
         // scope columns of its own. A Sandbox also reads only the labels its
-        // clearance admits, never its reach: a triage bot reads others' items.
+        // clearance admits, never its reach: a triage bot reads others' items,
+        // and with `feedback.read` every task's, as an admin does.
         //
         // `filtered` is the single source for both page and total, so they
         // can't drift under a filter change; `total LEFT JOIN page ON TRUE`
@@ -304,7 +305,7 @@ impl FeedbackDao for PgFeedbackDao {
         );
 
         let rows = sqlx::query_as::<_, FeedbackPageRow>(AssertSqlSafe(sql))
-            .bind(filter.scope.is_admin)
+            .bind(filter.scope.is_admin || filter.scope.clearance.reads_all_feedback())
             .bind(&filter.scope.user_id)
             .bind(filter.scope.clearance.enforced_reach())
             .bind(filter.scope.clearance.sealed_profile())

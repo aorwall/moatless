@@ -36,14 +36,44 @@ leave `decision` alone, since `medianDaysApprovalToMerge` reads its
 
 "Every member" means every id `scripts/members.sh read <slug>` prints that
 `scripts/open-ids.sh` lists as open, so an item already closed keeps its own
-note. Set each one's status one call at a time, and put the evidence in the note:
+note. Both print a JSON array, so the intersection is one `jq` call:
 
 ```bash
-moat feedback status "$id" --status fixed \
-  --note "feedback-triage $slug, approved by $login on $page_slug: $brief"
-moat feedback status "$id" --status not_relevant \
-  --note "feedback-triage $slug, rejected by $login: $note"
+<skill>/scripts/open-ids.sh > open-ids.json   # once per run
+<skill>/scripts/members.sh read "$slug" > ids.json
+jq --slurpfile open open-ids.json '[.[] | select(. as $id | $open[0] | index($id))]' \
+  ids.json > open-members.json
 ```
+
+### Stage the closes
+
+The run never sets an item's status. `moat feedback status` is a person's
+call: no Sandbox holds the right (`feedback.status` in the data gate), so it
+is refused once access enforces. Stage the close on the newest page in
+`triage:runs` instead (on a scheduled run, the one it publishes), as one
+`closes/<slug>` record, and put the evidence in the note:
+
+```bash
+jq -n --arg s fixed --arg n "feedback-triage $slug, approved by $login on $page_slug: $brief" \
+  --slurpfile ids open-members.json '{status: $s, note: $n, ids: $ids[0]}' > close.json
+#   rejected: --arg s not_relevant --arg n "feedback-triage $slug, rejected by $login: $note"
+moat artifact data save "$page" "closes/$slug" "$(jq -c . close.json)" --task "$page_task"
+<skill>/scripts/staged.sh set "$slug" < open-members.json
+```
+
+The page lists every staged id as a `moat feedback status` command with a
+Copy button, and a Moatless admin runs them with their own CLI. Store
+`closes: {status, note}` on the cluster entry too, and the exact ids with
+`scripts/staged.sh`, so a later run can stage them again. The staged ids are
+their own set, never the full member set: an item that joins the cluster
+later, such as a recurrence, is not closed with the earlier fix.
+
+Every run, before it publishes, restages each cluster entry that carries
+`closes` on the new page, with the ids `staged.sh read` prints that
+`scripts/open-ids.sh` still lists as open, writes that smaller set back with
+`staged.sh set`, and drops `closes` from the entry when none are left. A
+reopen in step 6 leaves `closes` alone: the earlier fix still closes what it
+staged. Name the number of staged items in the reply.
 
 Then store the decision on the cluster entry, so the next run skips it:
 `decision: {key, updatedAt, decision, login, note, actedAt}`.
@@ -142,7 +172,8 @@ approver `note`, every sample comment in full, every id `members.sh read`
 prints, and these rules:
 confirm each cause on `main` first, and leave out one that is gone; open one
 PR with a `Feedback-triage: <slug>` line per cluster in its body, which step 3
-finds it by; and leave `moat feedback status` to the triage Loop.
+finds it by; and leave `moat feedback status` alone: the triage Loop stages
+the closes and a person applies them.
 
 ## Step 3: follow up on fix tasks
 
@@ -170,7 +201,7 @@ with `created:<` its oldest `createdAt` rather than match a partial set.
 
 | Finding | What to do | `status` after |
 |---|---|---|
-| A PR merged | Every member `fixed`, note `Fixed by <PR url> (feedback-triage <slug>)`; store `pr` and `mergedAt` | `fixed` |
+| A PR merged | Stage every member `fixed`, note `Fixed by <PR url> (feedback-triage <slug>)` (§ "Stage the closes"); store `pr` and `mergedAt` | `fixed` |
 | A PR is open | Store `pr`, nothing else | `in-progress` |
 | A PR closed unmerged, and no open one | Clear `childTaskId`, flag `followUp: "PR closed unmerged"` | `proposed` |
 | No PR, and `workState` is `done`, `errored` or `closed` | Read its latest result; clear `childTaskId`, flag `followUp` with that result | `proposed` |

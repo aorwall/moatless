@@ -114,6 +114,7 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
         feedback_read: false,
+        reads_all_feedback: false,
         enforced: true,
     });
     let hidden = records
