@@ -130,8 +130,8 @@ _Avoid_: integration (that is an **Adapter**)
 A **Sandbox profile**'s `egress`, whose Sandboxes reach the outside only
 through the **Zone gateway** it names. `/etc/hosts` maps the
 gateway, the hosts the gateway terminates TLS for, and the backend. A
-`CONNECT` tunnel opens only to the zone's `allowedHosts` and `allowedPorts`,
-unless a zone that is not `sealed` sets `observe`: it then opens and is logged
+`CONNECT` tunnel opens only to the zone's `allowedHosts` (any host when an
+unsealed zone sets `allowAnyHost`) and `allowedPorts`, unless a zone that is not `sealed` sets `observe`: it then opens and is logged
 as one the zone would refuse, until the zone's `observeUntil` date.
 Every zone admits a pod only when its profile is its Workspace's `profile`,
 or a **Role default** when the entry names none. A `sealed` zone's gateway

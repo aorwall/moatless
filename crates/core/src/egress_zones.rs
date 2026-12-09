@@ -66,6 +66,10 @@ pub struct EgressZone {
     /// Host patterns a `CONNECT` tunnel may open (see [`host_matches`]).
     #[serde(default)]
     pub allowed_hosts: Vec<String>,
+    /// A tunnel may open any host on [`Self::allowed_ports`], as if every
+    /// host matched [`Self::allowed_hosts`]. Refused in a sealed zone.
+    #[serde(default)]
+    pub allow_any_host: bool,
     /// Ports a `CONNECT` tunnel may open.
     #[serde(default = "default_allowed_ports")]
     pub allowed_ports: Vec<u16>,
@@ -326,11 +330,14 @@ impl EgressZone {
         self.no_proxy.as_deref().unwrap_or(DEFAULT_NO_PROXY)
     }
 
-    /// True iff a `CONNECT` tunnel to `host` matches [`Self::allowed_hosts`].
+    /// True iff a `CONNECT` tunnel may open `host`: [`Self::allow_any_host`], or a
+    /// match in [`Self::allowed_hosts`].
     pub fn allows_host(&self, host: &str) -> bool {
-        self.allowed_hosts
-            .iter()
-            .any(|pattern| host_matches(pattern, host))
+        self.allow_any_host
+            || self
+                .allowed_hosts
+                .iter()
+                .any(|pattern| host_matches(pattern, host))
     }
 
     /// The route secrets that answer `key`, one per route it is declared on.
@@ -412,6 +419,12 @@ impl EgressZone {
         if self.sealed && self.proxy_url.is_some() {
             return Err(
                 "is sealed, so it refuses proxyUrl: a tunnel is a channel out around its routes"
+                    .to_string(),
+            );
+        }
+        if self.allow_any_host && self.sealed {
+            return Err(
+                "is sealed, so it refuses allowAnyHost: a sealed zone reaches only its routes"
                     .to_string(),
             );
         }
@@ -550,11 +563,21 @@ mod tests {
             (r#","dns":"gateway""#, "dns"),
             (r#","proxyUrl":"http://g:3128""#, "proxyUrl"),
             (r#","observe":true"#, "observe"),
+            (r#","allowAnyHost":true"#, "allowAnyHost"),
             (r#","allowedHosts":["Example.com"]"#, "Example.com"),
         ] {
             let err = sealed(extra).unwrap_err();
             assert!(err.contains(word), "{extra}: {err}");
         }
+    }
+
+    #[test]
+    fn a_zone_that_allows_any_host_still_keeps_its_ports() {
+        let zone = with(r#","allowAnyHost":true,"allowedHosts":["pypi.org"]"#).unwrap();
+        assert!(zone.allows_host("example.com"));
+        assert!(zone.allows_host("pypi.org"));
+        assert_eq!(zone.allowed_ports, [443]);
+        assert!(!with("").unwrap().allows_host("example.com"));
     }
 
     #[test]

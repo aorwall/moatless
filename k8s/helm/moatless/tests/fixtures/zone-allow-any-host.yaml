@@ -1,0 +1,21 @@
+# A zone that allows any host hands the backend the flag; its ports stay its own.
+# expect: \"allowAnyHost\":true
+# expect: \"allowedPorts\":[443]
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    open:
+      egress:
+        gateway: nonprod
+        dns: gateway
+        allowAnyHost: true
+        allowedPorts: [443]

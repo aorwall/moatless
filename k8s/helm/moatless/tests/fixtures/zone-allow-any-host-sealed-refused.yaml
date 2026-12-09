@@ -1,0 +1,18 @@
+# fail: is sealed, so it refuses allowAnyHost
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    vault:
+      egress:
+        sealed: true
+        gateway: nonprod
+        allowAnyHost: true

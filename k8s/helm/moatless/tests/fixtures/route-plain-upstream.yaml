@@ -1,0 +1,24 @@
+# An in-cluster route upstream over plain HTTP gets no upstream TLS; a TLS
+# upstream beside it keeps its own.
+# expect: address: "soap-auth.soap.svc.cluster.local", port_value: 8080}
+# expect: sni: "registry.example.com"
+# reject: sni: "auth.example.com"
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: nonprod
+        dns: gateway
+        routes:
+          - {host: auth.example.com, upstream: {address: soap-auth.soap.svc.cluster.local, port: 8080, tls: false}}
+          - {host: registry.example.com, upstream: {address: registry.example.com, port: 443}}

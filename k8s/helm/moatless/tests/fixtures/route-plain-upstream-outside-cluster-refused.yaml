@@ -1,0 +1,19 @@
+# fail: upstream.tls: false needs an in-cluster Service address
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    nonprod:
+      clusterIp: 172.20.0.60
+sandboxProfiles:
+  profiles:
+    a:
+      egress:
+        gateway: nonprod
+        dns: gateway
+        routes:
+          - {host: auth.example.com, upstream: {address: auth.example.com, port: 80, tls: false}}

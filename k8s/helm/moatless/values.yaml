@@ -1565,6 +1565,18 @@ sandboxProfiles:
   # cluster DNS; `gateway` answers every outside name with the gateway's IP,
   # so a tool that ignores `HTTPS_PROXY` still reaches it.
   #
+  # `egress.allowAnyHost: true` lets a tunnel open any host on the zone's
+  # `allowedPorts` (default 443), as if every host were in `allowedHosts`;
+  # a route host still goes only through its route. A sealed zone refuses it.
+  # Authz then admits in-cluster names and private addresses too: only
+  # `forwardRefusedCidrs` and the gateway's `egress`, which must exclude
+  # them, keep such a zone off internal Services.
+  #
+  # A route's `upstream: {address, port, tls: false}` reaches an in-cluster
+  # Service over plain HTTP; the address must be
+  # `<service>.<namespace>.svc[.cluster.local]`. The pod still speaks TLS to
+  # the gateway. Without `tls`, the upstream is HTTPS.
+  #
   # `egress.sealed: true` is for a zone whose gateway holds credentials: it
   # takes no `defaults`, needs `dns: none`, `kubernetes.access: none` and a
   # gateway no unsealed zone names, refuses `observe` and `dockerAccess`, gets

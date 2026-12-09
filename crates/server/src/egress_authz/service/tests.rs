@@ -16,6 +16,8 @@ const AUDIT_IP: &str = "10.0.1.8";
 const TEAM_IP: &str = "10.0.1.10";
 /// A terminating pod on the `user` profile.
 const TERMINATING_IP: &str = "10.0.1.11";
+/// A pod on the `open` profile, a shared-gateway zone that allows any host.
+const OPEN_IP: &str = "10.0.1.12";
 
 struct Pods;
 
@@ -59,6 +61,12 @@ impl SandboxPods for Pods {
                 network_profile: Some("user".into()),
                 terminating: true,
             }),
+            OPEN_IP => Some(SandboxPod {
+                uid: ip.to_string(),
+                sandbox_id: "task-7".into(),
+                network_profile: Some("open".into()),
+                terminating: false,
+            }),
             _ => None,
         })
     }
@@ -91,7 +99,8 @@ impl EntryReader for Grants {
     }
 }
 
-/// `smoke` is sealed, `user` and `audit` are role defaults, `team` is not.
+/// `smoke` is sealed, `user` and `audit` are role defaults, `team` and `open`
+/// are not.
 fn zones() -> SandboxProfiles {
     let shared = |extra: &str| {
         format!(
@@ -110,13 +119,15 @@ fn zones() -> SandboxProfiles {
                 "methods":["POST"],"paths":["/graphql"]}}]}}}},
         "user":{{"serviceAccount":"u","zone":{}}},
         "audit":{{"serviceAccount":"a","zone":{}}},
-        "team":{{"serviceAccount":"t","zone":{}}}}}"#,
+        "team":{{"serviceAccount":"t","zone":{}}},
+        "open":{{"serviceAccount":"o","zone":{}}}}}"#,
         shared(r#","dns":"cluster","allowedHosts":[".github.com","pypi.org"]"#),
         shared(
             r#","observe":true,"allowedHosts":["pypi.org","registry.example.com"],
             "hostAliases":["registry.example.com"],"caConfigMap":"ca""#
         ),
         shared(r#","allowedHosts":["pypi.org"]"#),
+        shared(r#","allowAnyHost":true,"hostAliases":["registry.example.com"],"caConfigMap":"ca""#),
     );
     SandboxProfiles::from_env(|key| match key {
         "SANDBOX_PROFILES" => Some(profiles.clone()),
@@ -936,6 +947,57 @@ async fn without_network_secrets_a_placeholder_is_refused() {
     let (status, _) = denied(authz(Some("smoke")).check(&request).await);
 
     assert_eq!(status, 403);
+}
+
+#[tokio::test]
+async fn a_zone_that_allows_any_host_tunnels_anywhere_on_its_ports_only() {
+    let authz = authz(Some("open"));
+    for request in [
+        connect(OPEN_IP, "example.com:443"),
+        sni(OPEN_IP, "anything.example.org"),
+    ] {
+        let mut seen = Seen {
+            zone: None,
+            sandbox: None,
+            observed: None,
+        };
+        assert!(
+            authz.decide(&request, &mut seen).await.is_ok(),
+            "{}",
+            request.host
+        );
+        assert_eq!(seen.observed, None, "{}", request.host);
+    }
+    let (_, message) = denied(authz.check(&connect(OPEN_IP, "example.com:22")).await);
+    assert!(message.contains("port 22"), "{message}");
+}
+
+/// Any host, but not around a route's chain, nor onto the load balancer.
+#[tokio::test]
+async fn a_zone_that_allows_any_host_keeps_its_route_and_load_balancer_refusals() {
+    let authz = with_ingress(authz(Some("open"))).await;
+    for request in [
+        connect(OPEN_IP, "registry.example.com:443"),
+        connect(OPEN_IP, "x.preview.example.com:443"),
+        sni(OPEN_IP, "x.preview.example.com"),
+    ] {
+        denied(authz.check(&request).await);
+    }
+    assert!(allowed(
+        authz.check(&connect(OPEN_IP, "example.com:443")).await
+    ));
+}
+
+/// Its pod still needs the profile: allowing any host grants no Workspace.
+#[tokio::test]
+async fn a_zone_that_allows_any_host_still_refuses_an_ungranted_pod() {
+    let (status, message) = denied(
+        authz_with(None)
+            .check(&connect(OPEN_IP, "example.com:443"))
+            .await,
+    );
+    assert_eq!(status, 403);
+    assert!(message.contains("`open` profile"), "{message}");
 }
 
 #[tokio::test]

@@ -518,6 +518,12 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress.dns=%q is not cluster, gateway or none" $name $dns) }}
 {{- end }}
 {{- $_ := set $e "dns" $dns }}
+{{- if and (hasKey $e "allowAnyHost") (not (kindIs "bool" $e.allowAnyHost)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.allowAnyHost is true or false" $name) }}
+{{- end }}
+{{- if and $sealed $own.allowAnyHost }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so it refuses allowAnyHost: a sealed zone reaches only its routes" $name) }}
+{{- end }}
 {{- if and $sealed (ne $dns "none") }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so its dns must be none: a lookup is a channel out around the gateway" $name) }}
 {{- end }}
@@ -596,6 +602,21 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- $routeSecrets = append $routeSecrets $one }}
 {{- end }}
 {{- $_ := unset $r "secrets" }}
+{{- $up := $r.upstream | default dict }}
+{{- if hasKey $up "tls" }}
+{{- if not (kindIs "bool" $up.tls) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: upstream.tls is true or false" $name $r.host) }}
+{{- end }}
+{{- if not $up.tls }}
+{{- /* The gateway sends the route's network secrets to this upstream, in clear when plain. */}}
+{{- if not (regexMatch "^[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.[a-z0-9]([a-z0-9-]*[a-z0-9])?\\.svc(\\.cluster\\.local)?$" (toString $up.address)) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: upstream.tls: false needs an in-cluster Service address, <service>.<namespace>.svc[.cluster.local], not %q: a plain upstream elsewhere would carry its network secrets in clear" $name $r.host (toString $up.address)) }}
+{{- end }}
+{{- if or $up.sni $r.awsSigning }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: upstream.tls: false takes no upstream.sni or awsSigning" $name $r.host) }}
+{{- end }}
+{{- end }}
+{{- end }}
 {{- range $r.methods | default list }}
 {{- if not (regexMatch "^[A-Z]+$" (toString .)) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress route %s: methods entry %q is not an upper-case HTTP method" $name $r.host (toString .)) }}
@@ -1048,7 +1069,7 @@ static_resources:
                   address:
                     socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
     {{- range $i, $route := .routes }}
-    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host) "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
+    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host) "plain" (eq (toString $route.upstream.tls) "false") "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
     {{- range .services }}
     {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
@@ -1360,6 +1381,7 @@ credential_provider:
           - endpoint:
               address:
                 socket_address: {address: {{ .address | quote }}, port_value: {{ .port }}}
+  {{- if not .plain }}
   transport_socket:
     name: envoy.transport_sockets.tls
     typed_config:
@@ -1371,6 +1393,7 @@ credential_provider:
           match_typed_subject_alt_names:
             - san_type: DNS
               matcher: {exact: {{ .sni | quote }}}
+  {{- end }}
 {{- end -}}
 
 {{/*
