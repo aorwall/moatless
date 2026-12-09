@@ -146,6 +146,7 @@ fn test_config() -> Config {
         home_dir: "/tmp/test-home".to_string(),
         codex_home_dir: "/tmp/test-codex-home".to_string(),
         pi_home_dir: "/tmp/test-pi-home".to_string(),
+        zone_ca_file: None,
         log_level: "info".to_string(),
         backend_grpc_url: "http://localhost:50051".to_string(),
         backend_api_url: None,

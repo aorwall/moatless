@@ -64,10 +64,10 @@ pub(super) fn zone_env(zone: &EgressZone) -> Vec<EnvVar> {
         for key in ["SSL_CERT_FILE", "REQUESTS_CA_BUNDLE", "AWS_CA_BUNDLE"] {
             env.push(env_var(key, &bundle));
         }
-        env.push(env_var(
-            "NODE_EXTRA_CA_CERTS",
-            &format!("{ZONE_CA_DIR}/ca.crt"),
-        ));
+        let ca = format!("{ZONE_CA_DIR}/ca.crt");
+        env.push(env_var("NODE_EXTRA_CA_CERTS", &ca));
+        // The sandbox adds it to Chromium's NSS database at start.
+        env.push(env_var("MOATLESS_ZONE_CA_FILE", &ca));
     }
     env.extend(zone.env.iter().map(|(key, value)| env_var(key, value)));
     env

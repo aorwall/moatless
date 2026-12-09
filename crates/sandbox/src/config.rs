@@ -235,6 +235,9 @@ pub struct Config {
     pub codex_home_dir: String,
     /// Pi agent directory (env: `PI_CODING_AGENT_DIR`, default: `$HOME/.pi/agent`).
     pub pi_home_dir: String,
+    /// The egress zone's CA (env: `MOATLESS_ZONE_CA_FILE`), which init adds to
+    /// the browser's trust store; unset outside a zone with a CA.
+    pub zone_ca_file: Option<String>,
     /// Claude config directory (default: "$HOME/.claude")
     pub claude_config_dir: String,
     /// Primary repo's clone URL (env `GIT_CLONE_URL`). Mirrors `repos[0]`.
@@ -584,6 +587,7 @@ impl Config {
             env::var("CODEX_HOME").unwrap_or_else(|_| format!("{home_dir}/.codex"));
         let pi_home_dir =
             env::var("PI_CODING_AGENT_DIR").unwrap_or_else(|_| format!("{home_dir}/.pi/agent"));
+        let zone_ca_file = env::var("MOATLESS_ZONE_CA_FILE").ok().filter(|v| !v.is_empty());
 
         // The workspace is the persisted container dir; every repository the
         // task's workspace declares is cloned into a named subdirectory of it.
@@ -711,6 +715,7 @@ impl Config {
             home_dir,
             codex_home_dir,
             pi_home_dir,
+            zone_ca_file,
             claude_config_dir,
             git_clone_url,
             git_branch,
@@ -841,6 +846,7 @@ pub(crate) mod test_support {
             home_dir: "/tmp/home".to_string(),
             codex_home_dir: "/tmp/home/.codex".to_string(),
             pi_home_dir: "/tmp/home/.pi/agent".to_string(),
+            zone_ca_file: None,
             claude_config_dir: "/tmp/home/.claude".to_string(),
             git_clone_url: None,
             git_branch: None,

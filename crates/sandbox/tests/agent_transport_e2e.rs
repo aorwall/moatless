@@ -196,6 +196,7 @@ fn test_config(tmp: &TempDir, use_tmux: bool, agent_profile: &str) -> Config {
         home_dir: home.display().to_string(),
         codex_home_dir: home.join(".codex").display().to_string(),
         pi_home_dir: home.join(".pi/agent").display().to_string(),
+        zone_ca_file: None,
         // Deliberately OUTSIDE `home/.claude` to mirror the cluster, where
         // CLAUDE_CONFIG_DIR=/opt/moatless/.claude but HOME=/home/moatless. This
         // is what makes the tmux JSONL-discovery path bug reproducible: the SDK
