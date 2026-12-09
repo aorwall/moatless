@@ -389,15 +389,13 @@ pub enum BranchListError {
 /// A repository's branches, read from its git host.
 ///
 /// The one read here that isn't a database query — needed before any Sandbox
-/// exists. `workspace_id` names where the picker opened, so a repository only
-/// that workspace's pinned credential can reach still lists.
+/// exists.
 #[async_trait]
 pub trait RepositoryBranchSource: Send + Sync {
     async fn list_branches(
         &self,
         viewer: &ScopeContext,
         repository_id: &str,
-        workspace_id: Option<&str>,
     ) -> Result<BranchListResponse, BranchListError>;
 }
 

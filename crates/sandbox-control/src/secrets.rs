@@ -24,8 +24,7 @@ use moatless_ports::identity::{
     CommitIdentity, GitHostTokenError, GitHostTokenIssuer, HarnessCredentials, SecretResolver,
 };
 use moatless_ports::source_control::ProviderCredentials;
-use moatless_types::store::StoreError;
-use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
+use moatless_workspace_ports::WorkspaceResolver;
 use moatless_workspace_types::repository::Repository;
 
 pub const GIT_USER_NAME: &str = "GIT_USER_NAME";
@@ -58,17 +57,11 @@ pub struct TaskCredentialInputs<'a> {
     /// `GIT_USER_EMAIL`. Bots get both; human users get their account email
     /// when set (name still resolves via the GitHub API).
     pub users: Option<&'a Arc<dyn CommitIdentity>>,
-    /// Provider credentials pinned to the task's Workspace, decrypted and
-    /// keyed by env var — resolve with [`resolve_workspace_credentials`].
-    ///
-    /// Highest precedence: every other source below fills only the slots these
-    /// leave empty.
-    pub workspace_credentials: HashMap<String, String>,
     /// The Workspace's own `env_vars` — plain configuration rather than
     /// credentials — resolved with [`resolve_workspace_env_vars`].
     ///
-    /// Workspace scope outranks user- and global-scoped secrets; a pinned
-    /// Workspace credential still wins a key they both name.
+    /// Highest precedence: Workspace scope outranks user- and global-scoped
+    /// secrets.
     pub workspace_env_vars: HashMap<String, String>,
     /// `GITLAB_TOKEN_TO_PODS`: whether a GitLab token still reaches the pod,
     /// for an image built before GitLab cloned through the backend git proxy.
@@ -76,7 +69,7 @@ pub struct TaskCredentialInputs<'a> {
     /// source.
     pub gitlab_token_to_pods: bool,
     /// The placeholder for each route secret of the pod's zone, by key. Each
-    /// fills only a slot that a Workspace pin or `env_vars` leaves empty.
+    /// fills only a slot that `env_vars` leaves empty.
     pub network_placeholders: HashMap<String, String>,
 }
 
@@ -88,7 +81,7 @@ pub struct TaskCredentialInputs<'a> {
 pub async fn resolve_task_credentials(
     mut input: TaskCredentialInputs<'_>,
 ) -> HashMap<String, String> {
-    let mut credentials: HashMap<String, String> = std::mem::take(&mut input.workspace_credentials);
+    let mut credentials: HashMap<String, String> = HashMap::new();
     for (key, value) in std::mem::take(&mut input.workspace_env_vars) {
         // Guarded here too, for the same reason `fill_missing_from_scoped`
         // guards its own merge: this is where a platform-owned key would
@@ -116,8 +109,7 @@ pub async fn resolve_task_credentials(
         &mut credentials,
         std::mem::take(&mut input.network_placeholders),
     );
-    // Screened last rather than per source: a Workspace pin, a per-host PAT
-    // secret, an OAuth stash and a model key all reach this map by different
+    // Screened last rather than per source: a per-host PAT secret, an OAuth stash and a model key all reach this map by different
     // routes, and none of them may leave the backend.
     credentials.retain(|key, _| {
         !is_proxied_credential_key(key)
@@ -128,16 +120,15 @@ pub async fn resolve_task_credentials(
 
 /// The Anthropic keys the model gateway calls upstream with for `actor`.
 ///
-/// Precedence: a Workspace pin, then Workspace `env_vars`, then the connected
-/// Claude account, then scoped secrets.
+/// Precedence: Workspace `env_vars`, then the connected Claude account, then
+/// scoped secrets.
 pub async fn resolve_task_anthropic_credentials(
     actor: &Actor,
     secrets: Option<&Arc<dyn SecretResolver>>,
     provider_tokens: Option<&Arc<dyn HarnessCredentials>>,
-    workspace_credentials: HashMap<String, String>,
     workspace_env_vars: HashMap<String, String>,
 ) -> HashMap<String, String> {
-    let mut credentials = workspace_credentials;
+    let mut credentials = HashMap::new();
     for (key, value) in workspace_env_vars {
         if !is_platform_owned_key(&key) {
             credentials.entry(key).or_insert(value);
@@ -165,10 +156,9 @@ pub async fn resolve_task_openai_credentials(
     actor: &Actor,
     secrets: Option<&Arc<dyn SecretResolver>>,
     provider_tokens: Option<&Arc<dyn HarnessCredentials>>,
-    workspace_credentials: HashMap<String, String>,
     workspace_env_vars: HashMap<String, String>,
 ) -> HashMap<String, String> {
-    let mut credentials = workspace_credentials;
+    let mut credentials = HashMap::new();
     for (key, value) in workspace_env_vars {
         if !is_platform_owned_key(&key) {
             credentials.entry(key).or_insert(value);
@@ -189,17 +179,13 @@ pub async fn resolve_task_openai_credentials(
     credentials
 }
 
-/// The value of `key` a service proxy presents for `actor`: a Workspace pin,
-/// else the actor's user-scoped secret, else the global one.
+/// The value of `key` a service proxy presents for `actor`: the actor's
+/// user-scoped secret, else the global one.
 pub async fn resolve_brokered_secret(
     actor: &Actor,
     key: &str,
     secrets: Option<&Arc<dyn SecretResolver>>,
-    workspace_credentials: &HashMap<String, String>,
 ) -> Option<String> {
-    if let Some(pinned) = workspace_credentials.get(key) {
-        return Some(pinned.clone());
-    }
     let secrets = secrets?;
     match secrets.plaintext_one(actor.user_id(), key).await {
         Ok(secret) => secret,
@@ -328,8 +314,7 @@ pub async fn resolve_task_credential_targets(
     }
 }
 
-/// Resolve the Workspace's own `env_vars` — configuration, not credentials (see
-/// [`resolve_workspace_credentials`] for those).
+/// Resolve the Workspace's own `env_vars` — configuration, not credentials.
 ///
 /// Platform-owned keys are dropped; an unreadable Workspace yields no vars,
 /// narrowing access rather than widening it.
@@ -398,12 +383,12 @@ async fn run_as_identity(
     task_run_as: Option<&str>,
     person: &str,
 ) -> Actor {
-    let owner = Actor::of(person).on_workspace(workspace_id);
+    let owner = Actor::of(person);
     // A Task naming its own run-as answers the question outright; the Workspace
     // is consulted only when it does not. `Actor::run_as` folds the owner
     // fallback in, so it is never `None` here and cannot be the branch's guard.
     if let Some(task_run_as) = task_run_as.filter(|id| !id.is_empty()) {
-        return Actor::of(task_run_as).on_workspace(workspace_id);
+        return Actor::of(task_run_as);
     }
     let (Some(workspaces), Some(workspace_id)) = (workspaces, workspace_id) else {
         return owner;
@@ -415,24 +400,7 @@ async fn run_as_identity(
             None
         }
     };
-    Actor::run_as(run_as.as_deref(), Some(owner.clone()))
-        .unwrap_or(owner)
-        .on_workspace(Some(workspace_id))
-}
-
-/// Resolve the credentials pinned to a workspace, keyed by env var.
-///
-/// No workspace, or no service wired, yields an empty map; but credentials that
-/// exist and cannot be read are an error, not a fallback, since that would run
-/// the task under a different identity than configured.
-pub async fn resolve_workspace_credentials(
-    workspace_credentials: Option<&Arc<dyn WorkspaceCredentialReader>>,
-    workspace_id: Option<&str>,
-) -> Result<HashMap<String, String>, StoreError> {
-    let (Some(service), Some(workspace_id)) = (workspace_credentials, workspace_id) else {
-        return Ok(HashMap::new());
-    };
-    service.resolve_env(workspace_id).await
+    Actor::run_as(run_as.as_deref(), Some(owner.clone())).unwrap_or(owner)
 }
 
 async fn resolve_scoped_secrets(
@@ -627,8 +595,7 @@ mod tests {
     //
     // Which stored row or secret an identity's token comes from is the
     // issuer's question, asserted where the issuer lives. What is asserted
-    // here is the flattening around it: a failure leaves the slot empty, and a
-    // pinned Workspace credential outranks every other source.
+    // here is the flattening around it: a failure leaves the slot empty.
 
     use moatless_ports::identity::{
         MockGitHostTokenIssuer, MockHarnessCredentials, MockSecretResolver,
@@ -699,13 +666,11 @@ mod tests {
         owner: None,
     };
 
-    /// Inputs for the whole-chain test, with credentials pinned to the task's
-    /// workspace.
+    /// Inputs for the whole-chain test.
     fn workspace_github_inputs<'a>(
         actor: &'a Actor,
         git_host_tokens: &'a Arc<dyn GitHostTokenIssuer>,
         secrets: Option<&'a Arc<dyn SecretResolver>>,
-        workspace_credentials: HashMap<String, String>,
     ) -> TaskCredentialInputs<'a> {
         TaskCredentialInputs {
             task_id: "t1",
@@ -715,7 +680,6 @@ mod tests {
             secrets,
             git_host_tokens: Some(git_host_tokens),
             users: None,
-            workspace_credentials,
             workspace_env_vars: HashMap::new(),
             gitlab_token_to_pods: true,
             network_placeholders: HashMap::new(),
@@ -844,7 +808,7 @@ mod tests {
         let actor = Actor::of("u1");
         let git_host_tokens = issuer(Some("glpat_validated"));
 
-        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens, None, HashMap::new());
+        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens, None);
         inputs.workspace_env_vars = HashMap::from([
             (GITLAB_TOKEN.to_string(), "glpat_bypass".to_string()),
             (GH_TOKEN.to_string(), "ghp_bypass".to_string()),
@@ -862,15 +826,7 @@ mod tests {
     async fn without_gitlab_token_to_pods_no_gitlab_token_reaches_the_pod() {
         let actor = Actor::of("u1");
         let git_host_tokens = issuer(Some("glpat_validated"));
-        let mut inputs = workspace_github_inputs(
-            &actor,
-            &git_host_tokens,
-            None,
-            HashMap::from([
-                (GITLAB_TOKEN.to_string(), "glpat_pinned".to_string()),
-                (GIT_TOKEN.to_string(), "glpat_pinned".to_string()),
-            ]),
-        );
+        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens, None);
         inputs.gitlab_token_to_pods = false;
 
         let credentials = resolve_task_credentials(inputs).await;
@@ -957,7 +913,6 @@ mod tests {
         let actor =
             resolve_task_actor(Some(&workspaces), Some("ws_1"), Some("reviewer"), "starter").await;
         assert_eq!(actor.user_id(), "reviewer");
-        assert_eq!(actor.workspace_id(), Some("ws_1"));
     }
 
     #[tokio::test]
@@ -965,29 +920,6 @@ mod tests {
         let workspaces = workspace_running_as(None);
         let actor = resolve_task_actor(Some(&workspaces), Some("ws_1"), None, "starter").await;
         assert_eq!(actor.user_id(), "starter");
-    }
-
-    #[tokio::test]
-    async fn the_resolved_actor_carries_the_workspace_whatever_it_runs_as() {
-        // What a pinned git-host credential is found from. Preflight, the
-        // sandbox and every backend-side call resolve their token from this
-        // actor, so losing the workspace here would leave them disagreeing
-        // about which account the task presents.
-        for run_as in [Some("bot"), None] {
-            let workspaces = workspace_running_as(run_as);
-            let actor = resolve_task_actor(Some(&workspaces), Some("ws_1"), None, "starter").await;
-            assert_eq!(actor.workspace_id(), Some("ws_1"), "run_as {run_as:?}");
-        }
-    }
-
-    #[tokio::test]
-    async fn an_unreadable_workspace_still_names_itself_on_the_actor() {
-        // The pin is looked up from the id alone, so a workspace row that
-        // cannot be read narrows the run-as identity without also dropping the
-        // credential the workspace pins.
-        let actor = resolve_task_actor(None, Some("ws_1"), None, "starter").await;
-        assert_eq!(actor.user_id(), "starter");
-        assert_eq!(actor.workspace_id(), Some("ws_1"));
     }
 
     #[tokio::test]
@@ -1011,122 +943,43 @@ mod tests {
     /// GitHub token reaches it on any channel, even one the issuer would mint.
     #[tokio::test]
     async fn no_github_credential_reaches_a_pod_whatever_its_source() {
-        let mut reader = moatless_workspace_ports::MockWorkspaceCredentialReader::new();
-        reader.expect_resolve_env().returning(|_| {
-            Ok(HashMap::from([
-                (GITHUB_TOKEN.to_string(), "ghp_workspace".to_string()),
-                ("GRAFANA_TOKEN".to_string(), "glsa-workspace".to_string()),
-            ]))
-        });
-        let reader: Arc<dyn WorkspaceCredentialReader> = Arc::new(reader);
-        let pinned = resolve_workspace_credentials(Some(&reader), Some("ws_1"))
-            .await
-            .unwrap();
         let secrets = secrets_holding(&[(GITHUB_TOKEN, "ghp_secret"), (GH_TOKEN, "ghp_secret")]);
-        let actor = Actor::of("u1").on_workspace(Some("ws_1"));
+        let actor = Actor::of("u1");
+        let issuer = issuer(Some("gho_from_user"));
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        inputs.workspace_env_vars =
+            HashMap::from([(GITHUB_TOKEN.to_string(), "ghp_workspace".to_string())]);
 
-        let credentials = resolve_task_credentials(workspace_github_inputs(
-            &actor,
-            &issuer(Some("gho_from_user")),
-            Some(&secrets),
-            pinned,
-        ))
-        .await;
+        let credentials = resolve_task_credentials(inputs).await;
 
         assert!(!credentials.contains_key(GITHUB_TOKEN));
         assert!(!credentials.contains_key(GH_TOKEN));
-        assert_eq!(credentials["GRAFANA_TOKEN"], "glsa-workspace");
         assert_eq!(
             credentials[GITLAB_TOKEN], "gho_from_user",
             "GitLab is still delivered"
         );
     }
 
-    /// A route secret reaches the pod as its placeholder alone, and a
-    /// Workspace pin or `env_vars` entry of the same key keeps its precedence.
+    /// A route secret reaches the pod as its placeholder alone, and an
+    /// `env_vars` entry of the same key keeps its precedence.
     #[tokio::test]
     async fn a_route_secret_reaches_the_pod_as_its_placeholder() {
         let actor = Actor::of("u1");
         let issuer = issuer(None);
-        let mut inputs = workspace_github_inputs(
-            &actor,
-            &issuer,
-            None,
-            HashMap::from([("PINNED_KEY".to_string(), "pinned".to_string())]),
-        );
+        let mut inputs = workspace_github_inputs(&actor, &issuer, None);
         inputs.workspace_env_vars = HashMap::from([("ENV_KEY".to_string(), "env".to_string())]);
         inputs.network_placeholders = HashMap::from([
             (
                 "LINEAR_API_KEY".to_string(),
                 "msk_LINEAR_API_KEY_0123".to_string(),
             ),
-            ("PINNED_KEY".to_string(), "msk_PINNED_KEY_0123".to_string()),
             ("ENV_KEY".to_string(), "msk_ENV_KEY_0123".to_string()),
         ]);
 
         let credentials = resolve_task_credentials(inputs).await;
 
         assert_eq!(credentials["LINEAR_API_KEY"], "msk_LINEAR_API_KEY_0123");
-        assert_eq!(credentials["PINNED_KEY"], "pinned");
         assert_eq!(credentials["ENV_KEY"], "env");
-    }
-
-    #[tokio::test]
-    async fn a_pinned_credential_survives_the_whole_resolution_chain() {
-        // End to end through `resolve_task_credentials`: the workspace value
-        // must beat the user's provider_token *and* the scoped secret that
-        // would otherwise fill the same slot.
-        let pinned = HashMap::from([("GRAFANA_TOKEN".to_string(), "glsa-workspace".to_string())]);
-        let secrets = secrets_holding(&[("GRAFANA_TOKEN", "glsa-from-secret")]);
-
-        let actor = Actor::of("u1");
-        let credentials = resolve_task_credentials(workspace_github_inputs(
-            &actor,
-            &issuer(None),
-            Some(&secrets),
-            pinned,
-        ))
-        .await;
-
-        assert_eq!(credentials["GRAFANA_TOKEN"], "glsa-workspace");
-    }
-
-    #[tokio::test]
-    async fn the_issuer_is_asked_on_behalf_of_the_workspace_the_actor_names() {
-        // The issuer can only resolve a Workspace pin from the actor's
-        // Workspace. `TaskCredentialInputs` takes the actor whole so the
-        // Workspace survives the trip; an unseeded map means the issuer
-        // supplied it.
-        let mut mock = MockGitHostTokenIssuer::new();
-        mock.expect_token()
-            .returning(|actor, repo| match actor.workspace_id() {
-                Some("ws_1") if repo.provider() == GitHostProvider::Gitlab => {
-                    Ok("glpat_workspace".to_string())
-                }
-                _ => Err(no_credential(actor, repo.provider())),
-            });
-        let git_host_tokens: Arc<dyn GitHostTokenIssuer> = Arc::new(mock);
-        let actor = Actor::of("u1").on_workspace(Some("ws_1"));
-
-        let credentials = resolve_task_credentials(workspace_github_inputs(
-            &actor,
-            &git_host_tokens,
-            None,
-            HashMap::new(),
-        ))
-        .await;
-
-        assert_eq!(credentials[GITLAB_TOKEN], "glpat_workspace");
-    }
-
-    #[tokio::test]
-    async fn resolving_a_workspace_with_no_service_wired_yields_no_credentials() {
-        assert!(
-            resolve_workspace_credentials(None, Some("ws_1"))
-                .await
-                .expect("absent service is not an error")
-                .is_empty()
-        );
     }
 
     #[tokio::test]
@@ -1154,18 +1007,17 @@ mod tests {
             &actor,
             &issuer(None),
             Some(&secrets),
-            HashMap::new(),
         ))
         .await;
         assert!(!credentials.contains_key(GITHUB_TOKEN));
     }
 
-    /// Forgejo is proxied, so the pod never holds the credential — on any of
-    /// the three channels one arrives by. Asserted end to end rather than on
+    /// Forgejo is proxied, so the pod never holds the credential — on either of
+    /// the two channels one arrives by. Asserted end to end rather than on
     /// the predicate, because each channel merges into the map separately.
     #[tokio::test]
     async fn no_forgejo_credential_reaches_a_pod_whatever_its_source() {
-        use moatless_core::secret_keys::{FORGEJO_TOKEN, forgejo_oauth_stash_key};
+        use moatless_core::secret_keys::forgejo_oauth_stash_key;
 
         let stash = forgejo_oauth_stash_key("git.acme.dev");
         let secrets = secrets_holding(&[
@@ -1175,12 +1027,7 @@ mod tests {
         let actor = Actor::of("u1");
         let issuer = issuer(None);
 
-        let mut inputs = workspace_github_inputs(
-            &actor,
-            &issuer,
-            Some(&secrets),
-            HashMap::from([(FORGEJO_TOKEN.to_string(), "pinned".to_string())]),
-        );
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
         inputs.workspace_env_vars = HashMap::from([(
             moatless_core::secret_keys::forgejo_token_key("git.acme.dev"),
             "pat".to_string(),
@@ -1195,7 +1042,7 @@ mod tests {
     }
 
     /// Every model is reached through the backend's gateway, so no model key
-    /// or base URL reaches a pod on any of the three channels one arrives by.
+    /// or base URL reaches a pod on either of the two channels one arrives by.
     #[tokio::test]
     async fn no_model_credential_reaches_a_pod_whatever_its_source() {
         let model_keys = [
@@ -1217,8 +1064,7 @@ mod tests {
                 .collect()
         };
 
-        let mut inputs =
-            workspace_github_inputs(&actor, &issuer, Some(&secrets), as_map(&model_keys));
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
         inputs.workspace_env_vars = as_map(&model_keys);
 
         let credentials = resolve_task_credentials(inputs).await;
@@ -1237,14 +1083,9 @@ mod tests {
             .returning(|_, _| Ok(Some("sk-stored".to_string())));
         let stored: Arc<dyn HarnessCredentials> = Arc::new(stored);
 
-        let credentials = resolve_task_openai_credentials(
-            &Actor::of("u1"),
-            None,
-            Some(&stored),
-            HashMap::new(),
-            HashMap::new(),
-        )
-        .await;
+        let credentials =
+            resolve_task_openai_credentials(&Actor::of("u1"), None, Some(&stored), HashMap::new())
+                .await;
 
         assert_eq!(
             credentials.get(OPENAI_API_KEY).map(String::as_str),

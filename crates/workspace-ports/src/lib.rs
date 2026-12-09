@@ -8,11 +8,6 @@ mod resolution;
 pub use resolution::MockWorkspaceResolver;
 pub use resolution::{PluginDeliveries, RepoPlacement, ResolvedWorkspace, WorkspaceResolver};
 
-mod credentials;
-#[cfg(feature = "test-support")]
-pub use credentials::MockWorkspaceCredentialReader;
-pub use credentials::WorkspaceCredentialReader;
-
 mod repository;
 #[cfg(feature = "test-support")]
 pub use repository::MockRepositoryReader;

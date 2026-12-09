@@ -28,7 +28,6 @@ pub struct DialogPullRequest {
 pub async fn resolve_reference_for_dialog(
     adapter: &GithubPrAdapter,
     user_id: &str,
-    workspace_id: Option<&str>,
     repo_owner: &str,
     repo_name: &str,
     reference: &str,
@@ -38,7 +37,7 @@ pub async fn resolve_reference_for_dialog(
     else {
         return Ok(None);
     };
-    let api = resolve_github_api(adapter, user_id, workspace_id, &owner, &repo).await?;
+    let api = resolve_github_api(adapter, user_id, &owner, &repo).await?;
     let pr = api.get_pr_recent(&owner, &repo, number).await?;
     Ok(Some(to_dialog_pull_request(&pr, &owner, &repo)))
 }
@@ -48,12 +47,11 @@ pub async fn resolve_reference_for_dialog(
 pub async fn find_open_pull_request_for_head(
     adapter: &GithubPrAdapter,
     user_id: &str,
-    workspace_id: Option<&str>,
     owner: &str,
     repo: &str,
     head: &str,
 ) -> Result<Option<DialogPullRequest>, AdapterError> {
-    let api = resolve_github_api(adapter, user_id, workspace_id, owner, repo).await?;
+    let api = resolve_github_api(adapter, user_id, owner, repo).await?;
     Ok(api
         .find_open_pr_for_head(owner, repo, head)
         .await?

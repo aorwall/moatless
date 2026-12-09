@@ -8,8 +8,6 @@ use std::sync::Arc;
 use moatless_core::config::WorkspaceSyncConfig;
 use moatless_core::db::DbPool;
 use moatless_core::declared_workspaces::DeclaredWorkspaces;
-use moatless_identity::secret::audit::SecretAudit;
-use moatless_identity::secret::service::SecretCipher;
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_source_control::SourceControlDrivers;
 use moatless_workspace_ports::RepositoryReader;
@@ -27,8 +25,6 @@ use crate::repository::org_sync::OrgSync;
 use crate::skill::fetcher::SkillFetcher;
 use crate::skill::service::SkillService;
 use crate::workspace::catalog::{AccountLookup, WorkspaceCatalog};
-use crate::workspace::credentials::dao::PgWorkspaceCredentialDao;
-use crate::workspace::credentials::service::WorkspaceCredentialService;
 use crate::workspace::git_sync::GitSyncService;
 use crate::workspace::operations::Workspaces;
 
@@ -195,33 +191,13 @@ pub fn org_sync(
 /// Lists the branches of a repository the caller may read.
 pub fn repository_branches(
     db: DbPool,
-    catalog: Arc<WorkspaceCatalog>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     drivers: Arc<SourceControlDrivers>,
 ) -> Arc<RepositoryBranchService> {
     Arc::new(RepositoryBranchService::new(
         Arc::new(PgRepositoryDao(db)),
-        catalog,
         git_host_tokens,
         drivers,
-    ))
-}
-
-/// Provider credentials pinned to a Workspace.
-///
-/// `cipher` is `None` without an encryption key, forcing every path to 503
-/// instead of an unencrypted write.
-pub fn workspace_credentials(
-    db: DbPool,
-    catalog: Arc<WorkspaceCatalog>,
-    audits: Arc<SecretAudit>,
-    cipher: Option<Arc<dyn SecretCipher>>,
-) -> Arc<WorkspaceCredentialService> {
-    Arc::new(WorkspaceCredentialService::new(
-        Arc::new(PgWorkspaceCredentialDao(db)),
-        catalog,
-        audits,
-        cipher,
     ))
 }
 

@@ -12,7 +12,7 @@ use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::store::StoreError;
 use moatless_workspace_ports::{
     PluginDeliveries, PluginDelivery, RepoPlacement, RepositoryReader, ResolvedWorkspace,
-    WorkspaceCredentialReader, WorkspaceResolver,
+    WorkspaceResolver,
 };
 use moatless_workspace_types::repository::Repository;
 use uuid::Uuid;
@@ -23,7 +23,6 @@ use crate::plugin::models::Plugin;
 use crate::plugin::sync::PluginSyncService;
 use crate::repository::dao::RepositoryDao;
 use crate::workspace::catalog::{CatalogWorkspace, WorkspaceCatalog};
-use crate::workspace::credentials::WorkspaceCredentialService;
 use crate::workspace::dao::WorkspaceDao;
 use crate::workspace::models::Workspace;
 
@@ -152,7 +151,7 @@ impl WorkspaceResolver for WorkspaceProjection {
         // to read a private plugin as.
         if let (Some(sync), Some(user_id)) = (&self.plugin_sync, user_id) {
             sync.sync_live(
-                &Actor::of(user_id.to_string()).on_workspace(Some(workspace_id)),
+                &Actor::of(user_id.to_string()),
                 &self.activated_plugins(user_id, workspace_id).await?,
             )
             .await;
@@ -260,39 +259,5 @@ impl RepositoryReader for RepositoryProjection {
             .await
             .map_err(|e| StoreError::with_source("batch read repository names", e))?;
         Ok(pairs.into_iter().collect())
-    }
-}
-
-#[async_trait]
-impl WorkspaceCredentialReader for WorkspaceCredentialService {
-    async fn resolve_env(&self, workspace_id: &str) -> Result<HashMap<String, String>, StoreError> {
-        WorkspaceCredentialService::resolve_env(self, workspace_id)
-            .await
-            .map_err(|e| {
-                StoreError::with_source(
-                    format!("resolve pinned credentials for workspace {workspace_id}"),
-                    e,
-                )
-            })
-    }
-}
-
-#[async_trait]
-impl moatless_identity::git_credential_overrides::GitCredentialOverrides
-    for WorkspaceCredentialService
-{
-    async fn token(
-        &self,
-        workspace_id: &str,
-        provider: moatless_types::source_control::SourceControlProviderKind,
-    ) -> Result<Option<String>, StoreError> {
-        let Some(pin) =
-            moatless_workspace_types::workspace::WorkspaceCredentialProvider::git_host(provider)
-        else {
-            return Ok(None);
-        };
-        let key = pin.env_key();
-        let mut env = WorkspaceCredentialReader::resolve_env(self, workspace_id).await?;
-        Ok(env.remove(key).filter(|token| !token.is_empty()))
     }
 }

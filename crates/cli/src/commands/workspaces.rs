@@ -1,11 +1,9 @@
-//! Workspace commands: list, get, credentials and scripts.
+//! Workspace commands: list, get and scripts.
 //!
 //! A Workspace is declared only in the deployment's Helm `workspaces` values.
 
 use clap::Subcommand;
-use clap::builder::PossibleValuesParser;
 use moatless_workspace_types::schemas::workspace::{ScriptConfig, WorkspaceResponse};
-use moatless_workspace_types::workspace::WorkspaceCredentialProvider;
 
 use crate::client::{ClientError, MoatClient};
 use crate::output;
@@ -16,16 +14,6 @@ pub enum WorkspaceAction {
     List,
     /// Get workspace details
     Get { workspace_id: String },
-    /// Manage provider credentials pinned to a workspace.
-    ///
-    /// A workspace credential (e.g. a GitHub PAT) overrides the run-as user's
-    /// own for every task on it — sandbox clone/push and backend PR/repo-access
-    /// calls alike — reaching repos that user's own token cannot (e.g. outside
-    /// its org).
-    Credentials {
-        #[command(subcommand)]
-        action: CredentialAction,
-    },
     /// Show a workspace's scripts; each becomes a Run button in the chat
     /// header's Project actions, or runs via `moat tasks scripts run`.
     /// Declare them under `scripts` in the Workspace's Helm `workspaces` entry.
@@ -41,38 +29,6 @@ pub enum WorkspaceScriptAction {
     List { workspace_id: String },
 }
 
-#[derive(Subcommand)]
-pub enum CredentialAction {
-    /// List the credentials pinned to a workspace (metadata only; never values)
-    List { workspace_id: String },
-    /// Pin a provider credential to a workspace, replacing any current value
-    Set {
-        workspace_id: String,
-        /// The provider this credential authenticates against
-        #[arg(value_parser = provider_values())]
-        provider: String,
-        /// Credential value (use "-" to read from stdin)
-        #[arg(long, short = 'v')]
-        value: Option<String>,
-        /// Read the value from a file instead of --value
-        #[arg(long, conflicts_with = "value")]
-        value_file: Option<String>,
-    },
-    /// Remove a pinned credential; the workspace falls back to the run-as user
-    Remove {
-        workspace_id: String,
-        /// The provider this credential authenticates against
-        #[arg(value_parser = provider_values())]
-        provider: String,
-    },
-}
-
-/// The provider names `--help` offers, read from the enum the backend accepts,
-/// so a provider added there cannot leave this list stale.
-fn provider_values() -> PossibleValuesParser {
-    PossibleValuesParser::new(WorkspaceCredentialProvider::ALL.iter().map(|p| p.as_str()))
-}
-
 pub async fn run(
     client: &MoatClient,
     action: WorkspaceAction,
@@ -86,9 +42,6 @@ pub async fn run(
         WorkspaceAction::Get { workspace_id } => {
             let ws = client.api().get_workspace(&workspace_id).await?;
             output::emit(json, &ws, || format_workspace_detail(&ws));
-        }
-        WorkspaceAction::Credentials { action } => {
-            run_credentials(client, action, json).await?;
         }
         WorkspaceAction::Scripts { action } => {
             run_workspace_scripts(client, action, json).await?;
@@ -146,109 +99,6 @@ pub(crate) fn summarize_command(command: &str) -> String {
     } else {
         one_line
     }
-}
-
-async fn run_credentials(
-    client: &MoatClient,
-    action: CredentialAction,
-    json: bool,
-) -> Result<(), ClientError> {
-    match action {
-        CredentialAction::List { workspace_id } => {
-            let creds = client
-                .api()
-                .list_workspace_credentials(&workspace_id)
-                .await?;
-            if json {
-                output::print_json(&creds);
-            } else if creds.is_empty() {
-                println!("No credentials pinned to workspace {workspace_id}.");
-            } else {
-                let rows: Vec<Vec<String>> = creds
-                    .iter()
-                    .map(|c| {
-                        vec![
-                            c.provider.to_string(),
-                            c.env_key.clone(),
-                            c.updated_by.clone(),
-                            c.updated_at.clone(),
-                        ]
-                    })
-                    .collect();
-                output::print_table(&["PROVIDER", "ENV KEY", "UPDATED BY", "UPDATED"], &rows);
-            }
-        }
-        CredentialAction::Set {
-            workspace_id,
-            provider,
-            value,
-            value_file,
-        } => {
-            let resolved = match value_file.as_deref() {
-                Some(path) => read_value_file(path)?,
-                None => read_value(value)?.ok_or_else(|| {
-                    ClientError::Other("Either --value or --value-file is required".into())
-                })?,
-            };
-            let stored = client
-                .api()
-                .set_workspace_credential(&workspace_id, &provider, &resolved)
-                .await?;
-            output::emit(json, &stored, || {
-                println!(
-                    "Pinned {} credential to workspace {} (delivered as {}).",
-                    stored.provider, workspace_id, stored.env_key
-                );
-            });
-        }
-        CredentialAction::Remove {
-            workspace_id,
-            provider,
-        } => {
-            client
-                .api()
-                .delete_workspace_credential(&workspace_id, &provider)
-                .await?;
-            output::emit_typed(
-                json,
-                &serde_json::json!({
-                    "workspaceId": workspace_id,
-                    "provider": provider,
-                    "removed": true,
-                }),
-                || println!("Removed {provider} credential from workspace {workspace_id}."),
-            );
-        }
-    }
-    Ok(())
-}
-
-/// Read a credential value from `--value`, honouring `-` as "read stdin".
-fn read_value(value: Option<String>) -> Result<Option<String>, ClientError> {
-    use std::io::{IsTerminal, Read};
-    match value.as_deref() {
-        Some("-") => {
-            if std::io::stdin().is_terminal() {
-                return Err(ClientError::Other(
-                    "Cannot read from stdin in interactive mode. Pipe input or use --value directly."
-                        .into(),
-                ));
-            }
-            let mut buf = String::new();
-            std::io::stdin()
-                .read_to_string(&mut buf)
-                .map_err(|e| ClientError::Other(format!("Failed to read from stdin: {e}")))?;
-            Ok(Some(buf.trim_end_matches('\n').to_string()))
-        }
-        Some(v) => Ok(Some(v.to_string())),
-        None => Ok(None),
-    }
-}
-
-fn read_value_file(path: &str) -> Result<String, ClientError> {
-    let contents = std::fs::read_to_string(path)
-        .map_err(|e| ClientError::Other(format!("Failed to read value file '{path}': {e}")))?;
-    Ok(contents.trim_end_matches('\n').to_string())
 }
 
 fn format_workspace_list(workspaces: &[WorkspaceResponse]) {

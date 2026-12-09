@@ -16,7 +16,7 @@ refused. Look the area up in `references/surfaces.md` before changing it.
 
 | Owner | Covers | How a change takes effect |
 |---|---|---|
-| **API and CLI** | Repositories, secrets, workspace credentials, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
+| **API and CLI** | Repositories, secrets, adapters, provider apps, GitHub Apps, loop activation | Live, once the call returns |
 | **Git**, in each repository | `.moatless/loops/<name>/LOOP.md` | A PR to the repository's default branch. The backend checks the branch every 2 minutes, from webhook `push` events or by polling; `moat repos sync-config <repo>` syncs at once |
 | **Deployment** | Sign-in, users and their roles, provider ids and skills (`auth.users`), sandbox defaults, network profiles, workspaces (`workspaces`, `workspaceDefaults`), org sync, plugin repositories, feature flags, storage | A PR to the deployment's values, then a redeploy. Every env var is read once at startup |
 
@@ -102,10 +102,10 @@ The page renders all four prefixes from one `subscribe()` call.
 ## Gotchas
 
 - **`moat api` exits 0 on every HTTP status.** It prints `{"body": …, "status": 404}`. Read `status`; a script that checks only the exit code reports a refused change as applied.
-- **Workspaces are configured only in the deployment's `workspaces` values.** `moat workspaces` reads and manages credentials; its delete returns 409. A repository's `.moatless/workspaces.json` is not read.
+- **Workspaces are configured only in the deployment's `workspaces` values.** `moat workspaces` only reads; its delete returns 409. A repository's `.moatless/workspaces.json` is not read.
 - **A git-synced loop arrives inactive.** Add `{repo, loop, runAs}` to the deployment's `loops` values; git cannot set either field.
 - **The sandbox `profile` is set on the `workspaces` entry** and must be an enabled `sandboxProfiles` profile, or the chart render fails. Without one, the sandbox takes the `sandboxProfiles.roleDefaults` profile for its people's role.
-- **Secret values are write-only.** Never put a secret on a page, in a record or in a PR. Ask the person to run `moat secret set` or `moat workspaces credentials set` themselves, or to pass a file.
+- **Secret values are write-only.** Never put a secret on a page, in a record or in a PR. Ask the person to run `moat secret set` themselves, or to pass a file.
 - **Rules cannot say "admins only".** Any reader of the page can create a request or an approval. The plan and apply steps check that the submitter and the approver are admins, and that they are different people when the person asked for a second approver.
 - **Every publish sets the rules again.** A publish without `--rules` leaves the page rule-free, and then any reader can write a plan or a result.
 - **The state can change between plan and approval.** Apply checks each change's `from` against the live value again.

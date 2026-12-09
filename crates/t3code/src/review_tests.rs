@@ -261,19 +261,13 @@ use crate::ports::{PullRequestError, ResolvedPullRequest};
 use crate::workspace_listing::MockWorkspaceListing;
 use async_trait::async_trait;
 use moatless_types::agent::AgentProfile;
-use std::sync::Mutex;
 
-/// A branch source that answers with a fixed list, or a fixed failure, and
-/// records the workspace it was asked on behalf of.
-struct StubBranches(Result<BranchListResponse, ()>, Mutex<Option<String>>);
+/// A branch source that answers with a fixed list, or a fixed failure.
+struct StubBranches(Result<BranchListResponse, ()>);
 
 impl StubBranches {
     fn new(answer: Result<BranchListResponse, ()>) -> Self {
-        Self(answer, Mutex::new(None))
-    }
-
-    fn asked_for_workspace(&self) -> Option<String> {
-        self.1.lock().expect("uncontended").clone()
+        Self(answer)
     }
 }
 
@@ -283,9 +277,7 @@ impl RepositoryBranchSource for StubBranches {
         &self,
         _viewer: &ScopeContext,
         _repository_id: &str,
-        workspace_id: Option<&str>,
     ) -> Result<BranchListResponse, BranchListError> {
-        *self.1.lock().expect("uncontended") = workspace_id.map(str::to_string);
         match &self.0 {
             Ok(response) => Ok(response.clone()),
             Err(()) => Err(BranchListError::Unavailable("connect your account".into())),
@@ -332,27 +324,6 @@ async fn a_project_root_lists_the_primary_repositorys_branches() {
     assert_eq!(page["refs"][0]["name"], "main");
     assert_eq!(page["totalCount"], 2);
     assert_eq!(page["isRepo"], true);
-}
-
-/// The listing is made on behalf of the workspace the picker was opened in,
-/// so a repository only that workspace's pinned credential can reach still
-/// answers — asking as the viewer alone would show nothing for exactly the
-/// repositories the pin exists for.
-#[tokio::test]
-async fn the_picker_lists_on_behalf_of_the_workspace_it_was_opened_in() {
-    let dao = workspaces(Some("repo-1"));
-    let source = StubBranches::new(Ok(branches(&[("main", true)])));
-    workspace_branches(
-        &dao,
-        &source,
-        &viewer(),
-        "/moatless/workspaces/ws-1",
-        &project_root(),
-    )
-    .await
-    .expect("a page of branches");
-
-    assert_eq!(source.asked_for_workspace().as_deref(), Some("ws-1"));
 }
 
 /// A project root the viewer cannot be shown, and a workspace with no

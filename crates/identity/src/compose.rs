@@ -22,7 +22,6 @@ use crate::auth::users_dao::PgUserDao;
 use crate::credentials::CredentialService;
 use crate::forgejo::access::ForgejoAccess;
 use crate::forgejo::instances::ForgejoInstances;
-use crate::git_credential_overrides::GitCredentialOverrides;
 use crate::git_host_access::{GitHostAccess, GitHostTokenValidator};
 use crate::git_host_tokens::GitHostTokens;
 use crate::ports::{HarnessTokens, UserDirectory};
@@ -92,36 +91,26 @@ pub fn harness_credentials(db: DbPool) -> Arc<HarnessTokens> {
 
 /// The one way to a git-host token, over this crate's own provider-token
 /// stores.
-///
-/// `credential_overrides` is `None` in a deployment that wires no workspace
-/// credential store, which resolves every identity to its own credential.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "one store or policy per credential kind the seam resolves"
-)]
 pub fn git_host_tokens(
     db: DbPool,
     github_app_service: Option<Arc<GitHubAppService>>,
     github_apps: Arc<GitHubAppRegistry>,
     secrets: Arc<SecretService>,
-    credential_overrides: Option<Arc<dyn GitCredentialOverrides>>,
     forgejo: Arc<ForgejoInstances>,
     self_hosted_git: HttpTimeouts,
     github_pats_disabled: bool,
 ) -> Arc<GitHostTokens> {
-    let tokens = GitHostTokens::new(
-        Arc::new(PgProviderTokenDao(db.clone())),
-        Arc::new(PgProviderTokenAuthDao(db)),
-        github_app_service,
-        github_apps,
-        secrets,
+    Arc::new(
+        GitHostTokens::new(
+            Arc::new(PgProviderTokenDao(db.clone())),
+            Arc::new(PgProviderTokenAuthDao(db)),
+            github_app_service,
+            github_apps,
+            secrets,
+        )
+        .with_forgejo(forgejo, self_hosted_git)
+        .with_github_pats_disabled(github_pats_disabled),
     )
-    .with_forgejo(forgejo, self_hosted_git)
-    .with_github_pats_disabled(github_pats_disabled);
-    Arc::new(match credential_overrides {
-        Some(reader) => tokens.with_credential_overrides(reader),
-        None => tokens,
-    })
 }
 
 /// The Forgejo instances Helm's `connections` declares.
@@ -175,7 +164,7 @@ pub fn task_secrets(db: DbPool, cipher: Option<Arc<dyn SecretCipher>>) -> Arc<Ta
 }
 
 /// The one way to append to `secret_audit_events`.
-pub fn secret_audit(db: DbPool) -> Arc<SecretAudit> {
+fn secret_audit(db: DbPool) -> Arc<SecretAudit> {
     Arc::new(SecretAudit::new(Arc::new(PgSecretAuditDao(db))))
 }
 

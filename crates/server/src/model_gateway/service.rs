@@ -10,11 +10,11 @@ use moatless_ports::identity::{HarnessCredentials, SecretResolver};
 use moatless_ports::sandbox::CodexCredentials;
 use moatless_sandbox_control::secrets::{
     resolve_task_actor, resolve_task_anthropic_credentials, resolve_task_openai_credentials,
-    resolve_workspace_credentials, resolve_workspace_env_vars,
+    resolve_workspace_env_vars,
 };
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpStreamTimeouts;
-use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
+use moatless_workspace_ports::WorkspaceResolver;
 use tracing::warn;
 
 use super::openai;
@@ -67,7 +67,6 @@ pub enum GatewayError {
 pub struct ModelGateway {
     callers: Arc<SandboxCallers>,
     workspaces: Arc<dyn WorkspaceResolver>,
-    workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
     secrets: Arc<dyn SecretResolver>,
     harness_credentials: Arc<dyn HarnessCredentials>,
     codex: Arc<dyn CodexCredentials>,
@@ -103,7 +102,6 @@ impl ModelGateway {
     pub(crate) fn new(
         callers: Arc<SandboxCallers>,
         workspaces: Arc<dyn WorkspaceResolver>,
-        workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
         secrets: Arc<dyn SecretResolver>,
         harness_credentials: Arc<dyn HarnessCredentials>,
         codex: Arc<dyn CodexCredentials>,
@@ -114,7 +112,6 @@ impl ModelGateway {
         Self {
             callers,
             workspaces,
-            workspace_credentials,
             secrets,
             harness_credentials,
             codex,
@@ -145,16 +142,15 @@ impl ModelGateway {
         &self,
         scope: &SandboxScope,
         mode: super::auth_mode::AuthMode,
-    ) -> Result<HashMap<String, String>, GatewayError> {
-        let inputs = self.task_inputs(scope).await?;
-        Ok(resolve_task_anthropic_credentials(
+    ) -> HashMap<String, String> {
+        let inputs = self.task_inputs(scope).await;
+        resolve_task_anthropic_credentials(
             &inputs.actor,
             Some(&self.secrets),
             (mode == super::auth_mode::AuthMode::Default).then_some(&self.harness_credentials),
-            inputs.pinned,
             inputs.env_vars,
         )
-        .await)
+        .await
     }
 
     /// The OpenAI credentials `scope`'s actor calls upstream with, its Codex
@@ -163,21 +159,19 @@ impl ModelGateway {
         &self,
         scope: &SandboxScope,
         mode: super::auth_mode::AuthMode,
-    ) -> Result<HashMap<String, String>, GatewayError> {
-        let inputs = self.task_inputs(scope).await?;
-        let login_pinned = inputs.pinned.contains_key(CODEX_AUTH_JSON)
-            || inputs.env_vars.contains_key(CODEX_AUTH_JSON);
+    ) -> HashMap<String, String> {
+        let inputs = self.task_inputs(scope).await;
+        let login_in_env = inputs.env_vars.contains_key(CODEX_AUTH_JSON);
         let user_id = inputs.actor.user_id().to_string();
         let mut credentials = resolve_task_openai_credentials(
             &inputs.actor,
             Some(&self.secrets),
             Some(&self.harness_credentials),
-            inputs.pinned,
             inputs.env_vars,
         )
         .await;
         if mode == super::auth_mode::AuthMode::Default
-            && !login_pinned
+            && !login_in_env
             && openai::reads_codex_login(&credentials, &self.bases)
         {
             match self.codex.ensure_fresh_codex_for(&user_id).await {
@@ -188,21 +182,10 @@ impl ModelGateway {
                 Err(e) => warn!(error = %e, user_id, "ensure_fresh_codex_for failed"),
             }
         }
-        Ok(credentials)
+        credentials
     }
 
-    async fn task_inputs(&self, scope: &SandboxScope) -> Result<TaskInputs, GatewayError> {
-        // An unreadable pin fails the request rather than falling back to the
-        // actor's own credential, as `GetCredentials` refuses to.
-        let pinned = resolve_workspace_credentials(
-            Some(&self.workspace_credentials),
-            Some(&scope.workspace),
-        )
-        .await
-        .map_err(|e| {
-            warn!(error = %e, workspace_id = %scope.workspace, "Failed to read the workspace credentials");
-            GatewayError::Upstream("Failed to read the workspace credentials".to_string())
-        })?;
+    async fn task_inputs(&self, scope: &SandboxScope) -> TaskInputs {
         let env_vars =
             resolve_workspace_env_vars(Some(&self.workspaces), Some(&scope.workspace)).await;
         let actor = resolve_task_actor(
@@ -212,17 +195,12 @@ impl ModelGateway {
             &scope.user,
         )
         .await;
-        Ok(TaskInputs {
-            actor,
-            pinned,
-            env_vars,
-        })
+        TaskInputs { actor, env_vars }
     }
 }
 
 /// What a task's credentials resolve from, read once per request.
 struct TaskInputs {
     actor: Actor,
-    pinned: HashMap<String, String>,
     env_vars: HashMap<String, String>,
 }

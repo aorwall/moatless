@@ -63,7 +63,6 @@ impl DriverFactory for FakeForgejo {
         let mut credentials = MockProviderCredentials::new();
         credentials.expect_token().returning(|actor, _| {
             assert_eq!(actor.user_id(), "user-1");
-            assert_eq!(actor.workspace_id(), None, "no workspace pin");
             Ok("user-token".into())
         });
         let bot = self.bot;

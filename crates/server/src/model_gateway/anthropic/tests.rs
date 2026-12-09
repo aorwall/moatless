@@ -8,7 +8,7 @@ use axum::routing::post;
 use moatless_core::config::ModelGatewayConfig;
 use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
 use moatless_ports::identity::{MockHarnessCredentials, MockSecretResolver};
-use moatless_workspace_ports::{MockWorkspaceCredentialReader, MockWorkspaceResolver};
+use moatless_workspace_ports::MockWorkspaceResolver;
 
 use super::*;
 use crate::model_gateway::ProviderBases;
@@ -186,7 +186,6 @@ fn gateway() -> ModelGateway {
             Some(SECRET.into()),
         )),
         Arc::new(MockWorkspaceResolver::new()),
-        Arc::new(MockWorkspaceCredentialReader::new()),
         Arc::new(MockSecretResolver::new()),
         Arc::new(MockHarnessCredentials::new()),
         Arc::new(FixedCodex(None)),

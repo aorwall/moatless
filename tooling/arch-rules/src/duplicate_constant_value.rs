@@ -32,8 +32,6 @@ const COINCIDENTAL: &[&str] = &[
     "\"unknown\"",
     // A Compose project, a Docker label value and a T3 environment name.
     "\"moatless\"",
-    // A secret audit scope and a restic snapshot label.
-    "\"workspace\"",
 ];
 
 /// One constant: its crate, its location, its name and its normalised value.

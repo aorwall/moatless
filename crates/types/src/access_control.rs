@@ -408,13 +408,9 @@ impl ScopeContext {
 // ---------------------------------------------------------------------------
 
 /// The identity a git-host call is made as.
-///
-/// A Workspace may pin the token its work presents, outranking the user's own
-/// credential; `None` means no Workspace and falls back to it.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub struct Actor {
     user_id: String,
-    workspace_id: Option<String>,
     /// The person whose work this identity runs, when the two differ.
     person: Option<String>,
 }
@@ -426,7 +422,6 @@ impl Actor {
     pub fn of(user_id: impl Into<String>) -> Self {
         Self {
             user_id: user_id.into(),
-            workspace_id: None,
             person: None,
         }
     }
@@ -461,18 +456,6 @@ impl Actor {
             .or(owner)
     }
 
-    /// The same identity, acting on behalf of `workspace_id`.
-    ///
-    /// An empty id is no Workspace, so a caller holding a column that may be
-    /// blank does not have to filter it first.
-    #[must_use]
-    pub fn on_workspace(mut self, workspace_id: Option<&str>) -> Self {
-        self.workspace_id = workspace_id
-            .filter(|id| !id.is_empty())
-            .map(ToOwned::to_owned);
-        self
-    }
-
     /// The same identity, running work owned by `person`.
     ///
     /// A `person` equal to the identity itself, or empty, is no person: the
@@ -493,11 +476,6 @@ impl Actor {
     /// identity, if it runs someone else's work.
     pub fn person(&self) -> Option<&str> {
         self.person.as_deref()
-    }
-
-    /// The Workspace whose pinned credentials this call may present, if any.
-    pub fn workspace_id(&self) -> Option<&str> {
-        self.workspace_id.as_deref()
     }
 }
 

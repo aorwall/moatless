@@ -9,7 +9,7 @@ use axum::routing::{get, post};
 use moatless_core::config::ModelGatewayConfig;
 use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
 use moatless_ports::identity::{MockHarnessCredentials, MockSecretResolver};
-use moatless_workspace_ports::{MockWorkspaceCredentialReader, MockWorkspaceResolver};
+use moatless_workspace_ports::MockWorkspaceResolver;
 
 use super::*;
 use crate::model_gateway::fakes::{FixedCodex, UnusedCodex};
@@ -156,10 +156,6 @@ fn gateway_with(
         .unwrap();
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces.expect_resolve().returning(|_| Ok(None));
-    let mut workspace_credentials = MockWorkspaceCredentialReader::new();
-    workspace_credentials
-        .expect_resolve_env()
-        .returning(|_| Ok(HashMap::new()));
     let mut secrets = MockSecretResolver::new();
     secrets
         .expect_plaintext()
@@ -175,7 +171,6 @@ fn gateway_with(
             Some(SECRET.into()),
         )),
         Arc::new(workspaces),
-        Arc::new(workspace_credentials),
         Arc::new(secrets),
         Arc::new(provider_tokens),
         codex,
@@ -206,8 +201,7 @@ async fn the_refreshed_codex_login_is_what_the_gateway_presents() {
     let gateway = gateway(Some(CHATGPT_BLOB), &bases().chatgpt);
     let resolved = gateway
         .openai_credentials(&scope(), crate::model_gateway::auth_mode::AuthMode::Default)
-        .await
-        .unwrap();
+        .await;
     assert_eq!(
         resolve_upstream(&resolved, &gateway.bases, None, None).unwrap(),
         chatgpt()
@@ -223,8 +217,7 @@ async fn a_task_routed_to_the_hub_never_refreshes_its_codex_login() {
     );
     let resolved = gateway
         .openai_credentials(&scope(), crate::model_gateway::auth_mode::AuthMode::Default)
-        .await
-        .unwrap();
+        .await;
     assert_eq!(
         resolve_upstream(&resolved, &gateway.bases, Some(HUB), None).unwrap(),
         bearer(HUB_V1, "hub-key")
@@ -239,8 +232,7 @@ async fn api_key_only_requests_never_refresh_a_codex_login() {
             &scope(),
             crate::model_gateway::auth_mode::AuthMode::ApiKeyOrHub,
         )
-        .await
-        .unwrap();
+        .await;
     assert!(!resolved.contains_key(CODEX_AUTH_JSON));
 }
 

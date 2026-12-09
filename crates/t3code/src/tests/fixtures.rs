@@ -264,7 +264,6 @@ impl ports::RepositoryBranchSource for UnreachableBranches {
         &self,
         _viewer: &ScopeContext,
         _repository_id: &str,
-        _workspace_id: Option<&str>,
     ) -> Result<
         moatless_workspace_types::schemas::repository::BranchListResponse,
         ports::BranchListError,

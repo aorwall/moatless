@@ -53,9 +53,7 @@ workspace = true
 async-trait = { workspace = true }
 http-body-util = { workspace = true }
 mockall = { workspace = true }
-# identity's `test_support` fakes (`StubProviderTokens`, `noop_audit`), reached
-# from this crate's own `#[cfg(test)]` unit tests in plugin/sync and
-# workspace/credentials.
+# identity's `StubProviderTokens`, reached from the plugin unit tests.
 moatless-identity = { workspace = true, features = ["test-support"] }
 # `MockUserResolver`, which workspace/mutations' unit tests pass where a handler
 # passes the real resolver.

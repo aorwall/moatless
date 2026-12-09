@@ -14,7 +14,7 @@ use async_trait::async_trait;
 
 use crate::lifecycle::dao::SandboxShape;
 use crate::lifecycle::ingress::SandboxIngress;
-use crate::secrets::{resolve_task_actor, resolve_task_git_token, resolve_workspace_credentials};
+use crate::secrets::{resolve_task_actor, resolve_task_git_token};
 use moatless_ports::identity::CommitIdentity;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::sandbox::{CodexCredentials, PreflightPort, PreflightRejection};
@@ -22,7 +22,7 @@ use moatless_ports::source_control::SourceControlError;
 use moatless_source_control::SourceControlDrivers;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
 use moatless_types::task::{Task, Visibility};
-use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
+use moatless_workspace_ports::WorkspaceResolver;
 use moatless_workspace_types::repository::{Repository, SourceControlRepo};
 use moatless_workspace_types::repository::{RepositoryKind, SourceControlProviderKind};
 
@@ -40,10 +40,6 @@ pub struct PreflightCredentials {
     /// owner — see `secrets::resolve_task_actor`.
     pub workspaces: Arc<dyn WorkspaceResolver>,
     pub credential_sync: Arc<dyn CodexCredentials>,
-    /// Provider credentials pinned to the task's Workspace. Read here as well
-    /// as at runtime so preflight validates the token the sandbox will actually
-    /// be handed, not the one it would have had without the override.
-    pub workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
 }
 
 /// Failure modes for the pre-flight check.
@@ -64,12 +60,6 @@ pub enum PreflightError {
         /// `None` for a repository whose remote names no host this seam can
         /// parse — the other way to reach this variant.
         host: Option<String>,
-    },
-
-    #[error("workspace {workspace_id} credentials could not be read: {reason}")]
-    WorkspaceCredentialsUnreadable {
-        workspace_id: String,
-        reason: String,
     },
 
     #[error("{provider} token invalid: {reason}")]
@@ -110,11 +100,6 @@ impl PreflightError {
                 "{provider} access is not configured for this repository scope. \
                 Configure it before starting this task."
             ),
-            Self::WorkspaceCredentialsUnreadable { .. } => {
-                "This workspace pins its own provider credentials and they could not be read. \
-                Re-set them before starting this task."
-                    .to_string()
-            }
             Self::InvalidGitCredential { provider, reason } => {
                 format!("{provider} token is invalid or expired: {reason}")
             }
@@ -363,19 +348,6 @@ pub async fn preflight_validate_git_credential(
     )
     .await;
     let user_id = actor.user_id().to_string();
-    // Read only to prove it can be read: a workspace whose pinned credentials
-    // cannot be decrypted would start a sandbox missing them, which is a
-    // different account's access by omission.
-    resolve_workspace_credentials(
-        Some(&creds.workspace_credentials),
-        task.workspace_id.as_deref(),
-    )
-    .await
-    .map_err(|e| PreflightError::WorkspaceCredentialsUnreadable {
-        workspace_id: task.workspace_id.clone().unwrap_or_default(),
-        reason: truncate(&e.to_string(), 200),
-    })?;
-
     let token = match resolve_task_git_token(Some(&creds.git_host_tokens), &actor, Some(repo)).await
     {
         Some(Ok(token)) => token,
@@ -813,9 +785,6 @@ mod tests {
             users: Arc::new(moatless_ports::identity::MockCommitIdentity::new()),
             workspaces: Arc::new(moatless_workspace_ports::MockWorkspaceResolver::new()),
             credential_sync: Arc::new(NoCodexCredentials),
-            workspace_credentials: Arc::new(
-                moatless_workspace_ports::MockWorkspaceCredentialReader::new(),
-            ),
         }
     }
 

@@ -285,7 +285,6 @@ pub fn grpc_service(
                 config.sandbox.profiles.clone(),
                 crate::sandbox::sizing::SandboxSizing::from_config(&config.sandbox),
             ),
-            workspace_credentials: p.workspace_credentials.clone(),
             git_host_tokens: p.git_host_tokens.clone(),
             source_control: p.source_control.clone(),
             files: p.files.clone(),

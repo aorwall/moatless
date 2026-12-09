@@ -107,9 +107,8 @@ impl RepositoryBranchSource for RepositoryBranchService {
         &self,
         viewer: &ScopeContext,
         repository_id: &str,
-        workspace_id: Option<&str>,
     ) -> Result<BranchListResponse, BranchListError> {
-        RepositoryBranchService::list_branches(self, viewer, repository_id, workspace_id)
+        RepositoryBranchService::list_branches(self, viewer, repository_id)
             .await
             .map_err(branch_list_error)
     }

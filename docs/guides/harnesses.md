@@ -63,10 +63,9 @@ From a terminal, `moat secret set ANTHROPIC_API_KEY --value -` reads the key fro
 
 When a task needs a Claude or OpenAI credential, the first match wins:
 
-1. A credential pinned to the task's workspace.
-2. The workspace's environment variables.
-3. Your connected account (Claude or ChatGPT login).
-4. Your user-scoped secrets, then global secrets.
+1. The workspace's environment variables.
+2. Your connected account (Claude or ChatGPT login).
+3. Your user-scoped secrets, then global secrets.
 
 A shared sandbox acts for its driver, the person who started the last turn. Credentials resolve for that person, so a new driver's turn runs on their credentials and not the previous driver's. The same applies to cooldowns and fallbacks, which follow the user the task runs as.
 

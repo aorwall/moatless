@@ -70,7 +70,6 @@ impl AppState {
             workspace_resolver,
             skill_fetcher,
             plugin_sync,
-            workspace_credentials,
             tags,
             tag_resolver,
             files,
@@ -107,7 +106,6 @@ impl AppState {
 
         let repository_branches = moatless_workspaces::compose::repository_branches(
             pool.clone(),
-            workspace_catalog.clone(),
             git_host_tokens.clone(),
             source_control.clone(),
         );
@@ -153,7 +151,6 @@ impl AppState {
                 users: user_directory.clone(),
                 workspaces: workspace_resolver.clone(),
                 credential_sync: credential_sync.clone(),
-                workspace_credentials: workspace_credentials.clone(),
             },
             Arc::new(RealGitHostValidator {
                 drivers: source_control.clone(),
@@ -259,7 +256,6 @@ impl AppState {
             crate::github_proxy::GitHubProxy::new(
                 sandbox_callers.clone(),
                 workspace_resolver.clone(),
-                workspace_credentials.clone(),
                 git_host_tokens.clone(),
                 &config.github_api_base,
                 crate::github_proxy::GITHUB_UPLOADS_BASE,
@@ -287,7 +283,6 @@ impl AppState {
                 sandbox_callers.clone(),
                 ports.service_access.clone(),
                 workspace_resolver.clone(),
-                workspace_credentials.clone(),
                 secrets.clone(),
                 config.http.github_proxy,
             )
@@ -301,7 +296,6 @@ impl AppState {
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(
             sandbox_callers,
             workspace_resolver.clone(),
-            workspace_credentials.clone(),
             secrets.clone(),
             harness_credentials.clone(),
             credential_sync.clone(),
@@ -460,7 +454,6 @@ impl AppState {
             plugin_sync,
             workspaces,
             workspace_resolver,
-            workspace_credentials,
             git_sync,
             loop_sync,
             message_send,

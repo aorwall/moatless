@@ -1,6 +1,5 @@
 //! Workspace vocabulary: the composition and run configuration a Workspace
-//! carries — its scripts, container sizing, and the providers
-//! whose credential can be pinned to it.
+//! carries — its scripts and container sizing.
 //!
 //! Every string field that is really a value (CPU/memory quantity, storage
 //! medium, env-var name) is parsed at deserialization, strictly — an
@@ -414,66 +413,6 @@ crate::string_enum!(
         Java => "java",
     }
 );
-
-crate::string_enum!(
-    /// A provider whose credential can be pinned to a Workspace.
-    ///
-    /// Only single static env-var credentials: Codex and Claude OAuth tokens
-    /// refresh per user, so a pinned copy goes stale. GitHub is deliberately
-    /// absent: a pin would outrank the App connection that authors Task posts.
-    WorkspaceCredentialProvider [Hash] {
-        Gitlab => "gitlab",
-        Forgejo => "forgejo",
-        Openai => "openai",
-        Anthropic => "anthropic",
-    }
-);
-
-impl WorkspaceCredentialProvider {
-    /// The git hosts among these.
-    ///
-    /// A pin for one is the token every call against that host presents, so
-    /// it's resolved by `moatless_identity::git_host_tokens::GitHostTokens`
-    /// rather than only delivered as an environment variable.
-    pub const GIT_HOSTS: &'static [Self] = &[Self::Gitlab, Self::Forgejo];
-
-    /// A Forgejo pin is single-valued though a deployment may hold repositories
-    /// on several Forgejo hosts, so it authenticates against all of them.
-    ///
-    /// Per-host Forgejo credentials are `provider_tokens` rows keyed
-    /// `forgejo:{host}`, which a pin deliberately outranks.
-    pub fn env_key(self) -> &'static str {
-        match self {
-            Self::Gitlab => "GITLAB_TOKEN",
-            Self::Forgejo => "FORGEJO_TOKEN",
-            Self::Openai => "OPENAI_API_KEY",
-            Self::Anthropic => "ANTHROPIC_API_KEY",
-        }
-    }
-
-    pub fn names() -> String {
-        Self::ALL
-            .iter()
-            .map(|provider| provider.as_str())
-            .collect::<Vec<_>>()
-            .join(", ")
-    }
-}
-
-impl WorkspaceCredentialProvider {
-    /// The pin a Workspace may hold for `host`; `None` for GitHub, which a
-    /// Workspace cannot pin.
-    ///
-    /// arch-allow(provider-kind-branch): a Workspace may not pin a GitHub token.
-    pub fn git_host(host: crate::repository::SourceControlProviderKind) -> Option<Self> {
-        use crate::repository::SourceControlProviderKind as Host;
-        match host {
-            Host::Github => None,
-            Host::Gitlab => Some(Self::Gitlab),
-            Host::Forgejo => Some(Self::Forgejo),
-        }
-    }
-}
 
 /// A quantity that failed the Kubernetes quantity grammar.
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
@@ -1033,22 +972,6 @@ mod run_config_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn credential_provider_maps_persisted_and_environment_values() {
-        let mut environment_keys = Vec::new();
-        for provider in WorkspaceCredentialProvider::ALL {
-            assert_eq!(provider.as_str().parse(), Ok(*provider));
-            assert!(provider.env_key().ends_with("TOKEN") || provider.env_key().ends_with("KEY"));
-            environment_keys.push(provider.env_key());
-        }
-        environment_keys.sort_unstable();
-        environment_keys.dedup();
-        assert_eq!(
-            environment_keys.len(),
-            WorkspaceCredentialProvider::ALL.len()
-        );
-    }
 
     /// The client reads this shape, and nothing on its side is vendored here.
     #[test]

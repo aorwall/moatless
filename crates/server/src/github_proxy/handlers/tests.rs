@@ -1,23 +1,18 @@
 //! The proxy against a fake GitHub that accepts only the token currently live.
 
-use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
 use axum::Router;
 use axum::routing::any;
 use futures::StreamExt;
 use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
-use moatless_core::secret_keys::GITHUB_TOKEN;
 use moatless_ports::identity::{
     AppWriteToken, GitHostTokenError, GitHostTokenIssuer, MockGitHostTokenIssuer,
 };
 use moatless_types::access_control::Scope;
 use moatless_types::attribution::Attribution;
 use moatless_types::source_control::SourceControlAccount;
-use moatless_workspace_ports::{
-    MockWorkspaceCredentialReader, MockWorkspaceResolver, RepoPlacement, WorkspaceCredentialReader,
-    WorkspaceResolver,
-};
+use moatless_workspace_ports::{MockWorkspaceResolver, RepoPlacement, WorkspaceResolver};
 use moatless_workspace_types::repository::{
     Repository, RepositoryKind, RepositoryRemote, SourceControlProviderKind, SourceControlRepo,
 };
@@ -64,14 +59,8 @@ fn github_repository() -> Repository {
     )
 }
 
-/// A workspace placing `primary` and pinning `pinned`.
-fn workspaces(
-    primary: Repository,
-    pinned: HashMap<String, String>,
-) -> (
-    Arc<dyn WorkspaceResolver>,
-    Arc<dyn WorkspaceCredentialReader>,
-) {
+/// A workspace placing `primary`.
+fn workspaces(primary: Repository) -> Arc<dyn WorkspaceResolver> {
     let mut resolver = MockWorkspaceResolver::new();
     let placement = RepoPlacement {
         repository_id: primary.id.clone(),
@@ -85,11 +74,7 @@ fn workspaces(
         .expect_placements()
         .returning(move |_| Ok(vec![placement.clone()]));
     resolver.expect_resolve().returning(|_| Ok(None));
-    let mut credentials = MockWorkspaceCredentialReader::new();
-    credentials
-        .expect_resolve_env()
-        .returning(move |_| Ok(pinned.clone()));
-    (Arc::new(resolver), Arc::new(credentials))
+    Arc::new(resolver)
 }
 
 /// An issuer answering whatever token is live when it is asked.
@@ -111,10 +96,7 @@ fn issuer(live: &LiveToken) -> Arc<dyn GitHostTokenIssuer> {
 /// A proxy whose sandbox lookups never connect: the tests below either fail
 /// before reaching the sandbox row or start from a resolved [`SandboxScope`].
 fn proxy(
-    workspaces: (
-        Arc<dyn WorkspaceResolver>,
-        Arc<dyn WorkspaceCredentialReader>,
-    ),
+    workspaces: Arc<dyn WorkspaceResolver>,
     tokens: Arc<dyn GitHostTokenIssuer>,
     api_base: &str,
 ) -> GitHubProxy {
@@ -125,10 +107,7 @@ fn proxy(
 fn proxy_under(
     mode: ProxyPolicyMode,
     grant: Option<WorkspaceConfig>,
-    (workspaces, credentials): (
-        Arc<dyn WorkspaceResolver>,
-        Arc<dyn WorkspaceCredentialReader>,
-    ),
+    workspaces: Arc<dyn WorkspaceResolver>,
     tokens: Arc<dyn GitHostTokenIssuer>,
     api_base: &str,
 ) -> GitHubProxy {
@@ -147,7 +126,6 @@ fn proxy_under(
             Some(SECRET.into()),
         )),
         workspaces.clone(),
-        credentials,
         tokens,
         api_base,
         api_base,
@@ -249,32 +227,12 @@ async fn message(response: Response) -> String {
 async fn a_request_after_the_token_expired_presents_the_refreshed_one() {
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
     let base = fake_github(Arc::clone(&live)).await;
-    let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
-        issuer(&live),
-        &base,
-    );
+    let proxy = proxy(workspaces(github_repository()), issuer(&live), &base);
 
     assert_eq!(get(&proxy, "/user").await.status(), StatusCode::OK);
 
     // The first token expires; GitHub refuses it and the issuer refreshes.
     *live.lock().unwrap() = "ghs_second".to_string();
-
-    assert_eq!(get(&proxy, "/user").await.status(), StatusCode::OK);
-}
-
-#[tokio::test]
-async fn the_workspace_pinned_token_outranks_the_run_as_identity() {
-    let live: LiveToken = Arc::new(Mutex::new("ghp_pinned".to_string()));
-    let base = fake_github(Arc::clone(&live)).await;
-    let mut tokens = MockGitHostTokenIssuer::new();
-    tokens.expect_token().never();
-    let pinned = HashMap::from([(GITHUB_TOKEN.to_string(), "ghp_pinned".to_string())]);
-    let proxy = proxy(
-        workspaces(github_repository(), pinned),
-        Arc::new(tokens),
-        &base,
-    );
 
     assert_eq!(get(&proxy, "/user").await.status(), StatusCode::OK);
 }
@@ -290,7 +248,7 @@ async fn an_identity_that_has_not_connected_github_gets_a_message_not_a_502() {
         })
     });
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         Arc::new(tokens),
         "http://127.0.0.1:1",
     );
@@ -317,11 +275,7 @@ async fn a_workspace_with_no_github_repository_gets_a_message_not_a_502() {
     );
     let mut tokens = MockGitHostTokenIssuer::new();
     tokens.expect_token().never();
-    let proxy = proxy(
-        workspaces(forgejo, HashMap::new()),
-        Arc::new(tokens),
-        "http://127.0.0.1:1",
-    );
+    let proxy = proxy(workspaces(forgejo), Arc::new(tokens), "http://127.0.0.1:1");
 
     let response = get(&proxy, "/user").await;
 
@@ -335,11 +289,7 @@ async fn a_workspace_with_no_github_repository_gets_a_message_not_a_502() {
 async fn a_redirect_is_returned_to_gh_rather_than_followed() {
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
     let base = fake_github(Arc::clone(&live)).await;
-    let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
-        issuer(&live),
-        &base,
-    );
+    let proxy = proxy(workspaces(github_repository()), issuer(&live), &base);
 
     let response = get(&proxy, "/logs").await;
 
@@ -375,11 +325,7 @@ async fn a_log_download_redirect_to_storage_is_fetched_by_the_proxy() {
     ))
     .await;
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
-    let mut proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
-        issuer(&live),
-        &github,
-    );
+    let mut proxy = proxy(workspaces(github_repository()), issuer(&live), &github);
     proxy.log_storage_hosts = vec!["127.0.0.1".to_string()];
     proxy.log_storage_scheme = "http";
 
@@ -412,11 +358,7 @@ async fn a_log_redirect_off_the_allowlist_or_scheme_is_returned_to_gh() {
         ))
         .await;
         let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
-        let mut proxy = proxy(
-            workspaces(github_repository(), HashMap::new()),
-            issuer(&live),
-            &github,
-        );
+        let mut proxy = proxy(workspaces(github_repository()), issuer(&live), &github);
         proxy.log_storage_hosts = hosts.into_iter().map(String::from).collect();
         proxy.log_storage_scheme = scheme;
 
@@ -434,7 +376,7 @@ async fn a_log_redirect_off_the_allowlist_or_scheme_is_returned_to_gh() {
 async fn a_token_this_deployment_did_not_sign_is_refused() {
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         issuer(&live),
         "http://127.0.0.1:1",
     );
@@ -499,7 +441,7 @@ async fn the_route_refuses_a_request_without_a_valid_task_token() {
     let mut tokens = MockGitHostTokenIssuer::new();
     tokens.expect_token().never();
     let proxy = Arc::new(proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         Arc::new(tokens),
         "http://127.0.0.1:1",
     ));
@@ -585,7 +527,7 @@ async fn presented(proxy: &GitHubProxy, method: Method, path: &str, body: &str) 
 async fn a_request_naming_a_repository_presents_that_repositorys_token() {
     let base = echoing_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         per_repository_issuer("private"),
         &base,
     );
@@ -693,7 +635,7 @@ async fn an_approving_review_is_refused_under_enforce_without_the_capability() {
     let enforcing = proxy_under(
         ProxyPolicyMode::Enforce,
         None,
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         issuer(&live),
         &base,
     );
@@ -706,7 +648,7 @@ async fn an_approving_review_is_refused_under_enforce_without_the_capability() {
     let granted = proxy_under(
         ProxyPolicyMode::Enforce,
         Some(approving_grant()),
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         issuer(&live),
         &base,
     );
@@ -715,11 +657,7 @@ async fn an_approving_review_is_refused_under_enforce_without_the_capability() {
         StatusCode::NOT_FOUND
     );
 
-    let logging = proxy(
-        workspaces(github_repository(), HashMap::new()),
-        issuer(&live),
-        &base,
-    );
+    let logging = proxy(workspaces(github_repository()), issuer(&live), &base);
     assert_eq!(
         send(&logging, Method::POST, path, review).await.status(),
         StatusCode::NOT_FOUND
@@ -750,7 +688,7 @@ async fn a_write_elsewhere_or_an_unlisted_mutation_is_refused_under_enforce() {
     let enforcing = proxy_under(
         ProxyPolicyMode::Enforce,
         None,
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         issuer(&live),
         &base,
     );
@@ -886,7 +824,7 @@ async fn sent(proxy: &GitHubProxy, method: Method, path: &str, body: &str) -> se
 async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -949,7 +887,7 @@ async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
 async fn a_write_github_refuses_the_app_is_resent_as_the_driver() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -981,7 +919,7 @@ async fn a_write_github_refuses_the_app_is_resent_as_the_driver() {
 async fn an_app_signed_drivers_pull_request_is_opened_as_the_driver() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -1012,7 +950,7 @@ async fn an_app_signed_drivers_pull_request_is_opened_as_the_driver() {
 async fn a_pull_request_github_refuses_the_driver_is_opened_as_the_app() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -1035,7 +973,7 @@ async fn a_pull_request_github_refuses_the_driver_is_opened_as_the_app() {
 async fn a_rate_limited_app_write_is_answered_not_resent() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -1049,7 +987,7 @@ async fn a_rate_limited_app_write_is_answered_not_resent() {
 async fn a_write_naming_no_repository_goes_as_the_driver() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -1062,7 +1000,7 @@ async fn a_write_naming_no_repository_goes_as_the_driver() {
 async fn a_driver_below_write_access_is_told_rather_than_posting_as_themselves() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
@@ -1095,11 +1033,7 @@ async fn a_bot_run_as_comment_credits_the_driver_it_works_for() {
         .expect_credited_github_login()
         .withf(|attribution| attribution.driver.as_deref() == Some("driver"))
         .returning(|_| Ok(Some(("driver".to_string(), "ada".to_string()))));
-    let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
-        Arc::new(tokens),
-        &base,
-    );
+    let proxy = proxy(workspaces(github_repository()), Arc::new(tokens), &base);
     let scope = SandboxScope {
         run_as: Some("bot".to_string()),
         service_account: None,
@@ -1139,7 +1073,7 @@ async fn a_bot_run_as_comment_credits_the_driver_it_works_for() {
 async fn an_app_signed_drivers_merge_is_sent_as_the_app_uncredited() {
     let base = recording_github().await;
     let proxy = proxy(
-        workspaces(github_repository(), HashMap::new()),
+        workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );

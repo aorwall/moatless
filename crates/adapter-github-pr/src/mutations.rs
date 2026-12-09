@@ -538,7 +538,6 @@ async fn task_actor(
         &ctx.user_id,
         task.as_ref()
             .and_then(|task| task.run_as_user_id.as_deref()),
-        task.as_ref().and_then(|task| task.workspace_id.as_deref()),
     );
     Ok((actor, task_attribution(&ctx.user_id, task.as_ref())))
 }

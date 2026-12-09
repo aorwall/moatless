@@ -6,7 +6,7 @@ A task runs in a sandbox, and the sandbox is set up from a workspace. This guide
 flowchart LR
   G["workspaces in the<br/>Helm values"] -->|startup| W[Workspace]
   W --> T[Task]
-  S[Secrets and<br/>pinned credentials] --> B
+  S[Secrets and<br/>connected accounts] --> B
   P[Plugins and<br/>repo skills] --> B
   T -->|first start| B[Sandbox pod]
   B -->|idle 15 min| X[Stopped<br/>volume kept]
@@ -71,17 +71,9 @@ moat tasks create --workspace <workspace> --agent-profile <harness> --message ".
 
 A secret has a scope, and a user-scoped secret overrides a global one with the same key. Secrets reach the sandbox as environment variables, except the keys the platform owns.
 
-A provider credential can also be pinned to a workspace. It overrides the run-as user's own credential for every task on that workspace, for sandbox clone and push and for backend pull request calls. That is how a workspace reaches repositories its users' own tokens cannot.
+A git-host token comes from the Forgejo instance's bot account where the deployment declares one, else from the run-as identity's own connected account. A workspace pins no credential of its own.
 
-```bash
-moat workspaces credentials list <workspace>
-moat workspaces credentials set <workspace> ...
-moat workspaces credentials remove <workspace> ...
-```
-
-Run `moat workspaces credentials set --help` for the provider names and how to pass the value.
-
-The precedence, highest first: a pinned workspace credential, the workspace's `envVars`, then the connected account and scoped secrets. GitHub and Forgejo credentials and model keys never enter the pod. The pod reaches those through a backend proxy that holds the credential, so a token is never in the sandbox's environment.
+The precedence, highest first: the workspace's `envVars`, then the connected account and scoped secrets. GitHub and Forgejo credentials and model keys never enter the pod. The pod reaches those through a backend proxy that holds the credential, so a token is never in the sandbox's environment.
 
 ## Skills and plugins
 

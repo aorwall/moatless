@@ -8,9 +8,7 @@ use axum::routing::any;
 use moatless_core::sandbox_jwt::StaticTokenGenerations;
 use moatless_core::service_proxies::ServiceProxies;
 use moatless_ports::identity::MockSecretResolver;
-use moatless_workspace_ports::{
-    MockWorkspaceCredentialReader, MockWorkspaceResolver, ResolvedWorkspace,
-};
+use moatless_workspace_ports::{MockWorkspaceResolver, ResolvedWorkspace};
 use moatless_workspace_types::config::WorkspaceConfig;
 
 use super::*;
@@ -164,10 +162,6 @@ pub(crate) fn gateway(
         }))
     });
     let workspaces: Arc<dyn moatless_workspace_ports::WorkspaceResolver> = Arc::new(workspaces);
-    let mut credentials = MockWorkspaceCredentialReader::new();
-    credentials
-        .expect_resolve_env()
-        .returning(|_| Ok(HashMap::new()));
     let scoped: HashMap<String, String> = secrets
         .iter()
         .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
@@ -189,7 +183,6 @@ pub(crate) fn gateway(
             Arc::new(NoGrant),
         )),
         workspaces,
-        Arc::new(credentials),
         Arc::new(resolver),
         moatless_core::config::HttpConfig::default().github_proxy,
     )

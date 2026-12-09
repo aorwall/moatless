@@ -631,7 +631,6 @@ mod tests {
     fn a_run_as_task_writes_as_its_run_as_on_behalf_of_the_caller() {
         let actor = write_actor("ada", Some("bot"));
         assert_eq!(actor.user_id(), "bot");
-        assert_eq!(actor.workspace_id(), None);
         assert_eq!(write_actor("ada", Some("")).user_id(), "ada");
     }
 }

@@ -46,9 +46,6 @@ pub struct HandlerDbPorts {
     pub sandboxes: Arc<SandboxIngress>,
     /// A Sandbox's size and resize ceiling, read for the restart note's hint.
     pub provision: crate::sandbox::lifecycle::ProvisionDeps,
-    /// Provider credentials pinned to a workspace, the highest-precedence
-    /// source in the set a sandbox is handed.
-    pub workspace_credentials: Arc<dyn moatless_workspace_ports::WorkspaceCredentialReader>,
     /// The one way to a git-host token, for the identity the task acts as.
     pub git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     /// The primary repository's driver, whose `credentials` facet names the

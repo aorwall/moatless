@@ -1033,8 +1033,6 @@ alone, with nothing decrypted. **CodexScopeReader** — the Codex scopes a
 background refresh should sweep. **GitHostTokenIssuer** — the one way to a
 source control provider token: an `Actor` — the identity the call is made as — plus a
 **SourceControlAccount** selecting a GitHub owner, a Forgejo instance, or GitLab.
-**GitCredentialOverrides** — the identity-owned interface through
-which Workspaces supply pinned credentials.
 _Note_: each secret read walks `user > global` and marks the records it used, so
 the audit trail is part of the read.
 _Note_: `GitHostTokenIssuer` never falls back. When an `Actor` holds no usable
@@ -1047,19 +1045,18 @@ real. `user_at` reads the directory link a person establishes; `user_who_connect
 and `user_with_login` read the account behind a stored credential.
 
 **Workspace ports**:
-The three seams `workspaces` publishes. **WorkspaceResolver** — a Workspace's run
+The two seams `workspaces` publishes. **WorkspaceResolver** — a Workspace's run
 configuration (`ResolvedWorkspace`), the repositories it places
 (`RepoPlacement`, primary first, each with its repository row resolved), the
 plugins an identity has turned on (`PluginDelivery`), Workspace names by id, one
 whole Workspace as a caller may see it, and the live Workspaces that place a
 given Repository (`for_repository`, primary placements first, oldest first) —
 the fallback a Loop firing takes when it names none.
-**WorkspaceCredentialReader** — the provider credentials pinned to a Workspace,
-decrypted and keyed by environment variable. **RepositoryReader** — one
+**RepositoryReader** — one
 repository as a caller may see it, and display names by id.
-_Note_: `WorkspaceResolver` and `WorkspaceCredentialReader` resolve across
-owners. The caller's own authorization decided the Workspace may be run before
-it reached the port, so neither takes a Scope. The two `describe` reads are the
+_Note_: `WorkspaceResolver` resolves across owners. The caller's own
+authorization decided the Workspace may be run before it reached the port, so it
+takes no Scope. The two `describe` reads are the
 exception — `WorkspaceResolver::describe` and `RepositoryReader::describe`. Each
 answers a request a person just made, so each takes a Scope and answers a row the
 caller may not see exactly as one that does not exist.

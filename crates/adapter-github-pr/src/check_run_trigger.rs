@@ -468,7 +468,6 @@ impl GithubPrInboundRouter {
         let api = super::auth::resolve_github_api(
             adapter,
             rule.effective_user_id(),
-            None,
             &request.owner,
             &request.repo,
         )

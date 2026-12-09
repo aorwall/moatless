@@ -137,10 +137,7 @@ async fn forward(
         Ok(mode) => mode,
         Err(error) => return (StatusCode::BAD_REQUEST, error).into_response(),
     };
-    let mut credentials = match gateway.anthropic_credentials(&scope, mode).await {
-        Ok(credentials) => credentials,
-        Err(e) => return error_response(&e),
-    };
+    let mut credentials = gateway.anthropic_credentials(&scope, mode).await;
     mode.filter(&mut credentials);
     let upstream = match resolve_upstream(
         &credentials,

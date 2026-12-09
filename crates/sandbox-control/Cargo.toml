@@ -68,7 +68,6 @@ moatless-core = { workspace = true, features = ["test-support"] }
 moatless-sandbox-runtime = { workspace = true, features = ["test-support"] }
 # Test-only. The `db-tests` plan test assembles `ProvisionDeps` straight from a
 # pool, so it names the workspaces composition root; production code here
-# reaches the workspace domain only through `WorkspaceResolver` and
-# `WorkspaceCredentialReader`, so this edge must never appear under
-# `[dependencies]`.
+# reaches the workspace domain only through `WorkspaceResolver`, so this edge
+# must never appear under `[dependencies]`.
 moatless-workspaces = { workspace = true, features = ["test-support"] }

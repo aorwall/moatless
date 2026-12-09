@@ -44,7 +44,7 @@ The page lists each account with its role, status and last sign-in, and highligh
 
 The page puts each workspace's resources, scripts and plugin skills side by side. Workspaces are declared in the deployment's Helm values, so a change to resources, scripts or skills (the entry's `skills`) is a pull request to the values, which the agent opens with `moat gh pr create`, and it applies after a redeploy. `moat plugins effective --workspace <workspace>` shows what someone actually gets there.
 
-A pinned workspace credential is set with `moat workspaces credentials set`. Never put a secret value on a page or in a record. Ask the person to run that command themselves. See [Workspaces and sandboxes](../guides/workspaces-and-sandboxes.md) for what a workspace holds.
+Never put a secret value on a page or in a record. See [Workspaces and sandboxes](../guides/workspaces-and-sandboxes.md) for what a workspace holds.
 
 ### Loops
 

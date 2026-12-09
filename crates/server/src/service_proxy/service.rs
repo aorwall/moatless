@@ -6,11 +6,9 @@ use std::sync::Arc;
 use moatless_core::proxy_rules::{Caller, NormalPath, Verdict};
 use moatless_core::service_proxies::{Injection, ServiceProxy};
 use moatless_ports::identity::SecretResolver;
-use moatless_sandbox_control::secrets::{
-    resolve_brokered_secret, resolve_task_actor, resolve_workspace_credentials,
-};
+use moatless_sandbox_control::secrets::{resolve_brokered_secret, resolve_task_actor};
 use moatless_types::http::HttpStreamTimeouts;
-use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
+use moatless_workspace_ports::WorkspaceResolver;
 use tracing::warn;
 
 use super::access::ServiceAccess;
@@ -86,7 +84,6 @@ pub struct ServiceProxyGateway {
     pub(super) callers: Arc<SandboxCallers>,
     pub(super) access: Arc<ServiceAccess>,
     workspaces: Arc<dyn WorkspaceResolver>,
-    workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
     secrets: Arc<dyn SecretResolver>,
     clients: HashMap<String, reqwest::Client>,
     secret_refs: SecretRefs,
@@ -116,7 +113,6 @@ impl ServiceProxyGateway {
         callers: Arc<SandboxCallers>,
         access: Arc<ServiceAccess>,
         workspaces: Arc<dyn WorkspaceResolver>,
-        workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
         secrets: Arc<dyn SecretResolver>,
         timeouts: HttpStreamTimeouts,
     ) -> Self {
@@ -129,7 +125,6 @@ impl ServiceProxyGateway {
             callers,
             access,
             workspaces,
-            workspace_credentials,
             secrets,
             clients,
             secret_refs: SecretRefs::mounted(),
@@ -282,17 +277,6 @@ impl ServiceProxyGateway {
                 ))
             });
         }
-        // An unreadable pin fails the request rather than falling back to the
-        // actor's own secret, as `GetCredentials` refuses to.
-        let pinned = resolve_workspace_credentials(
-            Some(&self.workspace_credentials),
-            Some(&scope.workspace),
-        )
-        .await
-        .map_err(|e| {
-            warn!(error = %e, workspace_id = %scope.workspace, "Failed to read the workspace credentials");
-            ServiceProxyError::Upstream("Failed to read the workspace credentials".to_string())
-        })?;
         let actor = resolve_task_actor(
             Some(&self.workspaces),
             Some(&scope.workspace),
@@ -301,14 +285,13 @@ impl ServiceProxyGateway {
         )
         .await;
         let key = &service.credential.secret;
-        resolve_brokered_secret(&actor, key, Some(&self.secrets), &pinned)
+        resolve_brokered_secret(&actor, key, Some(&self.secrets))
             .await
             .ok_or_else(|| {
                 ServiceProxyError::NoCredential(format!(
-                    "No {key} secret resolves for the {} service proxy: workspace {} pins none, \
-                     and Moatless user {} has no user or global secret of that name",
+                    "No {key} secret resolves for the {} service proxy: Moatless user {} has no \
+                     user or global secret of that name",
                     service.name,
-                    scope.workspace,
                     actor.user_id(),
                 ))
             })

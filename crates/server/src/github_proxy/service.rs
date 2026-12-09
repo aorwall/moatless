@@ -4,15 +4,12 @@ use std::sync::Arc;
 
 use moatless_access::{Operation, SourceControlProxy};
 use moatless_adapter_github_pr::PullRequestCredits;
-use moatless_core::secret_keys::GITHUB_TOKEN;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{AppWriteToken, GitHostTokenError, GitHostTokenIssuer};
-use moatless_sandbox_control::secrets::{
-    resolve_task_actor, resolve_task_github_token, resolve_workspace_credentials,
-};
+use moatless_sandbox_control::secrets::{resolve_task_actor, resolve_task_github_token};
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpStreamTimeouts;
-use moatless_workspace_ports::{WorkspaceCredentialReader, WorkspaceResolver};
+use moatless_workspace_ports::WorkspaceResolver;
 use moatless_workspace_types::repository::{
     Repository, SourceControlProviderKind, SourceControlRepo,
 };
@@ -64,7 +61,6 @@ pub enum GitHubProxyError {
 pub struct GitHubProxy {
     callers: Arc<SandboxCallers>,
     workspaces: Arc<dyn WorkspaceResolver>,
-    workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
     git_host_tokens: Arc<dyn GitHostTokenIssuer>,
     /// [`GitHubUpstream::Api`]'s root, without a trailing `/`.
     api_base: String,
@@ -116,7 +112,6 @@ impl GitHubProxy {
     pub(crate) fn new(
         callers: Arc<SandboxCallers>,
         workspaces: Arc<dyn WorkspaceResolver>,
-        workspace_credentials: Arc<dyn WorkspaceCredentialReader>,
         git_host_tokens: Arc<dyn GitHostTokenIssuer>,
         api_base: &str,
         uploads_base: &str,
@@ -127,7 +122,6 @@ impl GitHubProxy {
         Self {
             callers,
             workspaces,
-            workspace_credentials,
             git_host_tokens,
             api_base: api_base.trim_end_matches('/').to_string(),
             uploads_base: uploads_base.trim_end_matches('/').to_string(),
@@ -217,8 +211,8 @@ impl GitHubProxy {
         Ok(scope)
     }
 
-    /// The Workspace's pinned token, else the run-as identity's for
-    /// `requested`, else its token for the primary repository. Resolved per
+    /// The run-as identity's token for `requested`, else its token for the
+    /// primary repository. Resolved per
     /// request, so an expired token is replaced rather than presented.
     ///
     /// `requested` is any repository the request names, not only one Moatless
@@ -228,9 +222,6 @@ impl GitHubProxy {
         scope: &SandboxScope,
         requested: Option<&SourceControlRepo>,
     ) -> Result<String, GitHubProxyError> {
-        if let Some(token) = self.pinned(scope).await? {
-            return Ok(token);
-        }
         let actor = self.actor(scope).await;
         // A capped identity's primary-repository token cannot see a sibling
         // repository. Falling back keeps a public repository the identity has
@@ -256,7 +247,7 @@ impl GitHubProxy {
             Some(Err(e)) => Err(credential_error(&e)),
             None => Err(GitHubProxyError::NoGitHubIdentity(
                 "This task has no GitHub identity: its workspace's primary repository is not on \
-                 GitHub or it places none, and the workspace pins no GITHUB_TOKEN"
+                 GitHub or it places none"
                     .to_string(),
             )),
         }
@@ -272,9 +263,6 @@ impl GitHubProxy {
         scope: &SandboxScope,
         repository: Option<SourceControlRepo>,
     ) -> Result<Option<AppWriteToken>, GitHubProxyError> {
-        if self.pinned(scope).await?.is_some() {
-            return Ok(None);
-        }
         let repository = match repository {
             Some(repository) => Some(repository),
             None => self
@@ -363,19 +351,6 @@ impl GitHubProxy {
         .find_map(|pointer| node.pointer(pointer)?.as_str())?;
         let (owner, name) = slug.split_once('/')?;
         Some(SourceControlRepo::github(owner, name))
-    }
-
-    async fn pinned(&self, scope: &SandboxScope) -> Result<Option<String>, GitHubProxyError> {
-        let pinned = resolve_workspace_credentials(
-            Some(&self.workspace_credentials),
-            Some(&scope.workspace),
-        )
-        .await
-        .map_err(|e| {
-            warn!(error = %e, workspace_id = %scope.workspace, "Failed to read the workspace credentials");
-            GitHubProxyError::Upstream("Failed to read the workspace credentials".to_string())
-        })?;
-        Ok(pinned.get(GITHUB_TOKEN).cloned())
     }
 
     /// The user a request from `scope` is made as, whose capabilities the

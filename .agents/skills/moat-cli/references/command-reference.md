@@ -60,7 +60,7 @@ Repository commands configure git connection fields: name, URL, branch, provider
 kind, description, and scope as supported by each command. A Workspace owns
 image, setup commands, scripts, environment, resources, language servers, and
 sandbox identity, and is declared only in the deployment's Helm values:
-`moat workspaces` lists, shows and pins credentials, and edits nothing. Its
+`moat workspaces` lists and shows, and edits nothing. Its
 delete returns 409.
 
 Every repository has a default Workspace, `ws_repo_<repository id>`, built from

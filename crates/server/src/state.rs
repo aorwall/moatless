@@ -62,7 +62,6 @@ use moatless_workspaces::plugin::sync::PluginSyncService;
 use moatless_workspaces::repository::Repositories;
 use moatless_workspaces::skill::service::SkillService;
 use moatless_workspaces::workspace::Workspaces;
-use moatless_workspaces::workspace::credentials::service::WorkspaceCredentialService;
 use moatless_workspaces::workspace::git_sync::GitSyncService;
 use std::sync::Arc;
 
@@ -261,10 +260,6 @@ pub struct AppState {
     /// Workspace composition + run-config (`workspaces` / `workspace_repos`).
     /// Provisioning resolves a task's repository composition through this.
     pub workspaces: Arc<Workspaces>,
-    /// Provider credentials pinned to a Workspace (`workspace_credentials`) —
-    /// the highest-precedence source of a sandbox's provider credentials, and
-    /// the port the CLI-only credential routes write through.
-    pub workspace_credentials: Arc<WorkspaceCredentialService>,
     /// Reconciles a repository's git-declared workspaces; holds the ports the
     /// reconcile tree would otherwise thread through every frame.
     pub git_sync: Arc<GitSyncService>,
@@ -382,12 +377,6 @@ impl axum::extract::FromRef<AppState> for Arc<Tags> {
 impl axum::extract::FromRef<AppState> for Arc<Workspaces> {
     fn from_ref(state: &AppState) -> Self {
         state.workspaces.clone()
-    }
-}
-
-impl axum::extract::FromRef<AppState> for Arc<WorkspaceCredentialService> {
-    fn from_ref(state: &AppState) -> Self {
-        state.workspace_credentials.clone()
     }
 }
 

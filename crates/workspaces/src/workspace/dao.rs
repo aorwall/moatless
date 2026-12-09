@@ -128,7 +128,6 @@ const WORKSPACE_ID_COLUMNS: &[(&str, &str, &[&str])] = &[
         "workspace_id",
         &["plugin_id", "skill_name", "user_id"],
     ),
-    ("workspace_credentials", "workspace_id", &["provider"]),
     ("memory_entries", "scope_id", &["scope_kind", "key"]),
     ("record_collections", "scope_id", &["scope_kind", "name"]),
 ];

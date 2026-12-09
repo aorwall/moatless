@@ -456,9 +456,7 @@ pub async fn workspace_branches(
     else {
         return Err(BranchListError::None);
     };
-    let response = branches
-        .list_branches(viewer, &repository_id, Some(workspace_id))
-        .await?;
+    let response = branches.list_branches(viewer, &repository_id).await?;
     Ok(branch_ref_page(&response, request))
 }
 

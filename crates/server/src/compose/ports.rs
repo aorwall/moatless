@@ -19,7 +19,6 @@ use moatless_identity::auth::pairing::DevicePairing;
 use moatless_identity::credentials::CredentialService;
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoInstances};
 use moatless_identity::git_host_tokens::GitHostTokens;
-use moatless_identity::secret::audit::SecretAudit;
 use moatless_identity::secret::service::LocalEnvelopeSecretCipher;
 use moatless_identity::secret::service::SecretService;
 use moatless_loops::bindings::operations::Bindings;
@@ -46,7 +45,6 @@ use moatless_workspaces::plugin::sync::PluginSyncService;
 use moatless_workspaces::repository::Repositories;
 use moatless_workspaces::skill::fetcher::{GitHostSkillFetcher, SkillFetcher};
 use moatless_workspaces::workspace::Workspaces;
-use moatless_workspaces::workspace::credentials::service::WorkspaceCredentialService;
 
 /// The ports one process has, plus the pool they were built from.
 ///
@@ -107,9 +105,6 @@ pub struct Ports {
     /// The one sync of plugin content into stored skills, shared so its
     /// per-plugin locks and check interval hold across every reader.
     pub plugin_sync: Arc<PluginSyncService>,
-    /// Provider credentials pinned to a Workspace (`workspace_credentials`).
-    /// The highest-precedence source of a sandbox's provider credentials.
-    pub workspace_credentials: Arc<WorkspaceCredentialService>,
     /// Which service proxies a Workspace has on; read by the proxy route and
     /// by `GetCredentials`, which hands their relay URLs.
     pub service_access: Arc<crate::service_proxy::ServiceAccess>,
@@ -150,10 +145,6 @@ pub struct Ports {
     /// Every way a sandbox reaches the backend takes its caller from here;
     /// `token_verifier` is the same instance behind the REST port.
     pub(crate) sandbox_callers: Arc<crate::proxy::caller::SandboxCallers>,
-    /// The `secret_audit_events` trail `WorkspaceCredentialService` records its
-    /// own writes to.
-    pub secret_audits: Arc<SecretAudit>,
-
     /// Secret validation, encryption and resolution over the two secret DAOs.
     pub secrets: Arc<SecretService>,
     /// Secrets given to one Task, read only through `moat secret run`.
@@ -207,7 +198,6 @@ pub struct Ports {
 pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>) -> Ports {
     let cipher = LocalEnvelopeSecretCipher::from_config(&config.secrets);
 
-    let secret_audits = moatless_identity::compose::secret_audit(pool.clone());
     let secrets = moatless_identity::compose::secret_service(pool.clone(), cipher.clone());
     let task_secrets = moatless_identity::compose::task_secrets(pool.clone(), cipher.clone());
 
@@ -227,12 +217,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         moatless_identity::compose::user_directory(pool.clone(), &config.auth),
     );
     let workspaces = moatless_workspaces::compose::catalog_workspaces(workspace_catalog.clone());
-    let workspace_credentials = moatless_workspaces::compose::workspace_credentials(
-        pool.clone(),
-        workspace_catalog.clone(),
-        secret_audits.clone(),
-        cipher.clone(),
-    );
 
     let repositories = moatless_workspaces::compose::repositories(pool.clone());
     let repository_reader = moatless_workspaces::compose::repository_reader(pool.clone());
@@ -266,7 +250,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         github_app_service.clone(),
         github_apps.clone(),
         secrets.clone(),
-        Some(workspace_credentials.clone()),
         forgejo_instances.clone(),
         config.http.self_hosted_git,
         config.auth.github_pats_disabled,
@@ -385,7 +368,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         workspace_resolver,
         skill_fetcher,
         plugin_sync,
-        workspace_credentials,
         service_access,
         tags,
         tag_resolver,
@@ -411,7 +393,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         credentials,
         token_verifier: sandbox_callers.clone(),
         sandbox_callers,
-        secret_audits,
 
         secrets,
         task_secrets,

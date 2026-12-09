@@ -12,8 +12,7 @@ use sandbox_proto::{GetCredentialsRequest, GetCredentialsResponse};
 
 use crate::sandbox::secrets::{
     PrimaryRepository, TaskCredentialInputs, TaskCredentialTargets, resolve_task_actor,
-    resolve_task_credential_targets, resolve_task_credentials, resolve_workspace_credentials,
-    resolve_workspace_env_vars,
+    resolve_task_credential_targets, resolve_task_credentials, resolve_workspace_env_vars,
 };
 use moatless_core::sandbox_jwt as jwt;
 use moatless_core::secret_keys;
@@ -366,8 +365,8 @@ fn relays(access: &moatless_access::TaskAccess, service: &str) -> bool {
 /// identity and the actor's secrets, never a model credential (see
 /// [`resolve_task_credentials`]).
 ///
-/// Resolution chain, most-specific first: Workspace-pinned credentials, then
-/// Workspace `env_vars`, then scoped global/user secrets.
+/// Resolution chain, most-specific first: Workspace `env_vars`, then scoped
+/// global/user secrets.
 #[tracing::instrument(
     skip_all,
     fields(
@@ -399,24 +398,6 @@ pub(super) async fn get_credentials(
     let handlers = service.handlers.as_ref();
     let targets =
         resolve_task_credential_targets(handlers.map(|h| &h.sandboxes), &req.task_id).await;
-    // A workspace credential that cannot be read must not degrade into the
-    // run-as user's own token: the sandbox would come up authenticated as the
-    // wrong account. Failing the fetch leaves the pod retrying instead.
-    let workspace_credentials = resolve_workspace_credentials(
-        handlers.map(|h| &h.workspace_credentials),
-        targets.workspace_id.as_deref(),
-    )
-    .await
-    .map_err(|e| {
-        warn!(
-            error = %e,
-            task_id = %req.task_id,
-            workspace_id = ?targets.workspace_id,
-            "Failed to resolve workspace credentials"
-        );
-        Status::internal("Failed to resolve workspace credentials")
-    })?;
-    let workspace_credential_count = workspace_credentials.len();
     let actor = task_actor(service, &targets, &grant).await;
     let task = match handlers {
         Some(handlers) => {
@@ -495,7 +476,6 @@ pub(super) async fn get_credentials(
         secrets: handlers.filter(|_| !in_sealed_zone).map(|h| &h.secrets),
         git_host_tokens: handlers.map(|h| &h.git_host_tokens),
         users: handlers.map(|h| &h.commit_identity),
-        workspace_credentials,
         workspace_env_vars,
         gitlab_token_to_pods: handlers.is_none_or(|h| h.gitlab_token_to_pods),
         network_placeholders,
@@ -549,7 +529,6 @@ pub(super) async fn get_credentials(
         task_id = %req.task_id,
         user_id = %grant.ctx.user_id,
         has_gitlab = credentials.contains_key(CredentialKey::GITLAB_TOKEN),
-        workspace_credential_count,
         "Credentials resolved"
     );
 
@@ -729,7 +708,6 @@ mod tests {
                 secrets,
                 git_host_tokens: None,
                 users: None,
-                workspace_credentials: HashMap::new(),
                 workspace_env_vars: HashMap::new(),
                 gitlab_token_to_pods: false,
                 network_placeholders: placeholders("secret", "sandbox-1", network.clone()),

@@ -13,19 +13,12 @@ pub const GITHUB_TOKEN: &str = "GITHUB_TOKEN";
 /// The reserved key name for a task's GitLab token secret.
 pub const GITLAB_TOKEN: &str = "GITLAB_TOKEN";
 
-/// The reserved key name for the Forgejo token a Workspace pins.
-///
-/// Single-valued, unlike the per-host secrets [`forgejo_token_key`] names: a
-/// pin is the token every call on that Workspace presents, and a Workspace
-/// spanning two Forgejo hosts authenticates to only one of them.
-pub const FORGEJO_TOKEN: &str = "FORGEJO_TOKEN";
-
 /// The secret key holding `host`'s Forgejo personal access token.
 ///
 /// Forgejo is self-hostable and one person may hold a token per instance, so
 /// the host is part of the key rather than a column beside it.
 pub fn forgejo_token_key(host: &str) -> String {
-    format!("{FORGEJO_TOKEN}_{}", host_key_segment(host))
+    format!("FORGEJO_TOKEN_{}", host_key_segment(host))
 }
 
 /// The secret key holding the Forgejo OAuth credential `host`'s personal access
@@ -58,11 +51,13 @@ fn host_key_segment(host: &str) -> String {
     segment
 }
 
-/// Whether `key` names a Forgejo credential: the Workspace pin
-/// [`FORGEJO_TOKEN`], a per-host [`forgejo_token_key`], or a per-host
-/// [`forgejo_oauth_stash_key`].
+/// Whether `key` names a Forgejo credential: the conventional `FORGEJO_TOKEN`,
+/// a per-host [`forgejo_token_key`], or a per-host [`forgejo_oauth_stash_key`].
+///
+/// The bare name stays screened so a secret or `envVars` entry under it never
+/// reaches the pod past the git proxy.
 pub fn is_forgejo_credential_key(key: &str) -> bool {
-    key == FORGEJO_TOKEN
+    key == "FORGEJO_TOKEN"
         || key.starts_with("FORGEJO_TOKEN_")
         || key.starts_with("FORGEJO_OAUTH_ACCESS_TOKEN_")
 }
@@ -224,7 +219,7 @@ mod tests {
     #[test]
     fn every_forgejo_key_shape_is_recognised() {
         for key in [
-            FORGEJO_TOKEN.to_string(),
+            "FORGEJO_TOKEN".to_string(),
             forgejo_token_key("codeberg.org"),
             forgejo_oauth_stash_key("codeberg.org"),
         ] {

@@ -8,7 +8,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use tracing::warn;
 
-use crate::git_credential_overrides::GitCredentialOverrides;
 use moatless_core::secret_keys::{GITHUB_TOKEN, forgejo_token_key};
 use moatless_ports::identity::{AppWriteToken, GitHostTokenError, GitHostTokenIssuer, GitIdentity};
 use moatless_types::source_control::{SourceControlAccount, SourceControlProviderKind};
@@ -47,10 +46,6 @@ pub struct GitHostTokens {
     github_app_service: Option<Arc<GitHubAppService>>,
     github_apps: Arc<GitHubAppRegistry>,
     secrets: Arc<SecretService>,
-    /// The credentials a Workspace pins. `None` in a deployment that wires no
-    /// workspace credential store, which resolves every identity to its own
-    /// credential.
-    credential_overrides: Option<Arc<dyn GitCredentialOverrides>>,
     /// `None` in a deployment that wires no Forgejo instances, which leaves a
     /// stored Forgejo credential to be presented until its host rejects it.
     forgejo: Option<ForgejoRefresh>,
@@ -80,20 +75,9 @@ impl GitHostTokens {
             github_app_service,
             github_apps,
             secrets,
-            credential_overrides: None,
             forgejo: None,
             github_pats_disabled: false,
         }
-    }
-
-    /// Wire the store that answers what a Workspace pins.
-    #[must_use]
-    pub(crate) fn with_credential_overrides(
-        mut self,
-        credential_overrides: Arc<dyn GitCredentialOverrides>,
-    ) -> Self {
-        self.credential_overrides = Some(credential_overrides);
-        self
     }
 
     /// Refuse to present a GitHub personal access token.
@@ -115,33 +99,6 @@ impl GitHostTokens {
             oauth: ForgejoOAuth::new(timeouts),
         });
         self
-    }
-
-    /// The credential `actor`'s Workspace pins for `provider`, if it pins one.
-    ///
-    /// A Workspace that pins a credential whose value cannot be read is an
-    /// error rather than an absent pin: falling through to the identity's own
-    /// token would make the call as a different account than the Workspace
-    /// names, which is the failure this seam exists to remove.
-    async fn pinned_token(
-        &self,
-        actor: &Actor,
-        provider: SourceControlProviderKind,
-    ) -> Result<Option<String>, GitHostTokenError> {
-        let (Some(store), Some(workspace_id)) =
-            (self.credential_overrides.as_ref(), actor.workspace_id())
-        else {
-            return Ok(None);
-        };
-        let token = store
-            .token(workspace_id, provider)
-            .await
-            .map_err(|source| GitHostTokenError::Broken {
-                actor: actor.clone(),
-                provider,
-                source: Box::new(source),
-            })?;
-        Ok(token.filter(|token| !token.is_empty()))
     }
 
     /// The single stored value `actor` holds for a plain host.
@@ -844,20 +801,11 @@ pub fn seam_over(
 /// be cached.
 #[async_trait]
 impl GitHostTokenIssuer for GitHostTokens {
-    /// arch-allow(provider-kind-branch): a Workspace may not pin the account GitHub work acts as.
     async fn token(
         &self,
         actor: &Actor,
         account: &SourceControlAccount,
     ) -> Result<String, GitHostTokenError> {
-        let provider = account.provider();
-        // No GitHub pin: a Workspace cannot name the account GitHub work acts
-        // as, which would bypass the App authoring it.
-        if provider != SourceControlProviderKind::Github
-            && let Some(pinned) = self.pinned_token(actor, provider).await?
-        {
-            return Ok(pinned);
-        }
         match account {
             SourceControlAccount::Github { owner, repository } => {
                 self.github_token(actor, owner, repository.as_deref()).await
@@ -1430,161 +1378,5 @@ mod tests {
         };
         assert!(matches!(seam.token(&Actor::of("u1"), &other).await,
             Err(GitHostTokenError::NoCredential { host: Some(host), .. }) if host == "git.other.test"));
-    }
-
-    // --- the credential a workspace pins ------------------------------------
-
-    /// A credential store answering one workspace, or failing for every read.
-    struct PinnedCredentials {
-        workspace_id: &'static str,
-        provider: SourceControlProviderKind,
-        value: String,
-        fails: bool,
-    }
-
-    impl PinnedCredentials {
-        fn holding(
-            workspace_id: &'static str,
-            provider: SourceControlProviderKind,
-            value: &str,
-        ) -> Arc<dyn GitCredentialOverrides> {
-            Arc::new(Self {
-                workspace_id,
-                provider,
-                value: value.to_string(),
-                fails: false,
-            })
-        }
-
-        fn unreadable() -> Arc<dyn GitCredentialOverrides> {
-            Arc::new(Self {
-                workspace_id: "ws_1",
-                provider: SourceControlProviderKind::Gitlab,
-                value: String::new(),
-                fails: true,
-            })
-        }
-    }
-
-    #[async_trait::async_trait]
-    impl GitCredentialOverrides for PinnedCredentials {
-        async fn token(
-            &self,
-            workspace_id: &str,
-            provider: SourceControlProviderKind,
-        ) -> Result<Option<String>, moatless_types::store::StoreError> {
-            if self.fails {
-                return Err(moatless_types::store::StoreError::new("unreadable"));
-            }
-            Ok(
-                (workspace_id == self.workspace_id && provider == self.provider)
-                    .then(|| self.value.clone()),
-            )
-        }
-    }
-
-    #[tokio::test]
-    async fn a_workspace_never_pins_github() {
-        let seam = tokens(
-            StubProviderTokens::with_user_row(Some(github_row("manual", "ghp_user"))),
-            service_with(vec![]),
-        )
-        .with_credential_overrides(PinnedCredentials::holding(
-            "ws_1",
-            SourceControlProviderKind::Github,
-            "ghp_workspace",
-        ));
-
-        let token = seam
-            .token(
-                &Actor::of("u1").on_workspace(Some("ws_1")),
-                &github_account(),
-            )
-            .await
-            .expect("the identity's own row resolves");
-        assert_eq!(token, "ghp_user");
-    }
-
-    #[tokio::test]
-    async fn a_workspace_pin_answers_for_an_identity_holding_no_row_at_all() {
-        let seam = tokens(StubProviderTokens::default(), service_with(vec![]))
-            .with_credential_overrides(PinnedCredentials::holding(
-                "ws_1",
-                SourceControlProviderKind::Gitlab,
-                "glpat_workspace",
-            ));
-
-        assert_eq!(
-            seam.token(
-                &Actor::of("u1").on_workspace(Some("ws_1")),
-                &SourceControlAccount::Gitlab
-            )
-            .await
-            .expect("resolves"),
-            "glpat_workspace"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_workspace_pinning_nothing_for_this_host_falls_through_to_the_row() {
-        let seam = tokens(
-            StubProviderTokens::with_user_row(Some(github_row("manual", "ghp_user"))),
-            service_with(vec![]),
-        )
-        .with_credential_overrides(PinnedCredentials::holding(
-            "ws_1",
-            SourceControlProviderKind::Gitlab,
-            "sk-workspace",
-        ));
-
-        let token = seam
-            .token(
-                &Actor::of("u1").on_workspace(Some("ws_1")),
-                &github_account(),
-            )
-            .await
-            .expect("a pin for another provider is not a GitHub pin");
-        assert_eq!(token, "ghp_user");
-    }
-
-    #[tokio::test]
-    async fn a_pin_that_cannot_be_read_is_broken_rather_than_the_users_own_token() {
-        // Falling through here would make the call as a different account than
-        // the workspace names — the failure this seam exists to remove.
-        let seam = tokens(
-            StubProviderTokens::with_user_row(Some(github_row("manual", "ghp_user"))),
-            service_with(vec![]),
-        )
-        .with_credential_overrides(PinnedCredentials::unreadable());
-
-        let error = seam
-            .token(
-                &Actor::of("u1").on_workspace(Some("ws_1")),
-                &SourceControlAccount::Gitlab,
-            )
-            .await
-            .expect_err("an unreadable pin is not an absent pin");
-        assert!(
-            matches!(error, GitHostTokenError::Broken { .. }),
-            "got {error}"
-        );
-    }
-
-    #[tokio::test]
-    async fn a_workspace_pin_governs_gitlab_the_same_way() {
-        let repo = SourceControlAccount::Gitlab;
-        let seam = tokens(StubProviderTokens::default(), service_with(vec![]))
-            .with_credential_overrides(PinnedCredentials::holding(
-                "ws_1",
-                SourceControlProviderKind::Gitlab,
-                "glpat_workspace",
-            ));
-
-        assert_eq!(
-            seam.token(&Actor::of("u1").on_workspace(Some("ws_1")), &repo)
-                .await
-                .expect("resolves"),
-            "glpat_workspace"
-        );
     }
 }

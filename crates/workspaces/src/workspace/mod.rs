@@ -5,7 +5,6 @@
 //! Workspace comes from the deployment's Helm values, through [`catalog`].
 
 pub mod catalog;
-pub mod credentials;
 pub(crate) mod dao;
 pub mod error;
 pub mod git_sync;
