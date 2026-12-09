@@ -254,6 +254,37 @@ async fn proxied_repo(client: &MoatClient, repository_id: &str) -> Result<Origin
     })
 }
 
+/// The registered repository GitHub hosts as `owner/name`, for a `-R` read
+/// [`super::forge`] serves; `None` when none is registered or the list fails.
+pub(super) async fn registered_github(
+    client: &MoatClient,
+    owner: &str,
+    name: &str,
+) -> Option<ForgeRepo> {
+    let rows = client.api().list_repositories().await.ok()?;
+    find_github(rows, owner, name)
+}
+
+/// arch-allow(provider-kind-branch): `-R` names a GitHub repository.
+fn find_github(
+    rows: Vec<moatless_workspace_types::schemas::repository::RepositoryResponse>,
+    owner: &str,
+    name: &str,
+) -> Option<ForgeRepo> {
+    rows.into_iter().find_map(|row| {
+        let host = row.remote?.host_repo?;
+        (host.provider == moatless_workspace_types::repository::SourceControlProviderKind::Github
+            && host.owner.eq_ignore_ascii_case(owner)
+            && host.name.eq_ignore_ascii_case(name))
+        .then(|| ForgeRepo {
+            repository_id: row.id,
+            provider: host.provider.to_string(),
+            owner: host.owner,
+            name: host.name,
+        })
+    })
+}
+
 /// The `owner/repo` to hand a spawned `gh` as `GH_REPO`, so a passthrough reads
 /// the repository [`origin_repo`] writes to.
 pub(super) async fn origin_gh_repo(client: &MoatClient, cfg: &Config) -> Option<String> {

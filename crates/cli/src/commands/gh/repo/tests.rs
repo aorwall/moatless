@@ -1,6 +1,7 @@
 //! Which repository an argument or an `origin` remote names.
 
 use super::*;
+use moatless_workspace_types::schemas::repository::RepositoryResponse;
 
 #[test]
 fn parses_pull_request_urls() {
@@ -170,4 +171,31 @@ fn a_failed_pr_create_names_the_repository_without_a_number() {
         message.contains("addressed soaplabs/moatless,"),
         "{message}"
     );
+}
+
+fn registered(id: &str, provider: &str, owner: &str, name: &str) -> RepositoryResponse {
+    serde_json::from_value(serde_json::json!({
+        "remote": {
+            "url": format!("https://example.com/{owner}/{name}.git"),
+            "hostRepo": { "provider": provider, "host": "example.com", "owner": owner, "name": name },
+        },
+        "id": id, "name": name, "kind": "git", "defaultBranch": null, "description": null,
+        "provider": provider, "scope": "global", "ownerUserId": null, "createdBy": null,
+        "createdAt": null, "updatedAt": null,
+    }))
+    .expect("a repository row")
+}
+
+#[test]
+fn a_repo_flag_names_the_registered_github_repository_with_that_owner_and_name() {
+    let rows = || {
+        vec![
+            registered("r-forgejo", "forgejo", "soaplabs", "api"),
+            registered("r-other", "github", "soaplabs", "web"),
+            registered("r-api", "github", "Soaplabs", "API"),
+        ]
+    };
+    let found = find_github(rows(), "soaplabs", "api").expect("registered");
+    assert_eq!(found.repository_id, "r-api");
+    assert!(find_github(rows(), "soaplabs", "missing").is_none());
 }
