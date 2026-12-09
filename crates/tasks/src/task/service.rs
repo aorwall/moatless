@@ -401,6 +401,26 @@ async fn access_parent(
     }
 }
 
+/// The `created_by` edge a create request records: the parent it names, else
+/// for a sandbox caller that is not forking, its Sandbox's founding Task (a
+/// joined Member's raw create lands there too: the token names no other). A
+/// sandbox's task with no edge would start a fresh tree, past `delegate.depth`.
+fn created_by(
+    named: Option<&str>,
+    sandbox_creates: bool,
+    access_parent: Option<&str>,
+) -> Option<CreatedByParent> {
+    let (parent, via) = match (named, access_parent) {
+        (Some(named), _) => (named, "create_task_request"),
+        (None, Some(own)) if sandbox_creates => (own, "sandbox_caller"),
+        _ => return None,
+    };
+    Some(CreatedByParent {
+        parent_task_id: parent.to_string(),
+        context: serde_json::json!({ "via": via }),
+    })
+}
+
 /// Turn a create request into the normalised form the creation service takes.
 /// Repository, access and scope resolution lives here, apart from
 /// [`create_task`]; a caller needing only that stops here.
@@ -539,11 +559,12 @@ pub async fn normalize(
         memory_preload: Vec::new(),
         agent_properties: req.agent_properties.clone(),
         skills: req.skills.clone(),
+        parent: created_by(
+            req.parent_task_id.as_deref(),
+            caller_sandbox.is_some() && named_access_parent.is_none(),
+            access_parent.as_deref(),
+        ),
         access_parent,
-        parent: req.parent_task_id.as_deref().map(|p| CreatedByParent {
-            parent_task_id: p.to_string(),
-            context: serde_json::json!({ "via": "create_task_request" }),
-        }),
         related_to: None,
         // A create request never forks: the fork handler builds its own
         // `NewTaskRequest` on top of what this returns.
@@ -865,6 +886,21 @@ mod tests {
         let person = access_parent(&other, None, Some("anything")).await;
         assert_eq!(person.expect("a person names any"), Some("anything".into()));
         assert_eq!(access_parent(&other, None, None).await.expect("none"), None);
+    }
+
+    #[test]
+    fn a_sandbox_caller_that_names_no_parent_records_its_own_task_but_a_fork_does_not() {
+        let edge = |named, sandbox_creates, own| {
+            created_by(named, sandbox_creates, own).map(|p| p.parent_task_id)
+        };
+        assert_eq!(edge(Some("p1"), true, Some("p1")), Some("p1".into()));
+        assert_eq!(edge(None, true, Some("sbx-1")), Some("sbx-1".into()));
+        assert_eq!(
+            edge(None, false, Some("source")),
+            None,
+            "a fork or a person"
+        );
+        assert_eq!(edge(None, false, None), None);
     }
 
     #[test]

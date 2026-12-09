@@ -15,9 +15,11 @@ mod operation;
 mod policies;
 mod policy;
 
-pub use access::{Profile, TaskAccess};
+pub use access::{DelegateLimits, Profile, TaskAccess};
 pub use compile::{CompileError, Source, Today, Unrunnable, compile};
-pub use decide::{DECISION_LOG, Lever, Permit, Refusal, decide, decide_at};
+pub use decide::{
+    DECISION_LOG, Lever, Lineage, Permit, Refusal, decide, decide_at, decide_delegation,
+};
 pub use explain::{Explained, explain};
 pub use lever::{LeverKey, Levers, Names, Value};
 pub use operation::{

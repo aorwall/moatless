@@ -46,6 +46,15 @@ impl Sealed {
     }
 }
 
+/// A Task access's `delegate` levers; `None` is no limit.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DelegateLimits {
+    /// The most ancestors a Task may have.
+    pub depth: Option<u64>,
+    /// The most children a Task's parent may have, closed ones included.
+    pub children: Option<u64>,
+}
+
 /// The facts about a Sandbox profile that Task access is taken from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Profile<'a> {
@@ -140,6 +149,18 @@ impl TaskAccess {
     /// Whether its `sourceControl.capabilities` lists `capability`.
     pub fn has_capability(&self, capability: SourceControlCapability) -> bool {
         matches!(self.levers.get(LeverKey::Capabilities), Value::Set(names) if names.contains(capability.as_str()))
+    }
+
+    /// Its `delegate.depth` and `delegate.children` limits.
+    pub fn delegate_limits(&self) -> DelegateLimits {
+        let limit = |key| match self.levers.get(key) {
+            Value::Limit(n) => *n,
+            _ => None,
+        };
+        DelegateLimits {
+            depth: limit(LeverKey::DelegateDepth),
+            children: limit(LeverKey::DelegateChildren),
+        }
     }
 
     /// The Linear team keys it reaches.

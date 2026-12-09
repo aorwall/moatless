@@ -205,8 +205,9 @@ pub enum TaskCreationError {
     FirstMessageCleanup { message: String, cleanup: String },
     #[error("{message}")]
     Preflight { message: String },
-    /// The policies the Task meets allow it no Sandbox profile. Raised before
-    /// anything is inserted.
+    /// The policies the Task meets allow it no Sandbox profile, or its parent
+    /// edge puts it past its `delegate` levers. Raised before anything is
+    /// inserted.
     #[error("{0}")]
     AccessRefused(String),
     #[error("failed to generate a unique short id")]
@@ -439,6 +440,8 @@ impl TaskCreationService {
                 AccessCompileError::Refused(reason) => TaskCreationError::AccessRefused(reason),
                 AccessCompileError::Store(e) => TaskCreationError::Store(e),
             })?;
+        self.check_delegation(&task_id, &req, &compiled.access)
+            .await?;
 
         // Preflight. On failure persist the row as `Error` and publish a
         // sandbox error event (the `start_task` pattern) so the task surfaces as
@@ -674,6 +677,75 @@ impl TaskCreationService {
             .record(task_id, &placed, TaskRepositorySource::Workspace)
             .await?;
         Ok(())
+    }
+
+    /// Refuses a Task whose parent edge would put it past its compiled
+    /// access's `delegate` levers; see [`moatless_access::decide_delegation`].
+    /// Reads the tree only for a lever that has a limit.
+    async fn check_delegation(
+        &self,
+        task_id: &str,
+        req: &NewTaskRequest,
+        access: &moatless_access::TaskAccess,
+    ) -> Result<(), TaskCreationError> {
+        let parent = req
+            .parent
+            .as_ref()
+            .map(|p| p.parent_task_id.as_str())
+            .or(req.forked_from.as_ref().map(|f| f.source_task_id.as_str()));
+        let Some(parent) = parent else {
+            return Ok(());
+        };
+        let limits = access.delegate_limits();
+        let depth = match limits.depth {
+            Some(max) => self.depth_under(parent, max).await?,
+            None => 0,
+        };
+        let siblings = match limits.children {
+            Some(_) => self.children_of(parent).await?,
+            None => 0,
+        };
+        let lineage = moatless_access::Lineage { depth, siblings };
+        moatless_access::decide_delegation(access, lineage).map_err(|refusal| {
+            tracing::warn!(
+                target: moatless_access::DECISION_LOG,
+                gate = "creation",
+                task_id,
+                parent,
+                depth,
+                siblings,
+                verdict = "refuse",
+                enforced = true,
+                %refusal,
+                "Task access decision: a new task is past its delegate limits"
+            );
+            TaskCreationError::AccessRefused(format!("parent task {parent}: {}", refusal.reason))
+        })
+    }
+
+    /// The ancestors a child of `parent` has, counted up to one past `max`:
+    /// enough to refuse it without walking a longer chain.
+    async fn depth_under(&self, parent: &str, max: u64) -> Result<u64, TaskCreationError> {
+        let mut depth = 1;
+        let mut current = parent.to_string();
+        while depth <= max {
+            let Some(edge) = self.relations.find_parent(&current).await? else {
+                break;
+            };
+            depth += 1;
+            current = edge.to_task_id;
+        }
+        Ok(depth)
+    }
+
+    /// The children `parent` has, over both parent edges, closed ones included.
+    async fn children_of(&self, parent: &str) -> Result<u64, TaskCreationError> {
+        let incoming = self.relations.list_incoming(parent, None).await?;
+        let children = incoming
+            .iter()
+            .filter(|r| r.relation_type.is_parent())
+            .count();
+        Ok(u64::try_from(children).unwrap_or(u64::MAX))
     }
 
     /// Cuts a Claude `created_by` child sharing its parent's checkout at the

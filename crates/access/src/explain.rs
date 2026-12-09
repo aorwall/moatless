@@ -30,7 +30,10 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             row(Lever::ThirdPartyModels, "allowed"),
             row(Lever::TaskReads, "Trusted tasks the owner sees"),
             row(Lever::TaskWrites, "its own tasks and their descendants"),
-            row(Lever::Delegate, "allowed"),
+            row(
+                Lever::Delegate,
+                "within `delegate.depth` and `delegate.children`",
+            ),
             row(Lever::DirectMessages, "allowed"),
             row(Lever::Memory, "every scope"),
             row(Lever::Secrets, "the policies' scopes"),

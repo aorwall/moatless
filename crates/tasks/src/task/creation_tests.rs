@@ -4,7 +4,7 @@ use std::sync::Mutex;
 use crate::tag::dao::MockTagDao;
 use crate::task::access::MockAccessCompiler;
 use crate::task::dao::MockTaskDao;
-use crate::task::relations::MockTaskRelationDao;
+use crate::task::relations::{MockTaskRelationDao, TaskRelation};
 use crate::task::repositories::MockTaskRepositoryDao;
 use async_trait::async_trait;
 use moatless_core::events::test_support::RecordingPublisher;
@@ -1327,4 +1327,161 @@ fn without_titles_a_seeded_task_is_named_its_fallback() {
     name_without_titles(&mut req, true);
     assert_eq!(req.name, None);
     assert_eq!(req.title_seed, Some(seed));
+}
+
+/// An open access whose `delegate` levers are `depth` and `children`.
+fn delegating(depth: u64, children: u64) -> moatless_access::TaskAccess {
+    let mut stored = moatless_access::TaskAccess::open().to_stored();
+    stored["levers"]["delegate.depth"] = serde_json::json!(depth);
+    stored["levers"]["delegate.children"] = serde_json::json!(children);
+    moatless_access::TaskAccess::from_stored(&stored).expect("reads")
+}
+
+fn edge(from: &str, to: &str, kind: moatless_types::task::TaskRelationType) -> TaskRelation {
+    TaskRelation {
+        id: format!("{from}->{to}"),
+        from_task_id: from.into(),
+        to_task_id: to.into(),
+        relation_type: kind,
+        context: serde_json::json!({}),
+        created_at: chrono::Utc::now(),
+    }
+}
+
+/// A service whose compiled access is `access`, over a tree where
+/// `parent-1` has `ancestors` above it and `children` children, which
+/// inserts the new Task only when `inserts`.
+fn delegating_service(
+    access: moatless_access::TaskAccess,
+    ancestors: usize,
+    children: usize,
+    inserts: bool,
+) -> TaskCreationService {
+    use moatless_types::task::TaskRelationType as Kind;
+    let mut tasks = MockTaskDao::new();
+    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+    tasks
+        .expect_insert_task()
+        .times(usize::from(inserts))
+        .returning(|_, _, _| Ok(()));
+    let mut starter = MockStarter::new();
+    starter.expect_start().returning(|_| Ok(()));
+    let mut relations = MockTaskRelationDao::new();
+    relations.expect_insert().returning(|_| Ok(()));
+    relations.expect_find_parent().returning(move |from| {
+        let level = match from {
+            "parent-1" => 0,
+            other => other
+                .trim_start_matches('a')
+                .parse::<usize>()
+                .unwrap_or(usize::MAX),
+        };
+        Ok((level < ancestors).then(|| edge(from, &format!("a{}", level + 1), Kind::CreatedBy)))
+    });
+    relations.expect_list_incoming().returning(move |to, _| {
+        let mut rows: Vec<TaskRelation> = (0..children)
+            .map(|i| edge(&format!("c{i}"), to, Kind::ForkedFrom))
+            .collect();
+        rows.push(edge("peer", to, Kind::RelatedTo));
+        Ok(rows)
+    });
+    let mut svc = service_with(
+        tasks,
+        joiner_never(),
+        relations,
+        crate::task::fork::MockTaskForkDao::new(),
+        starter,
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut compiler = MockAccessCompiler::new();
+    compiler.expect_compile().returning(move |_| {
+        Ok(Compiled {
+            access: access.clone(),
+            today: None,
+        })
+    });
+    svc.access = Arc::new(compiler);
+    svc
+}
+
+fn child_of_parent_1() -> NewTaskRequest {
+    let mut req = sample_request();
+    req.parent = Some(CreatedByParent {
+        parent_task_id: "parent-1".into(),
+        context: serde_json::json!({}),
+    });
+    req.access_parent = Some("parent-1".into());
+    req
+}
+
+#[tokio::test]
+async fn a_child_within_its_delegate_limits_is_created() {
+    let svc = delegating_service(delegating(3, 2), 2, 1, true);
+    svc.create(child_of_parent_1(), empty_payload, no_message)
+        .await
+        .expect("depth 3 of 3, the second of 2 children");
+}
+
+#[tokio::test]
+async fn a_child_past_delegate_depth_is_refused_before_it_is_inserted() {
+    let svc = delegating_service(delegating(3, 50), 3, 0, false);
+    let err = svc
+        .create(child_of_parent_1(), empty_payload, no_message)
+        .await
+        .expect_err("depth 4 of 3");
+    assert!(
+        matches!(&err, TaskCreationError::AccessRefused(m) if m.contains("delegate.depth")),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_child_of_a_parent_at_delegate_children_is_refused_counting_forks_not_peers() {
+    let svc = delegating_service(delegating(5, 2), 0, 2, false);
+    let err = svc
+        .create(child_of_parent_1(), empty_payload, no_message)
+        .await
+        .expect_err("a third child of 2");
+    assert!(
+        matches!(&err, TaskCreationError::AccessRefused(m) if m.contains("delegate.children")),
+        "{err:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_root_task_reads_no_tree() {
+    // No `find_parent` or `list_incoming` expectation: a call would panic.
+    let mut svc = service_with(
+        {
+            let mut tasks = MockTaskDao::new();
+            tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+            tasks
+                .expect_insert_task()
+                .times(1)
+                .returning(|_, _, _| Ok(()));
+            tasks
+        },
+        joiner_never(),
+        MockTaskRelationDao::new(),
+        crate::task::fork::MockTaskForkDao::new(),
+        {
+            let mut starter = MockStarter::new();
+            starter.expect_start().returning(|_| Ok(()));
+            starter
+        },
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut compiler = MockAccessCompiler::new();
+    compiler.expect_compile().returning(|_| {
+        Ok(Compiled {
+            access: delegating(0, 0),
+            today: None,
+        })
+    });
+    svc.access = Arc::new(compiler);
+    svc.create(sample_request(), empty_payload, no_message)
+        .await
+        .expect("a Task with no parent edge");
 }

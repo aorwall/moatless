@@ -215,6 +215,36 @@ pub fn decide_at(
     }
 }
 
+/// Where a new Task sits in its tree, counted over parent edges.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Lineage {
+    /// Its ancestors: 1 for a child of a root Task.
+    pub depth: u64,
+    /// The children its parent has already, closed ones included.
+    pub siblings: u64,
+}
+
+/// Whether a Task whose compiled access is `access` may be created at `lineage`.
+///
+/// Reads its `delegate.depth` and `delegate.children` levers. A lever with no
+/// limit ignores its count, so a caller need not compute it.
+pub fn decide_delegation(access: &TaskAccess, lineage: Lineage) -> Result<(), Refusal> {
+    let limits = access.delegate_limits();
+    if limits.depth.is_some_and(|max| lineage.depth > max) {
+        return Err(Refusal {
+            lever: Lever::Delegate,
+            reason: "the task would sit deeper than `delegate.depth` allows",
+        });
+    }
+    if limits.children.is_some_and(|max| lineage.siblings >= max) {
+        return Err(Refusal {
+            lever: Lever::Delegate,
+            reason: "its parent already has the children `delegate.children` allows",
+        });
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -701,6 +731,50 @@ mod tests {
             Some(Lever::Linear)
         );
         assert!(decide(&narrowed, Operation::Handoff).is_ok());
+    }
+
+    #[test]
+    fn delegation_is_refused_past_its_depth_and_at_its_children() {
+        let limited = with(
+            with(sealed(false), LeverKey::DelegateDepth, serde_json::json!(2)),
+            LeverKey::DelegateChildren,
+            serde_json::json!(3),
+        );
+        let at = |depth, siblings| {
+            decide_delegation(&limited, Lineage { depth, siblings })
+                .err()
+                .map(|r| r.reason)
+        };
+        assert_eq!(at(2, 2), None, "the deepest and last allowed");
+        assert_eq!(
+            at(3, 0),
+            Some("the task would sit deeper than `delegate.depth` allows")
+        );
+        assert_eq!(
+            at(1, 3),
+            Some("its parent already has the children `delegate.children` allows")
+        );
+        let open = Lineage {
+            depth: u64::MAX,
+            siblings: u64::MAX,
+        };
+        assert!(decide_delegation(&open_profile(), open).is_ok());
+        let none = with(
+            open_profile(),
+            LeverKey::DelegateDepth,
+            serde_json::json!(0),
+        );
+        assert!(
+            decide_delegation(
+                &none,
+                Lineage {
+                    depth: 1,
+                    siblings: 0
+                }
+            )
+            .is_err(),
+            "depth 0 allows no child"
+        );
     }
 
     #[test]
