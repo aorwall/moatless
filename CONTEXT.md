@@ -886,7 +886,9 @@ lever it leaves out is unrestricted.
 The policy name a `LOOP.md`'s `policy` gives, stored on `loop_configs.policy`. It only
 narrows the policy of the user the Loop runs as. A name Helm does not define,
 or a policy mixing Sealed and Trusted profiles, is still stored, with a sync
-warning, and every Task the Loop opens is refused.
+warning, and every Task the Loop opens is refused. A Loop naming none meets
+Helm's `accessPolicies.loopDefault`, which may mix: each Task keeps only its
+profiles in the Workspace's isolation family.
 
 **Audience**:
 The task's side of who may read or drive it: for each right, `owner` or

@@ -583,13 +583,15 @@ workspaceDefaults: {}
 # bootstrap admin, the TEST_API_KEY user), and `bots` the policy of a GitHub
 # App bot whose entry names none, and `loopDefault` the policy of a Loop whose
 # LOOP.md names no `policy`, so a bot-run Loop never runs on its bot's whole
-# policy. `secrets` lists whose stored secrets a Task
+# policy. `loopDefault` may mix Sealed and Trusted profiles: each Task meets
+# only the ones in its Workspace's family, e.g. `unattended` with
+# [nonprod, prod-observability] runs on nonprod in a Trusted Workspace. `secrets` lists whose stored secrets a Task
 # reads, task > user > team; route secrets belong to the profile's zone, and
 # the old `none` and `network` read as [] and [task]. An unknown lever or policy name
 # fails the backend's startup. A policy a Workspace or Loop names lists only
 # Sealed profiles (a zone with `sealed: true`) or only Trusted ones; a
-# Workspace's mix fails `helm template` and startup, a Loop's refuses its
-# Tasks, and a policy only users name may mix.
+# Workspace's mix fails `helm template` and startup, a LOOP.md's refuses its
+# Tasks, and `loopDefault` and a policy only users name may mix.
 # A child Task runs only on a profile its parent's policy allows.
 # `moat policy explain <name>` shows an admin the policy's isolation and
 # where each lever came from.

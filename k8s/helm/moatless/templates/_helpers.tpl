@@ -1433,7 +1433,8 @@ The CoreDNS sidecar that answers a `dns: gateway` zone's lookups from the
 ACCESS_POLICIES_JSON: `accessPolicies` as written, or empty when unset. The
 backend checks every lever, profile and service name, and refuses each name
 this fails on too: a Workspace's or `loopDefault`'s policy that is neither
-declared nor `compatibility:`, and once `accessPolicies` is set, a user, `builtInAdmins` or
+declared nor `compatibility:`, a Workspace's that mixes Sealed and Trusted
+profiles (`loopDefault`'s may: each Task keeps only its Workspace's), and once `accessPolicies` is set, a user, `builtInAdmins` or
 `bots` without a declared policy, or no account to take one.
 */}}
 {{- define "moatless.accessPoliciesJson" -}}
@@ -1443,13 +1444,14 @@ declared nor `compatibility:`, and once `accessPolicies` is set, a user, `builtI
 {{- with $w.policy }}{{ $named = append $named (list (printf "workspaces[%d]" $i) .) }}{{ end -}}
 {{- end -}}
 {{- with (.Values.workspaceDefaults | default dict).policy }}{{ $named = append $named (list "workspaceDefaults" .) }}{{ end -}}
-{{- with (.Values.accessPolicies | default dict).loopDefault }}{{ $named = append $named (list "accessPolicies.loopDefault" .) }}{{ end -}}
+{{- with (.Values.accessPolicies | default dict).loopDefault }}{{ $named = append $named (list "accessPolicies.loopDefault" . true) }}{{ end -}}
 {{- $profiles := (.Values.sandboxProfiles | default dict).profiles | default dict -}}
 {{- range $entry := $named -}}
 {{- if not (or (hasPrefix "compatibility:" (index . 1)) (hasKey $policies (index . 1))) -}}
 {{- fail (printf "%s names policy %q, which accessPolicies.policies does not define" (index . 0) (index . 1)) -}}
 {{- end -}}
-{{- with index $policies (index . 1) -}}
+{{- if not (gt (len $entry) 2) -}}
+{{- with index $policies (index $entry 1) -}}
 {{- $listed := .profiles | default list -}}
 {{- $any := kindIs "string" $listed -}}
 {{- $sealed := list -}}
@@ -1466,6 +1468,7 @@ declared nor `compatibility:`, and once `accessPolicies` is set, a user, `builtI
 {{- end -}}
 {{- if and $sealed $trusted -}}
 {{- fail (printf "%s names policy %q, which lists Sealed profiles (%s) beside Trusted ones (%s): a policy a Workspace or Loop names lists only Sealed or only Trusted profiles" (index $entry 0) (index $entry 1) (join ", " $sealed) (join ", " $trusted)) -}}
+{{- end -}}
 {{- end -}}
 {{- end -}}
 {{- end -}}

@@ -66,7 +66,7 @@ The keys you will use most:
 | `adapterConfig` | Adapter-specific settings. See Triggers below |
 | `model` | The model tasks run on. Omit it for the profile's default |
 | `memory.preload` | Memory keys, or `prefix*` patterns, summarised in each task's prompt |
-| `policy` | The Access policy every task it opens meets: a name under Helm's `accessPolicies.policies`. It only narrows the run-as user's policy, and nothing enforces it yet. A name Helm does not define, or a policy whose `profiles` mixes Sealed and Trusted profiles, is stored with a sync warning, and every task the loop opens is refused. Without one, its tasks meet Helm's `accessPolicies.loopDefault` when that is set |
+| `policy` | The Access policy every task it opens meets: a name under Helm's `accessPolicies.policies`. It only narrows the run-as user's policy, and nothing enforces it yet. A name Helm does not define, or a policy whose `profiles` mixes Sealed and Trusted profiles, is stored with a sync warning, and every task the loop opens is refused. Without one, its tasks meet Helm's `accessPolicies.loopDefault` when that is set, which may mix: each task keeps only its profiles in its Workspace's isolation family |
 | `room` | Gives each task its own Task Room, such as a private [Slack code channel](https://slack.com/features/code-channels) |
 | `routingMode` | `by_subject` (the default) or `ongoing`. See Routing |
 | `allowDirectSend` | For a subscription loop, whether a message sent straight to a task it spawned reaches the agent. Default `false` |

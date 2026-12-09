@@ -1,0 +1,26 @@
+# loopDefault may list Sealed and Trusted profiles: each Task keeps its
+# Workspace's family.
+# expect: \"loopDefault\":\"unattended\"
+accessPolicies:
+  loopDefault: unattended
+  policies:
+    member: {}
+    unattended: {profiles: [nonprod, prod-read]}
+auth:
+  users:
+    - {identity: "github|1", policy: member}
+sandboxProfiles:
+  profiles:
+    nonprod: {}
+    prod-read:
+      egress: {sealed: true, gateway: prod}
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    prod:
+      clusterIp: 172.20.200.10

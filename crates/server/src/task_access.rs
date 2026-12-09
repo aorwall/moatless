@@ -4,7 +4,7 @@
 use std::sync::Arc;
 
 use async_trait::async_trait;
-use moatless_access::{DECISION_LOG, Source, TaskAccess, Today, compile};
+use moatless_access::{DECISION_LOG, Isolation, Source, TaskAccess, Today, compile};
 use moatless_core::access_policies::AccessPolicies;
 use moatless_core::config::Config;
 use moatless_identity::ports::UserDirectory;
@@ -105,26 +105,6 @@ impl AccessCompiler for PolicyCompiler {
             sources.push(self.resolve(&policy, &format!("{role} {user_id}"))?);
         }
 
-        if let Some(loop_id) = &subject.loop_id {
-            let stored = self
-                .loops
-                .policy(loop_id)
-                .await
-                .map_err(|e| StoreError::with_source("read the Loop's policy", e))?;
-            let named = loop_policy(loop_id, stored, self.policies().loop_default());
-            if let Some((policy, named_by)) = named {
-                self.policies()
-                    .check_placed(&policy, &named_by)
-                    .map_err(|reason| refuse(&named_by, reason))?;
-                sources.push(self.resolve(&policy, &named_by)?);
-            }
-        }
-
-        if let Some(parent) = &subject.parent_task_id {
-            let access = self.parent(parent).await?;
-            sources.push(Source::parent(format!("parent task {parent}"), &access));
-        }
-
         // Today's rule, as `apply_profile` picks it: the Workspace's profile,
         // else the role default, `admin` only for a private non-Loop Task
         // whose people are all admins.
@@ -137,6 +117,24 @@ impl AccessCompiler for PolicyCompiler {
             (None, Some(name)) => Today::RoleDefault(name),
             (None, None) => Today::None,
         };
+
+        if let Some(loop_id) = &subject.loop_id {
+            let stored = self
+                .loops
+                .policy(loop_id)
+                .await
+                .map_err(|e| StoreError::with_source("read the Loop's policy", e))?;
+            let family = policies.workspace_family(&workspace_policy, current.profile());
+            if let Some(source) = loop_source(policies, loop_id, stored, family)? {
+                sources.push(source);
+            }
+        }
+
+        if let Some(parent) = &subject.parent_task_id {
+            let access = self.parent(parent).await?;
+            sources.push(Source::parent(format!("parent task {parent}"), &access));
+        }
+
         let today = current.profile().map(str::to_string);
         let access = compile(&sources, current, |name| profiles.facts(name))
             .map_err(|e| refuse(&format!("task {}", subject.task_id), e.to_string()))?;
@@ -194,21 +192,39 @@ pub(crate) async fn backfill(compiler: PolicyCompiler) {
     }
 }
 
-/// The policy a Loop's Tasks meet and what names it: the LOOP.md's `stored`
-/// one, else the deployment's `default`.
-fn loop_policy(
+/// The term a Loop's Task meets: the LOOP.md's `stored` policy, which must
+/// not mix isolation, else `accessPolicies.loopDefault` cut to `family`, the
+/// Workspace's, so the decision log shows a single-family Loop policy.
+fn loop_source(
+    policies: &AccessPolicies,
     loop_id: &str,
     stored: Option<String>,
-    default: Option<&str>,
-) -> Option<(String, String)> {
-    match (stored, default) {
-        (Some(policy), _) => Some((policy, format!("loop {loop_id}"))),
-        (None, Some(policy)) => Some((
-            policy.to_string(),
-            format!("accessPolicies.loopDefault for loop {loop_id}"),
-        )),
-        (None, None) => None,
+    family: Isolation,
+) -> Result<Option<Source>, AccessCompileError> {
+    if let Some(policy) = stored {
+        let named_by = format!("loop {loop_id}");
+        policies
+            .check_placed(&policy, &named_by)
+            .map_err(|reason| refuse(&named_by, reason))?;
+        let resolved = policies
+            .policies()
+            .named(&policy, &named_by)
+            .map_err(|e| refuse(&named_by, e.to_string()))?;
+        return Ok(Some(Source::policy(
+            format!("{named_by} `{policy}`"),
+            resolved,
+        )));
     }
+    let named_by = format!("accessPolicies.loopDefault for loop {loop_id}");
+    let Some(resolved) = policies.loop_default_in(family, &named_by) else {
+        return Ok(None);
+    };
+    let resolved = resolved.map_err(|reason| refuse(&named_by, reason))?;
+    let name = policies.loop_default().unwrap_or_default();
+    Ok(Some(Source::policy(
+        format!("{named_by} `{name}`, {} profiles", family.as_str()),
+        &resolved,
+    )))
 }
 
 #[cfg(test)]
@@ -236,13 +252,75 @@ mod tests {
         );
     }
 
-    #[test]
-    fn a_loop_naming_no_policy_meets_the_deployments_default() {
-        let named = |stored: Option<&str>, default| {
-            loop_policy("l1", stored.map(str::to_string), default).map(|(policy, _)| policy)
+    /// `mixed` lists a Trusted and a Sealed profile; `ops` only the Trusted.
+    fn policies(loop_default: Option<&str>) -> AccessPolicies {
+        let zone = |sealed: bool, ip: &str| {
+            serde_json::json!({"gateway": format!("g{ip}"), "gatewayHost": "gw.example.internal",
+                "clusterIp": format!("10.0.0.{ip}"), "sealed": sealed})
         };
-        assert_eq!(named(Some("ops"), Some("bots")).as_deref(), Some("ops"));
-        assert_eq!(named(None, Some("bots")).as_deref(), Some("bots"));
-        assert_eq!(named(None, None), None);
+        let env = |key: &str| match key {
+            "SANDBOX_PROFILES" => Some(
+                serde_json::json!({
+                    "nonprod": {"serviceAccount": "sa-nonprod", "zone": zone(false, "11")},
+                    "prod": {"serviceAccount": "sa-prod", "zone": zone(true, "12")},
+                })
+                .to_string(),
+            ),
+            "K8S_BACKEND_SERVICE_IP" => Some("10.0.0.2".to_string()),
+            "EGRESS_AUTHZ_TOKEN" => Some("token".to_string()),
+            _ => None,
+        };
+        let profiles =
+            moatless_core::sandbox_profiles::SandboxProfiles::from_env(env).expect("profiles load");
+        let mut access = serde_json::json!({"builtInAdmins": "ops", "policies": {
+            "mixed": {"profiles": ["nonprod", "prod"]}, "ops": {"profiles": ["nonprod"]}}});
+        if let Some(name) = loop_default {
+            access["loopDefault"] = serde_json::json!(name);
+        }
+        AccessPolicies::load(
+            Some(&access.to_string()),
+            None,
+            &[],
+            &Default::default(),
+            &profiles,
+            &Default::default(),
+        )
+        .expect("policies load")
+    }
+
+    #[test]
+    fn a_loops_own_policy_wins_and_must_not_mix_while_the_default_is_cut() {
+        let with_default = policies(Some("mixed"));
+        let source = |policies: &AccessPolicies, stored: Option<&str>| {
+            loop_source(
+                policies,
+                "l1",
+                stored.map(str::to_string),
+                Isolation::Trusted,
+            )
+        };
+        let refused = source(&with_default, Some("mixed"));
+        assert!(
+            matches!(&refused, Err(AccessCompileError::Refused(m)) if m.starts_with("loop l1")),
+            "a mixing LOOP.md policy is refused, not cut: {refused:?}"
+        );
+        let own = source(&with_default, Some("ops")).expect("compiles");
+        assert_eq!(own.map(|s| s.label).as_deref(), Some("loop l1 `ops`"));
+        let default = source(&with_default, None)
+            .expect("compiles")
+            .expect("the default applies");
+        assert_eq!(
+            default.label,
+            "accessPolicies.loopDefault for loop l1 `mixed`, trusted profiles"
+        );
+        assert_eq!(
+            default
+                .levers
+                .get(moatless_access::LeverKey::Profiles)
+                .display(moatless_access::LeverKey::Profiles),
+            "nonprod"
+        );
+        let none = source(&policies(None), None).expect("compiles");
+        assert!(none.is_none());
     }
 }

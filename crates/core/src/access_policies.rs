@@ -179,8 +179,11 @@ impl AccessPolicies {
         };
         this.check_users(users)?;
         this.check_workspaces(workspaces)?;
+        // Deliberately not `check_placed`: a mixing default is cut to the
+        // Workspace's family per Task, see `loop_default_in`.
         if let Some(name) = &this.loop_default {
-            this.check_placed(name, "accessPolicies.loopDefault")
+            this.policies
+                .named(name, "accessPolicies.loopDefault")
                 .map_err(|e| format!("ACCESS_POLICIES_JSON: {e}"))?;
         }
         Ok(this)
@@ -261,9 +264,40 @@ impl AccessPolicies {
     }
 
     /// The policy every Task of a Loop whose LOOP.md names no `policy` meets:
-    /// `accessPolicies.loopDefault`, else none.
+    /// `accessPolicies.loopDefault`, else none. It may mix isolation; a Task
+    /// meets it through [`Self::loop_default_in`].
     pub fn loop_default(&self) -> Option<&str> {
         self.loop_default.as_deref()
+    }
+
+    /// `accessPolicies.loopDefault`, which `named_by` applies, cut to the
+    /// profiles of `family`: [`Self::workspace_family`] of the Task's
+    /// Workspace. `None` when no default is declared.
+    pub fn loop_default_in(
+        &self,
+        family: moatless_access::Isolation,
+        named_by: &str,
+    ) -> Option<Result<moatless_access::Resolved, String>> {
+        let name = self.loop_default.as_deref()?;
+        Some(
+            self.policies
+                .in_family(name, named_by, family)
+                .map_err(|e| e.to_string()),
+        )
+    }
+
+    /// The isolation family of a Task on a Workspace whose policy is
+    /// `workspace_policy` and whose Sandbox would run on `profile`: the
+    /// policy's, else the profile's, else Trusted, as an unprofiled pod is.
+    pub fn workspace_family(
+        &self,
+        workspace_policy: &str,
+        profile: Option<&str>,
+    ) -> moatless_access::Isolation {
+        self.policies
+            .policy_isolation(workspace_policy)
+            .or_else(|| profile.and_then(|p| self.policies.isolation(p)))
+            .unwrap_or(moatless_access::Isolation::Trusted)
     }
 
     /// The isolation class of the policy `name`, as `explain` shows it.

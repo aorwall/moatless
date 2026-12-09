@@ -448,7 +448,7 @@ fn a_deprecated_secrets_word_still_loads() {
 }
 
 #[test]
-fn a_loop_default_names_a_declared_policy_that_does_not_mix_isolation() {
+fn a_loop_default_names_a_declared_policy_which_may_mix_isolation() {
     let mut values = values(&["grafana-prod"]);
     for user in &mut values.users {
         user.policy = Some("admin".into());
@@ -462,12 +462,95 @@ fn a_loop_default_names_a_declared_policy_that_does_not_mix_isolation() {
     assert_eq!(none.loop_default(), None);
     let loaded = load_with(&values, Some(&with_default("observe"))).expect("loads");
     assert_eq!(loaded.loop_default(), Some("observe"));
+    let mixing = load_with(&values, Some(&with_default("admin"))).expect("a mixing default");
+    assert_eq!(mixing.loop_default(), Some("admin"));
+    assert!(
+        mixing.check_placed("admin", "loop l1").is_err(),
+        "a policy a LOOP.md names still may not mix"
+    );
 
     let err = load_with(&values, Some(&with_default("nobody"))).expect_err("unknown");
     assert!(err.contains("`nobody`"), "{err}");
-    let err = load_with(&values, Some(&with_default("admin"))).expect_err("mixed");
-    assert!(
-        err.contains("which accessPolicies.loopDefault names"),
-        "{err}"
+    assert!(err.contains("accessPolicies.loopDefault"), "{err}");
+}
+
+/// A Loop's Task meets a mixing `loopDefault` only through the profiles of
+/// its Workspace's family.
+#[test]
+fn a_mixing_loop_default_meets_a_task_in_its_workspaces_family() {
+    use moatless_access::{LeverKey, Names, Source, Today, Value, compile};
+
+    let mut values = values(&["grafana-prod"]);
+    for user in &mut values.users {
+        user.policy = Some("admin".into());
+    }
+    for workspace in &mut values.workspaces.entries {
+        if workspace.key == "prod-logs" {
+            workspace.policy = Some("unattended-prod".into());
+        }
+    }
+    let mut declared: Json = serde_json::from_str(EXAMPLE_POLICIES).expect("JSON");
+    declared["policies"]["unattended"]["profiles"] = json!(["nonprod", "prod-observability"]);
+    declared["policies"]["unattended"]["services"] = json!(["grafana", "grafana-prod"]);
+    declared["policies"]["unattended"]["linear"] = json!("any");
+    declared["policies"]["unattended"]["slack"] = json!("any");
+    declared["policies"]["unattended-prod"] = json!({
+        "profiles": ["prod-observability"],
+        "services": ["grafana-prod"],
+        "memory": ["task", "loop"],
+        "delegate": {"depth": 0},
+        "budget": {"turnMinutes": 30, "spendUsd": 10},
+        "linear": ["INC", "OP", "SP"],
+        "slack": ["agentops", "alerts-critical", "alerts-major", "alerts-minor", "infosec"],
+    });
+    declared["loopDefault"] = json!("unattended");
+    let policies = load_with(&values, Some(&declared.to_string())).expect("loads");
+    let named = |name: &str| policies.policies().named(name, "test").expect("declared");
+
+    let task = |workspace: &str, profile: &str| {
+        let workspace_policy =
+            policies.workspace_policy_of(&values.workspaces, &format!("ws_{workspace}"));
+        let family = policies.workspace_family(&workspace_policy, Some(profile));
+        let default = policies
+            .loop_default_in(family, "test")
+            .expect("declared")
+            .expect("resolves");
+        let sources = [
+            Source::policy("workspace", named(&workspace_policy)),
+            Source::policy("loop", &default),
+        ];
+        compile(&sources, Today::Workspace(profile), |name| {
+            values.profiles.facts(name)
+        })
+        .expect("compiles")
+    };
+    let trusted = task("nonprod-ops", "nonprod");
+    assert_eq!(trusted.profile(), Some("nonprod"));
+    assert!(!trusted.is_sealed());
+
+    let sealed = task("prod-logs", "prod-observability");
+    assert_eq!(sealed.profile(), Some("prod-observability"));
+    let both = named("unattended")
+        .levers()
+        .meet(named("unattended-prod").levers());
+    for key in LeverKey::all() {
+        assert_eq!(sealed.levers().get(key), both.get(key), "{}", key.path());
+    }
+    let listed =
+        |names: &[&str]| Value::Set(Names::Only(names.iter().map(ToString::to_string).collect()));
+    assert_eq!(
+        sealed.levers().get(LeverKey::Linear),
+        &listed(&["INC", "OP", "SP"]),
+        "`any` met with a list reaches the list"
+    );
+    assert_eq!(
+        sealed.levers().get(LeverKey::Slack),
+        &listed(&[
+            "agentops",
+            "alerts-critical",
+            "alerts-major",
+            "alerts-minor",
+            "infosec"
+        ])
     );
 }

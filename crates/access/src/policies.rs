@@ -251,6 +251,32 @@ impl Policies {
         Ok(())
     }
 
+    /// The policy `name` with its `profiles` cut to those of `family`, `any`
+    /// read as every known one of it: the term a mixing policy contributes
+    /// where the Workspace already fixed the family.
+    pub fn in_family(
+        &self,
+        name: &str,
+        named_by: &str,
+        family: Isolation,
+    ) -> Result<Resolved, PolicyError> {
+        let mut resolved = self.named(name, named_by)?.clone();
+        let (sealed, trusted) = self.split_profiles(&resolved);
+        let kept = match family {
+            Isolation::Sealed => sealed,
+            Isolation::Trusted => trusted.unwrap_or_else(|| {
+                let known = self.known.profiles.iter();
+                known
+                    .filter(|(_, isolation)| **isolation == Isolation::Trusted)
+                    .map(|(profile, _)| profile.clone())
+                    .collect()
+            }),
+        };
+        let kept = Value::Set(Names::Only(kept.into_iter().collect()));
+        resolved.levers.set(LeverKey::Profiles, kept);
+        Ok(resolved)
+    }
+
     /// The Sealed profiles `policy` allows, and the Trusted ones, `None` for
     /// `any`.
     fn split_profiles(&self, policy: &Resolved) -> (Vec<String>, Option<Vec<String>>) {
@@ -361,6 +387,29 @@ mod tests {
             load(json!({"a": {"services": ["linear"]}})),
             Err(PolicyError::UnknownService { .. })
         ));
+    }
+
+    #[test]
+    fn a_mixing_policy_in_one_family_keeps_only_that_familys_profiles() {
+        let unattended = json!({"unattended": {"profiles": ["nonprod", "prod-observability"]}});
+        let anywhere = BTreeMap::from([("anywhere".to_string(), body(json!({})))]);
+        let policies = Policies::new(declared(unattended), anywhere, known()).expect("loads");
+        let profiles = |name, family| {
+            let cut = policies.in_family(name, "test", family).expect("declared");
+            cut.levers()
+                .get(LeverKey::Profiles)
+                .display(LeverKey::Profiles)
+        };
+        assert_eq!(profiles("unattended", Isolation::Trusted), "nonprod");
+        assert_eq!(
+            profiles("unattended", Isolation::Sealed),
+            "prod-observability"
+        );
+        assert_eq!(profiles("anywhere", Isolation::Trusted), "nonprod");
+        assert_eq!(
+            profiles("anywhere", Isolation::Sealed),
+            "prod-observability, sealed-test"
+        );
     }
 
     #[test]
