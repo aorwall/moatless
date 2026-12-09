@@ -848,8 +848,8 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under thirteen keys: `profiles`, `audience`,
-`sourceControl`, `services`, `secrets`, `linear`, `slack`, `tasks`,
+everything it allows under twelve keys: `profiles`, `audience`,
+`sourceControl`, `services`, `secrets`, `linear`, `slack`,
 `artifacts`, `feedback`, `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
@@ -897,16 +897,15 @@ _Avoid_: visibility (the stored field the audience is read from today)
 
 **Clearance**:
 Which rows a reader may read (`ScopeContext::clearance`). A person's narrows
-nothing. A Sandbox's is its isolation class, its reach and its breadth. Its
-reach is the Tasks it runs, and every Task they created when its `tasks.read`
-lever is `tree` or wider; to post a message, also each Task that created them
-and reads what it writes. Its breadth, at `tasks.read: workspace` or `any`, is
-every other Task of its Workspace, or of the deployment, that is Trusted or
-Sealed on its own profile. It reads a Task within its reach or breadth, and a
-record by its **Isolation label**: a Trusted one always, a Sealed one only from
-a Sandbox Sealed on the same profile with its writer, if a Task, in reach or the
-record in its own Loop's scope, and an unresolved one never. A Sandbox whose
-access or reach could not be read reads no Sealed row. The data gate only logs
+nothing. A Sandbox's is its isolation class and its reach. Its reach is the
+Tasks it runs and every Task they created: the Tasks it writes, and, to post a
+message, also each Task that created them. It reads the Tasks its owner's
+audience admits within its isolation: a Trusted Sandbox the Trusted ones, a
+Sealed one those Sealed on its profile, one of unknown isolation none past its
+reach. It reads a record by its **Isolation label**: a Trusted one always, a
+Sealed one only from a Sandbox Sealed on the same profile, whoever wrote it,
+and an unresolved one never. A Sandbox whose access could not be read reads no
+Sealed row. The data gate only logs
 for now (`gate = "data"`).
 _Avoid_: permission level, access level
 

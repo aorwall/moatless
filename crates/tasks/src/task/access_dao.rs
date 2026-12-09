@@ -118,12 +118,9 @@ impl PgTaskDao {
             .bind(&ctx.user_id)
             .bind(ctx.clearance.enforced_reach());
         if grant.broad() {
-            query = query.bind(ctx.clearance.enforced_breadth());
+            query = query.bind(ctx.clearance.enforced_isolation());
         }
         let row = query.fetch_optional(&self.pool).await?;
-        if row.is_some() {
-            moatless_core::clearance::log_unreached(ctx, "task", &[task_id]);
-        }
         row.map(Task::try_from).transpose()
     }
 
@@ -148,12 +145,9 @@ impl PgTaskDao {
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
             .bind(ctx.clearance.enforced_reach())
-            .bind(ctx.clearance.enforced_breadth())
+            .bind(ctx.clearance.enforced_isolation())
             .fetch_optional(&self.pool)
             .await?;
-        if row.is_some() {
-            moatless_core::clearance::log_unreached(ctx, "task", &[task_id]);
-        }
         Ok(row.map(|row| row.status))
     }
 }

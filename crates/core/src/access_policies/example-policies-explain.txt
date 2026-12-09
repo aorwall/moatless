@@ -2,12 +2,9 @@
 audience.read                team                                     admin
 audience.drive               owner                                    admin
 profiles                     default-user, nonprod, prod-observability admin
-sourceControl.repositories   workspace                                admin
 sourceControl.capabilities   pullRequests, push                       admin
 services                     grafana, grafana-prod, staging-auth      admin
 secrets                      task, team, user                         admin
-tasks.read                   tree                                     admin
-tasks.write                  tree                                     admin
 artifacts.visibility         team                                     admin
 feedback.read                true                                     admin
 memory                       loop, task                               admin
@@ -25,12 +22,9 @@ slack                        any on a Trusted profile, none on a Sealed one unse
 audience.read                team                                     member
 audience.drive               owner                                    member
 profiles                     default-user                             member
-sourceControl.repositories   workspace                                member
 sourceControl.capabilities   pullRequests, push                       member
 services                     grafana                                  member
 secrets                      task, team, user                         member
-tasks.read                   tree                                     member
-tasks.write                  tree                                     member
 artifacts.visibility         team                                     member
 feedback.read                false                                    member
 memory                       loop, task                               member
@@ -48,12 +42,9 @@ slack                        any on a Trusted profile, none on a Sealed one unse
 audience.read                team                                     observe
 audience.drive               owner                                    observe
 profiles                     prod-observability                       observe
-sourceControl.repositories   none                                     observe
 sourceControl.capabilities   none                                     observe
 services                     grafana-prod                             observe
 secrets                      none                                     observe
-tasks.read                   task                                     observe
-tasks.write                  task                                     observe
 artifacts.visibility         private                                  observe
 feedback.read                false                                    observe
 memory                       task                                     observe
@@ -71,12 +62,9 @@ slack                        alerts-major                             observe
 audience.read                team                                     reviewer
 audience.drive               owner                                    reviewer
 profiles                     unattended                               reviewer
-sourceControl.repositories   workspace                                reviewer
 sourceControl.capabilities   approve, pullRequests                    reviewer
 services                     grafana                                  reviewer
 secrets                      task, team, user                         reviewer
-tasks.read                   task                                     reviewer
-tasks.write                  task                                     reviewer
 artifacts.visibility         team                                     reviewer
 feedback.read                false                                    reviewer
 memory                       task                                     reviewer
@@ -94,12 +82,9 @@ slack                        any on a Trusted profile, none on a Sealed one unse
 audience.read                team                                     unattended
 audience.drive               owner                                    unattended
 profiles                     unattended                               unattended
-sourceControl.repositories   workspace                                unattended
 sourceControl.capabilities   pullRequests, push                       unattended
 services                     grafana                                  unattended
 secrets                      task, team, user                         unattended
-tasks.read                   tree                                     unattended
-tasks.write                  tree                                     unattended
 artifacts.visibility         team                                     unattended
 feedback.read                false                                    unattended
 memory                       loop, task                               unattended

@@ -757,7 +757,7 @@ impl TaskDao for PgTaskDao {
             .bind(filter.scope.is_admin)
             .bind(&filter.scope.user_id)
             .bind(filter.scope.clearance.enforced_reach())
-            .bind(filter.scope.clearance.enforced_breadth())
+            .bind(filter.scope.clearance.enforced_isolation())
             .bind(filter.status.map(TaskStatus::as_str))
             .bind(&filter.repository_id)
             .bind(&filter.created_by)
@@ -792,8 +792,6 @@ impl TaskDao for PgTaskDao {
                 )
             })?);
         }
-        let ids: Vec<&str> = tasks.iter().map(|t| t.task_id.as_str()).collect();
-        moatless_core::clearance::log_unreached(&filter.scope, "task_list", &ids);
 
         Ok((tasks, total))
     }

@@ -1,12 +1,11 @@
 //! PostgreSQL tests for a Sandbox's reach on the Task queries.
 
-use moatless_types::access_control::{
-    Breadth, Clearance, Isolation, SandboxClearance, ScopeContext,
-};
+use moatless_types::access_control::{Clearance, Isolation, SandboxClearance, ScopeContext};
+
 use sqlx::PgPool;
 
 use crate::task::dao::{TaskDao, store_over};
-use crate::task::models::{TaskFilter, TaskPatch, TaskStatus};
+use crate::task::models::{TaskFilter, TaskPatch, TaskStatus, Visibility};
 use crate::task::test_support::{
     find_task, list_tasks, make_task_row, patch_task, remove_task, seed_task, set_status_if_open,
 };
@@ -30,7 +29,6 @@ fn sandbox_reaching(reach: &[&str], enforced: bool) -> ScopeContext {
             profile: "prod".to_string(),
         },
         reach: Some(reach.iter().map(|t| (*t).to_string()).collect()),
-        breadth: moatless_types::access_control::Breadth::Reach,
         feedback_read: false,
         enforced,
     }))
@@ -78,7 +76,7 @@ async fn a_log_only_clearance_and_a_person_list_every_owned_task(pool: PgPool) {
 }
 
 #[sqlx::test]
-async fn an_enforced_clearance_reads_no_task_beyond_its_reach(pool: PgPool) {
+async fn an_enforced_clearance_reads_no_uncompiled_task_beyond_its_reach(pool: PgPool) {
     seed(&pool).await;
     let ctx = sealed_sandbox(true);
     assert!(
@@ -188,32 +186,37 @@ async fn a_tree_reaches_every_task_the_sandbox_created_and_a_task_reach_none(poo
     );
 }
 
-/// `ws-a` holds `task-own`, `task-peer` (Trusted), `task-prod` (Sealed on
-/// `prod`) and `task-uncompiled`; `ws-b` holds `task-far` (Trusted). Every
-/// one is [`OWNER`]'s.
-async fn seed_workspaces(pool: &PgPool) {
+const OTHER: &str = "user-2";
+
+/// `task-own` is [`OWNER`]'s; every other Task is [`OTHER`]'s and visible to
+/// the team, but `task-private`. `task-prod` and `task-staging` are Sealed on
+/// those profiles, `task-uncompiled` has no access, and the rest are Trusted.
+async fn seed_isolations(pool: &PgPool) {
     use moatless_access::{Profile, TaskAccess};
     let trusted = TaskAccess::open().to_stored();
-    let prod = TaskAccess::of_profile(Some(Profile {
-        name: "prod",
-        sealed: true,
-        services: false,
-        source_control: &[],
-    }))
-    .to_stored();
-    for (task_id, workspace, access) in [
-        ("task-own", "ws-a", Some(&trusted)),
-        ("task-peer", "ws-a", Some(&trusted)),
-        ("task-prod", "ws-a", Some(&prod)),
-        ("task-uncompiled", "ws-a", None),
-        ("task-far", "ws-b", Some(&trusted)),
+    let sealed = |name| {
+        TaskAccess::of_profile(Some(Profile {
+            name,
+            sealed: true,
+            services: false,
+            source_control: &[],
+        }))
+        .to_stored()
+    };
+    let (prod, staging) = (sealed("prod"), sealed("staging"));
+    for (task_id, owner, visibility, access) in [
+        ("task-own", OWNER, Visibility::Private, Some(&trusted)),
+        ("task-team", OTHER, Visibility::Public, Some(&trusted)),
+        ("task-private", OTHER, Visibility::Private, Some(&trusted)),
+        ("task-prod", OTHER, Visibility::Public, Some(&prod)),
+        ("task-staging", OTHER, Visibility::Public, Some(&staging)),
+        ("task-uncompiled", OTHER, Visibility::Public, None),
     ] {
-        seed_task(pool, &make_task_row(task_id, OWNER))
-            .await
-            .unwrap();
-        sqlx::query("UPDATE tasks SET workspace_id = $2, access = $3 WHERE task_id = $1")
+        let mut row = make_task_row(task_id, owner);
+        row.visibility = visibility;
+        seed_task(pool, &row).await.unwrap();
+        sqlx::query("UPDATE tasks SET access = $2 WHERE task_id = $1")
             .bind(task_id)
-            .bind(workspace)
             .bind(access)
             .execute(pool)
             .await
@@ -221,60 +224,61 @@ async fn seed_workspaces(pool: &PgPool) {
     }
 }
 
-/// The owner's enforced Sandbox on `task-own`, isolated as `isolation`, with
-/// `breadth`.
-fn broad_sandbox(isolation: Isolation, breadth: Breadth) -> ScopeContext {
+/// [`OWNER`]'s enforced Sandbox on `task-own`, isolated as `isolation`.
+fn isolated_sandbox(isolation: Isolation) -> ScopeContext {
     ScopeContext::user(OWNER).with_clearance(Clearance::Sandbox(SandboxClearance {
         sandbox_id: "task-own".to_string(),
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-own".to_string()])),
-        breadth,
         feedback_read: false,
         enforced: true,
     }))
 }
 
 #[sqlx::test]
-async fn a_breadth_reads_its_workspaces_or_every_task_its_isolation_reads(pool: PgPool) {
-    seed_workspaces(&pool).await;
-    let workspace = Breadth::Workspace("ws-a".to_string());
-    assert_eq!(
-        listed(&pool, broad_sandbox(Isolation::Trusted, workspace.clone())).await,
-        ["task-own", "task-peer"]
-    );
-    assert_eq!(
-        listed(&pool, broad_sandbox(Isolation::Trusted, Breadth::Any)).await,
-        ["task-far", "task-own", "task-peer"]
-    );
+async fn a_sandbox_reads_what_its_owner_sees_within_its_isolation(pool: PgPool) {
+    seed_isolations(&pool).await;
     let prod = Isolation::Sealed {
         profile: "prod".to_string(),
     };
-    assert_eq!(
-        listed(&pool, broad_sandbox(prod.clone(), workspace)).await,
-        ["task-own", "task-peer", "task-prod"]
-    );
-    let ctx = broad_sandbox(Isolation::Trusted, Breadth::Any);
-    assert!(find_task(&pool, "task-far", &ctx).await.unwrap().is_some());
-    assert!(find_task(&pool, "task-prod", &ctx).await.unwrap().is_none());
-    let status = store_over(&pool)
-        .find_readable_status("task-far", &ctx)
-        .await
-        .unwrap();
-    assert!(status.is_some());
+    for (isolation, read) in [
+        (Isolation::Trusted, &["task-own", "task-team"][..]),
+        (prod, &["task-own", "task-prod"][..]),
+        (Isolation::Unknown, &["task-own"][..]),
+    ] {
+        let ctx = isolated_sandbox(isolation.clone());
+        assert_eq!(listed(&pool, ctx.clone()).await, read, "{isolation:?}");
+        for task_id in [
+            "task-team",
+            "task-private",
+            "task-prod",
+            "task-staging",
+            "task-uncompiled",
+        ] {
+            let found = find_task(&pool, task_id, &ctx).await.unwrap().is_some();
+            let status = store_over(&pool)
+                .find_readable_status(task_id, &ctx)
+                .await
+                .unwrap();
+            let admitted = read.contains(&task_id);
+            assert_eq!(found, admitted, "{task_id} as {isolation:?}");
+            assert_eq!(status.is_some(), admitted, "{task_id} as {isolation:?}");
+        }
+    }
 }
 
 #[sqlx::test]
-async fn a_breadth_widens_no_write(pool: PgPool) {
-    seed_workspaces(&pool).await;
-    let ctx = broad_sandbox(Isolation::Trusted, Breadth::Any);
+async fn reading_past_the_reach_widens_no_write(pool: PgPool) {
+    seed_isolations(&pool).await;
+    let ctx = isolated_sandbox(Isolation::Trusted);
     let rename = TaskPatch {
         name: Some("renamed".to_string()),
         ..TaskPatch::default()
     };
-    assert!(!patch_task(&pool, "task-peer", &rename, &ctx).await.unwrap());
+    assert!(!patch_task(&pool, "task-team", &rename, &ctx).await.unwrap());
     assert!(
         store_over(&pool)
-            .find_written_by_id("task-peer", &ctx)
+            .find_written_by_id("task-team", &ctx)
             .await
             .unwrap()
             .is_none()

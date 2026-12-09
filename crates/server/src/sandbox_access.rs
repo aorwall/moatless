@@ -36,6 +36,22 @@ pub(crate) struct SandboxAccesses {
 }
 
 impl SandboxAccesses {
+    /// The Workspace the Sandbox `sandbox_id` runs in, cached.
+    async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError> {
+        if let Some(workspace_id) = self.workspace_of.get(sandbox_id).await {
+            return Ok(workspace_id);
+        }
+        let workspace_id = self
+            .sandboxes
+            .workspace_id(sandbox_id)
+            .await?
+            .ok_or_else(|| SandboxAccessError::NoSandbox(sandbox_id.to_string()))?;
+        self.workspace_of
+            .insert(sandbox_id.to_string(), workspace_id.clone())
+            .await;
+        Ok(workspace_id)
+    }
+
     /// Every Sandbox's access, which its clearance reads in any deployment;
     /// [`Self::gated`] narrows it to the proxies' and REST gates.
     pub(crate) fn new(
@@ -161,21 +177,6 @@ impl SandboxAccessReader for SandboxAccesses {
         }
         let workspace_id = self.workspace(sandbox_id).await?;
         Ok(self.of_workspace(&workspace_id).await?)
-    }
-
-    async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError> {
-        if let Some(workspace_id) = self.workspace_of.get(sandbox_id).await {
-            return Ok(workspace_id);
-        }
-        let workspace_id = self
-            .sandboxes
-            .workspace_id(sandbox_id)
-            .await?
-            .ok_or_else(|| SandboxAccessError::NoSandbox(sandbox_id.to_string()))?;
-        self.workspace_of
-            .insert(sandbox_id.to_string(), workspace_id.clone())
-            .await;
-        Ok(workspace_id)
     }
 
     async fn members(

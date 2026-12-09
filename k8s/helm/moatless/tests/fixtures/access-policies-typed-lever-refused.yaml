@@ -1,7 +1,7 @@
-# fail: at '/accessPolicies/policies/member/tasks': additional properties 'raed' not allowed
+# fail: at '/accessPolicies/policies/member/audience': additional properties 'raed' not allowed
 accessPolicies:
   policies:
-    member: {tasks: {raed: tree}}
+    member: {audience: {raed: team}}
 auth:
   users:
     - {identity: "github|1", policy: member}

@@ -154,7 +154,10 @@ fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
         .expect("explains");
     let profiles = rows.iter().find(|r| r.lever == "profiles").expect("row");
     assert_eq!(profiles.value, "prod-observability");
-    let read = rows.iter().find(|r| r.lever == "tasks.read").expect("row");
+    let read = rows
+        .iter()
+        .find(|r| r.lever == "audience.read")
+        .expect("row");
     assert_eq!(read.source, "unset: unrestricted");
 }
 

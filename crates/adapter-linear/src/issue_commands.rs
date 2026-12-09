@@ -36,10 +36,16 @@ use super::reference_resolution::*;
 // Issue: GET / CREATE / UPDATE
 // ---------------------------------------------------------------------------
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "the read receives its provider, binding, task and caller-identity \
+              dependencies separately, matching the handler that extracts them"
+)]
 pub(crate) async fn get_issue(
     linear: Option<Arc<LinearAdapter>>,
     identity: Arc<dyn ProviderIdentityLink>,
     task_bindings: Arc<Bindings>,
+    tasks: Arc<dyn moatless_ports::task::TaskReader>,
     caller: LinearCaller,
     ctx: moatless_types::access_control::ScopeContext,
     id: String,
@@ -51,7 +57,10 @@ pub(crate) async fn get_issue(
     let mut data = api.get_issue_with_comments(&id).await?;
     caller.issue(&data, false);
     let uuid = data.get("id").and_then(Value::as_str).unwrap_or_default();
-    if !caller.reads_bound_tasks(&ctx, &task_bindings, uuid).await {
+    if !caller
+        .reads_bound_tasks(&ctx, &task_bindings, tasks.as_ref(), uuid)
+        .await
+    {
         return Err(SharedAdapterError::NotFound(format!("Linear issue {id} not found")).into());
     }
     annotate_issue(identity.as_ref(), &mut data).await;

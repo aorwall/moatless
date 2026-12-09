@@ -148,7 +148,7 @@ async fn read(
         statuses,
         Enforced {
             reach: viewer.clearance.enforced_reach().is_some(),
-            breadth: viewer.clearance.enforced_breadth().is_some(),
+            isolation: viewer.clearance.enforced_isolation().is_some(),
         },
         task_ids.is_some(),
         browse,
@@ -177,16 +177,14 @@ async fn read(
         .await?;
     let rows = query.fetch_all(&mut *tx).await?;
     tx.commit().await?;
-    let ids: Vec<&str> = rows.iter().map(|t| t.task_id.as_str()).collect();
-    moatless_core::clearance::log_unreached(viewer, "task_listing", &ids);
     Ok(rows)
 }
 
-/// Which of a Sandbox's reach and breadth a listing's pick spells.
+/// Which of a Sandbox's reach and isolation a listing's pick spells.
 #[derive(Debug, Clone, Copy)]
 pub(super) struct Enforced {
     pub(super) reach: bool,
-    pub(super) breadth: bool,
+    pub(super) isolation: bool,
 }
 
 /// The SQL of [`read`]; [`bind`] fills its parameters in the order it
@@ -215,19 +213,19 @@ pub(super) fn statement(
         Enforced { reach: false, .. } => audience.sql().to_string(),
         Enforced {
             reach: true,
-            breadth: false,
+            isolation: false,
         } => {
             let at = audience.next_param();
             format!("{} AND t.task_id = ANY(${at}::text[])", audience.sql())
         }
         Enforced {
             reach: true,
-            breadth: true,
+            isolation: true,
         } => {
             let at = audience.next_param();
-            let breadth = moatless_core::db::access_control::breadth_filter("t.", at + 1);
+            let isolation = moatless_core::db::access_control::isolation_filter("t.", at + 1);
             format!(
-                "{} AND (t.task_id = ANY(${at}::text[]) OR {breadth})",
+                "{} AND (t.task_id = ANY(${at}::text[]) OR {isolation})",
                 audience.sql()
             )
         }
@@ -682,7 +680,7 @@ pub(super) fn bind<'q, O>(
         .bind(viewer.is_admin)
         .bind(&viewer.user_id)
         .bind(viewer.clearance.enforced_reach())
-        .bind(viewer.clearance.enforced_breadth())
+        .bind(viewer.clearance.enforced_isolation())
         .bind(&viewer.user_id)
         .bind(QUESTION_TOOL)
         .bind(PLAN_TOOL);

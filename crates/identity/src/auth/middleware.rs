@@ -946,10 +946,6 @@ mod tests {
                 _ => None,
             })
         }
-
-        async fn workspace(&self, sandbox_id: &str) -> Result<String, SandboxAccessError> {
-            Err(SandboxAccessError::NoSandbox(sandbox_id.to_string()))
-        }
     }
 
     #[tokio::test]
@@ -1013,10 +1009,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sealed_sandbox_drives_its_member_tasks_and_answers_only_their_messages() {
+    async fn a_sealed_sandbox_reads_past_its_members_and_answers_only_their_messages() {
         let decide = |method, path| refuses("sb-1", method, path, None);
         assert_eq!(decide(&Method::GET, "/api/v1/tasks/t1").await, Some(false));
-        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(true));
+        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(false));
+        assert_eq!(
+            decide(&Method::POST, "/api/v1/tasks/t9/cancel").await,
+            Some(true)
+        );
         assert_eq!(
             decide(&Method::POST, "/api/v1/messages/m-own/reply").await,
             Some(false)

@@ -11,12 +11,9 @@ pub enum LeverKey {
     AudienceRead,
     AudienceDrive,
     Profiles,
-    Repositories,
     Capabilities,
     Services,
     Secrets,
-    TasksRead,
-    TasksWrite,
     ArtifactVisibility,
     FeedbackRead,
     Memory,
@@ -47,8 +44,6 @@ enum Kind {
     Set(Option<&'static [&'static str]>),
     /// A number in `Unit`; two settings meet at the smaller.
     Limit(Unit),
-    /// `none`, `workspace`, a list of patterns, `registered` or `any`.
-    Repositories,
     /// A set of names or `any`, or [`Value::Unset`] when no policy sets it:
     /// the only kind an unmentioning closed policy leaves open, since the
     /// task's profile decides it.
@@ -79,16 +74,13 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 22] = [
+const KEYS: [LeverKey; 19] = [
     LeverKey::AudienceRead,
     LeverKey::AudienceDrive,
     LeverKey::Profiles,
-    LeverKey::Repositories,
     LeverKey::Capabilities,
     LeverKey::Services,
     LeverKey::Secrets,
-    LeverKey::TasksRead,
-    LeverKey::TasksWrite,
     LeverKey::ArtifactVisibility,
     LeverKey::FeedbackRead,
     LeverKey::Memory,
@@ -110,7 +102,7 @@ impl LeverKey {
         KEYS.into_iter()
     }
 
-    /// The key path a policy sets this lever with, such as `tasks.read`.
+    /// The key path a policy sets this lever with, such as `budget.cpu`.
     pub fn path(self) -> &'static str {
         self.def().path
     }
@@ -128,15 +120,10 @@ impl LeverKey {
     /// `access_policies` in the chart's `values.schema.json` mirrors these.
     fn def(self) -> Def {
         const OWNER_TEAM: Kind = Kind::Level(&["owner", "team"]);
-        const TASK_TREE: Kind = Kind::Level(&["task", "tree"]);
-        // A chain, so the lower of two settings reads only what both read:
-        // `workspace` and `any` each add to `tree`'s reach.
-        const TASK_READS: Kind = Kind::Level(&["task", "tree", "workspace", "any"]);
         match self {
             LeverKey::AudienceRead => def("audience.read", OWNER_TEAM),
             LeverKey::AudienceDrive => def("audience.drive", OWNER_TEAM),
             LeverKey::Profiles => def("profiles", Kind::Set(None)),
-            LeverKey::Repositories => def("sourceControl.repositories", Kind::Repositories),
             LeverKey::Capabilities => def(
                 "sourceControl.capabilities",
                 Kind::Set(Some(&[
@@ -150,8 +137,6 @@ impl LeverKey {
             ),
             LeverKey::Services => def("services", Kind::Set(None)),
             LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
-            LeverKey::TasksRead => def("tasks.read", TASK_READS),
-            LeverKey::TasksWrite => def("tasks.write", TASK_TREE),
             LeverKey::ArtifactVisibility => def(
                 "artifacts.visibility",
                 Kind::Level(&["none", "private", "team"]),
@@ -200,82 +185,6 @@ impl Names {
     }
 }
 
-/// The repositories a task reaches. `None` is the narrowest and `Any` the
-/// widest; `Registered` and `Patterns` are not ordered against each other.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub enum Repositories {
-    None,
-    Workspace,
-    /// The Workspace's own plus `host/owner/name` patterns, never empty. A
-    /// repository must match every list, since each came from a different
-    /// source, and with `registered` also be registered in the deployment.
-    Patterns {
-        lists: BTreeSet<BTreeSet<String>>,
-        registered: bool,
-    },
-    /// Every repository registered in the deployment.
-    Registered,
-    Any,
-}
-
-impl Repositories {
-    /// Commutative, idempotent, and exact: the result reaches a repository iff
-    /// both sides do.
-    fn meet(&self, other: &Repositories) -> Repositories {
-        use Repositories as R;
-        match (self, other) {
-            (R::None, _) | (_, R::None) => R::None,
-            (R::Workspace, _) | (_, R::Workspace) => R::Workspace,
-            (R::Any, x) | (x, R::Any) => x.clone(),
-            (R::Registered, R::Registered) => R::Registered,
-            (R::Registered, R::Patterns { lists, .. })
-            | (R::Patterns { lists, .. }, R::Registered) => R::Patterns {
-                lists: lists.clone(),
-                registered: true,
-            },
-            (
-                R::Patterns {
-                    lists: a,
-                    registered: m,
-                },
-                R::Patterns {
-                    lists: b,
-                    registered: n,
-                },
-            ) => R::Patterns {
-                lists: a.union(b).cloned().collect(),
-                registered: *m || *n,
-            },
-        }
-    }
-
-    /// A list that names `*/*/*` reaches every repository; an empty one only
-    /// the Workspace's own.
-    fn parse_patterns(items: &[Json]) -> Result<Repositories, String> {
-        let mut patterns = BTreeSet::new();
-        for item in items {
-            let Json::String(p) = item else {
-                return Err("lists something other than a host/owner/name pattern".to_string());
-            };
-            let segments: Vec<&str> = p.split('/').collect();
-            if segments.len() != 3 || segments.iter().any(|s| s.is_empty()) {
-                return Err(format!("`{p}` is not a host/owner/name pattern"));
-            }
-            if segments.iter().all(|s| *s == "*") {
-                return Ok(Repositories::Any);
-            }
-            patterns.insert(p.clone());
-        }
-        if patterns.is_empty() {
-            return Ok(Repositories::Workspace);
-        }
-        Ok(Repositories::Patterns {
-            lists: BTreeSet::from([patterns]),
-            registered: false,
-        })
-    }
-}
-
 /// One lever's setting.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Value {
@@ -284,7 +193,6 @@ pub enum Value {
     Set(Names),
     /// `None` is no limit.
     Limit(Option<u64>),
-    Repositories(Repositories),
     /// A [`Kind::Places`] lever no policy set: `any` on a Trusted profile.
     /// The widest setting, so it takes no part in this meet; a Sealed Task's
     /// is `compile::sealed_places` instead.
@@ -298,7 +206,6 @@ impl Value {
             Kind::Level(_) => Value::Level(0),
             Kind::Set(_) | Kind::Places => Value::Set(Names::Only(BTreeSet::new())),
             Kind::Limit(_) => Value::Limit(Some(0)),
-            Kind::Repositories => Value::Repositories(Repositories::None),
         }
     }
 
@@ -317,7 +224,6 @@ impl Value {
             Kind::Level(names) => Value::Level(u8::try_from(names.len() - 1).unwrap_or(0)),
             Kind::Set(_) => Value::Set(Names::Any),
             Kind::Limit(_) => Value::Limit(None),
-            Kind::Repositories => Value::Repositories(Repositories::Any),
             Kind::Places => Value::Unset,
         }
     }
@@ -332,7 +238,6 @@ impl Value {
                 (None, x) | (x, None) => *x,
                 (Some(a), Some(b)) => Some(*a.min(b)),
             }),
-            (Value::Repositories(a), Value::Repositories(b)) => Value::Repositories(a.meet(b)),
             // Two kinds never meet: every Value of one lever has its kind.
             (a, _) => a.clone(),
         }
@@ -379,22 +284,6 @@ impl Value {
                 Ok(Value::Set(Names::Only(names)))
             }
             Kind::Limit(unit) => parse_limit(unit, json).map(|n| Value::Limit(Some(n))),
-            Kind::Repositories => match json {
-                Json::String(word) => match word.as_str() {
-                    "none" => Ok(Repositories::None),
-                    "workspace" => Ok(Repositories::Workspace),
-                    "registered" => Ok(Repositories::Registered),
-                    "any" => Ok(Repositories::Any),
-                    other => Err(format!(
-                        "`{other}` is not none, workspace, registered, any or a list of patterns"
-                    )),
-                },
-                Json::Array(items) => Repositories::parse_patterns(items),
-                _ => {
-                    Err("is not none, workspace, registered, any or a list of patterns".to_string())
-                }
-            }
-            .map(Value::Repositories),
         }
     }
 
@@ -418,24 +307,6 @@ impl Value {
             (Value::Set(Names::Only(names)), _) => list(names),
             (Value::Limit(None), _) => "unlimited".to_string(),
             (Value::Limit(Some(n)), Kind::Limit(unit)) => show_limit(unit, *n),
-            (Value::Repositories(r), _) => match r {
-                Repositories::None => "none".to_string(),
-                Repositories::Workspace => "workspace".to_string(),
-                Repositories::Registered => "registered".to_string(),
-                Repositories::Any => "any".to_string(),
-                Repositories::Patterns { lists, registered } => {
-                    let shown = lists
-                        .iter()
-                        .map(|l| format!("workspace + {}", list(l)))
-                        .collect::<Vec<_>>()
-                        .join(" and ");
-                    if *registered {
-                        format!("{shown}, registered")
-                    } else {
-                        shown
-                    }
-                }
-            },
             _ => "?".to_string(),
         }
     }
@@ -574,8 +445,8 @@ impl Levers {
     }
 
     /// Every lever by path, in the stored encoding [`Levers::from_stored`]
-    /// reads: a level's name, `"any"` or a sorted list, a limit in its unit
-    /// (`null` unlimited), and repositories as a word or `{"patterns": …}`.
+    /// reads: a level's name, `"any"` or a sorted list, and a limit in its
+    /// unit (`null` unlimited).
     pub(crate) fn to_stored(&self) -> Json {
         Json::Object(
             LeverKey::all()
@@ -587,12 +458,13 @@ impl Levers {
     /// Read [`Levers::to_stored`]'s encoding back; a lever it lacks reads as
     /// [`Value::unmentioned`]. That grants nothing, except a place lever
     /// (`linear`, `slack`), which reads as unset: `any` on a Trusted Task.
+    /// A [`RETIRED`] path is skipped.
     pub(crate) fn from_stored(json: &Json) -> Result<Levers, String> {
         let Json::Object(map) = json else {
             return Err("stored levers are not a map".to_string());
         };
         let mut levers = Levers::narrowest();
-        for (path, value) in map {
+        for (path, value) in map.iter().filter(|(p, _)| !RETIRED.contains(&p.as_str())) {
             let key = LeverKey::at(path).ok_or_else(|| format!("`{path}` is not a lever"))?;
             let value = unstored(key, value).map_err(|e| format!("`{path}` {e}"))?;
             levers.set(key, value);
@@ -600,6 +472,11 @@ impl Levers {
         Ok(levers)
     }
 }
+
+/// Paths of removed levers that a stored access may still hold: every Task
+/// compiled before their removal, and those a replica predating it writes
+/// during a rollout. Refusing them would leave each such Task unreadable.
+const RETIRED: [&str; 3] = ["tasks.read", "tasks.write", "sourceControl.repositories"];
 
 fn stored(key: LeverKey, value: &Value) -> Json {
     let names = |n: &BTreeSet<String>| Json::Array(n.iter().cloned().map(Json::String).collect());
@@ -609,16 +486,6 @@ fn stored(key: LeverKey, value: &Value) -> Json {
         Value::Set(Names::Only(n)) => names(n),
         Value::Unset => Json::Null,
         Value::Limit(n) => n.map_or(Json::Null, Json::from),
-        Value::Repositories(r) => match r {
-            Repositories::Patterns { lists, registered } => serde_json::json!({
-                "patterns": lists.iter().map(names).collect::<Vec<_>>(),
-                "registered": registered,
-            }),
-            Repositories::None => Json::from("none"),
-            Repositories::Workspace => Json::from("workspace"),
-            Repositories::Registered => Json::from("registered"),
-            Repositories::Any => Json::from("any"),
-        },
     }
 }
 
@@ -654,24 +521,7 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
             .as_u64()
             .map(|n| Value::Limit(Some(n)))
             .ok_or("is not a count".to_string()),
-        (Kind::Repositories, Json::Object(o)) => match (o.get("patterns"), o.get("registered")) {
-            (Some(Json::Array(lists)), Some(Json::Bool(registered))) if !lists.is_empty() => lists
-                .iter()
-                .map(|l| {
-                    l.as_array()
-                        .ok_or("is not a list".to_string())
-                        .and_then(set)
-                })
-                .collect::<Result<_, _>>()
-                .map(|lists| {
-                    Value::Repositories(Repositories::Patterns {
-                        lists,
-                        registered: *registered,
-                    })
-                }),
-            _ => Err("is not patterns with `registered`".to_string()),
-        },
-        (Kind::Level(_) | Kind::Repositories, Json::String(_)) => Value::parse(key, json),
+        (Kind::Level(_), Json::String(_)) => Value::parse(key, json),
         _ => Err("is not a stored setting".to_string()),
     }
 }
@@ -698,15 +548,10 @@ mod tests {
 
     #[test]
     fn a_level_meets_at_the_lower_and_a_set_at_the_intersection() {
-        let task = parse(LeverKey::TasksRead, json!("task"));
-        let tree = parse(LeverKey::TasksRead, json!("tree"));
-        assert_eq!(tree.meet(&task), task);
-        let workspace = parse(LeverKey::TasksRead, json!("workspace"));
-        let any = parse(LeverKey::TasksRead, json!("any"));
-        assert_eq!(any.meet(&workspace), workspace);
-        assert_eq!(workspace.meet(&tree), tree);
-        assert_eq!(Value::widest(LeverKey::TasksRead), any);
-        assert!(Value::parse(LeverKey::TasksWrite, &json!("workspace")).is_err());
+        let owner = parse(LeverKey::AudienceRead, json!("owner"));
+        let team = parse(LeverKey::AudienceRead, json!("team"));
+        assert_eq!(team.meet(&owner), owner);
+        assert_eq!(Value::widest(LeverKey::AudienceRead), team);
         let a = parse(LeverKey::Services, json!(["grafana", "auth"]));
         let b = parse(LeverKey::Services, json!(["grafana"]));
         assert_eq!(a.meet(&b), b);
@@ -727,75 +572,13 @@ mod tests {
         assert_eq!(spend.display(LeverKey::SpendUsd), "$12.50");
     }
 
-    fn repositories(raw: Json) -> Value {
-        parse(LeverKey::Repositories, raw)
-    }
-
-    #[test]
-    fn two_pattern_lists_meet_as_both_whatever_the_order() {
-        let a = repositories(json!(["github.com/acme/*"]));
-        let b = repositories(json!(["github.com/acme/api"]));
-        let Value::Repositories(Repositories::Patterns { lists, registered }) = a.meet(&b) else {
-            panic!("two lists meet as lists");
-        };
-        assert_eq!(lists.len(), 2);
-        assert!(!registered);
-        assert_eq!(a.meet(&b), b.meet(&a));
-        assert_eq!(a.meet(&b).meet(&a), a.meet(&b));
-        let workspace = repositories(json!("workspace"));
-        assert_eq!(a.meet(&workspace), workspace);
-        assert_eq!(repositories(json!("any")).meet(&a), a);
-    }
-
-    #[test]
-    fn registered_and_patterns_meet_narrower_than_either() {
-        let a = repositories(json!(["github.com/acme/*"]));
-        let registered = repositories(json!("registered"));
-        let met = a.meet(&registered);
-        assert_ne!(met, a);
-        assert_ne!(met, registered);
-        assert_eq!(met.meet(&a), met);
-        assert_eq!(met.meet(&registered), met);
-        assert_eq!(
-            met.display(LeverKey::Repositories),
-            "workspace + github.com/acme/*, registered"
-        );
-    }
-
-    #[test]
-    fn a_pattern_with_an_empty_segment_is_refused_and_one_of_wildcards_is_any() {
-        for raw in [
-            json!(["github.com//api"]),
-            json!(["/acme/api"]),
-            json!(["github.com/acme/"]),
-        ] {
-            assert!(Value::parse(LeverKey::Repositories, &raw).is_err(), "{raw}");
-        }
-        assert_eq!(repositories(json!(["*/*/*"])), repositories(json!("any")));
-        assert_eq!(repositories(json!([])), repositories(json!("workspace")));
-    }
-
     /// Settings of every kind, to check the meet's laws on.
     fn samples(key: LeverKey) -> Vec<Value> {
         let raws: Vec<Json> = match key {
-            LeverKey::Repositories => vec![
-                json!("none"),
-                json!("workspace"),
-                json!(["github.com/acme/*"]),
-                json!(["github.com/acme/api", "github.com/acme/web"]),
-                json!(["github.com/other/*"]),
-                json!("registered"),
-                json!("any"),
-            ],
             LeverKey::Services => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
             LeverKey::Memory => vec![json!([]), json!(["task"]), json!(["task", "loop"])],
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
-            LeverKey::TasksRead => vec![
-                json!("task"),
-                json!("tree"),
-                json!("workspace"),
-                json!("any"),
-            ],
+            LeverKey::AudienceRead => vec![json!("owner"), json!("team")],
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
@@ -813,14 +596,7 @@ mod tests {
     #[test]
     fn every_sample_setting_reads_back_from_its_stored_form() {
         for key in LeverKey::all() {
-            let mut values = samples(key);
-            if key == LeverKey::Repositories {
-                values.push(
-                    repositories(json!(["github.com/acme/*"]))
-                        .meet(&repositories(json!("registered"))),
-                );
-            }
-            for value in values {
+            for value in samples(key) {
                 assert_eq!(unstored(key, &stored(key, &value)), Ok(value), "{key:?}");
             }
         }
@@ -883,9 +659,8 @@ mod tests {
     #[test]
     fn a_value_outside_a_levers_names_is_refused() {
         assert!(Value::parse(LeverKey::Secrets, &json!("plain")).is_err());
-        assert!(Value::parse(LeverKey::TasksRead, &json!("driver")).is_err());
+        assert!(Value::parse(LeverKey::AudienceRead, &json!("driver")).is_err());
         assert!(Value::parse(LeverKey::Memory, &json!(["team"])).is_err());
-        assert!(Value::parse(LeverKey::Repositories, &json!(["acme"])).is_err());
         assert!(Value::parse(LeverKey::DelegateDepth, &json!(-1)).is_err());
         assert!(Value::parse(LeverKey::Cpu, &json!("four")).is_err());
     }
@@ -919,15 +694,27 @@ mod tests {
             parse(LeverKey::Services, json!(["grafana"])),
         );
         levers.set(LeverKey::Cpu, parse(LeverKey::Cpu, json!("500m")));
-        levers.set(
-            LeverKey::Repositories,
-            parse(LeverKey::Repositories, json!(["github.com/example/*"])),
-        );
         let stored = levers.to_stored();
         assert_eq!(stored["budget.cpu"], json!(500));
         assert_eq!(stored["services"], json!(["grafana"]));
         assert_eq!(Levers::from_stored(&stored), Ok(levers));
         let narrowest = Levers::from_stored(&json!({})).expect("empty map");
         assert_eq!(narrowest, Levers::narrowest());
+    }
+
+    #[test]
+    fn a_removed_levers_stored_path_is_skipped_and_any_other_unknown_one_refused() {
+        let stored = json!({
+            "tasks.read": "any",
+            "tasks.write": "tree",
+            "sourceControl.repositories": {"patterns": [["github.com/a/*"]], "registered": true},
+            "services": ["grafana"],
+        });
+        let levers = Levers::from_stored(&stored).expect("reads");
+        assert_eq!(
+            levers.get(LeverKey::Services),
+            &parse(LeverKey::Services, json!(["grafana"]))
+        );
+        assert!(Levers::from_stored(&json!({"tasks.drive": "tree"})).is_err());
     }
 }

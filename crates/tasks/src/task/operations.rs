@@ -574,12 +574,11 @@ mod tests {
 
     /// A Sandbox on `child`, isolated as `isolation`, reaching only `child`.
     fn child_sandbox(isolation: moatless_types::access_control::Isolation) -> ScopeContext {
-        use moatless_types::access_control::{Breadth, Clearance, SandboxClearance};
+        use moatless_types::access_control::{Clearance, SandboxClearance};
         ScopeContext::user("u-1").with_clearance(Clearance::Sandbox(SandboxClearance {
             sandbox_id: "child".to_string(),
             isolation,
             reach: Some(Arc::from(vec!["child".to_string()])),
-            breadth: Breadth::Reach,
             feedback_read: false,
             enforced: true,
         }))

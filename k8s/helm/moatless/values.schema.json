@@ -90,7 +90,7 @@
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
     "accessPolicy": {
-      "description": "One Access policy's thirteen keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "description": "One Access policy's twelve keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -107,12 +107,6 @@
           "type": "object",
           "additionalProperties": false,
           "properties": {
-            "repositories": {
-              "oneOf": [
-                { "enum": ["none", "workspace", "registered", "any"] },
-                { "type": "array", "items": { "type": "string", "pattern": "^[^/]+/[^/]+/[^/]+$" } }
-              ]
-            },
             "capabilities": {
               "type": "array",
               "items": { "enum": ["push", "pullRequests", "approve", "merge", "pushTags", "pushDefaultBranch"] }
@@ -134,14 +128,6 @@
         "slack": {
           "description": "Slack channel names a Task posts new messages to, or `any`; replies in its bound thread need none. Left out: any on a Trusted profile, none on a Sealed one.",
           "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
-        },
-        "tasks": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "read": { "enum": ["task", "tree", "workspace", "any"] },
-            "write": { "enum": ["task", "tree"] }
-          }
         },
         "artifacts": {
           "type": "object",
