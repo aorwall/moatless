@@ -490,6 +490,41 @@ jobs:
         if: env.GH_TOKEN != ''
         run: ./.github/scripts/check-playwright-pins.sh
 
+  # The same check on `main`, with an App token rather than `E2E_GITHUB_PAT`:
+  # `gitops-app` admits no PR ref. `publish-prerelease` waits on it, so an image
+  # that drops a build a consumer resolves is never pushed from a `main` push.
+  playwright-pins-main:
+    name: Playwright pin drift (main)
+    if: >-
+      github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      vars.PLAYWRIGHT_EXTRA_CONSUMERS != ''
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    environment:
+      name: gitops-app
+      deployment: false
+    permissions:
+      contents: read
+      id-token: write # gitops-app-token reads the App key from AWS
+    env:
+      PLAYWRIGHT_EXTRA_CONSUMERS: ${{ vars.PLAYWRIGHT_EXTRA_CONSUMERS }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - name: Name the consumer repositories
+        id: consumers
+        run: |
+          echo "repos=$(jq -r 'map(.repo | split("/") | last) | unique | join(",")' <<<"$PLAYWRIGHT_EXTRA_CONSUMERS")" >> "$GITHUB_OUTPUT"
+      - name: Generate App token
+        id: app-token
+        uses: soaplabs/soap-platform-ci/actions/gitops-app-token@main
+        with:
+          owner: ${{ github.repository_owner }}
+          repositories: ${{ steps.consumers.outputs.repos }}
+          permission-contents: read
+      - name: Compare the Playwright pins with the lockfiles that decide them
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+        run: ./.github/scripts/check-playwright-pins.sh
+
   helm-render:
     name: Helm chart render
     needs: detect-changes
@@ -1798,11 +1833,12 @@ jobs:
   # `vars.PRERELEASE_ROLE_ARN`. Docker Hub gets only `v*` releases.
   publish-prerelease:
     name: Push prerelease sandbox images
-    needs: [detect-changes, build-rust]
+    needs: [detect-changes, build-rust, playwright-pins-main]
     if: >-
       !cancelled() && ! inputs.prune_rust_caches_dry_run &&
       vars.PRERELEASE_REGISTRY != '' &&
       needs.build-rust.result == 'success' &&
+      needs.playwright-pins-main.result != 'failure' &&
       ((github.event_name == 'push' && github.ref == 'refs/heads/main') ||
        (github.event_name == 'workflow_dispatch' && !startsWith(github.ref, 'refs/tags/'))) &&
       (github.event_name == 'workflow_dispatch' ||

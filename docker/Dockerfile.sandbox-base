@@ -408,7 +408,7 @@ ARG PLAYWRIGHT_VERSION=1.65.1
 # headless shell only. Renovate's `Playwright` group moves consumers a week
 # after this image, so a bump keeps the previous floor here until they follow.
 # CI's `playwright-pins` job fails on a missing build and warns on an unused one.
-ARG PLAYWRIGHT_COMPAT_VERSIONS=""
+ARG PLAYWRIGHT_COMPAT_VERSIONS="1.65.0"
 # Drives `playwright-cli`; `1.62.0` added the `cli` subcommand it calls.
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_CLI_VERSION=1.65.1
