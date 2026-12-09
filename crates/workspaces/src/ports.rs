@@ -1,8 +1,8 @@
 //! Workspace implementations of cross-crate capabilities.
 //!
 //! `WorkspaceProjection` folds what a Sandbox plan reads — the catalog's
-//! Workspace and placements, the placed repositories and the plugin
-//! activations — into the projection the port publishes.
+//! Workspace and placements, the placed repositories and the skill set
+//! it delivers — into the projection the port publishes.
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -26,7 +26,6 @@ use crate::workspace::catalog::{CatalogWorkspace, WorkspaceCatalog};
 use crate::workspace::credentials::WorkspaceCredentialService;
 use crate::workspace::dao::WorkspaceDao;
 use crate::workspace::models::Workspace;
-use moatless_workspace_types::config::DeclaredPlugins;
 
 /// The catalog, repository and plugin stores behind the `WorkspaceResolver`
 /// port.
@@ -54,32 +53,26 @@ impl WorkspaceProjection {
         }
     }
 
-    /// The registered plugins `declared` names, or without it those a
-    /// declared record for everyone or for `user_id` names.
+    /// The registered plugins `workspace_id`'s skill set or `user_id`'s own
+    /// `skills` names.
     async fn activated_plugins(
         &self,
         user_id: Uuid,
-        declared: Option<&DeclaredPlugins>,
+        workspace_id: &str,
     ) -> Result<Vec<Plugin>, StoreError> {
         let store = self.plugins.store();
         let registered = store
             .list_all()
             .await
             .map_err(|e| StoreError::with_source("list plugins", e))?;
-        if let Some(declared) = declared {
-            return Ok(registered
-                .into_iter()
-                .filter(|p| declared.contains_key(&p.name))
-                .collect());
-        }
         let catalog = self.plugins.catalog();
-        let personal = catalog.personal_plugin_records(user_id);
+        let personal = catalog.personal_skills(user_id);
+        let named = catalog
+            .skill_set(Some(workspace_id))
+            .named_plugins(personal.as_deref());
         Ok(registered
             .into_iter()
-            .filter(|p| {
-                catalog.everyone_plugin_records().contains_key(&p.name)
-                    || personal.as_ref().is_some_and(|r| r.contains_key(&p.name))
-            })
+            .filter(|p| named.contains(&p.name))
             .collect())
     }
 }
@@ -157,18 +150,17 @@ impl WorkspaceResolver for WorkspaceProjection {
         // stale snapshot deletes the skills upstream added since. Only plugins
         // a record here names; with no run-as identity there is no credential
         // to read a private plugin as.
-        let declared = self.workspaces.declared_plugins(workspace_id);
         if let (Some(sync), Some(user_id)) = (&self.plugin_sync, user_id) {
             sync.sync_live(
                 &Actor::of(user_id.to_string()).on_workspace(Some(workspace_id)),
-                &self.activated_plugins(user_id, declared.as_ref()).await?,
+                &self.activated_plugins(user_id, workspace_id).await?,
             )
             .await;
         }
         let (picked, removed) =
-            activation::resolve_with_deselected_for(&self.plugins, user_id, declared.as_ref())
+            activation::resolve_with_deselected_for(&self.plugins, user_id, Some(workspace_id))
                 .await
-                .map_err(|e| StoreError::with_source("resolve plugin activations", e))?;
+                .map_err(|e| StoreError::with_source("resolve plugin skills", e))?;
         Ok(PluginDeliveries {
             picked: picked
                 .into_iter()

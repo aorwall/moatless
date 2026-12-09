@@ -80,7 +80,7 @@ pub(crate) async fn frontload_skills(config: &Config, skills: &[String], prompt:
     out
 }
 
-/// The turn's own skills, behind the ones an activation record asked to
+/// The turn's own skills, behind the ones the skill set asked to
 /// frontload everywhere.
 ///
 /// The standing skills lead: what somebody picked for this turn belongs closest

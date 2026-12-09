@@ -16,11 +16,9 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
-  ActivationResponse,
   EffectivePluginResponse,
   ErrorBody,
   ListEffectivePluginsParams,
-  ListPluginActivationsParams,
   PluginResponse,
   PluginSkillResponse
 } from '../model';
@@ -176,9 +174,9 @@ export const getListEffectivePluginsUrl = (params?: ListEffectivePluginsParams,)
 /**
  * The same read whoever it's asked about, so an administrator sees what a bot
  * user's records add up to for the bot, not for themselves.
- * @summary What one person actually gets: global defaults and their own records
-resolved against each other, or when `workspaceId` names a Workspace that
-declares `plugins`, exactly those.
+ * @summary What one person actually gets: the Workspace's skill set (with no
+`workspaceId`, `workspaceDefaults.skills`) and their own `skills` resolved
+against each other.
  */
 export const listEffectivePlugins = async (params?: ListEffectivePluginsParams, options?: Parameters<typeof customInstance>[1]): Promise<listEffectivePluginsResponse> => {
 
@@ -230,9 +228,9 @@ const {mutation: mutationOptions, request: requestOptions} = options ?
     export type ListEffectivePluginsMutationVariables = {params?: ListEffectivePluginsParams}
 
     /**
- * @summary What one person actually gets: global defaults and their own records
-resolved against each other, or when `workspaceId` names a Workspace that
-declares `plugins`, exactly those.
+ * @summary What one person actually gets: the Workspace's skill set (with no
+`workspaceId`, `workspaceDefaults.skills`) and their own `skills` resolved
+against each other.
  */
 export const useListEffectivePlugins = <TError = ErrorType<ErrorBody>,
     TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listEffectivePlugins>>, TError,ListEffectivePluginsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
@@ -243,121 +241,6 @@ export const useListEffectivePlugins = <TError = ErrorType<ErrorBody>,
         TContext
       > => {
       return useMutation(getListEffectivePluginsMutationOptions(options), queryClient);
-    }
-    export type listPluginActivationsResponse200 = {
-  data: ActivationResponse[]
-  status: 200
-}
-
-export type listPluginActivationsResponse403 = {
-  data: ErrorBody
-  status: 403
-}
-
-export type listPluginActivationsResponse404 = {
-  data: ErrorBody
-  status: 404
-}
-
-export type listPluginActivationsResponse500 = {
-  data: ErrorBody
-  status: 500
-}
-
-export type listPluginActivationsResponseSuccess = (listPluginActivationsResponse200) & {
-  headers: Headers;
-};
-export type listPluginActivationsResponseError = (listPluginActivationsResponse403 | listPluginActivationsResponse404 | listPluginActivationsResponse500) & {
-  headers: Headers;
-};
-
-export type listPluginActivationsResponse = (listPluginActivationsResponseSuccess | listPluginActivationsResponseError)
-
-export const getListPluginActivationsUrl = (id: string,
-    params?: ListPluginActivationsParams,) => {
-  const normalizedParams = new URLSearchParams();
-
-  Object.entries(params || {}).forEach(([key, value]) => {
-
-    if (value !== undefined) {
-      normalizedParams.append(key, value === null ? 'null' : String(value))
-    }
-  });
-
-  const stringifiedParams = normalizedParams.toString();
-
-  return stringifiedParams.length > 0 ? `/api/v1/plugins/${id}/activations?${stringifiedParams}` : `/api/v1/plugins/${id}/activations`
-}
-
-/**
- * Without it, "my own record turns it off" and "the default is already off"
- * look identical.
- * @summary The declared activation records that bear on one person for one plugin:
-everyone's and theirs. A Workspace's are its Helm entry's `plugins`.
- */
-export const listPluginActivations = async (id: string,
-    params?: ListPluginActivationsParams, options?: Parameters<typeof customInstance>[1]): Promise<listPluginActivationsResponse> => {
-
-  return customInstance<listPluginActivationsResponse>(getListPluginActivationsUrl(id,params),
-  {
-    ...options,
-    method: 'GET'
-
-
-  }
-);}
-
-
-
-
-
-export const getListPluginActivationsMutationKey = () => ['listPluginActivations'] as const;
-
-export const getListPluginActivationsMutationOptions = <TError = ErrorType<ErrorBody>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listPluginActivations>>, TError,ListPluginActivationsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
-): UseMutationOptions<Awaited<ReturnType<typeof listPluginActivations>>, TError,ListPluginActivationsMutationVariables, TContext> => {
-
-const mutationKey = getListPluginActivationsMutationKey();
-const {mutation: mutationOptions, request: requestOptions} = options ?
-      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
-      options
-      : {...options, mutation: {...options.mutation, mutationKey}}
-      : {mutation: { mutationKey, }, request: undefined};
-
-
-
-
-      const mutationFn: MutationFunction<Awaited<ReturnType<typeof listPluginActivations>>, ListPluginActivationsMutationVariables> = (props) => {
-          const {id,params} = props ?? {};
-
-          return  listPluginActivations(id,params,requestOptions)
-        }
-
-
-
-
-
-
-  return  { mutationFn, ...mutationOptions }}
-
-    export type ListPluginActivationsMutationResult = NonNullable<Awaited<ReturnType<typeof listPluginActivations>>>
-
-    export type ListPluginActivationsMutationError = ErrorType<ErrorBody>
-    export type ListPluginActivationsMutationVariables = {id: string;params?: ListPluginActivationsParams}
-
-    /**
- * @summary The declared activation records that bear on one person for one plugin:
-everyone's and theirs. A Workspace's are its Helm entry's `plugins`.
- */
-export const useListPluginActivations = <TError = ErrorType<ErrorBody>,
-    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof listPluginActivations>>, TError,ListPluginActivationsMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
- , queryClient?: QueryClient): UseMutationResult<
-        Awaited<ReturnType<typeof listPluginActivations>>,
-        TError,
-        ListPluginActivationsMutationVariables,
-        TContext
-      > => {
-      return useMutation(getListPluginActivationsMutationOptions(options), queryClient);
     }
     export type listPluginSkillsResponse200 = {
   data: PluginSkillResponse[]

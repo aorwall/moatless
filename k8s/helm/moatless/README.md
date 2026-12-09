@@ -182,7 +182,7 @@ helm install moatless ./k8s/helm/moatless -n moatless -f k8s/local/values-local.
 | `sandboxImage.repository` | Sandbox image repository | `aorwall/moatless-sandbox` |
 | `sandboxImage.tag` | Sandbox image tag | `latest` |
 | `sandboxImage.pullPolicy` | Sandbox image pull policy | `Always` |
-| `plugins.repositories` | Plugins (`{name, gitUrl}`) reconciled on every backend start: created, updated, or disabled when removed. Read-only to the admin API. An entry's `activation` and `skills` are its records for everyone; a person's are their `auth.users` entry's `plugins` | `[]` |
+| `plugins.repositories` | Plugins (`{name, gitUrl}`) reconciled on every backend start: created, updated, or disabled when removed. Read-only to the admin API. An entry only registers the plugin; `activation` or `skills` on it fails the start | `[]` |
 | `loops` | Loops to activate, `[{repo, loop, runAs}]`: `repo` the git URL of a global repository, `loop` the `.moatless/loops/<dir>` name, `runAs` a bot user's login (only bots run Loops; a person is refused). Each start and repository sync deactivates every unlisted Loop and deletes API-authored ones. Unset keeps stored activation; `[]` deactivates all | unset |
 
 ### Sign-in
@@ -208,8 +208,8 @@ startup, so a change applies after a redeploy.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `policy` (an `accessPolicies` policy name), `nodeSelector`, `githubPolicy` and `plugins` (the plugin skills its tasks get, replacing the defaults; see `docs/guides/workspaces-and-sandboxes.md`). An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
-| `workspaceDefaults` | The fields every derived default Workspace starts from | `{}` |
+| `workspaces` | Declared Workspaces. Each entry takes the Workspace fields plus `key`, `repos[].url`, `replacesDefault`, `owner` and `runAs` (`{identity: <sign-in key>}` or `{bot: {appKey: <key>}}`), `profile`, `policy` (an `accessPolicies` policy name), `nodeSelector`, `githubPolicy` and `skills` (by plugin, a list replacing `workspaceDefaults.skills` or `{add, remove, frontload}` changing it; see `docs/guides/workspaces-and-sandboxes.md`). An entry whose repository is not registered, or whose `owner` has no account, is left out with a warning | `[]` |
+| `workspaceDefaults` | The fields every derived default Workspace starts from. Its `skills`, a list of skill names by plugin, are the skills every Workspace starts from, declared ones too | `{}` |
 | `workspaceSync.githubOrgs` | GitHub organizations whose repositories are registered as global repositories every ten minutes; one the listing leaves out is soft-deleted only once GitHub confirms it archived, renamed, transferred or deleted | `[]` |
 | `workspaceSync.orgSyncUserId` | User whose GitHub credential lists the organizations; required with `githubOrgs` | `""` |
 

@@ -18,7 +18,7 @@ pub struct Plugin {
     pub synced_version: Option<String>,
     pub synced_at: Option<DateTime<Utc>>,
     /// Set while the plugin is no longer declared. A disabled
-    /// plugin resolves to no skills; its own skills and activations are kept.
+    /// plugin resolves to no skills; its own skills are kept.
     pub disabled_at: Option<DateTime<Utc>>,
     pub created_at: Option<DateTime<Utc>>,
     pub updated_at: Option<DateTime<Utc>>,

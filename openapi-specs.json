@@ -4573,7 +4573,7 @@
         "tags": [
           "plugins"
         ],
-        "summary": "What one person actually gets: global defaults and their own records\nresolved against each other, or when `workspaceId` names a Workspace that\ndeclares `plugins`, exactly those.",
+        "summary": "What one person actually gets: the Workspace's skill set (with no\n`workspaceId`, `workspaceDefaults.skills`) and their own `skills` resolved\nagainst each other.",
         "description": "The same read whoever it's asked about, so an administrator sees what a bot\nuser's records add up to for the bot, not for themselves.",
         "operationId": "list_effective_plugins",
         "parameters": [
@@ -4623,82 +4623,6 @@
           },
           "404": {
             "description": "No such workspace",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "500": {
-            "description": "Internal error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          }
-        }
-      }
-    },
-    "/api/v1/plugins/{id}/activations": {
-      "get": {
-        "tags": [
-          "plugins"
-        ],
-        "summary": "The declared activation records that bear on one person for one plugin:\neveryone's and theirs. A Workspace's are its Helm entry's `plugins`.",
-        "description": "Without it, \"my own record turns it off\" and \"the default is already off\"\nlook identical.",
-        "operationId": "list_plugin_activations",
-        "parameters": [
-          {
-            "name": "id",
-            "in": "path",
-            "description": "Plugin ID",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          },
-          {
-            "name": "userId",
-            "in": "query",
-            "description": "Whose records; omit for your own",
-            "required": false,
-            "schema": {
-              "type": "string",
-              "format": "uuid"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": "The records that apply to that person",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "type": "array",
-                  "items": {
-                    "$ref": "#/components/schemas/ActivationResponse"
-                  }
-                }
-              }
-            }
-          },
-          "403": {
-            "description": "Admin required for somebody else's records",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorBody"
-                }
-              }
-            }
-          },
-          "404": {
-            "description": "Not found",
             "content": {
               "application/json": {
                 "schema": {
@@ -9416,66 +9340,6 @@
   },
   "components": {
     "schemas": {
-      "ActivationReach": {
-        "type": "string",
-        "description": "Who an activation applies to: everyone, one person, or one Workspace.",
-        "enum": [
-          "everyone",
-          "personal",
-          "workspace"
-        ]
-      },
-      "ActivationResponse": {
-        "type": "object",
-        "description": "One declared activation record.",
-        "required": [
-          "pluginId",
-          "reach",
-          "enabled",
-          "always",
-          "frontload"
-        ],
-        "properties": {
-          "always": {
-            "type": "boolean",
-            "description": "Whether this record outranks every record that is not `always`."
-          },
-          "enabled": {
-            "type": "boolean"
-          },
-          "frontload": {
-            "type": "boolean",
-            "description": "Whether the skills this record decides frontload into every fresh agent\nsession."
-          },
-          "pluginId": {
-            "type": "string"
-          },
-          "reach": {
-            "$ref": "#/components/schemas/ActivationReach"
-          },
-          "skillName": {
-            "type": [
-              "string",
-              "null"
-            ]
-          },
-          "userId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "format": "uuid",
-            "description": "Whose record this is. Absent for the deployment-wide default."
-          },
-          "workspaceId": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Which Workspace's record this is. Absent for every other reach."
-          }
-        }
-      },
       "AdapterKind": {
         "type": "string",
         "description": "Canonical external adapter identifier.",

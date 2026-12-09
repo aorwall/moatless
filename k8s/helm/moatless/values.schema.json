@@ -383,14 +383,13 @@
         "defaultInstallationId": { "$comment": "Retired, as appId." }
       }
     },
-    "activationFlags": {
+    "skillChanges": {
       "type": "object",
       "additionalProperties": false,
-      "required": ["enabled"],
       "properties": {
-        "enabled": { "type": "boolean" },
-        "always": { "type": "boolean" },
-        "frontload": { "type": "boolean" }
+        "add": { "type": "array", "items": { "type": "string" } },
+        "remove": { "type": "array", "items": { "type": "string" } },
+        "frontload": { "type": "array", "items": { "type": "string" } }
       }
     },
     "declaredUser": {
@@ -410,20 +409,10 @@
           "additionalProperties": { "$ref": "#/definitions/nonBlank" }
         },
         "passwordSecretRef": { "$ref": "#/definitions/namedSecretRef" },
-        "plugins": {
-          "description": "This user's own records by plugin name; every start makes their records for each named plugin exactly these.",
+        "skills": {
+          "description": "This user's changes to every Workspace's skills, by plugin name; `frontload` implies `add`.",
           "type": "object",
-          "additionalProperties": {
-            "type": "object",
-            "additionalProperties": false,
-            "properties": {
-              "activation": { "$ref": "#/definitions/activationFlags" },
-              "skills": {
-                "type": "object",
-                "additionalProperties": { "$ref": "#/definitions/activationFlags" }
-              }
-            }
-          }
+          "additionalProperties": { "$ref": "#/definitions/skillChanges" }
         },
         "policy": { "type": "string", "pattern": "^[a-z0-9-]+$" }
       },

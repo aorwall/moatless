@@ -1,7 +1,6 @@
 [
   {
     "name": "adspirer-mcp-plugin",
-    "gitUrl": "https://github.com/amekala/adspirer-mcp-plugin.git",
-    "activation": { "enabled": true }
+    "gitUrl": "https://github.com/amekala/adspirer-mcp-plugin.git"
   }
 ]

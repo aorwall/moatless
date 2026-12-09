@@ -59,18 +59,14 @@ pub struct WorkspaceConfig {
     /// open besides the zone's own `allowedHosts`.
     #[serde(default)]
     pub egress_hosts: Vec<String>,
-    /// The Plugin Skills its Tasks get, by plugin name, `"*"` meaning every
-    /// skill. Set, it replaces the global defaults there, and personal
-    /// records still apply on top of it.
-    pub plugins: Option<DeclaredPlugins>,
+    /// The Plugin Skills its Tasks get, by plugin name: a list replaces
+    /// [`WorkspaceDefaults::skills`] for that plugin, changes adjust it. Its
+    /// `remove` beats a person's `skills`; everything else here loses to them.
+    pub skills: Option<moatless_types::plugin::DeclaredWorkspaceSkills>,
     /// The Access policy every Task on it meets: a name under
     /// `accessPolicies.policies`.
     pub policy: Option<String>,
 }
-
-/// Skill names by plugin name, as [`WorkspaceConfig::plugins`] declares them.
-/// arch-allow(floor-type-admission): part of the `WorkspaceConfig` contract.
-pub type DeclaredPlugins = BTreeMap<String, Vec<String>>;
 
 /// Helm's `workspaceDefaults`: the run configuration of every default
 /// Workspace derived from a registered repository.
@@ -91,6 +87,8 @@ pub struct WorkspaceDefaults {
     pub default_effort: Option<String>,
     /// The [`WorkspaceConfig::policy`] of every derived default Workspace.
     pub policy: Option<String>,
+    /// The Plugin Skills every Workspace starts from, declared or derived.
+    pub skills: Option<moatless_types::plugin::DefaultSkills>,
 }
 
 impl WorkspaceDefaults {
@@ -171,7 +169,8 @@ mod tests {
             r#"{"key":"k","placeRepository":false}"#,
             r#"{"key":"k","repos":[{"url":"u","ref":"main"}]}"#,
             r#"{"key":"k","languageServers":["cobol"]}"#,
-            r#"{"key":"k","skills":{"enable":["p"]}}"#,
+            r#"{"key":"k","skills":{"p":{"enable":["x"]}}}"#,
+            r#"{"key":"k","plugins":{"p":["x"]}}"#,
         ] {
             assert!(
                 serde_json::from_str::<WorkspaceConfig>(unknown).is_err(),

@@ -2,13 +2,14 @@
  * Chain: Plugins E2E
  *
  * Verifies the full plugin flow: find the declared plugin, sync its skills, see
- * the deployment's default for everyone deliver it, then provision a sandbox
+ * the Workspace default deliver it, then provision a sandbox
  * and verify the agent has access to the plugin's skill.
  *
  * Uses: https://github.com/amekala/adspirer-mcp-plugin.git
  * Which contains skill: ad-campaign-best-practices. The backend declares it
  * through `PLUGIN_REPOSITORIES_JSON` (tests/shared/declared-plugins.json),
- * turned on for everyone; the chain skips on a backend that does not.
+ * and every Workspace gets it through `WORKSPACE_DEFAULTS_JSON`; the chain
+ * skips on a backend that does not declare it.
  *
  * Requires Claude authentication (CLAUDE_CODE_OAUTH_TOKEN or ANTHROPIC_API_KEY).
  *
@@ -72,14 +73,9 @@ test.describe('Chain: Plugins E2E', () => {
     progress(`Synced ${skills.length} skill(s)`)
   })
 
-  // --- PLUGIN-03: The declared default for everyone ------------------------
+  // --- PLUGIN-03: The declared Workspace default -------------------------
 
   test('PLUGIN-03: The default the deployment declares delivers it', async ({ api }) => {
-    const records = await api.listPluginActivations(pluginId)
-    expect(records).toHaveLength(1)
-    expect(records[0]!.reach).toBe('everyone')
-    expect(records[0]!.enabled).toBe(true)
-
     const effective = await api.listEffectivePlugins()
     const found = effective.find((p) => p.pluginId === pluginId)
     expect(found).toBeDefined()

@@ -16,7 +16,7 @@ use moatless_workspace_ports::RepositoryReader;
 
 use crate::plugin::archive::PluginArchives;
 use crate::plugin::dao::PgPluginDao;
-use crate::plugin::declared::DeclaredActivations;
+use crate::plugin::declared::DeclaredUserSkills;
 use crate::plugin::operations::Plugins;
 use crate::plugin::sync::PluginSyncService;
 use crate::ports::{RepositoryProjection, WorkspaceProjection};
@@ -44,12 +44,12 @@ pub fn repositories(db: DbPool) -> Arc<Repositories> {
 pub fn workspace_catalog(
     db: DbPool,
     declared: DeclaredWorkspaces,
-    activations: DeclaredActivations,
+    user_skills: DeclaredUserSkills,
     accounts: Arc<dyn AccountLookup>,
 ) -> Arc<WorkspaceCatalog> {
     Arc::new(WorkspaceCatalog::new(
         declared,
-        activations,
+        user_skills,
         Arc::new(PgRepositoryDao(db.clone())),
         accounts,
         Some(db),
@@ -62,7 +62,7 @@ pub fn workspace_catalog(
 pub fn workspace_catalog(
     db: DbPool,
     declared: DeclaredWorkspaces,
-    activations: DeclaredActivations,
+    user_skills: DeclaredUserSkills,
     accounts: Arc<dyn AccountLookup>,
 ) -> Arc<WorkspaceCatalog> {
     use std::collections::HashMap;
@@ -87,7 +87,7 @@ pub fn workspace_catalog(
         .or_insert_with(|| {
             Arc::new(WorkspaceCatalog::new(
                 declared,
-                activations,
+                user_skills,
                 Arc::new(PgRepositoryDao(db.clone())),
                 accounts,
                 Some(db),
@@ -113,7 +113,7 @@ pub fn test_catalog(db: DbPool) -> Arc<WorkspaceCatalog> {
     workspace_catalog(
         db,
         DeclaredWorkspaces::default(),
-        DeclaredActivations::default(),
+        DeclaredUserSkills::default(),
         Arc::new(NoAccounts),
     )
 }
@@ -133,7 +133,7 @@ impl AccountLookup for NoAccounts {
     }
 }
 
-/// The plugin and skill tables, with `catalog`'s declared activation records,
+/// The plugin and skill tables, with `catalog`'s declared skill sets,
 /// as a host and the plugin routes reach them.
 pub fn plugins(db: DbPool, catalog: Arc<WorkspaceCatalog>) -> Arc<Plugins> {
     Arc::new(Plugins::new(Arc::new(PgPluginDao(db)), catalog))
@@ -246,7 +246,7 @@ pub fn plugin_archives(
     Arc::new(PluginArchives::new(fetcher, git_host_tokens))
 }
 
-/// Skill discovery across a workspace and the plugins its activations name.
+/// Skill discovery across a workspace and the plugin skills it resolves to.
 pub fn skills(
     db: DbPool,
     catalog: Arc<WorkspaceCatalog>,

@@ -67,12 +67,10 @@ impl SkillService {
         }
     }
 
-    /// The merged, deduplicated skill list a caller gets in a repository.
-    ///
-    /// Repository skills plus plugin activations, workspace shadowing plugin
-    /// on a name clash; the plugin half is per-caller, and `workspace_id`
-    /// narrows it the same way. `caller`/`ctx` are both needed: activations
-    /// key by user id while reads are scoped.
+    /// The merged, deduplicated skill list a caller gets in a repository:
+    /// repository skills plus the caller's plugin skill set in `workspace_id`,
+    /// a repository skill shadowing a plugin one of its name. `caller`/`ctx`
+    /// are both needed: a person's skills key by user id while reads are scoped.
     pub async fn list_for_repository(
         &self,
         repository_id: &str,
@@ -126,7 +124,7 @@ impl SkillService {
         Ok(merged.into_iter().map(SkillResponse::from).collect())
     }
 
-    /// Whatever this caller's activation records give them in `workspace_id`,
+    /// Whatever this caller's skills resolve to in `workspace_id`,
     /// in stable order from the DAO, each plugin's skills with the names picked.
     async fn activated_plugin_skills(
         &self,
@@ -134,9 +132,8 @@ impl SkillService {
         caller: Uuid,
         workspace_id: Option<&str>,
     ) -> Result<Vec<(Vec<Skill>, Vec<String>)>, SkillError> {
-        let declared = workspace_id.and_then(|id| self.workspaces.declared_plugins(id));
         let resolved =
-            crate::plugin::activation::resolve_for(&self.plugins, Some(caller), declared.as_ref())
+            crate::plugin::activation::resolve_for(&self.plugins, Some(caller), workspace_id)
                 .await?;
         let mut from_plugins = Vec::with_capacity(resolved.len());
         for (plugin, picked) in resolved {

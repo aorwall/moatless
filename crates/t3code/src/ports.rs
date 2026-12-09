@@ -340,7 +340,7 @@ pub struct HarnessSlashCommand {
 /// The skills a Workspace's agent would load, in the order they are offered.
 ///
 /// A port because it reaches a git host: `.claude/skills` is fetched live, and
-/// the plugin half resolves this viewer's own activation records — the list is
+/// the plugin half resolves this viewer's own skill set — the list is
 /// per-viewer, not per-workspace.
 #[async_trait]
 pub trait SkillCatalog: Send + Sync {

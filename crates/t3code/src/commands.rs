@@ -43,7 +43,7 @@ pub struct CommandContext<'a> {
     /// The skills of the Workspace a turn runs in, for resolving the `$name`
     /// mentions the composer leaves in the prompt.
     pub skills: &'a dyn SkillCatalog,
-    /// The viewer, as the id plugin activation records are keyed by — see
+    /// The viewer, as the id a person's declared skills are keyed by — see
     /// [`SkillCatalog::list_for_workspace`].
     pub caller: Uuid,
 }

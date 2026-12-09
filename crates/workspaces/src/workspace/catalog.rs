@@ -21,10 +21,12 @@ use super::models::{
     CheckoutPlacementRow, ListedWorkspace, ScriptConfig, Workspace, WorkspaceKind, WorkspaceRepo,
     WorkspaceSource,
 };
-use crate::plugin::declared::{DeclaredActivations, RecordsByPlugin};
+use crate::plugin::activation::WorkspaceSkillSet;
+use crate::plugin::declared::DeclaredUserSkills;
 use crate::repository::dao::RepositoryDao;
 use crate::repository::models::Repository;
 use crate::repository::remote::normalize_remote_url;
+use moatless_types::plugin::{DefaultSkills, UserSkills};
 
 /// The `source_key` a derived default Workspace reports.
 const DEFAULT_KEY: &str = "default";
@@ -55,8 +57,8 @@ struct Snapshot {
     /// Each `replacesDefault` entry's replaced `ws_repo_` id to the entry's id.
     renamed: HashMap<String, String>,
     skipped: Vec<Skipped>,
-    /// Each declaring person's plugin records, by their account id.
-    personal_plugins: HashMap<uuid::Uuid, Arc<RecordsByPlugin>>,
+    /// Each declaring person's skill changes, by their account id.
+    personal_skills: HashMap<uuid::Uuid, Arc<UserSkills>>,
 }
 
 impl Snapshot {
@@ -109,7 +111,8 @@ impl AccountLookup for moatless_identity::ports::UserDirectory {
 /// and on every workspace sync tick so each replica converges.
 pub struct WorkspaceCatalog {
     declared: DeclaredWorkspaces,
-    activations: DeclaredActivations,
+    user_skills: DeclaredUserSkills,
+    default_skills: Arc<DefaultSkills>,
     repositories: Arc<dyn RepositoryDao>,
     users: Arc<dyn AccountLookup>,
     /// Where a changed project row is recorded for T3; `None` records none.
@@ -125,14 +128,15 @@ pub struct WorkspaceCatalog {
 impl WorkspaceCatalog {
     pub(crate) fn new(
         declared: DeclaredWorkspaces,
-        activations: DeclaredActivations,
+        user_skills: DeclaredUserSkills,
         repositories: Arc<dyn RepositoryDao>,
         users: Arc<dyn AccountLookup>,
         db: Option<DbPool>,
     ) -> Self {
         Self {
+            default_skills: Arc::new(declared.defaults.skills.clone().unwrap_or_default()),
             declared,
-            activations,
+            user_skills,
             repositories,
             users,
             db,
@@ -192,15 +196,21 @@ impl WorkspaceCatalog {
         record_changes(db, &ids).await;
     }
 
-    /// Everyone's plugin records, from `plugins.repositories`.
-    pub fn everyone_plugin_records(&self) -> &RecordsByPlugin {
-        self.activations.everyone()
+    /// The skill set of `workspace_id`; with none, or one nobody declared,
+    /// the defaults alone.
+    pub fn skill_set(&self, workspace_id: Option<&str>) -> WorkspaceSkillSet {
+        WorkspaceSkillSet {
+            defaults: self.default_skills.clone(),
+            entry: workspace_id
+                .and_then(|id| self.get(id))
+                .and_then(|w| w.config.skills.clone()),
+        }
     }
 
-    /// `user`'s own plugin records, from their `auth.users` entry as of the
+    /// `user`'s own skill changes, from their `auth.users` entry as of the
     /// last rebuild.
-    pub fn personal_plugin_records(&self, user: uuid::Uuid) -> Option<Arc<RecordsByPlugin>> {
-        self.current().personal_plugins.get(&user).cloned()
+    pub fn personal_skills(&self, user: uuid::Uuid) -> Option<Arc<UserSkills>> {
+        self.current().personal_skills.get(&user).cloned()
     }
 
     /// The entries the last rebuild could not resolve.
@@ -247,7 +257,7 @@ impl WorkspaceCatalog {
             }
         }
         let mut next = build(&self.declared, &repositories, &users);
-        next.personal_plugins = self.personal_plugins().await?;
+        next.personal_skills = self.personal_skills_by_account().await?;
         #[cfg(any(test, feature = "test-support"))]
         for seeded in self.seeded_workspaces() {
             next.insert(seeded);
@@ -274,13 +284,13 @@ impl WorkspaceCatalog {
 }
 
 impl WorkspaceCatalog {
-    /// Each declaring person's records by account id; one with no account yet
-    /// is left out until a rebuild after their first sign-in.
-    async fn personal_plugins(
+    /// Each declaring person's skill changes by account id; one with no
+    /// account yet is left out until a rebuild after their first sign-in.
+    async fn personal_skills_by_account(
         &self,
-    ) -> Result<HashMap<uuid::Uuid, Arc<RecordsByPlugin>>, StoreError> {
+    ) -> Result<HashMap<uuid::Uuid, Arc<UserSkills>>, StoreError> {
         let mut out = HashMap::new();
-        for (key, records) in self.activations.personal() {
+        for (key, records) in self.user_skills.personal() {
             let Some(account) = self.users.account_id(key).await? else {
                 continue;
             };
@@ -289,7 +299,7 @@ impl WorkspaceCatalog {
                     out.insert(id, Arc::new(records.clone()));
                 }
                 Err(e) => {
-                    warn!(%account, error = %e, "Account id is not a UUID; its declared plugin records are ignored");
+                    warn!(%account, error = %e, "Account id is not a UUID; its declared skills are ignored");
                 }
             }
         }
@@ -589,7 +599,7 @@ impl WorkspaceCatalog {
             by_id: HashMap::new(),
             renamed: snapshot.renamed.clone(),
             skipped: snapshot.skipped.clone(),
-            personal_plugins: snapshot.personal_plugins.clone(),
+            personal_skills: snapshot.personal_skills.clone(),
         };
         for w in snapshot
             .workspaces
@@ -662,7 +672,7 @@ impl WorkspaceCatalog {
             by_id: HashMap::new(),
             renamed: snapshot.renamed.clone(),
             skipped: snapshot.skipped.clone(),
-            personal_plugins: snapshot.personal_plugins.clone(),
+            personal_skills: snapshot.personal_skills.clone(),
         };
         for w in &snapshot.workspaces {
             next.insert(
@@ -678,13 +688,6 @@ impl WorkspaceCatalog {
 
 #[async_trait]
 impl WorkspaceDao for WorkspaceCatalog {
-    fn declared_plugins(
-        &self,
-        workspace_id: &str,
-    ) -> Option<moatless_workspace_types::config::DeclaredPlugins> {
-        self.get(workspace_id)?.config.plugins.clone()
-    }
-
     async fn scripts_unscoped(
         &self,
         workspace_id: &str,

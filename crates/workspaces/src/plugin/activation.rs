@@ -1,54 +1,51 @@
-//! What a person actually gets: declared activation records in, picked skills
-//! out.
+//! What a person actually gets in a Workspace: declared skill sets in, picked
+//! skills out.
 //!
-//! Resolution is pure — it takes the records and the stored skills and returns
-//! the effective set, touching neither the database, the network nor the
-//! filesystem. That is what makes the rules that matter cheap to pin down in
-//! tests. Applying the result to a plugin's files is the sandbox's job, in
-//! `init::plugin_skills`.
+//! Resolution is pure — it takes the declarations and the stored skills and
+//! returns the effective set, touching neither the database, the network nor
+//! the filesystem. Applying the result to a plugin's files is the sandbox's
+//! job, in `init::plugin_skills`.
 
-use std::collections::BTreeMap;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
-use moatless_workspace_types::config::DeclaredPlugins;
+use moatless_types::plugin::{DeclaredWorkspaceSkills, DefaultSkills, UserSkills, WorkspaceSkills};
 
-use super::declared::{RecordsByPlugin, activations};
-
-/// Who an activation record applies to.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-pub enum Reach {
-    /// Everyone — the default position, declared by the deployment.
-    Everyone,
-    /// One person, overriding whatever the default says.
-    Personal,
-    /// One Workspace, overriding both — the same `workspace > user > global`
-    /// order credentials and run configuration resolve in.
-    Workspace,
+/// The skill set a Workspace declares: everybody's defaults, and its own
+/// entry's `skills` on top.
+#[derive(Debug, Clone, Default)]
+pub struct WorkspaceSkillSet {
+    pub defaults: Arc<DefaultSkills>,
+    /// `None` for a Workspace without `skills`, or one nobody declared.
+    pub entry: Option<DeclaredWorkspaceSkills>,
 }
 
-/// One declared activation record, at the reach it was declared for.
+impl WorkspaceSkillSet {
+    /// The plugins `self` or `user` names, the only ones worth syncing.
+    pub fn named_plugins(&self, user: Option<&UserSkills>) -> BTreeSet<String> {
+        let mut names: BTreeSet<String> = self.defaults.keys().cloned().collect();
+        names.extend(self.entry.iter().flat_map(|e| e.keys().cloned()));
+        names.extend(user.iter().flat_map(|u| u.keys().cloned()));
+        names
+    }
+}
+
+/// One stored skill as resolution sees it.
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Activation {
-    pub plugin_id: String,
-    /// `None` means the whole plugin.
-    pub skill_name: Option<String>,
-    pub reach: Reach,
-    pub enabled: bool,
-    /// Lift this record above every record that is not `always`, whatever reach
-    /// either of them carries. See [`precedence`].
-    pub always: bool,
-    /// Frontload the skill's body rather than leaving it to be picked for a
-    /// turn. Read off whichever record decides the skill, so the record that
-    /// says whether it arrives is the one that says how.
-    pub frontload: bool,
+pub struct StoredSkill {
+    pub name: String,
+    /// The sub-plugin a `<group>/*` selector matches: the directory holding
+    /// the skill's `skills/` folder in a marketplace plugin.
+    pub group: Option<String>,
 }
 
-/// A plugin and the skills stored for it, as resolution sees it. A plugin that
-/// has been removed simply is not in the list, which is why a record pointing
-/// at one cannot resurrect it.
+/// A plugin and the skills stored for it. A plugin that has been removed is
+/// not in the list, which is why a declaration naming one cannot resurrect it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PluginSkills {
     pub plugin_id: String,
-    pub skill_names: Vec<String>,
+    pub plugin_name: String,
+    pub skills: Vec<StoredSkill>,
 }
 
 /// The skills one plugin contributes, and how they arrive.
@@ -56,9 +53,8 @@ pub struct PluginSkills {
 pub struct PickedSkills {
     /// Always non-empty: a plugin with no picked skills is not delivered.
     pub names: Vec<String>,
-    /// The subset of [`names`](Self::names) whose deciding record asked for
-    /// frontloading. A skill nobody delivers cannot be frontloaded, so this
-    /// never names one that is not in `names`.
+    /// The subset of [`names`](Self::names) to frontload. A skill nobody
+    /// delivers cannot be frontloaded, so this never names one outside it.
     pub frontloaded: Vec<String>,
 }
 
@@ -69,202 +65,114 @@ pub struct ResolvedPlugin {
     pub skills: PickedSkills,
 }
 
-/// Precedence, most specific first: `workspace > personal > everyone`, skill
-/// over plugin.
-///
-/// `always` sits outside that order rather than inside it: a record carrying it
-/// outranks any record lacking it regardless of reach; scope order decides
-/// among records that both carry it.
-fn precedence(reach: Reach, skill_specific: bool, always: bool) -> u8 {
-    let by_scope = match (reach, skill_specific) {
-        (Reach::Workspace, true) => 6,
-        (Reach::Workspace, false) => 5,
-        (Reach::Personal, true) => 4,
-        (Reach::Personal, false) => 3,
-        (Reach::Everyone, true) => 2,
-        (Reach::Everyone, false) => 1,
-    };
-    if always { by_scope + 6 } else { by_scope }
+/// The group of the skill whose `SKILL.md` sits at `path`, as in
+/// `plugins/<group>/skills/<name>/SKILL.md`.
+fn skill_group(path: &str) -> Option<String> {
+    let parts: Vec<&str> = path.split('/').collect();
+    let at = parts.iter().rposition(|p| *p == "skills")?;
+    at.checked_sub(1).map(|i| parts[i].to_string())
 }
 
-/// What the record that won a skill decided about it.
-#[derive(Debug, Clone, Copy)]
-struct Decision {
-    enabled: bool,
-    frontload: bool,
+/// Whether one declared name selects `skill`: its name, `<group>/*` for its
+/// group, or `*` for every skill.
+fn selects(name: &str, skill: &StoredSkill) -> bool {
+    if name == "*" {
+        return true;
+    }
+    match name.strip_suffix("/*") {
+        Some(group) => skill.group.as_deref() == Some(group),
+        None => name == skill.name,
+    }
 }
 
-/// Resolve what one person gets in one Workspace.
+fn any_selects(names: &[String], skill: &StoredSkill) -> bool {
+    names.iter().any(|n| selects(n, skill))
+}
+
+/// What one person gets in one Workspace.
 ///
-/// `activations` must already be narrowed to the global, personal, and
-/// Workspace records for that person — this function does not know who anybody
-/// is.
-pub fn resolve(plugins: &[PluginSkills], activations: &[Activation]) -> Vec<ResolvedPlugin> {
+/// Highest first: the Workspace's `remove`, the person's `skills` (`remove`
+/// beating `add`), then the Workspace's list or the defaults plus its `add`.
+/// A skill is frontloaded when it is on and a level frontloads it.
+pub fn resolve(
+    plugins: &[PluginSkills],
+    workspace: &WorkspaceSkillSet,
+    user: Option<&UserSkills>,
+) -> Vec<ResolvedPlugin> {
+    let none = Vec::new();
     let mut resolved = Vec::new();
-
     for plugin in plugins {
-        // For each skill: what the winning record decided, and the precedence
-        // it won at, so a later record only displaces it if it is more
-        // specific.
-        let mut decided: BTreeMap<&str, (u8, Decision)> = BTreeMap::new();
+        let defaults = workspace.defaults.get(&plugin.plugin_name).unwrap_or(&none);
+        let entry = workspace
+            .entry
+            .as_ref()
+            .and_then(|e| e.get(&plugin.plugin_name));
+        let mine = user.and_then(|u| u.get(&plugin.plugin_name));
 
-        for act in activations
-            .iter()
-            .filter(|a| a.plugin_id == plugin.plugin_id)
-        {
-            let rank = precedence(act.reach, act.skill_name.is_some(), act.always);
-
-            let targets: Vec<&str> = match act.skill_name.as_deref() {
-                // A plugin-level record speaks for every skill the plugin has
-                // now — including ones added by a sync after the record was
-                // written, which is what "turn this plugin on" ought to mean.
-                None => plugin.skill_names.iter().map(String::as_str).collect(),
-                // A record naming a skill the plugin no longer has is inert
-                // rather than an error: the skill went away upstream.
-                Some(name) => plugin
-                    .skill_names
-                    .iter()
-                    .filter(|s| s.as_str() == name)
-                    .map(String::as_str)
-                    .collect(),
+        let mut names = Vec::new();
+        let mut frontloaded = Vec::new();
+        for skill in &plugin.skills {
+            let (hard_off, in_set, ws_frontload) = match entry {
+                Some(WorkspaceSkills::Only(list)) => (false, any_selects(list, skill), false),
+                Some(WorkspaceSkills::Change(c)) => (
+                    any_selects(&c.remove, skill),
+                    any_selects(defaults, skill)
+                        || any_selects(&c.add, skill)
+                        || any_selects(&c.frontload, skill),
+                    any_selects(&c.frontload, skill),
+                ),
+                None => (false, any_selects(defaults, skill), false),
             };
-
-            for skill in targets {
-                let beats = decided.get(skill).is_none_or(|(seen, _)| rank > *seen);
-                if beats {
-                    decided.insert(
-                        skill,
-                        (
-                            rank,
-                            Decision {
-                                enabled: act.enabled,
-                                frontload: act.frontload,
-                            },
-                        ),
-                    );
+            let user_frontload = mine.is_some_and(|c| any_selects(&c.frontload, skill));
+            let on = !hard_off
+                && match mine {
+                    Some(c) if any_selects(&c.remove, skill) => false,
+                    Some(c) if any_selects(&c.add, skill) || user_frontload => true,
+                    _ => in_set,
+                };
+            if on {
+                names.push(skill.name.clone());
+                if ws_frontload || user_frontload {
+                    frontloaded.push(skill.name.clone());
                 }
             }
         }
-
-        let picked: Vec<(&String, Decision)> = plugin
-            .skill_names
-            .iter()
-            .filter_map(|s| {
-                decided
-                    .get(s.as_str())
-                    .filter(|(_, d)| d.enabled)
-                    .map(|(_, d)| (s, *d))
-            })
-            .collect();
-
-        if !picked.is_empty() {
+        if !names.is_empty() {
             resolved.push(ResolvedPlugin {
                 plugin_id: plugin.plugin_id.clone(),
-                skills: PickedSkills {
-                    frontloaded: picked
-                        .iter()
-                        .filter(|(_, d)| d.frontload)
-                        .map(|(s, _)| (*s).clone())
-                        .collect(),
-                    names: picked.iter().map(|(s, _)| (*s).clone()).collect(),
-                },
+                skills: PickedSkills { names, frontloaded },
             });
         }
     }
-
     resolved
 }
 
-/// Group stored skills and declared records into the shape [`resolve`]
-/// wants, then resolve. Kept next to the rules it feeds so the grouping cannot
-/// drift from them.
+/// Group stored skills into the shape [`resolve`] wants, then resolve. Kept
+/// next to the rules it feeds so the grouping cannot drift from them.
 pub fn resolve_declared(
     plugins: &[crate::plugin::models::Plugin],
     skills: &[crate::plugin::models::PluginSkill],
-    everyone: &RecordsByPlugin,
-    personal: Option<&RecordsByPlugin>,
-    declared: Option<&DeclaredPlugins>,
+    workspace: &WorkspaceSkillSet,
+    user: Option<&UserSkills>,
 ) -> Vec<ResolvedPlugin> {
     let plugin_skills: Vec<PluginSkills> = plugins
         .iter()
         .map(|p| PluginSkills {
             plugin_id: p.id.clone(),
-            skill_names: skills
+            plugin_name: p.name.clone(),
+            skills: skills
                 .iter()
                 .filter(|s| s.plugin_id == p.id)
-                .map(|s| s.name.clone())
+                .map(|s| StoredSkill {
+                    name: s.name.clone(),
+                    group: skill_group(&s.path),
+                })
                 .collect(),
         })
         .collect();
-
-    let mut activations = activations(plugins, everyone, Reach::Everyone);
-    if let Some(personal) = personal {
-        activations.extend(super::declared::activations(
-            plugins,
-            personal,
-            Reach::Personal,
-        ));
-    }
-    let mut resolved = match declared {
-        None => resolve(&plugin_skills, &activations),
-        Some(declared) => {
-            let stored = resolve(&plugin_skills, &activations);
-            activations.retain(|a| a.reach != Reach::Everyone);
-            activations.extend(declared_activations(plugins, declared));
-            let mut resolved = resolve(&plugin_skills, &activations);
-            keep_stored_frontloading(&stored, &mut resolved);
-            resolved
-        }
-    };
-    with_prompt_skills(&plugin_skills, plugins, &mut resolved);
+    let mut resolved = resolve(&plugin_skills, workspace, user);
+    with_prompt_skills(&plugin_skills, &mut resolved);
     resolved
-}
-
-/// A Workspace's declared `plugins` as the global records they replace: each
-/// plugin off, then back on for the skills named, `"*"` naming them all.
-/// Personal records still outrank them. Frontloading comes from
-/// [`keep_stored_frontloading`].
-fn declared_activations(
-    plugins: &[crate::plugin::models::Plugin],
-    declared: &DeclaredPlugins,
-) -> Vec<Activation> {
-    let mut out = Vec::new();
-    for plugin in plugins {
-        let named = declared.get(&plugin.name).map_or_default(Vec::as_slice);
-        let whole = Activation {
-            plugin_id: plugin.id.clone(),
-            skill_name: None,
-            reach: Reach::Everyone,
-            enabled: named.iter().any(|s| s == "*"),
-            always: false,
-            frontload: false,
-        };
-        out.extend(named.iter().filter(|s| *s != "*").map(|s| Activation {
-            skill_name: Some(s.clone()),
-            enabled: true,
-            ..whole.clone()
-        }));
-        out.push(whole);
-    }
-    out
-}
-
-/// Frontload each delivered skill the records alone would frontload,
-/// deliberately: a Workspace's list carries no frontloading, so a review
-/// skill frontloaded for everyone would otherwise stop being frontloaded.
-fn keep_stored_frontloading(stored: &[ResolvedPlugin], resolved: &mut [ResolvedPlugin]) {
-    for plugin in resolved {
-        let Some(before) = stored.iter().find(|s| s.plugin_id == plugin.plugin_id) else {
-            continue;
-        };
-        plugin.skills.frontloaded = plugin
-            .skills
-            .names
-            .iter()
-            .filter(|n| before.skills.frontloaded.contains(n))
-            .cloned()
-            .collect();
-    }
 }
 
 /// The plugin holding the skills every task's system prompt tells the agent
@@ -273,17 +181,12 @@ const PROMPT_SKILLS_PLUGIN: &str = "moatless-skills";
 const PROMPT_SKILLS: [&str; 3] = ["artifacts", "artifact-design", "artifact-diagramming"];
 
 /// Add [`PROMPT_SKILLS`] to [`PROMPT_SKILLS_PLUGIN`]'s picks whatever the
-/// records say, deliberately: the prompt names them unconditionally, so a
+/// declarations say, deliberately: the prompt names them unconditionally, so a
 /// workspace that picks other skills would otherwise get "Unknown skill".
-fn with_prompt_skills(
-    plugin_skills: &[PluginSkills],
-    plugins: &[crate::plugin::models::Plugin],
-    resolved: &mut Vec<ResolvedPlugin>,
-) {
-    let Some(plugin) = plugins
+fn with_prompt_skills(plugin_skills: &[PluginSkills], resolved: &mut Vec<ResolvedPlugin>) {
+    let Some(plugin) = plugin_skills
         .iter()
-        .find(|p| p.name == PROMPT_SKILLS_PLUGIN)
-        .and_then(|p| plugin_skills.iter().find(|s| s.plugin_id == p.id))
+        .find(|p| p.plugin_name == PROMPT_SKILLS_PLUGIN)
     else {
         return;
     };
@@ -304,8 +207,9 @@ fn with_prompt_skills(
     };
     let names = &mut resolved[index].skills.names;
     *names = plugin
-        .skill_names
+        .skills
         .iter()
+        .map(|s| &s.name)
         .filter(|s| names.contains(s) || PROMPT_SKILLS.contains(&s.as_str()))
         .cloned()
         .collect();
@@ -314,7 +218,8 @@ fn with_prompt_skills(
     }
 }
 
-/// Read what one person gets, under a Workspace's declared `plugins` when given.
+/// Read what one person gets in `workspace_id`, or with none in particular
+/// the defaults alone.
 ///
 /// The one read the effective-plugins endpoint, skill list and provisioning
 /// share, so display and sandbox cannot drift. It does not sync: stored skill
@@ -322,9 +227,9 @@ fn with_prompt_skills(
 pub async fn resolve_for(
     plugins: &crate::plugin::Plugins,
     user_id: Option<uuid::Uuid>,
-    declared: Option<&DeclaredPlugins>,
+    workspace_id: Option<&str>,
 ) -> Result<Vec<(crate::plugin::models::Plugin, PickedSkills)>, sqlx::Error> {
-    Ok(resolve_with_deselected_for(plugins, user_id, declared)
+    Ok(resolve_with_deselected_for(plugins, user_id, workspace_id)
         .await?
         .0)
 }
@@ -333,7 +238,7 @@ pub async fn resolve_for(
 pub async fn resolve_with_deselected_for(
     plugins: &crate::plugin::Plugins,
     user_id: Option<uuid::Uuid>,
-    declared: Option<&DeclaredPlugins>,
+    workspace_id: Option<&str>,
 ) -> Result<
     (
         Vec<(crate::plugin::models::Plugin, PickedSkills)>,
@@ -348,7 +253,9 @@ pub async fn resolve_with_deselected_for(
     }
 
     let skills = store.list_all_skills().await?;
-    let personal = user_id.and_then(|user| plugins.catalog().personal_plugin_records(user));
+    let catalog = plugins.catalog();
+    let personal = user_id.and_then(|user| catalog.personal_skills(user));
+    let workspace = catalog.skill_set(workspace_id);
 
     // Resolved over the live plugins but deselected over all of them, so a
     // sandbox already holding a disabled plugin is told to remove it.
@@ -357,13 +264,7 @@ pub async fn resolve_with_deselected_for(
         .filter(|p| p.disabled_at.is_none())
         .cloned()
         .collect();
-    let resolved = resolve_declared(
-        &live,
-        &skills,
-        plugins.catalog().everyone_plugin_records(),
-        personal.as_deref(),
-        declared,
-    );
+    let resolved = resolve_declared(&live, &skills, &workspace, personal.as_deref());
     let removed = deselected(&registered, &skills, &resolved)
         .into_iter()
         .cloned()
@@ -400,40 +301,71 @@ pub fn deselected<'a>(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use moatless_types::plugin::{DeclaredActivationFlags, DeclaredPluginRecords};
+    use moatless_types::plugin::SkillChanges;
 
-    fn plugin(id: &str, skills: &[&str]) -> PluginSkills {
-        PluginSkills {
-            plugin_id: id.to_string(),
-            skill_names: skills.iter().copied().map(String::from).collect(),
+    fn skill(name: &str, group: Option<&str>) -> StoredSkill {
+        StoredSkill {
+            name: name.to_string(),
+            group: group.map(str::to_string),
         }
     }
 
-    fn act(plugin_id: &str, skill: Option<&str>, reach: Reach, enabled: bool) -> Activation {
-        Activation {
-            plugin_id: plugin_id.to_string(),
-            skill_name: skill.map(str::to_string),
-            reach,
-            enabled,
-            always: false,
-            frontload: false,
+    /// Plugin `soaplabs` with skills `a`, `b` in group `general` and `x`, `y`
+    /// in group `factory`, and plugin `tm` with `t`.
+    fn catalog() -> Vec<PluginSkills> {
+        vec![
+            PluginSkills {
+                plugin_id: "p1".into(),
+                plugin_name: "soaplabs".into(),
+                skills: vec![
+                    skill("a", Some("general")),
+                    skill("b", Some("general")),
+                    skill("x", Some("factory")),
+                    skill("y", Some("factory")),
+                ],
+            },
+            PluginSkills {
+                plugin_id: "p2".into(),
+                plugin_name: "tm".into(),
+                skills: vec![skill("t", None)],
+            },
+        ]
+    }
+
+    fn strings(names: &[&str]) -> Vec<String> {
+        names.iter().map(ToString::to_string).collect()
+    }
+
+    fn defaults(entries: &[(&str, &[&str])]) -> Arc<DefaultSkills> {
+        Arc::new(
+            entries
+                .iter()
+                .map(|(p, names)| ((*p).to_string(), strings(names)))
+                .collect(),
+        )
+    }
+
+    fn changes(add: &[&str], remove: &[&str], frontload: &[&str]) -> SkillChanges {
+        SkillChanges {
+            add: strings(add),
+            remove: strings(remove),
+            frontload: strings(frontload),
         }
     }
 
-    /// The same record, marked to outrank everything that is not.
-    fn always(act: Activation) -> Activation {
-        Activation {
-            always: true,
-            ..act
+    fn with_entry(
+        defaults: Arc<DefaultSkills>,
+        plugin: &str,
+        skills: WorkspaceSkills,
+    ) -> WorkspaceSkillSet {
+        WorkspaceSkillSet {
+            defaults,
+            entry: Some([(plugin.to_string(), skills)].into_iter().collect()),
         }
     }
 
-    /// The same record, asking for the skill's body up front.
-    fn frontloading(act: Activation) -> Activation {
-        Activation {
-            frontload: true,
-            ..act
-        }
+    fn user(plugin: &str, c: SkillChanges) -> UserSkills {
+        [(plugin.to_string(), c)].into_iter().collect()
     }
 
     fn names(resolved: &[ResolvedPlugin], plugin_id: &str) -> Vec<String> {
@@ -450,436 +382,201 @@ mod tests {
             .map_or_default(|r| r.skills.frontloaded.clone())
     }
 
-    // ---- Resolution ----
-
     #[test]
-    fn nothing_is_delivered_without_a_record() {
-        let resolved = resolve(&[plugin("p1", &["a", "b"])], &[]);
-        assert!(
-            resolved.is_empty(),
-            "a registered plugin nobody turned on reaches nobody"
-        );
+    fn nothing_is_delivered_without_a_declaration() {
+        let resolved = resolve(&catalog(), &WorkspaceSkillSet::default(), None);
+        assert!(resolved.is_empty());
     }
 
     #[test]
-    fn a_global_plugin_record_delivers_every_skill_it_has() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[act("p1", None, Reach::Everyone, true)],
-        );
+    fn every_workspace_starts_from_the_defaults() {
+        let ws = WorkspaceSkillSet {
+            defaults: defaults(&[("soaplabs", &["general/*"]), ("tm", &["*"])]),
+            entry: None,
+        };
+        let resolved = resolve(&catalog(), &ws, None);
         assert_eq!(names(&resolved, "p1"), vec!["a", "b"]);
+        assert_eq!(names(&resolved, "p2"), vec!["t"]);
     }
 
     #[test]
-    fn a_global_skill_record_delivers_only_that_skill() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[act("p1", Some("a"), Reach::Everyone, true)],
+    fn a_workspace_adds_to_the_defaults_without_repeating_them() {
+        let ws = with_entry(
+            defaults(&[("soaplabs", &["general/*"])]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&["factory/*"], &[], &[])),
         );
         assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a"],
-            "picking one skill must not drag its siblings along"
+            names(&resolve(&catalog(), &ws, None), "p1"),
+            vec!["a", "b", "x", "y"]
         );
     }
 
     #[test]
-    fn a_personal_record_switches_a_global_one_off() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[
-                act("p1", None, Reach::Everyone, true),
-                act("p1", None, Reach::Personal, false),
-            ],
-        );
-        assert!(
-            resolved.is_empty(),
-            "a plugin that gets in somebody's way has to be escapable"
+    fn a_workspace_list_replaces_the_defaults_for_that_plugin_only() {
+        let ws = WorkspaceSkillSet {
+            defaults: defaults(&[("soaplabs", &["general/*"]), ("tm", &["*"])]),
+            entry: Some(
+                [(
+                    "soaplabs".to_string(),
+                    WorkspaceSkills::Only(strings(&["x"])),
+                )]
+                .into_iter()
+                .collect(),
+            ),
+        };
+        let resolved = resolve(&catalog(), &ws, None);
+        assert_eq!(names(&resolved, "p1"), vec!["x"]);
+        assert_eq!(
+            names(&resolved, "p2"),
+            vec!["t"],
+            "a plugin the entry leaves out keeps its defaults"
         );
     }
 
     #[test]
-    fn a_personal_record_switches_a_global_one_on() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", None, Reach::Everyone, false),
-                act("p1", None, Reach::Personal, true),
-            ],
+    fn a_person_adds_skills_wherever_they_work() {
+        let ws = WorkspaceSkillSet {
+            defaults: defaults(&[("soaplabs", &["a"])]),
+            entry: None,
+        };
+        let theirs = user("soaplabs", changes(&["b"], &[], &[]));
+        assert_eq!(
+            names(&resolve(&catalog(), &ws, Some(&theirs)), "p1"),
+            vec!["a", "b"]
+        );
+        let replaced = with_entry(
+            defaults(&[]),
+            "soaplabs",
+            WorkspaceSkills::Only(strings(&["x"])),
         );
         assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a"],
-            "personal wins in both directions, not just off"
+            names(&resolve(&catalog(), &replaced, Some(&theirs)), "p1"),
+            vec!["b", "x"],
+            "a person's own skill survives a Workspace that replaces the set"
         );
     }
 
     #[test]
-    fn a_global_record_arriving_after_a_personal_one_changes_nothing() {
-        let personal_only = resolve(
-            &[plugin("p1", &["a"])],
-            &[act("p1", None, Reach::Personal, true)],
+    fn a_person_removes_a_skill_the_workspace_set_gives_them() {
+        let ws = with_entry(
+            defaults(&[("soaplabs", &["general/*"])]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&["x"], &[], &[])),
         );
-        let then_global = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", None, Reach::Personal, true),
-                act("p1", None, Reach::Everyone, true),
-            ],
-        );
+        let theirs = user("soaplabs", changes(&[], &["x", "a"], &[]));
         assert_eq!(
-            personal_only, then_global,
-            "an administrator turning on what somebody already had must be a \
-             no-op for that person"
+            names(&resolve(&catalog(), &ws, Some(&theirs)), "p1"),
+            vec!["b"]
         );
     }
 
     #[test]
-    fn a_personal_skill_record_carves_one_skill_out_of_a_global_plugin() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b", "c"])],
-            &[
-                act("p1", None, Reach::Everyone, true),
-                act("p1", Some("b"), Reach::Personal, false),
-            ],
+    fn a_workspace_remove_beats_a_person_who_adds_the_skill() {
+        let ws = with_entry(
+            defaults(&[]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&[], &["factory/*"], &[])),
         );
-        assert_eq!(names(&resolved, "p1"), vec!["a", "c"]);
-    }
-
-    #[test]
-    fn a_personal_plugin_record_beats_a_global_skill_record() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[
-                act("p1", Some("a"), Reach::Everyone, true),
-                act("p1", None, Reach::Personal, false),
-            ],
-        );
+        let theirs = user("soaplabs", changes(&["x"], &[], &["y"]));
         assert!(
-            resolved.is_empty(),
-            "turning the whole plugin off for myself has to override a global \
-             record however specific it is"
+            resolve(&catalog(), &ws, Some(&theirs)).is_empty(),
+            "a Workspace has to be able to keep a skill out"
         );
     }
 
     #[test]
-    fn a_removed_plugin_disappears_regardless_of_records_pointing_at_it() {
-        let resolved = resolve(
-            // p1 is gone: it is not in the plugin list any more.
-            &[plugin("p2", &["x"])],
-            &[
-                act("p1", None, Reach::Everyone, true),
-                act("p1", Some("a"), Reach::Personal, true),
-            ],
+    fn remove_beats_add_on_the_same_level() {
+        let ws = with_entry(
+            defaults(&[]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&["general/*"], &["b"], &[])),
         );
-        assert!(
-            resolved.is_empty(),
-            "records outliving their plugin must not deliver anything"
+        assert_eq!(names(&resolve(&catalog(), &ws, None), "p1"), vec!["a"]);
+        let theirs = user("soaplabs", changes(&["factory/*"], &["y"], &[]));
+        assert_eq!(
+            names(
+                &resolve(&catalog(), &WorkspaceSkillSet::default(), Some(&theirs)),
+                "p1"
+            ),
+            vec!["x"]
         );
     }
 
     #[test]
-    fn a_record_naming_a_skill_the_plugin_no_longer_has_is_inert() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", Some("a"), Reach::Everyone, true),
-                act("p1", Some("removed-upstream"), Reach::Personal, true),
-            ],
-        );
+    fn frontload_adds_the_skill_and_frontloads_it() {
+        let theirs = user("soaplabs", changes(&[], &[], &["a"]));
+        let resolved = resolve(&catalog(), &WorkspaceSkillSet::default(), Some(&theirs));
         assert_eq!(names(&resolved, "p1"), vec!["a"]);
+        assert_eq!(frontloaded(&resolved, "p1"), vec!["a"]);
+
+        let ws = with_entry(
+            defaults(&[]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&[], &[], &["x"])),
+        );
+        let resolved = resolve(&catalog(), &ws, None);
+        assert_eq!(names(&resolved, "p1"), vec!["x"]);
+        assert_eq!(frontloaded(&resolved, "p1"), vec!["x"]);
     }
 
-    // ---- Workspace reach ----
+    #[test]
+    fn a_removed_skill_is_neither_delivered_nor_frontloaded() {
+        let ws = with_entry(
+            defaults(&[]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&[], &["a"], &[])),
+        );
+        let theirs = user("soaplabs", changes(&[], &[], &["a"]));
+        assert!(resolve(&catalog(), &ws, Some(&theirs)).is_empty());
+    }
 
     #[test]
-    fn a_workspace_record_switches_a_global_one_off() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[
-                act("p1", None, Reach::Everyone, true),
-                act("p1", None, Reach::Workspace, false),
-            ],
+    fn a_workspace_frontload_reaches_only_skills_that_stay_on() {
+        let ws = with_entry(
+            defaults(&[("soaplabs", &["a"])]),
+            "soaplabs",
+            WorkspaceSkills::Change(changes(&[], &[], &["a"])),
         );
+        let theirs = user("soaplabs", changes(&[], &["a"], &[]));
         assert!(
-            resolved.is_empty(),
-            "a workspace has to be able to keep a plugin out of the work done in it"
+            resolve(&catalog(), &ws, Some(&theirs)).is_empty(),
+            "the person's remove outranks the Workspace's set, frontload included"
         );
     }
 
     #[test]
-    fn a_workspace_record_switches_a_global_one_on() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", None, Reach::Everyone, false),
-                act("p1", None, Reach::Workspace, true),
-            ],
-        );
+    fn a_name_the_plugin_no_longer_has_is_inert() {
+        let ws = WorkspaceSkillSet {
+            defaults: defaults(&[("soaplabs", &["gone", "nowhere/*"]), ("missing", &["*"])]),
+            entry: None,
+        };
+        assert!(resolve(&catalog(), &ws, None).is_empty());
+    }
+
+    #[test]
+    fn a_group_is_the_directory_holding_the_skills_folder() {
         assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a"],
-            "adding a skill nobody turned on globally is half of what a \
-             workspace record is for"
+            skill_group("plugins/factory/skills/build/SKILL.md").as_deref(),
+            Some("factory")
         );
+        assert_eq!(skill_group("skills/build/SKILL.md"), None);
+        assert_eq!(skill_group(""), None);
     }
 
     #[test]
-    fn a_workspace_record_beats_a_personal_one() {
-        let excluded = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", None, Reach::Personal, true),
-                act("p1", None, Reach::Workspace, false),
-            ],
+    fn named_plugins_cover_every_level() {
+        let ws = with_entry(
+            defaults(&[("soaplabs", &["a"])]),
+            "tm",
+            WorkspaceSkills::Only(strings(&["t"])),
         );
-        assert!(
-            excluded.is_empty(),
-            "a personal record must not re-admit what the workspace excluded"
-        );
-
-        let added = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                act("p1", None, Reach::Personal, false),
-                act("p1", None, Reach::Workspace, true),
-            ],
-        );
+        let theirs = user("extra", changes(&["z"], &[], &[]));
         assert_eq!(
-            names(&added, "p1"),
-            vec!["a"],
-            "workspace wins in both directions, not just off"
-        );
-    }
-
-    #[test]
-    fn a_workspace_skill_record_carves_one_skill_out_of_a_global_plugin() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b", "c"])],
-            &[
-                act("p1", None, Reach::Everyone, true),
-                act("p1", Some("b"), Reach::Workspace, false),
-            ],
-        );
-        assert_eq!(names(&resolved, "p1"), vec!["a", "c"]);
-    }
-
-    #[test]
-    fn a_personal_skill_record_beats_a_workspace_plugin_record() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[
-                act("p1", None, Reach::Workspace, true),
-                act("p1", Some("b"), Reach::Personal, false),
-            ],
-        );
-        assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a", "b"],
-            "a blanket workspace record outranks a personal one however \
-             specific it is: what the workspace turned on stays on"
-        );
-    }
-
-    #[test]
-    fn a_workspace_record_changes_nothing_where_it_does_not_apply() {
-        // The same plugin resolved with no workspace records in play — what
-        // somebody gets outside that workspace.
-        let elsewhere = resolve(
-            &[plugin("p1", &["a"])],
-            &[act("p1", None, Reach::Everyone, true)],
-        );
-        assert_eq!(
-            names(&elsewhere, "p1"),
-            vec!["a"],
-            "narrowing a plugin in one workspace must not follow somebody out of it"
-        );
-    }
-
-    #[test]
-    fn a_skill_added_by_a_later_sync_is_covered_by_the_plugin_record() {
-        let resolved = resolve(
-            // "c" appeared after the record was written.
-            &[plugin("p1", &["a", "b", "c"])],
-            &[act("p1", None, Reach::Everyone, true)],
-        );
-        assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a", "b", "c"],
-            "\"turn this plugin on\" means the plugin, not the skills it had \
-             on the day somebody said so"
-        );
-    }
-
-    // ---- Always ----
-
-    #[test]
-    fn a_global_always_record_outlasts_a_workspace_that_turns_it_off() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                always(act("p1", None, Reach::Everyone, true)),
-                act("p1", None, Reach::Workspace, false),
-            ],
-        );
-        assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a"],
-            "a skill marked always has to arrive in a workspace nobody told \
-             about it, which is the whole of what the flag is for"
-        );
-    }
-
-    #[test]
-    fn a_personal_always_record_outlasts_a_workspace_skill_record() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                always(act("p1", None, Reach::Personal, true)),
-                act("p1", Some("a"), Reach::Workspace, false),
-            ],
-        );
-        assert_eq!(
-            names(&resolved, "p1"),
-            vec!["a"],
-            "always outranks the scope order however specific the record \
-             below it is"
-        );
-    }
-
-    #[test]
-    fn always_pins_an_off_record_too() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                always(act("p1", None, Reach::Everyone, false)),
-                act("p1", None, Reach::Workspace, true),
-            ],
-        );
-        assert!(
-            resolved.is_empty(),
-            "the flag pins whichever decision its record carries — an \
-             administrator has to be able to keep a plugin out for good"
-        );
-    }
-
-    #[test]
-    fn among_always_records_the_scope_order_still_decides() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                always(act("p1", None, Reach::Everyone, true)),
-                always(act("p1", None, Reach::Workspace, false)),
-            ],
-        );
-        assert!(
-            resolved.is_empty(),
-            "the flag lifts a record out of the scope order only against \
-             records that do not carry it"
-        );
-    }
-
-    // ---- Frontload ----
-
-    #[test]
-    fn a_frontloading_record_names_the_skills_it_delivers() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[frontloading(act("p1", None, Reach::Everyone, true))],
-        );
-        assert_eq!(names(&resolved, "p1"), vec!["a", "b"]);
-        assert_eq!(
-            frontloaded(&resolved, "p1"),
-            vec!["a", "b"],
-            "a plugin-wide record speaks for every skill on this axis as well"
-        );
-    }
-
-    #[test]
-    fn a_skill_nobody_delivers_is_never_frontloaded() {
-        let resolved = resolve(
-            &[plugin("p1", &["a", "b"])],
-            &[
-                frontloading(act("p1", None, Reach::Everyone, true)),
-                act("p1", Some("b"), Reach::Personal, false),
-            ],
-        );
-        assert_eq!(names(&resolved, "p1"), vec!["a"]);
-        assert_eq!(
-            frontloaded(&resolved, "p1"),
-            vec!["a"],
-            "frontloading a skill that was turned off would ask the sandbox \
-             for a body it never cloned"
-        );
-    }
-
-    #[test]
-    fn the_record_that_decides_a_skill_decides_how_it_arrives() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                frontloading(act("p1", None, Reach::Everyone, true)),
-                act("p1", None, Reach::Workspace, true),
-            ],
-        );
-        assert_eq!(names(&resolved, "p1"), vec!["a"]);
-        assert!(
-            frontloaded(&resolved, "p1").is_empty(),
-            "the workspace record won the skill, so its silence on \
-             frontloading is the answer"
-        );
-    }
-
-    #[test]
-    fn an_always_record_carries_its_frontloading_past_the_scope_order() {
-        let resolved = resolve(
-            &[plugin("p1", &["a"])],
-            &[
-                always(frontloading(act("p1", None, Reach::Everyone, true))),
-                act("p1", None, Reach::Workspace, true),
-            ],
-        );
-        assert_eq!(
-            frontloaded(&resolved, "p1"),
-            vec!["a"],
-            "the two flags travel together: the record that wins is the one \
-             that says how the skill arrives"
-        );
-    }
-
-    #[test]
-    fn a_plugin_is_deselected_only_when_it_has_stored_skills_and_none_picked() {
-        let registered: Vec<_> = ["picked", "dropped", "unread"]
-            .into_iter()
-            .map(registered_plugin)
-            .collect();
-        let skills: Vec<crate::plugin::models::PluginSkill> = ["picked", "dropped"]
-            .into_iter()
-            .map(|id| crate::plugin::models::PluginSkill {
-                plugin_id: id.to_string(),
-                name: "a".to_string(),
-                description: String::new(),
-                path: "skills/a/SKILL.md".to_string(),
-            })
-            .collect();
-        let resolved = resolve(
-            &[plugin("picked", &["a"]), plugin("dropped", &["a"])],
-            &[
-                act("picked", None, Reach::Everyone, true),
-                act("dropped", None, Reach::Everyone, false),
-            ],
-        );
-
-        let removed: Vec<&str> = deselected(&registered, &skills, &resolved)
-            .into_iter()
-            .map(|p| p.id.as_str())
-            .collect();
-
-        assert_eq!(
-            removed,
-            vec!["dropped"],
-            "`unread` has no stored skills, so leaving it out says nothing \
-             about whether anybody turned it off"
+            ws.named_plugins(Some(&theirs))
+                .into_iter()
+                .collect::<Vec<_>>(),
+            vec!["extra", "soaplabs", "tm"]
         );
     }
 
@@ -904,41 +601,7 @@ mod tests {
                 plugin_id: plugin_id.to_string(),
                 name: (*name).to_string(),
                 description: String::new(),
-                path: format!("skills/{name}/SKILL.md"),
-            })
-            .collect()
-    }
-
-    fn declared(entries: &[(&str, &[&str])]) -> DeclaredPlugins {
-        entries
-            .iter()
-            .map(|(plugin, skills)| {
-                (
-                    plugin.to_string(),
-                    skills.iter().map(ToString::to_string).collect(),
-                )
-            })
-            .collect()
-    }
-
-    fn flags(enabled: bool, always: bool, frontload: bool) -> DeclaredActivationFlags {
-        DeclaredActivationFlags {
-            enabled,
-            always,
-            frontload,
-        }
-    }
-
-    /// Records turning each of `plugins` wholly on, pinned with `always`.
-    fn global_on(plugins: &[&str]) -> RecordsByPlugin {
-        plugins
-            .iter()
-            .map(|p| {
-                let records = DeclaredPluginRecords {
-                    activation: Some(flags(true, true, false)),
-                    ..DeclaredPluginRecords::default()
-                };
-                ((*p).to_string(), records)
+                path: format!("plugins/{plugin_id}/skills/{name}/SKILL.md"),
             })
             .collect()
     }
@@ -958,9 +621,11 @@ mod tests {
         let only_linear = resolve_declared(
             &registered,
             &skills,
-            &RecordsByPlugin::new(),
+            &WorkspaceSkillSet {
+                defaults: defaults(&[("general", &["linear"])]),
+                entry: None,
+            },
             None,
-            Some(&declared(&[("general", &["linear"])])),
         );
         assert_eq!(names(&only_linear, "general"), vec!["linear"]);
         assert_eq!(
@@ -971,9 +636,12 @@ mod tests {
         let with_review = resolve_declared(
             &registered,
             &skills,
-            &RecordsByPlugin::new(),
+            &with_entry(
+                defaults(&[]),
+                PROMPT_SKILLS_PLUGIN,
+                WorkspaceSkills::Change(changes(&["pr-review"], &[], &[])),
+            ),
             None,
-            Some(&declared(&[(PROMPT_SKILLS_PLUGIN, &["pr-review"])])),
         );
         assert_eq!(
             names(&with_review, PROMPT_SKILLS_PLUGIN),
@@ -982,103 +650,59 @@ mod tests {
     }
 
     #[test]
-    fn a_workspace_that_declares_plugins_gets_exactly_those() {
-        let registered = vec![registered_plugin("general"), registered_plugin("extra")];
-        let mut skills = stored("general", &["linear", "notion"]);
-        skills.extend(stored("extra", &["a", "b"]));
-        let defaults = global_on(&["general", "extra"]);
-
-        let unset = resolve_declared(&registered, &skills, &defaults, None, None);
-        assert_eq!(names(&unset, "general"), vec!["linear", "notion"]);
-        assert_eq!(names(&unset, "extra"), vec!["a", "b"]);
-
-        let narrowed = resolve_declared(
+    fn a_group_selects_skills_by_their_stored_path() {
+        let registered = vec![registered_plugin("soaplabs")];
+        let skills = vec![
+            crate::plugin::models::PluginSkill {
+                plugin_id: "soaplabs".into(),
+                name: "build".into(),
+                description: String::new(),
+                path: "plugins/factory/skills/build/SKILL.md".into(),
+            },
+            crate::plugin::models::PluginSkill {
+                plugin_id: "soaplabs".into(),
+                name: "linear".into(),
+                description: String::new(),
+                path: "plugins/general/skills/linear/SKILL.md".into(),
+            },
+        ];
+        let resolved = resolve_declared(
             &registered,
             &skills,
-            &defaults,
+            &WorkspaceSkillSet {
+                defaults: defaults(&[("soaplabs", &["factory/*"])]),
+                entry: None,
+            },
             None,
-            Some(&declared(&[("general", &["notion"])])),
         );
+        assert_eq!(names(&resolved, "soaplabs"), vec!["build"]);
+    }
+
+    #[test]
+    fn a_plugin_is_deselected_only_when_it_has_stored_skills_and_none_picked() {
+        let registered = vec![
+            registered_plugin("kept"),
+            registered_plugin("dropped"),
+            registered_plugin("unread"),
+        ];
+        let mut skills = stored("kept", &["a"]);
+        skills.extend(stored("dropped", &["b"]));
+        let resolved = vec![ResolvedPlugin {
+            plugin_id: "kept".to_string(),
+            skills: PickedSkills {
+                names: vec!["a".to_string()],
+                frontloaded: Vec::new(),
+            },
+        }];
+        let removed: Vec<_> = deselected(&registered, &skills, &resolved)
+            .into_iter()
+            .map(|p| p.id.as_str())
+            .collect();
         assert_eq!(
-            names(&narrowed, "general"),
-            vec!["notion"],
-            "a global default must not survive the Workspace's list"
+            removed,
+            vec!["dropped"],
+            "`unread` has no stored skills, so leaving it out says nothing \
+             about whether anybody turned it off"
         );
-        assert!(
-            names(&narrowed, "extra").is_empty(),
-            "a plugin left out is not delivered"
-        );
-
-        let every = resolve_declared(
-            &registered,
-            &skills,
-            &RecordsByPlugin::new(),
-            None,
-            Some(&declared(&[("extra", &["*"])])),
-        );
-        assert_eq!(names(&every, "extra"), vec!["a", "b"]);
-    }
-
-    #[test]
-    fn a_personal_record_still_adds_to_a_declared_list() {
-        let registered = vec![registered_plugin("general")];
-        let skills = stored("general", &["linear", "notion", "build"]);
-        let mut personal = DeclaredPluginRecords::default();
-        personal
-            .skills
-            .insert("build".to_string(), flags(true, false, false));
-        let personal = RecordsByPlugin::from([("general".to_string(), personal)]);
-
-        let resolved = resolve_declared(
-            &registered,
-            &skills,
-            &global_on(&["general"]),
-            Some(&personal),
-            Some(&declared(&[("general", &["notion"])])),
-        );
-
-        assert_eq!(names(&resolved, "general"), vec!["notion", "build"]);
-    }
-
-    #[test]
-    fn a_declared_skill_keeps_the_frontloading_its_default_gives_it() {
-        let registered = vec![registered_plugin("general")];
-        let skills = stored("general", &["linear", "notion"]);
-        let mut defaults = global_on(&["general"]);
-        defaults.get_mut("general").unwrap().activation = Some(flags(true, true, true));
-
-        let resolved = resolve_declared(
-            &registered,
-            &skills,
-            &defaults,
-            None,
-            Some(&declared(&[("general", &["notion"])])),
-        );
-
-        assert_eq!(frontloaded(&resolved, "general"), vec!["notion"]);
-    }
-
-    #[test]
-    fn a_personal_record_frontloads_a_skill_only_for_that_person() {
-        let registered = vec![registered_plugin("general")];
-        let skills = stored("general", &["prefs", "linear"]);
-        let mut personal = DeclaredPluginRecords::default();
-        personal
-            .skills
-            .insert("prefs".to_string(), flags(true, false, true));
-        let personal = RecordsByPlugin::from([("general".to_string(), personal)]);
-
-        let theirs = resolve_declared(
-            &registered,
-            &skills,
-            &RecordsByPlugin::new(),
-            Some(&personal),
-            None,
-        );
-        let anyone = resolve_declared(&registered, &skills, &RecordsByPlugin::new(), None, None);
-
-        assert_eq!(names(&theirs, "general"), vec!["prefs"]);
-        assert_eq!(frontloaded(&theirs, "general"), vec!["prefs"]);
-        assert!(names(&anyone, "general").is_empty());
     }
 }

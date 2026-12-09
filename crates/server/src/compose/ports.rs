@@ -214,9 +214,15 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
     let workspace_catalog = moatless_workspaces::compose::workspace_catalog(
         pool.clone(),
         config.declared_workspaces.clone(),
-        moatless_workspaces::plugin::declared::DeclaredActivations::new(
+        moatless_workspaces::plugin::declared::DeclaredUserSkills::new(
             &config.declared_plugins,
             &config.auth.declared_users,
+            &config
+                .declared_workspaces
+                .defaults
+                .skills
+                .clone()
+                .unwrap_or_default(),
         ),
         moatless_identity::compose::user_directory(pool.clone(), &config.auth),
     );

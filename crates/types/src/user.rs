@@ -50,10 +50,10 @@ pub struct DeclaredUser {
     /// The environment variable holding a local user's first password.
     #[serde(default)]
     pub password_env: Option<String>,
-    /// This user's personal activation records, by plugin name; they beat
-    /// everyone's records.
+    /// This user's changes to the skills of every Workspace they work in, by
+    /// plugin name. A Workspace's `remove` still beats them.
     #[serde(default)]
-    pub plugins: std::collections::BTreeMap<String, crate::plugin::DeclaredPluginRecords>,
+    pub skills: crate::plugin::UserSkills,
     /// The `accessPolicies.policies` entry the user's Tasks meet. Required
     /// once `accessPolicies` is declared.
     #[serde(default)]
@@ -129,18 +129,24 @@ mod tests {
     }
 
     #[test]
-    fn a_user_declares_frontloaded_skills_by_plugin() {
+    fn a_user_declares_skill_changes_by_plugin() {
         let parse = |json: &str| serde_json::from_str::<DeclaredUser>(json);
         let user = parse(
-            r#"{"identity":"google|1","plugins":{"soaplabs":{"skills":
-                {"albert-preferences":{"enabled":true,"frontload":true}}}}}"#,
+            r#"{"identity":"google|1","skills":{"soaplabs":
+                {"add":["infra/*"],"frontload":["albert-preferences"]}}}"#,
         )
         .unwrap();
-        let flags = user.plugins["soaplabs"].skills["albert-preferences"];
-        assert!(flags.enabled && flags.frontload && !flags.always);
+        assert_eq!(
+            user.skills["soaplabs"].frontload,
+            vec!["albert-preferences"]
+        );
         assert!(
-            parse(r#"{"identity":"google|1","plugins":{"soaplabs":{"skill":{}}}}"#).is_err(),
-            "a misspelt `skills` would declare no records and wipe the person's"
+            parse(r#"{"identity":"google|1","skills":{"soaplabs":["x"]}}"#).is_err(),
+            "a person changes the Workspace's set; only a Workspace replaces it"
+        );
+        assert!(
+            parse(r#"{"identity":"google|1","plugins":{}}"#).is_err(),
+            "the old `plugins` records must fail the load, not vanish"
         );
     }
 }

@@ -31,8 +31,6 @@ export interface DeclaredConnection {
 
 // Re-exported so a test imports every response shape from one place.
 export type {
-  ActivationReach,
-  ActivationResponse,
   AgentStatus,
   CreateRepositoryRequest,
   EffectivePluginResponse,

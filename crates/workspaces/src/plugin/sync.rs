@@ -216,7 +216,7 @@ impl PluginSyncService {
         // A stored skill is keyed on its directory name, not the `name:` in its
         // frontmatter. That is the identity everything downstream already uses
         // — the sandbox removes directories, Codex staging names them — and it
-        // is the one upstream cannot change without the activation records
+        // is the one upstream cannot change without the skill sets
         // pointing at it plainly going stale.
         let mut skills: Vec<PluginSkill> = files
             .into_iter()

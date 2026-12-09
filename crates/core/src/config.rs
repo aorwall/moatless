@@ -168,20 +168,17 @@ fn csrf_trusted_origins(lookup: impl Fn(&str) -> Option<String>) -> Vec<AllowedO
 }
 
 /// One Plugin the deployment declares, from `PLUGIN_REPOSITORIES_JSON`.
+///
+/// Registration only: which skills anybody gets is `workspaceDefaults.skills`,
+/// a Workspace's `skills` and a person's `skills`.
 #[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
-#[serde(rename_all = "camelCase")]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct DeclaredPlugin {
     pub name: String,
     pub git_url: String,
     /// The provider `git_url` is read through; GitHub when unsaid.
     #[serde(default = "plugin_provider_default")]
     pub provider: moatless_types::source_control::SourceControlProviderKind,
-    /// The whole-plugin record for everyone; none when unsaid.
-    #[serde(default)]
-    pub activation: Option<moatless_types::plugin::DeclaredActivationFlags>,
-    /// One record for everyone per named skill.
-    #[serde(default)]
-    pub skills: std::collections::BTreeMap<String, moatless_types::plugin::DeclaredActivationFlags>,
 }
 
 /// Every plugin declared before plugins named a provider was a GitHub one.
@@ -190,14 +187,28 @@ pub fn plugin_provider_default() -> moatless_types::source_control::SourceContro
 }
 
 /// Parse `PLUGIN_REPOSITORIES_JSON`, a JSON array of `{"name", "gitUrl",
-/// "provider"?, "activation"?, "skills"?}`.
+/// "provider"?}`.
 /// Malformed JSON fails the load: read as empty, it would disable them all.
 fn parse_declared_plugins(raw: Option<String>) -> Result<Vec<DeclaredPlugin>, ConfigError> {
     let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
         return Ok(vec![]);
     };
-    serde_json::from_str(raw.trim())
-        .map_err(|e| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}")))
+    let invalid = |e: String| ConfigError::Invalid(format!("PLUGIN_REPOSITORIES_JSON: {e}"));
+    let entries: Vec<serde_json::Value> =
+        serde_json::from_str(raw.trim()).map_err(|e| invalid(e.to_string()))?;
+    for entry in &entries {
+        if let Some(key) = ["activation", "skills"]
+            .into_iter()
+            .find(|k| entry.get(k).is_some())
+        {
+            let name = entry.get("name").and_then(|n| n.as_str()).unwrap_or("?");
+            return Err(invalid(format!(
+                "plugin `{name}` sets `{key}`; declare skills in workspaceDefaults.skills, \
+                 a workspaces entry's `skills` or an auth.users entry's `skills`"
+            )));
+        }
+    }
+    serde_json::from_value(serde_json::Value::Array(entries)).map_err(|e| invalid(e.to_string()))
 }
 
 /// One Loop the deployment activates, from `DECLARED_LOOPS_JSON`.

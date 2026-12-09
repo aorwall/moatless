@@ -6,8 +6,6 @@
  * OpenAPI spec version: 0.1.0
  */
 
-export * from './activationReach';
-export * from './activationResponse';
 export * from './adapterKind';
 export * from './adapterSendRequest';
 export * from './adapterSendResponse';
@@ -50,7 +48,6 @@ export * from './ceilingSource';
 export * from './changePasswordRequest';
 export * from './checkoutMode';
 export * from './claimMemoryRequest';
-export * from './clearPluginActivationParams';
 export * from './closeTaskRequest';
 export * from './codexAgentHarnessCredentialStatusResponse';
 export * from './codexDeviceCodePollRequest';
@@ -169,7 +166,6 @@ export * from './listMemoryParams';
 export * from './listMemoryResponse';
 export * from './listPageCollectionRecordsParams';
 export * from './listPageRecordsParams';
-export * from './listPluginActivationsParams';
 export * from './listPullRequestsParams';
 export * from './listRecordsParams';
 export * from './listSecretsParams';

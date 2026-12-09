@@ -45,7 +45,6 @@ import { MoatError } from './moat'
 import type { Profile } from './profile'
 import { scopedName } from './run-scope'
 import type {
-  ActivationResponse,
   DeclaredConnection,
   EffectivePluginResponse,
   FileTreeResponse,
@@ -969,16 +968,6 @@ export class MoatApi {
   async listPluginSkills(pluginId: string): Promise<PluginSkillResponse[]> {
     return this.expect<PluginSkillResponse[]>(
       await this.moat.raw('GET', `/api/v1/plugins/${pluginId}/skills`),
-    )
-  }
-
-  async listPluginActivations(
-    pluginId: string,
-    workspaceId?: string,
-  ): Promise<ActivationResponse[]> {
-    const qs = workspaceId === undefined ? '' : `?workspaceId=${workspaceId}`
-    return this.expect<ActivationResponse[]>(
-      await this.moat.raw('GET', `/api/v1/plugins/${pluginId}/activations${qs}`),
     )
   }
 

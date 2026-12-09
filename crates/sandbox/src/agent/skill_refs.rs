@@ -1,12 +1,7 @@
 //! Warn when a turn's text or a checkout's instructions name a plugin skill
-//! this sandbox was not given.
-//!
-//! A plugin's activation records can pick a subset of its skills, and
-//! `init::plugin_skills::keep_only` sets the rest aside where the Skill tool
-//! does not look. A LOOP.md, a brief, an `AGENTS.md` or a repository skill that
-//! names `factory:spec` then points at nothing, and the agent only finds out
-//! when the Skill tool answers "Unknown skill". The notice names the set-aside
-//! `SKILL.md` to read instead.
+//! this sandbox was not given: a skill set can pick a subset of a plugin's
+//! skills, and `init::plugin_skills::keep_only` sets the rest aside where the
+//! Skill tool does not look. The notice names the set-aside `SKILL.md`.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fmt::Write as _;
@@ -194,10 +189,12 @@ fn references(text: &str) -> Vec<(&str, &str)> {
 
 fn notice(missing: &[Missing]) -> String {
     let mut out = String::from(
-        "Named but not delivered to this sandbox: the activation records for this Workspace and \
-         run-as user leave these plugin skills out, so the Skill tool will not find them. Where a \
-         path is given, read that `SKILL.md` and follow it as the Skill tool would have loaded \
-         it. Tell the user which were missing; an admin turns one on in the Helm values (`plugins.repositories`, or the user's `auth.users` entry's `plugins`).\n",
+        "Named but not delivered to this sandbox: the skill set for this Workspace and run-as \
+         user leaves these plugin skills out, so the Skill tool will not find them. Where a path \
+         is given, read that `SKILL.md` and follow it as the Skill tool would have loaded it. \
+         Tell the user which were missing; an admin adds one in the Helm values \
+         (`workspaceDefaults.skills`, the `workspaces` entry's `skills`, or the user's \
+         `auth.users` entry's `skills`).\n",
     );
     for m in missing {
         let _ = match &m.unpicked {

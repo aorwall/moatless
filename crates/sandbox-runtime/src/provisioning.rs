@@ -56,9 +56,9 @@ pub struct RepoConfig {
     /// Per-repo K8s resource requests/limits override for the sandbox.
     #[schema(value_type = moatless_workspace_types::schemas::workspace::ResourceConfig)]
     pub resources: Option<moatless_workspace_types::workspace::ResourceConfig>,
-    // --- Plugins (resolved from the task owner's activation records) ---
-    /// The plugins this task's owner has turned on, each with the skills they
-    /// picked. The sandbox clones each one and removes the skills not named.
+    // --- Plugins (resolved from the Workspace's and task owner's skill set) ---
+    /// The plugins in this task's skill set, each with the skills it
+    /// picks. The sandbox clones each one and removes the skills not named.
     pub plugins: Option<Vec<moatless_workspace_types::plugin::PluginDelivery>>,
     /// The plugins this task's owner turned off. The sandbox deletes a
     /// restored copy of one of these, and keeps any other `plugins` omits.

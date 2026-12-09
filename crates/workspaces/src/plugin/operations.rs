@@ -8,7 +8,7 @@ use tracing::warn;
 use super::dao::PluginDao;
 use crate::workspace::catalog::WorkspaceCatalog;
 
-/// The plugin and skill tables, and the declared activation records the
+/// The plugin and skill tables, and the declared skill sets the
 /// Workspace catalog holds, as a host and this crate's own routes reach them.
 ///
 /// The store stays private to this crate; a peer band resolving what a Sandbox
@@ -37,7 +37,7 @@ impl Plugins {
         self.store.as_ref()
     }
 
-    /// Where the declared activation records are read.
+    /// Where the declared skill sets are read.
     pub(crate) fn catalog(&self) -> &WorkspaceCatalog {
         &self.catalog
     }

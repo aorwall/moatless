@@ -642,15 +642,15 @@ _Avoid_: plugin repo, plugin_repo, marketplace
 **Skill**:
 One capability an agent can be given — a `SKILL.md` and the files beside it.
 Identified by its directory name, which is what `plugin_skills` stores and what
-an Activation points at; the `name:` in its frontmatter is display metadata only.
+a Skill Set names; the `name:` in its frontmatter is display metadata only.
 
 A Skill is always qualified by where it came from, because both sources reach the
 same agent through the same list and `SkillSource` (`crates/api-schemas/src/skill.rs`)
 is already on the wire:
 
-- **Plugin skill** — sourced from a registered Plugin. Delivered to whoever the
-  Activations say, in whichever Workspaces they do not exclude it from; the
-  Artifact skills the system prompt names reach every task (see **Activation**).
+- **Plugin skill** — sourced from a registered Plugin. Delivered when it is in
+  the Skill Set of the run-as person and the Workspace; the Artifact skills the
+  system prompt names reach every task (see **Skill Set**).
 - **Repository skill** — sourced from one Repository's own `.claude/skills` and
   `.agents/skills` trees, which are listed and merged; a skill exposed in both
   (typically a `.claude/skills` symlink into `.agents/skills`) resolves to one
@@ -674,32 +674,33 @@ backend unions the two onto `PendingAgentDelivery.skills`, the Task's half only
 on a delivery that starts a session. Only the pod resolves the `SKILL.md`, from
 the repo's own skill roots, the harness's home skills dir or an installed Plugin,
 and pastes it as `Activated <root>/<name>:` plus its body into that turn. A Skill
-an Activation marks `frontload` is pasted into each fresh session unasked
+a Skill Set marks `frontload` is pasted into each fresh session unasked
 (`crates/sandbox/src/agent/skills.rs`).
 
 _Known debt_: the wire variant for a repository skill is `SkillSource::Workspace`,
 named before Repository and Workspace were separated. It means Repository. Rename
 it when the surrounding rename debt is paid.
 
-**Activation**:
-One record saying a Plugin, or one Skill inside it, is on or off, declared in
-Helm and held in memory (`plugin::declared`); nothing stores one, and the API
-only reads them. It has one of two **reaches**: everyone (each
-`plugins.repositories` entry's `activation` and `skills`) or one person (their
-`auth.users` entry's `plugins`). A person's record beats everyone's in both
-directions, skill over plugin, and a record marked `always` beats any record
-without it. A Workspace's own `plugins` list stands in for everyone's records in
-that Workspace, so a person's records still add to it. Nothing is delivered
-without a record, except `moatless-skills`' `artifacts`, `artifact-design` and
-`artifact-diagramming`, which every task gets whatever the records say because
-its system prompt names them (`plugin::activation::with_prompt_skills`).
-Only Plugin Skills have Activations. A Repository's own Skills always load in
-work on that Repository; there is no record that withholds them.
+**Skill Set**:
+The Plugin Skills one person gets in one Workspace, declared in Helm and held in
+memory (`plugin::declared`, `WorkspaceCatalog::skill_set`); nothing stores it, and
+the API only reads it. `workspaceDefaults.skills` lists, by plugin, what every
+Workspace starts from. A `workspaces` entry's `skills` either replaces a plugin's
+list or changes it with `{add, remove, frontload}`, and an `auth.users` entry's
+`skills` changes it with the same three. A Workspace's `remove` beats the person,
+the person's `remove` beats their own `add`, and the person beats the Workspace's
+set (`plugin::activation::resolve`). A name is a Skill, `<group>/*` for one
+sub-plugin of a marketplace plugin, or `*`; `frontload` implies `add`. Nothing is
+delivered outside the set, except `moatless-skills`' `artifacts`,
+`artifact-design` and `artifact-diagramming`, which every task gets because its
+system prompt names them (`plugin::activation::with_prompt_skills`). A
+Repository's own Skills always load in work on that Repository.
 
-An Activation decides whether a Plugin Skill is *available* at all. It is not what
-puts a Skill into a turn — that is the `skills` list above — except that its
-`frontload` flag makes the pod paste the body into every fresh session.
-_Avoid_: scope (means tenancy elsewhere in this codebase), link, enable flag
+The Skill Set decides whether a Plugin Skill is *available* at all. It is not
+what puts a Skill into a turn — that is the `skills` list above — except that a
+`frontload` name makes the pod paste the body into every fresh session.
+_Avoid_: activation (the retired per-record model), scope (means tenancy elsewhere
+in this codebase), enable flag
 
 **Marketplace**:
 Claude Code's own `marketplace.json` manifest format, which a Plugin repository

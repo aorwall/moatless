@@ -143,17 +143,13 @@ async fn skills_are_scoped_to_their_own_plugin(pool: PgPool) {
     );
 }
 
-// ---- Activation records ----
+// ---- Declared skills ----
 
-/// A real user row: an activation record's `user_id` is a foreign key, so a
-/// personal record cannot be written for somebody who does not exist.
 fn declared(name: &str, url: &str) -> moatless_core::config::DeclaredPlugin {
     moatless_core::config::DeclaredPlugin {
         name: name.to_string(),
         git_url: url.to_string(),
         provider: moatless_core::config::plugin_provider_default(),
-        activation: None,
-        skills: Default::default(),
     }
 }
 
@@ -221,7 +217,13 @@ async fn a_removed_plugin_is_disabled_and_keeps_its_skills(pool: PgPool) {
     assert!(stored.disabled_at.is_some());
     assert_eq!(dao.list_skills(&general.id).await.expect("skills").len(), 1);
 
-    let plugins = plugins_over(pool, everyone_on("general"), Vec::new()).await;
+    let plugins = plugins_over(
+        pool,
+        vec![declared("general", &general.git_url)],
+        Vec::new(),
+        &[("general", "*")],
+    )
+    .await;
     let (picked, removed) =
         crate::plugin::activation::resolve_with_deselected_for(&plugins, None, None)
             .await
@@ -268,26 +270,29 @@ impl crate::workspace::catalog::AccountLookup for OneAccount {
     }
 }
 
-fn everyone_on(plugin: &str) -> Vec<moatless_core::config::DeclaredPlugin> {
-    let mut declared = declared(plugin, &format!("https://github.com/acme/{plugin}"));
-    declared.activation = Some(moatless_types::plugin::DeclaredActivationFlags {
-        enabled: true,
-        always: false,
-        frontload: false,
-    });
-    vec![declared]
-}
-
-/// `Plugins` over `pool`, with a catalog rebuilt from `plugins` and `users`,
-/// resolving `google|1` to [`PERSON`].
+/// `Plugins` over `pool`, with a catalog rebuilt from `plugins`, `users` and
+/// `workspaceDefaults.skills` of one `(plugin, name)` each, resolving
+/// `google|1` to [`PERSON`].
 async fn plugins_over(
     pool: PgPool,
     plugins: Vec<moatless_core::config::DeclaredPlugin>,
     users: Vec<moatless_types::user::DeclaredUser>,
+    defaults: &[(&str, &str)],
 ) -> crate::plugin::Plugins {
+    let skills: moatless_types::plugin::DefaultSkills = defaults
+        .iter()
+        .map(|(p, name)| ((*p).to_string(), vec![(*name).to_string()]))
+        .collect();
+    let declared = moatless_core::declared_workspaces::DeclaredWorkspaces {
+        defaults: moatless_workspace_types::config::WorkspaceDefaults {
+            skills: Some(skills.clone()),
+            ..Default::default()
+        },
+        entries: Vec::new(),
+    };
     let catalog = crate::workspace::catalog::WorkspaceCatalog::new(
-        moatless_core::declared_workspaces::DeclaredWorkspaces::default(),
-        crate::plugin::declared::DeclaredActivations::new(&plugins, &users),
+        declared,
+        crate::plugin::declared::DeclaredUserSkills::new(&plugins, &users, &skills),
         std::sync::Arc::new(crate::repository::dao::PgRepositoryDao(pool.clone())),
         std::sync::Arc::new(OneAccount {
             key: "google|1",
@@ -317,10 +322,10 @@ async fn a_person_declared_in_auth_users_gets_their_frontloaded_skill(pool: PgPo
         .expect("store skills");
     let person: moatless_types::user::DeclaredUser = serde_json::from_value(serde_json::json!({
         "identity": "google|1",
-        "plugins": {"general": {"skills": {"prefs": {"enabled": true, "frontload": true}}}}
+        "skills": {"general": {"frontload": ["prefs"]}}
     }))
     .expect("entry");
-    let plugins = plugins_over(pool, vec![general], vec![person]).await;
+    let plugins = plugins_over(pool, vec![general], vec![person], &[]).await;
 
     let theirs = crate::plugin::activation::resolve_for(&plugins, Some(PERSON), None)
         .await

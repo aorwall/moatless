@@ -562,43 +562,22 @@ fn declared_plugins_parse_from_the_helm_rendered_json() {
             name: "general".to_string(),
             git_url: "https://github.com/acme/plugins".to_string(),
             provider: crate::config::plugin_provider_default(),
-            activation: None,
-            skills: Default::default(),
         }]
     );
 }
 
 #[test]
-fn declared_plugins_carry_their_records_for_everyone() {
-    let declared = parse_declared_plugins(Some(
-        r#"[{"name":"general","gitUrl":"https://github.com/acme/plugins",
-             "activation":{"enabled":false},
-             "skills":{"linear":{"enabled":true,"always":true}}}]"#
-            .to_string(),
-    ))
-    .expect("valid JSON");
-    let flags = |enabled, always| moatless_types::plugin::DeclaredActivationFlags {
-        enabled,
-        always,
-        frontload: false,
-    };
-    assert_eq!(declared[0].activation, Some(flags(false, false)));
-    assert_eq!(
-        declared[0].skills.get("linear").copied(),
-        Some(flags(true, true))
-    );
-}
-
-#[test]
-fn a_misspelt_activation_flag_fails_the_load() {
-    assert!(
-        parse_declared_plugins(Some(
-            r#"[{"name":"general","gitUrl":"https://github.com/acme/plugins",
-                 "skills":{"linear":{"enabled":true,"alway":true}}}]"#
-                .to_string(),
-        ))
-        .is_err()
-    );
+fn a_plugin_declaring_skills_fails_the_load_with_where_they_go() {
+    for key in ["activation", "skills"] {
+        let err = parse_declared_plugins(Some(format!(
+            r#"[{{"name":"general","gitUrl":"https://github.com/acme/plugins","{key}":{{}}}}]"#
+        )))
+        .expect_err("skills are no longer declared on the plugin");
+        assert!(
+            err.to_string().contains("workspaceDefaults.skills"),
+            "{key}: {err}"
+        );
+    }
 }
 
 #[test]

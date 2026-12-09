@@ -1,7 +1,6 @@
 //! Plugin request/response types.
 
 use serde::{Deserialize, Serialize};
-use uuid::Uuid;
 
 /// Plugin response.
 #[derive(Debug, Serialize, Deserialize)]
@@ -38,48 +37,6 @@ pub struct PluginSkillResponse {
     /// Path of the `SKILL.md` inside the plugin repository. Same contract as
     /// `SkillResponse::path`, which states what a reader does with it.
     pub path: String,
-}
-
-/// Who an activation applies to: everyone, one person, or one Workspace.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub enum ActivationReach {
-    /// The default position for everybody, declared in the deployment's
-    /// `plugins.repositories`.
-    Everyone,
-    /// One person's own setting, declared in their `auth.users` entry, which
-    /// overrides the default. Which person is carried alongside as `userId`.
-    Personal,
-    /// One Workspace's setting, which overrides both the default and a person's
-    /// own — a Workspace can add a skill nobody turned on, or keep out one
-    /// everybody has.
-    ///
-    /// Carried alongside as `workspaceId`, which is required.
-    Workspace,
-}
-
-/// One declared activation record.
-#[derive(Debug, Serialize, Deserialize)]
-#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
-#[serde(rename_all = "camelCase")]
-pub struct ActivationResponse {
-    pub plugin_id: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub skill_name: Option<String>,
-    pub reach: ActivationReach,
-    /// Whose record this is. Absent for the deployment-wide default.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub user_id: Option<Uuid>,
-    /// Which Workspace's record this is. Absent for every other reach.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub workspace_id: Option<String>,
-    pub enabled: bool,
-    /// Whether this record outranks every record that is not `always`.
-    pub always: bool,
-    /// Whether the skills this record decides frontload into every fresh agent
-    /// session.
-    pub frontload: bool,
 }
 
 /// What the calling user actually gets, after resolution.

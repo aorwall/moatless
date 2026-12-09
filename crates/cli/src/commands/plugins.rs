@@ -1,8 +1,8 @@
 //! Plugin commands: list, skills, effective.
 //!
-//! A deployment declares its plugins
-//! and every activation record in Helm (`plugins.repositories`, each
-//! `auth.users` entry's `plugins`, each `workspaces` entry's `plugins`).
+//! A deployment declares its plugins in Helm (`plugins.repositories`) and who
+//! gets which skill in `workspaceDefaults.skills`, each `workspaces` entry's
+//! `skills` and each `auth.users` entry's `skills`.
 
 use clap::Subcommand;
 use moatless_workspace_types::schemas::plugin::PluginResponse;

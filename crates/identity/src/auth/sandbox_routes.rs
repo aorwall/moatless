@@ -286,21 +286,6 @@ pub const ROUTES: &[Route] = &[
     route("POST", "/api/v1/messages/{message_id}/reply", Message),
     route("GET", "/api/v1/plugins", Records(Area::Plugins)),
     route("GET", "/api/v1/plugins/effective", Records(Area::Plugins)),
-    route(
-        "PUT",
-        "/api/v1/plugins/{id}/activation",
-        Records(Area::Plugins),
-    ),
-    route(
-        "DELETE",
-        "/api/v1/plugins/{id}/activation",
-        Records(Area::Plugins),
-    ),
-    route(
-        "GET",
-        "/api/v1/plugins/{id}/activations",
-        Records(Area::Plugins),
-    ),
     route("GET", "/api/v1/plugins/{id}/skills", Records(Area::Plugins)),
     route("GET", "/api/v1/repositories", Records(Area::Repositories)),
     route("POST", "/api/v1/repositories", Records(Area::Repositories)),

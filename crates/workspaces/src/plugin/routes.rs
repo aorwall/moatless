@@ -8,10 +8,7 @@ use utoipa_axum::{router::OpenApiRouter, routes};
 
 use super::handlers;
 use super::operations::Plugins;
-use super::schemas::{
-    ActivationReach, ActivationResponse, EffectivePluginResponse, PluginResponse,
-    PluginSkillResponse,
-};
+use super::schemas::{EffectivePluginResponse, PluginResponse, PluginSkillResponse};
 use super::sync::PluginSyncService;
 use crate::workspace::Workspaces;
 use moatless_core::http_auth::UserTokenVerifier;
@@ -24,13 +21,10 @@ use moatless_core::http_auth::UserTokenVerifier;
     paths(
         handlers::list_plugins,
         handlers::list_plugin_skills,
-        handlers::list_plugin_activations,
         handlers::list_effective_plugins,
     ),
     components(
         schemas(
-            ActivationReach,
-            ActivationResponse,
             EffectivePluginResponse,
             PluginResponse,
             PluginSkillResponse,
@@ -56,7 +50,6 @@ where
     let (router, api) = OpenApiRouter::with_openapi(PluginApiDoc::openapi())
         .routes(routes!(handlers::list_plugins))
         .routes(routes!(handlers::list_plugin_skills))
-        .routes(routes!(handlers::list_plugin_activations))
         .routes(routes!(handlers::list_effective_plugins))
         .with_state(state)
         .split_for_parts();

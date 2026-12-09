@@ -290,6 +290,8 @@ log "Starting backend on ${BASE_URL} (log: ${RUN_DIR}/backend.log)"
   E2E_SLACK_BOT_TOKEN=e2e-placeholder
   E2E_SLACK_SIGNING_SECRET=e2e-placeholder
   PLUGIN_REPOSITORIES_JSON="$(cat "${REPO_ROOT}/tests/shared/declared-plugins.json")"
+  # Every Workspace gets the plugin the plugins chain asks the agent about.
+  WORKSPACE_DEFAULTS_JSON='{"skills":{"adspirer-mcp-plugin":["*"]}}'
   # The sealed Workspace the sealed-lockdown chain probes from. A local sandbox
   # never reaches the zone's gateway, so its addresses only have to parse.
   SANDBOX_PROFILES='{"e2e-sealed":{"serviceAccount":"moatless-e2e-sealed","zone":{"gateway":"e2e","gatewayHost":"e2e-gateway","clusterIp":"127.0.0.1","sealed":true}}}'

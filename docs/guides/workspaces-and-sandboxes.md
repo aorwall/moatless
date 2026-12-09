@@ -85,29 +85,45 @@ The precedence, highest first: a pinned workspace credential, the workspace's `e
 
 ## Skills and plugins
 
-Plugins are git repositories of agent skills, registered once and available to everyone. The backend works out which plugin skills the run-as identity gets from the activation records Helm declares, narrowed by the workspace's `plugins`, and the sandbox fetches them into `.plugins/` when it starts.
+Plugins are git repositories of agent skills. `plugins.repositories` only registers them (`name`, `gitUrl`, `provider`). The backend works out which plugin skills the run-as identity gets in a workspace from three levels, and the sandbox fetches them into `.plugins/` when it starts.
 
-Everyone's records are each `plugins.repositories` entry's `activation` and `skills`. A person's, which beat everyone's, are their `auth.users` entry's `plugins`, in the same shape. `frontload: true` pastes the skill's body into every fresh session:
+`workspaceDefaults.skills` is what every workspace starts from, declared ones and `ws_repo_*` alike, by plugin name:
+
+```yaml
+workspaceDefaults:
+  skills:
+    soaplabs: ["general/*", "infra/*"]
+```
+
+A name is a skill, `<group>/*` for every skill of one sub-plugin of a marketplace plugin (`plugins/<group>/skills/<name>`), or `"*"` for every skill of the plugin.
+
+A workspace entry's `skills` either replaces a plugin's list or changes it:
+
+```yaml
+workspaces:
+  - key: factory
+    skills:
+      soaplabs:
+        add: ["factory/*"]
+        remove: [linear]
+  - key: ops
+    skills:
+      soaplabs: ["infra/*", grafana]
+```
+
+A person's `auth.users` entry changes every workspace's set with the same `add`, `remove` and `frontload`. `frontload` implies `add`, and pastes the skill's body into every fresh session:
 
 ```yaml
 auth:
   users:
     - identity: "google|123"
-      plugins:
+      skills:
         soaplabs:
-          skills:
-            my-preferences: {enabled: true, frontload: true}
+          frontload: [my-preferences]
+          remove: ["product/*"]
 ```
 
-A workspace entry's `plugins` lists the plugin skills its tasks get, by plugin name, with `"*"` for every skill of a plugin:
-
-```yaml
-plugins:
-  soaplabs: [gitops-promotion, prod-change]
-  soap-tm: ["*"]
-```
-
-When set, it replaces the global defaults in that workspace: a plugin it leaves out is not delivered unless a person's own records turn it on. A listed skill is still frontloaded when its plugin default frontloads it. An entry without `plugins` gets the defaults.
+The workspace's `remove` wins over everything. Otherwise the person's `remove` beats their own `add` and `frontload`, and the person beats the workspace's set. A workspace's `frontload` applies to everyone in it.
 
 A repository's own skills, from `.claude/skills` and `.agents/skills`, always load. When a repository skill and a plugin skill share a name, the repository skill wins.
 
