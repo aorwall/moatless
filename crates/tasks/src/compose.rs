@@ -47,6 +47,7 @@ use crate::task::repositories_dao::{PgTaskRepositoryDao, TaskRepositoryDao};
 use crate::task::rewind::TaskRewindService;
 use crate::task::slash_commands::SlashCommandReports;
 use crate::task::switch::TaskSwitchService;
+use crate::task::title::TaskTitles;
 use crate::task_event::dao::{PgTaskEventDao, TaskEventDao};
 use crate::task_event::operations::TaskEvents;
 use crate::task_turn::dao::{PgTaskTurnDao, TaskTurnDao};
@@ -304,22 +305,33 @@ impl TaskGraph {
         } = inputs;
 
         let trajectories = Arc::new(Trajectories::new(PgTrajectoryDao(self.db.clone())));
+        let titles = Arc::new(TaskTitles::new(
+            moatless_core::completion::completer(
+                config.completion.as_ref(),
+                config.http.completion,
+            ),
+            self.tasks.clone(),
+            events.clone(),
+        ));
         TaskOperations {
-            task_creation: Arc::new(TaskCreationService::new(
-                self.tasks.clone(),
-                self.tags.clone(),
-                self.relations.clone(),
-                self.repositories.clone(),
-                self.forks,
-                repository_reader.clone(),
-                workspace_resolver.clone(),
-                users,
-                events.clone(),
-                starter,
-                joiner,
-                preflight,
-                access,
-            )),
+            task_creation: Arc::new(
+                TaskCreationService::new(
+                    self.tasks.clone(),
+                    self.tags.clone(),
+                    self.relations.clone(),
+                    self.repositories.clone(),
+                    self.forks,
+                    repository_reader.clone(),
+                    workspace_resolver.clone(),
+                    users,
+                    events.clone(),
+                    starter,
+                    joiner,
+                    preflight,
+                    access,
+                )
+                .with_titles(titles),
+            ),
             message_send: Arc::new(MessageSendService::new(
                 self.messages.clone(),
                 self.tasks.clone(),

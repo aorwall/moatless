@@ -350,6 +350,7 @@ impl TaskOpener for crate::task::creation::TaskCreationService {
             .create(
                 crate::task::creation::NewTaskRequest {
                     forked_from: None,
+                    title_seed: None,
                     repository_id,
                     agent_profile: req.agent_profile,
                     name: req.name,

@@ -15,6 +15,7 @@ use moatless_types::access_control::ScopeContext;
 use crate::sandbox_driver::{DriveError, SandboxDrivers};
 use moatless_tasks::agent::prompt;
 use moatless_tasks::inbox::view::turn_driver;
+use moatless_tasks::task::title;
 use moatless_tasks::task_turn::models::TurnStatus;
 use moatless_types::agent::AgentProfile;
 
@@ -582,11 +583,22 @@ pub(super) async fn get_system_prompt(
     let req = request.into_inner();
 
     let task = match service.handlers.as_ref().map(|h| &h.tasks) {
-        Some(tasks) => tasks
-            .find_by_id(&req.task_id, &grant.ctx)
-            .await
-            .ok()
-            .flatten(),
+        Some(tasks) => {
+            let read = || async {
+                tasks
+                    .find_by_id(&req.task_id, &grant.ctx)
+                    .await
+                    .ok()
+                    .flatten()
+            };
+            match read().await {
+                Some(task) => Some(
+                    title::await_title(service.backend_config.completion.is_some(), task, read)
+                        .await,
+                ),
+                None => None,
+            }
+        }
         None => None,
     };
     let network_secrets = super::credentials::task_network_secrets(service, &req.task_id).await;

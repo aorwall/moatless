@@ -20,6 +20,7 @@ use moatless_workspace_types::workspace::ResourceCeiling;
 use crate::feature_flags::FeatureFlags;
 
 pub use crate::agent_fallback_order::AgentFallbackOrder;
+pub use crate::completion_config::CompletionConfig;
 use crate::github_pr_config::parse_github_sender_gate;
 pub use crate::github_pr_config::{GithubPrConfig, GithubSenderGate};
 pub use crate::http_config::HttpConfig;
@@ -591,6 +592,9 @@ pub struct Config {
     pub http: HttpConfig,
     pub workspace_sync: WorkspaceSyncConfig,
     pub model_gateway: ModelGatewayConfig,
+    /// The endpoint the backend asks for completions outside any agent;
+    /// `None` disables them. See [`CompletionConfig::parse`].
+    pub completion: Option<CompletionConfig>,
     pub agent_fallback_order: AgentFallbackOrder,
     /// `ACCESS_POLICIES_JSON` and `SERVICE_ACCOUNTS_JSON`, with the
     /// compatibility policies generated from the rest of this config.
@@ -935,6 +939,12 @@ impl Config {
                 env_opt("GITHUB_ORG_SYNC_USER_ID"),
             )
             .map_err(ConfigError::Invalid)?,
+            completion: CompletionConfig::parse(
+                &model_gateway_from_env(),
+                env_opt("OPENAI_API_KEY"),
+                env_opt("OPENAI_BASE_URL"),
+                env_opt("COMPLETION_MODEL"),
+            ),
             model_gateway: model_gateway_from_env(),
             agent_fallback_order: env_opt("AGENT_FALLBACK_ORDER")
                 .map_or_else(
@@ -1420,6 +1430,7 @@ impl Config {
             http: HttpConfig::default(),
             workspace_sync: WorkspaceSyncConfig::default(),
             model_gateway: ModelGatewayConfig::default(),
+            completion: None,
             agent_fallback_order: AgentFallbackOrder::default(),
             access_policies: crate::access_policies::AccessPolicies::default(),
         }

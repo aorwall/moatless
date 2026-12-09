@@ -50,6 +50,9 @@ pub struct HttpConfig {
     pub client_traces: HttpTimeouts,
     /// The usage-limit hub the T3 poller reads. Prefix `USAGE_LIMITS`.
     pub usage_limits: HttpTimeouts,
+    /// The completion endpoint the backend asks for task titles. Prefix
+    /// `COMPLETION`.
+    pub completion: HttpTimeouts,
 }
 
 impl Default for HttpConfig {
@@ -70,6 +73,7 @@ impl Default for HttpConfig {
             codex: timeouts(10, 15),
             client_traces: timeouts(5, 5),
             usage_limits: timeouts(10, 10),
+            completion: timeouts(5, 30),
         }
     }
 }
@@ -94,6 +98,7 @@ impl HttpConfig {
             codex: read(var, "CODEX", d.codex),
             client_traces: read(var, "CLIENT_TRACES", d.client_traces),
             usage_limits: read(var, "USAGE_LIMITS", d.usage_limits),
+            completion: read(var, "COMPLETION", d.completion),
         }
     }
 }

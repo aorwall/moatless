@@ -28,6 +28,7 @@ use crate::task::relations::{
 };
 use crate::task::repositories::{TaskRepositoryDao, TaskRepositorySource};
 use crate::task::schemas::MessageContextInput;
+use crate::task::title::{TaskTitles, TitleSeed};
 use moatless_core::events::EventPublisher;
 use moatless_types::agent::{AgentMode, AgentProfile};
 use moatless_types::task::RelatedTask;
@@ -108,6 +109,9 @@ pub struct NewTaskRequest {
     /// send callback before provisioning, and a send that fails takes the whole
     /// create down with it — see [`TaskCreationError::FirstMessage`].
     pub first_message: Option<FirstMessage>,
+    /// What a Task created without a `name` is titled from; `None` titles it
+    /// from `first_message`. See [`crate::task::title`].
+    pub title_seed: Option<TitleSeed>,
     /// The task's id, when the caller owns it.
     ///
     /// T3 pre-mints it before create; others pass `None`, get a fresh uuid, and
@@ -260,6 +264,7 @@ pub struct TaskCreationService {
     joiner: Arc<dyn SandboxJoiner>,
     preflight: Arc<dyn PreflightPort>,
     access: Arc<dyn AccessCompiler>,
+    titles: Option<Arc<TaskTitles>>,
 }
 
 impl TaskCreationService {
@@ -296,7 +301,15 @@ impl TaskCreationService {
             joiner,
             preflight,
             access,
+            titles: None,
         }
+    }
+
+    /// Titles each Task created without a name through `titles`.
+    #[must_use]
+    pub(crate) fn with_titles(mut self, titles: Arc<TaskTitles>) -> Self {
+        self.titles = Some(titles);
+        self
     }
 
     /// Runs the create-then-provision sequence documented on the module.
@@ -316,6 +329,8 @@ impl TaskCreationService {
             .task_id
             .take()
             .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let titles_enabled = self.titles.as_ref().is_some_and(|titles| titles.enabled());
+        name_without_titles(&mut req, titles_enabled);
         if req.sandbox_id.is_none() && req.checkout_mode.is_some() {
             return Err(TaskCreationError::BadRequest(
                 "checkout_mode requires sandbox_id".to_string(),
@@ -554,6 +569,8 @@ impl TaskCreationService {
             }
         }
 
+        let title_seed = title_seed(&row, &mut req);
+
         // Persist the first message before provisioning, so the sandbox's
         // startup dispatch can't race ahead and find no pending input.
         //
@@ -574,6 +591,12 @@ impl TaskCreationService {
             return Err(self
                 .first_message_failed(&task_id, error, join_landed)
                 .await);
+        }
+
+        // Started before provisioning, so the title is ready by the time the
+        // sandbox asks for its system prompt; see `title::await_title`.
+        if let (Some(titles), Some(seed)) = (&self.titles, title_seed) {
+            titles.spawn(task_id.clone(), seed);
         }
 
         // Provision is best-effort: failure publishes a sandbox error event,
@@ -799,6 +822,33 @@ fn log_profile_change(task_id: &str, compiled: &Compiled) {
             "Compiled Task access picks another profile than today's rules"
         );
     }
+}
+
+/// Names an unnamed `req` its seed's fallback when no title will be generated,
+/// rather than leave it unnamed for a title that never comes.
+fn name_without_titles(req: &mut NewTaskRequest, titles_enabled: bool) {
+    if titles_enabled || req.name.is_some() {
+        return;
+    }
+    req.name = req.title_seed.take().and_then(|seed| seed.fallback);
+}
+
+/// What `row` is titled from: nothing when it has a name, else the caller's
+/// seed or its first message.
+fn title_seed(row: &Task, req: &mut NewTaskRequest) -> Option<TitleSeed> {
+    if row
+        .name
+        .as_deref()
+        .is_some_and(|name| !name.trim().is_empty())
+    {
+        return None;
+    }
+    req.title_seed.take().or_else(|| {
+        req.first_message.as_ref().map(|message| TitleSeed {
+            message: message.text.clone(),
+            fallback: None,
+        })
+    })
 }
 
 fn map_join_error(error: SandboxError) -> TaskCreationError {

@@ -78,6 +78,7 @@ fn sample_request() -> NewTaskRequest {
         access_parent: None,
         related_to: None,
         forked_from: None,
+        title_seed: None,
         first_message: None,
         event_subtype: TaskSubType::Created,
         repository: None,
@@ -1259,4 +1260,71 @@ async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
     svc.create(req, empty_payload, no_message)
         .await
         .expect("creation succeeds");
+}
+
+fn message_text(text: &str) -> FirstMessage {
+    FirstMessage {
+        text: text.to_string(),
+        ..first_message()
+    }
+}
+
+#[test]
+fn an_unnamed_task_is_titled_from_its_first_message() {
+    let mut req = sample_request();
+    req.name = None;
+    req.first_message = Some(message_text("fix the login"));
+    let row = crate::task::test_support::make_task_row("t1", "u1");
+    let row = Task { name: None, ..row };
+    assert_eq!(
+        title_seed(&row, &mut req),
+        Some(TitleSeed {
+            message: "fix the login".into(),
+            fallback: None,
+        })
+    );
+}
+
+#[test]
+fn a_caller_seed_wins_and_a_named_task_is_not_titled() {
+    let seed = TitleSeed {
+        message: "try OAuth".into(),
+        fallback: Some("Fix login [Fork]".into()),
+    };
+    let mut req = sample_request();
+    req.first_message = Some(message_text("Forked from task `x`.\n\ntry OAuth"));
+    req.title_seed = Some(seed.clone());
+    let unnamed = Task {
+        name: None,
+        ..crate::task::test_support::make_task_row("t1", "u1")
+    };
+    assert_eq!(title_seed(&unnamed, &mut req), Some(seed));
+
+    let named = Task {
+        name: Some("Mine".into()),
+        ..crate::task::test_support::make_task_row("t1", "u1")
+    };
+    req.first_message = Some(message_text("anything"));
+    assert_eq!(title_seed(&named, &mut req), None);
+}
+
+#[test]
+fn without_titles_a_seeded_task_is_named_its_fallback() {
+    let seed = TitleSeed {
+        message: "try OAuth".into(),
+        fallback: Some("Fix login [Fork]".into()),
+    };
+    let mut req = sample_request();
+    req.name = None;
+    req.title_seed = Some(seed.clone());
+    name_without_titles(&mut req, false);
+    assert_eq!(req.name.as_deref(), Some("Fix login [Fork]"));
+    assert_eq!(req.title_seed, None);
+
+    let mut req = sample_request();
+    req.name = None;
+    req.title_seed = Some(seed.clone());
+    name_without_titles(&mut req, true);
+    assert_eq!(req.name, None);
+    assert_eq!(req.title_seed, Some(seed));
 }

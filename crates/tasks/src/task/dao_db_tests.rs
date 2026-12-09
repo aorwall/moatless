@@ -1524,3 +1524,43 @@ async fn new_activity_clears_the_reaper_settle(pool: PgPool) {
 
     assert!(repo.get_settled_since_map(&ids).await.unwrap().is_empty());
 }
+
+#[sqlx::test]
+async fn name_if_unnamed_names_only_an_unnamed_task(pool: PgPool) {
+    let user = "user-1";
+    seed_repo(&pool, "repo-1", user).await;
+    let mut unnamed = make_task_row("task-unnamed", user);
+    unnamed.name = Some("  ".into());
+    seed_task(&pool, &unnamed).await.unwrap();
+    let mut named = make_task_row("task-named", user);
+    named.name = Some("Mine".into());
+    seed_task(&pool, &named).await.unwrap();
+    let store = store_over(&pool);
+
+    assert!(
+        store
+            .name_if_unnamed("task-unnamed", "Fix login")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .name_if_unnamed("task-named", "Fix login")
+            .await
+            .unwrap()
+    );
+    assert!(
+        !store
+            .name_if_unnamed("task-missing", "Fix login")
+            .await
+            .unwrap()
+    );
+
+    let ctx = scope_ctx(user);
+    let name = |id| {
+        let (pool, ctx) = (&pool, &ctx);
+        async move { find_task(pool, id, ctx).await.unwrap().unwrap().name }
+    };
+    assert_eq!(name("task-unnamed").await.as_deref(), Some("Fix login"));
+    assert_eq!(name("task-named").await.as_deref(), Some("Mine"));
+}

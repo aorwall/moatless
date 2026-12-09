@@ -20,6 +20,7 @@ use super::dao::TaskDao;
 use super::error::TaskError;
 use super::service::{self, CreateTaskIntent, CreateTaskPorts};
 use super::switch::TaskSwitchService;
+use super::title::TitleSeed;
 use crate::message::dao::MessageDao;
 use crate::message::send::MessageSendService;
 use crate::tag::dao::TagDao;
@@ -69,24 +70,46 @@ pub struct ForkPlan {
     pub source_event_id: Option<uuid::Uuid>,
 }
 
-/// What a fork's name starts with until its agent renames it; the prompt
-/// reads it to tell the agent the name is a placeholder.
-pub(crate) const FORK_NAME_PREFIX: &str = "Fork: ";
+/// What a fork named after its source ends with.
+pub(crate) const FORK_NAME_SUFFIX: &str = " [Fork]";
 
-/// The placeholder name a fork is created with. `None` when the source is
-/// unnamed, so the fork gets the unnamed Task's naming directive.
-fn fork_name(source_name: Option<&str>) -> Option<String> {
+/// The name a fork created without a message gets, and the fallback for one
+/// whose title is generated from its message. `None` when the source is
+/// unnamed.
+pub(crate) fn fork_name(source_name: Option<&str>) -> Option<String> {
     let name = source_name.map(str::trim).filter(|name| !name.is_empty())?;
-    let mut name = format!(
-        "{FORK_NAME_PREFIX}{}",
-        name.strip_prefix(FORK_NAME_PREFIX).unwrap_or(name)
-    );
-    // `validate_task_name` refuses past `MAX_TASK_NAME_BYTES`; cut on a char
-    // boundary so the prefix never fails the create.
-    while name.len() > service::MAX_TASK_NAME_BYTES {
-        name.pop();
+    let mut base = name
+        .strip_suffix(FORK_NAME_SUFFIX)
+        .unwrap_or(name)
+        .to_string();
+    // `validate_task_name` refuses past `MAX_TASK_NAME_BYTES`; cut the base on
+    // a char boundary so the suffix survives and never fails the create.
+    while base.len() + FORK_NAME_SUFFIX.len() > service::MAX_TASK_NAME_BYTES {
+        base.pop();
     }
-    Some(name)
+    Some(format!("{}{FORK_NAME_SUFFIX}", base.trim_end()))
+}
+
+/// How a fork is named: `explicit` as given; else, with a message, titled from
+/// it and falling back to [`fork_name`]; else [`fork_name`] outright.
+fn fork_naming(
+    explicit: Option<String>,
+    source_name: Option<&str>,
+    message: Option<&str>,
+) -> (Option<String>, Option<TitleSeed>) {
+    if explicit.is_some() {
+        return (explicit, None);
+    }
+    match message.filter(|message| !message.trim().is_empty()) {
+        Some(message) => (
+            None,
+            Some(TitleSeed {
+                message: message.to_string(),
+                fallback: fork_name(source_name),
+            }),
+        ),
+        None => (fork_name(source_name), None),
+    }
 }
 
 /// The fork's first message, opened by a line naming the Task and turn it was
@@ -465,13 +488,18 @@ impl TaskForkService {
             .await
             .map_err(ForkError::Fork)?;
 
+        let (name, title_seed) = fork_naming(
+            request.name,
+            source.name.as_deref(),
+            request.message.as_deref(),
+        );
         let create = CreateTaskRequest {
             repository_id: source.repository_id.clone(),
             workspace_id: source.workspace_id.clone(),
             sandbox_id: same_sandbox.then(|| source.sandbox_id.clone()).flatten(),
             checkout_mode: same_sandbox.then_some(CheckoutMode::Shared),
             agent_profile: Some(agent_profile),
-            name: request.name.or_else(|| fork_name(source.name.as_deref())),
+            name,
             description: None,
             branch: source.branch.clone(),
             message: request
@@ -508,6 +536,7 @@ impl TaskForkService {
             .await?;
             new_task.tag_ids = self.source_tag_ids(source_task_id).await;
             new_task.reporter_user_id = source.reporter_user_id.clone();
+            new_task.title_seed = title_seed;
             new_task.forked_from = Some(ForkedFrom {
                 source_task_id: source_task_id.to_string(),
                 at_turn: plan.at_turn,
@@ -693,24 +722,57 @@ mod tests {
     fn a_fork_is_named_after_its_source() {
         assert_eq!(
             fork_name(Some("Fix login")).as_deref(),
-            Some("Fork: Fix login")
+            Some("Fix login [Fork]")
         );
     }
 
-    /// A fork of a fork reads `Fork: X`, not `Fork: Fork: X`.
+    /// A fork of a fork reads `X [Fork]`, not `X [Fork] [Fork]`.
     #[test]
-    fn a_fork_of_a_fork_does_not_stack_the_prefix() {
+    fn a_fork_of_a_fork_does_not_stack_the_suffix() {
         assert_eq!(
-            fork_name(Some("Fork: Fix login")).as_deref(),
-            Some("Fork: Fix login")
+            fork_name(Some("Fix login [Fork]")).as_deref(),
+            Some("Fix login [Fork]")
         );
     }
 
     #[test]
     fn a_long_source_name_is_cut_to_the_name_limit() {
-        let name = fork_name(Some(&"é".repeat(100))).unwrap();
+        let name = fork_name(Some(&"é".repeat(150))).unwrap();
         assert!(name.len() <= service::MAX_TASK_NAME_BYTES);
-        assert!(name.starts_with(FORK_NAME_PREFIX));
+        assert!(name.ends_with(FORK_NAME_SUFFIX));
+    }
+
+    #[test]
+    fn a_fork_with_a_message_is_titled_from_it_and_falls_back_to_the_source() {
+        let (name, seed) = fork_naming(None, Some("Fix login"), Some("try OAuth instead"));
+        assert_eq!(name, None);
+        assert_eq!(
+            seed,
+            Some(TitleSeed {
+                message: "try OAuth instead".into(),
+                fallback: Some("Fix login [Fork]".into()),
+            })
+        );
+    }
+
+    #[test]
+    fn a_fork_without_a_message_is_named_after_its_source() {
+        assert_eq!(
+            fork_naming(None, Some("Fix login"), None),
+            (Some("Fix login [Fork]".into()), None)
+        );
+        assert_eq!(
+            fork_naming(None, Some("Fix login"), Some("  ")),
+            (Some("Fix login [Fork]".into()), None)
+        );
+    }
+
+    #[test]
+    fn an_explicit_fork_name_is_kept() {
+        assert_eq!(
+            fork_naming(Some("Side chat".into()), Some("Fix login"), Some("hi")),
+            (Some("Side chat".into()), None)
+        );
     }
 
     #[test]

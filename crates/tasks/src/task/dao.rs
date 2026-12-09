@@ -88,6 +88,9 @@ pub(crate) trait TaskDao: Send + Sync {
         patch: &TaskPatch,
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error>;
+    /// Name `task_id` unless it already has a non-blank name; `false` when it
+    /// had one or does not exist. Unscoped: only a system writer calls it.
+    async fn name_if_unnamed(&self, task_id: &str, name: &str) -> Result<bool, sqlx::Error>;
     /// Recompute `tasks.total_cost_usd` as the sum of every turn's priced cost,
     /// from durable `task_turns.metrics` rows — idempotent, since a redelivered
     /// event yields the same sum, unlike an increment.
@@ -956,6 +959,26 @@ impl TaskDao for PgTaskDao {
         }
         tx.commit().await?;
         Ok(res.rows_affected() > 0)
+    }
+
+    async fn name_if_unnamed(&self, task_id: &str, name: &str) -> Result<bool, sqlx::Error> {
+        let mut tx = self.pool.begin().await?;
+        let named = sqlx::query(
+            "UPDATE tasks SET name = $2, updated_at = NOW() \
+             WHERE task_id = $1 AND (name IS NULL OR btrim(name) = '')",
+        )
+        .bind(task_id)
+        .bind(name)
+        .execute(&mut *tx)
+        .await?
+        .rows_affected()
+            > 0;
+        // Last, after the `tasks` write — `record_change`'s "call this last".
+        if named {
+            moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
+        }
+        tx.commit().await?;
+        Ok(named)
     }
 
     async fn close_if_unused(

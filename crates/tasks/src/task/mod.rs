@@ -31,6 +31,7 @@ pub(crate) mod snooze_dao;
 pub mod statistics;
 pub mod switch;
 pub(crate) mod switch_dao;
+pub mod title;
 
 /// `db-tests` seeding shared with the sandbox-control band's lifecycle tests.
 #[cfg(any(test, feature = "test-support"))]

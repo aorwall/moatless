@@ -15,6 +15,8 @@ pub mod access_policies;
 pub mod agent_catalog;
 mod agent_fallback_order;
 pub mod clearance;
+pub mod completion;
+mod completion_config;
 pub mod config;
 pub mod db;
 mod decision_config;

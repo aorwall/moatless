@@ -386,7 +386,10 @@ impl ThreadCommandSink for AppStateCommands {
                     new_task_id: Some(fork.new_task_id),
                     at_turn: fork.at_turn,
                     message: fork.message,
-                    name: fork.title,
+                    // Deliberately only a side chat's: the client titles every
+                    // other fork `<title> fork`, which would skip the title
+                    // `fork::fork_naming` generates from the fork's message.
+                    name: fork.title.filter(|_| fork.side_chat),
                     side_chat: fork.side_chat,
                     same_sandbox: fork.same_sandbox,
                     profile: fork

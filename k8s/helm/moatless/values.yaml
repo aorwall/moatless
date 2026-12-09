@@ -1723,6 +1723,10 @@ extraEnv:
   # Decision provider for `moat decide`; needs TYPESAFE_API_KEY in extraSecretEnv
   # DECISION_PROVIDER: "jev"
   # DECISION_MODEL: "jev-1.13.0"
+  # Task titles go through the model hub when it is configured, else OpenAI
+  # with OPENAI_API_KEY in extraSecretEnv. Defaults to claude-sonnet-5-5 on
+  # the hub and gpt-5-mini on OpenAI.
+  # COMPLETION_MODEL: "claude-sonnet-5-5"
   # Feature flags
   # Lets the T3 project settings page edit the workspace behind the project.
   # Off: a Workspace is edited only in git, so the page's writes are refused.
@@ -1748,6 +1752,8 @@ extraSecretEnv: {}
   # no env entry; with externalSecrets, set any placeholder such as "from-secret"
   # and put the real key in that Secret.
   # TYPESAFE_API_KEY: ""
+  # Task title key when no model hub is configured.
+  # OPENAI_API_KEY: ""
 
 # Monitoring configuration
 monitoring:

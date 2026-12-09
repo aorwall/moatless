@@ -25,7 +25,7 @@ use crate::proxy::caller::{CallerError, SandboxCallers};
 pub const ANTHROPIC_API_BASE: &str = "https://api.anthropic.com";
 
 /// The OpenAI API root, which a task's own OpenAI API key is sent to.
-pub const OPENAI_API_BASE: &str = "https://api.openai.com/v1";
+pub use moatless_core::completion::OPENAI_API_BASE;
 
 /// The root Codex itself sends a ChatGPT login's requests to.
 pub const CHATGPT_CODEX_BASE: &str = "https://chatgpt.com/backend-api/codex";

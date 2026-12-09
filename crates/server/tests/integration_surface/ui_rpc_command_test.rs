@@ -943,7 +943,9 @@ async fn a_fork_is_created_under_the_clients_id_referencing_its_source(pool: PgP
         .unwrap()
         .expect("the fork exists under the id T3 minted");
     assert_eq!(task.agent_profile, catalog::CLAUDE_CODE.profile);
-    assert_eq!(task.name.as_deref(), Some("Alternate approach"));
+    // The client's title is not a side chat's, so the fork is named after its
+    // source; see `fork::fork_naming`.
+    assert_eq!(task.name.as_deref(), Some("Test task t-source [Fork]"));
 
     let source_task_id: String = sqlx::query_scalar(
         "SELECT to_task_id FROM task_relations WHERE from_task_id = $1 AND relation_type = 'forked_from'",

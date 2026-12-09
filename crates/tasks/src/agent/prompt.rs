@@ -15,7 +15,6 @@ use moatless_workspace_types::workspace::EffectiveCeiling;
 
 use crate::memory::operations::Memories;
 use crate::memory::preload::preload_index;
-use crate::task::fork::FORK_NAME_PREFIX;
 use crate::task::models::Task;
 use crate::task::relations::TaskRelations;
 use moatless_types::access_control::ScopeContext;
@@ -477,8 +476,7 @@ pub fn build_append_system_prompt(inputs: &PromptInputs<'_>) -> String {
         None => sections.push(MEMORY_PROMPT.to_string()),
     }
 
-    let forked = matches!(inputs.parent, Some(ParentTask::ForkedFrom { .. }));
-    sections.push(build_task_identity_section(inputs.task_name, forked));
+    sections.push(build_task_identity_section(inputs.task_name));
 
     if let Some(login) = inputs.task_user {
         sections.push(format!(
@@ -569,31 +567,17 @@ fn build_network_secrets_section(secrets: &[(String, Vec<String>)]) -> String {
     )
 }
 
-/// The "# Task Name" rename hint for a task with a name of its own, else the
-/// "# Required First Actions" directive. A fork still on the placeholder
-/// [`FORK_NAME_PREFIX`] name gets the directive too.
-fn build_task_identity_section(task_name: Option<&str>, forked: bool) -> String {
-    let trimmed = task_name.map(str::trim).filter(|s| !s.is_empty());
-    if let Some(name) = trimmed.filter(|name| forked && name.starts_with(FORK_NAME_PREFIX)) {
-        format!(
-            "# Required First Actions\n\n\
-             This task is named **{name}**, a placeholder it got when it was forked. \
-             Before you reply to the first message, run:\n  \
-             `moat set-name \"<name>\"`\n\
-             Choose a short, descriptive name for what this fork is trying, based on its \
-             first message (under 50 characters)."
-        )
-    } else if let Some(name) = trimmed {
-        format!(
-            "# Task Name\n\nThis task is named **{name}**. If the name no longer reflects what the\n\
-             task is about, rename it with:\n  `moat set-name \"<new-name>\"`"
-        )
-    } else {
-        "# Required First Actions\n\n\
-         Before you reply to the first message, run:\n  \
-         `moat set-name \"<name>\"`\n\
-         Choose a short, descriptive name based on the user's request (under 50 characters)."
-            .to_string()
+/// The "# Task Name" a named task is told, else the "# Required First Actions"
+/// directive. Deliberately no `moat set-name` hint once named: the name is
+/// generated before this prompt is built, and a hint has agents rename it.
+fn build_task_identity_section(task_name: Option<&str>) -> String {
+    match task_name.map(str::trim).filter(|s| !s.is_empty()) {
+        Some(name) => format!("# Task Name\n\nThis task is named **{name}**."),
+        None => "# Required First Actions\n\n\
+                 Before you reply to the first message, run:\n  \
+                 `moat set-name \"<name>\"`\n\
+                 Choose a short, descriptive name based on the user's request (under 50 characters)."
+            .to_string(),
     }
 }
 
@@ -758,7 +742,7 @@ mod tests {
         let prompt = build_append_system_prompt(&inputs);
         assert!(prompt.contains("# Task Name"));
         assert!(prompt.contains("**Refactor login flow**"));
-        assert!(prompt.contains("rename it with"));
+        assert!(!prompt.contains("rename it"));
         assert!(!prompt.contains("# Required First Actions"));
     }
 
@@ -989,9 +973,9 @@ mod tests {
     }
 
     #[test]
-    fn a_fork_on_its_placeholder_name_is_told_to_rename_before_it_replies() {
+    fn a_named_fork_is_not_told_to_rename() {
         let inputs = PromptInputs {
-            task_name: Some("Fork: Fix login"),
+            task_name: Some("Fix login [Fork]"),
             parent: Some(ParentTask::ForkedFrom {
                 task_id: "source-abc",
                 at_turn: Some(4),
@@ -999,21 +983,7 @@ mod tests {
             ..base_inputs("task-123")
         };
         let prompt = build_append_system_prompt(&inputs);
-        assert!(prompt.contains("# Required First Actions"));
-        assert!(prompt.contains("**Fork: Fix login**"));
-        assert!(!prompt.contains("# Task Name"));
-    }
-
-    /// Only a fork's name is a placeholder: a Task a person named `Fork: …`
-    /// keeps the ordinary rename hint.
-    #[test]
-    fn a_fork_prefixed_name_on_a_task_that_is_not_a_fork_is_its_own() {
-        let inputs = PromptInputs {
-            task_name: Some("Fork: the repo"),
-            ..base_inputs("task-123")
-        };
-        let prompt = build_append_system_prompt(&inputs);
-        assert!(prompt.contains("# Task Name"));
+        assert!(prompt.contains("**Fix login [Fork]**"));
         assert!(!prompt.contains("# Required First Actions"));
     }
 

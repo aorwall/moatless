@@ -22,7 +22,7 @@ use crate::message::send::MessageSendService;
 use crate::task::creation::TaskCreationService;
 use crate::task::error::TaskError;
 use crate::task::fork::{
-    FORK_NAME_PREFIX, ForkCreationPorts, ForkProfile, ForkRequest, TaskForkService,
+    FORK_NAME_SUFFIX, ForkCreationPorts, ForkProfile, ForkRequest, TaskForkService,
     fork_first_message,
 };
 use crate::task::models::Task;
@@ -224,7 +224,7 @@ where
         sandbox_id: None,
         checkout_mode: None,
         agent_profile: None,
-        name: Some(format!("{FORK_NAME_PREFIX}{title}")),
+        name: Some(format!("{title}{FORK_NAME_SUFFIX}")),
         description: None,
         branch: None,
         message: None,

@@ -548,6 +548,7 @@ pub async fn normalize(
         // A create request never forks: the fork handler builds its own
         // `NewTaskRequest` on top of what this returns.
         forked_from: None,
+        title_seed: None,
         // Skills alone can start the agent: they frontload into the first
         // turn, so a first message fires whenever there's text or a skill
         // to activate — empty prompt with skills still opens a turn, but
