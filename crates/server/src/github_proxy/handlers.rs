@@ -156,7 +156,7 @@ pub(super) async fn forward(
             Err(e) => return e.into_response(),
         };
         return match request.send(token, body, false).await {
-            Ok(response) => stream_back(response, "github"),
+            Ok(response) => answer_read(proxy, &method, path_and_query, response).await,
             Err(refused) => *refused,
         };
     };
@@ -166,6 +166,29 @@ pub(super) async fn forward(
         }
         Err(refused) => *refused,
     }
+}
+
+/// A read's answer, with a log download's redirect followed here rather than
+/// left for a pod that may be unable to reach the storage host.
+async fn answer_read(
+    proxy: &GitHubProxy,
+    method: &Method,
+    path_and_query: &str,
+    response: reqwest::Response,
+) -> Response {
+    if method == Method::GET
+        && let Some(download) = proxy.fetch_log_download(path_and_query, &response).await
+    {
+        return match download {
+            Ok(download) => stream_back(download, "github"),
+            Err(error) => {
+                warn!(%error, "A GitHub log download did not reach its storage host");
+                GitHubProxyError::Upstream("GitHub's log storage is unreachable".to_string())
+                    .into_response()
+            }
+        };
+    }
+    stream_back(response, "github")
 }
 
 /// Record what a successful write made as the Sandbox's Task's own, then hand

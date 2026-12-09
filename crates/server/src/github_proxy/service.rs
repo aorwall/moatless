@@ -74,17 +74,25 @@ pub struct GitHubProxy {
     pub(crate) policy: Arc<WorkspacePolicy>,
     pub(crate) rules: Arc<dyn SourceControlPolicy>,
     pub(crate) http: reqwest::Client,
+    /// Host suffixes [`Self::fetch_log_download`] will fetch.
+    pub(crate) log_storage_hosts: Vec<String>,
+    /// The one scheme it will fetch them over: `https` outside tests.
+    pub(crate) log_storage_scheme: &'static str,
     /// Where a write's [`made`](super::made) is recorded; `None` records nothing.
     pub(crate) own_events: Option<Arc<OwnEvents>>,
     /// Where each request's Task access decision is logged; `None` logs none.
     access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
 }
 
+/// Storage hosts a log download may redirect to, matched as a host suffix.
+pub(crate) const LOG_STORAGE_HOSTS: [&str; 2] =
+    ["blob.core.windows.net", "actions.githubusercontent.com"];
+
 /// Idle, not total: a release asset streams for as long as it is big.
 ///
-/// Redirects are returned to `gh` rather than followed: a log or artifact
-/// download redirects to signed storage, which the pod fetches itself, so this
-/// proxy only ever sends the token to the two hosts [`GitHubUpstream`] names.
+/// Redirects are never followed by the client, so the token only goes to the
+/// two hosts [`GitHubUpstream`] names; the one redirect worth following, a log
+/// download's, is fetched with no token by [`GitHubProxy::fetch_log_download`].
 #[expect(
     clippy::disallowed_methods,
     clippy::expect_used,
@@ -126,6 +134,8 @@ impl GitHubProxy {
             policy,
             rules,
             http: http_client(timeouts),
+            log_storage_hosts: LOG_STORAGE_HOSTS.map(String::from).to_vec(),
+            log_storage_scheme: "https",
             own_events: None,
             access: None,
         }
@@ -138,6 +148,31 @@ impl GitHubProxy {
     ) -> Self {
         self.access = access;
         self
+    }
+
+    /// The storage download an Actions log `GET` redirected to, fetched with no
+    /// credential, since a sealed zone's pod cannot resolve that host; `None`
+    /// when `response` is no such redirect. Only [`Self::log_storage_hosts`]
+    /// over [`Self::log_storage_scheme`] are fetched, never an internal host.
+    pub(crate) async fn fetch_log_download(
+        &self,
+        path_and_query: &str,
+        response: &reqwest::Response,
+    ) -> Option<Result<reqwest::Response, reqwest::Error>> {
+        if !response.status().is_redirection() || !reads_actions_log(path_and_query) {
+            return None;
+        }
+        let location = response.headers().get(reqwest::header::LOCATION)?;
+        let url = reqwest::Url::parse(location.to_str().ok()?).ok()?;
+        let host = url.host_str()?;
+        let on_storage = self
+            .log_storage_hosts
+            .iter()
+            .any(|suffix| host == suffix || host.ends_with(&format!(".{suffix}")));
+        if !on_storage || url.scheme() != self.log_storage_scheme {
+            return None;
+        }
+        Some(self.http.get(url).send().await)
     }
 
     /// Record what each write made through `own_events`.
@@ -387,4 +422,10 @@ fn credential_error(error: &GitHostTokenError) -> GitHubProxyError {
             GitHubProxyError::Upstream(error.to_string())
         }
     }
+}
+
+/// Whether `path_and_query` names a job's or a run's Actions log.
+fn reads_actions_log(path_and_query: &str) -> bool {
+    let path = path_and_query.split('?').next().unwrap_or_default();
+    path.contains("/actions/") && path.trim_end_matches('/').ends_with("/logs")
 }

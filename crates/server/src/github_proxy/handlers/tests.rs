@@ -350,6 +350,86 @@ async fn a_redirect_is_returned_to_gh_rather_than_followed() {
     );
 }
 
+/// The 502 of 2026-12-08: a sealed zone's pod could not resolve the storage
+/// host the redirect named, so the backend fetches it, and without the token.
+#[tokio::test]
+async fn a_log_download_redirect_to_storage_is_fetched_by_the_proxy() {
+    let storage = serve(Router::new().route(
+        "/blob",
+        any(|headers: HeaderMap| async move {
+            if headers.contains_key(header::AUTHORIZATION) {
+                (StatusCode::BAD_REQUEST, "token leaked".to_string())
+            } else {
+                (StatusCode::OK, "step 1\nstep 2\n".to_string())
+            }
+        }),
+    ))
+    .await;
+    let storage_url = format!("{storage}/blob");
+    let github = serve(Router::new().route(
+        "/repos/o/r/actions/jobs/7/logs",
+        any(move || {
+            let storage_url = storage_url.clone();
+            async move { (StatusCode::FOUND, [(header::LOCATION, storage_url)]) }
+        }),
+    ))
+    .await;
+    let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
+    let mut proxy = proxy(
+        workspaces(github_repository(), HashMap::new()),
+        issuer(&live),
+        &github,
+    );
+    proxy.log_storage_hosts = vec!["127.0.0.1".to_string()];
+    proxy.log_storage_scheme = "http";
+
+    let response = get(&proxy, "/repos/o/r/actions/jobs/7/logs").await;
+
+    assert_eq!(response.status(), StatusCode::OK);
+    let body = axum::body::to_bytes(response.into_body(), 1024)
+        .await
+        .unwrap();
+    assert_eq!(&body[..], b"step 1\nstep 2\n");
+}
+
+/// A log redirect off the storage allowlist, or over another scheme, reaches
+/// `gh` unchanged rather than steering the backend's fetch.
+#[tokio::test]
+async fn a_log_redirect_off_the_allowlist_or_scheme_is_returned_to_gh() {
+    for (hosts, scheme) in [
+        (vec!["blob.core.windows.net"], "http"),
+        (vec!["127.0.0.1"], "https"),
+    ] {
+        let storage = serve(Router::new().route("/blob", any(|| async { "fetched" }))).await;
+        let storage_url = format!("{storage}/blob");
+        let location = storage_url.clone();
+        let github = serve(Router::new().route(
+            "/repos/o/r/actions/jobs/7/logs",
+            any(move || {
+                let location = location.clone();
+                async move { (StatusCode::FOUND, [(header::LOCATION, location)]) }
+            }),
+        ))
+        .await;
+        let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
+        let mut proxy = proxy(
+            workspaces(github_repository(), HashMap::new()),
+            issuer(&live),
+            &github,
+        );
+        proxy.log_storage_hosts = hosts.into_iter().map(String::from).collect();
+        proxy.log_storage_scheme = scheme;
+
+        let response = get(&proxy, "/repos/o/r/actions/jobs/7/logs").await;
+
+        assert_eq!(response.status(), StatusCode::FOUND, "{scheme}");
+        assert_eq!(
+            response.headers().get(header::LOCATION).unwrap(),
+            storage_url.as_str()
+        );
+    }
+}
+
 #[tokio::test]
 async fn a_token_this_deployment_did_not_sign_is_refused() {
     let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
