@@ -160,7 +160,10 @@ placeholder in a credential header (`CREDENTIAL_HEADERS`), or in the decoded
 credentials of `Authorization: Basic`, on a request to the route's host,
 methods and paths. It refuses the request when the placeholder is in any
 other header, the URL or the body, on `TRACE` or `OPTIONS`, or on a path with
-a dot segment, backslash or encoded separator when the route names paths. A
+a dot segment, backslash or encoded separator when the route names paths. On
+a host where a route secret has rules, it also refuses a credential header
+that holds no placeholder. The placeholder replaces any other value of its key
+in the pod, so a stored secret of that name never reaches it. A
 user or global secret stored with `allowedHosts` before route secrets reaches
 no pod and is never swapped; the API lists it as `unusedNetworkSecret`, and
 it can only be deleted. No secret can be bound to hosts now: a one-off

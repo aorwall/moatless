@@ -1563,10 +1563,13 @@ sandboxProfiles:
   # `body`, `query`); absent admits every request. A `body` rule needs the
   # route's `sendBody` on; a `*` segment in its `pointer` requires every
   # element of a non-empty array to match. Any `rules`, even `path: /**`,
-  # refuse a path with `%2F`, `%2E`, `%5C`, a dot segment or `//`.
+  # refuse a path with `%2F`, `%2E`, `%5C`, a dot segment or `//`. On a host
+  # where any secret has `rules`, a credential header holding no placeholder
+  # is refused: a caller's own token would bypass them.
   # The Secret is in the backend's namespace and mounted into the backend, so
   # a rotation applies without a restart. One key names one `secretRef` per
-  # zone, and it wins over a user's own network secret of that name.
+  # zone, and its placeholder replaces any other value of that name in the pod:
+  # a stored secret, a Workspace env var or the agent env.
   #
   # `egress.dns`: `none` (default) resolves nothing; `cluster` uses the
   # cluster DNS; `gateway` answers every outside name with the gateway's IP,

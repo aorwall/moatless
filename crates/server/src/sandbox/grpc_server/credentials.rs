@@ -478,17 +478,12 @@ pub(super) async fn get_credentials(
         users: handlers.map(|h| &h.commit_identity),
         workspace_env_vars,
         gitlab_token_to_pods: handlers.is_none_or(|h| h.gitlab_token_to_pods),
+        agent_env: task
+            .as_ref()
+            .map_or_else(Vec::new, |task| task.agent_properties.agent_env()),
         network_placeholders,
     })
     .await;
-
-    // After resolution so a Task's own setting wins over a Workspace env var of
-    // the same name.
-    if let Some(task) = &task {
-        for (name, value) in task.agent_properties.agent_env() {
-            credentials.insert(name.to_string(), value.to_string());
-        }
-    }
 
     if let Some(handlers) = handlers {
         let withheld = match targets.workspace_id.as_deref() {
@@ -710,6 +705,7 @@ mod tests {
                 users: None,
                 workspace_env_vars: HashMap::new(),
                 gitlab_token_to_pods: false,
+                agent_env: Vec::new(),
                 network_placeholders: placeholders("secret", "sandbox-1", network.clone()),
             })
             .await;
