@@ -220,15 +220,10 @@ fn respond(verdict: Verdict) -> CheckResponse {
     response
 }
 
+/// Envoy's enum is numbered by the HTTP codes, so every refusal status maps
+/// with no table to keep in step; one Envoy does not name falls back to 403.
 fn http_status(status: u16) -> HttpStatusCode {
-    match status {
-        400 => HttpStatusCode::BadRequest,
-        404 => HttpStatusCode::NotFound,
-        413 => HttpStatusCode::PayloadTooLarge,
-        424 => HttpStatusCode::FailedDependency,
-        503 => HttpStatusCode::ServiceUnavailable,
-        _ => HttpStatusCode::Forbidden,
-    }
+    HttpStatusCode::try_from(i32::from(status)).unwrap_or(HttpStatusCode::Forbidden)
 }
 
 fn constant_time_eq(left: &[u8], right: &[u8]) -> bool {
@@ -489,6 +484,23 @@ mod tests {
             denied.status.unwrap().code,
             i32::from(tonic::Code::PermissionDenied)
         );
+    }
+
+    #[test]
+    fn a_refusal_keeps_its_http_status() {
+        for (status, code) in [
+            (400, HttpStatusCode::BadRequest),
+            (404, HttpStatusCode::NotFound),
+            (405, HttpStatusCode::MethodNotAllowed),
+            (413, HttpStatusCode::PayloadTooLarge),
+            (414, HttpStatusCode::UriTooLong),
+            (424, HttpStatusCode::FailedDependency),
+            (503, HttpStatusCode::ServiceUnavailable),
+            (403, HttpStatusCode::Forbidden),
+            (499, HttpStatusCode::Forbidden),
+        ] {
+            assert_eq!(http_status(status), code, "status {status}");
+        }
     }
 
     #[test]
