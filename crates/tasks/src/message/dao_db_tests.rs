@@ -1031,3 +1031,62 @@ async fn only_a_call_with_its_result_is_settled(pool: PgPool) {
             .is_empty()
     );
 }
+
+#[sqlx::test]
+async fn a_titles_context_leaves_out_notices_other_tasks_and_wakeups(pool: PgPool) {
+    use crate::inbox::{AdapterChannel, ExternalSender, InboxOrigin, NewInboxItem};
+    use crate::message::test_support::{queue_message, seed_agent_line, user_item};
+
+    crate::task::test_support::seed_bare_task(&pool, "t1", "open").await;
+    let from = |adapter: &str, text: &str| NewInboxItem {
+        origin: InboxOrigin::Adapter {
+            channel: AdapterChannel {
+                adapter: adapter.to_string(),
+                external_message_id: format!("{adapter}-1"),
+                subject_key: None,
+                source_name: None,
+            },
+            sender: ExternalSender::default(),
+            sent_by: None,
+        },
+        ..user_item("t1", uuid::Uuid::new_v4(), text)
+    };
+    let items = [
+        user_item("t1", uuid::Uuid::new_v4(), "fix the login loop"),
+        from("slack", "also on staging"),
+        from("pull_request", "Post-merge pipeline passed"),
+        from("github", "CI failed"),
+        NewInboxItem {
+            origin: InboxOrigin::Task {
+                source_task_id: "t0".to_string(),
+                sent_by: None,
+            },
+            ..user_item("t1", uuid::Uuid::new_v4(), "child turn completed")
+        },
+        NewInboxItem {
+            origin: InboxOrigin::Sandbox,
+            ..user_item("t1", uuid::Uuid::new_v4(), "background command finished")
+        },
+    ];
+    for item in items {
+        queue_message(&pool, item).await.unwrap();
+    }
+    seed_agent_line(&pool, "t1", "s1", Some(1), "Found the redirect").await;
+
+    let mut texts: Vec<String> = PgMessageDao(pool.clone())
+        .title_context("t1")
+        .await
+        .unwrap()
+        .into_iter()
+        .map(|(_, text)| text)
+        .collect();
+    texts.sort();
+    assert_eq!(
+        texts,
+        [
+            "Found the redirect",
+            "also on staging",
+            "fix the login loop"
+        ]
+    );
+}
