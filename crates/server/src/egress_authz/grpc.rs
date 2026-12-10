@@ -31,10 +31,6 @@ const METHODS_EXTENSION: &str = "methods";
 /// the team, which [`ZoneRequest::outside`] describes.
 const OUTSIDE_EXTENSION: &str = "outside";
 
-/// The context extension a gateway's relay listener sets. A check with
-/// neither extension is a pass-through: a `CONNECT`, an SNI or plain HTTP.
-const RELAY_EXTENSION: &str = "relay";
-
 /// The gRPC metadata each gateway sends its name in, with
 /// `Bearer <`[`gateway_token`]`>` as `authorization`.
 const GATEWAY_METADATA: &str = "x-moatless-gateway";
@@ -104,8 +100,7 @@ fn zone_request(check: &CheckRequest, gateway: String) -> Result<ZoneRequest, St
         .context_extensions
         .get(ROUTE_EXTENSION)
         .map(|host| host.to_ascii_lowercase());
-    let pass_through =
-        route.is_none() && !attributes.context_extensions.contains_key(RELAY_EXTENSION);
+    let pass_through = route.is_none();
     let route_methods = attributes
         .context_extensions
         .get(METHODS_EXTENSION)
@@ -341,18 +336,10 @@ mod tests {
     const ROUTED: Option<(&str, &str)> = Some((ROUTE_EXTENSION, "API.example.com"));
 
     #[test]
-    fn a_route_or_relay_check_is_terminated_and_any_other_passes_through() {
+    fn a_route_check_is_terminated_and_any_other_passes_through() {
         let routed = zone_request(&check("10.0.1.5", ROUTED), "g".into()).unwrap();
         assert_eq!(routed.route.as_deref(), Some("api.example.com"));
         assert!(!routed.forwarded());
-
-        let relay = zone_request(
-            &check("10.0.1.5", Some((RELAY_EXTENSION, "true"))),
-            "g".into(),
-        )
-        .unwrap();
-        assert_eq!(relay.route, None);
-        assert!(!relay.forwarded());
 
         let plain = zone_request(&check("10.0.1.5", None), "g".into()).unwrap();
         assert!(plain.pass_through);

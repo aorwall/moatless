@@ -190,13 +190,6 @@ impl LifecycleDao for InMemoryLifecycleDao {
         *self.storage_reclaimed.lock().expect("lock") = true;
         Ok(())
     }
-    async fn record_service_account(
-        &self,
-        _sandbox_id: &str,
-        _account: Option<&str>,
-    ) -> Result<(), StoreError> {
-        Ok(())
-    }
     async fn set_resource_override(
         &self,
         _sandbox_id: &str,

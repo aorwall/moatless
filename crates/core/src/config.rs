@@ -300,16 +300,6 @@ fn parse_resource_ceiling(raw: Option<String>) -> Result<Option<ResourceCeiling>
         .map_err(|e| ConfigError::Invalid(format!("K8S_SANDBOX_RESOURCE_CEILING: {e}")))
 }
 
-/// `SERVICE_PROXIES_JSON` and whether their secrets are kept from pods.
-#[derive(Debug, Clone, Default)]
-pub struct ServiceProxyConfig {
-    pub services: crate::service_proxies::ServiceProxies,
-    /// `SERVICE_PROXY_BROKER_SECRETS`: drop each service's secret from every
-    /// channel into a pod. On by default; `false` hands the secret on as well,
-    /// for a tool that still calls its upstream directly.
-    pub broker_secrets: bool,
-}
-
 /// Read an environment variable as a boolean (true if "true" or "1").
 fn env_bool(key: &str, default: bool) -> bool {
     parse_bool(env::var(key).ok().as_deref(), default)
@@ -569,7 +559,6 @@ pub struct Config {
     /// `DECLARED_WORKSPACES_JSON` and `WORKSPACE_DEFAULTS_JSON`: every
     /// Workspace there is.
     pub declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces,
-    pub service_proxies: ServiceProxyConfig,
     /// `GITHUB_PROXY_POLICY_MODE`: whether the GitHub and git proxies refuse
     /// a write outside a Workspace's `githubPolicy` or only log it.
     pub github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode,
@@ -893,13 +882,6 @@ impl Config {
                 env_opt("DECLARED_WORKSPACES_JSON"),
                 env_opt("WORKSPACE_DEFAULTS_JSON"),
             )?,
-            service_proxies: ServiceProxyConfig {
-                services: crate::service_proxies::ServiceProxies::parse(
-                    env_opt("SERVICE_PROXIES_JSON").as_deref(),
-                )
-                .map_err(ConfigError::Invalid)?,
-                broker_secrets: env_bool("SERVICE_PROXY_BROKER_SECRETS", true),
-            },
             gitlab_token_to_pods: env_bool("GITLAB_TOKEN_TO_PODS", true),
             trust_linked_senders: env_bool("AGENT_TRUST_LINKED_SENDERS", true),
             adapter_task_visibility: parse_adapter_task_visibility(
@@ -960,7 +942,6 @@ impl Config {
             &config.auth.declared_users,
             &config.declared_workspaces,
             &config.sandbox.profiles,
-            &config.service_proxies.services,
         )
         .map_err(ConfigError::Invalid)?;
 
@@ -973,9 +954,7 @@ impl Config {
     /// Made `pub(crate)` so tests can call it directly without env vars.
     pub(crate) fn validate(&self) -> Result<(), ConfigError> {
         self.declared_workspaces
-            .check(&self.sandbox.profiles, |name| {
-                self.service_proxies.services.get(name).is_some()
-            })
+            .check(&self.sandbox.profiles)
             .map_err(|e| ConfigError::Invalid(format!("DECLARED_WORKSPACES_JSON: {e}")))?;
         self.sandbox
             .profiles
@@ -1404,7 +1383,6 @@ impl Config {
             declared_loops: None,
             connections: Default::default(),
             declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces::default(),
-            service_proxies: ServiceProxyConfig::default(),
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),
             github_proxy_policy_defaults: Default::default(),
             gitlab_token_to_pods: true,

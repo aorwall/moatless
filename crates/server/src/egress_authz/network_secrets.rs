@@ -5,7 +5,7 @@
 //! rather than going out unchanged.
 
 use moatless_core::egress_zones::EgressZone;
-use moatless_core::proxy_rules::{Caller, NormalPath, RuleSet, Verdict};
+use moatless_core::proxy_rules::{NormalPath, RuleSet, Verdict};
 use moatless_core::token_keys::TokenKeys;
 use std::collections::HashMap;
 
@@ -193,28 +193,6 @@ impl NetworkSecrets {
             })
             .collect();
         Ok(Some(Swap { headers, keys }))
-    }
-
-    /// Refuses every placeholder in `request`'s headers as misused on a
-    /// `/proxy/{service}` route, which carries the service's own credential.
-    pub(crate) fn refuse_on_service_route(
-        &self,
-        scope: &SandboxScope,
-        request: &ZoneRequest,
-    ) -> Result<(), SwapError> {
-        outside_headers(request)?;
-        for (name, value) in &request.headers {
-            let Some(carrier) = Carrier::of(name, value) else {
-                continue;
-            };
-            if let Some(placeholder) = placeholders(carrier.text().as_bytes()).next() {
-                return Err(SwapError::Misuse {
-                    key: self.key_of(scope, placeholder)?.to_string(),
-                    target: format!("the service route {}", request.path),
-                });
-            }
-        }
-        Ok(())
     }
 
     /// The key `placeholder` names, if it was made for `scope`'s Sandbox.
@@ -422,7 +400,6 @@ fn bound_to(key: &str, secret: &RouteValue, request: &ZoneRequest) -> Result<(),
     match rules.check(
         &request.method,
         &path,
-        Caller::default(),
         request.body_complete.then_some(request.body.as_slice()),
     ) {
         Verdict::Allow(_) => Ok(()),

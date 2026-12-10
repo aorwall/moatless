@@ -18,7 +18,6 @@ gRPC server.
 {{- $ports := list }}
 {{- if $zone.proxyUrl }}{{ $ports = append $ports 3128 }}{{ end }}
 {{- if $zone.hostAliases }}{{ $ports = append $ports (ternary 443 8443 (not (empty $gw.steer))) }}{{ end }}
-{{- if $zone.relayUpstream }}{{ $ports = append $ports 8080 }}{{ end }}
 {{- $policy = dict "gatewayNamespace" ($.Values.egressZones.gatewayDefaults.namespace | default $.Release.Namespace) "gatewayPodLabels" (dict "moatless.io/zone-gateway" $zone.gateway) "ports" $ports }}
 {{- else }}
 {{- $policy = required (printf "egressZones.gateways.%s sets enabled: false, so it needs networkPolicy: gatewayNamespace, gatewayPodLabels and ports" $zone.gateway) $gw.networkPolicy }}

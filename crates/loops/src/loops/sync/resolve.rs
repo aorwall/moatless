@@ -866,15 +866,9 @@ mod tests {
             moatless_core::sandbox_profiles::SandboxProfiles::from_env(env).expect("profiles load");
         let access = r#"{"builtInAdmins": "sealed", "policies": {"mixed": {"profiles": ["nonprod", "prod"]},
             "sealed": {"profiles": ["prod"]}}}"#;
-        let policies = AccessPolicies::load(
-            Some(access),
-            None,
-            &[],
-            &Default::default(),
-            &profiles,
-            &Default::default(),
-        )
-        .expect("policies load");
+        let policies =
+            AccessPolicies::load(Some(access), None, &[], &Default::default(), &profiles)
+                .expect("policies load");
         let mut fm = linear_fm(None, None, None);
         fm.policy = Some("sealed".into());
         assert_eq!(unusable_policy(&fm, &policies), None);

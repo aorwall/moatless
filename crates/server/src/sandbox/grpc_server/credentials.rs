@@ -215,64 +215,6 @@ async fn runs_in_sealed_zone(
         .is_some_and(|profile| profiles.zone(&profile).is_some_and(|zone| zone.sealed)))
 }
 
-/// Whether [`withheld_services`] withholds what it would refuse. False while
-/// the sealed lockdown only logs, like the REST and proxy gates.
-const LOCKDOWN_ENFORCED: bool = false;
-
-/// The enabled services of `workspace_id` whose URL and token env a pod of
-/// the Sealed Sandbox `sandbox_id` is not handed: each its zone relays none
-/// of, or its `services` lever does not list, `availability: all` ones too.
-/// Each writes a `gate="credentials"` decision line; the set stays empty
-/// until [`LOCKDOWN_ENFORCED`].
-async fn withheld_services(
-    service: &BackendSandboxServiceImpl,
-    handlers: &super::state::HandlerDbPorts,
-    sandbox_id: &str,
-    workspace_id: &str,
-) -> BTreeSet<String> {
-    use moatless_core::http_auth::SandboxAccessReader;
-    let Some(accesses) = service.authorizer.accesses() else {
-        return BTreeSet::new();
-    };
-    let access = match accesses.access(sandbox_id).await {
-        Ok(access) if access.is_sealed() => access,
-        Ok(_) => return BTreeSet::new(),
-        Err(error) => {
-            warn!(%error, sandbox_id, "Could not read the sandbox's Task access for its service URLs");
-            return BTreeSet::new();
-        }
-    };
-    let enabled = match handlers.service_access.enabled(workspace_id).await {
-        Ok(enabled) => enabled,
-        Err(error) => {
-            warn!(%error, workspace_id, "Failed to resolve the workspace's service proxies");
-            return BTreeSet::new();
-        }
-    };
-    let refused: BTreeSet<String> = enabled
-        .iter()
-        .filter(|name| !relays(&access, name))
-        .cloned()
-        .collect();
-    for name in &refused {
-        warn!(
-            target: moatless_access::DECISION_LOG,
-            gate = "credentials",
-            sandbox_id,
-            access = access.name(),
-            service = %name,
-            verdict = "refuse",
-            enforced = LOCKDOWN_ENFORCED,
-            "Task access decision: a sealed pod is handed no URL for a service its policy does not list"
-        );
-    }
-    if LOCKDOWN_ENFORCED {
-        refused
-    } else {
-        BTreeSet::new()
-    }
-}
-
 /// Writes a `Secrets` decision line for each scope the task's `secrets` lever
 /// leaves out that answers a key in `credentials`, naming those keys as its
 /// place. Log-only, like the lockdown: the pod still gets them.
@@ -337,28 +279,15 @@ fn withheld_secrets<'a>(
     .into_iter()
     .filter(|(scope, _)| !granted.contains(scope))
     .filter_map(|(scope, stored)| {
-        // A brokered key holds the placeholder, not the stored value.
         let mut keys: Vec<&str> = credentials
-            .iter()
-            .filter(|(key, value)| {
-                origins.get(key.as_str()) == Some(&stored)
-                    && value.as_str() != moatless_core::service_proxies::BROKERED_PLACEHOLDER
-            })
-            .map(|(key, _)| key.as_str())
+            .keys()
+            .filter(|key| origins.get(key.as_str()) == Some(&stored))
+            .map(String::as_str)
             .collect();
         keys.sort_unstable();
         (!keys.is_empty()).then_some((scope, keys))
     })
     .collect()
-}
-
-/// Whether a pod on the Sealed `access` reaches `service` through its zone.
-fn relays(access: &moatless_access::TaskAccess, service: &str) -> bool {
-    let listed = match access.levers().get(moatless_access::LeverKey::Services) {
-        moatless_access::Value::Set(names) => names.contains(service),
-        _ => false,
-    };
-    listed && moatless_access::decide(access, moatless_access::Operation::ServiceProxy).is_ok()
 }
 
 /// Return credentials for sandbox initialization: the task token, the git
@@ -485,25 +414,6 @@ pub(super) async fn get_credentials(
     })
     .await;
 
-    if let Some(handlers) = handlers {
-        let withheld = match targets.workspace_id.as_deref() {
-            Some(workspace_id) => {
-                withheld_services(service, handlers, &grant.sandbox_id, workspace_id).await
-            }
-            None => BTreeSet::new(),
-        };
-        // Brokered secrets are dropped before the Workspace is read, so a
-        // failed read leaves the pod without its service URLs, never with a
-        // secret.
-        if let Err(error) = handlers
-            .service_access
-            .shape_pod_credentials(targets.workspace_id.as_deref(), &mut credentials, &withheld)
-            .await
-        {
-            warn!(%error, task_id = %req.task_id, "Failed to resolve the workspace's service proxies");
-        }
-    }
-
     if let Some(handlers) = handlers.filter(|_| !in_sealed_zone) {
         log_withheld_secrets(
             service,
@@ -552,24 +462,16 @@ mod tests {
         let origins: HashMap<String, Scope> = [
             ("MINE", Scope::User),
             ("SHARED", Scope::Global),
-            ("BROKERED", Scope::Global),
             ("NOT_SENT", Scope::Global),
         ]
         .into_iter()
         .map(|(k, s)| (k.to_string(), s))
         .collect();
-        let credentials: HashMap<String, String> = [
-            ("MINE", "v"),
-            ("SHARED", "v"),
-            (
-                "BROKERED",
-                moatless_core::service_proxies::BROKERED_PLACEHOLDER,
-            ),
-            ("WORKSPACE", "v"),
-        ]
-        .into_iter()
-        .map(|(k, v)| (k.to_string(), v.to_string()))
-        .collect();
+        let credentials: HashMap<String, String> =
+            [("MINE", "v"), ("SHARED", "v"), ("WORKSPACE", "v")]
+                .into_iter()
+                .map(|(k, v)| (k.to_string(), v.to_string()))
+                .collect();
 
         let task_only = access(serde_json::json!(["task"]));
         assert_eq!(
@@ -585,27 +487,6 @@ mod tests {
             [("SHARED".to_string(), "v".to_string())].into();
         let user_team = access(serde_json::json!(["task", "team"]));
         assert!(withheld_secrets(&user_team, &origins, &no_user_keys).is_empty());
-    }
-
-    fn sealed_access(services: serde_json::Value, relays_any: bool) -> moatless_access::TaskAccess {
-        moatless_access::TaskAccess::from_stored(&serde_json::json!({
-            "levers": {"services": services},
-            "profile": "p",
-            "sealed": {"serviceProxy": relays_any},
-            "version": 1,
-        }))
-        .expect("a stored access")
-    }
-
-    #[test]
-    fn a_sealed_pod_reaches_only_the_services_its_policy_lists_through_a_relaying_zone() {
-        let listed = sealed_access(serde_json::json!(["grafana"]), true);
-        assert!(relays(&listed, "grafana"));
-        assert!(!relays(&listed, "npm"));
-        let no_relay = sealed_access(serde_json::json!(["grafana"]), false);
-        assert!(!relays(&no_relay, "grafana"));
-        let any = sealed_access(serde_json::json!("any"), true);
-        assert!(relays(&any, "npm"));
     }
 
     fn zones() -> SandboxProfiles {
@@ -639,7 +520,6 @@ mod tests {
                 language_servers: None,
                 profile: profile.clone(),
                 node_selector: None,
-                services: Vec::new(),
                 run_as_user_id: None,
                 deleted: false,
             }))

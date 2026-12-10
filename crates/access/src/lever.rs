@@ -12,7 +12,6 @@ pub enum LeverKey {
     AudienceDrive,
     Profiles,
     Capabilities,
-    Services,
     Secrets,
     ArtifactVisibility,
     FeedbackRead,
@@ -74,12 +73,11 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 19] = [
+const KEYS: [LeverKey; 18] = [
     LeverKey::AudienceRead,
     LeverKey::AudienceDrive,
     LeverKey::Profiles,
     LeverKey::Capabilities,
-    LeverKey::Services,
     LeverKey::Secrets,
     LeverKey::ArtifactVisibility,
     LeverKey::FeedbackRead,
@@ -135,7 +133,6 @@ impl LeverKey {
                     "pushDefaultBranch",
                 ])),
             ),
-            LeverKey::Services => def("services", Kind::Set(None)),
             LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
             LeverKey::ArtifactVisibility => def(
                 "artifacts.visibility",
@@ -517,10 +514,10 @@ mod tests {
         let team = parse(LeverKey::AudienceRead, json!("team"));
         assert_eq!(team.meet(&owner), owner);
         assert_eq!(Value::widest(LeverKey::AudienceRead), team);
-        let a = parse(LeverKey::Services, json!(["grafana", "auth"]));
-        let b = parse(LeverKey::Services, json!(["grafana"]));
+        let a = parse(LeverKey::Profiles, json!(["grafana", "auth"]));
+        let b = parse(LeverKey::Profiles, json!(["grafana"]));
         assert_eq!(a.meet(&b), b);
-        assert_eq!(Value::widest(LeverKey::Services).meet(&a), a);
+        assert_eq!(Value::widest(LeverKey::Profiles).meet(&a), a);
     }
 
     #[test]
@@ -540,7 +537,7 @@ mod tests {
     /// Settings of every kind, to check the meet's laws on.
     fn samples(key: LeverKey) -> Vec<Value> {
         let raws: Vec<Json> = match key {
-            LeverKey::Services => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
+            LeverKey::Profiles => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
             LeverKey::Memory => vec![json!([]), json!(["task"]), json!(["task", "loop"])],
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
             LeverKey::AudienceRead => vec![json!("owner"), json!("team")],
@@ -601,8 +598,8 @@ mod tests {
         let closed = Levers::narrowest();
         assert_eq!(closed.get(LeverKey::Slack), &Value::Unset);
         assert_eq!(
-            closed.get(LeverKey::Services),
-            &Value::narrowest(LeverKey::Services)
+            closed.get(LeverKey::Profiles),
+            &Value::narrowest(LeverKey::Profiles)
         );
         assert_eq!(
             Levers::from_stored(&json!({})).map(|l| l.get(LeverKey::Linear).clone()),
@@ -654,13 +651,13 @@ mod tests {
         assert_eq!(Levers::from_stored(&levers.to_stored()), Ok(levers.clone()));
         levers = Levers::widest();
         levers.set(
-            LeverKey::Services,
-            parse(LeverKey::Services, json!(["grafana"])),
+            LeverKey::Profiles,
+            parse(LeverKey::Profiles, json!(["grafana"])),
         );
         levers.set(LeverKey::Cpu, parse(LeverKey::Cpu, json!("500m")));
         let stored = levers.to_stored();
         assert_eq!(stored["budget.cpu"], json!(500));
-        assert_eq!(stored["services"], json!(["grafana"]));
+        assert_eq!(stored["profiles"], json!(["grafana"]));
         assert_eq!(Levers::from_stored(&stored), Ok(levers));
         let narrowest = Levers::from_stored(&json!({})).expect("empty map");
         assert_eq!(narrowest, Levers::narrowest());
@@ -670,5 +667,7 @@ mod tests {
     fn a_stored_path_naming_no_lever_does_not_read() {
         let refused = Levers::from_stored(&json!({"tasks.read": "any"}));
         assert_eq!(refused, Err("`tasks.read` is not a lever".to_string()));
+        let refused = Levers::from_stored(&json!({"services": ["grafana"]}));
+        assert_eq!(refused, Err("`services` is not a lever".to_string()));
     }
 }

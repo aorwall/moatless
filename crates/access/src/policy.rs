@@ -15,7 +15,7 @@ pub struct PolicyBody {
 
 impl PolicyBody {
     /// Parse a policy body: lever keys, each either at the top level
-    /// (`services`) or under its group (`budget: {cpu}`).
+    /// (`profiles`) or under its group (`budget: {cpu}`).
     pub fn parse(json: &Json) -> Result<PolicyBody, PolicyError> {
         let Json::Object(entries) = json else {
             return Err(PolicyError::NotABody);
@@ -91,10 +91,6 @@ pub enum PolicyError {
         policy: String,
         profile: String,
     },
-    UnknownService {
-        policy: String,
-        service: String,
-    },
     /// A policy a Workspace or Loop names whose `profiles` mixes Sealed and
     /// Trusted ones; `trusted` is `None` for `any`.
     MixedProfiles {
@@ -122,10 +118,6 @@ impl std::fmt::Display for PolicyError {
             PolicyError::UnknownProfile { policy, profile } => write!(
                 f,
                 "policy `{policy}` lists profile `{profile}`, which sandboxProfiles does not define"
-            ),
-            PolicyError::UnknownService { policy, service } => write!(
-                f,
-                "policy `{policy}` lists service `{service}`, which serviceProxies does not define"
             ),
             PolicyError::MixedProfiles {
                 policy,
@@ -164,12 +156,10 @@ mod tests {
     #[test]
     fn a_lever_is_set_at_the_top_level_or_under_its_group() {
         let body = PolicyBody::parse(&json!({
-            "services": ["grafana"],
             "audience": {"read": "team"},
             "sourceControl": {"capabilities": ["push"]},
         }))
         .expect("parses");
-        assert!(body.lever(LeverKey::Services).is_some());
         assert!(body.lever(LeverKey::AudienceRead).is_some());
         assert!(body.lever(LeverKey::AudienceDrive).is_none());
         assert!(body.lever(LeverKey::Capabilities).is_some());

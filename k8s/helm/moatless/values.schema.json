@@ -90,7 +90,7 @@
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
     "accessPolicy": {
-      "description": "One Access policy's twelve keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "description": "One Access policy's eleven keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -113,7 +113,6 @@
             }
           }
         },
-        "services": { "type": "array", "items": { "type": "string" } },
         "secrets": {
           "description": "Whose stored secrets a Task reads, in precedence order task > user > team; a scope left out is skipped.",
           "type": "array",

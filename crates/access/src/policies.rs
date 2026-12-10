@@ -1,7 +1,7 @@
 //! Every Access policy a deployment defines, each resolved to a setting on
 //! every lever, with where each setting came from.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeMap;
 
 use crate::lever::{LeverKey, Levers, Names, Value};
 use crate::policy::{PolicyBody, PolicyError};
@@ -115,11 +115,10 @@ impl Isolation {
 }
 
 /// What a policy may name: the Sandbox profiles, each with its isolation
-/// class, and the service proxies.
+/// class.
 #[derive(Debug, Clone, Default)]
 pub struct Known {
     pub profiles: BTreeMap<String, Isolation>,
-    pub services: BTreeSet<String>,
 }
 
 /// The policies Helm declares under `accessPolicies`: `ceiling` and the
@@ -195,14 +194,6 @@ impl Policies {
             return Err(PolicyError::UnknownProfile {
                 policy: name.to_string(),
                 profile: profile.clone(),
-            });
-        }
-        if let Some(Value::Set(Names::Only(services))) = body.lever(LeverKey::Services)
-            && let Some(service) = services.iter().find(|s| !self.known.services.contains(*s))
-        {
-            return Err(PolicyError::UnknownService {
-                policy: name.to_string(),
-                service: service.clone(),
             });
         }
         Ok(())
@@ -327,7 +318,6 @@ mod tests {
                 ("sealed-test".to_string(), Isolation::Sealed),
             ]
             .into(),
-            services: ["grafana".to_string(), "grafana-prod".to_string()].into(),
         }
     }
 
@@ -353,13 +343,13 @@ mod tests {
 
     #[test]
     fn an_unmentioned_lever_is_at_its_narrowest_and_names_no_policy() {
-        let policies = load(json!({"member": {"services": ["grafana"]}})).expect("loads");
-        assert_eq!(
-            row(&policies, "member", "services"),
-            ("grafana".into(), "member".into())
-        );
+        let policies = load(json!({"member": {"audience": {"read": "team"}}})).expect("loads");
         assert_eq!(
             row(&policies, "member", "audience.read"),
+            ("team".into(), "member".into())
+        );
+        assert_eq!(
+            row(&policies, "member", "audience.drive"),
             ("owner".into(), "unset: narrowest".into())
         );
         assert_eq!(
@@ -382,10 +372,6 @@ mod tests {
         assert!(matches!(
             load(json!({"a": {"profiles": ["prod"]}})),
             Err(PolicyError::UnknownProfile { .. })
-        ));
-        assert!(matches!(
-            load(json!({"a": {"services": ["linear"]}})),
-            Err(PolicyError::UnknownService { .. })
         ));
     }
 
@@ -532,7 +518,6 @@ mod tests {
 
         let trusted_only = Known {
             profiles: [("nonprod".to_string(), Isolation::Trusted)].into(),
-            services: BTreeSet::new(),
         };
         let declared = Declared {
             ceiling: None,

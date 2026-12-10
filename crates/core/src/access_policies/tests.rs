@@ -19,10 +19,9 @@ struct Values {
     users: Vec<DeclaredUser>,
     workspaces: DeclaredWorkspaces,
     profiles: SandboxProfiles,
-    services: ServiceProxies,
 }
 
-fn values(extra_services: &[&str]) -> Values {
+fn values() -> Values {
     let example: Json = serde_json::from_str(EXAMPLE_VALUES).expect("fixture is JSON");
     let env: BTreeMap<&str, String> = [
         ("SANDBOX_PROFILES", example["SANDBOX_PROFILES"].to_string()),
@@ -36,24 +35,6 @@ fn values(extra_services: &[&str]) -> Values {
     .into();
     let profiles =
         SandboxProfiles::from_env(|key| env.get(key).cloned()).expect("fixture profiles load");
-    let names = example["services"]
-        .as_array()
-        .expect("services")
-        .iter()
-        .filter_map(Json::as_str)
-        .chain(extra_services.iter().copied());
-    let services: serde_json::Map<String, Json> = names
-        .enumerate()
-        .map(|(i, name)| {
-            let spec = json!({
-                "upstream": format!("https://service-{i}.example.com"),
-                "credential": {"secret": format!("SERVICE_{i}_TOKEN"), "inject": {"style": "bearer"}},
-                "availability": "granted",
-                "rules": [{"methods": ["GET"], "path": "/api/health"}],
-            });
-            (name.to_string(), spec)
-        })
-        .collect();
     Values {
         users: crate::declared_users::parse(Some(example["DECLARED_USERS_JSON"].to_string()))
             .expect("fixture users load"),
@@ -63,8 +44,6 @@ fn values(extra_services: &[&str]) -> Values {
         )
         .expect("fixture workspaces load"),
         profiles,
-        services: ServiceProxies::parse(Some(&Json::Object(services).to_string()))
-            .expect("fixture services load"),
     }
 }
 
@@ -75,7 +54,6 @@ fn load_with(values: &Values, access: Option<&str>) -> Result<AccessPolicies, St
         &values.users,
         &values.workspaces,
         &values.profiles,
-        &values.services,
     )
 }
 
@@ -108,7 +86,7 @@ fn explain_all(policies: &AccessPolicies, names: impl Fn(&str) -> bool) -> Strin
 
 #[test]
 fn values_without_access_policies_load_into_open_compatibility_policies() {
-    let policies = load_with(&values(&[]), None).expect("the values load");
+    let policies = load_with(&values(), None).expect("the values load");
     assert!(!policies.declared());
     let actual = explain_all(&policies, |_| true);
     snapshot("example-explain.txt", EXAMPLE_EXPLAIN, &actual);
@@ -116,7 +94,7 @@ fn values_without_access_policies_load_into_open_compatibility_policies() {
 
 #[test]
 fn a_user_without_a_policy_takes_its_roles_compatibility_policy() {
-    let values = values(&[]);
+    let values = values();
     let policies = load_with(&values, None).expect("loads");
     let admin = values
         .users
@@ -135,7 +113,7 @@ fn a_user_without_a_policy_takes_its_roles_compatibility_policy() {
 
 #[test]
 fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
-    let values = values(&[]);
+    let values = values();
     let policies = load_with(&values, None).expect("loads");
     let entry = |key: &str| {
         values
@@ -163,8 +141,8 @@ fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
 
 #[test]
 fn declaring_access_policies_requires_every_user_to_name_one() {
-    let values = values(&["grafana-prod"]);
-    let access = json!({"policies": {"member": {"services": ["grafana"]}}}).to_string();
+    let values = values();
+    let access = json!({"policies": {"member": {"memory": ["task"]}}}).to_string();
     let err = load_with(&values, Some(&access)).expect_err("users name no policy");
     assert!(err.contains("names no policy"), "{err}");
 
@@ -182,7 +160,7 @@ fn declaring_access_policies_requires_every_user_to_name_one() {
 
 #[test]
 fn a_reference_to_an_unknown_policy_or_lever_fails_the_load() {
-    let mut values = values(&[]);
+    let mut values = values();
     values.users[0].policy = Some("nobody".into());
     let err = load_with(&values, None).expect_err("unknown user policy");
     assert!(err.contains("`nobody`"), "{err}");
@@ -202,7 +180,7 @@ fn a_reference_to_an_unknown_policy_or_lever_fails_the_load() {
 
 #[test]
 fn a_policy_a_workspace_names_does_not_mix_sealed_and_trusted_profiles() {
-    let mut values = values(&["grafana-prod"]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("admin".into());
     }
@@ -237,7 +215,7 @@ fn a_policy_a_workspace_names_does_not_mix_sealed_and_trusted_profiles() {
 
 #[test]
 fn a_workspace_policy_is_a_name_and_never_an_inline_body() {
-    let workspaces = json!([{"key": "api", "repositories": [], "policy": {"services": []}}]);
+    let workspaces = json!([{"key": "api", "repositories": [], "policy": {"memory": []}}]);
     let err = crate::declared_workspaces::parse(Some(workspaces.to_string()), None)
         .expect_err("an inline body is refused")
         .to_string();
@@ -246,7 +224,7 @@ fn a_workspace_policy_is_a_name_and_never_an_inline_body() {
 
 #[test]
 fn example_policies_load_flat_each_the_source_of_every_lever_it_sets() {
-    let mut values = values(&["grafana-prod"]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("member".into());
     }
@@ -274,7 +252,7 @@ fn example_policies_load_flat_each_the_source_of_every_lever_it_sets() {
 
 #[test]
 fn a_service_account_that_creates_pods_needs_restricted_pod_security() {
-    let values = values(&[]);
+    let values = values();
     let pods = json!({"moatless-nonprod": {"namespaceRules": [{
         "namespaces": ["preview-*"],
         "rules": [{"apiGroups": [""], "resources": ["pods"], "verbs": ["create"]}],
@@ -286,7 +264,6 @@ fn a_service_account_that_creates_pods_needs_restricted_pod_security() {
         &values.users,
         &values.workspaces,
         &values.profiles,
-        &values.services,
     )
     .expect_err("creates pods without restricted");
     assert!(err.contains("podSecurity: restricted"), "{err}");
@@ -301,7 +278,6 @@ fn a_service_account_that_creates_pods_needs_restricted_pod_security() {
         &values.users,
         &values.workspaces,
         &values.profiles,
-        &values.services,
     )
     .expect_err("a cluster rule creates pods");
     assert!(err.contains("clusterRules[0] creates pods"), "{err}");
@@ -309,12 +285,12 @@ fn a_service_account_that_creates_pods_needs_restricted_pod_security() {
 
 #[test]
 fn once_declared_an_account_takes_only_a_declared_policy_and_without_one_is_refused() {
-    let mut values = values(&[]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("member".into());
     }
     let access = |extra: Json| {
-        let mut access = json!({"policies": {"member": {"services": ["grafana"]}}});
+        let mut access = json!({"policies": {"member": {"memory": ["task"]}}});
         if let (Json::Object(a), Json::Object(e)) = (&mut access, extra) {
             a.extend(e);
         }
@@ -363,7 +339,7 @@ fn once_declared_an_account_takes_only_a_declared_policy_and_without_one_is_refu
 
 #[test]
 fn access_policies_with_no_policy_or_no_account_to_take_one_fail_the_load() {
-    let mut values = values(&[]);
+    let mut values = values();
     let err = load_with(&values, Some(r#"{"ceiling": {"delegate": {"depth": 1}}}"#))
         .expect_err("no policy");
     assert!(err.contains("declares no policy"), "{err}");
@@ -377,7 +353,7 @@ fn access_policies_with_no_policy_or_no_account_to_take_one_fail_the_load() {
 
 #[test]
 fn a_workspace_id_finds_its_entry_and_an_undeclared_one_takes_the_defaults() {
-    let values = values(&[]);
+    let values = values();
     let policies = load_with(&values, None).expect("loads");
     assert_eq!(
         policies.workspace_policy_of(&values.workspaces, "ws_prod-logs"),
@@ -393,7 +369,7 @@ fn a_workspace_id_finds_its_entry_and_an_undeclared_one_takes_the_defaults() {
 
 #[test]
 fn a_bot_takes_its_own_policy_else_the_bots_default() {
-    let mut values = values(&[]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("member".into());
     }
@@ -428,7 +404,7 @@ fn a_bot_takes_its_own_policy_else_the_bots_default() {
 
 #[test]
 fn a_loop_default_names_a_declared_policy_which_may_mix_isolation() {
-    let mut values = values(&["grafana-prod"]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("admin".into());
     }
@@ -459,7 +435,7 @@ fn a_loop_default_names_a_declared_policy_which_may_mix_isolation() {
 fn a_mixing_loop_default_meets_a_task_in_its_workspaces_family() {
     use moatless_access::{LeverKey, Names, Source, Today, Value, compile};
 
-    let mut values = values(&["grafana-prod"]);
+    let mut values = values();
     for user in &mut values.users {
         user.policy = Some("admin".into());
     }
@@ -470,12 +446,10 @@ fn a_mixing_loop_default_meets_a_task_in_its_workspaces_family() {
     }
     let mut declared: Json = serde_json::from_str(EXAMPLE_POLICIES).expect("JSON");
     declared["policies"]["unattended"]["profiles"] = json!(["nonprod", "prod-observability"]);
-    declared["policies"]["unattended"]["services"] = json!(["grafana", "grafana-prod"]);
     declared["policies"]["unattended"]["linear"] = json!("any");
     declared["policies"]["unattended"]["slack"] = json!("any");
     declared["policies"]["unattended-prod"] = json!({
         "profiles": ["prod-observability"],
-        "services": ["grafana-prod"],
         "memory": ["task", "loop"],
         "delegate": {"depth": 0},
         "budget": {"turnMinutes": 30, "spendUsd": 10},

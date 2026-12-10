@@ -193,44 +193,14 @@ pub async fn resolve_task_openai_credentials(
     credentials
 }
 
-/// The value of `key` a service proxy presents for `actor`: the actor's
-/// user-scoped secret, else the global one.
-pub async fn resolve_brokered_secret(
-    actor: &Actor,
-    key: &str,
-    secrets: Option<&Arc<dyn SecretResolver>>,
-) -> Option<String> {
-    let secrets = secrets?;
-    match secrets.plaintext_one(actor.user_id(), key).await {
-        Ok(secret) => secret,
-        Err(e) => {
-            warn!(key, error = %e, "Failed to resolve a brokered secret");
-            None
-        }
-    }
-}
-
-/// Refuses a `SERVICE_PROXIES_JSON` whose secret or exposed env name is a key
-/// the platform owns or another proxy brokers: brokering it would strip it from
-/// every pod.
-pub fn check_service_proxy_keys(
-    services: &moatless_core::service_proxies::ServiceProxies,
-) -> Result<(), String> {
-    services.check_keys(|key| is_platform_owned_key(key) || is_proxied_credential_key(key))
-}
-
-/// Refuses a route secret whose key the platform owns or a service proxy
-/// brokers: the pod's credentials drop both, so its placeholder would never
-/// reach the pod.
+/// Refuses a route secret whose key the platform owns or a proxy presents:
+/// the pod's credentials drop both, so its placeholder would never reach the
+/// pod.
 pub fn check_route_secret_keys(
     profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
-    services: &moatless_core::service_proxies::ServiceProxies,
 ) -> Result<(), String> {
-    profiles.check_route_secret_keys(|key| {
-        is_platform_owned_key(key)
-            || is_proxied_credential_key(key)
-            || services.brokering(key).is_some()
-    })
+    profiles
+        .check_route_secret_keys(|key| is_platform_owned_key(key) || is_proxied_credential_key(key))
 }
 
 /// The GitHub token a task's run-as identity presents through the backend's
@@ -728,7 +698,6 @@ mod tests {
                 language_servers: None,
                 profile: None,
                 node_selector: None,
-                services: Vec::new(),
                 run_as_user_id: run_as.clone(),
                 deleted: false,
             }))

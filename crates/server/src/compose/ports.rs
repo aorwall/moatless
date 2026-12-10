@@ -105,9 +105,6 @@ pub struct Ports {
     /// The one sync of plugin content into stored skills, shared so its
     /// per-plugin locks and check interval hold across every reader.
     pub plugin_sync: Arc<PluginSyncService>,
-    /// Which service proxies a Workspace has on; read by the proxy route and
-    /// by `GetCredentials`, which hands their relay URLs.
-    pub service_access: Arc<crate::service_proxy::ServiceAccess>,
     pub tags: Arc<Tags>,
     /// Uploads: the object, the metadata row, and who may read one back.
     pub files: Arc<Files>,
@@ -273,12 +270,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         workspace_catalog.clone(),
         plugin_sync.clone(),
     );
-    let service_access = Arc::new(crate::service_proxy::ServiceAccess::new(
-        Arc::new(config.service_proxies.services.clone()),
-        config.service_proxies.broker_secrets,
-        workspace_resolver.clone(),
-        workspace_catalog.clone(),
-    ));
 
     // The tasks band's own construction root owns its stores; this process takes
     // the capabilities over them, and `AppState` consumes the graph to assemble
@@ -368,7 +359,6 @@ pub fn compose(pool: DbPool, config: &Config, s3: Option<moatless_s3::S3Storage>
         workspace_resolver,
         skill_fetcher,
         plugin_sync,
-        service_access,
         tags,
         tag_resolver,
         files: moatless_core::file_storage::compose::files(

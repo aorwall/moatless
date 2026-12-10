@@ -70,7 +70,7 @@ default. An entry with no `repos` places no repository; add
 `placeRepository: false` to say so, so its Tasks start with nothing cloned.
 An entry also takes `icon`, `defaultModel`, `defaultEffort`, `linearTeam` (the
 Linear team key, such as `SP`, whose issues T3 lists for the Workspace),
-`profile`, `nodeSelector`, `githubPolicy`, `services` and `egressHosts`. A
+`profile`, `nodeSelector`, `githubPolicy` and `egressHosts`. A
 change applies after a redeploy. A repository's `.moatless/workspaces.json` is
 not read. `moat repos sync-config` syncs Loops only.
 
@@ -94,8 +94,7 @@ A network secret is a route secret: a person declares it on an egress zone's
 route in the Helm values, with its host and optionally methods and path
 prefixes. Every sandbox in the zone holds a placeholder, and the zone's
 gateway puts the value in place of it in a request header to that route. A
-placeholder sent anywhere else, on `TRACE` or `OPTIONS`, or on a
-`/proxy/{service}` route is refused with 403 `network_secret_misuse`; a
+placeholder sent anywhere else, or on `TRACE` or `OPTIONS`, is refused with 403 `network_secret_misuse`; a
 path-bound secret refuses a path with `..`, `\` or an encoded separator with
 400 `secret_ambiguous_path`. Send a placeholder only in a header, never in the
 URL or the body. As the password of HTTP Basic auth it works too, for example

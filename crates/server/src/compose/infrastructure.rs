@@ -297,7 +297,6 @@ pub fn grpc_service(
                 Arc::new(GitHostSkillFetcher::new(p.source_control.clone())),
                 p.git_host_tokens.clone(),
             ),
-            service_access: p.service_access.clone(),
             gitlab_token_to_pods: config.gitlab_token_to_pods,
         }
     });

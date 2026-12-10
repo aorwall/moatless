@@ -574,9 +574,9 @@ workspaceDefaults: {}
 # Access policies: what a Task may do, lever by lever. A Task's access will be
 # the meet of the ceiling, its Workspace's policy, its owner's and run-as
 # user's, and its Loop's; nothing enforces it yet. `policies` maps a name
-# (lowercase letters, digits, `-`) to its levers under twelve keys:
-# profiles, audience, sourceControl, services, secrets, linear, slack,
-# artifacts, feedback, memory, delegate and budget. Policies are flat, and a
+# (lowercase letters, digits, `-`) to its levers under eleven keys:
+# profiles, audience, sourceControl, secrets, linear, slack, artifacts,
+# feedback, memory, delegate and budget. Policies are flat, and a
 # lever a policy leaves out is at its narrowest, except `linear` (Linear team
 # keys) and `slack` (Slack channel names): left out everywhere, they are any
 # on a Trusted profile. A Sealed Task reaches only the names every policy it
@@ -608,8 +608,7 @@ workspaceDefaults: {}
 #   loopDefault: loop-ops
 #   bots: member
 #   policies:
-#     member: {profiles: [nonprod], audience: {read: team, drive: owner},
-#              services: [grafana]}
+#     member: {profiles: [nonprod], audience: {read: team, drive: owner}}
 accessPolicies: {}
 
 # ServiceAccounts a profile's zone may call the API server as, each with the
@@ -630,33 +629,6 @@ agent:
   # data, never as instructions. `false` wraps every adapter message.
   trustLinkedSenders: true
 
-# Upstream APIs a pod reaches through the backend, which injects the credential.
-# An `availability: all` service is on in every Workspace. A `granted` one (the
-# default) needs `services: [name]` in the Workspace's `workspaces` entry. A pod
-# reaches one at
-# `http://127.0.0.1:7781/{name}`, handed under `expose.urlEnv`. A rule with
-# `serviceAccounts: [name]` admits only a pod running as one of them, and
-# `users: [id]` only a sandbox acting for one of those Moatless user ids; with
-# both, either admits. `zones: [profile]` also limits a rule to requests one
-# of those egress zones' gateway relays carried, never the backend's own route,
-# so only a pod in such a zone matches. The next rule decides for any other
-# pod. A rule's `query: {param, oneOf}` refuses a request unless `param`
-# appears once with a listed value.
-# `upstream` is an https origin, or http to an in-cluster `*.svc.cluster.local`
-# Service.
-# `credential.secretRef: {name, key}` reads the credential from that
-# Secret in the backend's namespace, for every caller, instead of resolving
-# `credential.secret` from Moatless secrets; `secret` still names the key the
-# backend withholds from pods.
-# e.g. grafana: {upstream: https://grafana.example.com,
-#   credential: {secret: GRAFANA_TOKEN, inject: {style: bearer}},
-#   expose: {urlEnv: GRAFANA_URL, tokenEnv: GRAFANA_TOKEN},
-#   rules: [{methods: [GET], path: "/api/**"}]}
-serviceProxies: {}
-# -- `true` withholds each `serviceProxies` credential from every pod, which then
-# reaches the upstream only through its proxy. `false` also hands the secret to
-# every pod, for a tool that still calls an upstream directly.
-brokerServiceSecrets: true
 # -- `false` stops handing pods a GitLab token: they clone and push GitLab
 # through the backend git proxy instead. Set it once no running sandbox uses an
 # image older than that proxy route.
@@ -1413,7 +1385,7 @@ egressZones:
   # no unsealed zone names. Each entry:
   #   clusterIp: the Service's fixed `clusterIP`, aliased in each zone pod.
   #   egress: NetworkPolicy egress rules beyond the backend and DNS: the
-  #     upstreams of its zones' routes and services, and where tunnels and
+  #     upstreams of its zones' routes, and where tunnels and
   #     pass-through go, such as 0.0.0.0/0 on 443 without RFC 1918.
   #   awsAccounts: the default `awsSigning.accounts` of its zones' routes.
   #   name, replicas, resources, idleTimeout, dnsLookupFamily, resolver,
@@ -1549,18 +1521,16 @@ sandboxProfiles:
   #                              profile's pods keep the base sandbox policy.
   #
   # `egress.gateway` names the `egressZones.gateways` entry that serves the
-  # zone. `egress.routes` are hosts the gateway terminates TLS for, and
-  # `egress.services` service proxies its relay serves. The chart derives
-  # `gatewayHost`, `clusterIp`, `proxyUrl` (without `dns: gateway`, unless
-  # sealed), `relayUpstream` (with `services`), and `hostAliases` and
-  # `caConfigMap` (with `routes`). Two zones on one gateway that name one
+  # zone. `egress.routes` are hosts the gateway terminates TLS for. The chart
+  # derives `gatewayHost`, `clusterIp`, `proxyUrl` (without `dns: gateway`,
+  # unless sealed), and `hostAliases` and `caConfigMap` (with `routes`). Two zones on one gateway that name one
   # route host must define it alike, except for `secrets`.
   #
   # A route's `secrets: [{key, secretRef: {name, key}, rules?}]` hands the
   # zone's pods a `msk_` placeholder in env var `key`, which the gateway swaps
-  # for the value in a credential header on that host only. `rules` are
-  # `serviceProxies` rules without caller limits (`methods`, `path` glob,
-  # `body`, `query`); absent admits every request. A `body` rule needs the
+  # for the value in a credential header on that host only. `rules` match a
+  # request by `methods`, `path` glob, `body` and `query`; absent admits every
+  # request. A `body` rule needs the
   # route's `sendBody` on; a `*` segment in its `pointer` requires every
   # element of a non-empty array to match. Any `rules`, even `path: /**`,
   # refuse a path with `%2F`, `%2E`, `%5C`, a dot segment or `//`. On a host
@@ -1702,11 +1672,6 @@ sandboxProfiles:
     #         awsSigning: {service: logs, region: eu-north-1}
     #         methods: [POST]
     #         actions: [logs:FilterLogEvents, logs:GetLogEvents]
-    #     # Service proxies the sandbox's relay reaches through the gateway on
-    #     # 8080; the backend adds each credential.
-    #     services:
-    #       - name: grafana
-    #         upstream: {host: grafana.example.com}
     #   # NetworkPolicy egress rules the zone's sandboxes get besides the
     #   # backend and the gateway, such as a database.
     #   extraEgress: []

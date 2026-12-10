@@ -20,7 +20,6 @@ const PROXY_ROUTES: &[&str] = &[
     "crates/server/src/git_proxy/routes.rs",
     "crates/server/src/github_proxy/routes.rs",
     "crates/server/src/forgejo_proxy/routes.rs",
-    "crates/server/src/service_proxy/routes.rs",
     "crates/server/src/model_gateway/routes.rs",
 ];
 
@@ -285,7 +284,7 @@ mod tests {
     fn a_route_or_call_with_no_entry_is_named() {
         let mut gaps = inputs();
         gaps.openapi.push((s("POST"), s("/api/v1/tasks/{task_id}")));
-        gaps.proxies.push(s("/proxy/{service}"));
+        gaps.proxies.push(s("/extra/{service}"));
         gaps.calls.push(s("GetCredentials"));
         gaps.grpc_table.push(s("Gone"));
         gaps.table.push((s("GET"), s("/api/v1/tasks/{task}")));
@@ -297,7 +296,7 @@ mod tests {
                 "POST /api/v1/tasks/{task_id} has no entry",
                 "gRPC GetCredentials has no entry",
                 "gRPC Gone is not a call",
-                "proxy /proxy/{service} has no entry",
+                "proxy /extra/{service} has no entry",
             ]
         );
     }

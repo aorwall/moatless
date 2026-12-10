@@ -1,7 +1,7 @@
 # accessPolicies and serviceAccounts reach the backend as JSON, beside each
 # user's policy and a profile's declared-only keys.
 # expect: name: ACCESS_POLICIES_JSON
-# expect: \"member\":{\"services\":[\"grafana\"]}
+# expect: \"member\":{\"audience\":{\"read\":\"team\"}}
 # expect: name: SERVICE_ACCOUNTS_JSON
 # expect: \"builtInAdmins\":\"member\"
 # expect: \"policy\":\"member\"
@@ -12,7 +12,7 @@ accessPolicies:
   ceiling: {delegate: {depth: 3}}
   builtInAdmins: member
   policies:
-    member: {services: [grafana]}
+    member: {audience: {read: team}}
 serviceAccounts:
   moatless-nonprod:
     clusterRules: [{apiGroups: [""], resources: [pods], verbs: [get]}]

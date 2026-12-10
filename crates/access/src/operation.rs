@@ -12,8 +12,6 @@ pub enum Operation {
     SourceControl(SourceControlProxy),
     /// A write a pull request or a push makes, beyond reaching its proxy.
     SourceControlWrite(SourceControlCapability),
-    /// A request through `/proxy/{service}`.
-    ServiceProxy,
     /// A model call through `/llm`.
     Model,
     /// Text sent through the backend to an outside model provider: `moat decide`.

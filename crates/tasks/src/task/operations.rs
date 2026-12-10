@@ -607,7 +607,6 @@ mod tests {
             TaskAccess::of_profile(Some(Profile {
                 name: "prod",
                 sealed: true,
-                services: false,
                 source_control: Some(&[]),
             }))
         };

@@ -81,9 +81,5 @@
    ],
    "profile": "prod-observability"
   }
- ],
- "services": [
-  "grafana",
-  "staging-auth"
  ]
 }

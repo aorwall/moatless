@@ -74,13 +74,9 @@ pub fn parse(
 }
 
 impl DeclaredWorkspaces {
-    /// Refuse a `profile` `profiles` does not define, `egressHosts` without a
-    /// zone, and `services` `defined` does not hold.
-    pub fn check(
-        &self,
-        profiles: &SandboxProfiles,
-        defined: impl Fn(&str) -> bool,
-    ) -> Result<(), String> {
+    /// Refuse a `profile` `profiles` does not define and `egressHosts`
+    /// without a zone.
+    pub fn check(&self, profiles: &SandboxProfiles) -> Result<(), String> {
         for entry in &self.entries {
             let key = &entry.key;
             if let Some(profile) = &entry.profile
@@ -98,11 +94,6 @@ impl DeclaredWorkspaces {
             {
                 return Err(format!(
                     "`{key}`: egressHosts needs a profile with an egress zone"
-                ));
-            }
-            if let Some(service) = entry.services.iter().flatten().find(|s| !defined(s)) {
-                return Err(format!(
-                    "`{key}`: services names `{service}`, which SERVICE_PROXIES_JSON does not define"
                 ));
             }
         }

@@ -3,7 +3,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -23,7 +22,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -43,7 +41,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -63,7 +60,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -83,7 +79,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     nonprod                                  compatibility:workspace:nonprod-ops
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -103,7 +98,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     prod-observability                       compatibility:workspace:prod-logs
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted
@@ -123,7 +117,6 @@ audience.read                team                                     unset: unr
 audience.drive               team                                     unset: unrestricted
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
-services                     any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
 artifacts.visibility         team                                     unset: unrestricted
 feedback.read                true                                     unset: unrestricted

@@ -633,8 +633,6 @@ pub const ROUTES: &[Route] = &[
         "/forgejo/{host}/{*rest}",
         Op(Operation::SourceControl(SourceControlProxy::Forgejo)),
     ),
-    route("*", "/proxy/{service}", Op(Operation::ServiceProxy)),
-    route("*", "/proxy/{service}/{*rest}", Op(Operation::ServiceProxy)),
     route("*", "/llm/anthropic/v1/messages", Op(Operation::Model)),
     route(
         "*",
@@ -1161,8 +1159,6 @@ mod tests {
                 "/github/repos/o/r/pulls",
                 Operation::SourceControl(SourceControlProxy::GitHub),
             ),
-            (Method::PUT, "/proxy/grafana/api/x", Operation::ServiceProxy),
-            (Method::GET, "/proxy/grafana", Operation::ServiceProxy),
             (Method::POST, "/llm/anthropic/v1/messages", Operation::Model),
             (
                 Method::HEAD,

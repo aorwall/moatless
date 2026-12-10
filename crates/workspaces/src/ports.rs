@@ -90,7 +90,6 @@ fn project(catalog: &CatalogWorkspace) -> ResolvedWorkspace {
         language_servers: workspace.language_servers,
         profile: catalog.config.profile.clone(),
         node_selector: workspace.node_selector,
-        services: workspace.services.unwrap_or_default(),
         run_as_user_id: workspace.run_as_user_id,
         deleted: workspace.deleted,
     }

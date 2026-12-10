@@ -288,7 +288,6 @@ mod tests {
             &[],
             &Default::default(),
             &profiles,
-            &Default::default(),
         )
         .expect("policies load")
     }

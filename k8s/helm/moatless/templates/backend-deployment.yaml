@@ -160,12 +160,6 @@ spec:
             - name: SERVICE_ACCOUNTS_JSON
               value: {{ toJson . | quote }}
             {{- end }}
-            {{- if .Values.serviceProxies }}
-            - name: SERVICE_PROXIES_JSON
-              value: {{ toJson .Values.serviceProxies | quote }}
-            {{- end }}
-            - name: SERVICE_PROXY_BROKER_SECRETS
-              value: {{ .Values.brokerServiceSecrets | quote }}
             - name: GITLAB_TOKEN_TO_PODS
               value: {{ .Values.gitlabTokenToPods | quote }}
             - name: AGENT_TRUST_LINKED_SENDERS

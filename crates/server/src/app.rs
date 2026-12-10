@@ -39,11 +39,7 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let otel_provider = startup::init_tracing(&otel_config);
 
     let config = Config::from_env()?;
-    moatless_sandbox_control::secrets::check_service_proxy_keys(&config.service_proxies.services)?;
-    moatless_sandbox_control::secrets::check_route_secret_keys(
-        &config.sandbox.profiles,
-        &config.service_proxies.services,
-    )?;
+    moatless_sandbox_control::secrets::check_route_secret_keys(&config.sandbox.profiles)?;
     info!(sandbox_namespace = %config.sandbox.namespace, "Starting Moatless Backend");
 
     // Root cancellation + the one supervisor that owns every long-lived task's
@@ -274,7 +270,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         &config,
         &ports,
         reaper_k8s.as_ref(),
-        app_state.service_proxy.clone(),
         Arc::new(crate::egress_authz::NetworkSecrets::new(
             config.sandbox.task_token_keys.clone(),
             crate::secret_refs::SecretRefs::mounted(),
@@ -319,11 +314,6 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
     // Off the OpenAPI document too: it forwards Forgejo's own API, and its
     // only client is a pod's `moat api`.
     router = router.merge(crate::forgejo_proxy::forgejo_proxy_router(
-        app_state.clone(),
-    ));
-    // Off the OpenAPI document too: it forwards each upstream's own API,
-    // and its only client is a pod's service relay.
-    router = router.merge(crate::service_proxy::service_proxy_router(
         app_state.clone(),
     ));
     // Off the OpenAPI document too: it forwards the providers' own APIs,

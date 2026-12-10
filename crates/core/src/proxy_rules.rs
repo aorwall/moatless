@@ -292,31 +292,6 @@ pub struct RuleSpec {
     pub body: Option<BodyRule>,
     #[serde(default)]
     pub query: Option<QueryRule>,
-    /// Limits the rule to sandboxes whose pod runs as one of these Kubernetes
-    /// service accounts. Absent means every caller.
-    #[serde(default)]
-    pub service_accounts: Option<Vec<String>>,
-    /// Limits the rule to sandboxes acting for one of these Moatless user ids.
-    /// With `service_accounts` too, a caller matching either list passes.
-    #[serde(default)]
-    pub users: Option<Vec<String>>,
-    /// Limits the rule to requests one of these egress zones' gateway relays
-    /// carried, on top of the two lists above. The backend's own route never
-    /// matches, so a pod cannot go around its zone's gateway.
-    #[serde(default)]
-    pub zones: Option<Vec<String>>,
-}
-
-/// Who a proxied request comes from, as a limited [`Rule`] reads it.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
-pub struct Caller<'a> {
-    /// The pod's recorded service account; `None` for the default.
-    pub service_account: Option<&'a str>,
-    /// The Moatless user id the sandbox acts for.
-    pub user: Option<&'a str>,
-    /// The egress zone whose gateway relay carried the request; `None` on the
-    /// backend's own route.
-    pub zone: Option<&'a str>,
 }
 
 /// One allow rule, parsed.
@@ -326,9 +301,6 @@ pub struct Rule {
     path: PathGlob,
     body: Option<BodyRule>,
     query: Option<QueryRule>,
-    service_accounts: Option<Vec<String>>,
-    users: Option<Vec<String>>,
-    zones: Option<Vec<String>>,
 }
 
 impl Rule {
@@ -343,18 +315,7 @@ impl Rule {
             path: PathGlob::parse(path)?,
             body,
             query: None,
-            service_accounts: None,
-            users: None,
-            zones: None,
         })
-    }
-
-    /// Limit the rule to callers running as one of `accounts`. An empty or
-    /// blank list is refused: it would read as "everyone" to a reviewer and
-    /// match no one.
-    pub fn for_service_accounts(mut self, accounts: Vec<String>) -> Result<Self, String> {
-        self.service_accounts = Some(non_empty(accounts, "serviceAccounts", self.path())?);
-        Ok(self)
     }
 
     /// Require the request's query to satisfy `query`. An empty `one_of` is
@@ -370,32 +331,9 @@ impl Rule {
         Ok(self)
     }
 
-    /// Limit the rule to callers acting for one of `users`, refused when empty
-    /// as [`Self::for_service_accounts`] is.
-    pub fn for_users(mut self, users: Vec<String>) -> Result<Self, String> {
-        self.users = Some(non_empty(users, "users", self.path())?);
-        Ok(self)
-    }
-
-    /// Limit the rule to requests through one of `zones`' gateway relays,
-    /// refused when empty as [`Self::for_service_accounts`] is.
-    pub fn for_zones(mut self, zones: Vec<String>) -> Result<Self, String> {
-        self.zones = Some(non_empty(zones, "zones", self.path())?);
-        Ok(self)
-    }
-
     pub fn from_spec(spec: &RuleSpec) -> Result<Self, String> {
         let methods: Vec<&str> = spec.methods.iter().map(String::as_str).collect();
         let mut rule = Self::new(&methods, &spec.path, spec.body.clone())?;
-        if let Some(accounts) = &spec.service_accounts {
-            rule = rule.for_service_accounts(accounts.clone())?;
-        }
-        if let Some(users) = &spec.users {
-            rule = rule.for_users(users.clone())?;
-        }
-        if let Some(zones) = &spec.zones {
-            rule = rule.for_zones(zones.clone())?;
-        }
         if let Some(query) = &spec.query {
             rule = rule.with_query(query.clone())?;
         }
@@ -409,38 +347,10 @@ impl Rule {
     pub fn needs_body(&self) -> bool {
         self.body.is_some()
     }
-
-    /// Whether `caller` may use the rule: a zoned rule only a request through
-    /// one of its zones; then an unlimited rule admits everyone, a limited one
-    /// a caller on either of its lists.
-    fn admits(&self, caller: Caller<'_>) -> bool {
-        if self.zones.is_some() && !on_list(self.zones.as_deref(), caller.zone) {
-            return false;
-        }
-        if self.service_accounts.is_none() && self.users.is_none() {
-            return true;
-        }
-        on_list(self.service_accounts.as_deref(), caller.service_account)
-            || on_list(self.users.as_deref(), caller.user)
-    }
 }
 
-fn on_list(list: Option<&[String]>, name: Option<&str>) -> bool {
-    list.zip(name)
-        .is_some_and(|(list, name)| list.iter().any(|x| x == name))
-}
-
-/// An empty or blank list is refused: it would read as "everyone" to a
-/// reviewer and match no one.
-fn non_empty(list: Vec<String>, field: &str, path: &str) -> Result<Vec<String>, String> {
-    if list.is_empty() || list.iter().any(|a| a.trim().is_empty()) {
-        return Err(format!("rule `{path}` has an empty {field} entry or list"));
-    }
-    Ok(list)
-}
-
-/// An ordered allow list: the first rule whose method and path match and whose
-/// limits admit the caller decides, and no match denies.
+/// An ordered allow list: the first rule whose method and path match decides,
+/// and no match denies.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RuleSet(Vec<Rule>);
 
@@ -464,22 +374,14 @@ impl RuleSet {
 
     /// Whether a request for `method` and `path` needs its body read before
     /// [`Self::check`] can answer.
-    pub fn needs_body(&self, method: &str, path: &NormalPath, caller: Caller<'_>) -> bool {
-        self.first(method, path, caller)
-            .is_some_and(Rule::needs_body)
+    pub fn needs_body(&self, method: &str, path: &NormalPath) -> bool {
+        self.first(method, path).is_some_and(Rule::needs_body)
     }
 
-    /// The verdict for one request from `caller`. `body` is
-    /// `None` when it was streamed unread, which a rule with a body rule
+    /// The verdict for one request. `body` is `None` when it was streamed unread, which a rule with a body rule
     /// refuses.
-    pub fn check(
-        &self,
-        method: &str,
-        path: &NormalPath,
-        caller: Caller<'_>,
-        body: Option<&[u8]>,
-    ) -> Verdict {
-        match self.first(method, path, caller) {
+    pub fn check(&self, method: &str, path: &NormalPath, body: Option<&[u8]>) -> Verdict {
+        match self.first(method, path) {
             None => Verdict::NoRule,
             Some(rule)
                 if rule
@@ -498,11 +400,9 @@ impl RuleSet {
         }
     }
 
-    fn first(&self, method: &str, path: &NormalPath, caller: Caller<'_>) -> Option<&Rule> {
+    fn first(&self, method: &str, path: &NormalPath) -> Option<&Rule> {
         self.0.iter().find(|rule| {
-            rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method))
-                && rule.path.matches(path)
-                && rule.admits(caller)
+            rule.methods.iter().any(|m| m.eq_ignore_ascii_case(method)) && rule.path.matches(path)
         })
     }
 }
@@ -603,27 +503,23 @@ mod tests {
     fn the_first_rule_matching_method_and_path_decides() {
         let rules = rules();
         assert_eq!(
-            rules.check("GET", &path("/repos/o/r/pulls/1"), Caller::default(), None),
+            rules.check("GET", &path("/repos/o/r/pulls/1"), None),
             Verdict::Allow("/repos/**".to_string())
         );
         assert_eq!(
-            rules.check("DELETE", &path("/repos/o/r"), Caller::default(), None),
+            rules.check("DELETE", &path("/repos/o/r"), None),
             Verdict::NoRule
         );
-        assert_eq!(
-            rules.check("GET", &path("/user"), Caller::default(), None),
-            Verdict::NoRule
-        );
+        assert_eq!(rules.check("GET", &path("/user"), None), Verdict::NoRule);
     }
 
     #[test]
     fn a_body_rule_reads_the_json_pointer() {
         let rules = rules();
         let reviews = path("/repos/o/r/pulls/1/reviews");
-        assert!(rules.needs_body("POST", &reviews, Caller::default()));
-        assert!(!rules.needs_body("GET", &reviews, Caller::default()));
-        let check =
-            |body: &str| rules.check("POST", &reviews, Caller::default(), Some(body.as_bytes()));
+        assert!(rules.needs_body("POST", &reviews));
+        assert!(!rules.needs_body("GET", &reviews));
+        let check = |body: &str| rules.check("POST", &reviews, Some(body.as_bytes()));
         assert!(matches!(check(r#"{"event":"COMMENT"}"#), Verdict::Allow(_)));
         assert!(matches!(check(r#"{"body":"pending"}"#), Verdict::Allow(_)));
         assert!(matches!(
@@ -632,7 +528,7 @@ mod tests {
         ));
         assert!(matches!(check("not json"), Verdict::BodyRefused(_)));
         assert!(matches!(
-            rules.check("POST", &reviews, Caller::default(), None),
+            rules.check("POST", &reviews, None),
             Verdict::BodyRefused(_)
         ));
     }
@@ -678,129 +574,6 @@ mod tests {
     }
 
     #[test]
-    fn a_limited_rule_admits_only_its_service_accounts() {
-        let rules = RuleSet::new(vec![
-            Rule::new(&["GET"], "/api/datasources/proxy/uid/*/**", None)
-                .unwrap()
-                .for_service_accounts(vec!["moatless-ops".to_string()])
-                .unwrap(),
-            Rule::new(&["GET"], "/api/datasources/proxy/uid/loki/**", None).unwrap(),
-        ]);
-        let prod = path("/api/datasources/proxy/uid/loki-prod/loki/api/v1/labels");
-        let nonprod = path("/api/datasources/proxy/uid/loki/loki/api/v1/labels");
-        let check = |p: &NormalPath, account| {
-            let caller = Caller {
-                service_account: account,
-                user: Some("user-1"),
-                zone: None,
-            };
-            rules.check("GET", p, caller, None)
-        };
-        assert!(matches!(
-            check(&prod, Some("moatless-ops")),
-            Verdict::Allow(_)
-        ));
-        assert_eq!(check(&prod, Some("moatless-user")), Verdict::NoRule);
-        assert_eq!(check(&prod, None), Verdict::NoRule);
-        // A caller the limited rule skips falls through to the next rule.
-        assert_eq!(
-            check(&nonprod, None),
-            Verdict::Allow("/api/datasources/proxy/uid/loki/**".to_string())
-        );
-    }
-
-    #[test]
-    fn a_rule_naming_users_admits_them_on_any_service_account() {
-        let rules = RuleSet::new(vec![
-            Rule::new(&["GET"], "/prod/**", None)
-                .unwrap()
-                .for_service_accounts(vec!["moatless-ops".to_string()])
-                .unwrap()
-                .for_users(vec!["bot".to_string()])
-                .unwrap(),
-        ]);
-        let prod = path("/prod/x");
-        let check = |service_account, user| {
-            rules.check(
-                "GET",
-                &prod,
-                Caller {
-                    service_account,
-                    user,
-                    zone: None,
-                },
-                None,
-            )
-        };
-        assert!(matches!(
-            check(Some("moatless-user"), Some("bot")),
-            Verdict::Allow(_)
-        ));
-        assert!(matches!(check(None, Some("bot")), Verdict::Allow(_)));
-        assert!(matches!(
-            check(Some("moatless-ops"), Some("human")),
-            Verdict::Allow(_)
-        ));
-        assert_eq!(check(Some("moatless-user"), Some("human")), Verdict::NoRule);
-        assert_eq!(check(None, None), Verdict::NoRule);
-    }
-
-    #[test]
-    fn a_zoned_rule_admits_only_its_zones_and_then_its_lists() {
-        let zoned = || {
-            Rule::new(&["GET"], "/prod/**", None)
-                .unwrap()
-                .for_zones(vec!["prod-observability".to_string()])
-                .unwrap()
-        };
-        let prod = path("/prod/x");
-        let check = |rules: &RuleSet, service_account, user, zone| {
-            rules.check(
-                "GET",
-                &prod,
-                Caller {
-                    service_account,
-                    user,
-                    zone,
-                },
-                None,
-            )
-        };
-        let open = RuleSet::new(vec![zoned()]);
-        assert!(matches!(
-            check(&open, None, None, Some("prod-observability")),
-            Verdict::Allow(_)
-        ));
-        assert_eq!(check(&open, None, None, Some("nonprod")), Verdict::NoRule);
-        // The backend's own route carries no zone, whoever calls.
-        assert_eq!(
-            check(
-                &open,
-                Some("moatless-prod-observability"),
-                Some("bot"),
-                None
-            ),
-            Verdict::NoRule
-        );
-
-        let limited = RuleSet::new(vec![zoned().for_users(vec!["bot".to_string()]).unwrap()]);
-        assert!(matches!(
-            check(&limited, None, Some("bot"), Some("prod-observability")),
-            Verdict::Allow(_)
-        ));
-        assert_eq!(
-            check(&limited, None, Some("human"), Some("prod-observability")),
-            Verdict::NoRule
-        );
-        assert!(
-            Rule::new(&["GET"], "/x", None)
-                .unwrap()
-                .for_zones(vec![])
-                .is_err()
-        );
-    }
-
-    #[test]
     fn a_query_rule_admits_only_one_listed_value() {
         let rules = RuleSet::new(vec![
             Rule::new(&["GET"], "/api/v1/query", None)
@@ -811,7 +584,7 @@ mod tests {
                 })
                 .unwrap(),
         ]);
-        let check = |p: &str| rules.check("GET", &path(p), Caller::default(), None);
+        let check = |p: &str| rules.check("GET", &path(p), None);
         assert!(matches!(
             check("/api/v1/query?query=up%7Benv%3D%22prod%22%7D&time=1"),
             Verdict::Allow(_)
@@ -842,23 +615,6 @@ mod tests {
     fn a_query_rule_with_no_values_is_refused() {
         let spec: RuleSpec = serde_json::from_value(serde_json::json!({
             "methods": ["GET"], "path": "/x", "query": {"param": "q", "oneOf": []}
-        }))
-        .unwrap();
-        assert!(Rule::from_spec(&spec).is_err());
-    }
-
-    #[test]
-    fn an_empty_service_account_list_is_refused() {
-        let rule = || Rule::new(&["GET"], "/x", None).unwrap();
-        assert!(rule().for_service_accounts(vec![]).is_err());
-        assert!(rule().for_service_accounts(vec![" ".to_string()]).is_err());
-        let spec: RuleSpec = serde_json::from_value(serde_json::json!({
-            "methods": ["GET"], "path": "/x", "serviceAccounts": []
-        }))
-        .unwrap();
-        assert!(Rule::from_spec(&spec).is_err());
-        let spec: RuleSpec = serde_json::from_value(serde_json::json!({
-            "methods": ["GET"], "path": "/x", "users": []
         }))
         .unwrap();
         assert!(Rule::from_spec(&spec).is_err());

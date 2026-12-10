@@ -83,7 +83,6 @@ impl ZoneCallers for Callers {
             user: "user-1".into(),
             workspace: format!("ws-{sandbox_id}"),
             run_as: None,
-            service_account: None,
             attribution: Attribution::default(),
             task: Some(sandbox_id.to_string()),
         })
@@ -161,7 +160,6 @@ fn authz_with(grant: Option<WorkspaceConfig>) -> EgressAuthz {
         Arc::new(Callers),
         Arc::new(Grants(grant)),
         None,
-        None,
     )
 }
 
@@ -184,8 +182,8 @@ fn request(source: &str, host: &str, path: &str) -> ZoneRequest {
     }
 }
 
-/// A request on the `smoke` gateway's relay listener, which names no route.
-fn relay(source: &str, host: &str, path: &str) -> ZoneRequest {
+/// A request on the `smoke` gateway that names no route.
+fn unrouted(source: &str, host: &str, path: &str) -> ZoneRequest {
     ZoneRequest {
         route: None,
         ..request(source, host, path)
@@ -287,10 +285,10 @@ async fn a_route_refuses_a_method_outside_its_methods() {
 }
 
 #[tokio::test]
-async fn the_relay_reaches_only_its_service_routes() {
+async fn a_request_naming_no_route_reaches_no_zone_host() {
     let (_, message) = denied(
         authz(Some("smoke"))
-            .check(&relay(SANDBOX_IP, "api.example.com", "/v1"))
+            .check(&unrouted(SANDBOX_IP, "api.example.com", "/v1"))
             .await,
     );
     assert!(
@@ -334,72 +332,6 @@ async fn a_grant_naming_no_profile_leaves_a_sealed_pod_refused() {
         message.contains("gives this Workspace the `smoke` profile"),
         "{message}"
     );
-}
-
-#[tokio::test]
-async fn a_service_route_without_service_proxies_is_refused() {
-    let (_, message) = denied(
-        authz(Some("smoke"))
-            .check(&relay(
-                SANDBOX_IP,
-                "smoke-gateway",
-                "/proxy/grafana/api/health",
-            ))
-            .await,
-    );
-    assert!(message.contains("serves no service proxies"), "{message}");
-}
-
-/// `zoned`'s one rule names only the `smoke` zone, so another zone's request
-/// matches no rule.
-#[tokio::test]
-async fn a_zoned_rule_admits_only_its_own_zones_relay() {
-    use crate::service_proxy::test_support::{Seen, fake_upstream, gateway};
-
-    let upstream = fake_upstream(Seen::default()).await;
-    let services = Arc::new(gateway(&upstream, &[], &[("ZONED_TOKEN", "zoned-secret")]));
-    let authz = |grant: WorkspaceConfig| {
-        EgressAuthz::new(
-            zones(),
-            Arc::new(CachedPods::new(Arc::new(Pods))),
-            Arc::new(Callers),
-            Arc::new(Grants(Some(grant))),
-            Some(Arc::clone(&services)),
-            None,
-        )
-    };
-    let smoke = authz(WorkspaceConfig {
-        profile: Some("smoke".into()),
-        ..Default::default()
-    });
-    let verdict = smoke
-        .check(&relay(
-            SANDBOX_IP,
-            "smoke-gateway",
-            "/proxy/zoned/api/health",
-        ))
-        .await;
-    assert!(
-        matches!(&verdict, Verdict::Allow { headers, .. }
-            if headers.iter().any(|(k, v)| k == "authorization" && v.ends_with("zoned-secret"))),
-        "{verdict:?}"
-    );
-
-    let user = authz(WorkspaceConfig::default());
-    let mut through_user = relay(USER_IP, "shared-gateway", "/proxy/zoned/api/health");
-    through_user.gateway = "shared".into();
-    let (status, message) = denied(user.check(&through_user).await);
-    assert_eq!(status, 403);
-    assert!(message.contains("allows no GET /api/health"), "{message}");
-}
-
-#[tokio::test]
-async fn a_service_route_with_an_incomplete_body_is_refused() {
-    let mut partial = relay(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
-    partial.body_complete = false;
-    let (status, message) = denied(authz(Some("smoke")).check(&partial).await);
-    assert_eq!(status, 400);
-    assert!(message.contains("with_request_body"), "{message}");
 }
 
 #[tokio::test]
@@ -585,14 +517,6 @@ fn a_host_loses_its_port_but_not_an_ipv6_literal() {
     assert_eq!(host_only("api.example.com."), "api.example.com");
 }
 
-#[test]
-fn a_credential_header_keeps_its_slot_and_the_rest_are_dropped() {
-    let bearer = vec![("authorization".to_string(), "Bearer s".to_string())];
-    assert_eq!(dropped(&bearer), ["cookie"]);
-    let custom = vec![("X-Api-Key".to_string(), "s".to_string())];
-    assert_eq!(dropped(&custom), ["authorization", "cookie"]);
-}
-
 // --- network secrets ---
 
 use sandbox_proto::auth::network_secret_placeholder;
@@ -623,7 +547,6 @@ fn authz_with_secret_dir(dir: &std::path::Path) -> EgressAuthz {
             profile: Some("smoke".into()),
             ..Default::default()
         }))),
-        None,
         Some(Arc::new(NetworkSecrets::new(
             Some(moatless_core::token_keys::TokenKeys::new(
                 TOKEN_SECRET,
@@ -1001,23 +924,6 @@ async fn a_placeholder_is_never_swapped_on_trace_or_options() {
             "{message}"
         );
     }
-}
-
-#[tokio::test]
-async fn a_placeholder_on_a_service_route_is_refused_as_misuse() {
-    let mut request = relay(SANDBOX_IP, "smoke-gateway", "/proxy/grafana/api/health");
-    request.headers = vec![("x-api-key".into(), placeholder("task-1", "LINEAR_API_KEY"))];
-    let authz = authz_with_secrets();
-    let mut seen = Seen {
-        zone: None,
-        sandbox: None,
-        observed: None,
-    };
-
-    let refusal = authz.decide(&request, &mut seen).await.unwrap_err();
-
-    assert_eq!(refusal.reason(), "network_secret_misuse");
-    assert_eq!(refusal.status(), 403);
 }
 
 #[tokio::test]

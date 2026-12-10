@@ -83,9 +83,8 @@ A `workspaces` values entry, with id `ws_<key>`. It takes the Workspace fields
 plus `repos[]` (`url`, `branch`), `replacesDefault` (takes over its primary
 repository's default Workspace and its id), `owner` (makes it private to that
 user), `runAs`, `profile`,
-`nodeSelector`, `githubPolicy`, `services` and `egressHosts`. Without a
-`profile` its Sandboxes take their **Role default**. `services` opens an
-`availability: granted` **Service proxy** to it. `githubPolicy` adds the GitHub
+`nodeSelector`, `githubPolicy` and `egressHosts`. Without a
+`profile` its Sandboxes take their **Role default**. `githubPolicy` adds the GitHub
 writes the proxies otherwise refuse: approving, merging, pushing tags or the
 default branch, and repositories it does not place.
 `GITHUB_PROXY_POLICY_ORGS` opens every repository of an org to all Workspaces,
@@ -112,20 +111,6 @@ on the Workspace. Its isolation class is `sealed` when its **Egress zone** sets
 `sealed: true`, else `trusted`.
 _Avoid_: access profile, network profile (the pod label only)
 
-**Service proxy**:
-An upstream API, defined in `SERVICE_PROXIES_JSON`, that a pod reaches at
-`http://127.0.0.1:7781/{name}` through the backend, which checks the request
-against the definition's rules and injects the credential: the run-as
-identity's secret, or for every caller the Kubernetes Secret key its
-`credential.secretRef` names. An
-`availability: all` service is on in every Workspace; a `granted` one only in a
-Workspace that lists it in `services` and whose `workspaces` entry lists it too.
-A rule naming `serviceAccounts` or `users` applies only to a pod running as one
-of those accounts or acting for one of those Moatless users. A rule naming
-`zones` applies only to a request one of those **Egress zone**s' **Zone
-gateway** relays carried.
-_Avoid_: integration (that is an **Adapter**)
-
 **Egress zone**:
 A **Sandbox profile**'s `egress`, whose Sandboxes reach the outside only
 through the **Zone gateway** it names. `/etc/hosts` maps the
@@ -141,12 +126,12 @@ zone, and only a `workspaces` entry names it. Any other zone sets `dns`: `cluste
 resolves through the cluster DNS, and `gateway` resolves every outside name to
 the zone's gateway, which forwards TLS by its SNI and plain HTTP by its
 `Host`, so a tool needs no proxy setting.
-_Avoid_: gateway alone (that is the model gateway or a **Service proxy**)
+_Avoid_: gateway alone (that is the model gateway)
 
 **Zone gateway**:
 A named Envoy Deployment (`egressZones.gateways.<name>`) in front of every
 **Egress zone** that names it. It opens `CONNECT` tunnels, terminates TLS for
-its zones' routes, serves their **Service proxy** relay, and with
+its zones' routes, and with
 `dns: gateway` passes every other allowed host through by SNI. It asks the
 backend's ext_authz service about each request with its own token, and adds
 route credentials itself, so the Sandbox holds none. The backend checks each
@@ -168,7 +153,7 @@ user or global secret stored with `allowedHosts` before route secrets reaches
 no pod and is never swapped; the API lists it as `unusedNetworkSecret`, and
 it can only be deleted. No secret can be bound to hosts now: a one-off
 credential is a **Task secret**.
-_Avoid_: proxied secret (that is a **Service proxy**'s credential)
+_Avoid_: proxied secret (a credential the backend's proxies present, such as a GitHub token)
 
 **Route secret**:
 The one kind of **Network secret**: one a deployment declares on a zone
@@ -842,7 +827,7 @@ else the Workspace's profile. It is `sealed` when its
 **Sandbox profile**'s **Egress zone** is sealed, and `open` otherwise. A sealed
 task reaches its own task and Tasks Sealed on its profile, children it
 creates on that profile, `/llm`, its Task and Loop memory, the messages it
-answers, its zone's services, a read of the registered repositories and of
+answers, a read of the registered repositories and of
 the user directory, and the source-control proxies its profile's
 `sourceControl` lists (`git`, `pullRequests`), and nothing else. Through them
 it fetches a registered repository's default branch and the branches it
@@ -864,8 +849,8 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under twelve keys: `profiles`, `audience`,
-`sourceControl`, `services`, `secrets`, `linear`, `slack`,
+everything it allows under eleven keys: `profiles`, `audience`,
+`sourceControl`, `secrets`, `linear`, `slack`,
 `artifacts`, `feedback`, `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
@@ -927,7 +912,7 @@ _Avoid_: permission level, access level
 
 **Operation**:
 One thing a task attempts, from the closed list `moatless_access::Operation`:
-a source-control proxy, a service proxy, a model call, a read or drive of a
+a source-control proxy, a model call, a read or drive of a
 task, creating one, answering a message, a new outward message, memory
 at a scope, a record no task owns, or a credential.
 _Avoid_: action, capability

@@ -33,7 +33,6 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         });
         return vec![
             row(Lever::SourceControlProxies, reached),
-            row(Lever::ServiceProxies, "all"),
             row(Lever::ThirdPartyModels, "allowed"),
             row(Lever::TaskReads, "Trusted tasks the owner sees"),
             row(Lever::TaskWrites, "its own tasks and their descendants"),
@@ -54,14 +53,6 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         row(
             Lever::SourceControlProxies,
             listed(sealed.git, sealed.pull_requests),
-        ),
-        row(
-            Lever::ServiceProxies,
-            if sealed.service_proxy {
-                "the zone's services"
-            } else {
-                "none"
-            },
         ),
         row(Lever::ThirdPartyModels, "none"),
         row(
@@ -110,7 +101,6 @@ mod tests {
         let access = TaskAccess::of_profile(Some(Profile {
             name: "obs",
             sealed: true,
-            services: false,
             source_control: Some(&[]),
         }));
         let rows = explain(&access);
@@ -127,7 +117,6 @@ mod tests {
         let access = TaskAccess::of_profile(Some(Profile {
             name: "obs",
             sealed: true,
-            services: false,
             source_control: Some(&[]),
         }));
         let rows = explain(&access);
@@ -148,7 +137,6 @@ mod tests {
             let access = TaskAccess::of_profile(Some(Profile {
                 name: "open-internet",
                 sealed: false,
-                services: false,
                 source_control,
             }));
             explain(&access)
@@ -168,6 +156,6 @@ mod tests {
     fn an_open_access_without_a_profile_is_the_default() {
         let rows = explain(&TaskAccess::open());
         assert!(rows.iter().all(|r| r.source == "default"));
-        assert_eq!(rows.len(), 13);
+        assert_eq!(rows.len(), 12);
     }
 }

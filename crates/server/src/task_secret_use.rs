@@ -228,7 +228,6 @@ mod tests {
             user: "user-1".to_string(),
             workspace: "ws-1".to_string(),
             run_as: None,
-            service_account: None,
             attribution: Attribution::default(),
             task: task.map(str::to_string),
         }

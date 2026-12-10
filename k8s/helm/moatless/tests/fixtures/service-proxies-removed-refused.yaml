@@ -1,0 +1,4 @@
+# fail: serviceProxies is removed
+serviceProxies:
+  grafana:
+    upstream: https://grafana.example.com

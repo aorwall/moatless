@@ -22,7 +22,7 @@ async fn seed(pool: &PgPool) {
     }
     sqlx::query(
         "UPDATE tasks SET access = jsonb_build_object('version', 1, 'levers', '{}'::jsonb, \
-         'profile', 'staging', 'sealed', jsonb_build_object('serviceProxy', false))",
+         'profile', 'staging', 'sealed', '{}'::jsonb)",
     )
     .execute(pool)
     .await
@@ -207,7 +207,6 @@ async fn seed_isolations(pool: &PgPool) {
         TaskAccess::of_profile(Some(Profile {
             name,
             sealed: true,
-            services: false,
             source_control: Some(&[]),
         }))
         .to_stored()

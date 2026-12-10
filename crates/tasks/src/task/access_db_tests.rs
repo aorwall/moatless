@@ -15,7 +15,6 @@ fn sealed() -> TaskAccess {
     TaskAccess::of_profile(Some(Profile {
         name: "obs",
         sealed: true,
-        services: false,
         source_control: Some(&[]),
     }))
 }
@@ -263,6 +262,29 @@ async fn the_migration_drops_the_removed_levers_from_a_stored_access(pool: PgPoo
     assert_eq!(stored(&pool, "old").await, Some(sealed().to_stored()));
 }
 
+/// `0290` leaves a stored access that names the `services` lever readable,
+/// and every other lever as it was.
+#[sqlx::test]
+async fn the_migration_drops_the_services_lever_from_a_stored_access(pool: PgPool) {
+    let mut old = sealed().to_stored();
+    old["levers"]["services"] = serde_json::json!(["grafana"]);
+    assert!(TaskAccess::from_stored(&old).is_err());
+    seed_bare_task(&pool, "old", "open").await;
+    sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'old'")
+        .bind(&old)
+        .execute(&pool)
+        .await
+        .expect("store");
+    let migration = include_str!("../../../core/migrations/0290_drop_services_task_lever.sql");
+    let mut tx = pool.begin().await.expect("begin");
+    sqlx::raw_sql(migration)
+        .execute(&mut *tx)
+        .await
+        .expect("migrate");
+    tx.commit().await.expect("commit");
+    assert_eq!(stored(&pool, "old").await, Some(sealed().to_stored()));
+}
+
 /// `0288` rewrites a stored `secrets` word as the scopes it granted, so the
 /// access reads again.
 #[sqlx::test]
@@ -471,7 +493,6 @@ fn on_profile(name: &'static str) -> TaskAccess {
     TaskAccess::of_profile(Some(Profile {
         name,
         sealed: true,
-        services: false,
         source_control: Some(&[]),
     }))
 }

@@ -435,7 +435,7 @@ mod tests {
         assert_eq!(open.reach.as_deref(), Some(&["t1".to_string()][..]));
         assert!(!open.enforced);
         let stored = serde_json::json!({
-            "levers": {}, "profile": null, "sealed": {"serviceProxy": false}, "version": 1,
+            "levers": {}, "profile": null, "sealed": {}, "version": 1,
         });
         let unnamed = TaskAccess::from_stored(&stored).expect("a stored access");
         assert_eq!(unnamed.sealed_profile(), Some(""));

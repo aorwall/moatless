@@ -1,0 +1,20 @@
+# fail: sandboxProfiles.profiles.smoke.egress.services is removed
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  ca:
+    issuer: {kind: Issuer, name: moatless-zone-ca}
+  gateways:
+    smoke:
+      clusterIp: 172.20.200.10
+sandboxProfiles:
+  profiles:
+    smoke:
+      egress:
+        sealed: true
+        gateway: smoke
+        services:
+          - name: grafana
+            upstream: {host: grafana.example.com}

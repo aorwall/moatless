@@ -163,7 +163,7 @@ fn zone_config(sealed: bool, proxy_url: Option<&str>) -> Config {
         &format!(
             r#"{{"smoke":{{"serviceAccount":"moatless-smoke","zone":{{
             "gateway":"gw","gatewayHost":"smoke-gateway.moatless-gateways.svc.cluster.local",
-            "clusterIp":"172.20.200.10","relayUpstream":"http://smoke-gateway.moatless-gateways.svc.cluster.local:8080",
+            "clusterIp":"172.20.200.10",
             "hostAliases":["api.example.com"],"caConfigMap":"zone-ca","env":{{"AWS_REGION":"eu-north-1"}},
             "sealed":{sealed}{proxy}}}}}}}"#
         ),
@@ -231,10 +231,6 @@ fn a_zone_pod_aliases_its_hosts_and_trusts_the_zone_ca() {
     assert_eq!(
         value("MOATLESS_ZONE_CA_FILE").as_deref(),
         Some("/etc/moatless/zone-ca/ca.crt")
-    );
-    assert_eq!(
-        value("SERVICE_RELAY_UPSTREAM").as_deref(),
-        Some("http://smoke-gateway.moatless-gateways.svc.cluster.local:8080")
     );
     assert!(
         value("HTTPS_PROXY").is_none(),

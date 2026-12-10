@@ -205,7 +205,6 @@ fn resolved(id: &str) -> moatless_workspace_ports::ResolvedWorkspace {
         language_servers: None,
         profile: None,
         node_selector: None,
-        services: Vec::new(),
         run_as_user_id: None,
         deleted: false,
     }
@@ -1216,7 +1215,6 @@ async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
     let sealed = moatless_access::TaskAccess::of_profile(Some(moatless_access::Profile {
         name: "obs",
         sealed: true,
-        services: false,
         source_control: Some(&[]),
     }));
     let expected = sealed.clone();

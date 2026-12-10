@@ -221,7 +221,7 @@ each lever and the policy it came from.
 
 | Parameter | Description | Default |
 |-----------|-------------|---------|
-| `accessPolicies.policies` | Named policies (lowercase letters, digits, `-`). Each is flat and takes twelve keys: `profiles`, `audience`, `sourceControl`, `services`, `secrets`, `linear`, `slack`, `artifacts`, `feedback`, `memory`, `delegate` and `budget`; any other key fails `helm template`. A lever a policy leaves out is at its narrowest, except `linear` and `slack`: a list of Linear team keys or Slack channel names, or `any`, that a Trusted Task left out of every policy reaches as `any`. A Sealed Task reaches only the names every policy it meets lists: a policy leaving it out gives none, and `any` alone grants nothing, so a user policy's `any` never widens it; the `ceiling` narrows only what it names. A Task may always reply in the Slack thread or Linear issue it is bound to; a Sealed one never reaches raw Linear GraphQL, a DM or a Slack Connect channel. `secrets` lists whose stored secrets a Task reads, `[task, user, team]` in that precedence; a scope left out is skipped, and route secrets belong to the profile's zone (`none` and `network` are deprecated and read as `[]` and `[task]`). No policy lever narrows which repositories a Task clones or which Tasks it reads: it clones every registered repository its profile's `sourceControl` reaches, `sourceControl.capabilities` bounds what it does there, and it reads the Tasks its owner sees that are Trusted, and a Sealed Task also those Sealed on its own profile; it writes only its own Tasks and those they created. A policy a Workspace or Loop names lists only Sealed profiles (their zone sets `sealed: true`) or only Trusted ones: a mix named by a `workspaces` entry or `workspaceDefaults` fails `helm template`, and one a `LOOP.md` names is a sync warning; `loopDefault` and a policy only `auth.users` or `builtInAdmins` names may mix. A child Task runs only on a profile its parent's `profiles` allows. Setting `accessPolicies` makes `auth.users[].policy` required | `{}` |
+| `accessPolicies.policies` | Named policies (lowercase letters, digits, `-`). Each is flat and takes eleven keys: `profiles`, `audience`, `sourceControl`, `secrets`, `linear`, `slack`, `artifacts`, `feedback`, `memory`, `delegate` and `budget`; any other key fails `helm template`. A lever a policy leaves out is at its narrowest, except `linear` and `slack`: a list of Linear team keys or Slack channel names, or `any`, that a Trusted Task left out of every policy reaches as `any`. A Sealed Task reaches only the names every policy it meets lists: a policy leaving it out gives none, and `any` alone grants nothing, so a user policy's `any` never widens it; the `ceiling` narrows only what it names. A Task may always reply in the Slack thread or Linear issue it is bound to; a Sealed one never reaches raw Linear GraphQL, a DM or a Slack Connect channel. `secrets` lists whose stored secrets a Task reads, `[task, user, team]` in that precedence; a scope left out is skipped, and route secrets belong to the profile's zone (`none` and `network` are deprecated and read as `[]` and `[task]`). No policy lever narrows which repositories a Task clones or which Tasks it reads: it clones every registered repository its profile's `sourceControl` reaches, `sourceControl.capabilities` bounds what it does there, and it reads the Tasks its owner sees that are Trusted, and a Sealed Task also those Sealed on its own profile; it writes only its own Tasks and those they created. A policy a Workspace or Loop names lists only Sealed profiles (their zone sets `sealed: true`) or only Trusted ones: a mix named by a `workspaces` entry or `workspaceDefaults` fails `helm template`, and one a `LOOP.md` names is a sync warning; `loopDefault` and a policy only `auth.users` or `builtInAdmins` names may mix. A child Task runs only on a profile its parent's `profiles` allows. Setting `accessPolicies` makes `auth.users[].policy` required | `{}` |
 | `accessPolicies.ceiling` | Levers every Task is narrowed to; a lever it leaves out is not narrowed | unset |
 | `accessPolicies.builtInAdmins` | The policy of an admin account no `auth.users` entry declares: the bootstrap admin and the `TEST_API_KEY` user. Without it, once `accessPolicies` is set, their Tasks are refused | unset |
 | `accessPolicies.loopDefault` | The policy every Task of a Loop whose `LOOP.md` names no `policy` meets. It may mix Sealed and Trusted profiles: a Loop's Task always meets its Workspace's single-family policy too, so before the meet the default keeps only the profiles of that family (the Workspace policy's, else its profile's, else Trusted). An undefined name fails `helm template` | unset |
@@ -909,7 +909,6 @@ chart sets these from its gateway:
 - `gatewayHost` and `clusterIp`;
 - `proxyUrl` (`http://<gateway>:3128`), unless the zone sets `dns: gateway` or
   is sealed;
-- `relayUpstream`, when the zone has `services`;
 - `hostAliases` (the route hosts) and `caConfigMap` (`egressZones.ca.configMap`),
   when the zone has `routes`.
 
@@ -978,11 +977,10 @@ policy admits this port. Each gateway sends this gRPC metadata with every check:
   `render-config` init container derives it, so a gateway holds only its own
   token and cannot pass for another gateway.
 
-A route chain also sets the context extension `route: <host>`, and the relay
-sets `relay: "true"`; a check with neither is a pass-through. A route and the
-relay use `with_request_body` with `allow_partial_message: false` and a
-`max_request_bytes` at least the largest service body limit. The backend
-refuses a `/proxy/{service}` request whose body arrives incomplete.
+A route chain also sets the context extension `route: <host>`; a check without
+it is a pass-through. A route uses `with_request_body` with
+`allow_partial_message: false` and a `max_request_bytes`. A route secret's
+`body` rule refuses a request whose body arrives incomplete.
 
 The backend identifies the caller as the sandbox pod at the source IP that is `Pending` or `Running`,
 preferring one that is not terminating, and takes the zone from that pod's network profile.
@@ -1037,7 +1035,6 @@ NetworkPolicy that admits its zones' pods. Its settings default to
 |------|----------|------|
 | 3128 | `CONNECT` tunnels | a zone without `dns: gateway` that is not sealed |
 | 443, or 8443 without `dns: gateway` | TLS: each zone's routes, then pass-through by SNI with `dns: gateway` | a zone with `routes` or `dns: gateway` |
-| 8080 | the `services` relay | a zone with `services` |
 | 80 and 53 | plain HTTP by `Host`, and the resolver | a zone with `dns: gateway` |
 
 The Service maps 443 to the TLS listener. Two zones on one gateway that name one
@@ -1047,7 +1044,7 @@ any request other than `CONNECT`, and resolves a host only after the backend
 allows the tunnel. It answers 503 when the backend is unreachable.
 
 The gateway's `egress` holds the destinations its tunnels, pass-through hosts,
-routes and services reach, for example `0.0.0.0/0` on 443 except RFC 1918.
+routes reach, for example `0.0.0.0/0` on 443 except RFC 1918.
 Scale its Deployment to 0 to stop all outbound traffic of its zones; in-cluster
 traffic keeps working.
 
@@ -1146,8 +1143,7 @@ A route with neither `credential` nor `awsSigning` carries its route
 placeholder, and the backend's ext_authz answer replaces it in a request
 header to that route, method and path. A request that carries a valid
 placeholder anywhere else is refused as `network_secret_misuse` and logged
-with the secret's key, as is one on `TRACE`, `OPTIONS` or a service relay
-route. A secret bound to paths refuses a path with a dot segment, a
+with the secret's key, as is one on `TRACE` or `OPTIONS`. A secret bound to paths refuses a path with a dot segment, a
 backslash or `%2e`, `%2f` or `%5c` as `secret_ambiguous_path`. No user or
 global secret is swapped: a secret stored with hosts before route secrets
 reaches neither the gateway nor a pod. Such a route sets only `host` and `upstream`,
@@ -1172,11 +1168,6 @@ longer `timeout`, for the bucket's virtual-hosted name:
 so a restic pack larger than the gateway's `maxRequestBytes` is not refused. The
 backend still checks the caller and the `Host`. It cannot see a network
 secret placeholder in that route's body.
-
-A zone's `services` add a plain-HTTP listener on 8080 for the sandbox's service
-relay, at the derived `relayUpstream`. Envoy strips `/proxy/<name>`, and the
-backend's ext_authz answer adds the credential, as the backend's own service
-proxy would. A service whose credential goes in the query string is refused.
 
 Create these before you enable a gateway:
 

@@ -256,7 +256,6 @@ pub fn compile<'a>(
             .all(|p| p.source_control.unwrap_or_default().contains(&proxy))
     };
     let sealed = possible.iter().any(|p| p.sealed).then(|| Sealed {
-        service_proxy: possible.iter().any(|p| p.sealed && p.services),
         git: lists(SourceControlProxy::Git),
         pull_requests: lists(SourceControlProxy::PullRequests),
     });
@@ -292,19 +291,16 @@ mod tests {
         Profile {
             name: "nonprod",
             sealed: false,
-            services: false,
             source_control: None,
         },
         Profile {
             name: "reader",
             sealed: false,
-            services: false,
             source_control: None,
         },
         Profile {
             name: "obs",
             sealed: true,
-            services: true,
             source_control: Some(&[]),
         },
     ];
@@ -313,20 +309,13 @@ mod tests {
         PROFILES.iter().copied().find(|p| p.name == name)
     }
 
-    /// A source setting only `profiles` (`None` leaves it unrestricted) and
-    /// `services`.
-    fn source(label: &str, profiles: Option<&[&str]>, services: Option<&[&str]>) -> Source {
+    /// A source setting only `profiles` (`None` leaves it unrestricted).
+    fn source(label: &str, profiles: Option<&[&str]>) -> Source {
         let mut levers = Levers::widest();
         if let Some(p) = profiles {
             levers.set(
                 LeverKey::Profiles,
                 Value::parse(LeverKey::Profiles, &json!(p)).expect("parses"),
-            );
-        }
-        if let Some(s) = services {
-            levers.set(
-                LeverKey::Services,
-                Value::parse(LeverKey::Services, &json!(s)).expect("parses"),
             );
         }
         Source {
@@ -339,12 +328,11 @@ mod tests {
 
     #[test]
     fn a_widest_lever_is_a_grant_only_when_a_policy_compiled_it() {
-        let granted =
-            compile(&[source("member", None, None)], Today::None, facts).expect("compiles");
+        let granted = compile(&[source("member", None)], Today::None, facts).expect("compiles");
         assert!(granted.policy_grants(LeverKey::FeedbackRead));
         let ceiling = Source {
             policy: false,
-            ..source("ceiling", None, None)
+            ..source("ceiling", None)
         };
         let open = compile(&[ceiling], Today::None, facts).expect("compiles");
         assert!(!open.policy_grants(LeverKey::FeedbackRead));
@@ -368,21 +356,21 @@ mod tests {
         let cases = [
             Case {
                 name: "open sources keep today's choice",
-                sources: vec![source("ceiling", None, None), source("role", None, None)],
+                sources: vec![source("ceiling", None), source("role", None)],
                 today: Today::RoleDefault("reader"),
                 profile: Some("reader"),
                 sealed: false,
             },
             Case {
                 name: "open sources and no choice leave none",
-                sources: vec![source("ceiling", None, None)],
+                sources: vec![source("ceiling", None)],
                 today: Today::None,
                 profile: None,
                 sealed: false,
             },
             Case {
                 name: "a workspace naming its profile keeps it",
-                sources: vec![source("workspace", Some(&["obs"]), None)],
+                sources: vec![source("workspace", Some(&["obs"]))],
                 today: Today::Workspace("obs"),
                 profile: Some("obs"),
                 sealed: true,
@@ -390,8 +378,8 @@ mod tests {
             Case {
                 name: "a role default outside the meet gives way to its single profile",
                 sources: vec![
-                    source("workspace", Some(&["nonprod", "reader"]), None),
-                    source("member", Some(&["reader", "obs"]), None),
+                    source("workspace", Some(&["nonprod", "reader"])),
+                    source("member", Some(&["reader", "obs"])),
                 ],
                 today: Today::RoleDefault("nonprod"),
                 profile: Some("reader"),
@@ -399,21 +387,21 @@ mod tests {
             },
             Case {
                 name: "an ambiguous meet picks none but reads sealed if any is",
-                sources: vec![source("member", Some(&["reader", "obs"]), None)],
+                sources: vec![source("member", Some(&["reader", "obs"]))],
                 today: Today::RoleDefault("nonprod"),
                 profile: None,
                 sealed: true,
             },
             Case {
                 name: "a sealed role default outside the meet seals the access it gives way to",
-                sources: vec![source("member", Some(&["nonprod"]), None)],
+                sources: vec![source("member", Some(&["nonprod"]))],
                 today: Today::RoleDefault("obs"),
                 profile: Some("nonprod"),
                 sealed: true,
             },
             Case {
                 name: "an undefined profile is never picked",
-                sources: vec![source("member", Some(&["gone", "reader"]), None)],
+                sources: vec![source("member", Some(&["gone", "reader"]))],
                 today: Today::Workspace("gone"),
                 profile: Some("reader"),
                 sealed: false,
@@ -426,17 +414,25 @@ mod tests {
         }
     }
 
+    fn with_memory(mut source: Source, scopes: &[&str]) -> Source {
+        source.levers.set(
+            LeverKey::Memory,
+            Value::parse(LeverKey::Memory, &json!(scopes)).expect("parses"),
+        );
+        source
+    }
+
     #[test]
     fn every_lever_is_the_meet_of_the_sources() {
         let sources = [
-            source("ceiling", None, Some(&["grafana", "linear"])),
-            source("member", None, Some(&["linear", "sentry"])),
-            source("loop", None, None),
+            with_memory(source("ceiling", None), &["task", "loop"]),
+            with_memory(source("member", None), &["loop"]),
+            source("loop", None),
         ];
         let access = compile(&sources, Today::None, facts).expect("compiles");
         assert_eq!(
-            access.levers().get(LeverKey::Services),
-            &Value::Set(Names::Only(["linear".to_string()].into()))
+            access.levers().get(LeverKey::Memory),
+            &Value::Set(Names::Only(["loop".to_string()].into()))
         );
         let none = compile(&[], Today::None, facts).expect("compiles");
         assert_eq!(none, TaskAccess::open());
@@ -447,7 +443,6 @@ mod tests {
         let open_internet = Profile {
             name: "open-internet",
             sealed: false,
-            services: false,
             source_control: Some(&[]),
         };
         let facts = |name: &str| {
@@ -455,10 +450,10 @@ mod tests {
                 .then_some(open_internet)
                 .or(facts(name))
         };
-        let sources = [source("workspace", Some(&["open-internet"]), None)];
+        let sources = [source("workspace", Some(&["open-internet"]))];
         let access = compile(&sources, Today::Workspace("open-internet"), facts).expect("compiles");
         assert!(!access.reaches(SourceControlProxy::Git));
-        let nonprod = [source("workspace", Some(&["nonprod"]), None)];
+        let nonprod = [source("workspace", Some(&["nonprod"]))];
         let access = compile(&nonprod, Today::Workspace("nonprod"), facts).expect("compiles");
         assert!(
             access.reaches(SourceControlProxy::Git),
@@ -469,9 +464,9 @@ mod tests {
     #[test]
     fn a_meet_that_allows_no_profile_is_refused_naming_each_source() {
         let sources = [
-            source("workspace prod-logs", Some(&["obs"]), None),
-            source("member", Some(&["nonprod"]), None),
-            source("ceiling", None, None),
+            source("workspace prod-logs", Some(&["obs"])),
+            source("member", Some(&["nonprod"])),
+            source("ceiling", None),
         ];
         let err = compile(&sources, Today::Workspace("obs"), facts).expect_err("no profile");
         let message = err.to_string();
@@ -499,12 +494,12 @@ mod tests {
         };
         let none = Names::Only(Default::default());
         let op = Names::Only(["OP".to_string()].into());
-        let workspace = || source("workspace prod-logs", Some(&["obs"]), None);
+        let workspace = || source("workspace prod-logs", Some(&["obs"]));
         let ceiling = Source::ceiling(&crate::policies::Resolved::base(true));
 
         // The reviewer's case: the Sealed Workspace policy leaves `linear`
         // unset and the owner's user policy says `any`.
-        let user_any = with_linear(source("user", None, None), json!("any"));
+        let user_any = with_linear(source("user", None), json!("any"));
         assert_eq!(reach(&[workspace(), user_any.clone()]), none);
         assert_eq!(
             reach(&[with_linear(workspace(), json!("any")), user_any.clone()]),
@@ -514,7 +509,7 @@ mod tests {
         let listed = with_linear(workspace(), json!(["OP"]));
         assert_eq!(reach(&[listed.clone(), user_any, ceiling.clone()]), op);
         assert_eq!(
-            reach(&[listed.clone(), source("user", None, None)]),
+            reach(&[listed.clone(), source("user", None)]),
             none,
             "a policy leaving it unset takes part in a Sealed task's meet"
         );
@@ -529,7 +524,7 @@ mod tests {
             "a Trusted parent's unset reads as any"
         );
 
-        let trusted = compile(&[source("user", None, None)], Today::None, facts).expect("compiles");
+        let trusted = compile(&[source("user", None)], Today::None, facts).expect("compiles");
         assert_eq!(
             trusted.linear_teams(),
             Names::Any,
@@ -538,12 +533,8 @@ mod tests {
     }
 
     fn sealed_parent() -> TaskAccess {
-        compile(
-            &[source("workspace a", Some(&["obs"]), None)],
-            Today::None,
-            facts,
-        )
-        .expect("parent compiles")
+        compile(&[source("workspace a", Some(&["obs"]))], Today::None, facts)
+            .expect("parent compiles")
     }
 
     #[test]
@@ -562,7 +553,7 @@ mod tests {
         ];
         for (today, reason) in cases {
             let sources = [
-                source("workspace b", None, None),
+                source("workspace b", None),
                 Source::parent("parent task p1", &parent),
             ];
             let err = compile(&sources, today, facts).expect_err("outside the parent");
@@ -592,7 +583,7 @@ mod tests {
     #[test]
     fn a_sealed_parent_whose_policies_list_a_trusted_profile_still_allows_only_its_own() {
         let parent = compile(
-            &[source("member", Some(&["obs", "nonprod"]), None)],
+            &[source("member", Some(&["obs", "nonprod"]))],
             Today::Workspace("obs"),
             facts,
         )
@@ -611,7 +602,7 @@ mod tests {
         assert_eq!(own.sealed_profile(), Some("obs"));
 
         let unresolved = compile(
-            &[source("member", Some(&["obs", "reader"]), None)],
+            &[source("member", Some(&["obs", "reader"]))],
             Today::RoleDefault("nonprod"),
             facts,
         )
@@ -629,15 +620,15 @@ mod tests {
     #[test]
     fn a_workspace_profile_outside_the_meet_is_refused_rather_than_stored_as_another() {
         let sources = [
-            source("workspace prod-logs", Some(&["obs"]), None),
-            source("member", Some(&["nonprod", "obs"]), None),
-            source("loop", Some(&["nonprod"]), None),
+            source("workspace prod-logs", Some(&["obs"])),
+            source("member", Some(&["nonprod", "obs"])),
+            source("loop", Some(&["nonprod"])),
         ];
         let err = compile(&sources, Today::Workspace("obs"), facts).expect_err("obs is outside");
         assert_eq!(err.reason, Unrunnable::Outside("obs".into()));
         assert!(err.to_string().contains("loop allows nonprod"), "{err}");
 
-        let member_only = [source("member", Some(&["nonprod"]), None)];
+        let member_only = [source("member", Some(&["nonprod"]))];
         let err = compile(&member_only, Today::Workspace("obs"), facts).expect_err("outside");
         assert!(
             err.to_string()

@@ -40,7 +40,7 @@ metadata:
 {{- $https := or $routes $steer }}
 {{- $resolver := $gw.resolver | default $defaults.resolver }}
 {{- $idleTimeout := $gw.idleTimeout | default $defaults.idleTimeout }}
-{{- $envoyArgs := dict "gatewayName" $gwName "gateway" (merge (deepCopy $gw) (dict "dnsLookupFamily" $defaults.dnsLookupFamily)) "routes" $routes "services" $gw.services "steer" $steer "connect" $connect "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "idleTimeout" $idleTimeout "forwardRefusedCidrs" $.Values.egressZones.forwardRefusedCidrs }}
+{{- $envoyArgs := dict "gatewayName" $gwName "gateway" (merge (deepCopy $gw) (dict "dnsLookupFamily" $defaults.dnsLookupFamily)) "routes" $routes "steer" $steer "connect" $connect "authzHost" (printf "%s-backend.%s.svc.cluster.local" $fullname $.Release.Namespace) "authzPort" $authz.port "idleTimeout" $idleTimeout "forwardRefusedCidrs" $.Values.egressZones.forwardRefusedCidrs }}
 {{- $selector := dict "moatless.io/zone-gateway" $gwName }}
 ---
 apiVersion: v1
@@ -200,9 +200,6 @@ spec:
             {{- if $steer }}
             - {name: http, containerPort: 80, protocol: TCP}
             {{- end }}
-            {{- if $gw.services }}
-            - {name: relay, containerPort: 8080, protocol: TCP}
-            {{- end }}
             - {name: admin, containerPort: 9901, protocol: TCP}
           readinessProbe:
             httpGet: {path: /ready, port: admin}
@@ -265,9 +262,6 @@ spec:
     {{- end }}
     {{- if $https }}
     - {name: https, port: 443, targetPort: https, protocol: TCP}
-    {{- end }}
-    {{- if $gw.services }}
-    - {name: relay, port: 8080, targetPort: relay, protocol: TCP}
     {{- end }}
     {{- if $steer }}
     - {name: http, port: 80, targetPort: http, protocol: TCP}
@@ -349,9 +343,6 @@ spec:
         {{- end }}
         {{- if $https }}
         - {protocol: TCP, port: {{ ternary 443 8443 $steer }}}
-        {{- end }}
-        {{- if $gw.services }}
-        - {protocol: TCP, port: 8080}
         {{- end }}
         {{- if $steer }}
         - {protocol: TCP, port: 80}

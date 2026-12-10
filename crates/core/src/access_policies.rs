@@ -19,7 +19,6 @@ use serde::Deserialize;
 
 use crate::declared_workspaces::DeclaredWorkspaces;
 use crate::sandbox_profiles::SandboxProfiles;
-use crate::service_proxies::ServiceProxies;
 
 /// `accessPolicies` as Helm writes it.
 #[derive(Debug, Default, Deserialize)]
@@ -120,7 +119,6 @@ impl AccessPolicies {
         users: &[DeclaredUser],
         workspaces: &DeclaredWorkspaces,
         profiles: &SandboxProfiles,
-        services: &ServiceProxies,
     ) -> Result<AccessPolicies, String> {
         let declaration: Option<Declaration> = non_blank(access)
             .map(serde_json::from_str)
@@ -149,7 +147,6 @@ impl AccessPolicies {
                 .iter()
                 .map(|(name, p)| (name.to_string(), p.isolation()))
                 .collect(),
-            services: services.iter().map(|s| s.name.clone()).collect(),
         };
         let policies = Policies::new(
             Declared {

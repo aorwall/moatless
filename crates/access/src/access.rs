@@ -31,7 +31,6 @@ pub struct TaskAccess {
 /// What a sealed profile still lists.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Sealed {
-    pub(crate) service_proxy: bool,
     /// The profile lists `git`: clone, fetch and push through `/git`.
     pub(crate) git: bool,
     /// The profile lists `pullRequests`: the typed pull request routes.
@@ -64,9 +63,6 @@ pub struct Profile<'a> {
     pub name: &'a str,
     /// The profile's egress zone is `sealed`.
     pub sealed: bool,
-    /// The zone's gateway relays `/proxy/{service}`: its `egress.services`
-    /// is not empty.
-    pub services: bool,
     /// The proxies its `sourceControl` lists; `None` when it leaves the key
     /// out, so a Sealed profile reaches no proxy and a Trusted one every proxy.
     pub source_control: Option<&'a [SourceControlProxy]>,
@@ -95,7 +91,6 @@ impl TaskAccess {
         Self {
             profile: Some(profile.name.to_string()),
             sealed: profile.sealed.then_some(Sealed {
-                service_proxy: profile.services,
                 git: listed.contains(&SourceControlProxy::Git),
                 pull_requests: listed.contains(&SourceControlProxy::PullRequests),
             }),
@@ -214,7 +209,7 @@ impl TaskAccess {
                 .into_iter()
                 .filter_map(|(proxy, listed)| listed.then_some(proxy.as_str()))
                 .collect();
-                json!({"serviceProxy": s.service_proxy, "sourceControl": listed})
+                json!({"sourceControl": listed})
             }),
             "sourceControl": self.proxies.as_ref().map(|listed| {
                 listed.iter().map(|p| p.as_str()).collect::<Vec<_>>()
@@ -237,10 +232,6 @@ impl TaskAccess {
         let sealed = match stored.get("sealed") {
             None | Some(Json::Null) => None,
             Some(sealed) => Some(Sealed {
-                service_proxy: sealed
-                    .get("serviceProxy")
-                    .and_then(Json::as_bool)
-                    .ok_or("stored access is sealed without serviceProxy")?,
                 git: stored_lists(sealed, SourceControlProxy::Git),
                 pull_requests: stored_lists(sealed, SourceControlProxy::PullRequests),
             }),
@@ -294,7 +285,6 @@ mod tests {
         TaskAccess::of_profile(Some(Profile {
             name: "obs",
             sealed: true,
-            services: true,
             source_control: Some(&[SourceControlProxy::Git]),
         }))
     }
@@ -302,14 +292,13 @@ mod tests {
     #[test]
     fn a_stored_access_reads_back_equal() {
         let mut access = sealed();
-        let services = Value::parse(LeverKey::Services, &json!(["grafana"])).expect("parses");
-        access.levers.set(LeverKey::Services, services);
+        let delegate = Value::parse(LeverKey::DelegateDepth, &json!(2)).expect("parses");
+        access.levers.set(LeverKey::DelegateDepth, delegate);
         let mut compiled = TaskAccess::open();
         compiled.from_policy = true;
         let trusted = TaskAccess::of_profile(Some(Profile {
             name: "open-internet",
             sealed: false,
-            services: false,
             source_control: Some(&[SourceControlProxy::PullRequests]),
         }));
         for access in [TaskAccess::open(), access, compiled, trusted] {
@@ -337,7 +326,6 @@ mod tests {
             TaskAccess::of_profile(Some(Profile {
                 name: "open-internet",
                 sealed: false,
-                services: false,
                 source_control,
             }))
         };

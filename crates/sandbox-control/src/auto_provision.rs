@@ -613,7 +613,6 @@ mod tests {
             language_servers: None,
             profile: None,
             node_selector: None,
-            services: Vec::new(),
             run_as_user_id: None,
             deleted: false,
         }
@@ -906,7 +905,6 @@ mod tests {
                 node_selector: None,
                 stop_when_done: false,
                 token_generation: 1,
-                service_account: None,
                 resource_override: None,
             }
         }

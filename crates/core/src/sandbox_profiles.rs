@@ -229,7 +229,7 @@ impl SandboxProfiles {
     }
 
     /// Refuses a route secret whose key `owned` claims, such as a reserved
-    /// runtime key or a key a service proxy brokers.
+    /// runtime key.
     ///
     /// Separate from [`Self::from_env`] because the key vocabularies live in
     /// crates above this one.
@@ -291,7 +291,6 @@ impl SandboxProfiles {
         Some(moatless_access::Profile {
             name,
             sealed: zone.is_some_and(|z| z.sealed),
-            services: zone.is_some_and(|z| z.relay_upstream.is_some()),
             source_control: profile.source_control.as_deref(),
         })
     }
@@ -410,14 +409,13 @@ mod tests {
     fn only_a_sealed_profile_gives_sealed_task_access() {
         let profiles = with(
             r#"{"obs":{"serviceAccount":"o","zone":{"gateway":"gw","gatewayHost":"g",
-                "clusterIp":"172.20.0.50","sealed":true,"relayUpstream":"http://g:8081"}},
+                "clusterIp":"172.20.0.50","sealed":true}},
                 "nonprod":{"serviceAccount":"n"}}"#,
             "{}",
         )
         .unwrap();
         let sealed = profiles.task_access(Some("obs"));
         assert!(sealed.is_sealed());
-        assert!(moatless_access::decide(&sealed, moatless_access::Operation::ServiceProxy).is_ok());
         assert!(!profiles.task_access(Some("nonprod")).is_sealed());
         assert!(!profiles.task_access(Some("undefined")).is_sealed());
         assert!(!profiles.task_access(None).is_sealed());

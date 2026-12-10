@@ -14,7 +14,6 @@ pub const DECISION_LOG: &str = "moatless::decision";
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Lever {
     SourceControlProxies,
-    ServiceProxies,
     ThirdPartyModels,
     TaskReads,
     TaskWrites,
@@ -113,10 +112,6 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
         Operation::SourceControlWrite(capability) if !access.has_capability(capability) => refused(
             Lever::SourceControlProxies,
             "the task's policies leave out this sourceControl capability",
-        ),
-        Operation::ServiceProxy if !sealed.service_proxy => refused(
-            Lever::ServiceProxies,
-            "the sealed profile's zone relays no service",
         ),
         Operation::ThirdPartyModel => refused(
             Lever::ThirdPartyModels,
@@ -275,11 +270,10 @@ mod tests {
     use crate::lever::{LeverKey, Value};
     use crate::operation::{SourceControlCapability, Target};
 
-    fn sealed(services: bool) -> TaskAccess {
+    fn sealed() -> TaskAccess {
         TaskAccess::of_profile(Some(Profile {
             name: "prod-observability",
             sealed: true,
-            services,
             source_control: Some(&[]),
         }))
     }
@@ -298,7 +292,6 @@ mod tests {
         TaskAccess::of_profile(Some(Profile {
             name: "nonprod",
             sealed: false,
-            services: true,
             source_control: None,
         }))
     }
@@ -307,7 +300,6 @@ mod tests {
     fn every_operation() -> Vec<Operation> {
         use Operation as O;
         let mut all = vec![
-            O::ServiceProxy,
             O::Model,
             O::ThirdPartyModel,
             O::ReadTask(Target::Own),
@@ -375,7 +367,6 @@ mod tests {
         all.iter().for_each(|o| match o {
             O::SourceControl(_)
             | O::SourceControlWrite(_)
-            | O::ServiceProxy
             | O::Model
             | O::ThirdPartyModel
             | O::ReadTask(_)
@@ -395,11 +386,10 @@ mod tests {
     }
 
     /// The sealed lockdown: what a sealed task may still do.
-    fn sealed_allows(operation: Operation, services: bool) -> Option<Lever> {
+    fn sealed_allows(operation: Operation) -> Option<Lever> {
         use Operation as O;
         match operation {
             O::SourceControl(_) | O::SourceControlWrite(_) => Some(Lever::SourceControlProxies),
-            O::ServiceProxy if !services => Some(Lever::ServiceProxies),
             O::ThirdPartyModel => Some(Lever::ThirdPartyModels),
             O::DirectMessage => Some(Lever::DirectMessages),
             O::Linear { .. } => Some(Lever::Linear),
@@ -421,7 +411,6 @@ mod tests {
             O::Credential => Some(Lever::Credentials),
             O::Secret(SecretScope::User | SecretScope::Team) => Some(Lever::Secrets),
             O::Secret(SecretScope::Task)
-            | O::ServiceProxy
             | O::Model
             | O::ReadTask(_)
             | O::DriveTask(_)
@@ -432,17 +421,11 @@ mod tests {
     }
 
     #[test]
-    fn a_sealed_task_reaches_only_itself_its_model_its_listed_services_and_the_repositories() {
-        for services in [false, true] {
-            let access = sealed(services);
-            for operation in every_operation() {
-                let got = decide(&access, operation).err().map(|r| r.lever);
-                assert_eq!(
-                    got,
-                    sealed_allows(operation, services),
-                    "{operation:?} with services={services}"
-                );
-            }
+    fn a_sealed_task_reaches_only_itself_its_model_and_the_repositories() {
+        let access = sealed();
+        for operation in every_operation() {
+            let got = decide(&access, operation).err().map(|r| r.lever);
+            assert_eq!(got, sealed_allows(operation), "{operation:?}");
         }
     }
 
@@ -463,7 +446,7 @@ mod tests {
 
     #[test]
     fn a_secret_scope_the_policies_leave_out_is_refused_whatever_the_profile() {
-        for mut access in [open_profile(), sealed(true)] {
+        for mut access in [open_profile(), sealed()] {
             let only_task = Value::parse(LeverKey::Secrets, &serde_json::json!(["task"]));
             access
                 .levers
@@ -494,7 +477,6 @@ mod tests {
             TaskAccess::of_profile(Some(Profile {
                 name: "prod-observability",
                 sealed: true,
-                services: true,
                 source_control: Some(source_control),
             }))
         };
@@ -586,7 +568,7 @@ mod tests {
                 .err()
                 .map(|r| r.lever)
         };
-        let sealed = sealed(true);
+        let sealed = sealed();
         assert_eq!(on(&sealed, TaskClass::Sealed("prod-observability")), None);
         for class in [
             TaskClass::Trusted,
@@ -607,7 +589,6 @@ mod tests {
         let access = TaskAccess::of_profile(Some(Profile {
             name: "prod-observability",
             sealed: true,
-            services: true,
             source_control: Some(&[SourceControlProxy::Git, SourceControlProxy::PullRequests]),
         }));
         let fetch = Operation::SourceControl(SourceControlProxy::Git);
@@ -638,7 +619,6 @@ mod tests {
         let access = TaskAccess::of_profile(Some(Profile {
             name: "prod-observability",
             sealed: true,
-            services: true,
             source_control: Some(&[SourceControlProxy::PullRequests]),
         }));
         let read = Operation::SourceControl(SourceControlProxy::PullRequests);
@@ -656,7 +636,7 @@ mod tests {
     fn a_sealed_task_reads_the_repositories_and_the_users_and_writes_neither() {
         for area in [Area::Repositories, Area::Users] {
             let refused = |write| {
-                decide(&sealed(true), Operation::Deployment { area, write })
+                decide(&sealed(), Operation::Deployment { area, write })
                     .err()
                     .map(|r| r.lever)
             };
@@ -668,7 +648,7 @@ mod tests {
             write: false,
         };
         assert_eq!(
-            decide(&sealed(true), admin).err().map(|r| r.lever),
+            decide(&sealed(), admin).err().map(|r| r.lever),
             Some(Lever::Records),
             "the admin user pages are not the directory"
         );
@@ -676,7 +656,7 @@ mod tests {
 
     #[test]
     fn a_sealed_task_creates_a_task_but_hands_no_ticket_to_an_agent() {
-        let access = sealed(false);
+        let access = sealed();
         assert!(decide(&access, Operation::CreateTask).is_ok());
         assert_eq!(
             decide(&access, Operation::Handoff).err().map(|r| r.lever),
@@ -693,7 +673,7 @@ mod tests {
 
     #[test]
     fn a_sealed_task_reaches_only_the_teams_and_channels_a_policy_lists() {
-        let access = with(sealed(true), LeverKey::Linear, serde_json::json!(["OP"]));
+        let access = with(sealed(), LeverKey::Linear, serde_json::json!(["OP"]));
         let access = with(access, LeverKey::Slack, serde_json::json!(["alerts-major"]));
         let at = |operation, place| decide_at(&access, operation, place).err().map(|r| r.lever);
         let comment = Operation::Linear { write: true };
@@ -728,7 +708,6 @@ mod tests {
             TaskAccess::of_profile(Some(Profile {
                 name: "open-internet",
                 sealed: false,
-                services: false,
                 source_control,
             }))
         };
@@ -819,7 +798,7 @@ mod tests {
     #[test]
     fn delegation_is_refused_past_its_depth_and_at_its_children() {
         let limited = with(
-            with(sealed(false), LeverKey::DelegateDepth, serde_json::json!(2)),
+            with(sealed(), LeverKey::DelegateDepth, serde_json::json!(2)),
             LeverKey::DelegateChildren,
             serde_json::json!(3),
         );
@@ -862,13 +841,13 @@ mod tests {
 
     #[test]
     fn the_model_gateway_stays_open_to_a_sealed_task() {
-        let permit = decide(&sealed(false), Operation::Model);
+        let permit = decide(&sealed(), Operation::Model);
         assert_eq!(permit.map(|p| p.operation()), Ok(Operation::Model));
     }
 
     #[test]
     fn the_access_is_named_for_the_decision_log() {
-        assert_eq!(sealed(false).name(), "sealed");
+        assert_eq!(sealed().name(), "sealed");
         assert_eq!(open_profile().name(), "open");
         assert!(!open_profile().is_sealed());
     }

@@ -138,7 +138,6 @@ async fn a_writers_stored_access_resolves_its_records(pool: PgPool) {
     let sealed = TaskAccess::of_profile(Some(Profile {
         name: "prod",
         sealed: true,
-        services: true,
         source_control: Some(&[]),
     }));
     sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'task-1'")
@@ -172,7 +171,6 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
     let sealed = TaskAccess::of_profile(Some(Profile {
         name: "prod",
         sealed: true,
-        services: true,
         source_control: Some(&[]),
     }));
     sqlx::query("UPDATE tasks SET access = $1 WHERE task_id = 'task-1'")
@@ -238,7 +236,6 @@ fn workspace_on(id: &str, profile: Option<&str>) -> moatless_workspace_ports::Re
         language_servers: None,
         profile: profile.map(str::to_string),
         node_selector: None,
-        services: Vec::new(),
         run_as_user_id: None,
         deleted: false,
     }

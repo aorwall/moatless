@@ -8,7 +8,6 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use moatless_core::egress_zones::{EgressZone, host_matches};
 use moatless_core::sandbox_profiles::SandboxProfiles;
-use moatless_core::service_proxies::Injection;
 use moatless_workspace_types::config::WorkspaceConfig;
 use tracing::{info, warn};
 
@@ -17,7 +16,6 @@ use super::own_address::{IngressAddresses, OwnAddress, SystemResolver};
 use super::pods::CachedPods;
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
 use crate::proxy::grants::EntryReader;
-use crate::service_proxy::{ServiceProxyError, ServiceProxyGateway, injected_headers};
 
 /// One request as the gateway's `CheckRequest` describes it.
 #[derive(Debug, Clone)]
@@ -28,7 +26,7 @@ pub(crate) struct ZoneRequest {
     /// connection by its SNI, or plain HTTP by its Host.
     pub pass_through: bool,
     /// The gateway's `route` context extension: the host whose SNI chose the
-    /// filter chain. `None` on the relay listener and on pass-through.
+    /// filter chain. `None` on pass-through.
     pub route: Option<String>,
     /// The methods [`Self::route`] admits; `None` admits every method.
     pub route_methods: Option<Vec<String>>,
@@ -46,8 +44,8 @@ pub(crate) struct ZoneRequest {
     /// Lowercase names, a repeated header's values joined with `,`.
     pub headers: Vec<(String, String)>,
     pub body: Vec<u8>,
-    /// False when the gateway sent a prefix of the body, or none of it: the
-    /// service route's body rules and size limit would judge the wrong bytes.
+    /// False when the gateway sent a prefix of the body, or none of it: a
+    /// route secret's body rules would judge the wrong bytes.
     pub body_complete: bool,
 }
 
@@ -126,13 +124,6 @@ enum Refusal {
     IngressNotLoaded,
     #[error("The `{zone}` zone opens no tunnel to port {port}")]
     PortNotAllowed { zone: String, port: String },
-    #[error(
-        "The gateway sent an incomplete request body; its ext_authz filter needs \
-         with_request_body with allow_partial_message false"
-    )]
-    IncompleteBody,
-    #[error("{0}")]
-    Service(ServiceProxyError),
     #[error("{0}")]
     Lookup(String),
     #[error("{0}")]
@@ -161,8 +152,6 @@ impl Refusal {
             Self::IngressAddress { .. } => "ingress_address",
             Self::Unresolved { .. } => "unresolved",
             Self::IngressNotLoaded => "ingress_not_loaded",
-            Self::IncompleteBody => "incomplete_body",
-            Self::Service(_) => "service_rule",
             Self::Secret(error) => error.outcome(),
         }
     }
@@ -187,10 +176,6 @@ impl Refusal {
                 | SwapError::NotCredentialHeader(_)
                 | SwapError::AmbiguousPath { .. },
             ) => 400,
-            Self::Service(ServiceProxyError::NoCredential(_)) => 424,
-            Self::Service(ServiceProxyError::UnknownService(_)) => 404,
-            Self::Service(ServiceProxyError::TooLarge(_)) => 413,
-            Self::Service(ServiceProxyError::BadPath(_)) | Self::IncompleteBody => 400,
             Self::MethodNotAllowed { .. } | Self::OutsideMethod { .. } => 405,
             Self::OutsideUrlTooLong { .. } => 414,
             _ => 403,
@@ -217,8 +202,6 @@ pub(crate) struct EgressAuthz {
     pods: Arc<CachedPods>,
     callers: Arc<dyn ZoneCallers>,
     grants: Arc<dyn EntryReader>,
-    /// `None` refuses every `/proxy/{service}` route.
-    services: Option<Arc<ServiceProxyGateway>>,
     /// `None` refuses every request that carries a network secret placeholder.
     network_secrets: Option<Arc<NetworkSecrets>>,
     /// The workspace bucket's host, which every zone may tunnel to: the
@@ -244,9 +227,6 @@ const OUTSIDE_STRIPPED_HEADERS: &[&str] = &[
     "x-goog-api-key",
 ];
 
-/// The path prefix a zone gateway serves service proxies under.
-const PROXY_PREFIX: &str = "/proxy/";
-
 /// What a request turned out to be, filled as [`EgressAuthz::decide`] learns
 /// it, for the log and the metric.
 struct Seen {
@@ -262,7 +242,6 @@ impl EgressAuthz {
         pods: Arc<CachedPods>,
         callers: Arc<dyn ZoneCallers>,
         grants: Arc<dyn EntryReader>,
-        services: Option<Arc<ServiceProxyGateway>>,
         network_secrets: Option<Arc<NetworkSecrets>>,
     ) -> Self {
         Self {
@@ -270,7 +249,6 @@ impl EgressAuthz {
             pods,
             callers,
             grants,
-            services,
             network_secrets,
             storage_host: None,
             ingress: Arc::new(IngressAddresses::new(Vec::new(), Arc::new(SystemResolver))),
@@ -463,11 +441,6 @@ impl EgressAuthz {
                     allowed: allowed.join(", "),
                 });
             }
-        } else if host.eq_ignore_ascii_case(&zone.gateway_host)
-            && request.path.starts_with(PROXY_PREFIX)
-        {
-            self.refuse_service_route_secrets(&name, scope, request)?;
-            return self.service_route(&name, scope, request).await;
         } else {
             return Err(Refusal::HostNotAllowed {
                 zone: name,
@@ -573,69 +546,6 @@ impl EgressAuthz {
             .map(Option::unwrap_or_default)
             .map_err(Refusal::Secret)
     }
-
-    /// Refuses a placeholder on a `/proxy/{service}` request, counted as
-    /// [`Self::swap_secrets`] counts one.
-    fn refuse_service_route_secrets(
-        &self,
-        zone: &str,
-        scope: &SandboxScope,
-        request: &ZoneRequest,
-    ) -> Result<(), Refusal> {
-        let outcome = match &self.network_secrets {
-            Some(secrets) => secrets.refuse_on_service_route(scope, request),
-            None => NetworkSecrets::refuse_any(request).map(drop),
-        };
-        if let Err(error) = &outcome {
-            count_network_secret(zone, error.outcome());
-        }
-        outcome.map_err(Refusal::Secret)
-    }
-
-    /// A `/proxy/{service}/…` request, checked by the service proxy's own
-    /// rules; the gateway forwards it with the credential headers returned.
-    async fn service_route(
-        &self,
-        zone: &str,
-        scope: &SandboxScope,
-        request: &ZoneRequest,
-    ) -> Result<(Vec<(String, String)>, Vec<String>), Refusal> {
-        if !request.body_complete {
-            return Err(Refusal::IncompleteBody);
-        }
-        let services = self.services.as_deref().ok_or_else(|| {
-            Refusal::Service(ServiceProxyError::NotEnabled(
-                "This backend serves no service proxies to egress zones".to_string(),
-            ))
-        })?;
-        services.log_access("zone_relay", scope).await;
-        let rest = request.path.strip_prefix(PROXY_PREFIX).unwrap_or_default();
-        let (name, path) = rest.split_once('/').unwrap_or((rest, ""));
-        let (service, path) = services
-            .admit(scope, name, &format!("/{path}"))
-            .await
-            .map_err(Refusal::Service)?;
-        // Envoy adds headers; it cannot put a credential in the URL.
-        if matches!(service.credential.inject, Injection::Query { .. }) {
-            return Err(Refusal::Service(ServiceProxyError::NotEnabled(format!(
-                "{} takes its credential in the query string, which a zone gateway cannot add",
-                service.name
-            ))));
-        }
-        let decision = services
-            .authorize(
-                scope,
-                Some(zone),
-                service,
-                &path,
-                &request.method,
-                &request.body,
-            )
-            .await
-            .map_err(Refusal::Service)?;
-        let headers = injected_headers(service, &decision.secret).map_err(Refusal::Service)?;
-        Ok((headers.clone(), dropped(&headers)))
-    }
 }
 
 fn count_network_secret(zone: &str, outcome: &'static str) {
@@ -645,16 +555,6 @@ fn count_network_secret(zone: &str, outcome: &'static str) {
         "outcome" => outcome
     )
     .increment(1);
-}
-
-/// The relay's task token and the pod's cookies, unless a credential header
-/// replaces them: Envoy may apply a removal after a set.
-fn dropped(set: &[(String, String)]) -> Vec<String> {
-    ["authorization", "cookie"]
-        .into_iter()
-        .filter(|name| !set.iter().any(|(key, _)| key.eq_ignore_ascii_case(name)))
-        .map(str::to_string)
-        .collect()
 }
 
 /// Refuses what an outside route never forwards: a method but `GET` and

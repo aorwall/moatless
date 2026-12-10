@@ -134,8 +134,6 @@ pub struct AppState {
     pub forgejo_proxy: Arc<ForgejoProxy>,
     /// The policy every source control write from a Task passes.
     pub source_control_policy: Arc<crate::source_control_policy::WorkspacePolicy>,
-    /// Resolves a pod's service proxy request to an upstream and a credential.
-    pub service_proxy: Arc<crate::service_proxy::ServiceProxyGateway>,
     /// Resolves a pod's model request to an upstream and a credential.
     pub model_gateway: Arc<ModelGateway>,
     /// Helm's `accessPolicies`, shared by the Loop sync and the explain route.
@@ -546,12 +544,6 @@ impl axum::extract::FromRef<AppState> for Arc<ForgejoProxy> {
 impl axum::extract::FromRef<AppState> for Arc<GitHubProxy> {
     fn from_ref(state: &AppState) -> Self {
         state.github_proxy.clone()
-    }
-}
-
-impl axum::extract::FromRef<AppState> for Arc<crate::service_proxy::ServiceProxyGateway> {
-    fn from_ref(state: &AppState) -> Self {
-        state.service_proxy.clone()
     }
 }
 

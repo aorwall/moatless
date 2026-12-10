@@ -9,7 +9,6 @@ use super::Ports;
 use crate::egress_authz::{
     CachedPods, EgressAuthz, IngressAddresses, K8sSandboxPods, NetworkSecrets, SystemResolver,
 };
-use crate::service_proxy::ServiceProxyGateway;
 
 /// The zones' `ext_authz` service, with what serves it.
 pub(crate) struct ZoneAuthz {
@@ -29,7 +28,6 @@ pub(crate) fn egress_authz(
     config: &Config,
     ports: &Ports,
     k8s: Option<&K8sClient>,
-    services: Arc<ServiceProxyGateway>,
     network_secrets: Arc<NetworkSecrets>,
 ) -> Option<ZoneAuthz> {
     let authz = config.sandbox.profiles.authz()?;
@@ -51,7 +49,6 @@ pub(crate) fn egress_authz(
         pods.clone(),
         callers,
         ports.workspace_catalog.clone(),
-        Some(services),
         Some(network_secrets),
     )
     .with_storage_host(config.s3.bucket_host())

@@ -154,10 +154,6 @@ pub struct Config {
     pub backend_grpc_url: String,
     /// Backend API URL for HTTP fallback calls.
     pub backend_api_url: Option<String>,
-    /// Where the service relay forwards `/proxy/{service}/…`: env
-    /// `SERVICE_RELAY_UPSTREAM` (an egress zone's gateway), else
-    /// [`Self::backend_api_url`].
-    pub service_relay_upstream: Option<String>,
     /// Long-lived user auth token from `USER_AUTH_TOKEN`, which Docker and local
     /// sandboxes get. A Kubernetes pod gets it over `GetCredentials` instead.
     pub user_auth_token: Option<String>,
@@ -648,11 +644,6 @@ impl Config {
             #[expect(clippy::expect_used, reason = "a required env var; crash at startup")]
             backend_grpc_url: env::var("BACKEND_GRPC_URL").expect("BACKEND_GRPC_URL is required"),
 
-            service_relay_upstream: env::var("SERVICE_RELAY_UPSTREAM")
-                .ok()
-                .filter(|url| !url.is_empty())
-                .or_else(|| backend_api_url.clone()),
-
             backend_api_url,
 
             user_auth_token: env::var("USER_AUTH_TOKEN").ok(),
@@ -826,7 +817,6 @@ pub(crate) mod test_support {
             log_level: "info".to_string(),
             backend_grpc_url: "http://backend:50051".to_string(),
             backend_api_url: None,
-            service_relay_upstream: None,
             user_auth_token: None,
             bootstrap_token: None,
             grpc_key: None,

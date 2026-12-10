@@ -4,7 +4,7 @@ use moatless_access::{DECISION_LOG, Operation, Permit, Refusal, TaskAccess};
 
 /// One gate's decision on one request.
 pub struct Decision<'a> {
-    /// The gate that asked: `rest`, `git`, `github`, `forgejo` or `service_proxy`.
+    /// The gate that asked: `rest`, `git`, `github` or `forgejo`.
     pub gate: &'static str,
     pub sandbox_id: &'a str,
     pub task_id: Option<&'a str>,

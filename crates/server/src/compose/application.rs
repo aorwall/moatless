@@ -278,16 +278,6 @@ impl AppState {
             .with_own_events(own_events.clone())
             .with_access(sandbox_accesses.clone()),
         );
-        let service_proxy = Arc::new(
-            crate::service_proxy::ServiceProxyGateway::new(
-                sandbox_callers.clone(),
-                ports.service_access.clone(),
-                workspace_resolver.clone(),
-                secrets.clone(),
-                config.http.github_proxy,
-            )
-            .with_task_access(sandbox_accesses),
-        );
         let task_secret_access = Arc::new(crate::task_secret_use::TaskSecretAccess::new(
             sandbox_callers.clone(),
             task_secrets.clone(),
@@ -489,7 +479,6 @@ impl AppState {
             github_proxy,
             forgejo_proxy,
             source_control_policy,
-            service_proxy,
             model_gateway,
             access_policies,
             task_secret_access,

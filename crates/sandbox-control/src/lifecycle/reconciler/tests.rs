@@ -95,13 +95,6 @@ impl LifecycleDao for MemberStore {
     ) -> Result<(), StoreError> {
         panic!("member registration test must not record a resource override")
     }
-    async fn record_service_account(
-        &self,
-        _sandbox_id: &str,
-        _account: Option<&str>,
-    ) -> Result<(), StoreError> {
-        panic!("member registration test must not record a service account")
-    }
     async fn record_running_commands(
         &self,
         _task_id: &str,

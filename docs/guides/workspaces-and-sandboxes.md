@@ -57,7 +57,7 @@ workspaces:
       storage: 60Gi
 ```
 
-The sandbox `profile` and `nodeSelector` sit on the same entry. `profile` must be an enabled `sandboxProfiles` profile, or the chart render fails. A sandbox profile gives the sandbox its Kubernetes service account and its egress zone. When the entry names no profile, the sandbox gets a role default. The `admin` default goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`. `moat workspaces get` shows the profile. The entry's `githubPolicy`, `services` and `egressHosts` set its GitHub capabilities, granted service proxies and extra egress hosts.
+The sandbox `profile` and `nodeSelector` sit on the same entry. `profile` must be an enabled `sandboxProfiles` profile, or the chart render fails. A sandbox profile gives the sandbox its Kubernetes service account and its egress zone. When the entry names no profile, the sandbox gets a role default. The `admin` default goes only to a private sandbox that no loop opened and whose owner and run-as user are both platform admins. Every other sandbox gets `user`. `moat workspaces get` shows the profile. The entry's `githubPolicy` and `egressHosts` set its GitHub capabilities and extra egress hosts.
 
 To start a task in a workspace:
 

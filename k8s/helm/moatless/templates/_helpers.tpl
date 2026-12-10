@@ -529,7 +529,7 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress is sealed, so its dns must be none: a lookup is a channel out around the gateway" $name) }}
 {{- end }}
 {{- if kindIs "map" $e.gateway }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway is now a gateway name: move its settings to egressZones.gateways.<name>, and its routes and services to sandboxProfiles.profiles.%s.egress" $name $name) }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.gateway is now a gateway name: move its settings to egressZones.gateways.<name>, and its routes to sandboxProfiles.profiles.%s.egress" $name $name) }}
 {{- end }}
 {{- $gwName := required (printf "sandboxProfiles.profiles.%s.egress.gateway is required: the egressZones.gateways entry that serves the zone" $name) $e.gateway | toString }}
 {{- if not (hasKey $gatewayValues $gwName) }}
@@ -549,7 +549,6 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- if not $g.tlsSecret }}{{ $_ := set $g "tlsSecret" (printf "%s-tls" $g.name) }}{{ end }}
 {{- $_ := set $g "zones" list }}
 {{- $_ := set $g "routes" list }}
-{{- $_ := set $g "services" list }}
 {{- end }}
 {{- $zoneRoutes := $e.routes | default list }}
 {{- range $outside | uniq }}
@@ -557,22 +556,13 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- range $zoneRoutes }}{{ if eq .host $host }}{{ fail (printf "sandboxProfiles.profiles.%s.egress names %s as a route and in a hostSet: a host set's host is already a read-only route" $name $host) }}{{ end }}{{ end }}
 {{- $zoneRoutes = append $zoneRoutes (dict "host" $host "upstream" (dict "address" $host "port" 443) "methods" (list "GET" "HEAD") "outside" true "sendBody" false "timeout" "300s") }}
 {{- end }}
-{{- $services := $e.services | default list }}
+{{- if hasKey $e "services" }}
+{{- fail (printf "sandboxProfiles.profiles.%s.egress.services is removed: declare the credential as a secrets entry on a route" $name) }}
+{{- end }}
 {{- $_ := unset $e "routes" }}
-{{- $_ := unset $e "services" }}
 {{- $_ := set $e "gateway" $gwName }}
 {{- $_ := set $e "gatewayHost" $g.host }}
 {{- $_ := set $e "clusterIp" $g.clusterIp }}
-{{- if $services }}{{ $_ := set $e "relayUpstream" (printf "http://%s:8080" $g.host) }}{{ end }}
-{{- range $services }}
-{{- $s := . }}
-{{- range $g.services }}
-{{- if and (eq .name $s.name) (ne (toJson .) (toJson $s)) }}
-{{- fail (printf "egressZones.gateways.%s serves service %q for two zones with different settings: give one of them another name" $gwName $s.name) }}
-{{- end }}
-{{- end }}
-{{- $_ := set $g "services" (append $g.services $s | uniq) }}
-{{- end }}
 {{- $aliases := list }}
 {{- $signing := list }}
 {{- $routeSecrets := list }}
@@ -601,9 +591,6 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s names methods or paths: a secret takes rules, a list of {methods, path, body?, query?}" $name $r.host $key) }}
 {{- end }}
 {{- range .rules | default list }}
-{{- if or (hasKey . "serviceAccounts") (hasKey . "users") (hasKey . "zones") }}
-{{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s: rule %s names serviceAccounts, users or zones; the route's zone is its only caller" $name $r.host $key (toString .path)) }}
-{{- end }}
 {{- if and .body (kindIs "bool" $r.sendBody) (not $r.sendBody) }}
 {{- fail (printf "sandboxProfiles.profiles.%s.egress route %s secret %s: rule %s has a body rule, which needs the route's sendBody on" $name $r.host $key (toString .path)) }}
 {{- end }}
@@ -696,8 +683,8 @@ route that reads only, and the backend drops the credentials the pod sent. */}}
 
 {{/*
 The Secrets the backend mounts under /etc/moatless/secret-refs (the backend's
-`SECRET_REF_DIR`), as a sorted JSON list of names: every route secret's and
-service proxy credential's `secretRef.name`. The mount path is the contract.
+`SECRET_REF_DIR`), as a sorted JSON list of names: every route secret's
+`secretRef.name`. The mount path is the contract.
 */}}
 {{- define "moatless.secretRefNames" -}}
 {{- include "moatless.normalizeProfiles" . -}}
@@ -705,13 +692,8 @@ service proxy credential's `secretRef.name`. The mount path is the contract.
 {{- range $zone := .Values.egressZones.zones | default dict }}
 {{- range $zone.routeSecrets | default list }}{{ $names = append $names .secretRef.name }}{{ end }}
 {{- end }}
-{{- range $name, $service := .Values.serviceProxies | default dict }}
-{{- with ($service.credential | default dict).secretRef }}
-{{- if not (regexMatch "^[a-z0-9]([a-z0-9.-]*[a-z0-9])?$" (toString .name)) }}
-{{- fail (printf "serviceProxies.%s.credential.secretRef.name %q is not a Kubernetes Secret name" $name (toString .name)) }}
-{{- end }}
-{{- $names = append $names .name }}
-{{- end }}
+{{- if .Values.serviceProxies }}
+{{- fail "serviceProxies is removed: declare the credential as a secrets entry on a route of an egress zone" }}
 {{- end }}
 {{- $names | uniq | sortAlpha | toJson -}}
 {{- end -}}
@@ -850,13 +832,12 @@ these listeners, each only when one of its zones needs it:
 - `forward` on 3128: `CONNECT` tunnels, for a zone without `dns: gateway`.
 - `zone` on 443 with `steer`, else 8443: one TLS-terminating chain per route,
   chosen by SNI, then pass-through for every other SNI with `steer`.
-- `relay` on 8080: the zones' `services`.
 - `plain` on 80 with `steer`: plain HTTP forwarded by Host.
 ext_authz runs first everywhere, so the backend never sees an injected
 credential or signature, and it names the caller's zone from its pod. A route
 with `awsSigning` picks its signing role from the placeholder key ID in the
 sandbox's own signature. `@@EGRESS_AUTHZ_TOKEN@@` is replaced at pod start.
-Takes a dict: gatewayName, gateway, routes, services, steer, connect,
+Takes a dict: gatewayName, gateway, routes, steer, connect,
 authzHost, authzPort, idleTimeout, forwardRefusedCidrs.
 */}}
 {{- define "moatless.zoneGatewayEnvoy" -}}
@@ -1019,42 +1000,6 @@ static_resources:
                       "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
         {{- end }}
     {{- end }}
-    {{- with .services }}
-    - name: relay
-      address:
-        socket_address: {address: 0.0.0.0, port_value: 8080}
-      filter_chains:
-        - filters:
-            - name: envoy.filters.network.http_connection_manager
-              typed_config:
-                "@type": type.googleapis.com/envoy.extensions.filters.network.http_connection_manager.v3.HttpConnectionManager
-                stat_prefix: relay
-                {{- include "moatless.zoneGatewayClientAddress" . | nindent 16 }}
-                {{- include "moatless.zoneGatewayAccessLog" . | nindent 16 }}
-                route_config:
-                  request_headers_to_remove: [x-envoy-external-address]
-                  virtual_hosts:
-                    - name: relay
-                      domains: ["*"]
-                      routes:
-                        {{- range . }}
-                        - match: {path_separated_prefix: {{ printf "/proxy/%s" .name | quote }}}
-                          route:
-                            cluster: {{ printf "service_%s" .name | quote }}
-                            host_rewrite_literal: {{ .upstream.host | quote }}
-                            regex_rewrite:
-                              pattern: {regex: {{ printf "^/proxy/%s/?" .name | quote }}}
-                              substitution: /
-                            timeout: {{ .timeout | default "60s" }}
-                          typed_per_filter_config:
-                            {{- include "moatless.zoneGatewayAuthzPerRoute" (dict "relay" true) | nindent 28 }}
-                        {{- end }}
-                http_filters:
-                  {{- include "moatless.zoneGatewayAuthz" $authzFilter | nindent 18 }}
-                  - name: envoy.filters.http.router
-                    typed_config:
-                      "@type": type.googleapis.com/envoy.extensions.filters.http.router.v3.Router
-    {{- end }}
     {{- if .steer }}
     {{- include "moatless.zonePassThroughListeners" $passThrough | nindent 4 }}
     {{- end }}
@@ -1081,9 +1026,6 @@ static_resources:
                     socket_address: {address: {{ .authzHost | quote }}, port_value: {{ .authzPort }}}
     {{- range $i, $route := .routes }}
     {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "route_%d" $i) "address" $route.upstream.address "port" $route.upstream.port "sni" ($route.upstream.sni | default $route.host) "plain" (eq (toString $route.upstream.tls) "false") "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
-    {{- end }}
-    {{- range .services }}
-    {{- include "moatless.zoneGatewayCluster" (dict "name" (printf "service_%s" .name) "address" (.upstream.address | default .upstream.host) "port" (.upstream.port | default 443) "sni" .upstream.host "dnsLookupFamily" $gw.dnsLookupFamily) | nindent 4 }}
     {{- end }}
 {{- end -}}
 
@@ -1131,16 +1073,12 @@ envoy.filters.http.ext_authz:
   "@type": type.googleapis.com/envoy.extensions.filters.http.ext_authz.v3.ExtAuthzPerRoute
   check_settings:
     context_extensions:
-      {{- if .route }}
       route: {{ .route | quote }}
       {{- if .outside }}
       outside: "true"
       {{- end }}
       {{- with .methods }}
       methods: {{ join "," . | quote }}
-      {{- end }}
-      {{- else }}
-      relay: "true"
       {{- end }}
     {{- if and (kindIs "bool" .sendBody) (not .sendBody) }}
     disable_request_body_buffering: true

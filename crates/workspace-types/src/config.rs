@@ -50,7 +50,7 @@ pub struct WorkspaceConfig {
     /// The identity every Task on it acts as on a git host, outranking the
     /// Task's own owner.
     pub run_as: Option<UserRef>,
-    /// The `availability: granted` service proxies it may use.
+    /// Read by nothing: it is stored for a backend that still reads it.
     pub services: Option<Vec<String>>,
     /// What the GitHub and git proxies let it write beyond its placed
     /// repositories' pull requests and feature branches.

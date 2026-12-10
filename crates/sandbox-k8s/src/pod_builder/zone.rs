@@ -55,9 +55,6 @@ pub(crate) fn validate_zone(config: &Config, plan: &ProvisionPlan) -> Result<(),
 /// The sandbox container's zone env.
 pub(super) fn zone_env(zone: &EgressZone) -> Vec<EnvVar> {
     let mut env = zone_proxy_env(zone);
-    if let Some(upstream) = &zone.relay_upstream {
-        env.push(env_var("SERVICE_RELAY_UPSTREAM", upstream));
-    }
     if zone.ca_config_map.is_some() {
         let bundle = format!("{ZONE_TRUST_DIR}/ca-bundle.crt");
         // The AWS CLI reads its own bundle unless AWS_CA_BUNDLE names one.

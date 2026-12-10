@@ -39,7 +39,6 @@ fn shape() -> SandboxShape {
         node_selector: None,
         stop_when_done: false,
         token_generation: 1,
-        service_account: None,
         resource_override: None,
     }
 }
@@ -57,7 +56,6 @@ fn workspace(resources: Option<ResourceConfig>) -> ResolvedWorkspace {
         language_servers: None,
         profile: None,
         node_selector: None,
-        services: vec![],
         run_as_user_id: None,
         deleted: false,
     }

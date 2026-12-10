@@ -8,7 +8,6 @@ use serde::Deserialize;
 
 use crate::proxy_rules::{Rule, RuleSet, RuleSpec};
 use crate::secret_ref::SecretRef;
-use crate::service_proxies::is_env_name;
 
 /// The token the gateway `name` presents to the backend.
 ///
@@ -26,6 +25,14 @@ pub fn gateway_token(secret: &str, name: &str) -> String {
         })
 }
 
+fn is_env_name(key: &str) -> bool {
+    !key.is_empty()
+        && !key.starts_with(|c: char| c.is_ascii_digit())
+        && key
+            .chars()
+            .all(|c| c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_')
+}
+
 /// One sandbox profile's zone (see [`crate::sandbox_profiles::SandboxProfile`]).
 #[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
@@ -41,8 +48,6 @@ pub struct EgressZone {
     pub cluster_ip: IpAddr,
     /// Set as `HTTPS_PROXY`, for a zone that forwards HTTP `CONNECT`.
     pub proxy_url: Option<String>,
-    /// Set as `SERVICE_RELAY_UPSTREAM`, for a zone that serves `/proxy/{service}`.
-    pub relay_upstream: Option<String>,
     /// Hosts the gateway terminates TLS for, aliased to [`Self::cluster_ip`]
     /// so tools call their real URLs.
     #[serde(default)]
@@ -105,8 +110,7 @@ pub struct RouteSecret {
     pub key: String,
     /// The Secret key that holds the value.
     pub secret_ref: SecretRef,
-    /// The requests the value is sent with, as [`RuleSet`] matches them with
-    /// no caller; empty is any request to [`Self::host`].
+    /// The requests the value is sent with, as [`RuleSet`] matches them; empty is any request to [`Self::host`].
     #[serde(default)]
     pub rules: Vec<RuleSpec>,
 }
@@ -119,15 +123,6 @@ impl RouteSecret {
             .rules
             .iter()
             .map(|spec| {
-                // The route's zone is the caller: a caller limit would read as
-                // narrowing a binding no other caller can reach.
-                if spec.service_accounts.is_some() || spec.users.is_some() || spec.zones.is_some() {
-                    return Err(format!(
-                        "rule `{}` names serviceAccounts, users or zones; the route's zone \
-                         is its only caller",
-                        spec.path
-                    ));
-                }
                 if let Some(method) = spec
                     .methods
                     .iter()
@@ -416,16 +411,16 @@ impl EgressZone {
         if let Some(key) = self.env.keys().find(|key| !is_aws_env(key)) {
             return Err(format!("env key {key} is not an AWS_* name"));
         }
-        for (key, url) in [
-            ("proxyUrl", &self.proxy_url),
-            ("relayUpstream", &self.relay_upstream),
-        ] {
-            if url.as_deref().is_some_and(|url| !self.names_itself(url)) {
-                return Err(format!(
-                    "{key} must name gatewayHost or clusterIp: the gateway has no other \
-                     name in a zone pod"
-                ));
-            }
+        if self
+            .proxy_url
+            .as_deref()
+            .is_some_and(|url| !self.names_itself(url))
+        {
+            return Err(
+                "proxyUrl must name gatewayHost or clusterIp: the gateway has no \
+                 other name in a zone pod"
+                    .to_string(),
+            );
         }
         if self.sealed && self.dns != DnsMode::None {
             return Err(
@@ -524,10 +519,7 @@ mod tests {
                 r#"{{"gateway":"gw","gatewayHost":"gw.ns.svc.cluster.local","clusterIp":"10.0.0.1","{key}":"{url}"}}"#
             ))
         };
-        assert!(url("relayUpstream", "http://gw.ns.svc.cluster.local:8080").is_ok());
         assert!(url("proxyUrl", "http://10.0.0.1:3128").is_ok());
-        let err = url("relayUpstream", "http://gw:8080").unwrap_err();
-        assert!(err.contains("relayUpstream"), "{err}");
         assert!(url("proxyUrl", "http://squid:3128").is_err());
     }
 
@@ -599,11 +591,11 @@ mod tests {
     }
 
     #[test]
-    fn a_zone_with_a_tunnel_may_also_have_routes_and_a_relay() {
+    fn a_zone_with_a_tunnel_may_also_have_routes() {
         assert!(
             with(
                 r#","proxyUrl":"http://g:3128","hostAliases":["api.example.com"],
-                "caConfigMap":"ca","relayUpstream":"http://g:8080""#
+                "caConfigMap":"ca""#
             )
             .is_ok()
         );
@@ -780,7 +772,7 @@ mod tests {
     }
 
     #[test]
-    fn a_route_secret_rule_with_a_caller_limit_is_refused() {
+    fn a_route_secret_rule_with_a_caller_limit_is_a_parse_error() {
         for limit in [
             r#""serviceAccounts":["sa"]"#,
             r#""users":["u"]"#,
@@ -791,7 +783,7 @@ mod tests {
                     "rules":[{{"methods":["GET"],"path":"/v1",{limit}}}]}}]"#
             ))
             .unwrap_err();
-            assert!(err.contains("only caller"), "{limit}: {err}");
+            assert!(err.contains("unknown field"), "{limit}: {err}");
         }
     }
 

@@ -749,7 +749,7 @@ fn map_access_control_error(e: AccessControlError) -> SecretError {
     }
 }
 
-/// True iff `record` may answer its key for a sandbox or a service proxy. A
+/// True iff `record` may answer its key for a sandbox. A
 /// network secret never does: deliberately inert rather than a plain secret,
 /// which would put a value once hidden behind a placeholder in every pod.
 fn answers(record: &SecretRecord) -> bool {
