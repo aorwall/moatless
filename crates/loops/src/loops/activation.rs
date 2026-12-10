@@ -1,9 +1,9 @@
-//! Loop activation from the Helm `loops` list, and the startup run-as check.
+//! Loop activation from the Helm `loops` list, held in memory by
+//! [`LoopDao::declare`]: nothing about it is stored.
 //!
 //! Only bots run Loops: a person as a Loop's run-as user would lend their own
-//! access to unattended work. [`LoopDao::apply_declared_loops`] is the only
-//! writer of a Loop's run-as, so these two checks hold the rule for every
-//! firing, `run_now` included, that reads it.
+//! access to unattended work. This is the only place a run-as is resolved, so
+//! its check holds the rule for every firing, `run_now` included.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -18,8 +18,7 @@ use super::models::ResolvedDeclaredLoop;
 
 const BOT_RULE: &str = "Only a bot may run a Loop; name a bot user as its `runAs`";
 
-/// Makes the Loop tables match the declared `loops`; see
-/// [`LoopDao::apply_declared_loops`] for what that changes.
+/// Resolves the declared `loops` into the set [`LoopDao::declare`] holds.
 pub struct DeclaredLoopActivation {
     loops: Arc<LoopDao>,
     users: Arc<dyn UserResolver>,
@@ -42,16 +41,26 @@ impl DeclaredLoopActivation {
         }
     }
 
-    /// Resolve each entry and apply the result. An entry that resolves to no
-    /// repository, user or Loop row is logged and skipped; a store failure is
-    /// logged too, since activation must not stop the backend or a sync.
+    /// Resolve each entry and declare the result. An entry that resolves to
+    /// no repository or user is logged and skipped; a failed lookup is logged
+    /// too and keeps the previous set, since activation must not stop the
+    /// backend or a sync.
     pub async fn apply(&self) {
-        if let Err(e) = self.try_apply().await {
-            warn!(error = %e, "Applying the declared Loops failed; stored activation is unchanged");
+        if let Err(e) = self.try_apply(false).await {
+            warn!(error = %e, "Resolving the declared Loops failed; the previous set stays");
         }
     }
 
-    async fn try_apply(&self) -> Result<(), String> {
+    /// [`Self::apply`] on a timer, logging only a changed set. Each replica
+    /// holds its own set, so this is what brings one whose startup lookup
+    /// failed, or that missed another replica's sync, back in line.
+    pub async fn refresh(&self) {
+        if let Err(e) = self.try_apply(true).await {
+            warn!(error = %e, "Refreshing the declared Loops failed; the previous set stays");
+        }
+    }
+
+    async fn try_apply(&self, quiet_if_unchanged: bool) -> Result<(), String> {
         // A later entry for the same Loop wins, rather than leaving the pick
         // to the database.
         let mut resolved: BTreeMap<(String, String), ResolvedDeclaredLoop> = BTreeMap::new();
@@ -88,9 +97,12 @@ impl DeclaredLoopActivation {
         }
 
         let resolved: Vec<_> = resolved.into_values().collect();
-        let applied = self
+        if !self.loops.declare(&resolved) && quiet_if_unchanged {
+            return Ok(());
+        }
+        let synced = self
             .loops
-            .apply_declared_loops(&resolved)
+            .matching_declared(&resolved)
             .await
             .map_err(|e| e.to_string())?;
         for target in &resolved {
@@ -98,64 +110,15 @@ impl DeclaredLoopActivation {
                 target.source_repository_id.clone(),
                 target.source_key.clone(),
             );
-            if !applied.matched.contains(&key) {
-                warn!(repository_id = %key.0, loop_name = %key.1, "Declared Loop has no synced LOOP.md yet; skipping");
+            if !synced.contains(&key) {
+                warn!(repository_id = %key.0, loop_name = %key.1, "Declared Loop has no synced LOOP.md yet");
             }
         }
         info!(
-            active = applied.matched.len(),
-            deactivated = applied.deactivated,
-            tombstoned = applied.tombstoned,
-            reset_to_git = applied.reset_to_git,
-            "Applied the declared Loops"
+            declared = resolved.len(),
+            synced = synced.len(),
+            "Declared the Loops"
         );
         Ok(())
-    }
-}
-
-/// The startup check that every live Loop with a run-as user runs as a bot.
-///
-/// Covers what activation cannot: a run-as stored before the bot rule, kept
-/// while Helm `loops` is unset.
-pub struct LoopRunAsCheck {
-    loops: Arc<LoopDao>,
-    users: Arc<dyn UserResolver>,
-}
-
-impl LoopRunAsCheck {
-    pub(crate) fn new(loops: Arc<LoopDao>, users: Arc<dyn UserResolver>) -> Self {
-        Self { loops, users }
-    }
-
-    /// `Err` names each Loop run as a person, or as a user that no longer
-    /// exists.
-    pub async fn check(&self) -> Result<(), String> {
-        let found = self.people_running_loops().await?;
-        if found.is_empty() {
-            return Ok(());
-        }
-        Err(format!("{BOT_RULE}: {}", found.join("; ")))
-    }
-
-    async fn people_running_loops(&self) -> Result<Vec<String>, String> {
-        let stored = self
-            .loops
-            .stored_run_as()
-            .await
-            .map_err(|e| format!("list Loop run-as users: {e}"))?;
-        let mut found = Vec::new();
-        for (id, name, user_id) in stored {
-            let user = self
-                .users
-                .run_as_target(&user_id)
-                .await
-                .map_err(|e| format!("resolve user {user_id}: {e}"))?;
-            match user {
-                Some(user) if user.is_bot => {}
-                Some(user) => found.push(format!("{name} ({id}) runs as {}", user.login)),
-                None => found.push(format!("{name} ({id}) runs as missing user {user_id}")),
-            }
-        }
-        Ok(found)
     }
 }

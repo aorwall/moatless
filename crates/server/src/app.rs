@@ -424,8 +424,18 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             }
         });
     }
-    // After activation, which may have just replaced a person's run-as.
-    ports.loop_run_as_check.check().await?;
+    if let Some(activation) = &ports.declared_loops {
+        supervisor.supervise(
+            "declared-loops-refresh",
+            // Readiness: without it a replica whose startup resolve failed
+            // runs no Loop while the others do.
+            Criticality::Readiness,
+            crate::compose::workers::spawn_declared_loops_refresh(
+                activation.clone(),
+                cancel.clone(),
+            ),
+        );
+    }
     supervisor.supervise(
         "workspace-catalog",
         // Optional: a stale catalog still serves every Workspace it held; a

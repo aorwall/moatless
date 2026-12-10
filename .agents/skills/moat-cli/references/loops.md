@@ -272,7 +272,7 @@ Notes:
 - To fire a loop without waiting for its schedule, an administrator runs
   `moat loops run --id <id> [--message <text>]`. The task is a real firing:
   `loop_id` set, so `moat memory put --scope loop` there seeds the loop's
-  memory. The loop needs a run-as user, which under a set Helm `loops` only
-  a listed loop has.
-- Activation **survives every later sync**: a loop keeps running as its listed
-  user while `sync-config` keeps its configuration current.
+  memory. The loop needs a run-as user, which only a loop Helm `loops` lists
+  has.
+- Activation is **never stored**: it is read from Helm `loops`, so a sync can
+  neither grant nor remove it.

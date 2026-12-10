@@ -156,9 +156,8 @@ async fn seed_rule(state: &AppState, pool: &PgPool) {
             memory_preload: Vec::new(),
             agent_properties: Default::default(),
             skills: Vec::new(),
-            // A Subscription with no run-as user is invisible to every lookup
-            // that resolves rules — `run_as_user_id IS NOT NULL` is in the
-            // query. Without it the rule exists and matches nothing.
+            // A Subscription with no run-as user is undeclared, and invisible
+            // to every lookup that resolves rules.
             run_as_user_id: Some(USER_1.to_string()),
             agent_profile: moatless_types::agent::AgentProfile::ClaudeCode,
             model: None,

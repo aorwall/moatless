@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 /// What Helm declares that a Loop sync applies.
 pub struct SyncDeclarations {
-    /// Applied after every reconcile; `None` leaves stored activation alone.
+    /// Re-resolved after every reconcile; `None` declares no Loop.
     pub activation: Option<Arc<DeclaredLoopActivation>>,
     pub access_policies: Arc<AccessPolicies>,
 }

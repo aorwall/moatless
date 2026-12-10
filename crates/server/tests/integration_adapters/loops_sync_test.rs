@@ -16,7 +16,7 @@ use moatless_backend::state::AppState;
 use moatless_core::config::Config;
 use moatless_core::http_auth::AuthUser;
 use moatless_loops::loops::sync::parse_loop;
-use moatless_loops::loops::test_support::{activate_loop, insert_manual_loop};
+use moatless_loops::loops::test_support::{activate_loop, insert_manual_loop, run_as};
 use moatless_workspaces::compose;
 use moatless_workspaces::repository::models::Repository;
 
@@ -91,8 +91,8 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
 
     // github_pr loop -> adapter_event trigger pointed at owner/repo.
     let gh = sqlx::query(
-        "SELECT t.kind, t.name, t.active, t.config_source, t.source_config_path,
-                r.agent_profile, r.prompt, r.run_as_user_id, r.skills,
+        "SELECT t.id, t.kind, t.name, t.config_source, t.source_config_path,
+                r.agent_profile, r.prompt, r.skills,
                 aes.adapter_kind, aes.source_matcher \
          FROM loops t \
          JOIN loop_configs r ON r.loop_id = t.id \
@@ -116,16 +116,17 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     );
     assert_eq!(gh.get::<String, _>("adapter_kind"), "github");
     assert_eq!(gh.get::<String, _>("source_matcher"), "test/repo-loops");
-    assert!(!gh.get::<bool, _>("active"), "Git cannot activate a Loop");
     assert_eq!(gh.get::<String, _>("config_source"), "git");
     assert_eq!(
         gh.get::<String, _>("source_config_path"),
         ".moatless/loops/java-review/LOOP.md"
     );
     assert_eq!(
-        gh.get::<Option<String>, _>("run_as_user_id"),
+        run_as(&state.loops, &gh.get::<String, _>("id"))
+            .await
+            .unwrap(),
         None,
-        "Git cannot assign the execution user"
+        "Git cannot activate a Loop or assign its execution user"
     );
     assert_eq!(
         gh.get::<Vec<String>, _>("skills"),
@@ -173,7 +174,7 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     .await
     .unwrap();
     assert!(
-        activate_loop(&pool, &schedule_id, "approved-user")
+        activate_loop(&state.loops, &schedule_id, "approved-user")
             .await
             .unwrap()
     );
@@ -198,25 +199,10 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(remaining, 1, "only the schedule loop remains");
-    let approval = sqlx::query(
-        "SELECT t.active, r.run_as_user_id \
-         FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         WHERE t.id = $1",
-    )
-    .bind(&schedule_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert!(
-        approval.get::<bool, _>("active"),
-        "an accepted re-sync leaves the Loop running"
-    );
     assert_eq!(
-        approval
-            .get::<Option<String>, _>("run_as_user_id")
-            .as_deref(),
+        run_as(&state.loops, &schedule_id).await.unwrap().as_deref(),
         Some("approved-user"),
-        "Git never touches the run-as identity an administrator selected"
+        "a re-sync leaves the declared Loop running as its declared user"
     );
     assert_eq!(
         count_manual_loops(&pool).await,
@@ -564,7 +550,7 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
     .fetch_one(&pool)
     .await
     .unwrap();
-    activate_loop(&pool, &loop_id, "approved-user")
+    activate_loop(&state.loops, &loop_id, "approved-user")
         .await
         .unwrap();
 
@@ -580,7 +566,7 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
     assert_eq!(summary.updated, 1);
 
     let row = sqlx::query(
-        "SELECT t.name, t.active, r.agent_profile, r.run_as_user_id \
+        "SELECT t.name, r.agent_profile \
          FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
          WHERE t.id = $1",
     )
@@ -594,14 +580,10 @@ async fn resync_preserves_activation_across_a_changed_declaration(pool: PgPool) 
         "Git configuration still lands"
     );
     assert_eq!(row.get::<String, _>("agent_profile"), "codex");
-    assert!(
-        row.get::<bool, _>("active"),
-        "the Loop keeps running across the edit"
-    );
     assert_eq!(
-        row.get::<Option<String>, _>("run_as_user_id").as_deref(),
+        run_as(&state.loops, &loop_id).await.unwrap().as_deref(),
         Some("approved-user"),
-        "the administrator's run-as choice is not Git's to change"
+        "the Loop keeps running as its declared user across the edit"
     );
 }
 
@@ -677,7 +659,7 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     .fetch_one(&pool)
     .await
     .unwrap();
-    activate_loop(&pool, &loop_id, "approved-user")
+    activate_loop(&state.loops, &loop_id, "approved-user")
         .await
         .unwrap();
     mark_overridden(&pool, &loop_id).await;
@@ -693,19 +675,14 @@ async fn resync_skips_an_override_and_preserves_its_approval(pool: PgPool) {
     assert_eq!(summary.skipped.len(), 1);
     assert!(summary.skipped[0].reason.contains("local override"));
 
-    let row = sqlx::query(
-        "SELECT t.config_source, t.active, r.run_as_user_id \
-         FROM loops t JOIN loop_configs r ON r.loop_id = t.id \
-         WHERE t.id = $1",
-    )
-    .bind(&loop_id)
-    .fetch_one(&pool)
-    .await
-    .unwrap();
-    assert_eq!(row.get::<String, _>("config_source"), "manual");
-    assert!(row.get::<bool, _>("active"));
+    let config_source: String = sqlx::query_scalar("SELECT config_source FROM loops WHERE id = $1")
+        .bind(&loop_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(config_source, "manual");
     assert_eq!(
-        row.get::<Option<String>, _>("run_as_user_id").as_deref(),
+        run_as(&state.loops, &loop_id).await.unwrap().as_deref(),
         Some("approved-user")
     );
 }

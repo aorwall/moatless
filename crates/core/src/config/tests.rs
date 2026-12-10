@@ -614,7 +614,7 @@ fn declared_loops_parse_from_the_helm_rendered_json() {
 }
 
 #[test]
-fn declared_loops_unset_leave_activation_alone_and_empty_declares_none() {
+fn declared_loops_unset_and_empty_both_declare_none() {
     assert!(parse_declared_loops(None).expect("unset").is_none());
     assert!(
         parse_declared_loops(Some(" ".to_string()))

@@ -95,11 +95,11 @@ loops:
     runAs: soap-reviewer[bot]           # a bot user's login
 ```
 
-Only bots run loops. `runAs` must name a bot user, a GitHub App identity declared as `bot: {appKey}` in `auth.users`, because a person named there would lend their own access to work nobody is watching. Give the bot the `role` the loop's work needs. An entry naming a person is refused and the loop stays inactive, and the backend refuses to start while any loop carries a person, or a user that no longer exists, as its run-as user. That covers activation stored while `loops` was unset: before deleting a bot, take its loops out of `loops` or let a start with them removed clear their run-as.
+Only bots run loops. `runAs` must name a bot user, a GitHub App identity declared as `bot: {appKey}` in `auth.users`, because a person named there would lend their own access to work nobody is watching. Give the bot the `role` the loop's work needs. An entry naming a person, or a user that does not exist, is refused and the loop stays inactive.
 
 Git cannot grant itself an identity, because commit access is not approval to run agents as a given user. The `active` and `runAsUserId` keys in frontmatter are ignored, and `sync-config` warns when it sees them. That is why `feedback-triage` and `alerts-moatless-monitor` in the moatless repo carry a comment naming the `loops` entry instead of the values.
 
-The backend applies the list at startup and after every repository sync, so a newly merged `LOOP.md` runs as soon as it syncs. Every loop the list does not name is made inactive and loses its run-as user. A loop with no repository, such as one created through the API before loops were Git-only, is deleted. An entry whose repository, loop or user is not found is logged and skipped. Leave `loops` unset to keep the stored activation as it is; an empty list deactivates every loop.
+The backend reads the list at startup and keeps it in memory; nothing about activation is stored. A loop runs when its repository and directory match an entry, so a newly merged `LOOP.md` runs as soon as it syncs, and every loop the list does not name is inactive with no run-as user. An entry whose repository or user is not found is logged and skipped, and one whose `LOOP.md` has not synced yet is logged. An unset or empty `loops` means no loop runs.
 
 No API or CLI command writes a loop. To change one, edit its `LOOP.md` and the `loops` list. `moat loops run --id <id>` still fires a loop once, for an admin.
 

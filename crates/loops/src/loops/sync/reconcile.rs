@@ -183,7 +183,7 @@ impl LoopSyncService {
         summary.overrides_skipped = reconciled.overrides_skipped;
         for skip in reconciled.skipped_overrides {
             let reason = if skip.deleted {
-                "Git-origin Loop has a local deletion tombstone; the Helm `loops` apply resets it"
+                "Git-origin Loop has a local deletion tombstone"
             } else if skip.source_absent {
                 warn!(
                     repository_id = %repo.id,
@@ -191,9 +191,9 @@ impl LoopSyncService {
                     "Overridden Loop's directory is gone from Git; the local override keeps the Loop"
                 );
                 "Loop directory no longer exists in Git, but a local override keeps the Loop; \
-                 the Helm `loops` apply resets it"
+                 no sync rewrites an override"
             } else {
-                "Git-origin Loop has a local override; the Helm `loops` apply resets it"
+                "Git-origin Loop has a local override; no sync rewrites an override"
             };
             summary.skipped.push(LoopSyncSkip {
                 loop_name: skip.source_key,
