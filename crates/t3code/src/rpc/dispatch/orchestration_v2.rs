@@ -93,6 +93,7 @@ pub(crate) struct OrchestrationV2ThreadLaunchInput {
     project_id: Option<Value>,
     model_selection: Option<Value>,
     interaction_mode: Option<Value>,
+    runtime_mode: Option<Value>,
     workspace_strategy: Option<OrchestrationV2ThreadLaunchWorkspaceStrategy>,
     initial_message: Option<OrchestrationV2ThreadLaunchInitialMessage>,
     /// The `ThreadGroup` a new thread starts in, passed on unread.
@@ -328,6 +329,7 @@ pub(crate) fn launch_command(
             "threadId": thread_id,
             "projectId": payload.project_id,
             "modelSelection": payload.model_selection,
+            "runtimeMode": payload.runtime_mode,
             "branch": branch,
         });
         if let Some(group) = &payload.group {
@@ -356,6 +358,7 @@ pub(crate) fn launch_command(
             "createThread": {
                 "projectId": payload.project_id,
                 "modelSelection": payload.model_selection,
+                "runtimeMode": payload.runtime_mode,
                 "branch": branch,
             }
         });
