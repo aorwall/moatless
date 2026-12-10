@@ -52,6 +52,7 @@ use moatless_tasks::task::relations::TaskRelations;
 use moatless_tasks::task::repositories::TaskRepositories;
 use moatless_tasks::task::rewind::TaskRewindService;
 use moatless_tasks::task::switch::TaskSwitchService;
+use moatless_tasks::task::title::TaskTitles;
 use moatless_tasks::task_event::operations::TaskEvents;
 use moatless_tasks::task_turn::operations::TaskTurns;
 use moatless_types::agent::CodexOAuthConfig;
@@ -164,6 +165,8 @@ pub struct AppState {
     /// same cut `task_fork` resolves, applied to the Task instead of copied off
     /// it.
     pub task_rewind: Arc<TaskRewindService>,
+    /// Generates Task titles with the completion model; inert without one.
+    pub task_titles: Arc<TaskTitles>,
     /// Sets the Agent profile a Task's next turn runs.
     pub task_switch: Arc<TaskSwitchService>,
     /// GitHub-token preflight, assembled once at the composition root. The

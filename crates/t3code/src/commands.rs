@@ -806,13 +806,17 @@ async fn meta_update(
 const REGENERATE_TITLE_PROMPT: &str =
     "Please rename this task to reflect the conversation so far, with `moat set-name`.";
 
-/// Ask the agent to rename the Task, the way the git toolbar asks it to open
-/// a pull request (`git_actions`). Queued, so work in progress finishes first.
+/// Rename the Task with the completion model when one is configured; else ask
+/// the agent, the way the git toolbar asks it to open a pull request
+/// (`git_actions`), queued so work in progress finishes first.
 async fn regenerate_title(
     ctx: &CommandContext<'_>,
     viewer: &ScopeContext,
     task_id: &str,
 ) -> Result<(), CommandRefusal> {
+    if ctx.sink.regenerate_title(viewer, task_id).await? {
+        return Ok(());
+    }
     ctx.sink
         .send_turn(
             viewer,
