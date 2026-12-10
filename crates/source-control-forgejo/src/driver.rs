@@ -3,7 +3,6 @@
 use crate::client::{ForgejoClient, ForgejoVersion};
 use crate::credentials::{ForgejoCredentials, InstanceBots};
 use crate::events::ForgejoEvents;
-use crate::job_logs::{ForgejoJobLogs, WebSignIn};
 use crate::policy::ForgejoPolicy;
 use crate::pull_requests::ForgejoPullRequests;
 use crate::reviews::ForgejoPullRequestReviews;
@@ -73,13 +72,11 @@ fn narrowed(mut definition: Definition, version: Option<ForgejoVersion>) -> Defi
 }
 
 /// What a host's config row says about reaching it.
-#[derive(Debug, Default)]
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ForgejoHostConfig {
     /// PEM certificates to trust for this host on top of the platform's, for
     /// an instance behind a private CA.
     pub ca_bundle_pem: Option<String>,
-    /// Signs the instance bot in to read job logs; `None` serves none.
-    pub web_sign_in: Option<WebSignIn>,
 }
 
 /// Reads a host's config row; `Ok(None)` for a host with no row, which is
@@ -175,17 +172,6 @@ impl DriverFactory for ForgejoDriverFactory {
         if version.is_none() {
             warn!(host, reported = ?reported, "Forgejo host reports no readable version");
         }
-        let mut reviews = ForgejoPullRequestReviews::new(client.clone());
-        if let Some(sign_in) = config.web_sign_in {
-            let job_logs = ForgejoJobLogs::new(
-                client.clone(),
-                self.timeouts,
-                config.ca_bundle_pem.as_deref(),
-                sign_in,
-            )
-            .map_err(|e| transport(Box::new(e)))?;
-            reviews = reviews.with_job_logs(Arc::new(job_logs));
-        }
         let version = version.filter(|v| v.major > 1);
         let definition = narrowed(self.definition.clone(), version);
         let actions = definition.capabilities.actions_api;
@@ -197,7 +183,7 @@ impl DriverFactory for ForgejoDriverFactory {
                 self.archive_timeout,
             )),
             pull_requests: Some(Arc::new(ForgejoPullRequests::new(client.clone()))),
-            pull_request_reviews: Some(Arc::new(reviews)),
+            pull_request_reviews: Some(Arc::new(ForgejoPullRequestReviews::new(client.clone()))),
             events: Some(Arc::new(ForgejoEvents::new(client.clone(), actions))),
             credentials: Arc::new(ForgejoCredentials {
                 tokens: self.tokens.clone(),

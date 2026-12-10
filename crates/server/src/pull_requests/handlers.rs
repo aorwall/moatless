@@ -6,9 +6,8 @@ use moatless_adapter_model::error::AdapterError;
 use moatless_api_schemas::error::ErrorBody;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, CreatePullRequestResponse, EditPullRequestRequest,
-    ListPullRequestsQuery, PullRequestChecksQuery, PullRequestChecksResponse,
-    PullRequestCommentRequest, PullRequestCommentResponse, PullRequestResponse,
-    ViewPullRequestQuery,
+    ListPullRequestsQuery, PullRequestChecksResponse, PullRequestCommentRequest,
+    PullRequestCommentResponse, PullRequestResponse, ViewPullRequestQuery,
 };
 use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
@@ -133,7 +132,7 @@ pub async fn view_pull_request(
     params(
         ("repository_id" = String, Path, description = "Repository identifier"),
         ("number" = u64, Path, description = "Pull request number"),
-        PullRequestChecksQuery,
+        ViewPullRequestQuery,
     ),
     responses(
         (status = 200, description = "The head commit's checks", body = PullRequestChecksResponse),
@@ -146,7 +145,7 @@ pub async fn pull_request_checks(
     State(service): State<PullRequestService>,
     auth: AuthUser,
     Path((repository_id, number)): Path<(String, u64)>,
-    Query(query): Query<PullRequestChecksQuery>,
+    Query(query): Query<ViewPullRequestQuery>,
 ) -> Result<Json<PullRequestChecksResponse>, AdapterError> {
     service
         .checks(
@@ -154,7 +153,6 @@ pub async fn pull_request_checks(
             &repository_id,
             number,
             query.task_id.as_deref(),
-            query.log_failed,
         )
         .await
         .map(Json)

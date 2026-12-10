@@ -2678,7 +2678,7 @@
           "auth"
         ],
         "summary": "Verify authentication via session cookie or API key (Traefik `ForwardAuth`).",
-        "description": "Returns 200/401 only, no response headers; for preview URLs (hostname\ncontains `--`), also checks task-based access.",
+        "description": "For a preview URL (hostname contains `--`), also checks task-based access.\nA 200 carries [`upstream_credentials`] as response headers.",
         "operationId": "verify_handler",
         "responses": {
           "200": {
@@ -5279,15 +5279,6 @@
                 "string",
                 "null"
               ]
-            }
-          },
-          {
-            "name": "logFailed",
-            "in": "query",
-            "description": "Attach the end of each failed check's job log, where the provider\nserves it (Forgejo Actions).",
-            "required": false,
-            "schema": {
-              "type": "boolean"
             }
           }
         ],
@@ -14512,20 +14503,6 @@
               "string",
               "null"
             ]
-          },
-          "log": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "The end of the job's log, when `logFailed` asked for it and it failed."
-          },
-          "logError": {
-            "type": [
-              "string",
-              "null"
-            ],
-            "description": "Why `log` is absent for a failed check `logFailed` asked about."
           },
           "name": {
             "type": "string"

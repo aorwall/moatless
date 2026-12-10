@@ -316,8 +316,7 @@
           "additionalProperties": false,
           "properties": {
             "user": { "$ref": "#/definitions/userRef" },
-            "tokenSecretRef": { "$ref": "#/definitions/secretRef" },
-            "passwordSecretRef": { "$ref": "#/definitions/secretRef" }
+            "tokenSecretRef": { "$ref": "#/definitions/secretRef" }
           }
         }
       }

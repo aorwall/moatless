@@ -19,14 +19,6 @@ pub const TOKEN: &str = "fake-forgejo-token";
 /// Signs in as [`BOT`], who may push.
 pub const BOT_TOKEN: &str = "fake-forgejo-bot-token";
 pub const BOT: &str = "moatless-bot";
-/// Signs [`BOT`] in to the web UI.
-pub const BOT_PASSWORD: &str = "fake-forgejo-bot-password";
-/// The session cookie sign-in number `n` sets; only the latest one is valid.
-fn session_cookie(n: u64) -> String {
-    format!("i_like_gitea=fake-session-{n}")
-}
-/// What the job log at attempt 1 of every job holds.
-pub const JOB_LOG: &str = "2026-12-10T08:48:40Z Error: config invalid\n";
 /// Reads the repository but may not push to it.
 pub const READER_TOKEN: &str = "fake-forgejo-reader-token";
 /// The reader's, scoped to `read:repository` alone.
@@ -56,23 +48,11 @@ struct Fake {
     version: Version,
     /// Every pull request opened, numbered from 1 by position.
     pulls: Arc<Mutex<Vec<Value>>>,
-    /// How many web sign-ins there have been; a session older than the latest
-    /// is signed out.
-    sessions: Arc<std::sync::atomic::AtomicU64>,
 }
 
 pub struct FakeForgejo {
     pub host: String,
     pub ca_pem: String,
-    sessions: Arc<std::sync::atomic::AtomicU64>,
-}
-
-impl FakeForgejo {
-    /// Signs every web session out, as Forgejo does when one expires.
-    pub fn expire_sessions(&self) {
-        self.sessions
-            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
-    }
 }
 
 /// Serves a fake on `localhost` with a certificate from
@@ -101,9 +81,7 @@ pub async fn start(version: Version) -> FakeForgejo {
         base: format!("https://{host}"),
         version,
         pulls: Arc::default(),
-        sessions: Arc::default(),
     };
-    let sessions = fake.sessions.clone();
     let app = Router::new()
         .route("/api/v1/version", get(version_of))
         .route("/api/forgejo/v1/version", get(forgejo_version))
@@ -139,19 +117,6 @@ pub async fn start(version: Version) -> FakeForgejo {
         )
         .route("/api/v1/repos/{owner}/{repo}/raw/{*path}", get(raw))
         .route(
-            "/api/v1/repos/{owner}/{repo}/actions/tasks",
-            get(action_tasks),
-        )
-        .route("/user/login", post(sign_in))
-        .route(
-            "/{owner}/{repo}/actions/runs/{run}/jobs/{job}",
-            get(job_page),
-        )
-        .route(
-            "/{owner}/{repo}/actions/runs/{run}/jobs/{job}/attempt/{attempt}/logs",
-            get(job_log),
-        )
-        .route(
             "/api/v1/repos/{owner}/{repo}/archive/{archive}",
             get(archive),
         )
@@ -164,7 +129,6 @@ pub async fn start(version: Version) -> FakeForgejo {
     FakeForgejo {
         host,
         ca_pem: std::fs::read_to_string(format!("{testdata}/ca.pem")).unwrap(),
-        sessions,
     }
 }
 
@@ -652,85 +616,4 @@ async fn comment(
         })),
     )
         .into_response()
-}
-
-/// The Actions tasks of a repository the token reads; none are listed.
-async fn action_tasks(headers: HeaderMap, Path((owner, repo)): Path<(String, String)>) -> Response {
-    if let Some(refused) = gate(&headers, &owner, &repo) {
-        return refused;
-    }
-    axum::Json(json!({"total_count": 0, "workflow_runs": []})).into_response()
-}
-
-#[derive(serde::Deserialize)]
-struct SignIn {
-    user_name: String,
-    password: String,
-}
-
-/// Forgejo's sign-in form: a redirect setting the session on the bot's
-/// password, the form again on any other.
-async fn sign_in(State(fake): State<Fake>, axum::Form(form): axum::Form<SignIn>) -> Response {
-    if form.user_name != BOT || form.password != BOT_PASSWORD {
-        return (
-            StatusCode::OK,
-            "<form>Username or password is incorrect.</form>",
-        )
-            .into_response();
-    }
-    let mut headers = HeaderMap::new();
-    headers.insert(header::LOCATION, "/".parse().unwrap());
-    // Appended: an array of pairs keeps only the last `Set-Cookie`.
-    for cookie in [
-        format!(
-            "{}; Path=/; HttpOnly",
-            session_cookie(
-                fake.sessions
-                    .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
-                    + 1
-            )
-        ),
-        "_csrf=; Path=/; Max-Age=0".to_string(),
-    ] {
-        headers.append(header::SET_COOKIE, cookie.parse().unwrap());
-    }
-    (StatusCode::SEE_OTHER, headers).into_response()
-}
-
-/// A web page's answer to a request without the session: the sign-in page.
-fn web_session(fake: &Fake, headers: &HeaderMap) -> Option<Response> {
-    let current = session_cookie(fake.sessions.load(std::sync::atomic::Ordering::SeqCst));
-    let signed_in = headers
-        .get(header::COOKIE)
-        .and_then(|c| c.to_str().ok())
-        .is_some_and(|c| c.split("; ").any(|pair| pair == current));
-    (!signed_in)
-        .then(|| (StatusCode::SEE_OTHER, [(header::LOCATION, "/user/login")]).into_response())
-}
-
-/// A job's page redirects to its latest attempt.
-async fn job_page(
-    State(fake): State<Fake>,
-    headers: HeaderMap,
-    Path((owner, repo, run, job)): Path<(String, String, u64, u64)>,
-) -> Response {
-    if let Some(sign_in) = web_session(&fake, &headers) {
-        return sign_in;
-    }
-    let to = format!("/{owner}/{repo}/actions/runs/{run}/jobs/{job}/attempt/1");
-    (StatusCode::SEE_OTHER, [(header::LOCATION, to)]).into_response()
-}
-
-async fn job_log(
-    State(fake): State<Fake>,
-    headers: HeaderMap,
-    Path((_, _, _, _, attempt)): Path<(String, String, u64, u64, u64)>,
-) -> Response {
-    if let Some(sign_in) = web_session(&fake, &headers) {
-        return sign_in;
-    }
-    if attempt != 1 {
-        return (StatusCode::NOT_FOUND, "job is not started").into_response();
-    }
-    ([(header::CONTENT_TYPE, "text/plain")], JOB_LOG).into_response()
 }

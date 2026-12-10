@@ -74,12 +74,7 @@ impl Instance {
 
         let configs: HostConfigs = Arc::new(move |_host| {
             let ca_bundle_pem = Some(ca_pem.clone());
-            Box::pin(async move {
-                Ok(Some(ForgejoHostConfig {
-                    ca_bundle_pem,
-                    web_sign_in: None,
-                }))
-            })
+            Box::pin(async move { Ok(Some(ForgejoHostConfig { ca_bundle_pem })) })
         });
         let mut tokens = MockGitHostTokenIssuer::new();
         let issued = token.clone();

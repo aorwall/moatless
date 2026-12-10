@@ -55,15 +55,7 @@ connections:
     bot:
       user: {bot: {appKey: moatless}}   # an auth.users ref
       tokenSecretRef: {name: forgejo-bot, key: token}
-      passwordSecretRef: {name: forgejo-bot, key: password}   # optional
 ```
-
-`bot.passwordSecretRef` lets an agent read a failed Actions job's log with
-`moat pr checks --log-failed`. Forgejo serves a log only to a signed-in web
-session, so the backend signs the bot in with this password. Give the bot a
-password, no two-factor authentication, and read access to the repositories
-whose logs agents read; leave the instance's internal sign-in enabled. The log
-is served only to a caller whose own token reads the repository's Actions.
 
 Its commits are authored as the bot's Forgejo login with the address
 `<login>@noreply.<host>`, the host without its port.

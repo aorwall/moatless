@@ -9,7 +9,6 @@ pub mod client;
 mod credentials;
 mod driver;
 mod events;
-mod job_logs;
 mod policy;
 mod pull_requests;
 mod reviews;
@@ -22,7 +21,6 @@ pub use driver::{
     ForgejoDriverFactory, ForgejoHostConfig, HostConfigs, MINIMUM_VERSION, definition,
 };
 pub use events::ForgejoEvents;
-pub use job_logs::{ForgejoJobLogs, LOG_TAIL_BYTES, WebSignIn};
 pub use policy::ForgejoPolicy;
 pub use pull_requests::ForgejoPullRequests;
 pub use reviews::ForgejoPullRequestReviews;

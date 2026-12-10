@@ -1083,7 +1083,7 @@ impl ApiClient {
         &self,
         repository_id: &str,
         number: u64,
-        query: &moatless_api_schemas::pull_requests::PullRequestChecksQuery,
+        query: &moatless_api_schemas::pull_requests::ViewPullRequestQuery,
     ) -> Result<WithRaw<moatless_api_schemas::pull_requests::PullRequestChecksResponse>, ApiError>
     {
         let url = format!(

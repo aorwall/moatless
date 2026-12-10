@@ -71,14 +71,6 @@ struct DeclaredInstance {
     oauth: Option<(String, String)>,
     ca_bundle_pem: Option<String>,
     bot_token: Option<String>,
-    bot_password: Option<String>,
-}
-
-/// What signs a host's bot in to Forgejo's web UI: its token names the login,
-/// its password opens the session.
-pub struct ForgejoWebSignIn {
-    pub token: String,
-    pub password: String,
 }
 
 /// The Forgejo instances Helm's `connections` declares, keyed by host.
@@ -103,7 +95,6 @@ impl ForgejoInstances {
                             .map(|o| (o.client_id.clone(), o.client_secret.clone())),
                         ca_bundle_pem: forgejo.ca_bundle_pem.clone(),
                         bot_token: forgejo.bot.as_ref().map(|bot| bot.token.clone()),
-                        bot_password: forgejo.bot.as_ref().and_then(|bot| bot.password.clone()),
                     },
                 )
             })
@@ -187,16 +178,6 @@ impl ForgejoInstances {
         }
         self.instances.get(&normalize_host(host))?.bot_token.clone()
     }
-
-    /// `host`'s bot's web sign-in, `None` unless its entry declares both a
-    /// token and a password.
-    pub fn web_sign_in(&self, host: &str) -> Option<ForgejoWebSignIn> {
-        let instance = self.instances.get(&normalize_host(host))?;
-        Some(ForgejoWebSignIn {
-            token: instance.bot_token.clone()?,
-            password: instance.bot_password.clone()?,
-        })
-    }
 }
 
 #[cfg(test)]
@@ -219,7 +200,6 @@ mod tests {
                     bot: Some(ForgejoBot {
                         user: UserRef::Identity("forgejo|bot".into()),
                         token: "bot-token".into(),
-                        password: Some("bot-password".into()),
                     }),
                     webhook_secret: "unused".into(),
                     organizations: vec![],
@@ -257,16 +237,6 @@ mod tests {
             Some("bot-token")
         );
         assert!(instances.is_bot("git.acme.dev", "user-bot"));
-    }
-
-    #[test]
-    fn the_web_sign_in_pairs_the_bot_token_with_its_password() {
-        let sign_in = with_bot().web_sign_in("https://Git.Acme.dev/").unwrap();
-        assert_eq!(
-            (sign_in.token.as_str(), sign_in.password.as_str()),
-            ("bot-token", "bot-password")
-        );
-        assert!(with_bot().web_sign_in("codeberg.org").is_none());
     }
 
     #[test]
