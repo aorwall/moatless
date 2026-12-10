@@ -125,10 +125,8 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
     apt-get install -y --no-install-recommends docker-ce-cli docker-compose-plugin && \
     rm -rf /var/lib/apt/lists/*
 
-# Install AWS CLI v2 — used by the CodeArtifact token mint in
-# /etc/codeartifact-env.sh and an image's /etc/mavenrc (gated on env vars, no-op if
-# unset). Shared infrastructure, not Java-specific, so it lives here
-# rather than in an image built FROM this one. Arch-aware.
+# Install AWS CLI v2, for agents working against AWS and for per-shell setup
+# an image built FROM this one adds under /etc/sandbox-env.d. Arch-aware.
 RUN ARCH=$(dpkg --print-architecture) && \
     AWS_ARCH=$([ "$ARCH" = "amd64" ] && echo "x86_64" || echo "aarch64") && \
     curl -sL "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" -o /tmp/awscliv2.zip && \
@@ -147,19 +145,24 @@ RUN ARCH=$(dpkg --print-architecture) && \
     rm /tmp/session-manager-plugin.deb && \
     session-manager-plugin --version
 
-# Per-shell setup: CodeArtifact credentials for npm, bun and pip, and the
-# sccache wrapper (copied in with sccache below). An ENV and bash.bashrc rather
-# than the ENTRYPOINT, deliberately: Kubernetes replaces the ENTRYPOINT with
-# the pod `command`, and a script sourced per shell renews the 12-hour token.
+# Per-shell setup: every bash sources each /etc/sandbox-env.d/*.sh, such as
+# the sccache wrapper (copied in with sccache below). An image built FROM this
+# one adds its own there, such as a package-registry token a script renews per
+# shell; a file there is sourced, so it must never exit or write to stdout.
+# An ENV and bash.bashrc rather than the ENTRYPOINT, deliberately:
+# Kubernetes replaces the ENTRYPOINT with the pod `command`.
 # Line 1 of bash.bashrc, above its `$PS1` return: a `bash -c` with no SHLVL and
 # a socket on stdin, which is how Claude Code's Bash tool runs, takes bash's
 # rshd path, reads only bash.bashrc and skips BASH_ENV. The perl line fails
 # the build if that shell misses the setup.
-COPY docker/codeartifact/codeartifact-env.sh /etc/codeartifact-env.sh
-RUN printf '%s\n' '. /etc/codeartifact-env.sh' \
-        '[ -r /etc/sccache-env.sh ] && . /etc/sccache-env.sh' > /etc/sandbox-env.sh \
+RUN install -d -m 0755 /etc/sandbox-env.d \
+    && printf '%s\n' '_sandbox_env() { :; }' \
+        'for _sandbox_env_f in /etc/sandbox-env.d/*.sh; do' \
+        '  [ -r "$_sandbox_env_f" ] && . "$_sandbox_env_f"' \
+        'done' \
+        'unset _sandbox_env_f' > /etc/sandbox-env.sh \
     && sed -i '1i . /etc/sandbox-env.sh' /etc/bash.bashrc \
-    && perl -MSocket -e 'socketpair(my $s, my $p, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die; open(STDIN, "<&", $s) or die; delete $ENV{SHLVL}; exec "bash", "-c", "type -t _codeartifact_env"'
+    && perl -MSocket -e 'socketpair(my $s, my $p, AF_UNIX, SOCK_STREAM, PF_UNSPEC) or die; open(STDIN, "<&", $s) or die; delete $ENV{SHLVL}; exec "bash", "-c", "type -t _sandbox_env"'
 ENV BASH_ENV=/etc/sandbox-env.sh
 
 # kubectl — pinned. Built with Go 1.24+, which clears the critical go/stdlib
@@ -321,7 +324,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no
 # mold takes over /usr/bin/ld — no cargo config, RUSTFLAGS or linker-driver
 # flag, and nothing to undo for a project that wants its own linker.
 #
-# sccache is inert until /etc/sccache-env.sh finds SCCACHE_S3_BUCKET and a
+# sccache is inert until sccache-env.sh finds SCCACHE_S3_BUCKET and a
 # bucket it can reach, so this layer is safe in local and docker-mode sandboxes
 # that have neither.
 #
@@ -345,7 +348,7 @@ RUN MOLD_VERSION="${MOLD_VERSION}" bash /tmp/install-mold.sh \
         | tar -xz -C /usr/local/bin --strip-components=1 --no-anchored sccache \
     && chmod +x /usr/local/bin/sccache \
     && sccache --version
-COPY docker/sccache/sccache-env.sh /etc/sccache-env.sh
+COPY docker/sccache/sccache-env.sh /etc/sandbox-env.d/sccache-env.sh
 
 # Install Bun (also exposed as /usr/local/bin/bun and /usr/local/bin/bunx)
 ARG BUN_VERSION=1.4.4

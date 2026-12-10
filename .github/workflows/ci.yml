@@ -249,7 +249,6 @@ jobs:
               - 'docker/playwright-cli.sh'
               - 'docker/playwright-consumers.json'
               - 'docker/cli-versions.env'
-              - 'docker/codeartifact/**'
               - 'docker/sccache/**'
               - 'docker/claude-code/**'
               - '.github/scripts/install-mold.sh'
@@ -1491,9 +1490,6 @@ jobs:
         run: |
           sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
           df -h /
-
-      - name: Test codeartifact-env.sh
-        run: bash docker/codeartifact/test.sh
 
       - name: Test sccache-env.sh
         run: bash docker/sccache/test.sh

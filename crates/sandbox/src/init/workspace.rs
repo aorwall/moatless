@@ -258,8 +258,8 @@ pub async fn run_setup_command(config: &Config, cmd: &str) -> Result<(), String>
     }
 
     info!(command = %cmd, "Running setup command");
-    // bash, not `sh`: dash never reads the image's `BASH_ENV`, which exports
-    // the `CodeArtifact` token a setup `bun install` needs.
+    // bash, not `sh`: dash never reads the image's `BASH_ENV`, which runs the
+    // per-shell setup, such as a registry token a setup `bun install` needs.
     let output = Command::new("bash")
         .args(["-c", cmd])
         .current_dir(&config.repo_dir)
