@@ -44,6 +44,25 @@ impl ExternalOrigin<'_> {
     }
 }
 
+/// The longest task id: the Kubernetes label value limit.
+pub const TASK_ID_MAX_LEN: usize = 63;
+
+/// Whether `id` is a task id: groups of lowercase ASCII letters and digits
+/// joined by single `-`, at most [`TASK_ID_MAX_LEN`] long.
+///
+/// A task id goes verbatim into a node path, an S3 policy resource and a
+/// preview hostname split on `--`, and Kubernetes names fold its case. A `/`,
+/// `*`, `--` or capital in one reaches another task's resources.
+pub fn is_valid_task_id(id: &str) -> bool {
+    id.len() <= TASK_ID_MAX_LEN
+        && id.split('-').all(|group| {
+            !group.is_empty()
+                && group
+                    .bytes()
+                    .all(|byte| byte.is_ascii_lowercase() || byte.is_ascii_digit())
+        })
+}
+
 /// Directive carried from a task-creation site to record a `related_to`
 /// relation immediately after the new task is inserted.
 ///
@@ -128,6 +147,36 @@ pub struct TaskTurnEventPayload {
 mod tests {
     use super::*;
     use crate::event::SubType;
+
+    #[test]
+    fn a_uuid_and_a_dashed_name_are_task_ids() {
+        assert!(is_valid_task_id("55aea721-c90c-4663-9978-5eccd49a5323"));
+        assert!(is_valid_task_id("task-1"));
+        assert!(is_valid_task_id(&"a".repeat(TASK_ID_MAX_LEN)));
+    }
+
+    #[test]
+    fn an_id_that_reaches_another_resource_is_refused() {
+        for id in [
+            "",
+            "../other",
+            "a/b",
+            "a.b",
+            "task-*",
+            "a?b",
+            "task--3000",
+            "-task",
+            "task-",
+            "Task-1",
+            "55AEA721-C90C-4663-9978-5ECCD49A5323",
+            "t_1",
+            "t 1",
+            "tåsk",
+        ] {
+            assert!(!is_valid_task_id(id), "{id:?} was accepted");
+        }
+        assert!(!is_valid_task_id(&"a".repeat(TASK_ID_MAX_LEN + 1)));
+    }
 
     #[test]
     fn task_sub_type_metadata_updated() {

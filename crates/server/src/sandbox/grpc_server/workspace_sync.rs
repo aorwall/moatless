@@ -241,6 +241,7 @@ pub(super) async fn get_workspace_repository_access(
         .await
         .map_err(|error| match error {
             GrantError::Sts(_) => Status::internal("Failed to grant workspace repository access"),
+            GrantError::InvalidTaskId(_) => Status::invalid_argument(error.to_string()),
         })?;
 
     info!(

@@ -897,6 +897,22 @@ async fn insert_task_refuses_a_task_with_no_workspace(pool: PgPool) {
     );
 }
 
+/// Migration `0295_task_id_format` holds a writer that skips
+/// `TaskCreationService` to `moatless_types::task::is_valid_task_id`.
+#[sqlx::test]
+async fn the_database_refuses_a_malformed_task_id(pool: PgPool) {
+    let user = "user-1";
+    seed_repo(&pool, "repo-1", user).await;
+
+    let error = seed_task(&pool, &make_task_row("../other", user))
+        .await
+        .expect_err("a malformed task id is refused");
+    assert!(
+        error.to_string().contains("tasks_task_id_format"),
+        "unexpected error: {error}"
+    );
+}
+
 #[sqlx::test]
 async fn insert_task_persists_the_workspace_it_was_given(pool: PgPool) {
     let user = "user-1";

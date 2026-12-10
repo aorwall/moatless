@@ -330,6 +330,7 @@ pub async fn workspace_repository_access_handler(
             GrantError::Sts(_) => {
                 SandboxError::Internal("Failed to grant workspace repository access".into())
             }
+            GrantError::InvalidTaskId(_) => SandboxError::BadRequest(error.to_string()),
         })?;
 
     info!(task_id = %task_id, expires_at = %grant.expires_at, "Granted workspace repository access");

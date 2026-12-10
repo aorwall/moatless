@@ -19,6 +19,9 @@ pub(super) async fn enforce_preview_access(
     let Some(task_id) = extract_task_id_from_hostname(host) else {
         return Ok(());
     };
+    if !moatless_types::task::is_valid_task_id(task_id) {
+        return Err(AuthError::Forbidden);
+    }
     if preview_access.may_access_task(task_id, scope_ctx).await {
         Ok(())
     } else {
@@ -26,20 +29,14 @@ pub(super) async fn enforce_preview_access(
     }
 }
 
-/// Extract task ID from a preview hostname.
+/// The task id in a `{task_id}--{port}.{proxy_domain}` host, or `None` when the
+/// host is not a preview host.
 ///
-/// Format: `{task_id}--{port}.{proxy_domain}`
+/// Splits on the last `--`, as the pod's `preview_proxy::upstream_port` does:
+/// the two must name the same task.
 fn extract_task_id_from_hostname(host: &str) -> Option<&str> {
     let first_segment = host.split('.').next()?;
-    if !first_segment.contains("--") {
-        return None;
-    }
-    let task_id = first_segment.split("--").next()?;
-    if task_id.is_empty() {
-        None
-    } else {
-        Some(task_id)
-    }
+    first_segment.rsplit_once("--").map(|(task_id, _)| task_id)
 }
 
 #[cfg(test)]
@@ -100,6 +97,22 @@ mod tests {
         .await;
         assert!(result.is_ok());
         assert_eq!(access.calls.load(Ordering::SeqCst), 1);
+    }
+
+    /// A malformed task id in a preview host would make this gate and the pod's
+    /// proxy disagree on the task, so it is refused without a lookup.
+    #[tokio::test]
+    async fn preview_host_with_a_malformed_task_id_is_refused_without_a_lookup() {
+        for host in [
+            "--3000.preview.example.com",
+            "a--b--3000.preview.example.com",
+            "Task-1--3000.preview.example.com",
+        ] {
+            let access = FakePreviewAccess::new(true);
+            let result = enforce_preview_access(&access, &scope_ctx(), Some(host)).await;
+            assert!(matches!(result, Err(AuthError::Forbidden)), "{host} passed");
+            assert_eq!(access.calls.load(Ordering::SeqCst), 0);
+        }
     }
 
     #[tokio::test]

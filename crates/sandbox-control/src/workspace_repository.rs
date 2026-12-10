@@ -57,6 +57,9 @@ impl RepositoryGrant {
 pub enum GrantError {
     #[error("assuming the workspace repository role failed")]
     Sts(#[source] moatless_s3::S3Error),
+    /// The id would widen the session policy past one task's prefix.
+    #[error("{0:?} is not a task id")]
+    InvalidTaskId(String),
 }
 
 /// Mints per-task access to the workspace repositories in one bucket.
@@ -110,6 +113,11 @@ impl WorkspaceRepositoryAccess {
         task_id: &str,
         source_task_id: Option<&str>,
     ) -> Result<RepositoryGrant, GrantError> {
+        for id in std::iter::once(task_id).chain(source_task_id) {
+            if !moatless_types::task::is_valid_task_id(id) {
+                return Err(GrantError::InvalidTaskId(id.to_string()));
+            }
+        }
         let prefix = self.prefix_for(task_id);
         let source = source_task_id.map(|source_task_id| SourceRepository {
             prefix: self.prefix_for(source_task_id),

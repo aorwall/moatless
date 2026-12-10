@@ -326,10 +326,15 @@ impl TaskCreationService {
         EvFut: Future<Output = serde_json::Value> + Send,
         MsgFut: Future<Output = Result<(), MessageError>> + Send,
     {
-        let task_id = req
-            .task_id
-            .take()
-            .unwrap_or_else(|| uuid::Uuid::new_v4().to_string());
+        let task_id = match req.task_id.take() {
+            Some(id) if !moatless_types::task::is_valid_task_id(&id) => {
+                return Err(TaskCreationError::BadRequest(
+                    "task id must be lowercase letters and digits joined by single '-', at most 63 characters".to_string(),
+                ));
+            }
+            Some(id) => id,
+            None => uuid::Uuid::new_v4().to_string(),
+        };
         let titles_enabled = self.titles.as_ref().is_some_and(|titles| titles.enabled());
         name_without_titles(&mut req, titles_enabled);
         if req.sandbox_id.is_none() && req.checkout_mode.is_some() {

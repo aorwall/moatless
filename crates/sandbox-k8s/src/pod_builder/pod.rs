@@ -28,6 +28,10 @@ pub fn build_pod(
     pvc_name: Option<&str>,
     tokens: Option<SandboxAuthTokens<'_>>,
 ) -> Result<Pod, String> {
+    // The id names a node `hostPath`, labels and resource names below.
+    if !moatless_types::task::is_valid_task_id(task_id) {
+        return Err(format!("{task_id:?} is not a task id"));
+    }
     validate_compute_mode(config, plan, pvc_name)?;
     validate_service_account(config, plan)?;
     validate_zone(config, plan)?;

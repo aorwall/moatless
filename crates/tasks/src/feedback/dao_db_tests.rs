@@ -141,23 +141,23 @@ async fn insert_and_find_round_trips(pool: PgPool) {
 async fn list_for_task_filters_and_orders(pool: PgPool) {
     let dao = PgFeedbackDao(pool);
 
-    let mut a1 = sample("fb-a1", "task-A", "task");
+    let mut a1 = sample("fb-a1", "task-x", "task");
     a1.created_at = Utc::now() - chrono::Duration::seconds(60);
     dao.insert(&a1).await.unwrap();
 
-    let mut a2 = sample("fb-a2", "task-A", "message");
+    let mut a2 = sample("fb-a2", "task-x", "message");
     a2.message_uuid = Some("msg-1".to_string());
     dao.insert(&a2).await.unwrap();
 
-    let b1 = sample("fb-b1", "task-B", "task");
+    let b1 = sample("fb-b1", "task-y", "task");
     dao.insert(&b1).await.unwrap();
 
-    let listed = dao.list_for_task("task-A").await.unwrap();
+    let listed = dao.list_for_task("task-x").await.unwrap();
     assert_eq!(listed.len(), 2);
     assert_eq!(listed[0].feedback_id, "fb-a1");
     assert_eq!(listed[1].feedback_id, "fb-a2");
 
-    let other = dao.list_for_task("task-B").await.unwrap();
+    let other = dao.list_for_task("task-y").await.unwrap();
     assert_eq!(other.len(), 1);
     assert_eq!(other[0].feedback_id, "fb-b1");
 }
@@ -218,12 +218,12 @@ async fn update_status_is_none_for_an_unknown_id(pool: PgPool) {
 
 #[sqlx::test]
 async fn list_filters_by_status(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
-    dao.insert(&sample("fb-open", "task-A", "task"))
+    dao.insert(&sample("fb-open", "task-x", "task"))
         .await
         .unwrap();
-    dao.insert(&sample("fb-fixed", "task-A", "task"))
+    dao.insert(&sample("fb-fixed", "task-x", "task"))
         .await
         .unwrap();
     dao.update_status("fb-fixed", "fixed", None, "reader-1")
@@ -263,13 +263,13 @@ async fn metadata_round_trips(pool: PgPool) {
 
 #[sqlx::test]
 async fn list_returns_newest_first_with_task_context(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", Some("ws-a")).await;
+    seed_task(&pool, "task-x", "repo-a", Some("ws-a")).await;
     let dao = PgFeedbackDao(pool);
 
-    let mut older = sample("fb-old", "task-A", "task");
+    let mut older = sample("fb-old", "task-x", "task");
     older.created_at = Utc::now() - chrono::Duration::seconds(60);
     dao.insert(&older).await.unwrap();
-    dao.insert(&sample("fb-new", "task-A", "task"))
+    dao.insert(&sample("fb-new", "task-x", "task"))
         .await
         .unwrap();
 
@@ -283,16 +283,16 @@ async fn list_returns_newest_first_with_task_context(pool: PgPool) {
     // for the handler to resolve via `RepositoryReader`.
     assert_eq!(items[0].repository_name, None);
     assert_eq!(items[0].workspace_id.as_deref(), Some("ws-a"));
-    assert_eq!(items[0].task_title, "Test task task-A");
+    assert_eq!(items[0].task_title, "Test task task-x");
 }
 
 #[sqlx::test]
 async fn list_filters_by_workspace_repository_and_task(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", Some("ws-a")).await;
-    seed_task(&pool, "task-B", "repo-b", Some("ws-b")).await;
+    seed_task(&pool, "task-x", "repo-a", Some("ws-a")).await;
+    seed_task(&pool, "task-y", "repo-b", Some("ws-b")).await;
     let dao = PgFeedbackDao(pool);
-    dao.insert(&sample("fb-a", "task-A", "task")).await.unwrap();
-    dao.insert(&sample("fb-b", "task-B", "task")).await.unwrap();
+    dao.insert(&sample("fb-a", "task-x", "task")).await.unwrap();
+    dao.insert(&sample("fb-b", "task-y", "task")).await.unwrap();
 
     let by_workspace = FeedbackFilter {
         workspace_id: Some("ws-a".to_string()),
@@ -310,7 +310,7 @@ async fn list_filters_by_workspace_repository_and_task(pool: PgPool) {
     assert_eq!(items[0].feedback.feedback_id, "fb-b");
 
     let by_task = FeedbackFilter {
-        task_id: Some("task-A".to_string()),
+        task_id: Some("task-x".to_string()),
         ..filter()
     };
     let (items, _) = dao.list(&by_task).await.unwrap();
@@ -319,17 +319,17 @@ async fn list_filters_by_workspace_repository_and_task(pool: PgPool) {
 
 #[sqlx::test]
 async fn list_filters_by_source_surface_category_submitter_and_age(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
 
-    let mut agent = sample("fb-agent", "task-A", "message");
+    let mut agent = sample("fb-agent", "task-x", "message");
     agent.source = "agent".to_string();
     agent.message_uuid = Some("msg-1".to_string());
     agent.created_by = "user-2".to_string();
     agent.created_at = Utc::now() - chrono::Duration::days(30);
     agent.category = Some("environment".to_string());
     dao.insert(&agent).await.unwrap();
-    dao.insert(&sample("fb-user", "task-A", "task"))
+    dao.insert(&sample("fb-user", "task-x", "task"))
         .await
         .unwrap();
 
@@ -376,9 +376,9 @@ async fn list_filters_by_source_surface_category_submitter_and_age(pool: PgPool)
 /// must not count it either — a total that outruns the page leaks existence.
 #[sqlx::test]
 async fn list_hides_feedback_on_tasks_the_caller_cannot_read(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
-    dao.insert(&sample("fb-a", "task-A", "task")).await.unwrap();
+    dao.insert(&sample("fb-a", "task-x", "task")).await.unwrap();
 
     let stranger = FeedbackFilter {
         scope: user_scope("user-other"),
@@ -394,11 +394,11 @@ async fn list_hides_feedback_on_tasks_the_caller_cannot_read(pool: PgPool) {
 /// still hides them.
 #[sqlx::test]
 async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
     dao.insert(&Feedback {
         label: StoredLabel::of(&Isolation::Trusted, None),
-        ..sample("fb-a", "task-A", "task")
+        ..sample("fb-a", "task-x", "task")
     })
     .await
     .unwrap();
@@ -426,11 +426,11 @@ async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPoo
 /// granting it, so a Sandbox under it still lists only its audience.
 #[sqlx::test]
 async fn open_access_lists_only_the_owners_feedback(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
     dao.insert(&Feedback {
         label: StoredLabel::of(&Isolation::Trusted, None),
-        ..sample("fb-a", "task-A", "task")
+        ..sample("fb-a", "task-x", "task")
     })
     .await
     .unwrap();
@@ -462,10 +462,10 @@ async fn open_access_lists_only_the_owners_feedback(pool: PgPool) {
 /// reports it rather than coming back as zero.
 #[sqlx::test]
 async fn list_pages_without_losing_the_total(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
     for i in 0..3 {
-        let mut row = sample(&format!("fb-{i}"), "task-A", "task");
+        let mut row = sample(&format!("fb-{i}"), "task-x", "task");
         row.created_at = Utc::now() - chrono::Duration::seconds(i);
         dao.insert(&row).await.unwrap();
     }
@@ -490,13 +490,13 @@ async fn list_pages_without_losing_the_total(pool: PgPool) {
 
 #[sqlx::test]
 async fn latest_activity_prefers_the_latest_tool_call(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
-    seed_message(&pool, "task-A", "msg-1").await;
-    seed_activity(&pool, "task-A", 1, "msg-1", Some("tool-1")).await;
-    seed_activity(&pool, "task-A", 2, "msg-1", Some("tool-2")).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_message(&pool, "task-x", "msg-1").await;
+    seed_activity(&pool, "task-x", 1, "msg-1", Some("tool-1")).await;
+    seed_activity(&pool, "task-x", 2, "msg-1", Some("tool-2")).await;
     let dao = PgFeedbackDao(pool);
 
-    let found = dao.latest_activity("task-A").await.unwrap().unwrap();
+    let found = dao.latest_activity("task-x").await.unwrap().unwrap();
     assert_eq!(
         found.message_uuid,
         message_fixtures::seeded_uuid("msg-1").to_string()
@@ -506,12 +506,12 @@ async fn latest_activity_prefers_the_latest_tool_call(pool: PgPool) {
 
 #[sqlx::test]
 async fn latest_activity_falls_back_to_the_latest_message_with_no_tool_call(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
-    seed_message(&pool, "task-A", "msg-1").await;
-    seed_message(&pool, "task-A", "msg-2").await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_message(&pool, "task-x", "msg-1").await;
+    seed_message(&pool, "task-x", "msg-2").await;
     let dao = PgFeedbackDao(pool);
 
-    let found = dao.latest_activity("task-A").await.unwrap().unwrap();
+    let found = dao.latest_activity("task-x").await.unwrap().unwrap();
     assert_eq!(
         found.message_uuid,
         message_fixtures::seeded_uuid("msg-2").to_string()
@@ -521,10 +521,10 @@ async fn latest_activity_falls_back_to_the_latest_message_with_no_tool_call(pool
 
 #[sqlx::test]
 async fn latest_activity_is_none_for_a_task_with_no_messages(pool: PgPool) {
-    seed_task(&pool, "task-A", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
 
-    assert!(dao.latest_activity("task-A").await.unwrap().is_none());
+    assert!(dao.latest_activity("task-x").await.unwrap().is_none());
 }
 
 /// The owner's enforced Sandbox, isolated as `isolation` and reaching `task-a`.

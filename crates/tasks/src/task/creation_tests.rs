@@ -735,6 +735,23 @@ async fn a_supplied_task_id_is_used_verbatim() {
     assert_eq!(outcome.task.task_id, "3f1c9d42-0a7e-4b19-8c55-11d2ab6e7f30");
 }
 
+/// `is_valid_task_id` owns the format; a mock with no expectations panics on
+/// any write or start.
+#[tokio::test]
+async fn a_malformed_supplied_task_id_is_refused_before_any_write() {
+    let svc = service(
+        MockTaskDao::new(),
+        MockStarter::new(),
+        joiner_never(),
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut req = sample_request();
+    req.task_id = Some("../other".into());
+    let result = svc.create(req, empty_payload, no_message).await;
+    assert!(matches!(result, Err(TaskCreationError::BadRequest(_))));
+}
+
 /// A Thread created without a first message is a Task nobody has spoken to
 /// yet. Provisioning it would burn a Sandbox on a Thread that may never be
 /// used.
