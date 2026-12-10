@@ -24,4 +24,8 @@ export const TaskSubType = {
   artifact_shown: 'artifact_shown',
   secret_requested: 'secret_requested',
   secret_request_answered: 'secret_request_answered',
+  task_requested: 'task_requested',
+  task_request_answered: 'task_request_answered',
+  answer_held: 'answer_held',
+  answer_released: 'answer_released',
 } as const;

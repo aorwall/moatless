@@ -519,6 +519,18 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | A Task read logs no Task it would hide | `moatless_core::clearance::log_unreached` covers writes only: a Task read past the reach is narrowed in SQL by `isolation_filter` once enforced, and while the gate only logs no read site reports the Tasks that filter would drop | Before the data gate enforces. Then have the Task queries return the isolation's verdict per row, or log from `isolation_filter`'s complement |
 | A failed ancestor lookup answers a child's post with `NotFound` | `crates/tasks/src/task/operations.rs::posting_scope` leaves the reach unwidened when `created_sandbox` errors or times out, so once the data gate enforces, `send_user_message` reports the parent as missing rather than a retryable error | Before the data gate enforces, if children report spurious `NotFound`s to their parents. Then carry the lookup's failure out of `posting_scope` and map it to a retryable `MessageError` |
 
+## Task requests
+
+`crates/tasks/src/task_request/` lets a Task ask a person for a Task in another Workspace; the approver's T3 card creates it as the approver, and each of its answers is held for release.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Sealed Task cannot request a Task | `TaskRequests::request` refuses a requester whose stored access is sealed, since a released answer would carry the requested Workspace's data into a Sealed Task's thread on another profile | When a Sealed Task needs another Workspace's answer. Then label a released answer with the requested Task's profile, as `StoredLabel` does for records |
+| A request is answered only in T3 | `ThreadCommandSink::answer_task_request` and `release_held_answer` are the only answer paths; there is no REST route, so the CLI and Slack cannot approve or release | When someone has to approve away from T3. Then add person-only routes that refuse a Sandbox token, as `TaskRequests::readable_request` does |
+| A re-request starts a new Task | `TaskRequests::begin_approval` always creates a Task, so asking again after the link closed loses the earlier Task's context | When requesters re-ask about the same investigation. Then offer reopening the last Task the requester's earlier request created, in the card |
+| The requested Task's reach is not linked to the requester | The approval records `task_requests.target_task_id` but no `task_relations` row, so `moat tasks children` and the data gate's reach do not see the pair | When a person needs to find the requested Task from the requester's thread other than through its card and notices |
+| A requested Task's answers are held only while the link is open | `TaskRequests::hold_answer` holds nothing for a Task whose link has ended or expired, and nothing reaches the requester then anyway; an answer the approver writes in the Task's own thread after that is the approver's to pass on | When a requester needs a late answer. Then let a person release a turn from the Task's thread by hand |
+
 ## Sandbox token scope
 
 `crates/server/src/sandbox_listener.rs::refused_route` refuses a task token, on either port, every route `sandbox_routes::ROUTES` has no entry for or names `Operation::Credential`. Every other route runs under the driver's access control.

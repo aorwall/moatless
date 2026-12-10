@@ -1129,6 +1129,27 @@ pub trait ThreadCommandSink: Send + Sync {
         viewer: &ScopeContext,
         reference: ThreadIssueRef,
     ) -> Result<(), CommandRefusal>;
+
+    /// Approve or decline the task request `request_id` on the Thread
+    /// `requester_task_id`. An approval creates the requested Task as the
+    /// viewer, so it meets the viewer's own access to its Workspace.
+    async fn answer_task_request(
+        &self,
+        viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: uuid::Uuid,
+        approve: bool,
+    ) -> Result<(), CommandRefusal>;
+
+    /// Release or withhold the answer `answer_id` held on the Thread
+    /// `task_id` for the Task whose request created it.
+    async fn release_held_answer(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        answer_id: uuid::Uuid,
+        release: moatless_tasks::task_request::service::Release,
+    ) -> Result<(), CommandRefusal>;
 }
 
 /// Linear issues, read and written for a person through this deployment's

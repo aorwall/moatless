@@ -86,6 +86,65 @@ async fn an_approval_with_no_sandbox_to_take_it_is_refused() {
     assert!(calls.is_empty());
 }
 
+fn approval_respond(request_id: &str, decision: &str) -> Value {
+    json!({
+        "type": "thread.approval.respond",
+        "commandId": "cmd-1",
+        "threadId": "task-1",
+        "requestId": request_id,
+        "decision": decision,
+        "createdAt": "2026-07-01T09:00:00.000Z"
+    })
+}
+
+/// The server, not a running agent, takes a task request's answer, so none
+/// needs a Sandbox up.
+#[tokio::test]
+async fn a_task_request_answer_reaches_the_sink_without_a_sandbox() {
+    let id = Uuid::new_v4();
+    for (decision, approve) in [("accept", true), ("decline", false)] {
+        let (result, calls) = run(approval_respond(&format!("task-request:{id}"), decision)).await;
+        assert!(result.is_ok(), "{decision}");
+        assert_eq!(
+            calls,
+            [Call::AnswerTaskRequest {
+                task_id: "task-1".to_string(),
+                request_id: id,
+                approve,
+            }]
+        );
+    }
+}
+
+#[tokio::test]
+async fn each_held_answer_decision_is_its_release() {
+    use moatless_tasks::task_request::service::Release;
+    let id = Uuid::new_v4();
+    for (decision, release) in [
+        ("accept", Release::Send),
+        ("decline", Release::Withhold),
+        ("cancel", Release::WithholdAndEnd),
+    ] {
+        let (result, calls) = run(approval_respond(&format!("held-answer:{id}"), decision)).await;
+        assert!(result.is_ok(), "{decision}");
+        assert_eq!(
+            calls,
+            [Call::ReleaseHeldAnswer {
+                task_id: "task-1".to_string(),
+                answer_id: id,
+                release,
+            }]
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_task_request_answer_with_a_malformed_id_is_refused() {
+    let (result, calls) = run(approval_respond("task-request:not-a-uuid", "accept")).await;
+    assert!(matches!(result, Err(CommandRefusal::Rejected { .. })));
+    assert!(calls.is_empty());
+}
+
 #[tokio::test]
 async fn every_unsupported_command_is_refused_without_a_write() {
     for tag in [

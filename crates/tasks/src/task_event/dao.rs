@@ -224,3 +224,31 @@ pub(crate) async fn insert_in(
     .rows_affected();
     Ok(inserted > 0)
 }
+
+/// A `task` event on `task_id`, in its latest turn, for a caller that inserts
+/// it with [`insert_in`] and projects it in the same transaction.
+pub(crate) async fn latest_turn_event(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+    event_id: String,
+    sub_type: moatless_types::task::TaskSubType,
+    payload: &impl serde::Serialize,
+) -> Result<InsertTaskEvent, sqlx::Error> {
+    let payload = serde_json::to_value(payload).map_err(|e| sqlx::Error::Encode(Box::new(e)))?;
+    let turn_number: Option<i32> =
+        sqlx::query_scalar("SELECT MAX(turn_number) FROM task_turns WHERE task_id = $1")
+            .bind(task_id)
+            .fetch_one(&mut *tx)
+            .await?;
+    Ok(InsertTaskEvent {
+        event_id,
+        task_id: task_id.to_string(),
+        event_type: moatless_types::event::EventType::Task.as_str().to_string(),
+        sub_type: sub_type.as_str().to_string(),
+        is_error: false,
+        agent_profile: None,
+        turn_number,
+        payload,
+        timestamp: Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
+    })
+}

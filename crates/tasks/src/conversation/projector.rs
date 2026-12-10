@@ -21,7 +21,8 @@ use crate::message::models::MessageType;
 use crate::task_event::models::InsertTaskEvent;
 use crate::trajectory::models::{LineProjection, NewEvent, TrajectorySession};
 use moatless_types::activity::{
-    ApprovalRequested, ApprovalResolved, ArtifactShown, SecretRequestAnswered, SecretRequested,
+    AnswerHeld, AnswerReleased, ApprovalRequested, ApprovalResolved, ArtifactShown,
+    SecretRequestAnswered, SecretRequested, TaskRequestAnswered, TaskRequested,
 };
 use moatless_types::event::EventType;
 use moatless_types::sandbox::SandboxStatus;
@@ -447,6 +448,18 @@ impl Projector {
                     let row = secret_request_answered(&name, task_id, &answered);
                     dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
                 }
+                Ok(
+                    sub_type @ (TaskSubType::TaskRequested
+                    | TaskSubType::TaskRequestAnswered
+                    | TaskSubType::AnswerHeld
+                    | TaskSubType::AnswerReleased),
+                ) => {
+                    let Some(row) = task_request_row(sub_type, &name, task_id, event.payload)
+                    else {
+                        return Ok(());
+                    };
+                    dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
+                }
                 Ok(TaskSubType::BindingReplySent) => {
                     let Some(reply) = super::payload::BindingReply::of(event.payload) else {
                         return Ok(());
@@ -710,6 +723,60 @@ fn secret_request_answered(
     }
 }
 
+/// A task request's or held answer's card row, which happened on no Message.
+/// `None` for a payload that does not decode, or another sub-type.
+fn task_request_row(
+    sub_type: TaskSubType,
+    event_id: &str,
+    task_id: &str,
+    payload: &Value,
+) -> Option<ActivityRow> {
+    let (kind, summary) = match sub_type {
+        TaskSubType::TaskRequested => {
+            let asked: TaskRequested = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::TaskRequested,
+                format!("Task requested in {}", asked.workspace),
+            )
+        }
+        TaskSubType::TaskRequestAnswered => {
+            let answered: TaskRequestAnswered = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::TaskRequestAnswered,
+                format!("Task request {}", answered.outcome),
+            )
+        }
+        TaskSubType::AnswerHeld => {
+            serde_json::from_value::<AnswerHeld>(payload.clone()).ok()?;
+            (
+                ActivityKind::AnswerHeld,
+                "Answer held for release".to_string(),
+            )
+        }
+        TaskSubType::AnswerReleased => {
+            let released: AnswerReleased = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::AnswerReleased,
+                format!("Answer {}", released.outcome),
+            )
+        }
+        _ => return None,
+    };
+    Some(ActivityRow {
+        activity_id: event_id.to_string(),
+        task_id: task_id.to_string(),
+        ordinal: 0,
+        message_uuid: None,
+        parent_uuid: None,
+        kind,
+        status: ActivityStatus::Completed,
+        tool_use_id: None,
+        summary,
+        payload: payload.clone(),
+        is_error: false,
+    })
+}
+
 /// The skills an assistant line's `Skill` calls load, for the Task's
 /// `skill-<name>` tags.
 fn skills_in(blocks: &Value) -> Vec<String> {
@@ -808,6 +875,10 @@ fn projects(event_type: &str, sub_type: &str) -> bool {
                 | "artifact_shown"
                 | "secret_requested"
                 | "secret_request_answered"
+                | "task_requested"
+                | "task_request_answered"
+                | "answer_held"
+                | "answer_released"
         ) | (
             "agent",
             "completed"

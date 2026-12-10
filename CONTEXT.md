@@ -809,6 +809,21 @@ with the Task. Every Task secret also goes when the Task settles, is closed or
 is deleted, and a reopen does not restore it. Each use and removal is audited.
 _Avoid_: calling it a user secret scoped to a Task; it has no owner.
 
+**Task request**:
+A Task's ask, made with `moat tasks request`, for a person to start a Task in
+another Workspace, typically a production one its own Task access cannot reach.
+A person who can read the requesting Task approves it in a card on its thread,
+which creates the requested Task as that person, with no parent, so it meets
+the approver's access to the Workspace. The approval opens a **link** for
+follow-ups (`moat tasks ask`). The link ends after 8 hours, when the requester
+settles or closes, or when a person ends it. A Sealed Task cannot make a request
+(`crates/tasks/src/task_request/`).
+_Avoid_: calling the requested Task a child; it has no parent.
+
+**Held answer**:
+A requested Task's answer to one Turn, held while the link is open until a
+person releases it to the requesting Task, as data, or withholds it.
+
 **Task access**:
 What one task may do, as a value `moatless_access::decide` reads: each gate
 maps a request to an **Operation** and asks it. Task creation compiles it

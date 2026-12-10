@@ -17,7 +17,8 @@ macro_rules! known_kinds {
           'sandbox_error', 'user_input_requested', 'user_input_resolved', \
           'plan_updated', 'context_window_updated', 'agent_switched', \
           'compaction', 'artifact_shown', 'secret_requested', 'secret_request_answered', \
-          'approval_requested', 'approval_resolved')"
+          'approval_requested', 'approval_resolved', 'task_requested', \
+          'task_request_answered', 'answer_held', 'answer_released')"
     };
 }
 

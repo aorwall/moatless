@@ -9,6 +9,16 @@ use crate::agent::catalog;
 /// of these happens.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Call {
+    AnswerTaskRequest {
+        task_id: String,
+        request_id: Uuid,
+        approve: bool,
+    },
+    ReleaseHeldAnswer {
+        task_id: String,
+        answer_id: Uuid,
+        release: moatless_tasks::task_request::service::Release,
+    },
     RegenerateTitle {
         task_id: String,
     },
@@ -579,6 +589,34 @@ impl ThreadCommandSink for RecordingSink {
         reference: ThreadIssueRef,
     ) -> Result<(), CommandRefusal> {
         self.0.lock().unwrap().push(issue_call(reference, false));
+        Ok(())
+    }
+    async fn answer_task_request(
+        &self,
+        _viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: Uuid,
+        approve: bool,
+    ) -> Result<(), CommandRefusal> {
+        self.0.lock().unwrap().push(Call::AnswerTaskRequest {
+            task_id: requester_task_id.to_string(),
+            request_id,
+            approve,
+        });
+        Ok(())
+    }
+    async fn release_held_answer(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+        answer_id: Uuid,
+        release: moatless_tasks::task_request::service::Release,
+    ) -> Result<(), CommandRefusal> {
+        self.0.lock().unwrap().push(Call::ReleaseHeldAnswer {
+            task_id: task_id.to_string(),
+            answer_id,
+            release,
+        });
         Ok(())
     }
     async fn change_queue(

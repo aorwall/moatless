@@ -1,14 +1,12 @@
 //! Secret request persistence: the two task events and their activities.
 //! Callers check Task access first; neither event carries a scope column.
 
-use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::conversation::projector::Projector;
-use crate::task_event::models::InsertTaskEvent;
+use crate::task_event::dao::latest_turn_event;
 use moatless_core::db::DbPool;
 use moatless_types::activity::{ActivityKind, SecretRequestAnswered, SecretRequested};
-use moatless_types::event::EventType;
 use moatless_types::task::TaskSubType;
 
 /// Store `asked` as its task event and project its activity, in one
@@ -19,12 +17,12 @@ pub(crate) async fn create(
     asked: &SecretRequested,
 ) -> Result<(), sqlx::Error> {
     let mut tx = db.begin().await?;
-    let event = event(
+    let event = latest_turn_event(
         &mut tx,
         task_id,
         asked.request_id.clone(),
         TaskSubType::SecretRequested,
-        payload(asked)?,
+        asked,
     )
     .await?;
     crate::task_event::dao::insert_in(&mut tx, &event).await?;
@@ -69,12 +67,12 @@ pub(crate) async fn record_answer(
     answered: &SecretRequestAnswered,
 ) -> Result<bool, sqlx::Error> {
     let mut tx = db.begin().await?;
-    let event = event(
+    let event = latest_turn_event(
         &mut tx,
         task_id,
         answered_event_id(&answered.request_id),
         TaskSubType::SecretRequestAnswered,
-        payload(answered)?,
+        answered,
     )
     .await?;
     if !crate::task_event::dao::insert_in(&mut tx, &event).await? {
@@ -85,37 +83,7 @@ pub(crate) async fn record_answer(
     Ok(true)
 }
 
-fn payload(value: &impl serde::Serialize) -> Result<serde_json::Value, sqlx::Error> {
-    serde_json::to_value(value).map_err(|e| sqlx::Error::Encode(Box::new(e)))
-}
-
 fn answered_event_id(request_id: &str) -> String {
     let name = format!("secret_request_answered:{request_id}");
     Uuid::new_v5(&Uuid::NAMESPACE_OID, name.as_bytes()).to_string()
-}
-
-/// A task event in the Task's latest turn.
-async fn event(
-    tx: &mut PgConnection,
-    task_id: &str,
-    event_id: String,
-    sub_type: TaskSubType,
-    payload: serde_json::Value,
-) -> Result<InsertTaskEvent, sqlx::Error> {
-    let turn_number: Option<i32> =
-        sqlx::query_scalar("SELECT MAX(turn_number) FROM task_turns WHERE task_id = $1")
-            .bind(task_id)
-            .fetch_one(&mut *tx)
-            .await?;
-    Ok(InsertTaskEvent {
-        event_id,
-        task_id: task_id.to_string(),
-        event_type: EventType::Task.as_str().to_string(),
-        sub_type: sub_type.as_str().to_string(),
-        is_error: false,
-        agent_profile: None,
-        turn_number,
-        payload,
-        timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    })
 }

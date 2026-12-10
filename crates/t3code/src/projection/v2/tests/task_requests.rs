@@ -1,0 +1,130 @@
+//! Task request and held answer cards: approval panels the server answers, so
+//! each stays pending past its turn until its answering row names it.
+
+use super::*;
+
+fn row(id: &str, kind: ActivityKind, payload: Value) -> Activity {
+    let mut row = activity(id, None, kind, ActivityStatus::Completed);
+    row.payload = payload;
+    row
+}
+
+fn task_requested() -> Activity {
+    row(
+        "act-1",
+        ActivityKind::TaskRequested,
+        json!({
+            "requestId": "11111111-1111-1111-1111-111111111111",
+            "workspace": "prod-logs",
+            "message": "Why did checkout fail at 09:00?",
+            "reason": "Prod logs are out of this task's reach",
+            "requestedBy": "bot",
+        }),
+    )
+}
+
+fn answer_held() -> Activity {
+    row(
+        "act-3",
+        ActivityKind::AnswerHeld,
+        json!({
+            "answerId": "22222222-2222-2222-2222-222222222222",
+            "requestId": "11111111-1111-1111-1111-111111111111",
+            "requesterTaskId": "req-1",
+            "turnNumber": 1,
+        }),
+    )
+}
+
+fn approval(transcript: &Transcript) -> (Value, Value) {
+    let conversation = open_turn(conversation("task-1"), 1, "completed");
+    let (items, _) = turn_items_and_messages(&conversation, transcript, &origins(&HashMap::new()));
+    let cards: Vec<Value> = items
+        .into_iter()
+        .filter(|item| item["type"] == json!("approval_request"))
+        .collect();
+    assert_eq!(cards.len(), 1, "the answer renders no item of its own");
+    let requests = runtime_requests(&conversation, transcript);
+    assert_eq!(requests.len(), 1);
+    (cards[0].clone(), requests[0].clone())
+}
+
+fn decisions(item: &Value) -> Vec<Value> {
+    item["options"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|option| option["decision"].clone())
+        .collect()
+}
+
+#[test]
+fn a_task_request_is_pending_past_its_turn_until_answered() {
+    let mut transcript = Transcript {
+        activities: vec![task_requested()],
+        ..Transcript::default()
+    };
+    let (item, request) = approval(&transcript);
+    assert_eq!(
+        item["requestId"],
+        json!("task-request:11111111-1111-1111-1111-111111111111")
+    );
+    assert_eq!(item["status"], json!("waiting"));
+    assert_eq!(
+        item["reason"],
+        json!("Prod logs are out of this task's reach")
+    );
+    assert!(item["prompt"].as_str().unwrap().contains("prod-logs"));
+    assert_eq!(decisions(&item), [json!("accept"), json!("decline")]);
+    assert_eq!(request["id"], item["requestId"]);
+    assert_eq!(request["status"], json!("pending"));
+
+    transcript.activities.push(row(
+        "act-2",
+        ActivityKind::TaskRequestAnswered,
+        json!({
+            "requestId": "11111111-1111-1111-1111-111111111111",
+            "outcome": "approved",
+            "answeredBy": "u-2",
+            "answeredByLogin": "ada",
+            "taskId": "prod-1",
+        }),
+    ));
+    let (item, request) = approval(&transcript);
+    assert_eq!(item["status"], json!("completed"));
+    assert_eq!(request["status"], json!("resolved"));
+    assert_eq!(request["decision"], json!("accept"));
+}
+
+#[test]
+fn a_held_answer_withheld_with_its_link_ended_resolves_as_cancel() {
+    let mut transcript = Transcript {
+        activities: vec![answer_held()],
+        ..Transcript::default()
+    };
+    let (item, request) = approval(&transcript);
+    assert_eq!(
+        item["requestId"],
+        json!("held-answer:22222222-2222-2222-2222-222222222222")
+    );
+    assert!(item["prompt"].as_str().unwrap().contains("req-1"));
+    assert_eq!(
+        decisions(&item),
+        [json!("accept"), json!("decline"), json!("cancel")]
+    );
+    assert_eq!(request["status"], json!("pending"));
+
+    transcript.activities.push(row(
+        "act-4",
+        ActivityKind::AnswerReleased,
+        json!({
+            "answerId": "22222222-2222-2222-2222-222222222222",
+            "outcome": "withheld",
+            "decidedBy": "u-2",
+            "decidedByLogin": "ada",
+            "linkEnded": true,
+        }),
+    ));
+    let (_, request) = approval(&transcript);
+    assert_eq!(request["decision"], json!("cancel"));
+}

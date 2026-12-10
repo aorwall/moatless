@@ -63,6 +63,8 @@ use super::v2_subagents::link_delegating_commands;
 use super::v2_subagents::subagents;
 use super::v2_subagents::thread_created_items;
 use super::v2_subagents::with_thread_created;
+use super::v2_task_requests::task_request_item;
+use super::v2_task_requests::task_request_runtime_requests;
 use crate::AgentModelDefaults;
 use crate::dao::Conversation;
 use crate::transcript::RewoundTurn;
@@ -1124,6 +1126,12 @@ pub(crate) fn turn_items_and_messages(
                 };
                 item
             }
+            ActivityKind::TaskRequested | ActivityKind::AnswerHeld => {
+                let Some(item) = task_request_item(transcript, activity, base) else {
+                    continue;
+                };
+                item
+            }
             ActivityKind::UserInputRequested => {
                 let Some(request_id) = request_id(activity) else {
                     continue;
@@ -1309,7 +1317,10 @@ pub(crate) fn runtime_requests(conversation: &Conversation, transcript: &Transcr
         .iter()
         .filter(|activity| activity.kind == ActivityKind::ApprovalRequested)
         .filter_map(|activity| approval_request(conversation, transcript, activity));
-    questions.chain(approvals).collect()
+    questions
+        .chain(approvals)
+        .chain(task_request_runtime_requests(conversation, transcript))
+        .collect()
 }
 
 fn approval_request(

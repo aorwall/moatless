@@ -48,6 +48,17 @@ pub enum ActivityKind {
     /// That call approved, declined or withdrawn; the payload is an
     /// [`ApprovalResolved`].
     ApprovalResolved,
+    /// The agent asked for a Task in another Workspace; the payload is a
+    /// [`TaskRequested`].
+    TaskRequested,
+    /// That request approved or declined; the payload is a
+    /// [`TaskRequestAnswered`].
+    TaskRequestAnswered,
+    /// A requested Task's answer, waiting for a person to release it to the
+    /// Task that asked; the payload is an [`AnswerHeld`].
+    AnswerHeld,
+    /// That answer released or withheld; the payload is an [`AnswerReleased`].
+    AnswerReleased,
 }
 
 // `ALL` is used by the SQL narrowing in `dao::known_kinds`, which a test
@@ -70,6 +81,10 @@ crate::string_enum_mapping!(
         SecretRequestAnswered => "secret_request_answered",
         ApprovalRequested => "approval_requested",
         ApprovalResolved => "approval_resolved",
+        TaskRequested => "task_requested",
+        TaskRequestAnswered => "task_request_answered",
+        AnswerHeld => "answer_held",
+        AnswerReleased => "answer_released",
     }
 );
 
@@ -261,6 +276,73 @@ pub struct ApprovalResolved {
     /// What a person who declined told the agent instead.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub feedback: Option<String>,
+}
+
+/// The payload of a `TaskRequested` activity and of its task event: the
+/// Task's agent asks for a Task in a Workspace it may not create one in.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRequested {
+    pub request_id: String,
+    /// The Workspace as the agent named it, an id or a name.
+    pub workspace: String,
+    /// The requested Task's first message.
+    pub message: String,
+    pub reason: String,
+    pub requested_by: String,
+}
+
+crate::string_enum!(
+    /// How a person answered a [`TaskRequested`].
+    TaskRequestOutcome {
+        Approved => "approved",
+        Declined => "declined",
+    }
+);
+
+/// The payload of a `TaskRequestAnswered` activity and of its task event.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct TaskRequestAnswered {
+    pub request_id: String,
+    pub outcome: TaskRequestOutcome,
+    pub answered_by: String,
+    pub answered_by_login: String,
+    /// The Task an approval created.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+}
+
+/// The payload of an `AnswerHeld` activity and of its task event, on the
+/// requested Task. Never holds the answer: the thread already shows it.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerHeld {
+    pub answer_id: String,
+    pub request_id: String,
+    pub requester_task_id: String,
+    pub turn_number: i32,
+}
+
+crate::string_enum!(
+    /// What a person did with an [`AnswerHeld`].
+    AnswerReleaseOutcome {
+        Released => "released",
+        Withheld => "withheld",
+    }
+);
+
+/// The payload of an `AnswerReleased` activity and of its task event.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AnswerReleased {
+    pub answer_id: String,
+    pub outcome: AnswerReleaseOutcome,
+    pub decided_by: String,
+    pub decided_by_login: String,
+    /// The person also ended the request's link, so no more follow-ups come.
+    #[serde(default)]
+    pub link_ended: bool,
 }
 
 /// The tool calls that hand the conversation back to a person. Keep in sync

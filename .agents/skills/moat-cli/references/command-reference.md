@@ -36,6 +36,14 @@ result. `moat tasks cancel <task-id>` stops the task's and its descendants'
 agents and discards the messages still waiting for them; the tasks stay open,
 unlike `close`.
 
+`moat tasks request --workspace <ws> --message "<what to find out>" --reason
+"<why>"` asks a person, in a card on this task's thread, to start a task in a
+Workspace this task cannot reach, such as a production one. The task runs as the
+person who approves it. A Sealed task cannot request one. Once approved,
+`moat tasks ask <request-id> --message "<text>"` sends it follow-ups for up to
+8 hours, until this task settles or closes, or until a person ends the link.
+Each of its answers arrives as a message only after a person releases it.
+
 `moat tasks fork <task-id>` supports `--at-turn`, `--message`, and `--same-sandbox`.
 Read its help before combining these. Stop/start controls the sandbox, except
 that stopping a Member whose sandbox other active Members share stops only its

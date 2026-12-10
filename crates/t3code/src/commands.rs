@@ -31,8 +31,10 @@ use super::ports::{
 };
 use super::providers;
 use crate::message_context::inline_message_text;
+use crate::projection::{HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};
 use crate::skills;
 use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
+use moatless_tasks::task_request::service::Release;
 use moatless_types::activity as mapping;
 use moatless_types::agent::{AgentMode, Harness};
 use moatless_types::task::Visibility;
@@ -941,6 +943,9 @@ async fn approval_respond(
         .map(str::trim)
         .filter(|feedback| !feedback.is_empty())
         .map(str::to_string);
+    if let Some(answer) = ServerAnswer::of(request_id, decision) {
+        return answer?.send(ctx, viewer, task_id).await;
+    }
     require_writable(ctx, viewer, task_id).await?;
 
     let gone = || CommandRefusal::Rejected {
@@ -969,6 +974,62 @@ async fn approval_respond(
         return Err(gone());
     }
     Ok(())
+}
+
+/// An answer to a task request's or held answer's card, which the server
+/// rather than a running agent takes.
+enum ServerAnswer {
+    TaskRequest { id: Uuid, approve: bool },
+    HeldAnswer { id: Uuid, release: Release },
+}
+
+impl ServerAnswer {
+    /// `None` for a request a running agent holds. The ids are minted by
+    /// the projection's task request cards.
+    fn of(request_id: &str, decision: ApprovalDecision) -> Option<Result<Self, CommandRefusal>> {
+        let accepted = matches!(
+            decision,
+            ApprovalDecision::Accept | ApprovalDecision::AcceptForSession
+        );
+        let parse = |id: &str| {
+            Uuid::parse_str(id).map_err(|_| CommandRefusal::Rejected {
+                message: "That request is no longer waiting on an answer.".to_string(),
+            })
+        };
+        if let Some(id) = request_id.strip_prefix(TASK_REQUEST_PREFIX) {
+            return Some(parse(id).map(|id| Self::TaskRequest {
+                id,
+                approve: accepted,
+            }));
+        }
+        let id = request_id.strip_prefix(HELD_ANSWER_PREFIX)?;
+        let release = match decision {
+            _ if accepted => Release::Send,
+            ApprovalDecision::Cancel => Release::WithholdAndEnd,
+            _ => Release::Withhold,
+        };
+        Some(parse(id).map(|id| Self::HeldAnswer { id, release }))
+    }
+
+    async fn send(
+        self,
+        ctx: &CommandContext<'_>,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<(), CommandRefusal> {
+        match self {
+            Self::TaskRequest { id, approve } => {
+                ctx.sink
+                    .answer_task_request(viewer, task_id, id, approve)
+                    .await
+            }
+            Self::HeldAnswer { id, release } => {
+                ctx.sink
+                    .release_held_answer(viewer, task_id, id, release)
+                    .await
+            }
+        }
+    }
 }
 
 /// What the agent reads when a person closes its question unanswered.

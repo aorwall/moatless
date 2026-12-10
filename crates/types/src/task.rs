@@ -101,6 +101,18 @@ crate::string_enum!(
         /// A person answered it; projected as a `SecretRequestAnswered`
         /// activity.
         SecretRequestAnswered => "secret_request_answered",
+        /// An agent asked for a Task in another Workspace; projected as a
+        /// `TaskRequested` activity.
+        TaskRequested => "task_requested",
+        /// A person approved or declined it; projected as a
+        /// `TaskRequestAnswered` activity.
+        TaskRequestAnswered => "task_request_answered",
+        /// A requested Task's answer waits for release; projected as an
+        /// `AnswerHeld` activity.
+        AnswerHeld => "answer_held",
+        /// A person released or withheld it; projected as an `AnswerReleased`
+        /// activity.
+        AnswerReleased => "answer_released",
     }
 );
 
