@@ -554,6 +554,7 @@ pub(crate) fn running_conversation(task_id: &str) -> crate::dao::Conversation {
         requested_model: None,
         pending_question: false,
         pending_plan: false,
+        runtime_mode_raw: None,
         parent_task_id: None,
         parent_relation: None,
         fork_at_turn: None,

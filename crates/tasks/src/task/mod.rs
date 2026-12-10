@@ -17,6 +17,7 @@ pub mod models;
 pub mod operations;
 pub(crate) mod pin_dao;
 pub mod presenter;
+mod read_receipt_dao;
 pub mod relations;
 pub mod repositories;
 pub mod rewind;

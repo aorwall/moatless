@@ -12,14 +12,6 @@ use crate::nominal_path;
 use moatless_types::running::{Working, derive_running};
 use moatless_types::sandbox::SandboxDesiredState;
 
-/// The runtime mode every conversation reports.
-///
-/// The contract requires one of four named modes with no empty value; Moatless
-/// has no equivalent, and the permissive mode is both the contract's default
-/// and an honest description — the agent runs as a process in a pod with no
-/// approval gate.
-pub(super) const RUNTIME_MODE: &str = "full-access";
-
 /// The conversation's session, or null when no Sandbox was ever requested.
 ///
 /// The contract's session carries what Moatless splits in two: the durable

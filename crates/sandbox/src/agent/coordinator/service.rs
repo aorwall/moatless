@@ -9,6 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_types::agent::AgentSubType;
+use moatless_types::agent::RuntimeMode;
 use moatless_types::credential_key::USER_AUTH_TOKEN;
 use moatless_types::sandbox::SandboxStatus;
 use moatless_types::task::TaskTurnSubType;
@@ -80,6 +81,8 @@ pub(crate) struct CoordinatorService {
     last_switch_harness: bool,
     /// The `max_budget_usd` from the most recent `AgentCommand::Send`.
     last_max_budget_usd: Option<f64>,
+    /// The `runtime_mode` from the most recent `AgentCommand::Send`.
+    last_runtime_mode: Option<RuntimeMode>,
     /// Builds the harness for another Agent profile; `None` keeps the one
     /// the service was built with.
     harness_factory: Option<HarnessFactory>,
@@ -156,6 +159,7 @@ struct SendCommand {
     agent_profile: Option<String>,
     switch_harness: bool,
     max_budget_usd: Option<f64>,
+    runtime_mode: Option<RuntimeMode>,
     ack: oneshot::Sender<RunAck>,
 }
 
@@ -207,6 +211,7 @@ impl CoordinatorService {
             last_fork: None,
             last_switch_harness: false,
             last_max_budget_usd: None,
+            last_runtime_mode: None,
             harness_factory: None,
             retry_attempt: 0,
             retry_at: None,
@@ -559,6 +564,7 @@ impl CoordinatorService {
                         match self.build_input(text, model, agent_mode, effort, resume_session_id, start_fresh, fork, switch_harness).await {
                             Ok(mut input) => {
                                 input.max_budget_usd = self.last_max_budget_usd;
+                                input.runtime_mode = self.last_runtime_mode;
                                 let (throwaway_tx, _throwaway_rx) = oneshot::channel();
                                 if self.coordinator.submit(input, throwaway_tx).await.is_err() {
                                     // HarnessClosed — signal loop will see None next.
@@ -585,6 +591,7 @@ impl CoordinatorService {
                             agent_profile,
                             switch_harness,
                             max_budget_usd,
+                            runtime_mode,
                             ack,
                         }) => {
                             let send = SendCommand {
@@ -598,6 +605,7 @@ impl CoordinatorService {
                                 agent_profile,
                                 switch_harness,
                                 max_budget_usd,
+                                runtime_mode,
                                 ack,
                             };
                             self.handle_send_command(&task_id, send).await;
@@ -609,6 +617,7 @@ impl CoordinatorService {
                             model,
                             resume_session_id,
                             run_id,
+                            runtime_mode,
                         }) => {
                             // A replayed run also gets a fresh recovery budget.
                             self.credential_recovery_attempts = 0;
@@ -639,7 +648,7 @@ impl CoordinatorService {
                                 None,
                                 false,
                             ).await {
-                                Ok(input) => input,
+                                Ok(input) => Input { runtime_mode, ..input },
                                 Err(err) => {
                                     warn!(error = %err, "Failed to build recovery input; skipping");
                                     continue;
@@ -822,6 +831,9 @@ impl CoordinatorService {
         self.last_fork = send.fork.clone();
         self.last_switch_harness = send.switch_harness;
         self.last_max_budget_usd = send.max_budget_usd;
+        // `None` only on a send that bypassed the backend (`send_directly`),
+        // which must not drop a supervised Task to full access.
+        self.last_runtime_mode = send.runtime_mode.or(self.last_runtime_mode);
 
         let input = match self
             .build_input(
@@ -838,6 +850,7 @@ impl CoordinatorService {
         {
             Ok(input) => Input {
                 max_budget_usd: send.max_budget_usd,
+                runtime_mode: self.last_runtime_mode,
                 ..input
             },
             Err(err) => {
@@ -1094,6 +1107,7 @@ impl CoordinatorService {
             fork,
             switch_harness,
             max_budget_usd: None,
+            runtime_mode: None,
             env,
             system_prompt,
         })

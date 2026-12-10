@@ -404,6 +404,33 @@ impl SandboxService for SandboxServiceImpl {
         Ok(Response::new(NotifyMessagesResponse {}))
     }
 
+    /// Answer a tool call parked for approval; `resolved` is false when no
+    /// call waits under that id any more.
+    #[tracing::instrument(skip_all, fields(request_id = %uuid::Uuid::new_v4(), task_id = %self.state.config.task_id))]
+    async fn resolve_approval(
+        &self,
+        request: Request<sandbox_proto::ResolveApprovalRequest>,
+    ) -> Result<Response<sandbox_proto::ResolveApprovalResponse>, Status> {
+        let req = request.into_inner();
+        let decision = moatless_types::activity::ApprovalDecision::try_from(req.decision.as_str())
+            .map_err(Status::invalid_argument)?;
+        let context = self
+            .resolve_member_context(Some(req.task_id.as_str()).filter(|id| !id.is_empty()))
+            .await?;
+        let answer = crate::agent::prompt::ApprovalAnswer {
+            decision,
+            feedback: req.feedback,
+        };
+        let resolved = context
+            .agent
+            .resolve_approval(&req.request_id, answer)
+            .await;
+        info!(approval = %req.request_id, %decision, resolved, "Approval answered");
+        Ok(Response::new(sandbox_proto::ResolveApprovalResponse {
+            resolved,
+        }))
+    }
+
     /// Apply a backend-pushed credential refresh. Routes the value through the
     /// sandbox-wide [`Dispatcher`] which writes files / updates env / etc. per
     /// the sink registered for the credential key.

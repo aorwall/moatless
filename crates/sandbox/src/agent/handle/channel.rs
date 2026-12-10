@@ -1,4 +1,5 @@
 use crate::agent::types::StopSource;
+use moatless_types::agent::RuntimeMode;
 use tokio::sync::{mpsc, oneshot};
 use tracing::warn;
 
@@ -42,6 +43,8 @@ pub(crate) enum AgentCommand {
         switch_harness: bool,
         /// What the Task may still spend this turn, in USD.
         max_budget_usd: Option<f64>,
+        /// Which tool calls wait for a person this turn.
+        runtime_mode: Option<RuntimeMode>,
         ack: oneshot::Sender<RunAck>,
     },
     /// Replay an interrupted run on startup, behaving like `Send` but forcing
@@ -57,6 +60,7 @@ pub(crate) enum AgentCommand {
         /// run's events map back to that turn instead of forking a new one.
         /// `None` for a legacy turn with no recorded `run_id`.
         run_id: Option<String>,
+        runtime_mode: Option<RuntimeMode>,
     },
     /// Stop the agent.
     ///
@@ -115,6 +119,7 @@ impl AgentHandle {
         fork: Option<crate::agent::types::ForkSource>,
         switch_harness: bool,
         max_budget_usd: Option<f64>,
+        runtime_mode: Option<RuntimeMode>,
     ) -> oneshot::Receiver<RunAck> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.submit(AgentCommand::Send {
@@ -128,6 +133,7 @@ impl AgentHandle {
             agent_profile,
             switch_harness,
             max_budget_usd,
+            runtime_mode,
             ack: ack_tx,
         });
         ack_rx
@@ -164,6 +170,10 @@ impl AgentHandle {
     /// `resume_session_id` is forced through as `--resume <id>` so the run
     /// picks up the on-disk Claude session JSONL state from the PVC; recovery
     /// is best-effort and takes no ack.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one parameter per per-Turn field the command carries"
+    )]
     pub fn recover(
         &self,
         text: String,
@@ -172,6 +182,7 @@ impl AgentHandle {
         model: Option<String>,
         resume_session_id: String,
         run_id: Option<String>,
+        runtime_mode: Option<RuntimeMode>,
     ) {
         self.submit(AgentCommand::Recover {
             text,
@@ -180,6 +191,7 @@ impl AgentHandle {
             model,
             resume_session_id,
             run_id,
+            runtime_mode,
         });
     }
 }
@@ -204,7 +216,7 @@ mod tests {
     async fn stop_waits_for_room_in_a_full_queue() {
         let (handle, mut command_rx) = AgentHandle::channel();
         for _ in 0..COMMAND_CAPACITY {
-            handle.recover(String::new(), None, None, None, String::new(), None);
+            handle.recover(String::new(), None, None, None, String::new(), None, None);
         }
         let stopper = handle.clone();
         let stop = tokio::spawn(async move { stopper.stop(StopSource::User).await.await });

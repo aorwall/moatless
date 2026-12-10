@@ -17,7 +17,7 @@ use moatless_types::message::is_slash_command;
 use super::handle::resolve_agent_harness;
 use super::harness::trajectory::{WriteTarget, session_text};
 use super::prompt::{PromptResponse, PromptToolName};
-use super::types::AgentStatus;
+use super::types::{AgentStatus, runtime_mode_from_wire};
 
 /// Spawn a detached task whose panic is logged rather than swallowed by a bare
 /// `tokio::spawn`.
@@ -129,10 +129,9 @@ async fn send_directly(state: &SandboxState, task_id: &str, text: String) {
     // Nothing to ack here, but the permit still waits on acceptance: the
     // lifecycle task takes this command off an unbounded channel, so the turn
     // starts after the send returns.
-    let ack_rx = admitted
-        .context
-        .agent_handle
-        .send(text, None, None, None, None, None, false, None, false, None);
+    let ack_rx = admitted.context.agent_handle.send(
+        text, None, None, None, None, None, false, None, false, None, None,
+    );
     hold_until_accepted(state.clone(), admitted.permit, ack_rx);
 }
 
@@ -260,6 +259,7 @@ async fn dispatch_pending_messages_for_context(
     let agent_mode = delivery.agent_mode;
     let effort = delivery.effort;
     let max_budget_usd = delivery.max_budget_usd;
+    let runtime_mode = runtime_mode_from_wire(delivery.runtime_mode.as_deref());
     let resume_session_id = delivery.resume_session_id;
     let start_fresh = delivery.start_fresh;
     let switch_harness = delivery.switch_harness;
@@ -379,6 +379,7 @@ async fn dispatch_pending_messages_for_context(
         fork,
         switch_harness,
         max_budget_usd,
+        runtime_mode,
     );
 
     if uuids.is_empty() {

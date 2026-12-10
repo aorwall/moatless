@@ -278,7 +278,7 @@ impl ThreadCommandSink for AppStateCommands {
 
         // The transport is not selectable from T3, so a thread created there
         // runs the first catalog agent of the kind the person picked.
-        let agent_profile = default_agent_for(&thread.instance);
+        let agent_profile = moatless_t3code::default_agent_for(&thread.instance);
 
         let attachments = match thread.first_message.as_ref() {
             Some(first) => self.resolve_attachments(viewer, &first.attachments).await?,
@@ -316,7 +316,12 @@ impl ThreadCommandSink for AppStateCommands {
                 .first_message
                 .as_ref()
                 .map_or_default(|message| message.skills.clone()),
-            agent_properties: Default::default(),
+            agent_properties: moatless_types::agent::AgentProperties {
+                runtime_mode: thread
+                    .runtime_mode
+                    .filter(|mode| agent_profile.supported_runtime_modes().contains(mode)),
+                ..Default::default()
+            },
         };
 
         let mut intent = task_service::CreateTaskIntent::new(request);
@@ -503,6 +508,37 @@ impl ThreadCommandSink for AppStateCommands {
                 tracing::warn!(%error, task_id, "T3 idle timeout update failed");
                 CommandRefusal::Failed {
                     message: "Could not change that sandbox's idle timeout.".to_string(),
+                }
+            })?;
+        // Same clean `false` as `update_meta`, and the same reason for turning
+        // it into a refusal.
+        if !updated {
+            return Err(CommandRefusal::NotWritable {
+                task_id: task_id.to_string(),
+            });
+        }
+        Ok(())
+    }
+
+    async fn set_runtime_mode(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        mode: moatless_types::agent::RuntimeMode,
+    ) -> Result<(), CommandRefusal> {
+        let patch = TaskPatch {
+            runtime_mode: Some(mode),
+            ..Default::default()
+        };
+        let updated = self
+            .0
+            .tasks
+            .update_task(task_id, &patch, viewer)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, task_id, "T3 runtime mode update failed");
+                CommandRefusal::Failed {
+                    message: "Could not change that thread's access mode.".to_string(),
                 }
             })?;
         // Same clean `false` as `update_meta`, and the same reason for turning
@@ -1128,16 +1164,6 @@ fn pull_request_subject(reference: &ThreadPullRequestRef, owner: &str, repo: &st
         repo: repo.to_string(),
         number: u64::try_from(reference.number).unwrap_or_default(),
     })
-}
-
-/// The agent a thread created from T3 runs.
-pub(super) fn default_agent_for(instance: &str) -> moatless_types::agent::AgentProfile {
-    let harness = moatless_t3code::harness_for(instance);
-    moatless_tasks::agent::catalog::catalog()
-        .find(|entry| Some(entry.harness()) == harness)
-        .map_or(moatless_types::agent::AgentProfile::ClaudeCode, |entry| {
-            entry.profile
-        })
 }
 
 fn send_refusal(task_id: &str, error: MessageError) -> CommandRefusal {

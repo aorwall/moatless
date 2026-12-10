@@ -8,7 +8,7 @@ use chrono::{DateTime, Utc};
 
 use moatless_core::db_enum::decode_optional;
 use moatless_types::access_control::ScopeContext;
-use moatless_types::agent::AgentProfile;
+use moatless_types::agent::{AgentProfile, RuntimeMode};
 
 // The task band's vocabulary surface: call sites keep naming these through
 // `task::models`, which is where a reader of this crate looks for them.
@@ -236,12 +236,14 @@ pub struct TaskPatch {
     pub append_system_prompt: Option<Option<String>>,
     pub ttl_minutes: Option<i32>,
     pub close_after_settled_days: Option<i32>,
+    /// Stored as `agent_properties.runtimeMode`; the next turn reads it.
+    pub runtime_mode: Option<RuntimeMode>,
 }
 
 impl TaskPatch {
     /// Whether this patch moves anything a sidebar listing shows — status,
-    /// name, description, visibility, or expiry. Other fields carry no
-    /// sidebar-visible value.
+    /// name, description, visibility, expiry, or runtime mode. Other fields
+    /// carry no sidebar-visible value.
     pub(crate) fn touches_listing(&self) -> bool {
         self.status.is_some()
             || self.name.is_some()
@@ -249,6 +251,7 @@ impl TaskPatch {
             || self.visibility.is_some()
             || self.ttl_minutes.is_some()
             || self.close_after_settled_days.is_some()
+            || self.runtime_mode.is_some()
     }
 
     /// Whether this patch needs [`ScopeContext::is_owner`] rather than write:

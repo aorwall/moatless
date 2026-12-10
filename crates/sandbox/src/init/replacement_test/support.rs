@@ -289,6 +289,7 @@ pub(super) fn interrupted_turn(
         effort: None,
         run_id: None,
         model: None,
+        runtime_mode: None,
     }
 }
 

@@ -232,6 +232,7 @@ pub const CONCERNS: &[Concern] = &[
             "crates/tasks/src/task/dao",
             "crates/tasks/src/task/group_dao",
             "crates/tasks/src/task/pin_dao",
+            "crates/tasks/src/task/read_receipt_dao",
             "crates/tasks/src/task/removal_dao",
             "crates/tasks/src/task/sandbox_intent_dao",
             "crates/tasks/src/task/settle_dao",

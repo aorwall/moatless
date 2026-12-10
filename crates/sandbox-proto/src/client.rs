@@ -16,11 +16,12 @@ use crate::{
     GetFileTreeRequest, GetFileTreeResponse, GetGitDiffPreviewRequest, GetGitDiffPreviewResponse,
     GetGitStatusRequest, GetGitStatusResponse, GetTaskScriptsRequest, JoinTaskRequest,
     ListFilesRequest, ListGitRefsRequest, ListGitRefsResponse, NotifyMessagesRequest,
-    ReadFileRequest, ReadFileResponse, RefreshCredentialRequest, SearchFilesByNameRequest,
-    SearchFilesByNameResponse, StopAgentRequest, SyncWorkspaceRequest, SyncWorkspaceResponse,
-    TaskScript, TerminalAttachRequest, TerminalAttachStreamEvent, TerminalClearRequest,
-    TerminalCloseRequest, TerminalOpenRequest, TerminalResizeRequest, TerminalRestartRequest,
-    TerminalSessionSnapshot, TerminalWriteRequest, WriteFileRequest,
+    ReadFileRequest, ReadFileResponse, RefreshCredentialRequest, ResolveApprovalRequest,
+    ResolveApprovalResponse, SearchFilesByNameRequest, SearchFilesByNameResponse, StopAgentRequest,
+    SyncWorkspaceRequest, SyncWorkspaceResponse, TaskScript, TerminalAttachRequest,
+    TerminalAttachStreamEvent, TerminalClearRequest, TerminalCloseRequest, TerminalOpenRequest,
+    TerminalResizeRequest, TerminalRestartRequest, TerminalSessionSnapshot, TerminalWriteRequest,
+    WriteFileRequest,
 };
 use tonic::Streaming;
 use tonic::service::interceptor::InterceptedService;
@@ -202,6 +203,20 @@ impl SandboxClient {
             Ok(Err(e)) => Err(e),
             Err(_) => Err(tonic::Status::deadline_exceeded(
                 "Get agent status gRPC request timed out",
+            )),
+        }
+    }
+
+    /// See `ResolveApproval` in `sandbox.proto`.
+    pub async fn resolve_approval(
+        &self,
+        request: ResolveApprovalRequest,
+    ) -> Result<ResolveApprovalResponse, tonic::Status> {
+        let mut client = self.client.clone();
+        match tokio::time::timeout(SHORT_RPC_TIMEOUT, client.resolve_approval(request)).await {
+            Ok(response) => Ok(response?.into_inner()),
+            Err(_) => Err(tonic::Status::deadline_exceeded(
+                "ResolveApproval gRPC request timed out",
             )),
         }
     }

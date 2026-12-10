@@ -97,7 +97,12 @@ pub(super) async fn get_pending_messages(
             reason = "the pending-message gate has no user context"
         )]
         let sys = ScopeContext::system();
-        tasks.find_by_id(&req.task_id, &sys).await.ok().flatten()
+        // Fails the fetch rather than delivering without the Task: its runtime
+        // mode would be lost, and a supervised turn would run with full access.
+        tasks
+            .find_by_id(&req.task_id, &sys)
+            .await
+            .map_err(|error| Status::internal(error.to_string()))?
     } else {
         None
     };
@@ -322,6 +327,7 @@ pub(super) async fn get_pending_messages(
         moatless_tasks::memory::preload::stage_seen(memories, &req.task_id, staged).await;
     }
     let max_budget_usd = remaining_budget_usd(service, &req.task_id).await;
+    let runtime_mode = task.as_ref().and_then(chosen_runtime_mode);
     let deliveries = deliveries
         .into_iter()
         .map(|delivery| sandbox_proto::PendingAgentDelivery {
@@ -360,6 +366,7 @@ pub(super) async fn get_pending_messages(
                 }
             }),
             max_budget_usd,
+            runtime_mode: runtime_mode.clone(),
             deferred_count: u32::try_from(delivery.deferred_count).unwrap_or(u32::MAX),
         })
         .collect();
@@ -368,6 +375,13 @@ pub(super) async fn get_pending_messages(
         deliveries,
         user_auth_token,
     }))
+}
+
+/// The runtime mode a turn of `task` runs in, when someone chose one: with
+/// none the pod keeps its configured permission mode.
+pub(super) fn chosen_runtime_mode(task: &moatless_types::task::Task) -> Option<String> {
+    let stored = task.agent_properties.runtime_mode?;
+    Some(task.agent_profile.runtime_mode(Some(stored)).to_string())
 }
 
 /// How a Task's next turn continues against its Trajectory's head.

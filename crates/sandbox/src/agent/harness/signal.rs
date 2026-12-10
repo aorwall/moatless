@@ -11,6 +11,7 @@
 use std::collections::HashMap;
 
 use crate::agent::types::{ForkSource, ResumeSession};
+use moatless_types::agent::RuntimeMode;
 
 use super::content::CanonicalContentBlock;
 use super::error::HarnessError;
@@ -76,6 +77,9 @@ pub struct Input {
     /// What the Task may still spend this Turn, in USD. Only Claude in
     /// subprocess mode enforces it.
     pub max_budget_usd: Option<f64>,
+    /// Which tool calls wait for a person; `None` keeps the pod's configured
+    /// permission mode.
+    pub runtime_mode: Option<RuntimeMode>,
     /// Resolved subprocess environment for this Turn (credentials the
     /// coordinator refreshed before submit).
     pub env: Option<HashMap<String, String>>,
@@ -97,6 +101,7 @@ impl Input {
             fork: None,
             switch_harness: false,
             max_budget_usd: None,
+            runtime_mode: None,
             env: None,
             system_prompt: None,
         }

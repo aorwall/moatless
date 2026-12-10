@@ -10,7 +10,6 @@ use super::scalar::created_at;
 use super::scalar::instant;
 use super::scalar::non_empty;
 use super::scalar::nullable_instant;
-use super::session::RUNTIME_MODE;
 use super::session::session;
 use super::session::worktree_path;
 use super::turn::latest_turn;
@@ -41,7 +40,9 @@ pub(super) fn conversation_row(
             .and_then(non_empty)
             .unwrap_or_else(|| "New thread".to_string()),
         "modelSelection": model_selection(conversation, defaults),
-        "runtimeMode": RUNTIME_MODE,
+        // The mode the next turn runs in, not merely the stored one: the
+        // client re-sends `thread.runtime-mode.set` while the two differ.
+        "runtimeMode": conversation.runtime_mode().as_str(),
         "branch": conversation
             .branch
             .as_deref()

@@ -31,6 +31,7 @@ async fn a_bootstrapped_turn_creates_the_thread_with_its_first_message() {
             has_first_message: true,
             provision: false,
             skills: vec![],
+            runtime_mode: Some(moatless_types::agent::RuntimeMode::FullAccess),
         }]
     );
 }
@@ -86,6 +87,7 @@ async fn a_standalone_create_carries_no_first_message() {
             has_first_message: false,
             provision: false,
             skills: vec![],
+            runtime_mode: Some(moatless_types::agent::RuntimeMode::FullAccess),
         }]
     );
 }

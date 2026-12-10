@@ -137,6 +137,15 @@ pub fn instance_for(harness: Harness) -> &'static str {
     presentation(harness).instance
 }
 
+/// The agent a thread created from T3 runs: the first catalog agent of the
+/// instance's kind, falling back to Claude for an instance never published.
+pub fn default_agent_for(instance: &str) -> AgentProfile {
+    let harness = harness_for(instance);
+    catalog()
+        .find(|entry| Some(entry.harness()) == harness)
+        .map_or(AgentProfile::ClaudeCode, |entry| entry.profile)
+}
+
 /// The harness an instance names; `None` for one this surface does not publish.
 pub fn harness_for(instance: &str) -> Option<Harness> {
     if instance == LEGACY_ACP_INSTANCE {
@@ -395,6 +404,9 @@ pub fn providers(
                 // flag is per provider and would take both with it.
                 "supportsConversationRollback": true,
                 "reportsContextWindow": reports_context_window,
+                // What a thread created here runs in; the client offers no
+                // other mode in its picker.
+                "supportedRuntimeModes": default_agent_for(instance).supported_runtime_modes(),
                 "availability": "available",
                 "models": models,
                 "slashCommands": crate::slash_commands::published(harness, None),

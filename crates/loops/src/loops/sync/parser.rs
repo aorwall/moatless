@@ -119,6 +119,7 @@ mod tests {
             loop_.frontmatter.agent_properties,
             Some(moatless_types::agent::AgentProperties {
                 prompt_cache_ttl: Some(moatless_types::agent::PromptCacheTtl::OneHour),
+                runtime_mode: None,
             })
         );
         let bad = content.replace("1h", "2h");

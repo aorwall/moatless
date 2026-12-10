@@ -65,6 +65,15 @@ pub enum PromptResponse {
     PlanRejected { feedback: String },
 }
 
+/// A person's answer to a tool call parked for approval
+/// ([`super::agent_state::AgentState::park_approval`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ApprovalAnswer {
+    pub decision: moatless_types::activity::ApprovalDecision,
+    /// What a person who declined told the agent instead.
+    pub feedback: Option<String>,
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

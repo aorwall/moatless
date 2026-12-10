@@ -111,6 +111,12 @@ crate::string_enum!(
         /// commands: [{name, description, argumentHint}]}`. Published when a
         /// process starts with a list unlike the last one this pod published.
         SlashCommands => "slash_commands",
+        /// The agent is parked on a tool call a person has to approve; the
+        /// payload is an [`crate::activity::ApprovalRequested`].
+        ApprovalRequested => "approval_requested",
+        /// That call approved, declined or withdrawn; the payload is an
+        /// [`crate::activity::ApprovalResolved`].
+        ApprovalResolved => "approval_resolved",
     }
 );
 
@@ -448,6 +454,26 @@ impl AgentProfile {
             Self::Antigravity => Harness::Acp,
         }
     }
+
+    /// The [`RuntimeMode`]s this profile can run a turn in. Only a transport
+    /// that hands each permission check to the sandbox can ask a person, so
+    /// every other profile runs in [`RuntimeMode::FullAccess`] alone.
+    pub fn supported_runtime_modes(self) -> &'static [RuntimeMode] {
+        match self {
+            Self::ClaudeCode | Self::ClaudeCodeCli | Self::ClaudeCodeFable => RuntimeMode::ALL,
+            Self::ClaudeCodeTui | Self::Codex | Self::Pi | Self::MiniSwe | Self::Antigravity => {
+                &[RuntimeMode::FullAccess]
+            }
+        }
+    }
+
+    /// `stored` where this profile supports it, [`RuntimeMode::FullAccess`]
+    /// otherwise.
+    pub fn runtime_mode(self, stored: Option<RuntimeMode>) -> RuntimeMode {
+        stored
+            .filter(|mode| self.supported_runtime_modes().contains(mode))
+            .unwrap_or_default()
+    }
 }
 
 impl std::fmt::Display for AgentProfile {
@@ -525,6 +551,20 @@ crate::string_enum!(
     }
 );
 
+crate::string_enum!(
+    /// What an agent may do without asking a person first. The values are T3
+    /// Code's `RuntimeMode` names.
+    RuntimeMode [Hash, Default] {
+        /// Every tool call runs unasked.
+        #[default]
+        FullAccess => "full-access",
+        /// File edits run unasked; any other gated call asks.
+        AutoAcceptEdits => "auto-accept-edits",
+        /// Every call the harness gates asks.
+        ApprovalRequired => "approval-required",
+    }
+);
+
 /// Harness settings a Loop gives every Task it spawns, and a Task gives every
 /// agent session it runs. A property a harness does not read is ignored by it.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -535,6 +575,10 @@ pub struct AgentProperties {
     /// own choice, which is 5 minutes behind the model gateway.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub prompt_cache_ttl: Option<PromptCacheTtl>,
+    /// What the agent may do unasked. `None` is [`RuntimeMode::FullAccess`];
+    /// a profile outside [`AgentProfile::supported_runtime_modes`] ignores it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub runtime_mode: Option<RuntimeMode>,
 }
 
 impl AgentProperties {
@@ -550,7 +594,7 @@ impl AgentProperties {
 
 #[cfg(test)]
 mod agent_properties_tests {
-    use super::{AgentProperties, PromptCacheTtl};
+    use super::{AgentProfile, AgentProperties, PromptCacheTtl, RuntimeMode};
 
     #[test]
     fn prompt_cache_ttl_reads_the_values_the_claude_cli_accepts() {
@@ -558,6 +602,26 @@ mod agent_properties_tests {
         assert_eq!(props.prompt_cache_ttl, Some(PromptCacheTtl::OneHour));
         assert_eq!(props.agent_env(), [("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")]);
         assert!(serde_json::from_str::<AgentProperties>(r#"{"promptCacheTtl":"2h"}"#).is_err());
+    }
+
+    #[test]
+    fn runtime_mode_reads_t3_names_and_sets_no_env() {
+        let props: AgentProperties =
+            serde_json::from_str(r#"{"runtimeMode":"approval-required"}"#).unwrap();
+        assert_eq!(props.runtime_mode, Some(RuntimeMode::ApprovalRequired));
+        assert!(props.agent_env().is_empty());
+        assert!(serde_json::from_str::<AgentProperties>(r#"{"runtimeMode":"auto"}"#).is_err());
+    }
+
+    #[test]
+    fn only_a_profile_whose_transport_asks_offers_more_than_full_access() {
+        assert_eq!(
+            AgentProfile::ClaudeCode.supported_runtime_modes(),
+            RuntimeMode::ALL
+        );
+        for profile in [AgentProfile::ClaudeCodeTui, AgentProfile::Codex] {
+            assert_eq!(profile.supported_runtime_modes(), [RuntimeMode::FullAccess]);
+        }
     }
 
     #[test]

@@ -474,6 +474,10 @@ message PendingAgentDelivery {
   // `start_fresh` row or a slash command. The sandbox fetches them once this
   // delivery's turn ends; 0 from an older backend.
   uint32 deferred_count = 16;
+  // What the agent may do without asking, as a `RuntimeMode` name
+  // ("full-access", "auto-accept-edits", "approval-required"). Absent is the
+  // pod's own `SANDBOX_PERMISSION_MODE`; a harness that cannot ask ignores it.
+  optional string runtime_mode = 17;
 }
 
 // Where a fork's first turn branches from.
@@ -618,6 +622,8 @@ message InterruptedTurn {
   // Model the interrupted turn ran on, replayed with it; absent when the turn
   // named none, which runs the profile's default.
   optional string model = 8;
+  // The Task's runtime mode now, as `PendingAgentDelivery.runtime_mode`.
+  optional string runtime_mode = 9;
 }
 
 // ── Sandbox gRPC API (backend is the client) ────────────────────
@@ -628,6 +634,10 @@ service SandboxService {
   rpc StopAgent(StopAgentRequest) returns (StopAgentResponse);
   rpc GetAgentStatus(GetAgentStatusRequest) returns (GetAgentStatusResponse);
   rpc NotifyMessages(NotifyMessagesRequest) returns (NotifyMessagesResponse);
+  // Answers a tool call the agent is parked on until a person approves it
+  // (the `approval_requested` agent event). Live only: a call the pod no
+  // longer holds answers `resolved = false`.
+  rpc ResolveApproval(ResolveApprovalRequest) returns (ResolveApprovalResponse);
 
   // Push the workspace to S3 now, before the caller destroys the live copy.
   // Lifecycle issues this on stop and on remove-with-retention: the sandbox is
@@ -980,6 +990,22 @@ message GetTaskScriptsResponse {
   // Keyed by `TaskScript.name`. The file on the workspace volume is the only
   // record, so this reports what is on disk and not what anyone intended.
   map<string, TaskScript> scripts = 1;
+}
+
+message ResolveApprovalRequest {
+  string task_id = 1;
+  // The parked call's tool-use id, the event's `requestId`.
+  string request_id = 2;
+  // An `ApprovalDecision` name: "accept", "acceptForSession", "decline" or
+  // "cancel".
+  string decision = 3;
+  // What a person who declined told the agent instead.
+  optional string feedback = 4;
+}
+
+message ResolveApprovalResponse {
+  // Whether the pod held the call and resolved it.
+  bool resolved = 1;
 }
 
 message ExecuteAgentRequest {

@@ -50,6 +50,8 @@ impl T3ActivityViewExt for ActivityView<'_> {
             | ActivityKind::ArtifactShown
             | ActivityKind::SecretRequested
             | ActivityKind::SecretRequestAnswered
+            | ActivityKind::ApprovalRequested
+            | ActivityKind::ApprovalResolved
             | ActivityKind::Compaction => "info",
         }
     }
@@ -82,7 +84,9 @@ impl T3ActivityViewExt for ActivityView<'_> {
             | ActivityKind::Compaction
             | ActivityKind::ArtifactShown
             | ActivityKind::SecretRequested
-            | ActivityKind::SecretRequestAnswered => "task.progress",
+            | ActivityKind::SecretRequestAnswered
+            | ActivityKind::ApprovalRequested
+            | ActivityKind::ApprovalResolved => "task.progress",
             // The four the client derives a panel from rather than a work-log
             // row. Each spelling is the one that client's own deriver matches
             // on, which is why they are dotted where the column is not.
@@ -537,6 +541,8 @@ mod tests {
             (ActivityKind::ArtifactShown, "task.progress"),
             (ActivityKind::SecretRequested, "task.progress"),
             (ActivityKind::SecretRequestAnswered, "task.progress"),
+            (ActivityKind::ApprovalRequested, "task.progress"),
+            (ActivityKind::ApprovalResolved, "task.progress"),
         ] {
             let row = stored(kind, json!({}));
             assert_eq!(ActivityView::new(&row).t3_kind(), expected);

@@ -367,6 +367,7 @@ pub(super) fn statement(
                    model.requested_model,
                    COALESCE(pending.question, false) AS pending_question,
                    COALESCE(pending.plan, false)     AS pending_plan,
+                   t.agent_properties ->> 'runtimeMode' AS runtime_mode_raw,
                    t.settled_override,
                    t.settled_at,
                    t.snoozed_until,

@@ -24,7 +24,7 @@ pub(super) fn provider_thread_id(task_id: &str) -> String {
     format!("{task_id}:provider-thread")
 }
 
-fn provider_session_id(task_id: &str) -> String {
+pub(super) fn provider_session_id(task_id: &str) -> String {
     format!("{task_id}:provider-session")
 }
 
@@ -45,14 +45,16 @@ pub(super) fn root_node_id(run_id: &str) -> String {
 ///
 /// Restart is an interrupt then a queued send (`v2_commands`). A fork copies
 /// the transcript, so it is a full handoff; so is a turn naming the other
-/// instance, which switches the Task's harness. Nothing asks for approval.
-fn capabilities() -> Value {
+/// instance, which switches the Task's harness. Only an agent offering more
+/// than full access asks for approval.
+fn capabilities(conversation: &Conversation) -> Value {
+    let asks = conversation.supported_runtime_modes().len() > 1;
     json!({
         "sessions": {
             "supportsMultipleProviderThreadsPerSession": false,
             "supportsModelSwitchInSession": true,
             "supportsProviderSwitchingViaHandoff": true,
-            "supportsRuntimeModeSwitchInSession": false,
+            "supportsRuntimeModeSwitchInSession": asks,
             "pendingRequestsSurviveRestart": true
         },
         "threads": {
@@ -90,12 +92,12 @@ fn capabilities() -> Value {
             "supportsDynamicToolCallbacks": false
         },
         "approvals": {
-            "supportsCommandApproval": false,
-            "supportsFileReadApproval": false,
-            "supportsFileChangeApproval": false,
+            "supportsCommandApproval": asks,
+            "supportsFileReadApproval": asks,
+            "supportsFileChangeApproval": asks,
             "supportsApplyPatchApproval": false,
-            "approvalsHaveNativeRequestIds": false,
-            "approvalCallbacksAreLiveOnly": false,
+            "approvalsHaveNativeRequestIds": asks,
+            "approvalCallbacksAreLiveOnly": asks,
             "approvalsCanOriginateFromSubagents": false
         },
         "planning": {
@@ -157,7 +159,7 @@ pub(super) fn provider_session(
         "status": status,
         "cwd": nominal_path::nominal_worktree(&conversation.task_id),
         "model": model.as_str().filter(|model| !model.trim().is_empty()),
-        "capabilities": capabilities(),
+        "capabilities": capabilities(conversation),
         "createdAt": instant(created_at(conversation)),
         "updatedAt": updated_at,
         "lastError": Value::Null

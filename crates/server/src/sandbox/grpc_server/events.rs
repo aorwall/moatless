@@ -321,6 +321,25 @@ pub(super) async fn recover_interrupted_run(
         }));
     }
 
+    // Read before the turn is claimed, and fail on an error: a mode lost here
+    // would replay a supervised turn with full access.
+    let task = match service.handlers.as_ref() {
+        Some(handlers) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "recovery is authorized above and has no user context"
+            )]
+            let sys = ScopeContext::system();
+            handlers
+                .tasks
+                .find_by_id(&req.task_id, &sys)
+                .await
+                .map_err(|error| Status::internal(error.to_string()))?
+        }
+        None => None,
+    };
+    let runtime_mode = task.as_ref().and_then(super::messages::chosen_runtime_mode);
+
     let turn = moatless_tasks::task_turn::recovery::recover_interrupted_turn(
         service.handlers.as_ref().map(|h| h.tasks.as_ref()),
         service.handlers.as_ref().map(|h| h.messages.as_ref()),
@@ -332,8 +351,9 @@ pub(super) async fn recover_interrupted_run(
     .await
     .map_err(|error| Status::internal(error.to_string()))?;
     Ok(Response::new(RecoverInterruptedRunResponse {
-        turn: turn.map(|recovered| {
-            proto_interrupted_turn(recovered.interrupted, recovered.agent_profile)
+        turn: turn.map(|recovered| ProtoInterruptedTurn {
+            runtime_mode,
+            ..proto_interrupted_turn(recovered.interrupted, recovered.agent_profile)
         }),
     }))
 }
@@ -351,6 +371,7 @@ fn proto_interrupted_turn(
         effort: interrupted.effort,
         run_id: interrupted.run_id,
         model: interrupted.model,
+        runtime_mode: None,
     }
 }
 

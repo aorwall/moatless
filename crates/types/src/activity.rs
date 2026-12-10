@@ -42,6 +42,12 @@ pub enum ActivityKind {
     SecretRequested,
     /// That request answered; the payload is a [`SecretRequestAnswered`].
     SecretRequestAnswered,
+    /// The agent is parked on a tool call a person has to approve; the payload
+    /// is an [`ApprovalRequested`].
+    ApprovalRequested,
+    /// That call approved, declined or withdrawn; the payload is an
+    /// [`ApprovalResolved`].
+    ApprovalResolved,
 }
 
 // `ALL` is used by the SQL narrowing in `dao::known_kinds`, which a test
@@ -62,6 +68,8 @@ crate::string_enum_mapping!(
         ArtifactShown => "artifact_shown",
         SecretRequested => "secret_requested",
         SecretRequestAnswered => "secret_request_answered",
+        ApprovalRequested => "approval_requested",
+        ApprovalResolved => "approval_resolved",
     }
 );
 
@@ -194,6 +202,65 @@ pub struct SecretRequestAnswered {
     pub outcome: SecretRequestOutcome,
     pub answered_by: String,
     pub answered_by_login: String,
+}
+
+crate::string_enum!(
+    /// What an [`ApprovalRequested`] asks to do, as T3 Code's
+    /// `ProviderRequestKind` names it.
+    ApprovalKind {
+        Command => "command",
+        FileRead => "file-read",
+        FileChange => "file-change",
+        /// Any other tool call.
+        Permission => "permission",
+    }
+);
+
+crate::string_enum!(
+    /// How an [`ApprovalRequested`] ended, as T3 Code's
+    /// `ProviderApprovalDecision` names it.
+    ApprovalDecision {
+        Accept => "accept",
+        /// Accept, and stop asking about calls like it for the session.
+        AcceptForSession => "acceptForSession",
+        Decline => "decline",
+        /// Decline and stop the turn; also how a call the turn abandoned ends.
+        Cancel => "cancel",
+    }
+);
+
+/// The payload of an `ApprovalRequested` activity and of the
+/// `approval_requested` agent event it is projected from.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalRequested {
+    /// The parked call's tool-use id, which the answer names.
+    pub request_id: String,
+    pub tool_name: String,
+    pub kind: ApprovalKind,
+    /// The call's input, as the harness gave it.
+    pub input: serde_json::Value,
+    /// What the call would do, in one line: a command, a path or a URL.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub detail: Option<String>,
+    /// Why the harness asks, where it says.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub reason: Option<String>,
+    /// Whether [`ApprovalDecision::AcceptForSession`] can be honoured: the
+    /// harness proposed a rule to remember.
+    #[serde(default)]
+    pub session_grant: bool,
+}
+
+/// The payload of an `ApprovalResolved` activity and of its agent event.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ApprovalResolved {
+    pub request_id: String,
+    pub decision: ApprovalDecision,
+    /// What a person who declined told the agent instead.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub feedback: Option<String>,
 }
 
 /// The tool calls that hand the conversation back to a person. Keep in sync

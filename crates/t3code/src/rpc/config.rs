@@ -29,7 +29,6 @@ const UNSUPPORTED_SURFACES: &[&str] = &[
     "assistantStreaming",
     "serverUpdateBanner",
     "projectGrouping",
-    "accessMode",
     "worktreeSelection",
     "browserHistory",
     "snapShots",
@@ -37,6 +36,7 @@ const UNSUPPORTED_SURFACES: &[&str] = &[
     "deviceHub",
     "scheduledTasks",
     "defaultModelSetting",
+    "defaultAccessModeSetting",
     "serverBehaviorSettings",
 ];
 

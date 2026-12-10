@@ -41,6 +41,7 @@ fn conversation(task_id: &str) -> Conversation {
         requested_model: None,
         pending_question: false,
         pending_plan: false,
+        runtime_mode_raw: None,
         parent_task_id: None,
         parent_relation: None,
         fork_at_turn: None,
@@ -1538,6 +1539,7 @@ fn a_shell_reports_what_its_activity_run_is_doing() {
     assert_eq!(shell(&settled)["activityRunStatus"], Value::Null);
 }
 
+mod approvals;
 mod fresh_context;
 mod lifecycle;
 mod model_switch;

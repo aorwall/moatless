@@ -53,6 +53,7 @@ use super::v2_lifecycle::unresponsive_stop_item;
 use super::v2_provider::attempt_id;
 use super::v2_provider::attempts;
 use super::v2_provider::provider_session;
+use super::v2_provider::provider_session_id;
 use super::v2_provider::provider_thread;
 use super::v2_provider::provider_thread_id;
 use super::v2_provider::provider_turns;
@@ -71,6 +72,7 @@ use crate::transcript::TurnOutcome;
 use moatless_types::activity::Activity;
 use moatless_types::activity::ActivityKind;
 use moatless_types::activity::ActivityStatus;
+use moatless_types::activity::{ApprovalKind, ApprovalRequested, ApprovalResolved};
 use moatless_types::message::MessageType;
 use moatless_types::message::TOOL_RESPONSE_USER_TYPE;
 use moatless_types::running::{Working, derive_running};
@@ -1116,6 +1118,12 @@ pub(crate) fn turn_items_and_messages(
                 };
                 item
             }
+            ActivityKind::ApprovalRequested => {
+                let Some(item) = approval_item(conversation, transcript, activity, base) else {
+                    continue;
+                };
+                item
+            }
             ActivityKind::UserInputRequested => {
                 let Some(request_id) = request_id(activity) else {
                     continue;
@@ -1175,9 +1183,52 @@ fn request_id(activity: &Activity) -> Option<&str> {
         .filter(|id| !id.is_empty())
 }
 
+/// The `approval_request` turn item for one parked tool call.
+fn approval_item(
+    conversation: &Conversation,
+    transcript: &Transcript,
+    activity: &Activity,
+    base: Value,
+) -> Option<Value> {
+    let asked: ApprovalRequested = serde_json::from_value(activity.payload.clone()).ok()?;
+    let status = match request_status(conversation, transcript, activity, &asked.request_id) {
+        RequestStatus::Pending => "waiting",
+        RequestStatus::Resolved(_) => "completed",
+        RequestStatus::Expired => "cancelled",
+    };
+    let prompt = match (asked.kind, asked.detail) {
+        (ApprovalKind::Permission, Some(detail)) => format!("{}: {detail}", asked.tool_name),
+        (_, Some(detail)) => detail,
+        (_, None) => asked.tool_name,
+    };
+    let mut options = vec![json!({ "decision": "accept", "label": "Allow" })];
+    // A grant is the CLI's own, and its process ends with the turn.
+    if asked.session_grant {
+        options.push(
+            json!({ "decision": "acceptForSession", "label": "Allow for the rest of this turn" }),
+        );
+    }
+    options.push(json!({ "decision": "decline", "label": "Decline" }));
+    options.push(json!({ "decision": "cancel", "label": "Decline and stop the turn" }));
+    let mut fields = json!({
+        "type": "approval_request",
+        "requestId": asked.request_id,
+        "requestKind": asked.kind.as_str(),
+        "prompt": prompt,
+        "options": options,
+    });
+    if let Some(reason) = asked.reason.filter(|reason| !reason.trim().is_empty()) {
+        fields["reason"] = json!(reason);
+    }
+    let mut item = layered(base, fields);
+    item["status"] = json!(status);
+    Some(item)
+}
+
 enum RequestStatus<'a> {
     Pending,
-    /// Carries the `UserInputResolved` row that answered it.
+    /// Carries the `UserInputResolved` or `ApprovalResolved` row that
+    /// answered it.
     Resolved(&'a Activity),
     /// Never answered, and its turn is over: nobody is waiting on it now.
     Expired,
@@ -1189,9 +1240,12 @@ fn request_status<'a>(
     asked: &Activity,
     request_id: &str,
 ) -> RequestStatus<'a> {
+    let answered_by = match asked.kind {
+        ActivityKind::ApprovalRequested => ActivityKind::ApprovalResolved,
+        _ => ActivityKind::UserInputResolved,
+    };
     let resolved = transcript.activities.iter().find(|activity| {
-        activity.kind == ActivityKind::UserInputResolved
-            && self::request_id(activity) == Some(request_id)
+        activity.kind == answered_by && self::request_id(activity) == Some(request_id)
     });
     if let Some(resolved) = resolved {
         return RequestStatus::Resolved(resolved);
@@ -1212,12 +1266,12 @@ fn request_status<'a>(
     }
 }
 
-/// One `OrchestrationV2RuntimeRequest` per question the agent asked, joined to
-/// its `user_input_request` turn item by `requestId`. `responseCapability` is
-/// `message` because an answer is delivered as a Message, which also reaches
-/// a turn that has ended; it is what makes the client offer Dismiss.
+/// One `OrchestrationV2RuntimeRequest` per question and parked call, joined to
+/// its turn item by `requestId`. A question's answer is a Message, which also
+/// reaches an ended turn, so it is `message` (the client then offers Dismiss);
+/// an approval is `live`, since only the running agent holds the call.
 pub(crate) fn runtime_requests(conversation: &Conversation, transcript: &Transcript) -> Vec<Value> {
-    transcript
+    let questions = transcript
         .activities
         .iter()
         .filter(|activity| activity.kind == ActivityKind::UserInputRequested)
@@ -1249,8 +1303,55 @@ pub(crate) fn runtime_requests(conversation: &Conversation, transcript: &Transcr
                 row["answers"] = answers;
             }
             Some(row)
-        })
-        .collect()
+        });
+    let approvals = transcript
+        .activities
+        .iter()
+        .filter(|activity| activity.kind == ActivityKind::ApprovalRequested)
+        .filter_map(|activity| approval_request(conversation, transcript, activity));
+    questions.chain(approvals).collect()
+}
+
+fn approval_request(
+    conversation: &Conversation,
+    transcript: &Transcript,
+    activity: &Activity,
+) -> Option<Value> {
+    let asked: ApprovalRequested = serde_json::from_value(activity.payload.clone()).ok()?;
+    let (_, at) = activity_anchor(conversation, transcript, activity);
+    let mut row = json!({
+        "id": asked.request_id,
+        "nodeId": format!("node:{}", asked.request_id),
+        "providerTurnId": Value::Null,
+        "nativeRequestRef": Value::Null,
+        "kind": asked.kind.as_str(),
+        "status": "pending",
+        "responseCapability": {
+            "type": "live",
+            "providerSessionId": provider_session_id(&conversation.task_id),
+            "supportsFeedback": true
+        },
+        "createdAt": at,
+        "resolvedAt": Value::Null
+    });
+    match request_status(conversation, transcript, activity, &asked.request_id) {
+        RequestStatus::Pending => {}
+        RequestStatus::Resolved(row_answered) => {
+            let resolved: ApprovalResolved =
+                serde_json::from_value(row_answered.payload.clone()).ok()?;
+            row["status"] = json!("resolved");
+            row["resolvedAt"] = json!(instant(row_answered.created_at));
+            row["decision"] = json!(resolved.decision.as_str());
+            if let Some(feedback) = resolved.feedback {
+                row["feedback"] = json!(feedback);
+            }
+        }
+        RequestStatus::Expired => {
+            row["status"] = json!("expired");
+            row["resolvedAt"] = json!(at);
+        }
+    }
+    Some(row)
 }
 
 /// The turn item a forked thread's timeline opens with, naming the run it was

@@ -544,6 +544,14 @@ mod tests {
         {
             unreachable!("a git action never force stops a thread")
         }
+        async fn set_runtime_mode(
+            &self,
+            _viewer: &ScopeContext,
+            _task_id: &str,
+            _mode: moatless_types::agent::RuntimeMode,
+        ) -> Result<(), crate::ports::CommandRefusal> {
+            unreachable!("a git action never changes a runtime mode")
+        }
         async fn set_idle_timeout(
             &self,
             _viewer: &ScopeContext,

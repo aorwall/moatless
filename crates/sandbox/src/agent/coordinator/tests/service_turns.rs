@@ -43,6 +43,7 @@ async fn coordinator_service_submits_this_members_task_id_to_the_harness() {
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: ack_tx,
     })
     .expect("channel open");
@@ -102,6 +103,7 @@ async fn coordinator_service_submit_completed_sets_idle_and_publishes_completed(
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: ack_tx,
     })
     .expect("channel open");
@@ -162,6 +164,7 @@ async fn coordinator_service_sends_during_active_turn_into_running_harness() {
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: first_ack,
     })
     .expect("channel open");
@@ -182,6 +185,7 @@ async fn coordinator_service_sends_during_active_turn_into_running_harness() {
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: second_ack,
     })
     .expect("channel open");
@@ -244,6 +248,7 @@ async fn coordinator_service_send_without_model_reuses_last_model() {
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: first_ack,
     })
     .expect("channel open");
@@ -273,6 +278,7 @@ async fn coordinator_service_send_without_model_reuses_last_model() {
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: second_ack,
     })
     .expect("channel open");
@@ -329,6 +335,7 @@ async fn coordinator_service_recover_replays_the_interrupted_turns_model() {
         model: Some("claude-haiku-4-5".to_string()),
         resume_session_id: "sess-recover".to_string(),
         run_id: None,
+        runtime_mode: None,
     })
     .expect("channel open");
 
@@ -380,6 +387,7 @@ async fn completed_payload(commands: Arc<crate::commands::CommandRegistry>) -> s
         agent_profile: None,
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack: ack_tx,
     })
     .expect("channel open");

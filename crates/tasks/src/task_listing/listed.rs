@@ -1,7 +1,7 @@
 //! The row a Task listing returns, and the values it aggregates.
 
 use chrono::{DateTime, Utc};
-use moatless_types::agent::{AgentProfile, Harness};
+use moatless_types::agent::{AgentProfile, Harness, RuntimeMode};
 use moatless_types::sandbox::{SandboxDesiredState, SandboxStopReason};
 use moatless_types::task::Visibility;
 use serde::{Deserialize, Serialize};
@@ -95,6 +95,9 @@ pub struct ListedTask {
     pub pending_question: bool,
     /// An `ExitPlanMode` plan proposed by the agent that nothing has answered.
     pub pending_plan: bool,
+    /// `agent_properties.runtimeMode` as stored. Read the mode a turn runs in
+    /// through [`ListedTask::runtime_mode`].
+    pub runtime_mode_raw: Option<String>,
 
     /// The Task this one was spawned by (`created_by`) or forked from
     /// (`forked_from`), when the viewer may read it; all three are `None`
@@ -159,6 +162,27 @@ impl ListedTask {
                 tracing::warn!(task_id = %self.task_id, %error, "unreadable desired_state column");
                 None
             }
+        }
+    }
+
+    /// The runtime modes this Task's agent can run a turn in.
+    pub fn supported_runtime_modes(&self) -> &'static [RuntimeMode] {
+        match &self.agent_profile {
+            ListedAgent::Known(profile) => profile.supported_runtime_modes(),
+            ListedAgent::Unknown(_) => &[RuntimeMode::FullAccess],
+        }
+    }
+
+    /// The mode this Task's next turn runs in: the stored one where its agent
+    /// supports it, [`RuntimeMode::FullAccess`] otherwise.
+    pub fn runtime_mode(&self) -> RuntimeMode {
+        let stored = self
+            .runtime_mode_raw
+            .as_deref()
+            .and_then(|raw| RuntimeMode::try_from(raw).ok());
+        match &self.agent_profile {
+            ListedAgent::Known(profile) => profile.runtime_mode(stored),
+            ListedAgent::Unknown(_) => RuntimeMode::FullAccess,
         }
     }
 

@@ -168,6 +168,7 @@ impl ClaudePersistentProcess {
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
             max_budget_usd: None,
+            runtime_mode: None,
         };
         self.cancel_token = CancellationToken::new();
         let options = build_options(
@@ -176,6 +177,7 @@ impl ClaudePersistentProcess {
             self.cancel_token.clone(),
             Arc::clone(&self.cfg.agent_state),
             input.env.clone(),
+            None,
         );
 
         let handle = query_tmux_streaming(options)

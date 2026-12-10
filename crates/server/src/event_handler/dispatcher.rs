@@ -273,7 +273,9 @@ impl EventDispatcher {
                 // as an error activity by `persist_event`.
                 | AgentSubType::RecordingStopped
                 // Projected as an activity by `persist_event`.
-                | AgentSubType::ContextWindow,
+                | AgentSubType::ContextWindow
+                | AgentSubType::ApprovalRequested
+                | AgentSubType::ApprovalResolved,
             )
             | EventKey::Task(
                 TaskSubType::Open

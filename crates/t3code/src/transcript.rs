@@ -132,7 +132,12 @@ async fn read_settled_requests(
 ) -> Result<HashSet<String>, sqlx::Error> {
     let asked: Vec<String> = activities
         .iter()
-        .filter(|activity| activity.kind == ActivityKind::UserInputRequested)
+        .filter(|activity| {
+            matches!(
+                activity.kind,
+                ActivityKind::UserInputRequested | ActivityKind::ApprovalRequested
+            )
+        })
         .filter_map(|activity| activity.payload.get("requestId").and_then(Value::as_str))
         .map(str::to_string)
         .collect();

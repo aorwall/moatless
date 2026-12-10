@@ -187,6 +187,7 @@ impl CodexProcess {
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
             max_budget_usd: None,
+            runtime_mode: None,
         };
         let config = Arc::clone(&self.cfg.config);
         let model = codex_app_server::require_codex_model(&request)

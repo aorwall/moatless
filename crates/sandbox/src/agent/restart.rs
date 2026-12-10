@@ -1,5 +1,6 @@
 use std::collections::BTreeMap;
 
+use crate::agent::types::runtime_mode_from_wire;
 use crate::agent::wake_note::{self, WakeNote};
 use crate::init::InitPhase;
 use crate::state::{SandboxState, TaskContext};
@@ -576,6 +577,7 @@ async fn recover_interrupted_run(
                 turn.model,
                 turn.session_id,
                 turn.run_id,
+                runtime_mode_from_wire(turn.runtime_mode.as_deref()),
             );
         }
         Ok(None) => {

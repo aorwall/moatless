@@ -179,6 +179,8 @@ pub struct NewThread {
     /// something other than an agent turn, such as running a Script from a
     /// draft.
     pub provision: bool,
+    /// The runtime mode the person picked, when the agent supports it.
+    pub runtime_mode: Option<moatless_types::agent::RuntimeMode>,
 }
 
 /// A title and model change, as this surface understood it.
@@ -914,6 +916,15 @@ pub trait ThreadCommandSink: Send + Sync {
         viewer: &ScopeContext,
         task_id: &str,
         minutes: i32,
+    ) -> Result<(), CommandRefusal>;
+
+    /// Set which tool calls wait for a person, from this thread's next turn.
+    /// The caller has checked the Task's agent supports `mode`.
+    async fn set_runtime_mode(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        mode: moatless_types::agent::RuntimeMode,
     ) -> Result<(), CommandRefusal>;
 
     /// Set who may reach this thread. `Public` grants every signed-in viewer

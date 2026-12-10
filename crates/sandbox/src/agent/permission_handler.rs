@@ -5,13 +5,26 @@
 //! and blocks until a response is received (or the agent is cancelled).
 //!
 //! In plan mode, write tools (Write, Edit, Bash, etc.) are blocked until
-//! `ExitPlanMode` has been approved.
+//! `ExitPlanMode` has been approved. With an [`ApprovalGate`], every other
+//! call the CLI asks about waits for a person's decision.
 
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
+use claude_agent_sdk::api::permissions::{
+    PermissionContext, PermissionUpdate, PermissionUpdateDestination,
+};
+use claude_agent_sdk::{PermissionMode, PermissionResult};
+use moatless_types::activity::{
+    ApprovalDecision, ApprovalKind, ApprovalRequested, ApprovalResolved,
+};
+use moatless_types::agent::{AgentSubType, RuntimeMode};
+use serde_json::{Map, Value};
+
 use super::agent_state::AgentState;
-use super::prompt::{PendingPrompt, PromptResponse, PromptToolName};
+use super::prompt::{ApprovalAnswer, PendingPrompt, PromptResponse, PromptToolName};
+use crate::config::Config;
+use crate::events::GrpcEventPublisher;
 
 /// Tools that require plan approval before use.
 const WRITE_TOOLS: &[&str] = &["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"];
@@ -21,6 +34,16 @@ pub struct InteractivePermissionHandler {
     pub agent_state: Arc<AgentState>,
     /// When true, write tools are blocked pending `ExitPlanMode` approval.
     pub plan_mode_active: Arc<AtomicBool>,
+    /// Set when the Task's runtime mode asks a person; `None` allows every
+    /// call the CLI asks about.
+    pub approvals: Option<ApprovalGate>,
+}
+
+/// Where a parked call is announced, so a person can answer it.
+pub struct ApprovalGate {
+    pub task_id: String,
+    /// `None` in tests, which have no backend; a call is still parked.
+    pub events: Option<GrpcEventPublisher>,
 }
 
 impl InteractivePermissionHandler {
@@ -29,7 +52,15 @@ impl InteractivePermissionHandler {
         Self {
             agent_state,
             plan_mode_active: Arc::new(AtomicBool::new(plan_mode)),
+            approvals: None,
         }
+    }
+
+    /// Park every call the CLI asks about on `gate` rather than allowing it.
+    #[must_use]
+    pub fn with_approvals(mut self, gate: ApprovalGate) -> Self {
+        self.approvals = Some(gate);
+        self
     }
 
     /// Create a handler without plan mode (all non-interactive tools
@@ -131,6 +162,8 @@ impl claude_agent_sdk::PermissionHandler for InteractivePermissionHandler {
                     .to_string(),
                 interrupt: None,
             }
+        } else if let Some(gate) = &self.approvals {
+            self.ask_approval(gate, tool_name, input, context).await
         } else {
             // Not an interactive tool, not blocked by plan mode — auto-allow
             claude_agent_sdk::PermissionResult::Allow {
@@ -141,11 +174,210 @@ impl claude_agent_sdk::PermissionHandler for InteractivePermissionHandler {
     }
 }
 
+impl InteractivePermissionHandler {
+    /// Park the call until a person answers it through
+    /// [`AgentState::resolve_approval`]; the turn ending first denies it.
+    async fn ask_approval(
+        &self,
+        gate: &ApprovalGate,
+        tool_name: &str,
+        input: &Map<String, Value>,
+        context: PermissionContext,
+    ) -> PermissionResult {
+        let request_id = context.tool_use_id.clone();
+        let suggestions = context.suggestions.unwrap_or_default();
+        let answer = self.agent_state.park_approval(&request_id).await;
+        let requested = ApprovalRequested {
+            request_id: request_id.clone(),
+            tool_name: tool_name.to_string(),
+            kind: approval_kind(tool_name),
+            input: Value::Object(input.clone()),
+            detail: approval_detail(input),
+            reason: context.decision_reason,
+            session_grant: !suggestions.is_empty(),
+        };
+        if !self
+            .announce(gate, AgentSubType::ApprovalRequested, &requested)
+            .await
+        {
+            self.agent_state.withdraw_approval(&request_id).await;
+            return PermissionResult::Deny {
+                message: format!("{tool_name} needs approval, and the request could not be sent."),
+                interrupt: None,
+            };
+        }
+
+        self.agent_state.begin_waiting().await;
+        let answer = answer.await.unwrap_or(ApprovalAnswer {
+            decision: ApprovalDecision::Cancel,
+            feedback: None,
+        });
+        self.agent_state.end_waiting().await;
+        let resolved = ApprovalResolved {
+            request_id,
+            decision: answer.decision,
+            feedback: answer.feedback.clone(),
+        };
+        self.announce(gate, AgentSubType::ApprovalResolved, &resolved)
+            .await;
+        approval_result(answer, suggestions)
+    }
+
+    /// Publish on the running run, so the backend files it under its turn.
+    /// Returns whether the outbox took it; with no publisher, `true`.
+    async fn announce(
+        &self,
+        gate: &ApprovalGate,
+        sub_type: AgentSubType,
+        payload: &impl serde::Serialize,
+    ) -> bool {
+        let Some(events) = &gate.events else {
+            return true;
+        };
+        let events = match self.agent_state.current_run_id().await {
+            Some(run_id) => events.for_run(&run_id),
+            None => events.clone(),
+        };
+        let payload = serde_json::to_value(payload).unwrap_or_default();
+        events
+            .publish_agent_event(&gate.task_id, sub_type, payload)
+            .await
+    }
+}
+
+/// The Task's runtime mode, where this run can honour it; `None` leaves the
+/// configured `SANDBOX_PERMISSION_MODE`.
+///
+/// tmux launches the TUI with `--dangerously-skip-permissions`, and a headless
+/// run has nobody to approve a call, so both run with full access rather than
+/// parking a call forever.
+pub(super) fn runtime_mode(config: &Config, requested: Option<RuntimeMode>) -> Option<RuntimeMode> {
+    let mode = requested?;
+    if mode != RuntimeMode::FullAccess && (config.use_tmux || config.headless) {
+        tracing::warn!(
+            task_id = %config.task_id,
+            %mode,
+            use_tmux = config.use_tmux,
+            headless = config.headless,
+            "Runtime mode needs a person to approve calls; running with full access"
+        );
+        return Some(RuntimeMode::FullAccess);
+    }
+    Some(mode)
+}
+
+/// The CLI permission mode outside plan mode: the one that asks about the
+/// calls `runtime_mode` gates.
+pub(super) fn permission_mode(
+    config: &Config,
+    runtime_mode: Option<RuntimeMode>,
+) -> PermissionMode {
+    match runtime_mode {
+        None => config.permission_mode.clone(),
+        Some(RuntimeMode::FullAccess) => PermissionMode::BypassPermissions,
+        Some(RuntimeMode::AutoAcceptEdits) => PermissionMode::AcceptEdits,
+        Some(RuntimeMode::ApprovalRequired) => PermissionMode::Default,
+    }
+}
+
+fn approval_kind(tool_name: &str) -> ApprovalKind {
+    match tool_name {
+        "Bash" => ApprovalKind::Command,
+        "Edit" | "MultiEdit" | "Write" | "NotebookEdit" => ApprovalKind::FileChange,
+        "Read" | "Grep" | "Glob" | "LS" => ApprovalKind::FileRead,
+        _ => ApprovalKind::Permission,
+    }
+}
+
+/// The input field that says what the call would do, for the built-in tools
+/// that have one.
+fn approval_detail(input: &Map<String, Value>) -> Option<String> {
+    [
+        "command",
+        "file_path",
+        "notebook_path",
+        "url",
+        "query",
+        "pattern",
+        "path",
+    ]
+    .iter()
+    .find_map(|key| input.get(*key)?.as_str())
+    .map(str::to_string)
+}
+
+/// `AcceptForSession` hands back the CLI's own suggestions, kept to the
+/// session: a suggestion bound for a settings file would outlive the Task.
+fn approval_result(answer: ApprovalAnswer, suggestions: Vec<PermissionUpdate>) -> PermissionResult {
+    match answer.decision {
+        ApprovalDecision::Accept => PermissionResult::Allow {
+            updated_input: None,
+            updated_permissions: None,
+        },
+        ApprovalDecision::AcceptForSession => PermissionResult::Allow {
+            updated_input: None,
+            updated_permissions: Some(suggestions.into_iter().map(for_session).collect()),
+        },
+        ApprovalDecision::Decline => PermissionResult::Deny {
+            message: answer
+                .feedback
+                .filter(|feedback| !feedback.trim().is_empty())
+                .unwrap_or_else(|| "The user declined this tool call.".to_string()),
+            interrupt: None,
+        },
+        ApprovalDecision::Cancel => PermissionResult::Deny {
+            message: "The user cancelled this tool call.".to_string(),
+            interrupt: Some(true),
+        },
+    }
+}
+
+fn for_session(update: PermissionUpdate) -> PermissionUpdate {
+    let destination = PermissionUpdateDestination::Session;
+    match update {
+        PermissionUpdate::AddRules {
+            rules, behavior, ..
+        } => PermissionUpdate::AddRules {
+            rules,
+            behavior,
+            destination,
+        },
+        PermissionUpdate::ReplaceRules {
+            rules, behavior, ..
+        } => PermissionUpdate::ReplaceRules {
+            rules,
+            behavior,
+            destination,
+        },
+        PermissionUpdate::RemoveRules {
+            rules, behavior, ..
+        } => PermissionUpdate::RemoveRules {
+            rules,
+            behavior,
+            destination,
+        },
+        PermissionUpdate::SetMode { mode, .. } => PermissionUpdate::SetMode { mode, destination },
+        PermissionUpdate::AddDirectories { directories, .. } => PermissionUpdate::AddDirectories {
+            directories,
+            destination,
+        },
+        PermissionUpdate::RemoveDirectories { directories, .. } => {
+            PermissionUpdate::RemoveDirectories {
+                directories,
+                destination,
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use claude_agent_sdk::PermissionHandler;
     use claude_agent_sdk::api::permissions::PermissionContext;
+    use tokio_util::sync::CancellationToken;
+
+    use super::super::types::AgentStatus;
 
     fn test_context() -> PermissionContext {
         PermissionContext {
@@ -454,5 +686,184 @@ mod tests {
             parked.await.unwrap(),
             claude_agent_sdk::PermissionResult::Allow { .. }
         ));
+    }
+
+    fn gated_handler(state: Arc<AgentState>) -> InteractivePermissionHandler {
+        test_handler(state).with_approvals(ApprovalGate {
+            task_id: "task-1".to_string(),
+            events: None,
+        })
+    }
+
+    fn suggesting(context: PermissionContext) -> PermissionContext {
+        PermissionContext {
+            suggestions: Some(vec![PermissionUpdate::SetMode {
+                mode: claude_agent_sdk::PermissionMode::AcceptEdits,
+                destination: PermissionUpdateDestination::LocalSettings,
+            }]),
+            ..context
+        }
+    }
+
+    /// Park a `Write` on a gated handler, answer it with `decision`, and
+    /// return what the CLI is told.
+    /// `begin_waiting` flips only a running turn, so `parked` needs one.
+    async fn running_state() -> Arc<AgentState> {
+        let state = Arc::new(AgentState::new());
+        state.set_running(CancellationToken::new()).await;
+        state
+    }
+
+    async fn parked(state: &AgentState) {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while state.status().await != AgentStatus::Waiting {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("the call parked on a person");
+    }
+
+    async fn answer_with(decision: ApprovalDecision, feedback: Option<&str>) -> PermissionResult {
+        let state = running_state().await;
+        let handler = gated_handler(Arc::clone(&state));
+        let call = tokio::spawn(async move {
+            handler
+                .can_use_tool("Write", &empty_input(), suggesting(test_context()))
+                .await
+        });
+        let answer = ApprovalAnswer {
+            decision,
+            feedback: feedback.map(str::to_string),
+        };
+        parked(&state).await;
+        assert!(
+            state.resolve_approval("tu-1", answer).await,
+            "the call was parked under its tool-use id"
+        );
+        call.await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_gated_call_runs_once_accepted() {
+        assert!(matches!(
+            answer_with(ApprovalDecision::Accept, None).await,
+            PermissionResult::Allow {
+                updated_permissions: None,
+                ..
+            }
+        ));
+    }
+
+    /// A suggestion the CLI would write to a settings file is kept to the
+    /// session instead.
+    #[tokio::test]
+    async fn accept_for_session_keeps_the_grant_to_the_session() {
+        let PermissionResult::Allow {
+            updated_permissions: Some(updates),
+            ..
+        } = answer_with(ApprovalDecision::AcceptForSession, None).await
+        else {
+            panic!("an accepted call runs");
+        };
+        assert!(matches!(
+            updates.as_slice(),
+            [PermissionUpdate::SetMode {
+                destination: PermissionUpdateDestination::Session,
+                ..
+            }]
+        ));
+    }
+
+    #[tokio::test]
+    async fn a_decline_tells_the_agent_why_without_ending_the_turn() {
+        let PermissionResult::Deny { message, interrupt } =
+            answer_with(ApprovalDecision::Decline, Some("use a branch")).await
+        else {
+            panic!("a declined call does not run");
+        };
+        assert_eq!(message, "use a branch");
+        assert_eq!(interrupt, None);
+    }
+
+    #[tokio::test]
+    async fn a_cancel_ends_the_turn() {
+        assert!(matches!(
+            answer_with(ApprovalDecision::Cancel, None).await,
+            PermissionResult::Deny {
+                interrupt: Some(true),
+                ..
+            }
+        ));
+    }
+
+    /// The turn ending drops every parked call, which reads as a cancel.
+    #[tokio::test]
+    async fn a_turn_ending_cancels_a_parked_call() {
+        let state = running_state().await;
+        let handler = gated_handler(Arc::clone(&state));
+        let call = tokio::spawn(async move {
+            handler
+                .can_use_tool("Bash", &empty_input(), test_context())
+                .await
+        });
+        parked(&state).await;
+        state.set_idle().await;
+        assert!(matches!(
+            call.await.unwrap(),
+            PermissionResult::Deny {
+                interrupt: Some(true),
+                ..
+            }
+        ));
+    }
+
+    #[test]
+    fn a_call_is_described_by_the_field_that_says_what_it_does() {
+        let mut input = empty_input();
+        input.insert("command".into(), serde_json::json!("git push"));
+        input.insert("description".into(), serde_json::json!("Push"));
+        assert_eq!(approval_detail(&input).as_deref(), Some("git push"));
+        assert_eq!(approval_kind("Bash"), ApprovalKind::Command);
+        assert_eq!(approval_kind("Edit"), ApprovalKind::FileChange);
+        assert_eq!(approval_kind("WebFetch"), ApprovalKind::Permission);
+    }
+
+    /// No mode leaves the configured one; each other picks the CLI mode that
+    /// asks about the calls it gates.
+    #[test]
+    fn a_runtime_mode_picks_the_cli_permission_mode() {
+        let mut config = crate::config::test_support::minimal_config();
+        config.permission_mode = PermissionMode::AcceptEdits;
+        for (mode, expected) in [
+            (None, PermissionMode::AcceptEdits),
+            (
+                Some(RuntimeMode::FullAccess),
+                PermissionMode::BypassPermissions,
+            ),
+            (
+                Some(RuntimeMode::AutoAcceptEdits),
+                PermissionMode::AcceptEdits,
+            ),
+            (Some(RuntimeMode::ApprovalRequired), PermissionMode::Default),
+        ] {
+            assert_eq!(permission_mode(&config, mode), expected, "{mode:?}");
+        }
+    }
+
+    /// Nobody can answer a parked call under tmux or headless, so a gating
+    /// mode there runs with full access.
+    #[test]
+    fn tmux_and_headless_runs_ignore_a_gating_runtime_mode() {
+        for (use_tmux, headless) in [(true, false), (false, true)] {
+            let mut config = crate::config::test_support::minimal_config();
+            config.use_tmux = use_tmux;
+            config.headless = headless;
+            assert_eq!(
+                runtime_mode(&config, Some(RuntimeMode::ApprovalRequired)),
+                Some(RuntimeMode::FullAccess),
+                "use_tmux={use_tmux} headless={headless}"
+            );
+        }
     }
 }

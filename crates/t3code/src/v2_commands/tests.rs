@@ -176,11 +176,17 @@ fn fork_maps_the_target_thread_and_the_run_it_was_cut_at() {
 }
 
 #[test]
-fn approvals_are_refused_and_answers_become_user_input_responses() {
-    assert!(matches!(
-        refusal(json!({ "type": "runtime-request.respond", "decision": "accept" })),
-        CommandRefusal::Unsupported { .. }
-    ));
+fn a_decision_answers_an_approval_and_answers_become_user_input_responses() {
+    let approval = v1(json!({
+        "type": "runtime-request.respond",
+        "threadId": "task-1",
+        "requestId": "tu-1",
+        "decision": "decline",
+        "feedback": "use a branch"
+    }));
+    assert_eq!(approval["type"], json!("thread.approval.respond"));
+    assert_eq!(approval["decision"], json!("decline"));
+    assert_eq!(approval["feedback"], json!("use a branch"));
     let answer = v1(json!({
         "type": "runtime-request.respond",
         "threadId": "task-1",
@@ -194,7 +200,7 @@ fn approvals_are_refused_and_answers_become_user_input_responses() {
 #[test]
 fn client_local_state_is_discarded_and_unknown_commands_refused() {
     assert_eq!(
-        translate(&json!({ "type": "thread.runtime-mode.set", "threadId": "task-1" })).unwrap(),
+        translate(&json!({ "type": "thread.interaction-mode.set", "threadId": "task-1" })).unwrap(),
         Translated::Discarded
     );
     assert!(matches!(

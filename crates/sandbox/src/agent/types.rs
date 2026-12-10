@@ -1,5 +1,6 @@
 //! Request/response types for agent endpoints.
 
+use moatless_types::agent::RuntimeMode;
 use serde::{Deserialize, Serialize};
 
 // =============================================================================
@@ -113,6 +114,19 @@ pub struct AgentRunRequest {
     /// What the Task may still spend this turn, in USD.
     #[serde(default)]
     pub max_budget_usd: Option<f64>,
+    /// Which tool calls wait for a person; `None` keeps the pod's configured
+    /// permission mode.
+    #[serde(default)]
+    pub runtime_mode: Option<RuntimeMode>,
+}
+
+/// Reads a wire `runtime_mode`; an unknown name (a newer backend's mode) falls
+/// back to the pod's configured permission mode rather than failing the turn.
+pub(crate) fn runtime_mode_from_wire(raw: Option<&str>) -> Option<RuntimeMode> {
+    let raw = raw?;
+    RuntimeMode::try_from(raw)
+        .inspect_err(|err| tracing::warn!(%err, "Ignoring runtime mode"))
+        .ok()
 }
 
 impl AgentRunRequest {
@@ -295,6 +309,7 @@ mod tests {
             agent_mode: None,
             effort: None,
             max_budget_usd: None,
+            runtime_mode: None,
         };
         assert_eq!(req.extract_text(), "line one\nline two");
     }
@@ -310,6 +325,7 @@ mod tests {
             agent_mode: None,
             effort: None,
             max_budget_usd: None,
+            runtime_mode: None,
         };
         assert_eq!(req.extract_text(), "");
     }

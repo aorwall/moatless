@@ -106,7 +106,7 @@ pub(crate) fn translate(command: &Value) -> Result<Translated, CommandRefusal> {
                 .get("decision")
                 .is_some_and(|value| !value.is_null())
             {
-                return refused(tag, "Approvals are not part of this server.");
+                return renamed("thread.approval.respond");
             }
             renamed("thread.user-input.respond")
         }
@@ -129,8 +129,9 @@ pub(crate) fn translate(command: &Value) -> Result<Translated, CommandRefusal> {
             tag,
             "The agent's own rename completes a title regeneration on this server.",
         ),
-        // Kept by the client itself; Moatless has no column for either.
-        "thread.runtime-mode.set" | "thread.interaction-mode.set" => Ok(Translated::Discarded),
+        "thread.runtime-mode.set" => renamed(tag),
+        // Kept by the client itself: plan mode travels on each turn instead.
+        "thread.interaction-mode.set" => Ok(Translated::Discarded),
         "thread.merge_back" => merge_back(command),
         "thread.tag.set" => refused(
             tag,

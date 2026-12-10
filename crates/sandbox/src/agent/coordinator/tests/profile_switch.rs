@@ -299,6 +299,7 @@ fn send_on(
         agent_profile: agent_profile.map(str::to_string),
         switch_harness: false,
         max_budget_usd: None,
+        runtime_mode: None,
         ack,
     }
 }

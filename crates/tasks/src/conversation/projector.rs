@@ -20,7 +20,9 @@ use crate::inbox::{InboxItem, InboxOrigin, RunStamp};
 use crate::message::models::MessageType;
 use crate::task_event::models::InsertTaskEvent;
 use crate::trajectory::models::{LineProjection, NewEvent, TrajectorySession};
-use moatless_types::activity::{ArtifactShown, SecretRequestAnswered, SecretRequested};
+use moatless_types::activity::{
+    ApprovalRequested, ApprovalResolved, ArtifactShown, SecretRequestAnswered, SecretRequested,
+};
 use moatless_types::event::EventType;
 use moatless_types::sandbox::SandboxStatus;
 use moatless_types::task::TaskSubType;
@@ -500,6 +502,24 @@ impl Projector {
                     let row = context_window_updated(&name, task_id, used, max);
                     dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
                 }
+                "approval_requested" => {
+                    let Ok(asked) =
+                        serde_json::from_value::<ApprovalRequested>(event.payload.clone())
+                    else {
+                        return Ok(());
+                    };
+                    let row = approval_requested(&name, task_id, &asked);
+                    dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
+                }
+                "approval_resolved" => {
+                    let Ok(resolved) =
+                        serde_json::from_value::<ApprovalResolved>(event.payload.clone())
+                    else {
+                        return Ok(());
+                    };
+                    let row = approval_resolved(&name, task_id, &resolved);
+                    dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
+                }
                 "recording_stopped" => {
                     let message = match event.payload.get("parentHarnessSessionId") {
                         Some(_) => "Subagent recording stopped: its later messages are not shown",
@@ -636,6 +656,40 @@ fn secret_requested(event_id: &str, task_id: &str, asked: &SecretRequested) -> A
     }
 }
 
+/// A tool call the agent is parked on until a person approves it. No
+/// `tool_use_id`: that names the call's own row, which `settle` updates.
+fn approval_requested(event_id: &str, task_id: &str, asked: &ApprovalRequested) -> ActivityRow {
+    ActivityRow {
+        activity_id: event_id.to_string(),
+        task_id: task_id.to_string(),
+        ordinal: 0,
+        message_uuid: None,
+        parent_uuid: None,
+        kind: ActivityKind::ApprovalRequested,
+        status: ActivityStatus::Completed,
+        tool_use_id: None,
+        summary: format!("Approve {}?", asked.tool_name),
+        payload: serde_json::to_value(asked).unwrap_or(Value::Null),
+        is_error: false,
+    }
+}
+
+fn approval_resolved(event_id: &str, task_id: &str, resolved: &ApprovalResolved) -> ActivityRow {
+    ActivityRow {
+        activity_id: event_id.to_string(),
+        task_id: task_id.to_string(),
+        ordinal: 0,
+        message_uuid: None,
+        parent_uuid: None,
+        kind: ActivityKind::ApprovalResolved,
+        status: ActivityStatus::Completed,
+        tool_use_id: None,
+        summary: format!("Approval {}", resolved.decision),
+        payload: serde_json::to_value(resolved).unwrap_or(Value::Null),
+        is_error: false,
+    }
+}
+
 fn secret_request_answered(
     event_id: &str,
     task_id: &str,
@@ -756,7 +810,11 @@ fn projects(event_type: &str, sub_type: &str) -> bool {
                 | "secret_request_answered"
         ) | (
             "agent",
-            "completed" | "context_window" | "recording_stopped"
+            "completed"
+                | "context_window"
+                | "recording_stopped"
+                | "approval_requested"
+                | "approval_resolved"
         ) | ("sandbox", "initializing" | "ready" | "stopped" | "error")
     )
 }

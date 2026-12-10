@@ -76,6 +76,7 @@ pub(super) fn command_context<'a>(
         sink: state.commands.as_ref(),
         settle_scripts: state.settle_scripts.clone(),
         skills: state.skills.as_ref(),
+        sandboxes: state.sandboxes.as_ref(),
         caller: identity.user_id,
     }
 }

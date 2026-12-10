@@ -5,9 +5,9 @@
 //! command, whether it is carried out, discarded, or refused — the two look
 //! identical here but not to the person holding the mouse.
 //!
-//! Discarded on purpose: `thread.runtime-mode.set`,
-//! `thread.interaction-mode.set`, and
-//! `bootstrap.prepareWorktree`/`runSetupScript` (the Sandbox's business).
+//! Discarded on purpose: `thread.interaction-mode.set` (plan mode travels on
+//! each turn) and `bootstrap.prepareWorktree`/`runSetupScript` (the Sandbox's
+//! business).
 
 use std::sync::Arc;
 
@@ -16,6 +16,10 @@ use serde_json::{Value, json};
 use tracing::warn;
 
 use moatless_types::access_control::ScopeContext;
+use moatless_types::activity::ApprovalDecision;
+use moatless_types::agent::RuntimeMode;
+use sandbox_proto::ResolveApprovalRequest;
+use sandbox_proto::client::SandboxConnector;
 
 use base64::Engine;
 
@@ -44,6 +48,8 @@ pub struct CommandContext<'a> {
     /// The skills of the Workspace a turn runs in, for resolving the `$name`
     /// mentions the composer leaves in the prompt.
     pub skills: &'a dyn SkillCatalog,
+    /// Reaches a running Sandbox, for answers only a live agent can take.
+    pub sandboxes: &'a dyn SandboxConnector,
     /// The viewer, as the id a person's declared skills are keyed by — see
     /// [`SkillCatalog::list_for_workspace`].
     pub caller: Uuid,
@@ -238,8 +244,9 @@ pub async fn dispatch(
                 .await?;
         }
 
+        "thread.runtime-mode.set" => set_runtime_mode(ctx, viewer, command).await?,
         // Accepted and discarded — see the module comment.
-        "thread.runtime-mode.set" | "thread.interaction-mode.set" => {}
+        "thread.interaction-mode.set" => {}
 
         "thread.delete" => {
             ctx.sink
@@ -279,12 +286,7 @@ pub async fn dispatch(
                     .to_string(),
             });
         }
-        "thread.approval.respond" => {
-            return Err(CommandRefusal::Unsupported {
-                command: tag,
-                reason: "Approvals are not part of this server.".to_string(),
-            });
-        }
+        "thread.approval.respond" => approval_respond(ctx, viewer, command).await?,
         other => {
             return Err(CommandRefusal::Unsupported {
                 command: other.to_string(),
@@ -351,6 +353,7 @@ async fn turn_start(
             .to_string();
         let skills = activated_skills(ctx, viewer, &workspace_id, &text).await;
         let group = launch_group(create)?;
+        let runtime_mode = runtime_mode(command).or(runtime_mode(create));
 
         ctx.sink
             .create_thread(
@@ -376,6 +379,7 @@ async fn turn_start(
                         start_fresh: false,
                     }),
                     provision: false,
+                    runtime_mode,
                 },
             )
             .await?;
@@ -641,6 +645,7 @@ async fn create_thread(
                     .get("provision")
                     .and_then(Value::as_bool)
                     .unwrap_or(false),
+                runtime_mode: runtime_mode(command),
             },
         )
         .await?;
@@ -877,6 +882,90 @@ const PROJECT_FIELDS_MOATLESS_OWNS: [&str; 9] = [
     "trackFolders",
     "untrackFolders",
 ];
+
+/// A command's `runtimeMode`; `None` when absent or one Moatless never
+/// offers, which leaves the default.
+fn runtime_mode(command: &Value) -> Option<RuntimeMode> {
+    let raw = command.get("runtimeMode")?.as_str()?;
+    RuntimeMode::try_from(raw).ok()
+}
+
+/// Store the mode the thread's next turn runs in. The client sends it before
+/// a turn whenever its picker and the thread's reported mode differ.
+async fn set_runtime_mode(
+    ctx: &CommandContext<'_>,
+    viewer: &ScopeContext,
+    command: &Value,
+) -> Result<(), CommandRefusal> {
+    let task_id = thread_id(command)?;
+    let mode = runtime_mode(command).ok_or_else(|| CommandRefusal::Rejected {
+        message: "This server does not offer that access mode.".to_string(),
+    })?;
+    let conversation = require_writable(ctx, viewer, task_id).await?;
+    if conversation.runtime_mode() == mode {
+        return Ok(());
+    }
+    if !conversation.supported_runtime_modes().contains(&mode) {
+        return Err(CommandRefusal::Rejected {
+            message: "This thread's agent runs with full access only.".to_string(),
+        });
+    }
+    ctx.sink.set_runtime_mode(viewer, task_id, mode).await
+}
+
+/// Answer a tool call the agent is parked on. Only the running Sandbox holds
+/// the call, so a Sandbox that is gone, or a call it no longer waits on, is
+/// refused rather than recorded.
+async fn approval_respond(
+    ctx: &CommandContext<'_>,
+    viewer: &ScopeContext,
+    command: &Value,
+) -> Result<(), CommandRefusal> {
+    let task_id = thread_id(command)?;
+    let request_id = command
+        .get("requestId")
+        .and_then(Value::as_str)
+        .ok_or_else(|| missing("requestId"))?;
+    let decision = command
+        .get("decision")
+        .and_then(Value::as_str)
+        .and_then(|raw| ApprovalDecision::try_from(raw).ok())
+        .ok_or_else(|| missing("decision"))?;
+    let feedback = command
+        .get("feedback")
+        .and_then(Value::as_str)
+        .map(str::trim)
+        .filter(|feedback| !feedback.is_empty())
+        .map(str::to_string);
+    require_writable(ctx, viewer, task_id).await?;
+
+    let gone = || CommandRefusal::Rejected {
+        message: "That request is no longer waiting on an answer.".to_string(),
+    };
+    let client = ctx
+        .sandboxes
+        .sandbox_client(task_id)
+        .await
+        .map_err(|_| gone())?;
+    let response = client
+        .resolve_approval(ResolveApprovalRequest {
+            task_id: task_id.to_string(),
+            request_id: request_id.to_string(),
+            decision: decision.as_str().to_string(),
+            feedback,
+        })
+        .await
+        .map_err(|status| {
+            warn!(%status, task_id, request_id, "T3 approval could not reach its sandbox");
+            CommandRefusal::Failed {
+                message: "Could not reach that thread's sandbox.".to_string(),
+            }
+        })?;
+    if !response.resolved {
+        return Err(gone());
+    }
+    Ok(())
+}
 
 /// What the agent reads when a person closes its question unanswered.
 const DISMISSED_QUESTION: &str = "The user dismissed this question without answering.";

@@ -373,6 +373,7 @@ impl AgentProcess for ClaudeProcess {
             agent_mode: input.mode.clone(),
             effort: input.effort.clone(),
             max_budget_usd: input.max_budget_usd,
+            runtime_mode: input.runtime_mode,
         };
         let options = build_options(
             &self.cfg.config,
@@ -380,6 +381,7 @@ impl AgentProcess for ClaudeProcess {
             self.cancel_token.clone(),
             Arc::clone(&self.cfg.agent_state),
             input.env.clone(),
+            self.cfg.events.clone(),
         );
 
         match query(&input.text, options).await {

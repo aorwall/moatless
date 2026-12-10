@@ -29,6 +29,11 @@ pub(super) enum Call {
         has_first_message: bool,
         provision: bool,
         skills: Vec<String>,
+        runtime_mode: Option<moatless_types::agent::RuntimeMode>,
+    },
+    SetRuntimeMode {
+        task_id: String,
+        mode: moatless_types::agent::RuntimeMode,
     },
     Fork {
         side_chat: bool,
@@ -241,6 +246,7 @@ impl ThreadCommandSink for RecordingSink {
             skills: thread
                 .first_message
                 .map_or_default(|message| message.skills),
+            runtime_mode: thread.runtime_mode,
         });
         Ok(())
     }
@@ -340,6 +346,18 @@ impl ThreadCommandSink for RecordingSink {
         _minutes: i32,
     ) -> Result<(), CommandRefusal> {
         unreachable!("no `thread.*` command changes an idle timeout")
+    }
+    async fn set_runtime_mode(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+        mode: moatless_types::agent::RuntimeMode,
+    ) -> Result<(), CommandRefusal> {
+        self.0.lock().unwrap().push(Call::SetRuntimeMode {
+            task_id: task_id.to_string(),
+            mode,
+        });
+        Ok(())
     }
     async fn archive(&self, _viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
         self.0.lock().unwrap().push(Call::Archive {
@@ -734,6 +752,7 @@ pub(super) fn conversation(agent_profile: AgentProfile) -> Conversation {
         requested_model: None,
         pending_question: false,
         pending_plan: false,
+        runtime_mode_raw: None,
         parent_task_id: None,
         parent_relation: None,
         fork_at_turn: None,
@@ -834,11 +853,27 @@ pub(super) async fn dispatch_against(
         sink: &sink,
         settle_scripts: std::sync::Arc::new(crate::ports::NoSettleScripts),
         skills: &skills,
+        sandboxes: &StoppedSandbox,
         caller: Uuid::nil(),
     };
     let result = dispatch(&ctx, &viewer(), &command).await;
     let calls = std::mem::take(&mut *sink.0.lock().unwrap());
     (result, calls)
+}
+
+/// No Sandbox is running, so an answer for a parked call has nowhere to go.
+pub(super) struct StoppedSandbox;
+
+#[async_trait::async_trait]
+impl sandbox_proto::client::SandboxConnector for StoppedSandbox {
+    async fn sandbox_client(
+        &self,
+        _task_id: &str,
+    ) -> Result<sandbox_proto::client::SandboxClient, moatless_ports::sandbox::SandboxError> {
+        Err(moatless_ports::sandbox::SandboxError::NotReady(
+            "sandbox is stopped".into(),
+        ))
+    }
 }
 
 pub(super) fn turn(model: Option<(&str, &str)>) -> Value {

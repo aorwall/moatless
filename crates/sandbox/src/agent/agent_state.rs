@@ -4,10 +4,12 @@
 //! Owned by the coordinator service (`coordinator.rs`); harness-neutral so any
 //! agent implementation can reuse it.
 
-use tokio::sync::{Notify, RwLock};
+use tokio::sync::{Notify, RwLock, oneshot};
 use tokio_util::sync::CancellationToken;
 
-use super::prompt::PendingPrompt;
+use std::collections::HashMap;
+
+use super::prompt::{ApprovalAnswer, PendingPrompt};
 
 use super::types::AgentStatus;
 use crate::error::SandboxError;
@@ -30,6 +32,9 @@ struct AgentInner {
     last_error: Option<String>,
     cancel_token: Option<CancellationToken>,
     pending_prompt: Option<PendingPrompt>,
+    /// Tool calls parked until a person approves them, by tool-use id. Unlike
+    /// `pending_prompt` several stand at once: parallel calls each ask.
+    pending_approvals: HashMap<String, oneshot::Sender<ApprovalAnswer>>,
     consecutive_errors: u32,
     messages_pending: bool,
 }
@@ -50,6 +55,7 @@ impl AgentState {
                 last_error: None,
                 cancel_token: None,
                 pending_prompt: None,
+                pending_approvals: HashMap::new(),
                 consecutive_errors: 0,
                 messages_pending: false,
             }),
@@ -93,9 +99,13 @@ impl AgentState {
         }
     }
 
+    /// Undo [`Self::begin_waiting`] once nothing is left parked on a person.
     pub async fn end_waiting(&self) {
         let mut inner = self.inner.write().await;
-        if inner.status == AgentStatus::Waiting {
+        if inner.status == AgentStatus::Waiting
+            && inner.pending_prompt.is_none()
+            && inner.pending_approvals.is_empty()
+        {
             inner.status = AgentStatus::Running;
         }
     }
@@ -106,6 +116,7 @@ impl AgentState {
         inner.cancel_token = Some(cancel_token);
         inner.last_error = None;
         inner.pending_prompt = None;
+        inner.pending_approvals.clear();
     }
 
     pub async fn set_idle(&self) {
@@ -113,6 +124,7 @@ impl AgentState {
         inner.status = AgentStatus::Idle;
         inner.cancel_token = None;
         inner.pending_prompt = None;
+        inner.pending_approvals.clear();
         inner.consecutive_errors = 0;
         drop(inner);
         self.turn_ended.notify_waiters();
@@ -123,6 +135,7 @@ impl AgentState {
         inner.status = AgentStatus::Stopped;
         // Drop the pending prompt sender, which will cause the receiver to error
         inner.pending_prompt = None;
+        inner.pending_approvals.clear();
         drop(inner);
         self.turn_ended.notify_waiters();
     }
@@ -133,6 +146,7 @@ impl AgentState {
         inner.last_error = Some(error);
         inner.cancel_token = None;
         inner.pending_prompt = None;
+        inner.pending_approvals.clear();
         inner.consecutive_errors += 1;
         drop(inner);
         self.turn_ended.notify_waiters();
@@ -186,6 +200,39 @@ impl AgentState {
     /// Take the pending prompt (removes it from state).
     pub async fn take_pending_prompt(&self) -> Option<PendingPrompt> {
         self.inner.write().await.pending_prompt.take()
+    }
+
+    /// Park a tool call until [`Self::resolve_approval`] answers it. The
+    /// receiver errors when the turn ends first.
+    pub async fn park_approval(&self, request_id: &str) -> oneshot::Receiver<ApprovalAnswer> {
+        let (sender, receiver) = oneshot::channel();
+        self.inner
+            .write()
+            .await
+            .pending_approvals
+            .insert(request_id.to_string(), sender);
+        receiver
+    }
+
+    /// Answer a parked call. Returns whether one was parked under `request_id`
+    /// and still waiting.
+    pub async fn resolve_approval(&self, request_id: &str, answer: ApprovalAnswer) -> bool {
+        let sender = self
+            .inner
+            .write()
+            .await
+            .pending_approvals
+            .remove(request_id);
+        sender.is_some_and(|sender| sender.send(answer).is_ok())
+    }
+
+    /// Drop a parked call nothing answered, e.g. one whose wait was cancelled.
+    pub async fn withdraw_approval(&self, request_id: &str) {
+        self.inner
+            .write()
+            .await
+            .pending_approvals
+            .remove(request_id);
     }
 
     /// Flag that messages arrived while the agent was busy. Returns whether

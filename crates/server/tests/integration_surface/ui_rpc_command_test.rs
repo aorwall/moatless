@@ -765,6 +765,7 @@ async fn a_bootstrapped_thread_is_created_under_the_clients_id_with_its_message(
                 model: None,
                 first_message: Some(turn(task_id, message_id, "get started")),
                 provision: false,
+                runtime_mode: None,
             },
         )
         .await
@@ -810,6 +811,7 @@ async fn a_thread_created_with_no_message_keeps_its_sandbox_stopped(pool: PgPool
                 model: None,
                 first_message: None,
                 provision: false,
+                runtime_mode: None,
             },
         )
         .await
@@ -845,6 +847,7 @@ async fn a_thread_created_with_no_message_provisions_when_the_create_asks_for_it
                 model: None,
                 first_message: None,
                 provision: true,
+                runtime_mode: None,
             },
         )
         .await
@@ -876,6 +879,7 @@ async fn sending_into_an_unprovisioned_thread_provisions_it(pool: PgPool) {
             model: None,
             first_message: None,
             provision: false,
+            runtime_mode: None,
         },
     )
     .await

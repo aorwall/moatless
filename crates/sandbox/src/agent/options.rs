@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use claude_agent_sdk::api::options::{PluginConfig, SettingSource, SystemPrompt};
 use claude_agent_sdk::{ClaudeOptions, PermissionMode};
-use moatless_types::agent::CLAUDE_ENV_DEFAULTS;
+use moatless_types::agent::{CLAUDE_ENV_DEFAULTS, RuntimeMode};
 use moatless_types::model::{CLAUDE_EFFORT_LEVELS, claude_model_id};
 use moatless_workspace_types::plugin::{
     PLUGIN_MARKETPLACE_PATHS, PluginMarketplaceSource, marketplace_local_path,
@@ -22,7 +22,10 @@ use crate::credentials::fetch::gateway_api_key_helper;
 use crate::init::language_servers;
 
 use super::agent_state::AgentState;
-use super::permission_handler::InteractivePermissionHandler;
+use super::permission_handler::{
+    ApprovalGate, InteractivePermissionHandler, permission_mode, runtime_mode,
+};
+use crate::events::GrpcEventPublisher;
 
 /// The `--model` value one model choice resolves to, or `None` when it names no
 /// model and the next choice should be tried.
@@ -45,6 +48,7 @@ pub fn build_options(
     cancel_token: CancellationToken,
     agent_state: Arc<AgentState>,
     env: Option<HashMap<String, String>>,
+    events: Option<GrpcEventPublisher>,
 ) -> ClaudeOptions {
     // Determine model: request > agentConfig > DEFAULT_CLAUDE_CODE_MODEL env.
     // Each choice resolves on its own, so a task carrying the catalog's
@@ -63,10 +67,15 @@ pub fn build_options(
 
     let is_plan_mode = request.agent_mode.as_deref() == Some("plan");
 
-    // Build the permission handler for interactive prompts (AskUserQuestion,
-    // ExitPlanMode). It also enforces plan-mode write blocking when active.
-    let permission_handler =
+    let runtime_mode = runtime_mode(config, request.runtime_mode);
+    let mut permission_handler =
         InteractivePermissionHandler::with_plan_mode(agent_state, is_plan_mode);
+    if runtime_mode.is_some_and(|mode| mode != RuntimeMode::FullAccess) {
+        permission_handler = permission_handler.with_approvals(ApprovalGate {
+            task_id: config.task_id.clone(),
+            events,
+        });
+    }
 
     let (resume, continue_conversation) = resolve_resume(request);
     let init_timeout = std::time::Duration::from_mins(2);
@@ -118,6 +127,7 @@ pub fn build_options(
         cli_path = %config.claude_cli_path,
         init_timeout_secs = init_timeout.as_secs(),
         is_plan_mode,
+        runtime_mode = ?runtime_mode,
         "Built agent options"
     );
 
@@ -126,14 +136,11 @@ pub fn build_options(
         effort: claude_effort(request.effort.as_deref()),
         system_prompt,
         // Plan mode always uses Plan so InteractivePermissionHandler can
-        // block writes until ExitPlanMode. Otherwise uses the configured
-        // mode (`SANDBOX_PERMISSION_MODE`, default BypassPermissions):
-        // AcceptEdits approves only file edit/write, leaving WebSearch/
-        // WebFetch denied — the CLI never routes those through this handler.
+        // block writes until ExitPlanMode.
         permission_mode: Some(if is_plan_mode {
             PermissionMode::Plan
         } else {
-            config.permission_mode.clone()
+            permission_mode(config, runtime_mode)
         }),
         // Above every checkout, so no repository's `CLAUDE.md` or `.mcp.json`
         // loads from the cwd. Do not start it in `repo_dir`.
@@ -727,6 +734,22 @@ mod tests {
     use std::fs;
     use tempfile::tempdir;
 
+    /// `build_options` with a fresh token and agent state, and no publisher.
+    fn build(
+        config: &Config,
+        request: &AgentRunRequest,
+        env: Option<HashMap<String, String>>,
+    ) -> ClaudeOptions {
+        build_options(
+            config,
+            request,
+            CancellationToken::new(),
+            Arc::new(AgentState::new()),
+            env,
+            None,
+        )
+    }
+
     fn test_config(use_tmux: bool) -> Config {
         Config {
             port: 0,
@@ -752,6 +775,7 @@ mod tests {
             agent_mode: None,
             effort: None,
             max_budget_usd: None,
+            runtime_mode: None,
         }
     }
 
@@ -762,13 +786,7 @@ mod tests {
             max_budget_usd: Some(2.5),
             ..test_request()
         };
-        let options = build_options(
-            &test_config(false),
-            &request,
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        );
+        let options = build(&test_config(false), &request, None);
         assert_eq!(options.max_budget_usd, Some(2.5));
     }
 
@@ -791,13 +809,7 @@ mod tests {
     }
 
     fn build_test_options(use_tmux: bool) -> ClaudeOptions {
-        build_options(
-            &test_config(use_tmux),
-            &test_request(),
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        )
+        build(&test_config(use_tmux), &test_request(), None)
     }
 
     fn write(path: &Path, content: &str) {
@@ -951,13 +963,7 @@ mod tests {
         // An overridden config mode flows through for non-plan runs.
         let mut config = test_config(false);
         config.permission_mode = PermissionMode::AcceptEdits;
-        let options = build_options(
-            &config,
-            &test_request(),
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        );
+        let options = build(&config, &test_request(), None);
         assert_eq!(options.permission_mode, Some(PermissionMode::AcceptEdits));
     }
 
@@ -982,13 +988,7 @@ mod tests {
                 "claude-opus-5".to_string(),
             ),
         ]);
-        let options = build_options(
-            &test_config(false),
-            &test_request(),
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            Some(resolved),
-        );
+        let options = build(&test_config(false), &test_request(), Some(resolved));
 
         let env = options.env.unwrap();
         assert_eq!(env.get("DISABLE_TELEMETRY").map(String::as_str), Some("0"));
@@ -1014,13 +1014,7 @@ mod tests {
         for (alias, id) in expected {
             let mut request = test_request();
             request.model = Some(alias.to_string());
-            let options = build_options(
-                &test_config(false),
-                &request,
-                CancellationToken::new(),
-                Arc::new(AgentState::new()),
-                None,
-            );
+            let options = build(&test_config(false), &request, None);
             assert_eq!(options.model.as_deref(), Some(id), "{alias}");
         }
     }
@@ -1033,13 +1027,7 @@ mod tests {
             "CLAUDE_CODE_SUBAGENT_MODEL".to_string(),
             "haiku".to_string(),
         )]);
-        let options = build_options(
-            &test_config(false),
-            &test_request(),
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            Some(resolved),
-        );
+        let options = build(&test_config(false), &test_request(), Some(resolved));
 
         assert_eq!(
             options.env.unwrap().get("CLAUDE_CODE_SUBAGENT_MODEL"),
@@ -1055,13 +1043,7 @@ mod tests {
         config.default_model = Some("claude-opus-5".to_string());
         let mut request = test_request();
         request.model = Some("default".to_string());
-        let options = build_options(
-            &config,
-            &request,
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        );
+        let options = build(&config, &request, None);
 
         assert_eq!(options.model.as_deref(), Some("claude-opus-5"));
     }
@@ -1087,13 +1069,7 @@ mod tests {
         config.permission_mode = PermissionMode::BypassPermissions;
         let mut request = test_request();
         request.agent_mode = Some("plan".to_string());
-        let options = build_options(
-            &config,
-            &request,
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        );
+        let options = build(&config, &request, None);
         assert_eq!(options.permission_mode, Some(PermissionMode::Plan));
     }
 
@@ -1101,13 +1077,7 @@ mod tests {
     fn a_requested_effort_reaches_the_cli() {
         let mut request = test_request();
         request.effort = Some("max".to_string());
-        let options = build_options(
-            &test_config(false),
-            &request,
-            CancellationToken::new(),
-            Arc::new(AgentState::new()),
-            None,
-        );
+        let options = build(&test_config(false), &request, None);
         assert_eq!(options.effort.as_deref(), Some("max"));
     }
 
