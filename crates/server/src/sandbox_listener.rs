@@ -355,6 +355,11 @@ mod tests {
             (Method::POST, "/llm/anthropic/v1/messages"),
             (Method::GET, "/git/r1/info/refs?service=git-upload-pack"),
             (Method::GET, "/api/v1/settings/forgejo/instances"),
+            // The handler decides it: see `bot_credentials::sandbox_granted`.
+            (
+                Method::PUT,
+                "/api/v1/admin/users/u1/provider-tokens/forgejo",
+            ),
         ] {
             let response = status(&app, method.clone(), path, Some(&token)).await;
             assert_eq!(response.status(), StatusCode::OK, "{method} {path}");
@@ -376,10 +381,6 @@ mod tests {
         (Method::POST, "/api/v1/settings/codex/login"),
         (Method::GET, "/api/v1/workspaces/w1/credentials"),
         (Method::PUT, "/api/v1/workspaces/w1/credentials/k"),
-        (
-            Method::PUT,
-            "/api/v1/admin/users/u1/provider-tokens/forgejo",
-        ),
         (
             Method::PUT,
             "/api/v1/admin/settings/apps/slack/signingSecret",

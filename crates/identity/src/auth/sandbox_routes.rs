@@ -111,17 +111,17 @@ pub const ROUTES: &[Route] = &[
     route(
         "GET",
         "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
-        Op(Operation::Credential),
+        Op(Operation::BotCredential),
     ),
     route(
         "PUT",
         "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
-        Op(Operation::Credential),
+        Op(Operation::BotCredential),
     ),
     route(
         "DELETE",
         "/api/v1/admin/users/{user_id}/provider-tokens/{provider}",
-        Op(Operation::Credential),
+        Op(Operation::BotCredential),
     ),
     route("GET", "/api/v1/agents", Records(Area::Agents)),
     route(
@@ -1240,6 +1240,16 @@ mod tests {
                 Operation::Linear { write: false },
             ),
             (Method::POST, "/api/v1/auth/api-keys", Operation::Credential),
+            (
+                Method::PUT,
+                "/api/v1/admin/users/bot/provider-tokens/forgejo",
+                Operation::BotCredential,
+            ),
+            (
+                Method::POST,
+                "/api/v1/admin/users/bot/provider-tokens/codex",
+                Operation::Credential,
+            ),
             (
                 Method::POST,
                 "/api/v1/tasks/sb-1/secrets/use",

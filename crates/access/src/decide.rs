@@ -65,6 +65,18 @@ pub fn decide(access: &TaskAccess, operation: Operation) -> Result<Permit, Refus
             "a sandbox never reaches a credential, a session or an identity",
         );
     }
+    if operation == Operation::BotCredential {
+        if access.sealed.is_some() {
+            return refused(Lever::Credentials, "a sealed task writes no credential");
+        }
+        if !access.writes_bot_provider_tokens() {
+            return refused(
+                Lever::Credentials,
+                "the task's policies leave out `credentials: [botProviderTokens]`",
+            );
+        }
+        return Ok(Permit { operation });
+    }
     if let Operation::Secret(scope) = operation {
         if !access.secret_scopes().contains(&scope) {
             return refused(
@@ -314,6 +326,7 @@ mod tests {
             O::Slack,
             O::Handoff,
             O::Credential,
+            O::BotCredential,
         ];
         for proxy in [
             SourceControlProxy::Git,
@@ -380,7 +393,8 @@ mod tests {
             | O::Memory { .. }
             | O::Secret(_)
             | O::Deployment { .. }
-            | O::Credential => {}
+            | O::Credential
+            | O::BotCredential => {}
         });
         all
     }
@@ -408,7 +422,7 @@ mod tests {
                 write: false,
             } => None,
             O::Deployment { .. } => Some(Lever::Records),
-            O::Credential => Some(Lever::Credentials),
+            O::Credential | O::BotCredential => Some(Lever::Credentials),
             O::Secret(SecretScope::User | SecretScope::Team) => Some(Lever::Secrets),
             O::Secret(SecretScope::Task)
             | O::Model
@@ -438,10 +452,53 @@ mod tests {
         ] {
             for operation in every_operation() {
                 let got = decide(&access, operation).err().map(|r| r.lever);
-                let want = (operation == Operation::Credential).then_some(Lever::Credentials);
+                let want = matches!(operation, Operation::Credential | Operation::BotCredential)
+                    .then_some(Lever::Credentials);
                 assert_eq!(got, want, "{operation:?} as {}", access.name());
             }
         }
+    }
+
+    #[test]
+    fn only_a_policy_listing_bot_provider_tokens_reaches_a_bot_credential() {
+        let grant = Value::parse(
+            LeverKey::Credentials,
+            &serde_json::json!(["botProviderTokens"]),
+        )
+        .expect("parses");
+        let refused = |access: &TaskAccess| {
+            decide(access, Operation::BotCredential)
+                .err()
+                .map(|r| r.lever)
+        };
+
+        let mut granted = open_profile();
+        granted.from_policy = true;
+        granted.levers.set(LeverKey::Credentials, grant.clone());
+        assert_eq!(refused(&granted), None);
+
+        let mut unlisted = open_profile();
+        unlisted.from_policy = true;
+        unlisted.levers.set(
+            LeverKey::Credentials,
+            Value::narrowest(LeverKey::Credentials),
+        );
+        assert_eq!(refused(&unlisted), Some(Lever::Credentials));
+
+        // Widest because no policy compiled it, not because one granted it.
+        assert_eq!(refused(&TaskAccess::open()), Some(Lever::Credentials));
+
+        let mut sealed = sealed();
+        sealed.from_policy = true;
+        sealed.levers.set(LeverKey::Credentials, grant);
+        assert_eq!(refused(&sealed), Some(Lever::Credentials));
+        assert_eq!(
+            decide(&granted, Operation::Credential)
+                .err()
+                .map(|r| r.lever),
+            Some(Lever::Credentials),
+            "the grant opens no other credential"
+        );
     }
 
     #[test]

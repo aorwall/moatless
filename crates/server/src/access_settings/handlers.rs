@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use axum::Json;
 use axum::extract::{Path, Query, State};
+use axum::{Extension, Json};
 
 use crate::access_settings::bot_credentials::BotCredentials;
 use crate::access_settings::error::AccessSettingsError;
@@ -11,6 +11,7 @@ use crate::access_settings::schemas::*;
 use crate::agent_harness_access::{
     AgentHarnessAccess, AgentHarnessCredentialStatus, DeviceLoginPoll,
 };
+use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::{
@@ -231,12 +232,19 @@ pub async fn delete_forgejo_config(
 pub async fn admin_get_bot_provider_token(
     State(credentials): State<BotCredentials>,
     auth: AuthUser,
+    sandbox: Option<Extension<SandboxCaller>>,
     Path((user, provider)): Path<(String, BotCredentialProvider)>,
     Query(query): Query<BotProviderTokenQuery>,
 ) -> Result<Json<BotProviderTokenStatusResponse>, AccessSettingsError> {
     Ok(Json(
         credentials
-            .status(&auth, &user, provider, query.host.as_deref())
+            .status(
+                &auth,
+                sandbox.as_deref(),
+                &user,
+                provider,
+                query.host.as_deref(),
+            )
             .await?,
     ))
 }
@@ -260,11 +268,14 @@ pub async fn admin_get_bot_provider_token(
 pub async fn admin_save_bot_provider_token(
     State(credentials): State<BotCredentials>,
     auth: AuthUser,
+    sandbox: Option<Extension<SandboxCaller>>,
     Path((user, provider)): Path<(String, BotCredentialProvider)>,
     Json(request): Json<SaveBotProviderTokenRequest>,
 ) -> Result<Json<BotProviderTokenStatusResponse>, AccessSettingsError> {
     Ok(Json(
-        credentials.save(&auth, &user, provider, request).await?,
+        credentials
+            .save(&auth, sandbox.as_deref(), &user, provider, request)
+            .await?,
     ))
 }
 
@@ -287,12 +298,19 @@ pub async fn admin_save_bot_provider_token(
 pub async fn admin_delete_bot_provider_token(
     State(credentials): State<BotCredentials>,
     auth: AuthUser,
+    sandbox: Option<Extension<SandboxCaller>>,
     Path((user, provider)): Path<(String, BotCredentialProvider)>,
     Query(query): Query<BotProviderTokenQuery>,
 ) -> Result<Json<BotProviderTokenStatusResponse>, AccessSettingsError> {
     Ok(Json(
         credentials
-            .remove(&auth, &user, provider, query.host.as_deref())
+            .remove(
+                &auth,
+                sandbox.as_deref(),
+                &user,
+                provider,
+                query.host.as_deref(),
+            )
             .await?,
     ))
 }

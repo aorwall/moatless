@@ -72,6 +72,14 @@ impl SandboxCaller {
         verdict
     }
 
+    /// [`Self::decide`] for a gate that refuses what `decide` refuses, so its
+    /// line reads `enforced`.
+    pub fn enforce(&self, gate: &'static str, operation: Operation) -> Result<Permit, Refusal> {
+        let verdict = moatless_access::decide(&self.access, operation);
+        self.decision(gate, operation).record(&verdict, true);
+        verdict
+    }
+
     /// Logs `decide_at`'s verdict on `operation` at `place` as `gate`, and
     /// returns it.
     pub fn decide_at(

@@ -26,10 +26,13 @@ pub enum LeverKey {
     Sandboxes,
     Linear,
     Slack,
+    Credentials,
 }
 
 const FLAG: &[&str] = &["false", "true"];
 const SCOPES: &[&str] = &["task", "loop"];
+/// The credentials a `credentials` lever names a task may write.
+pub(crate) const BOT_PROVIDER_TOKENS: &str = "botProviderTokens";
 /// `secrets`' scopes, in the precedence a key is resolved by.
 pub(crate) const SECRET_SCOPES: &[&str] = &["task", "user", "team"];
 
@@ -73,7 +76,7 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 18] = [
+const KEYS: [LeverKey; 19] = [
     LeverKey::AudienceRead,
     LeverKey::AudienceDrive,
     LeverKey::Profiles,
@@ -92,6 +95,7 @@ const KEYS: [LeverKey; 18] = [
     LeverKey::Sandboxes,
     LeverKey::Linear,
     LeverKey::Slack,
+    LeverKey::Credentials,
 ];
 
 impl LeverKey {
@@ -150,6 +154,7 @@ impl LeverKey {
             LeverKey::Sandboxes => def("budget.sandboxes", Kind::Limit(Unit::Count)),
             LeverKey::Linear => def("linear", Kind::Places),
             LeverKey::Slack => def("slack", Kind::Places),
+            LeverKey::Credentials => def("credentials", Kind::Set(Some(&[BOT_PROVIDER_TOKENS]))),
         }
     }
 
@@ -542,6 +547,7 @@ mod tests {
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
             LeverKey::AudienceRead => vec![json!("owner"), json!("team")],
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
+            LeverKey::Credentials => vec![json!([]), json!(["botProviderTokens"])],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
             LeverKey::Linear | LeverKey::Slack => {

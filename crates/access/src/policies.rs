@@ -61,6 +61,16 @@ impl Resolved {
         }
     }
 
+    /// Open, but writing no credential: a Workspace or user with no declared
+    /// policy must not leave `credentials` to whichever other policy it meets.
+    fn compatibility() -> Resolved {
+        let mut resolved = Resolved::base(true);
+        let key = LeverKey::Credentials;
+        resolved.levers.set(key, Value::narrowest(key));
+        resolved.origins.insert(key, Origin::Narrowest);
+        resolved
+    }
+
     fn overlay(mut self, name: &str, body: &PolicyBody) -> Resolved {
         for (key, value) in &body.levers {
             self.levers.set(*key, value.clone());
@@ -174,7 +184,7 @@ impl Policies {
         }
         for (name, body) in &compatibility {
             this.check_body(name, body)?;
-            let resolved = Resolved::base(true).overlay(name, body);
+            let resolved = Resolved::compatibility().overlay(name, body);
             this.resolved.insert(name.clone(), resolved);
         }
         if let Some(ceiling) = &declared.ceiling {
@@ -423,6 +433,11 @@ mod tests {
         assert_eq!(
             row(&policies, &name, "audience.read"),
             ("team".into(), "unset: unrestricted".into())
+        );
+        assert_eq!(
+            row(&policies, &name, "credentials"),
+            ("none".into(), "unset: narrowest".into()),
+            "only a declared policy grants a credential"
         );
     }
 
