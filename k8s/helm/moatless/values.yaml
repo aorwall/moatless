@@ -567,7 +567,7 @@ workspaces: []
 # -- Fields every derived default Workspace starts from, written as a
 # `workspaces` entry without `key`, `repos` or `owner`. Its `skills`, by plugin
 # name, are the skills every Workspace starts from, declared ones too.
-# e.g. {dockerImage: aorwall/moatless-sandbox-recipe:latest, dockerAccess: true,
+# e.g. {dockerImage: aorwall/moatless-sandbox:latest, dockerAccess: true,
 #       skills: {general: ["*"], acme: [linear, "review/*"]}}
 workspaceDefaults: {}
 

@@ -84,7 +84,8 @@ out="$(FAKE_TOKEN=tok-2 run 'printf %s "$CODEARTIFACT_AUTH_TOKEN"')"
 [ "$out" = tok-2 ] || fail "renewal exported '$out'"
 grep -q '_authToken=tok-2' "$work/home/.npmrc" || fail "renewal left ~/.npmrc stale"
 
-# A token /etc/mavenrc minted into the shared cache reaches ~/.npmrc too.
+# A token another minter (an image's /etc/mavenrc) wrote into the shared cache
+# reaches ~/.npmrc too.
 reset
 run 'true'
 printf 'tok-maven\n' > "$work/home/.cache/codeartifact/token"
@@ -125,24 +126,6 @@ out="$(env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work/home" BASH_ENV="$script
   AWS_REGION=us-east-1 FAKE_MINTS="$work/mints" FAKE_TOKEN=tok-1 FAKE_EXPIRATION=None \
   bash -euc 'echo ok')"
 [ "$out" = ok ] || fail "set -eu caller printed '$out'"
-
-# /etc/mavenrc shares the cache: its mint lands whole, and its failed mint
-# keeps a token this script still holds as valid.
-mavenrc="$(dirname "$script")/../features/java/mavenrc"
-maven() {
-  env -i PATH="$work/bin:/usr/bin:/bin" HOME="$work/home" CODEARTIFACT_DOMAIN=example \
-    CODEARTIFACT_DOMAIN_OWNER=111122223333 AWS_REGION=us-east-1 \
-    FAKE_MINTS="$work/mints" FAKE_TOKEN="${FAKE_TOKEN:-tok-1}" FAKE_FAIL="${FAKE_FAIL:-}" \
-    FAKE_EXPIRATION="$(date -u -d '+12 hours' +%FT%T+00:00)" sh -c ". '$mavenrc'" 2>/dev/null
-}
-reset
-FAKE_TOKEN=tok-mvn maven
-[ "$(cat "$work/home/.cache/codeartifact/token")" = tok-mvn ] || fail "mavenrc mint not cached"
-printf '%s\n' "$(date -d '+5 minutes' +%s)" > "$work/home/.cache/codeartifact/token.exp"
-FAKE_FAIL=1 maven
-out="$(FAKE_FAIL=1 run 'printf %s "${CODEARTIFACT_AUTH_TOKEN-unset}"' 2>/dev/null)"
-[ "$out" = tok-mvn ] || fail "failed mavenrc mint dropped a valid token: '$out'"
-grep -q '_authToken=tok-mvn' "$work/home/.npmrc" || fail "failed mavenrc mint cost ~/.npmrc its token"
 
 [ "$failures" -eq 0 ] && echo "codeartifact-env: all tests passed"
 exit "$failures"

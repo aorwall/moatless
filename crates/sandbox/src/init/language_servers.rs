@@ -55,8 +55,8 @@ pub(crate) fn server_spec(server: LanguageServer) -> ServerSpec {
             extensions: &[(".rs", "rust")],
             initialization_options: |_| rust_analyzer_options(),
         },
-        // `docker/features/java/moatless-jdtls` adds the CodeArtifact token,
-        // Lombok and a data directory to JDT.LS.
+        // An image that adds a JDK provides `moatless-jdtls` on PATH, a JDT.LS
+        // wrapper; moatless's own images have none.
         LanguageServer::Java => ServerSpec {
             command: "moatless-jdtls",
             args: &[],

@@ -1,1 +1,0 @@
-{ "base": "sandbox", "features": { "java": { "version": "25" }, "postgres-client": {} } }

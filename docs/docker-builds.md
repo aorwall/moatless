@@ -80,14 +80,18 @@ Hub; see the prerelease registry below.
 | `CI_DOCKER_RUNNER`, `CI_DOCKER_RUNNER_LARGE` | variables, optional | runner labels for the CI jobs that need a Docker daemon: image builds, job containers and service containers; `ubuntu-latest` when unset |
 | `CI_RUNNER_ARM64` | variable, optional | native Linux ARM64 runner label; `ubuntu-24.04-arm` when unset |
 | `RELEASE_DISPATCH_REPOSITORY`, `RELEASE_DISPATCH_TARGET` | variables, optional | the repository, under this one's owner, that a versioned `main` backend is announced to, and the `target` field of that dispatch; nothing is announced when unset |
+| `SANDBOX_DISPATCH_REPOSITORY` | variable, optional | the repository, under this one's owner, sent an `internal-release` dispatch when `main` moves `moatless-sandbox:latest` in `PRERELEASE_REGISTRY`; nothing is sent when unset |
 
 When the `PRERELEASE_REGISTRY` variable is set, `publish-prerelease` and
 `publish-prerelease-backend` push AMD64 images there through the OIDC role in
 `PRERELEASE_ROLE_ARN` (ECR only), tagged `sha-<short>` and:
 
 - on a push to `main`, `latest`, for each image the push changed. The backend
-  waits for the Rust tests. `build-sandboxes.yml` then builds the recipes
-  there too, so a deployment can follow `main` from this registry.
+  waits for the Rust tests. A deployment can follow `main` from this
+  registry. When `moatless-sandbox:latest` moved and the
+  `SANDBOX_DISPATCH_REPOSITORY` variable is set, `release-prerelease-sandbox`
+  sends that repository an `internal-release` dispatch carrying the new
+  digest, so an image built FROM the sandbox can rebuild on it.
 - on a `workflow_dispatch`, `branch-<ref>` (`latest` from `main`), for every
   image. Dispatch once from `main` to seed `latest` in an empty registry.
 

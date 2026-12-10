@@ -14,7 +14,6 @@ repo variable that defaults to `aorwall`. The cluster pulls from there.
 
 ```
 Dockerfile.sandbox-base ──> aorwall/moatless-sandbox-base ──┬─> Dockerfile.sandbox      (+ sandbox-js alias)
-                                                            ├─> recipes (docker/recipes/*.json, build-sandboxes.yml)
                                                             └─> Dockerfile.sandbox-e2e (local)
                                     aorwall/moatless-sandbox ──> Dockerfile.sandbox-dev  (build-dev-image.yml, manual)
 Dockerfile.sandbox-tools ─> entrypoint + git helpers, consumed by COPY --from
@@ -25,11 +24,10 @@ Dockerfile.backend-cross ─> moatless-backend
 Everything downstream of `sandbox-base` is a thin overlay: install a tool in
 `sandbox-base`, never again in a child image. `sandbox-dev` descends from
 `moatless-sandbox` rather than the base, so a tool added to `sandbox-base`
-reaches it only after `sandbox` rebuilds. A language toolchain is the
-exception: the base carries Node, Bun, Python and Rust and nothing else, and a
-JDK, Maven and `psql` come from `docker/recipes/java.json`. A Java repo
-reaches them only by setting its workspace `dockerImage` to
-`<REGISTRY_ORG>/moatless-sandbox-recipe:java`.
+reaches it only after `sandbox` rebuilds. The base carries
+Node, Bun, Python and Rust and no other language toolchain. A deployment that
+needs one, such as a JDK, builds its own image FROM `moatless-sandbox` and
+points the workspace `dockerImage` at it.
 
 ## Deciding whether the sandbox binaries changed
 
@@ -93,28 +91,3 @@ CLI up to ten days late, and skip the loop's `agent_transport_e2e.rs` check.
 
 A hand bump moves every copy the loop file's pin table lists:
 `crates/claude-agent-sdk`'s smoke test fails on a partial bump.
-
-## Building a recipe
-
-A recipe (`docker/recipes/<name>.json`) composes a base, `sandbox` or
-`sandbox-base`, with features
-(`docker/features/<id>/{feature.json,install.sh}`). `docker/generate-recipe.sh`
-turns one recipe into a Dockerfile and a content-hash tag.
-
-`build-sandboxes.yml` builds only the recipes whose tag is absent from the
-registry, pushing both the immutable `:<hash12>` tag and a moving
-`:<recipe-filename>` alias. Trigger it from `ci.yml`'s completion through
-`workflow_run`, never through an independent `push` trigger, which races the
-`sandbox` and `sandbox-base` publish.
-
-**A feature installs a tool. When the sandbox process must see that tool at
-runtime, the feature also declares the environment it requires.** `install.sh`
-cannot set `ENV`, because it runs inside a `RUN` shell. Declare a runtime env
-var in the `env` map of the feature's `feature.json` instead, and
-`generate-recipe.sh` emits it as a real `ENV` instruction after that feature's
-`RUN` step. Change nothing in the entrypoint.
-
-**The recipe's own JSON is not enough to make the tag content-addressed.**
-`generate-recipe.sh` folds in a hash of each feature's files and the resolved
-digest of the base. An `install.sh` fix or a base rebuild then produces a new
-tag, instead of a silent skip as "already built".

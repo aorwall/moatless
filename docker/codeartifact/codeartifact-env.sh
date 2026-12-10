@@ -5,8 +5,9 @@
 #
 # Exports CODEARTIFACT_AUTH_TOKEN for repos whose .npmrc reads it, and keeps
 # ~/.npmrc (registry auth only) and pip.conf on the current token. The token cache
-# is shared with /etc/mavenrc. Inert unless CODEARTIFACT_DOMAIN,
-# CODEARTIFACT_DOMAIN_OWNER and AWS_REGION (or AWS_DEFAULT_REGION) are set.
+# is shared with an /etc/mavenrc an image built FROM the sandbox may add.
+# Inert unless CODEARTIFACT_DOMAIN, CODEARTIFACT_DOMAIN_OWNER and AWS_REGION
+# (or AWS_DEFAULT_REGION) are set.
 # Sourced: never exit, never write to stdout.
 
 _codeartifact_env() {
@@ -27,7 +28,8 @@ _codeartifact_env() {
   fi
   [ -n "$token" ] && ((now < exp)) || return 0
   export CODEARTIFACT_AUTH_TOKEN="$token"
-  # /etc/mavenrc mints into the same cache without touching npm or pip config.
+  # Another minter (an image's /etc/mavenrc) may have filled the cache without
+  # touching npm or pip config.
   [ -s "$cache.written" ] && read -r written <"$cache.written"
   [ "$written" = "$exp" ] || _codeartifact_write "$cache" "$token" "$exp"
 }

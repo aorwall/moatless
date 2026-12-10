@@ -6,7 +6,7 @@
 # protoc/pkg-config/mold/sccache so agents can build Rust projects — including
 # moatless itself — inside the sandbox, git, system tools, moatless user.
 # Does NOT contain: the compiled sandbox/moat binaries or entrypoint scripts —
-# those are added by leaf images (Dockerfile.sandbox and the recipe images)
+# those are added by the leaf image (Dockerfile.sandbox)
 # so the expensive layers here cache across normal code changes.
 #
 # Bumping CLAUDE_CLI_VERSION, CODEX_CLI_VERSION, TASK_VERSION, BUN_VERSION,
@@ -126,9 +126,9 @@ RUN install -m 0755 -d /etc/apt/keyrings && \
     rm -rf /var/lib/apt/lists/*
 
 # Install AWS CLI v2 — used by the CodeArtifact token mint in
-# /etc/codeartifact-env.sh and /etc/mavenrc (gated on env vars, no-op if
+# /etc/codeartifact-env.sh and an image's /etc/mavenrc (gated on env vars, no-op if
 # unset). Shared infrastructure, not Java-specific, so it lives here
-# rather than behind a feature only Java recipes pull in. Arch-aware.
+# rather than in an image built FROM this one. Arch-aware.
 RUN ARCH=$(dpkg --print-architecture) && \
     AWS_ARCH=$([ "$ARCH" = "amd64" ] && echo "x86_64" || echo "aarch64") && \
     curl -sL "https://awscli.amazonaws.com/awscli-exe-linux-${AWS_ARCH}.zip" -o /tmp/awscliv2.zip && \
