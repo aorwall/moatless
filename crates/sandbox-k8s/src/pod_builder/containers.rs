@@ -506,7 +506,7 @@ pub(super) fn build_sandbox_container(
         env.push(env_var("SANDBOX_CLAUDE_DISALLOWED_TOOLS", tools));
     }
 
-    // Deployment-wide build settings such as sccache and CodeArtifact: a
+    // Deployment-wide build settings such as sccache or a package registry: a
     // sealed zone pod reaches neither, and each would stall every new shell
     // on a timeout.
     if !zone.is_some_and(|zone| zone.sealed) {

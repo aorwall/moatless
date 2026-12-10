@@ -1,6 +1,6 @@
-# /etc/sccache-env.sh: sourced by every bash after /etc/codeartifact-env.sh,
-# through /etc/sandbox-env.sh (Dockerfile.sandbox-base). The image wires it
-# there because Kubernetes never runs the ENTRYPOINT.
+# /etc/sandbox-env.d/sccache-env.sh: sourced by every bash through
+# /etc/sandbox-env.sh (Dockerfile.sandbox-base). The image wires it there
+# because Kubernetes never runs the ENTRYPOINT.
 #
 # With SCCACHE_S3_BUCKET set, wraps rustc in the shared S3 compilation cache.
 # Sandboxes agree on every absolute path sccache keys on (/opt/cargo,

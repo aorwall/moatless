@@ -5,7 +5,7 @@ set -e
 # runs it: the pod `command` (sandbox-k8s pod_builder/containers.rs) replaces the
 # ENTRYPOINT, so a step added here skips every Kubernetes sandbox. Put setup
 # every launch needs in the image itself (an ENV, or a file under /etc such as
-# /etc/codeartifact-env.sh) or in the sandbox binary.
+# /etc/sandbox-env.d) or in the sandbox binary.
 
 # `gh` builds its git credential helper from `GH_PATH` (also exported by the
 # sandbox binary, since K8s skips this script); moatless-git-cred
