@@ -17,6 +17,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:role:user
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -36,6 +37,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:workspace-default
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -55,6 +57,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:workspace:api
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -74,6 +77,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:workspace:nonprod-ops
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -93,6 +97,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:workspace:prod-logs
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -112,6 +117,7 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest
 == compatibility:workspace:web
 audience.read                team                                     unset: unrestricted
 audience.drive               team                                     unset: unrestricted
@@ -131,3 +137,4 @@ budget.storage               unlimited                                unset: unr
 budget.sandboxes             unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+credentials                  none                                     unset: narrowest

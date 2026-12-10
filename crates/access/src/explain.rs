@@ -46,7 +46,14 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             row(Lever::Linear, "the policies' teams, any when unset"),
             row(Lever::Slack, "the policies' channels, any when unset"),
             row(Lever::Records, "driver"),
-            row(Lever::Credentials, "none"),
+            row(
+                Lever::Credentials,
+                if access.writes_bot_provider_tokens() {
+                    "bot provider tokens"
+                } else {
+                    "none"
+                },
+            ),
         ];
     };
     vec![

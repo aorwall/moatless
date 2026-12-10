@@ -7,6 +7,8 @@
 
 use std::sync::Arc;
 
+use moatless_access::Operation;
+use moatless_core::decision_log::SandboxCaller;
 use moatless_core::http_auth::AuthUser;
 use moatless_identity::forgejo::{ForgejoAccess, ForgejoInstances, ForgejoProviderTokenStatus};
 use moatless_identity::git_host_access::GitHostPrincipal;
@@ -43,11 +45,12 @@ impl BotCredentials {
     pub async fn status(
         &self,
         auth: &AuthUser,
+        sandbox: Option<&SandboxCaller>,
         user: &str,
         provider: BotCredentialProvider,
         host: Option<&str>,
     ) -> Result<BotProviderTokenStatusResponse, AccessSettingsError> {
-        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
+        let bot = bot_principal(auth, sandbox, self.users.as_ref(), user).await?;
         match provider {
             BotCredentialProvider::Forgejo => {
                 let host = required_host(provider, host)?;
@@ -61,11 +64,12 @@ impl BotCredentials {
     pub async fn save(
         &self,
         auth: &AuthUser,
+        sandbox: Option<&SandboxCaller>,
         user: &str,
         provider: BotCredentialProvider,
         request: SaveBotProviderTokenRequest,
     ) -> Result<BotProviderTokenStatusResponse, AccessSettingsError> {
-        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
+        let bot = bot_principal(auth, sandbox, self.users.as_ref(), user).await?;
         let status = match provider {
             BotCredentialProvider::Forgejo => {
                 let host = required_host(provider, request.host.as_deref())?;
@@ -90,11 +94,12 @@ impl BotCredentials {
     pub async fn remove(
         &self,
         auth: &AuthUser,
+        sandbox: Option<&SandboxCaller>,
         user: &str,
         provider: BotCredentialProvider,
         host: Option<&str>,
     ) -> Result<BotProviderTokenStatusResponse, AccessSettingsError> {
-        let bot = bot_principal(auth, self.users.as_ref(), user).await?;
+        let bot = bot_principal(auth, sandbox, self.users.as_ref(), user).await?;
         let status = match provider {
             BotCredentialProvider::Forgejo => {
                 let host = required_host(provider, host)?;
@@ -116,15 +121,18 @@ impl BotCredentials {
 ///
 /// Admin only, and only a bot: a person connects their own account in
 /// Settings, so an admin's token set here would act under the person's name
-/// rather than the account that owns the token.
+/// rather than the account that owns the token. A task token also needs
+/// [`sandbox_granted`].
 async fn bot_principal(
     auth: &AuthUser,
+    sandbox: Option<&SandboxCaller>,
     users: &dyn UserResolver,
     reference: &str,
 ) -> Result<GitHostPrincipal, AccessSettingsError> {
     if !auth.scope_context().is_admin {
         return Err(AccessSettingsError::AuthForbidden);
     }
+    sandbox_granted(auth, sandbox)?;
     let user = users
         .run_as_target(reference)
         .await
@@ -141,6 +149,28 @@ async fn bot_principal(
         scope_context: ScopeContext::new(user_id.clone(), false),
         user_id,
     })
+}
+
+/// Refuses a task token whose Task access does not grant
+/// [`Operation::BotCredential`]. Enforced here rather than logged as the REST
+/// gate's verdicts are: the sandbox listener passes this route on to it.
+fn sandbox_granted(
+    auth: &AuthUser,
+    sandbox: Option<&SandboxCaller>,
+) -> Result<(), AccessSettingsError> {
+    let Some(sandbox_id) = auth.sandbox_id.as_deref() else {
+        return Ok(());
+    };
+    // No caller: the middleware could not read this Sandbox's access.
+    let caller = sandbox
+        .filter(|caller| caller.sandbox_id == sandbox_id)
+        .ok_or_else(|| {
+            AccessSettingsError::Forbidden("this task's access could not be read".to_string())
+        })?;
+    caller
+        .enforce("rest", Operation::BotCredential)
+        .map(|_| ())
+        .map_err(|refusal| AccessSettingsError::Forbidden(refusal.reason.to_string()))
 }
 
 /// Refuses a token for `host`'s declared bot: its `bot.tokenSecretRef` is read
@@ -223,7 +253,7 @@ mod tests {
     #[tokio::test]
     async fn a_bot_credential_is_written_as_the_bot_not_the_admin() {
         let bot = user(true);
-        let principal = bot_principal(&caller("admin"), &resolving(Some(bot.clone())), "bot")
+        let principal = bot_principal(&caller("admin"), None, &resolving(Some(bot.clone())), "bot")
             .await
             .expect("an admin may set a bot's credential");
 
@@ -232,12 +262,69 @@ mod tests {
         assert!(!principal.scope_context.is_admin);
     }
 
+    fn task(credentials: serde_json::Value) -> SandboxCaller {
+        let stored = serde_json::json!({
+            "version": 1,
+            "fromPolicy": true,
+            "levers": {"credentials": credentials},
+        });
+        SandboxCaller {
+            sandbox_id: "sbx".to_string(),
+            access: Arc::new(
+                moatless_access::TaskAccess::from_stored(&stored).expect("a stored access"),
+            ),
+        }
+    }
+
+    fn task_token(role: &str) -> AuthUser {
+        AuthUser {
+            sandbox_id: Some("sbx".to_string()),
+            is_agent_context: true,
+            ..caller(role)
+        }
+    }
+
+    #[test]
+    fn a_task_sets_a_bot_credential_only_when_its_access_grants_it() {
+        let granted = task(serde_json::json!(["botProviderTokens"]));
+        let auth = task_token("admin");
+        assert!(sandbox_granted(&auth, Some(&granted)).is_ok());
+
+        let refused = |sandbox: Option<&SandboxCaller>| {
+            matches!(
+                sandbox_granted(&auth, sandbox),
+                Err(AccessSettingsError::Forbidden(_))
+            )
+        };
+        assert!(refused(Some(&task(serde_json::json!([])))));
+        assert!(refused(None), "an unread access refuses");
+        let other = SandboxCaller {
+            sandbox_id: "other".to_string(),
+            ..granted.clone()
+        };
+        assert!(
+            refused(Some(&other)),
+            "another sandbox's access grants nothing"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_granted_task_still_needs_an_admin_owner() {
+        let mut users = MockUserResolver::new();
+        users.expect_run_as_target().never();
+        let granted = task(serde_json::json!(["botProviderTokens"]));
+        assert!(matches!(
+            bot_principal(&task_token("user"), Some(&granted), &users, "bot").await,
+            Err(AccessSettingsError::AuthForbidden)
+        ));
+    }
+
     #[tokio::test]
     async fn only_an_admin_sets_a_bot_credential() {
         let mut users = MockUserResolver::new();
         users.expect_run_as_target().never();
         assert!(matches!(
-            bot_principal(&caller("user"), &users, "bot").await,
+            bot_principal(&caller("user"), None, &users, "bot").await,
             Err(AccessSettingsError::AuthForbidden)
         ));
     }
@@ -245,11 +332,17 @@ mod tests {
     #[tokio::test]
     async fn an_admin_cannot_set_a_person_credential() {
         assert!(matches!(
-            bot_principal(&caller("admin"), &resolving(Some(user(false))), "alice").await,
+            bot_principal(
+                &caller("admin"),
+                None,
+                &resolving(Some(user(false))),
+                "alice"
+            )
+            .await,
             Err(AccessSettingsError::BadRequest(_))
         ));
         assert!(matches!(
-            bot_principal(&caller("admin"), &resolving(None), "nobody").await,
+            bot_principal(&caller("admin"), None, &resolving(None), "nobody").await,
             Err(AccessSettingsError::NotFound(_))
         ));
     }

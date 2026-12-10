@@ -2,7 +2,7 @@
 
 use serde_json::{Value as Json, json};
 
-use crate::lever::{LeverKey, Levers, Names, Value};
+use crate::lever::{BOT_PROVIDER_TOKENS, LeverKey, Levers, Names, Value};
 use crate::operation::{SecretScope, SourceControlCapability, SourceControlProxy};
 
 /// The `version` of [`TaskAccess::to_stored`]'s encoding.
@@ -147,6 +147,13 @@ impl TaskAccess {
             .into_iter()
             .filter(|scope| names.contains(scope.as_str()))
             .collect()
+    }
+
+    /// Whether a policy's `credentials` lever lists `botProviderTokens`. Open
+    /// access holds every lever at its widest, so it requires `from_policy`.
+    pub fn writes_bot_provider_tokens(&self) -> bool {
+        self.from_policy
+            && matches!(self.levers.get(LeverKey::Credentials), Value::Set(names) if names.contains(BOT_PROVIDER_TOKENS))
     }
 
     /// Whether a Trusted task's profile lets it reach `proxy`; a Sealed task's

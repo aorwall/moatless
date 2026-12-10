@@ -48,6 +48,9 @@ pub enum Operation {
     /// Minting or reading a credential, a session or an identity: API keys,
     /// tokens, passwords, provider credentials and UI-RPC tickets.
     Credential,
+    /// Reading, setting or removing the provider token a bot user acts with,
+    /// which the `credentials` lever's `botProviderTokens` grants.
+    BotCredential,
 }
 
 /// Where an operation lands, once its handler has resolved it.

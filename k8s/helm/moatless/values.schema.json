@@ -90,7 +90,7 @@
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
     "accessPolicy": {
-      "description": "One Access policy's eleven keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "description": "One Access policy's twelve keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
@@ -137,6 +137,11 @@
           "properties": { "read": { "type": "boolean" } }
         },
         "memory": { "type": "array", "items": { "enum": ["task", "loop"] } },
+        "credentials": {
+          "description": "Credentials a Task may write. `botProviderTokens`: a bot user's provider token, which the admin routes still require an admin for. Left out: none.",
+          "type": "array",
+          "items": { "enum": ["botProviderTokens"] }
+        },
         "delegate": {
           "type": "object",
           "additionalProperties": false,

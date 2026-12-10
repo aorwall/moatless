@@ -849,14 +849,17 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under eleven keys: `profiles`, `audience`,
+everything it allows under twelve keys: `profiles`, `audience`,
 `sourceControl`, `secrets`, `linear`, `slack`,
-`artifacts`, `feedback`, `memory`, `delegate` and `budget`. Policies are flat: none extends another. A
+`artifacts`, `feedback`, `memory`, `credentials`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
 `ceiling` narrows only the levers it names. `secrets` lists whose stored
 secrets a Task reads (`task`, `user`, `team`, in that precedence); route
-secrets belong to the profile's zone instead. `linear` (team keys) and
+secrets belong to the profile's zone instead. `credentials:
+[botProviderTokens]` lets an admin's Task set a bot user's provider token
+(`moat user set-token`), and is enforced: a Compatibility policy grants it
+never, so every declared policy the Task meets must list it. `linear` (team keys) and
 `slack` (channel names) are the exception to narrowest: left unset they are
 `any` on a Trusted profile. A Sealed Task reaches only names every policy it
 meets lists: unset there is none, and `any` alone grants nothing. A Task always answers
@@ -881,7 +884,7 @@ one for derived default Workspaces and one per role. A Workspace that names no
 declared, and after that never: an account with no declared policy (an admin
 no `auth.users` entry names takes `builtInAdmins`, a bot `bots`) has its Tasks
 refused. A
-lever it leaves out is unrestricted.
+lever it leaves out is unrestricted, except `credentials`, which it leaves at none.
 
 **Loop policy**:
 The policy name a `LOOP.md`'s `policy` gives, stored on `loop_configs.policy`. It only
