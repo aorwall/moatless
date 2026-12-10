@@ -86,3 +86,26 @@ fn reusing_a_thread_with_nothing_to_send_issues_no_command() {
     let payload = launch(json!({ "projectId": "ws-a", "reuseExistingThread": true }));
     assert_eq!(launch_command(&payload, "task-1"), None);
 }
+
+#[test]
+fn a_launch_carries_the_chosen_runtime_mode_onto_the_thread_it_creates() {
+    let with_message = launch_command(
+        &launch(json!({
+            "projectId": "ws-a",
+            "runtimeMode": "approval-required",
+            "initialMessage": { "messageId": "m1", "text": "hello" }
+        })),
+        "task-1",
+    )
+    .expect("a command");
+    assert_eq!(
+        with_message["bootstrap"]["createThread"]["runtimeMode"],
+        json!("approval-required")
+    );
+    let without = launch_command(
+        &launch(json!({ "projectId": "ws-a", "runtimeMode": "auto-accept-edits" })),
+        "task-1",
+    )
+    .expect("a command");
+    assert_eq!(without["runtimeMode"], json!("auto-accept-edits"));
+}
