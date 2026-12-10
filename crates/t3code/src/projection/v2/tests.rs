@@ -1545,3 +1545,4 @@ mod fresh_context;
 mod lifecycle;
 mod model_switch;
 mod secret_requests;
+mod task_requests;

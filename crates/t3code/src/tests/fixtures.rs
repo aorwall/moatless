@@ -799,6 +799,24 @@ impl ports::ThreadCommandSink for UnreachableCommands {
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file unlinks an issue")
     }
+    async fn answer_task_request(
+        &self,
+        _viewer: &ScopeContext,
+        _requester_task_id: &str,
+        _request_id: uuid::Uuid,
+        _approve: bool,
+    ) -> Result<(), ports::CommandRefusal> {
+        unreachable!("no test in this file answers a task request")
+    }
+    async fn release_held_answer(
+        &self,
+        _viewer: &ScopeContext,
+        _task_id: &str,
+        _answer_id: uuid::Uuid,
+        _release: moatless_tasks::task_request::service::Release,
+    ) -> Result<(), ports::CommandRefusal> {
+        unreachable!("no test in this file releases an answer")
+    }
     async fn change_queue(
         &self,
         _viewer: &ScopeContext,

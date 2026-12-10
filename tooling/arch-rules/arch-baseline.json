@@ -86,7 +86,6 @@
   "single-implementation-trait::moatless_ports::task::turn::TurnStateReader implemented by moatless_tasks::ports::TurnLedger",
   "single-implementation-trait::moatless_t3code::activity::T3ActivityViewExt implemented by moatless_types::activity::ActivityView",
   "single-implementation-trait::moatless_tasks::feedback::dao::FeedbackDao implemented by moatless_tasks::feedback::dao::PgFeedbackDao",
-  "single-implementation-trait::moatless_tasks::message::send::SelfEchoGuard implemented by moatless_loops::bindings::own_events::OwnEvents",
   "table-ownership::moatless_loops::bindings::dao::impl  for PgTaskBindingDao -> tasks (moatless-tasks)",
   "table-ownership::moatless_sandbox_control::lifecycle::dao::impl LifecycleDao for PgLifecycleDao -> task_events (moatless-tasks)",
   "wildcard-projection::moatless_core::file_storage::dao::impl FileDao for PgFileDao::find_by_id uses SELECT * x1",

@@ -231,9 +231,44 @@ pub async fn handle_agent_completed(state: &AppState, event: &AgentEvent) {
             ChildOutcome::Completed { turn_number },
         )
         .await;
+        hold_requested_answer(
+            &state.task_requests,
+            &state.messages,
+            &event.task_id,
+            turn_number,
+            sdk_result.result.as_deref(),
+        )
+        .await;
     }
 
     stop_sandbox_when_done(&state.tasks, &state.sandbox, &event.task_id).await;
+}
+
+/// Hold the turn's answer for release when a task request created this Task;
+/// see [`TaskRequests::hold_answer`](moatless_tasks::task_request::service::TaskRequests::hold_answer).
+async fn hold_requested_answer(
+    requests: &moatless_tasks::task_request::service::TaskRequests,
+    messages: &moatless_tasks::message::operations::Messages,
+    task_id: &str,
+    turn_number: Option<i32>,
+    result: Option<&str>,
+) {
+    let Some(turn_number) = turn_number else {
+        return;
+    };
+    let text = match result.filter(|text| !text.trim().is_empty()) {
+        Some(text) => text.to_string(),
+        None => match messages.get_last_assistant_message(task_id).await {
+            Ok(message) => message.and_then(|m| m.message_text).unwrap_or_default(),
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Failed to read the answer to hold");
+                return;
+            }
+        },
+    };
+    if let Err(error) = requests.hold_answer(task_id, turn_number, &text).await {
+        tracing::warn!(%error, task_id, turn_number, "Failed to hold a requested task's answer");
+    }
 }
 
 /// Release the pod of a `stop_when_done` Sandbox now that its run has finished.

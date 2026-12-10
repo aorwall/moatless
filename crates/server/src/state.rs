@@ -54,6 +54,7 @@ use moatless_tasks::task::rewind::TaskRewindService;
 use moatless_tasks::task::switch::TaskSwitchService;
 use moatless_tasks::task::title::TaskTitles;
 use moatless_tasks::task_event::operations::TaskEvents;
+use moatless_tasks::task_request::service::TaskRequests;
 use moatless_tasks::task_turn::operations::TaskTurns;
 use moatless_types::agent::CodexOAuthConfig;
 use moatless_types::auth::AuthConfig;
@@ -275,6 +276,7 @@ pub struct AppState {
     pub harness_cooldowns: Arc<moatless_tasks::task::cooldown::HarnessCooldowns>,
     pub slash_commands: Arc<moatless_tasks::task::slash_commands::SlashCommandReports>,
     pub secret_requests: Arc<SecretRequests>,
+    pub task_requests: Arc<TaskRequests>,
     /// Presents a task row as a `TaskResponse`; holds the eight ports the
     /// response is assembled from so presenting handlers name one service
     /// instead of eight DAOs.
@@ -741,6 +743,12 @@ impl axum::extract::FromRef<AppState>
 impl axum::extract::FromRef<AppState> for Arc<SecretRequests> {
     fn from_ref(state: &AppState) -> Self {
         state.secret_requests.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Arc<TaskRequests> {
+    fn from_ref(state: &AppState) -> Self {
+        state.task_requests.clone()
     }
 }
 

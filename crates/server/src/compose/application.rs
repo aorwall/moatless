@@ -16,6 +16,7 @@ use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::sandbox::{PreflightPort, SandboxJoiner};
 use moatless_tasks::compose::{TaskOperations, TaskWorkflowInputs};
 use moatless_tasks::secret_request::service::SecretRequests;
+use moatless_tasks::task_request::service::TaskRequests;
 use sandbox_proto::client::SandboxConnector;
 use std::sync::Arc;
 
@@ -396,10 +397,17 @@ impl AppState {
             task_secrets.clone(),
             message_send.clone(),
         ));
+        let task_requests = Arc::new(TaskRequests::new(
+            pool.clone(),
+            tasks.clone(),
+            message_send.clone(),
+            sandbox_waker.clone(),
+        ));
 
         Self {
             adapter_commands,
             secret_requests,
+            task_requests,
             tasks,
             task_reader,
             task_creation,

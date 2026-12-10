@@ -6,6 +6,7 @@ use super::pull_requests::github_owner_repo;
 use crate::state::AppState;
 use async_trait::async_trait;
 use axum::extract::FromRef;
+use moatless_ports::identity::UserDisplay;
 use moatless_t3code::ports::{
     CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, SettleScripts,
     ThreadCommandSink, ThreadIssueRef, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
@@ -21,6 +22,8 @@ use moatless_tasks::task::operations::{MintedIdClaim, TaskCommands};
 use moatless_tasks::task::removal;
 use moatless_tasks::task::service as task_service;
 use moatless_tasks::task::switch::SwitchCredentials;
+use moatless_tasks::task_request::error::TaskRequestError;
+use moatless_tasks::task_request::service::{Approving, Release};
 use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
@@ -197,6 +200,62 @@ impl AppStateCommands {
             secrets: self.0.secrets.as_ref(),
             config: &self.0.config,
         }
+    }
+
+    /// The name a person's decision is shown under; their id when they have
+    /// none.
+    async fn login(&self, viewer: &ScopeContext) -> String {
+        let name = match uuid::Uuid::parse_str(&viewer.user_id) {
+            Ok(id) => self.0.user_directory.name(&id).await.ok().flatten(),
+            Err(_) => None,
+        };
+        name.unwrap_or_else(|| viewer.user_id.clone())
+    }
+
+    /// Create the Task an approved request asks for, as `viewer` and in the
+    /// request's Workspace, so it meets the approver's own access there.
+    /// Deliberately no parent: the requester's access would refuse it.
+    async fn create_requested_task(
+        &self,
+        viewer: &ScopeContext,
+        approving: &Approving,
+    ) -> Result<String, CommandRefusal> {
+        let request = moatless_api_schemas::task::CreateTaskRequest {
+            repository_id: None,
+            workspace_id: Some(approving.workspace.clone()),
+            sandbox_id: None,
+            checkout_mode: None,
+            agent_profile: None,
+            name: None,
+            description: None,
+            branch: None,
+            message: Some(approving.first_message.clone()),
+            model: None,
+            agent_mode: None,
+            effort: None,
+            contexts: vec![],
+            file_ids: vec![],
+            parent_task_id: None,
+            run_as_user_id: None,
+            headless: Some(false),
+            skills: vec![],
+            agent_properties: Default::default(),
+        };
+        let intent = task_service::CreateTaskIntent::new(request);
+        let refused = |e| create_refusal(&approving.requester_task_id, e);
+        let new_task =
+            task_service::normalize(self.create_ports(), viewer, &viewer.user_id, intent)
+                .await
+                .map_err(refused)?;
+        let outcome = task_service::create_task(
+            &self.0.task_creation,
+            self.0.message_send.clone(),
+            new_task,
+            |_| async { serde_json::Value::Null },
+        )
+        .await
+        .map_err(refused)?;
+        Ok(outcome.task.task_id)
     }
 
     /// Whether this turn's Message is already persisted (the frame is a
@@ -1142,6 +1201,65 @@ impl ThreadCommandSink for AppStateCommands {
         super::issues::unlink_issue(FromRef::from_ref(&self.0), &reference).await
     }
 
+    async fn answer_task_request(
+        &self,
+        viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: uuid::Uuid,
+        approve: bool,
+    ) -> Result<(), CommandRefusal> {
+        let requests = &self.0.task_requests;
+        let login = self.login(viewer).await;
+        let refused = |e| task_request_refusal(requester_task_id, e);
+        if !approve {
+            return requests
+                .decline(viewer, &login, requester_task_id, request_id)
+                .await
+                .map_err(refused);
+        }
+        let approving = requests
+            .begin_approval(viewer, requester_task_id, request_id)
+            .await
+            .map_err(refused)?;
+        let created = self.create_requested_task(viewer, &approving).await;
+        let task_id = match created {
+            Ok(task_id) => task_id,
+            Err(refusal) => {
+                requests.abandon_approval(&approving).await;
+                return Err(refusal);
+            }
+        };
+        // The Task already runs as the approver; only its link was lost.
+        requests
+            .complete_approval(viewer, &login, &approving, &task_id)
+            .await
+            .map_err(|error| {
+                tracing::warn!(
+                    %error,
+                    requester_task_id,
+                    %request_id,
+                    orphaned_task_id = %task_id,
+                    "Task request approved but not recorded; its Task has no link"
+                );
+                refused(error)
+            })
+    }
+
+    async fn release_held_answer(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        answer_id: uuid::Uuid,
+        release: Release,
+    ) -> Result<(), CommandRefusal> {
+        let login = self.login(viewer).await;
+        self.0
+            .task_requests
+            .release(viewer, &login, task_id, answer_id, release)
+            .await
+            .map_err(|e| task_request_refusal(task_id, e))
+    }
+
     async fn watch_pull_request(
         &self,
         _viewer: &ScopeContext,
@@ -1269,6 +1387,28 @@ pub(super) fn create_refusal(task_id: &str, error: TaskError) -> CommandRefusal 
             tracing::warn!(error = %other, task_id, "T3 task command failed");
             CommandRefusal::Failed {
                 message: "The action could not be completed.".to_string(),
+            }
+        }
+    }
+}
+
+fn task_request_refusal(task_id: &str, error: TaskRequestError) -> CommandRefusal {
+    match error {
+        TaskRequestError::TaskNotFound(_) => CommandRefusal::NotWritable {
+            task_id: task_id.to_string(),
+        },
+        TaskRequestError::NotFound(_) | TaskRequestError::AlreadyAnswered => {
+            CommandRefusal::Rejected {
+                message: "That request is no longer waiting on an answer.".to_string(),
+            }
+        }
+        TaskRequestError::BadRequest(message)
+        | TaskRequestError::Forbidden(message)
+        | TaskRequestError::LinkClosed(message) => CommandRefusal::Rejected { message },
+        other @ (TaskRequestError::Access(_) | TaskRequestError::Db(_)) => {
+            tracing::warn!(error = %moatless_core::error::causal_chain(&other), task_id, "T3 task request answer failed");
+            CommandRefusal::Failed {
+                message: "The request could not be answered.".to_string(),
             }
         }
     }

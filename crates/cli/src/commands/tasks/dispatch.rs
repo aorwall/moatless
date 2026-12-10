@@ -161,6 +161,36 @@ pub enum TaskAction {
         /// Parent task ID (defaults to current `TASK_ID`)
         task_id: Option<String>,
     },
+    /// Ask a person to start a task in another workspace, such as a
+    /// production one this task cannot reach. A card in this task's thread
+    /// asks; the task it starts runs as the person who approves it. You get a
+    /// message when it is approved or declined
+    Request {
+        /// The workspace to start the task in, e.g. `prod-observability`
+        #[arg(long)]
+        workspace: String,
+        /// The requested task's first message: what to find out
+        #[arg(long)]
+        message: String,
+        /// Why this task needs it, shown on the card
+        #[arg(long, default_value = "")]
+        reason: String,
+        /// Requesting task; defaults to `$TASK_ID`
+        #[arg(long)]
+        task: Option<String>,
+    },
+    /// Send a follow-up to the task an approved `moat tasks request` started,
+    /// while its link is open. Its answer arrives as a message once a person
+    /// releases it
+    Ask {
+        /// The request id `moat tasks request` printed
+        request_id: String,
+        #[arg(long)]
+        message: String,
+        /// Requesting task; defaults to `$TASK_ID`
+        #[arg(long)]
+        task: Option<String>,
+    },
     /// Start a task
     Start { task_id: String },
     /// Stop a task
@@ -519,6 +549,50 @@ pub async fn run(
             .await?;
             println!("Task {task_id} stopped.");
         }
+        TaskAction::Request {
+            workspace,
+            message,
+            reason,
+            task,
+        } => {
+            let task_id = requesting_task(client, config, task).await?;
+            let body = serde_json::json!({
+                "workspace": workspace,
+                "message": message,
+                "reason": reason,
+            });
+            let resp = client
+                .raw_post(&format!("/api/v1/tasks/{task_id}/task-requests"), &body)
+                .await?;
+            output::emit(json, &resp, || {
+                println!(
+                    "Asked for a task in {workspace} (request {}). You get a message when a \
+                     person approves or declines it; end your turn rather than waiting.",
+                    resp["requestId"].as_str().unwrap_or_default()
+                );
+            });
+        }
+        TaskAction::Ask {
+            request_id,
+            message,
+            task,
+        } => {
+            let task_id = requesting_task(client, config, task).await?;
+            let body = serde_json::json!({ "message": message });
+            let resp = client
+                .raw_post(
+                    &format!("/api/v1/tasks/{task_id}/task-requests/{request_id}/messages"),
+                    &body,
+                )
+                .await?;
+            output::emit(json, &resp, || {
+                println!(
+                    "Sent to task {}. Its answer arrives as a message once a person releases \
+                     it; end your turn rather than waiting.",
+                    resp["taskId"].as_str().unwrap_or_default()
+                );
+            });
+        }
         TaskAction::Cancel { task_id } => {
             let task_id = resolve_task_id(client, &task_id).await?;
             let outcome = client.api().cancel_task(&task_id).await?;
@@ -694,6 +768,21 @@ pub async fn run(
         }
     }
     Ok(())
+}
+
+/// The task a request is made from: `--task`, else `$TASK_ID`.
+async fn requesting_task(
+    client: &MoatClient,
+    config: &Config,
+    task: Option<String>,
+) -> Result<String, ClientError> {
+    match task {
+        Some(task_ref) => resolve_task_id(client, &task_ref).await,
+        None => config
+            .task_id()
+            .map(String::from)
+            .ok_or_else(|| ClientError::Other("--task is required outside a sandbox".into())),
+    }
 }
 
 #[cfg(test)]

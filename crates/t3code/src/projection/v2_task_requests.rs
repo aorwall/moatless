@@ -1,0 +1,176 @@
+//! Task requests and held answers as T3's approval cards.
+//!
+//! The server answers both, not a running agent, so neither expires with its
+//! turn: a card waits until its answering row exists. `commands::approval_respond`
+//! tells them from a parked call's by the prefixes below.
+
+use chrono::{DateTime, Utc};
+use serde_json::{Value, json};
+
+use super::scalar::instant;
+use super::transcript::activity_anchor;
+use super::v2_items::layered;
+use super::v2_provider::provider_session_id;
+use crate::dao::Conversation;
+use crate::transcript::Transcript;
+use moatless_types::activity::{
+    Activity, ActivityKind, AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered,
+    TaskRequestOutcome, TaskRequested,
+};
+
+/// The `requestId` prefix of a task request's card.
+pub(crate) const TASK_REQUEST_PREFIX: &str = "task-request:";
+/// The `requestId` prefix of a held answer's card.
+pub(crate) const HELD_ANSWER_PREFIX: &str = "held-answer:";
+
+/// One card: what it asks, and the decision it was answered with, if any.
+struct Card {
+    request_id: String,
+    prompt: String,
+    reason: Option<String>,
+    options: Value,
+    answered: Option<(&'static str, DateTime<Utc>)>,
+}
+
+fn task_request_card(transcript: &Transcript, activity: &Activity) -> Option<Card> {
+    let asked: TaskRequested = serde_json::from_value(activity.payload.clone()).ok()?;
+    let answered = answer_of::<TaskRequestAnswered>(
+        transcript,
+        ActivityKind::TaskRequestAnswered,
+        |answered| answered.request_id == asked.request_id,
+    )
+    .map(|(answered, at)| {
+        let decision = match answered.outcome {
+            TaskRequestOutcome::Approved => "accept",
+            TaskRequestOutcome::Declined => "decline",
+        };
+        (decision, at)
+    });
+    Some(Card {
+        request_id: format!("{TASK_REQUEST_PREFIX}{}", asked.request_id),
+        prompt: format!(
+            "Start a task in {} as you, with this message:\n\n{}",
+            asked.workspace, asked.message
+        ),
+        reason: Some(asked.reason).filter(|reason| !reason.trim().is_empty()),
+        options: json!([
+            { "decision": "accept", "label": "Approve and start the task" },
+            { "decision": "decline", "label": "Decline" },
+        ]),
+        answered,
+    })
+}
+
+fn held_answer_card(transcript: &Transcript, activity: &Activity) -> Option<Card> {
+    let held: AnswerHeld = serde_json::from_value(activity.payload.clone()).ok()?;
+    let answered =
+        answer_of::<AnswerReleased>(transcript, ActivityKind::AnswerReleased, |decided| {
+            decided.answer_id == held.answer_id
+        })
+        .map(|(decided, at)| {
+            let decision = match (decided.outcome, decided.link_ended) {
+                (AnswerReleaseOutcome::Released, _) => "accept",
+                (AnswerReleaseOutcome::Withheld, false) => "decline",
+                (AnswerReleaseOutcome::Withheld, true) => "cancel",
+            };
+            (decision, at)
+        });
+    Some(Card {
+        request_id: format!("{HELD_ANSWER_PREFIX}{}", held.answer_id),
+        prompt: format!(
+            "Send this task's answer to turn {} to task {}, which requested it?",
+            held.turn_number, held.requester_task_id
+        ),
+        reason: None,
+        options: json!([
+            { "decision": "accept", "label": "Send to the requesting task" },
+            { "decision": "decline", "label": "Withhold" },
+            { "decision": "cancel", "label": "Withhold and end the link" },
+        ]),
+        answered,
+    })
+}
+
+/// The answering row's payload, and when it was answered.
+fn answer_of<T: serde::de::DeserializeOwned>(
+    transcript: &Transcript,
+    kind: ActivityKind,
+    matches: impl Fn(&T) -> bool,
+) -> Option<(T, DateTime<Utc>)> {
+    transcript
+        .activities
+        .iter()
+        .filter(|row| row.kind == kind)
+        .filter_map(|row| {
+            let answer = serde_json::from_value::<T>(row.payload.clone()).ok()?;
+            Some((answer, row.created_at))
+        })
+        .find(|(answer, _)| matches(answer))
+}
+
+fn card(transcript: &Transcript, activity: &Activity) -> Option<Card> {
+    match activity.kind {
+        ActivityKind::TaskRequested => task_request_card(transcript, activity),
+        ActivityKind::AnswerHeld => held_answer_card(transcript, activity),
+        _ => None,
+    }
+}
+
+/// The `approval_request` turn item for a `TaskRequested` or `AnswerHeld`
+/// row; `None` for any other.
+pub(super) fn task_request_item(
+    transcript: &Transcript,
+    activity: &Activity,
+    base: Value,
+) -> Option<Value> {
+    let card = card(transcript, activity)?;
+    let mut fields = json!({
+        "type": "approval_request",
+        "requestId": card.request_id,
+        "requestKind": "permission",
+        "prompt": card.prompt,
+        "options": card.options,
+    });
+    if let Some(reason) = card.reason {
+        fields["reason"] = json!(reason);
+    }
+    let mut item = layered(base, fields);
+    item["status"] = json!(if card.answered.is_some() {
+        "completed"
+    } else {
+        "waiting"
+    });
+    Some(item)
+}
+
+/// The runtime requests of the Thread's task request and held answer cards.
+pub(super) fn task_request_runtime_requests<'a>(
+    conversation: &'a Conversation,
+    transcript: &'a Transcript,
+) -> impl Iterator<Item = Value> + 'a {
+    transcript.activities.iter().filter_map(move |activity| {
+        let card = card(transcript, activity)?;
+        let (_, at) = activity_anchor(conversation, transcript, activity);
+        let mut row = json!({
+            "id": card.request_id,
+            "nodeId": format!("node:{}", card.request_id),
+            "providerTurnId": Value::Null,
+            "nativeRequestRef": Value::Null,
+            "kind": "permission",
+            "status": "pending",
+            "responseCapability": {
+                "type": "live",
+                "providerSessionId": provider_session_id(&conversation.task_id),
+                "supportsFeedback": false
+            },
+            "createdAt": at,
+            "resolvedAt": Value::Null
+        });
+        if let Some((decision, resolved_at)) = card.answered {
+            row["status"] = json!("resolved");
+            row["resolvedAt"] = json!(instant(resolved_at));
+            row["decision"] = json!(decision);
+        }
+        Some(row)
+    })
+}

@@ -484,6 +484,12 @@ pub const ROUTES: &[Route] = &[
     route("GET", "/api/v1/tasks/{task_id}/statistics", Task),
     route("POST", "/api/v1/tasks/{task_id}/stop", Task),
     route("PUT", "/api/v1/tasks/{task_id}/tags", Task),
+    route("POST", "/api/v1/tasks/{task_id}/task-requests", Task),
+    route(
+        "POST",
+        "/api/v1/tasks/{task_id}/task-requests/{request_id}/messages",
+        Task,
+    ),
     route("PUT", "/api/v1/tasks/{task_id}/ttl", Task),
     route("PUT", "/api/v1/tasks/{task_id}/visibility", Task),
     route("POST", "/api/v1/uploads", Records(Area::Uploads)),

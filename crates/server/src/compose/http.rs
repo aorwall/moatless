@@ -9,6 +9,7 @@ use moatless_identity::{auth, secret};
 use moatless_loops::loops;
 use moatless_tasks::{
     agent, artifact, collection, feedback, memory, message, secret_request, tag, task, task_event,
+    task_request,
 };
 use moatless_workspaces::{plugin, repository, workspace};
 use std::sync::Arc;
@@ -21,6 +22,7 @@ pub(crate) fn domain_routes(app_state: &AppState) -> (Router, utoipa::openapi::O
         feedback::routes::feedback_router(app_state.clone()),
         artifact::routes::artifact_router(app_state.clone()),
         secret_request::routes::secret_request_router(app_state.clone()),
+        task_request::routes::task_request_router(app_state.clone()),
         memory::routes::memory_router(app_state.clone()),
         collection::routes::collection_router(app_state.clone()),
         message::routes::message_router(app_state.clone()),
