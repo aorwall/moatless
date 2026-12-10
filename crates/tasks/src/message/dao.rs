@@ -23,6 +23,7 @@ use crate::conversation::assemble;
 use crate::conversation::read_dao;
 use moatless_core::db::DbPool;
 use moatless_ports::task::{EventSubject, TranscriptEntry, TranscriptEntryKind};
+use moatless_types::adapter::AdapterKind;
 
 /// Per-`Agent`-call subagent aggregate: how many model responses reported
 /// usage, and their summed tokens, keyed by the spawning `Agent` tool-use id.
@@ -35,6 +36,14 @@ pub(crate) struct SubagentAggregate {
     /// Input plus output tokens across the subagent's responses.
     pub tokens: i64,
 }
+
+/// Adapters whose messages are pull request and repository notices: CI
+/// results, merges, review bots. A title read from them names the notice.
+const NOTICE_ADAPTERS: [AdapterKind; 3] = [
+    AdapterKind::Github,
+    AdapterKind::PullRequest,
+    AdapterKind::Forgejo,
+];
 
 /// DAO trait for reading the conversation (`conversation_*`) as Messages.
 #[cfg_attr(test, mockall::automock)]
@@ -51,7 +60,9 @@ pub(crate) trait MessageDao: Send + Sync {
     ) -> Result<Vec<(String, String)>, sqlx::Error>;
 
     /// The newest top-level `(author, text)` the user and agent wrote, newest
-    /// first: what a regenerated title summarises.
+    /// first: what a regenerated title summarises. Leaves out what no person
+    /// asked for: [`NOTICE_ADAPTERS`]' notices, other Tasks' messages and the
+    /// Sandbox's own wake-ups.
     async fn title_context(&self, task_id: &str) -> Result<Vec<(String, String)>, sqlx::Error>;
 
     /// Record a backend failure as a `task.error` event and project it as an
@@ -268,8 +279,8 @@ impl MessageDao for PgMessageDao {
     }
 
     async fn title_context(&self, task_id: &str) -> Result<Vec<(String, String)>, sqlx::Error> {
-        sqlx::query_as("SELECT m.author, COALESCE(i.text, m.text) FROM conversation_messages m LEFT JOIN task_inbox i ON i.id = m.inbox_id WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL AND m.kind = 'text' AND m.author IN ('user', 'agent') AND COALESCE(i.text, m.text) IS NOT NULL ORDER BY m.position DESC LIMIT 40")
-            .bind(task_id).fetch_all(&self.0).await
+        sqlx::query_as("SELECT m.author, COALESCE(i.text, m.text) FROM conversation_messages m LEFT JOIN task_inbox i ON i.id = m.inbox_id WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL AND m.kind = 'text' AND m.author IN ('user', 'agent') AND COALESCE(i.text, m.text) IS NOT NULL AND (i.id IS NULL OR (i.origin NOT IN ('task', 'sandbox') AND (i.adapter IS NULL OR NOT i.adapter = ANY($2)))) ORDER BY m.position DESC LIMIT 40")
+            .bind(task_id).bind(NOTICE_ADAPTERS.map(AdapterKind::as_str).to_vec()).fetch_all(&self.0).await
     }
 
     async fn get_all(&self, task_id: &str) -> Result<MessagePage, sqlx::Error> {
