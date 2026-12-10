@@ -10,6 +10,8 @@
 # expect: - prefix: x-envoy-
 # reject: name: forward
 # reject: proxyUrl
+# reject: nodeSelector:
+# reject: tolerations:
 # expect: \"signingRoutes\":[{\"actions\":[\"logs:FilterLogEvents\",\"logs:GetLogEvents\"]
 backend:
   serviceClusterIP: 172.20.0.20

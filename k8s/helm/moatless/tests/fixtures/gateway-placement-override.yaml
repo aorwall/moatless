@@ -1,0 +1,23 @@
+# A gateway's own placement key replaces its default whole, and an empty list
+# clears the default tolerations.
+# expect: pool: edge
+# reject: workload: egress-gateway
+# reject: tolerations:
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gatewayDefaults:
+    nodeSelector: {workload: egress-gateway}
+    tolerations:
+      - {key: workload, operator: Equal, value: egress-gateway, effect: NoSchedule}
+  gateways:
+    edge:
+      clusterIp: 172.20.200.11
+      nodeSelector: {pool: edge}
+      tolerations: []
+sandboxProfiles:
+  profiles:
+    two:
+      egress: {gateway: edge, allowAnyHost: true}

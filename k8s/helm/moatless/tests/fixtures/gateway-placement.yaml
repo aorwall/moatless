@@ -1,0 +1,27 @@
+# Gateway pods take the placement of `gatewayDefaults`; a gateway's own key
+# is in gateway-placement-override.yaml.
+# expect: workload: egress-gateway
+# expect: value: egress-gateway
+# expect: topology.kubernetes.io/zone
+backend:
+  serviceClusterIP: 172.20.0.20
+egressZones:
+  authz:
+    tokenSecret: {name: egress-authz}
+  gatewayDefaults:
+    nodeSelector: {workload: egress-gateway}
+    tolerations:
+      - {key: workload, operator: Equal, value: egress-gateway, effect: NoSchedule}
+    affinity:
+      nodeAffinity:
+        requiredDuringSchedulingIgnoredDuringExecution:
+          nodeSelectorTerms:
+            - matchExpressions:
+                - {key: topology.kubernetes.io/zone, operator: In, values: [eu-north-1a]}
+  gateways:
+    shared:
+      clusterIp: 172.20.200.10
+sandboxProfiles:
+  profiles:
+    one:
+      egress: {gateway: shared, allowAnyHost: true}

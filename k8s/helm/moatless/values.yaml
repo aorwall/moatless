@@ -1353,6 +1353,13 @@ egressZones:
     resources:
       requests: {cpu: 50m, memory: 64Mi}
       limits: {cpu: 500m, memory: 256Mi}
+    # -- Where the gateway pods schedule; the top-level `nodeSelector`,
+    # `tolerations` and `affinity` do not apply. A gateway's own key replaces
+    # its default whole. Its zones' internet traffic leaves from its node, so
+    # a node in a private subnet sends it through the NAT gateway.
+    nodeSelector: {}
+    tolerations: []
+    affinity: {}
     dnsLookupFamily: V4_ONLY
     # -- How long a tunnel may carry no bytes before Envoy closes it.
     idleTimeout: 900s
@@ -1391,9 +1398,9 @@ egressZones:
   #     upstreams of its zones' routes, and where tunnels and
   #     pass-through go, such as 0.0.0.0/0 on 443 without RFC 1918.
   #   awsAccounts: the default `awsSigning.accounts` of its zones' routes.
-  #   name, replicas, resources, idleTimeout, dnsLookupFamily, resolver,
-  #     maxRequestBytes, tlsSecret, serviceAccount, extraContainers,
-  #     extraVolumes: optional.
+  #   name, replicas, resources, nodeSelector, tolerations, affinity,
+  #     idleTimeout, dnsLookupFamily, resolver, maxRequestBytes, tlsSecret,
+  #     serviceAccount, extraContainers, extraVolumes: optional.
   #   enabled: false for a gateway outside this chart, with `host` and
   #     `networkPolicy: {gatewayNamespace, gatewayPodLabels, ports}`.
   # The gateway's ext_authz token is SHA-256 of the authz token, a newline and

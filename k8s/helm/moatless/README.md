@@ -1029,7 +1029,11 @@ For each `egressZones.gateways` entry a zone names, unless it sets
 (default `moatless-gateways`): a ServiceAccount, the Envoy ConfigMap, a
 Deployment, a Service at its `clusterIp`, a PodDisruptionBudget and a
 NetworkPolicy that admits its zones' pods. Its settings default to
-`egressZones.gatewayDefaults`. Envoy listens on what its zones need:
+`egressZones.gatewayDefaults`. Its pods schedule by `nodeSelector`,
+`tolerations` and `affinity` there or on the gateway's own entry, never by the
+top-level ones. Its zones' internet traffic leaves from the gateway's node, so
+place it where that is cheap and where no sandbox runs beside its credentials.
+Envoy listens on what its zones need:
 
 | Port | Listener | When |
 |------|----------|------|
