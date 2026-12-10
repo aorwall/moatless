@@ -77,6 +77,7 @@ const THREAD_OPTIONAL: &[&str] = &[
     "autoSettleDisabledAt",
     "pinOrderKey",
     "activeOrderKey",
+    "activeOrderAt",
     "tags",
     "group",
     "lastVisitedAt",

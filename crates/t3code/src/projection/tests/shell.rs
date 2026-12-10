@@ -301,6 +301,7 @@ fn pin_and_order_keys_are_null_when_unset() {
         "pinnedAt",
         "pinOrderKey",
         "activeOrderKey",
+        "activeOrderAt",
         "autoSettleDisabledAt",
         "group",
     ] {
@@ -314,6 +315,7 @@ fn a_row_carries_the_viewers_pin_and_order_keys() {
         pinned_at: Some(instant_at("2026-07-02T09:00:00.000Z")),
         pin_order_key: Some("a0".to_string()),
         active_order_key: Some("Zz".to_string()),
+        active_order_at: Some(instant_at("2026-07-02T10:00:00.000Z")),
         auto_settle_disabled_at: Some(instant_at("2026-07-03T09:00:00.000Z")),
         ..running_conversation("task-a", "ws-a")
     };
@@ -325,6 +327,7 @@ fn a_row_carries_the_viewers_pin_and_order_keys() {
     );
     assert_eq!(thread["pinOrderKey"], json!("a0"));
     assert_eq!(thread["activeOrderKey"], json!("Zz"));
+    assert_eq!(thread["activeOrderAt"], json!("2026-07-02T10:00:00.000Z"));
 }
 
 #[test]

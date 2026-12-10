@@ -54,6 +54,7 @@ fn conversation(task_id: &str) -> Conversation {
         pinned_at: None,
         pin_order_key: None,
         active_order_key: None,
+        active_order_at: None,
         auto_settle_disabled_at: None,
         group_id: None,
         group_name: None,

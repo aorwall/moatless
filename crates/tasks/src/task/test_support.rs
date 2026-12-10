@@ -342,3 +342,27 @@ impl ScriptedTasks {
         store
     }
 }
+
+/// A follow's `settled_override`, `settled_at`, `snoozed_until` and
+/// `snoozed_at`, or `None` when the user does not follow the Task.
+pub async fn follow_state(
+    pool: &DbPool,
+    user_id: &str,
+    task_id: &str,
+) -> Option<(
+    Option<String>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
+    Option<chrono::DateTime<chrono::Utc>>,
+)> {
+    sqlx::query_as(
+        r#"SELECT settled_override, settled_at, snoozed_until, snoozed_at
+           FROM task_follows
+           WHERE user_id = $1 AND task_id = $2"#,
+    )
+    .bind(user_id)
+    .bind(task_id)
+    .fetch_optional(pool)
+    .await
+    .unwrap()
+}

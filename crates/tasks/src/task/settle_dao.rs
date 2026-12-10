@@ -25,7 +25,8 @@ pub(crate) async fn settle(
                   settled_override = 'settled',
                   pinned_at = NULL,
                   pin_order_key = NULL,
-                  active_order_key = NULL
+                  active_order_key = NULL,
+                  active_order_at = NULL
             WHERE user_id = $1 AND task_id = $2
               AND (settled_override IS DISTINCT FROM 'settled'
                    OR pinned_at IS NOT NULL
@@ -142,7 +143,8 @@ pub(crate) async fn auto_settle(
         r#"UPDATE task_follows
               SET settled_override = 'settled',
                   settled_at = $2,
-                  active_order_key = NULL
+                  active_order_key = NULL,
+                  active_order_at = NULL
             WHERE task_id = $1
               AND settled_override IS NULL
               AND pinned_at IS NULL

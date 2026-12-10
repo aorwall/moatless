@@ -71,6 +71,7 @@ pub(super) fn conversation_row(
         "pinnedAt": nullable_instant(conversation.pinned_at),
         "pinOrderKey": nullable_order_key(conversation.pin_order_key.as_deref()),
         "activeOrderKey": nullable_order_key(conversation.active_order_key.as_deref()),
+        "activeOrderAt": nullable_instant(conversation.active_order_at),
         "autoSettleDisabledAt": nullable_instant(conversation.auto_settle_disabled_at),
         "visibility": conversation.visibility.as_str(),
         // The Task's own tags, so `hiddenThreadTags` matches what `moat

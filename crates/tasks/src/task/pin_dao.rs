@@ -72,8 +72,8 @@ pub(crate) async fn unpin(pool: &DbPool, user_id: &str, task_id: &str) -> Result
     Ok(())
 }
 
-/// Write the key one block sorts by; a key equal to the stored one writes
-/// nothing.
+/// Write the key one block sorts by. A pinned key equal to the stored one
+/// writes nothing; an active move always writes, stamping `active_order_at`.
 pub(crate) async fn set_order_key(
     pool: &DbPool,
     user_id: &str,
@@ -89,10 +89,11 @@ pub(crate) async fn set_order_key(
                   AND pin_order_key IS DISTINCT FROM $3"#
         }
         OrderSlot::Active => {
+            // A client drops a key stamped before the Task's last return, so
+            // a repeat move must restamp even with an unchanged key.
             r#"UPDATE task_follows
-                  SET active_order_key = $3
-                WHERE user_id = $1 AND task_id = $2
-                  AND active_order_key IS DISTINCT FROM $3"#
+                  SET active_order_key = $3, active_order_at = now()
+                WHERE user_id = $1 AND task_id = $2"#
         }
     };
     let mut tx = pool.begin().await?;
@@ -108,3 +109,7 @@ pub(crate) async fn set_order_key(
     tx.commit().await?;
     Ok(())
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "pin_dao_db_tests.rs"]
+mod pin_dao_db_tests;

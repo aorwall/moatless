@@ -567,6 +567,7 @@ pub(crate) fn running_conversation(task_id: &str) -> crate::dao::Conversation {
         pinned_at: None,
         pin_order_key: None,
         active_order_key: None,
+        active_order_at: None,
         auto_settle_disabled_at: None,
         group_id: None,
         group_name: None,
