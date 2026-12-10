@@ -548,6 +548,15 @@ pub const SANDBOX_DIND_PORT: u16 = 2375;
 /// a per-sandbox value could drift undetected.
 pub const SANDBOX_PREVIEW_PROXY_PORT: u16 = 8003;
 
+/// Prefix the pod's preview proxy puts on the name of every cookie a previewed
+/// server sets. A cookie without it is not the server's, so the preview edge
+/// and the proxy both keep it from the pod.
+pub const PREVIEW_COOKIE_PREFIX: &str = "__moatless_preview_";
+
+/// Prefix of every Moatless API key, which the preview edge and the pod's
+/// preview proxy keep from a previewed server.
+pub const API_KEY_PREFIX: &str = "mvk_";
+
 /// Whether `port` belongs to the sandbox's own control plane rather than to
 /// anything a workspace may expose.
 ///

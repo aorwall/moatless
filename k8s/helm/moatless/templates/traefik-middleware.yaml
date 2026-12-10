@@ -21,5 +21,10 @@ spec:
       - Cookie
       - Authorization
       - X-Forwarded-Host
+    # The verify response carries only what the previewed server may see; a
+    # header it leaves out is removed, so the session never reaches the pod.
+    authResponseHeaders:
+      - Cookie
+      - Authorization
 {{- end }}
 {{- end }}

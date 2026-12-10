@@ -23,7 +23,7 @@ use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper::{HeaderMap, Method, Request, Response, StatusCode};
 use hyper_util::rt::TokioIo;
-use moatless_types::sandbox::is_reserved_sandbox_port;
+use moatless_types::sandbox::{API_KEY_PREFIX, is_reserved_sandbox_port};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
@@ -34,17 +34,11 @@ const UPSTREAM_ADDR: &str = "127.0.0.1";
 const X_FORWARDED_HOST: &str = "x-forwarded-host";
 const X_FORWARDED_PROTO: &str = "x-forwarded-proto";
 
-/// Prefix this proxy puts on the name of every cookie the server sets.
-///
-/// Only a cookie carrying it goes upstream. A browser also sends the preview
+/// Only a cookie carrying this goes upstream. A browser also sends the preview
 /// host its parent domain's cookies, the viewer's Moatless session among them,
 /// and they are deliberately dropped rather than handed to a server the agent
 /// wrote.
-const PREVIEW_COOKIE_PREFIX: &[u8] = b"__moatless_preview_";
-
-/// The token prefix of an `Authorization` that signs in to Moatless, which
-/// `ForwardAuth` accepts for a preview (`identity::auth::api_key::KEY_PREFIX`).
-const API_KEY_PREFIX: &str = "mvk_";
+const PREVIEW_COOKIE_PREFIX: &[u8] = moatless_types::sandbox::PREVIEW_COOKIE_PREFIX.as_bytes();
 
 /// Marks [`starting_page`]'s own response, so the page's poll can tell it apart
 /// from a `503` the previewed server itself returns once it is up.

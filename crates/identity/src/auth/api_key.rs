@@ -10,9 +10,9 @@ use tracing::{debug, info, warn};
 use super::api_keys::ApiKey;
 use super::api_keys_dao::ApiKeyDao;
 use super::users_dao::UserDao;
+use moatless_types::sandbox::API_KEY_PREFIX as KEY_PREFIX;
 use moatless_types::user::UserRole;
 
-const KEY_PREFIX: &str = "mvk_";
 const KEY_BYTES: usize = 32;
 
 /// Payload extracted from a validated API key.

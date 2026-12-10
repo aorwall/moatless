@@ -1,7 +1,7 @@
 //! Who the caller is: the cookies a new session sets, and reading a request
 //! back into an `AuthIdentity`.
 
-use super::preview::enforce_preview_access;
+use super::preview::{enforce_preview_access, upstream_credentials};
 use crate::auth::api_key;
 use crate::auth::cookie;
 use crate::auth::error::AuthError;
@@ -161,8 +161,8 @@ pub(super) async fn admitted_caller(
 
 /// Verify authentication via session cookie or API key (Traefik `ForwardAuth`).
 ///
-/// Returns 200/401 only, no response headers; for preview URLs (hostname
-/// contains `--`), also checks task-based access.
+/// For a preview URL (hostname contains `--`), also checks task-based access.
+/// A 200 carries [`upstream_credentials`] as response headers.
 #[utoipa::path(
     get,
     path = "/api/v1/auth/verify",
@@ -188,5 +188,5 @@ pub(in crate::auth) async fn verify_handler(
         .and_then(|v| v.to_str().ok());
     enforce_preview_access(state.preview_access.as_ref(), &scope_ctx, forwarded_host).await?;
 
-    Ok((StatusCode::OK, "OK").into_response())
+    Ok((StatusCode::OK, upstream_credentials(&headers), "OK").into_response())
 }
