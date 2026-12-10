@@ -484,6 +484,33 @@ impl ThreadCommandSink for AppStateCommands {
         Ok(())
     }
 
+    async fn regenerate_title(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<bool, CommandRefusal> {
+        let titles = &self.0.task_titles;
+        if !titles.enabled() {
+            return Ok(false);
+        }
+        let Some(title) = titles.regenerate(task_id).await else {
+            return Err(CommandRefusal::Failed {
+                message: "Could not generate a title for that thread.".to_string(),
+            });
+        };
+        self.update_meta(
+            viewer,
+            ThreadMeta {
+                task_id: task_id.to_string(),
+                title: Some(title),
+                model: None,
+                harness: None,
+            },
+        )
+        .await?;
+        Ok(true)
+    }
+
     async fn set_idle_timeout(
         &self,
         viewer: &ScopeContext,

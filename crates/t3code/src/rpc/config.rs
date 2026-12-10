@@ -150,8 +150,9 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
             // `orchestration.forceStopThread`, offered once a Stop's turn item
             // carries `unresponsiveAt`. It stops the Sandbox to kill the agent.
             "threadForceStop": true,
-            // `regenerateTitle` on `thread.meta.update`, which asks the agent
-            // to rename the Task. Absent, a client hides the action.
+            // `regenerateTitle` on `thread.meta.update`, which renames the
+            // Task with the completion model, or asks the agent without one.
+            // Absent, a client hides the action.
             "threadTitleRegeneration": true,
             // `freshContext` on `message.dispatch` starts a new agent session
             // in the same Task, which is what `/clear` sends. Absent, a client

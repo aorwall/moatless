@@ -50,6 +50,10 @@ pub(crate) trait MessageDao: Send + Sync {
         through: i32,
     ) -> Result<Vec<(String, String)>, sqlx::Error>;
 
+    /// The newest top-level `(author, text)` the user and agent wrote, newest
+    /// first: what a regenerated title summarises.
+    async fn title_context(&self, task_id: &str) -> Result<Vec<(String, String)>, sqlx::Error>;
+
     /// Record a backend failure as a `task.error` event and project it as an
     /// Error Message, in one transaction.
     async fn append_error_result(
@@ -261,6 +265,11 @@ impl MessageDao for PgMessageDao {
         // rows exceed the 16k budget and leave an item to detect truncation.
         sqlx::query_as("SELECT m.author, COALESCE(i.text, m.text) FROM conversation_messages m LEFT JOIN task_inbox i ON i.id = m.inbox_id WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL AND COALESCE(i.text, m.text) IS NOT NULL AND COALESCE(m.turn_number, i.turn_number) > $2 AND COALESCE(m.turn_number, i.turn_number) <= $3 ORDER BY m.position DESC LIMIT 3201")
             .bind(source).bind(after).bind(through).fetch_all(&self.0).await
+    }
+
+    async fn title_context(&self, task_id: &str) -> Result<Vec<(String, String)>, sqlx::Error> {
+        sqlx::query_as("SELECT m.author, COALESCE(i.text, m.text) FROM conversation_messages m LEFT JOIN task_inbox i ON i.id = m.inbox_id WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL AND m.kind = 'text' AND m.author IN ('user', 'agent') AND COALESCE(i.text, m.text) IS NOT NULL ORDER BY m.position DESC LIMIT 40")
+            .bind(task_id).fetch_all(&self.0).await
     }
 
     async fn get_all(&self, task_id: &str) -> Result<MessagePage, sqlx::Error> {

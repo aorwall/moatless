@@ -116,8 +116,8 @@ async fn a_meta_update_with_an_unpublished_model_is_refused() {
     assert!(calls.is_empty());
 }
 
-/// Regeneration is a queued turn asking the agent to rename; its `moat
-/// set-name` is the answer, so nothing else is recorded.
+/// Without a completion model, regeneration is a queued turn asking the agent
+/// to rename; its `moat set-name` is the answer.
 #[tokio::test]
 async fn a_title_regeneration_queues_a_turn() {
     let command = json!({
@@ -135,6 +135,28 @@ async fn a_title_regeneration_queues_a_turn() {
                 Call::UpdateMeta { title: None, model: None, .. },
                 Call::SendTurn { task_id, queue: true, model: None, .. },
             ] if task_id == "task-1"
+        ),
+        "got {calls:?}"
+    );
+}
+
+#[tokio::test]
+async fn a_title_regeneration_uses_the_completion_model_when_configured() {
+    let command = json!({
+        "type": "thread.meta.update",
+        "commandId": "cmd-regen",
+        "threadId": COMPLETION_TITLED_TASK,
+        "regenerateTitle": true
+    });
+    let (result, calls) = run_against(command, Some(named("Checkout bug"))).await;
+    assert!(result.is_ok());
+    assert!(
+        matches!(
+            calls.as_slice(),
+            [
+                Call::UpdateMeta { title: None, model: None, .. },
+                Call::RegenerateTitle { task_id },
+            ] if task_id == COMPLETION_TITLED_TASK
         ),
         "got {calls:?}"
     );

@@ -311,9 +311,11 @@ impl TaskGraph {
                 config.http.completion,
             ),
             self.tasks.clone(),
+            self.messages.clone(),
             events.clone(),
         ));
         TaskOperations {
+            task_titles: titles.clone(),
             task_creation: Arc::new(
                 TaskCreationService::new(
                     self.tasks.clone(),
@@ -412,6 +414,7 @@ pub struct TaskWorkflowInputs {
 
 /// The workflow services [`TaskGraph::assemble`] produces.
 pub struct TaskOperations {
+    pub task_titles: Arc<TaskTitles>,
     pub task_creation: Arc<TaskCreationService>,
     pub message_send: Arc<MessageSendService>,
     pub task_closer: Arc<TaskCloser>,

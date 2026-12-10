@@ -9,6 +9,9 @@ use crate::agent::catalog;
 /// of these happens.
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Call {
+    RegenerateTitle {
+        task_id: String,
+    },
     SendTurn {
         task_id: String,
         message_uuid: String,
@@ -197,6 +200,10 @@ impl From<TurnAttachment> for Attached {
     }
 }
 
+/// The one thread [`RecordingSink`]'s completion model titles; every other
+/// thread's regeneration falls back to the agent.
+pub(super) const COMPLETION_TITLED_TASK: &str = "task-titled";
+
 #[derive(Default)]
 struct RecordingSink(Mutex<Vec<Call>>);
 
@@ -308,6 +315,19 @@ impl ThreadCommandSink for RecordingSink {
             model: meta.model,
         });
         Ok(())
+    }
+    async fn regenerate_title(
+        &self,
+        _viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<bool, CommandRefusal> {
+        if task_id != COMPLETION_TITLED_TASK {
+            return Ok(false);
+        }
+        self.0.lock().unwrap().push(Call::RegenerateTitle {
+            task_id: task_id.to_string(),
+        });
+        Ok(true)
     }
     async fn interrupt(&self, _viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal> {
         self.0.lock().unwrap().push(Call::Interrupt {

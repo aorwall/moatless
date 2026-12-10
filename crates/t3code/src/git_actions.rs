@@ -521,6 +521,13 @@ mod tests {
         ) -> Result<(), crate::ports::CommandRefusal> {
             unreachable!("a git action never updates meta")
         }
+        async fn regenerate_title(
+            &self,
+            _viewer: &ScopeContext,
+            _task_id: &str,
+        ) -> Result<bool, crate::ports::CommandRefusal> {
+            unreachable!("a git action never regenerates a title")
+        }
         async fn interrupt(
             &self,
             _viewer: &ScopeContext,

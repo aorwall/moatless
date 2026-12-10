@@ -3,7 +3,8 @@
 //!
 //! Creation starts [`TaskTitles::spawn`]; `GetSystemPrompt` waits on
 //! [`await_title`], so the agent is told to name the Task itself only when no
-//! title arrived in time.
+//! title arrived in time. T3's "Regenerate title" calls
+//! [`TaskTitles::regenerate`] over the conversation so far.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -14,6 +15,7 @@ use moatless_types::task::TaskSubType;
 
 use super::dao::TaskDao;
 use super::models::Task;
+use crate::message::dao::MessageDao;
 
 /// How long after creation a system prompt waits for the title. Above
 /// [`GENERATION_TIMEOUT`], so a generation that answers is waited for.
@@ -29,6 +31,9 @@ const POLL_INTERVAL: Duration = Duration::from_millis(250);
 
 /// Characters of the request sent to the model; a title needs its opening.
 const MAX_REQUEST_CHARS: usize = 4_000;
+
+/// Characters of one conversation item a regenerated title reads.
+const MAX_ITEM_CHARS: usize = 600;
 
 /// Characters a generated title is cut to.
 const MAX_TITLE_CHARS: usize = 60;
@@ -52,6 +57,7 @@ pub struct TitleSeed {
 pub struct TaskTitles {
     completer: Option<Arc<dyn Completer>>,
     tasks: Arc<dyn TaskDao>,
+    messages: Arc<dyn MessageDao>,
     events: Option<Arc<dyn EventPublisher>>,
 }
 
@@ -59,11 +65,13 @@ impl TaskTitles {
     pub(crate) fn new(
         completer: Option<Arc<dyn Completer>>,
         tasks: Arc<dyn TaskDao>,
+        messages: Arc<dyn MessageDao>,
         events: Option<Arc<dyn EventPublisher>>,
     ) -> Self {
         Self {
             completer,
             tasks,
+            messages,
             events,
         }
     }
@@ -90,7 +98,7 @@ impl TaskTitles {
         };
         let generated = tokio::time::timeout(
             GENERATION_TIMEOUT,
-            generate(completer.as_ref(), &seed.message),
+            generate(completer.as_ref(), &request_prompt(&seed.message)),
         )
         .await;
         let name = match generated {
@@ -114,6 +122,27 @@ impl TaskTitles {
         }
     }
 
+    /// A new title for `task_id` from its conversation so far, which the caller
+    /// stores. `None` when titles are off, the conversation has no text, or
+    /// the model failed; [`Self::enabled`] tells the first apart.
+    pub async fn regenerate(&self, task_id: &str) -> Option<String> {
+        let completer = self.completer.as_ref()?;
+        let items = match self.messages.title_context(task_id).await {
+            Ok(items) => items,
+            Err(error) => {
+                tracing::warn!(task_id, %error, "Failed to read the conversation to title");
+                return None;
+            }
+        };
+        let prompt = conversation_prompt(&items)?;
+        let generated =
+            tokio::time::timeout(GENERATION_TIMEOUT, generate(completer.as_ref(), &prompt)).await;
+        if generated.is_err() {
+            tracing::warn!(task_id, "Title regeneration timed out");
+        }
+        generated.ok().flatten()
+    }
+
     async fn publish(&self, task_id: &str, name: &str) {
         if let Some(events) = &self.events {
             events
@@ -128,15 +157,50 @@ impl TaskTitles {
     }
 }
 
-/// The title the model gives `message`; `None` when it failed or answered
-/// with nothing usable.
-async fn generate(completer: &dyn Completer, message: &str) -> Option<String> {
+fn request_prompt(message: &str) -> String {
     let request: String = message.trim().chars().take(MAX_REQUEST_CHARS).collect();
-    let prompt = format!("Title this request:\n\n<request>\n{request}\n</request>");
+    format!("Title this request:\n\n<request>\n{request}\n</request>")
+}
+
+/// A prompt over `items`, newest first as [`MessageDao::title_context`]
+/// returns them, keeping the newest that fit [`MAX_REQUEST_CHARS`] in
+/// conversation order. `None` when no item has text.
+fn conversation_prompt(items: &[(String, String)]) -> Option<String> {
+    let mut remaining = MAX_REQUEST_CHARS;
+    let mut kept = Vec::new();
+    for (author, text) in items {
+        let text = text.split_whitespace().collect::<Vec<_>>().join(" ");
+        if text.is_empty() {
+            continue;
+        }
+        let item: String = format!("{author}: {text}")
+            .chars()
+            .take(MAX_ITEM_CHARS)
+            .collect();
+        let length = item.chars().count();
+        if length > remaining {
+            break;
+        }
+        remaining -= length;
+        kept.push(item);
+    }
+    if kept.is_empty() {
+        return None;
+    }
+    kept.reverse();
+    let conversation = kept.join("\n");
+    Some(format!(
+        "Title the task this conversation is about, as it stands now:\n\n<conversation>\n{conversation}\n</conversation>"
+    ))
+}
+
+/// The title the model gives `prompt`; `None` when it failed or answered
+/// with nothing usable.
+async fn generate(completer: &dyn Completer, prompt: &str) -> Option<String> {
     match completer
         .complete(CompletionRequest {
             system: SYSTEM_PROMPT,
-            prompt: &prompt,
+            prompt,
         })
         .await
     {
@@ -220,6 +284,7 @@ mod tests {
     use moatless_core::completion::CompletionError;
 
     use super::*;
+    use crate::message::dao::MockMessageDao;
     use crate::task::dao::MockTaskDao;
 
     struct Answers(Mutex<Vec<Result<String, CompletionError>>>);
@@ -261,6 +326,7 @@ mod tests {
         let titles = TaskTitles::new(
             Some(completer(Ok("\"Fix login redirect loop.\"\n".into()))),
             storing("Fix login redirect loop", true),
+            Arc::new(MockMessageDao::new()),
             None,
         );
         titles.title("t1", &seed(None)).await;
@@ -271,6 +337,7 @@ mod tests {
         let titles = TaskTitles::new(
             Some(completer(Err(CompletionError::Upstream { status: 500 }))),
             storing("Fix login [Fork]", true),
+            Arc::new(MockMessageDao::new()),
             None,
         );
         titles.title("t1", &seed(Some("Fix login [Fork]"))).await;
@@ -281,6 +348,7 @@ mod tests {
         let titles = TaskTitles::new(
             Some(completer(Ok("   ".into()))),
             Arc::new(MockTaskDao::new()),
+            Arc::new(MockMessageDao::new()),
             None,
         );
         titles.title("t1", &seed(None)).await;
@@ -288,9 +356,66 @@ mod tests {
 
     #[tokio::test]
     async fn titles_are_inert_without_a_completer() {
-        let titles = TaskTitles::new(None, Arc::new(MockTaskDao::new()), None);
+        let titles = TaskTitles::new(
+            None,
+            Arc::new(MockTaskDao::new()),
+            Arc::new(MockMessageDao::new()),
+            None,
+        );
         assert!(!titles.enabled());
         titles.title("t1", &seed(Some("fallback"))).await;
+    }
+
+    fn conversation(items: &[(&str, &str)]) -> Arc<dyn MessageDao> {
+        let items: Vec<(String, String)> = items
+            .iter()
+            .map(|(author, text)| ((*author).to_string(), (*text).to_string()))
+            .collect();
+        let mut messages = MockMessageDao::new();
+        messages
+            .expect_title_context()
+            .withf(|task_id| task_id == "t1")
+            .returning(move |_| Ok(items.clone()));
+        Arc::new(messages)
+    }
+
+    #[tokio::test]
+    async fn a_regenerated_title_comes_from_the_conversation() {
+        let titles = TaskTitles::new(
+            Some(completer(Ok("Fix login redirect loop".into()))),
+            Arc::new(MockTaskDao::new()),
+            conversation(&[("agent", "Found it."), ("user", "fix the login loop")]),
+            None,
+        );
+        assert_eq!(
+            titles.regenerate("t1").await.as_deref(),
+            Some("Fix login redirect loop")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_conversation_without_text_is_not_regenerated() {
+        let titles = TaskTitles::new(
+            Some(completer(Ok("unused".into()))),
+            Arc::new(MockTaskDao::new()),
+            conversation(&[("user", "  ")]),
+            None,
+        );
+        assert_eq!(titles.regenerate("t1").await, None);
+    }
+
+    #[test]
+    fn the_conversation_prompt_keeps_the_newest_items_in_order() {
+        let long = "x".repeat(MAX_ITEM_CHARS * 2);
+        let mut items = vec![("agent".to_string(), "newest".to_string())];
+        items.extend((0..20).map(|_| ("user".to_string(), long.clone())));
+        let prompt = conversation_prompt(&items).unwrap();
+        assert!(prompt.chars().count() < MAX_REQUEST_CHARS + 200);
+        assert!(prompt.contains("\nagent: newest\n</conversation>"));
+        let oldest_first =
+            conversation_prompt(&[("agent".into(), "b".into()), ("user".into(), "a".into())])
+                .unwrap();
+        assert!(oldest_first.contains("user: a\nagent: b"));
     }
 
     #[test]

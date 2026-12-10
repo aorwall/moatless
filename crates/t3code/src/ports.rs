@@ -887,6 +887,15 @@ pub trait ThreadCommandSink: Send + Sync {
         meta: ThreadMeta,
     ) -> Result<(), CommandRefusal>;
 
+    /// Rename the Task from its conversation with the completion model.
+    /// `Ok(false)` when no completion model is configured, which leaves the
+    /// renaming to the agent.
+    async fn regenerate_title(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<bool, CommandRefusal>;
+
     /// Stop the turn in flight, leaving the session up: the Sandbox keeps
     /// running, so the next turn starts in the same working copy.
     async fn interrupt(&self, viewer: &ScopeContext, task_id: &str) -> Result<(), CommandRefusal>;

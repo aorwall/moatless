@@ -169,6 +169,7 @@ impl AppState {
         // The tasks band assembles its own workflow services over the stores it
         // owns; this process supplies the foreign ports they read.
         let TaskOperations {
+            task_titles,
             task_creation,
             message_send,
             task_closer,
@@ -405,6 +406,7 @@ impl AppState {
             loop_task_opener,
             task_fork,
             task_rewind,
+            task_titles,
             task_switch,
             preflight,
             relation_recorder: task_relations.clone(),

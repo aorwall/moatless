@@ -629,6 +629,13 @@ impl ports::ThreadCommandSink for UnreachableCommands {
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file updates metadata")
     }
+    async fn regenerate_title(
+        &self,
+        _viewer: &ScopeContext,
+        _task_id: &str,
+    ) -> Result<bool, ports::CommandRefusal> {
+        unreachable!("no test in this file regenerates a title")
+    }
     async fn interrupt(
         &self,
         _viewer: &ScopeContext,
