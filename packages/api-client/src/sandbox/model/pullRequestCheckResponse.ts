@@ -19,6 +19,16 @@ export interface PullRequestCheckResponse {
   description?: string | null;
   /** @nullable */
   link?: string | null;
+  /**
+     * The end of the job's log, when `logFailed` asked for it and it failed.
+     * @nullable
+     */
+  log?: string | null;
+  /**
+     * Why `log` is absent for a failed check `logFailed` asked about.
+     * @nullable
+     */
+  logError?: string | null;
   name: string;
   /**
      * `None` where the host does not say whether the base branch requires it.

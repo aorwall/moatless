@@ -85,6 +85,21 @@ pub trait PullRequestReviews: Send + Sync {
         token: &str,
     ) -> Result<PullRequestStatus, SourceControlError>;
 
+    /// The end of the log of the CI job a check's `url` names, once `token`
+    /// shows it may read `repo`'s CI. Refuses a `url` outside `repo`.
+    async fn check_log(
+        &self,
+        repo: &SourceControlRepo,
+        url: &str,
+        token: &str,
+    ) -> Result<String, SourceControlError> {
+        let _ = (url, token);
+        Err(SourceControlError::Unsupported {
+            provider: repo.provider(),
+            operation: "reading a check's log",
+        })
+    }
+
     async fn write(
         &self,
         repo: &SourceControlRepo,

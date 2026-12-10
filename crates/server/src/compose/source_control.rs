@@ -13,7 +13,7 @@ use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::source_control::DriverFactory;
 use moatless_source_control::SourceControlDrivers;
 use moatless_source_control_forgejo::{
-    ForgejoDriverFactory, ForgejoHostConfig, HostConfigs, InstanceBots,
+    ForgejoDriverFactory, ForgejoHostConfig, HostConfigs, InstanceBots, WebSignIn,
 };
 use moatless_source_control_github::GithubDriverFactory;
 use moatless_source_control_gitlab::GitlabDriverFactory;
@@ -21,7 +21,8 @@ use moatless_types::source_control::SourceControlProviderKind;
 
 /// Every kind's factory. A Forgejo instance reads its CA bundle from its
 /// `connections` entry when it is built, and its bot from its instance
-/// connection on every write.
+/// connection on every write. Its bot's declared password, when there is one,
+/// signs it in to read job logs.
 pub(crate) fn drivers(
     config: &Config,
     tokens: Arc<dyn GitHostTokenIssuer>,
@@ -35,6 +36,10 @@ pub(crate) fn drivers(
         Box::pin(async move {
             Ok(Some(ForgejoHostConfig {
                 ca_bundle_pem: instances.ca_bundle(&host),
+                web_sign_in: instances.web_sign_in(&host).map(|s| WebSignIn {
+                    token: s.token,
+                    password: s.password,
+                }),
             }))
         })
     });

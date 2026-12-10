@@ -30,15 +30,25 @@ const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(10);
 ///
 /// Fails on an unparseable certificate; text holding none adds no root, so a
 /// caller storing a bundle checks it holds one.
-#[expect(
-    clippy::disallowed_methods,
-    reason = "sets the connect and total timeouts `Config::http` holds"
-)]
 pub fn http_client(
     timeouts: HttpTimeouts,
     user_agent: &str,
     ca_bundle_pem: Option<&str>,
 ) -> Result<Client, reqwest::Error> {
+    http_client_builder(timeouts, user_agent, ca_bundle_pem)?.build()
+}
+
+/// [`http_client`] before it is built, for a caller that changes more, such
+/// as its redirect policy.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "sets the connect and total timeouts `Config::http` holds"
+)]
+pub fn http_client_builder(
+    timeouts: HttpTimeouts,
+    user_agent: &str,
+    ca_bundle_pem: Option<&str>,
+) -> Result<reqwest::ClientBuilder, reqwest::Error> {
     let mut builder = Client::builder()
         .connect_timeout(timeouts.connect)
         .timeout(timeouts.total)
@@ -48,7 +58,7 @@ pub fn http_client(
             builder = builder.add_root_certificate(certificate);
         }
     }
-    builder.build()
+    Ok(builder)
 }
 
 /// A provider's REST API, addressed by full URL.

@@ -66,8 +66,8 @@ pub struct PromptInputs<'a> {
     pub resize_ceiling: Option<&'a str>,
 }
 
-/// Steers the agent toward `moat pr` and `moat gh`, and away from the
-/// (broken) hosted GitHub MCP tools.
+/// Steers the agent toward `moat pr`, `moat gh` and the Forgejo API proxy, and
+/// away from the (broken) hosted GitHub MCP tools.
 ///
 /// `moat pr` proxies pull request writes that need backend side effects on
 /// any provider; `moat gh` records what a raw `gh api` POST creates and passes
@@ -98,6 +98,12 @@ All other GitHub access goes through `moat gh`: `moat gh issue comment <number>
 unchanged, so `moat gh <anything>` is always safe to use — and a `moat gh api`
 POST that creates a review comment, a review or an issue comment is recorded
 for this task on your behalf.
+
+On a Forgejo repository, `moat pr checks <number> --log-failed` prints the end of
+each failed check's job log, and `moat api GET /forgejo/<host>/api/v1/<path>`
+reaches the rest of Forgejo's REST API (runs under
+`repos/<owner>/<repo>/actions/runs`) as the task's user. `moat gh` does not
+reach Forgejo.
 
 Do not run `gh auth setup-git`: git already has a credential helper for
 github.com, and replacing it can leave git asking `gh`, which holds only a

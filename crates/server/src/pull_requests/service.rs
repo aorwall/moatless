@@ -173,12 +173,14 @@ impl PullRequestService {
     }
 
     /// The checks on `number`'s head commit, read as `task_id`'s run-as user.
+    /// `log_failed` attaches each failed check's log, read as that user too.
     pub async fn checks(
         &self,
         ctx: &ScopeContext,
         repository_id: &str,
         number: u64,
         task_id: Option<&str>,
+        log_failed: bool,
     ) -> Result<PullRequestChecksResponse, AdapterError> {
         let target = self.target(ctx, repository_id, task_id).await?;
         let reviews = target.driver.pull_request_reviews.clone().ok_or_else(|| {
@@ -191,9 +193,32 @@ impl PullRequestService {
             .status(&target.repo, number, &target.token)
             .await
             .map_err(source_control_error)?;
-        Ok(PullRequestChecksResponse {
-            checks: status.checks.into_iter().map(check_response).collect(),
-        })
+        let mut checks: Vec<_> = status.checks.into_iter().map(check_response).collect();
+        if log_failed {
+            let logs = checks.iter().map(|check| async {
+                if check.bucket != "fail" {
+                    return None;
+                }
+                let Some(url) = check.link.as_deref() else {
+                    return Some(Err("the check links to no job".to_string()));
+                };
+                Some(
+                    reviews
+                        .check_log(&target.repo, url, &target.token)
+                        .await
+                        .map_err(|e| e.to_string()),
+                )
+            });
+            let logs = futures::future::join_all(logs).await;
+            for (check, log) in checks.iter_mut().zip(logs) {
+                match log {
+                    Some(Ok(log)) => check.log = Some(log),
+                    Some(Err(error)) => check.log_error = Some(error),
+                    None => {}
+                }
+            }
+        }
+        Ok(PullRequestChecksResponse { checks })
     }
 
     /// The open pull requests whose head is `head`.
@@ -603,6 +628,8 @@ fn check_response(check: PullRequestCheck) -> PullRequestCheckResponse {
         description: check.description,
         link: check.url,
         required: check.required,
+        log: None,
+        log_error: None,
     }
 }
 

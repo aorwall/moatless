@@ -71,6 +71,19 @@ pub struct ViewPullRequestQuery {
     pub task_id: Option<String>,
 }
 
+/// `GET …/pull-requests/{number}/checks`.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::IntoParams, utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct PullRequestChecksQuery {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_id: Option<String>,
+    /// Attach the end of each failed check's job log, where the provider
+    /// serves it (Forgejo Actions).
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub log_failed: bool,
+}
+
 /// A pull request as its provider reports it.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
@@ -139,4 +152,10 @@ pub struct PullRequestCheckResponse {
     /// `None` where the host does not say whether the base branch requires it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub required: Option<bool>,
+    /// The end of the job's log, when `logFailed` asked for it and it failed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log: Option<String>,
+    /// Why `log` is absent for a failed check `logFailed` asked about.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub log_error: Option<String>,
 }

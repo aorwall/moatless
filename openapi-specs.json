@@ -5280,6 +5280,15 @@
                 "null"
               ]
             }
+          },
+          {
+            "name": "logFailed",
+            "in": "query",
+            "description": "Attach the end of each failed check's job log, where the provider\nserves it (Forgejo Actions).",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -9503,6 +9512,17 @@
                 "description": "Claude Code's main-conversation prompt cache TTL. `None` keeps the CLI's\nown choice, which is 5 minutes behind the model gateway."
               }
             ]
+          },
+          "runtimeMode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/RuntimeMode",
+                "description": "What the agent may do unasked. `None` is [`RuntimeMode::FullAccess`];\na profile outside [`AgentProfile::supported_runtime_modes`] ignores it."
+              }
+            ]
           }
         }
       },
@@ -9535,7 +9555,9 @@
           "context_window",
           "commands_changed",
           "recording_stopped",
-          "slash_commands"
+          "slash_commands",
+          "approval_requested",
+          "approval_resolved"
         ]
       },
       "AllowedPrompt": {
@@ -14491,6 +14513,20 @@
               "null"
             ]
           },
+          "log": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The end of the job's log, when `logFailed` asked for it and it failed."
+          },
+          "logError": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why `log` is absent for a failed check `logFailed` asked about."
+          },
           "name": {
             "type": "string"
           },
@@ -15537,6 +15573,15 @@
             "description": "Severity: \"normal\" or \"warning\""
           }
         }
+      },
+      "RuntimeMode": {
+        "type": "string",
+        "description": "What an agent may do without asking a person first. The values are T3\nCode's `RuntimeMode` names.",
+        "enum": [
+          "full-access",
+          "auto-accept-edits",
+          "approval-required"
+        ]
       },
       "SandboxDesiredState": {
         "type": "string",

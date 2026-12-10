@@ -7,7 +7,8 @@ use clap::Parser;
 use moatless_api_client::WithRaw;
 use moatless_api_schemas::pull_requests::{
     CreatePullRequestRequest, EditPullRequestRequest, ListPullRequestsQuery,
-    PullRequestCheckResponse, PullRequestCommentRequest, PullRequestResponse, ViewPullRequestQuery,
+    PullRequestCheckResponse, PullRequestChecksQuery, PullRequestCommentRequest,
+    PullRequestResponse, ViewPullRequestQuery,
 };
 
 use super::repo::{ForgeRepo, current_git_branch};
@@ -60,6 +61,9 @@ struct ChecksArgs {
     /// Only the checks the base branch requires.
     #[arg(long)]
     required: bool,
+    /// Print the end of each failed check's job log (Forgejo Actions).
+    #[arg(long = "log-failed")]
+    log_failed: bool,
     #[arg(long = "task")]
     task: Option<String>,
     #[arg(long)]
@@ -298,7 +302,10 @@ async fn checks(
         .pull_request_checks(
             &forge.repository_id,
             number,
-            &ViewPullRequestQuery { task_id },
+            &PullRequestChecksQuery {
+                task_id,
+                log_failed: args.log_failed,
+            },
         )
         .await
         .map_err(|e| failed(forge, e))?
@@ -316,6 +323,9 @@ async fn checks(
     }
     output::emit(json || args.json, &raw, || {
         print!("{}", render_checks(&checks));
+        if args.log_failed {
+            print!("{}", render_logs(&checks));
+        }
     });
     match checks_exit(&checks) {
         0 => Ok(()),
@@ -335,6 +345,28 @@ fn render_checks(checks: &[PullRequestCheckResponse]) -> String {
             check.link.as_deref().unwrap_or(""),
             check.description.as_deref().unwrap_or(""),
         );
+    }
+    out
+}
+
+/// Each failed check's log, or why there is none, under a heading naming it.
+fn render_logs(checks: &[PullRequestCheckResponse]) -> String {
+    use std::fmt::Write as _;
+    let mut out = String::new();
+    for check in checks.iter().filter(|check| check.bucket == "fail") {
+        let _ = writeln!(out, "\n=== {} ===", check.name);
+        match (&check.log, &check.log_error) {
+            (Some(log), _) => {
+                out.push_str(log);
+                if !log.ends_with('\n') {
+                    out.push('\n');
+                }
+            }
+            (None, Some(error)) => {
+                let _ = writeln!(out, "(no log: {error})");
+            }
+            (None, None) => out.push_str("(no log)\n"),
+        }
     }
     out
 }
@@ -480,7 +512,21 @@ mod tests {
             description: Some("Failing after 3s".into()),
             link: Some("https://git.example.com/acme/api/actions/runs/622/jobs/0".into()),
             required: Some(true),
+            log: None,
+            log_error: None,
         }
+    }
+
+    #[test]
+    fn failed_logs_print_under_their_check_and_say_why_one_is_missing() {
+        let mut read = check("validate", "fail");
+        read.log = Some("Error: config invalid".into());
+        let mut unread = check("lint", "fail");
+        unread.log_error = Some("Forgejo has no log for this job".into());
+        assert_eq!(
+            render_logs(&[read, unread, check("build", "pass")]),
+            "\n=== validate ===\nError: config invalid\n\n=== lint ===\n(no log: Forgejo has no log for this job)\n"
+        );
     }
 
     #[test]

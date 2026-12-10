@@ -11,4 +11,9 @@ export type PullRequestChecksParams = {
  * @nullable
  */
 taskId?: string | null;
+/**
+ * Attach the end of each failed check's job log, where the provider
+ * serves it (Forgejo Actions).
+ */
+logFailed?: boolean;
 };

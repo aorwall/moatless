@@ -23,9 +23,9 @@ use moatless_ports::source_control::{
     SourceControlError, SourceControlPolicy, repo_key,
 };
 use moatless_source_control_forgejo::{
-    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoPolicy,
+    ForgejoClient, ForgejoDriverFactory, ForgejoHostConfig, ForgejoJobLogs, ForgejoPolicy,
     ForgejoPullRequestReviews, ForgejoPullRequests, ForgejoSourceControl, HostConfigs,
-    InstanceBots,
+    InstanceBots, WebSignIn,
 };
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
@@ -122,7 +122,12 @@ fn factory_with(
 ) -> ForgejoDriverFactory {
     let configs: HostConfigs = Arc::new(move |_host| {
         let ca_bundle_pem = Some(ca_pem.clone());
-        Box::pin(async move { Ok(Some(ForgejoHostConfig { ca_bundle_pem })) })
+        Box::pin(async move {
+            Ok(Some(ForgejoHostConfig {
+                ca_bundle_pem,
+                web_sign_in: None,
+            }))
+        })
     });
     let bots: InstanceBots =
         Arc::new(move |_host| Box::pin(async move { Ok(bot.map(str::to_string)) }));
@@ -898,4 +903,119 @@ async fn an_approving_review_and_a_merge_pass_only_with_their_capability() {
     .send(&target, &target.token)
     .await;
     assert_eq!(merged["merged"], true, "{merged}");
+}
+
+/// A Forgejo reviews facet whose bot signs in with `password`.
+fn reviews_signing_in(target: &Target, password: &str) -> ForgejoPullRequestReviews {
+    let job_logs = ForgejoJobLogs::new(
+        target.client(),
+        TIMEOUTS,
+        Some(&target.ca_pem),
+        WebSignIn {
+            token: target.bot_token.clone(),
+            password: password.to_string(),
+        },
+    )
+    .unwrap();
+    ForgejoPullRequestReviews::new(target.client()).with_job_logs(Arc::new(job_logs))
+}
+
+fn job_url(target: &Target, repo: &str) -> String {
+    format!(
+        "https://{}/{}/{repo}/actions/runs/100/jobs/0",
+        target.host,
+        target.repo.owner()
+    )
+}
+
+#[tokio::test]
+async fn a_check_log_is_read_by_the_signed_in_bot_for_a_reader() {
+    let target = Target::new().await;
+    if target._fake.is_none() {
+        return;
+    }
+    let reviews = reviews_signing_in(&target, fake::BOT_PASSWORD);
+    let url = job_url(&target, target.repo.name());
+    for _ in 0..2 {
+        let log = reviews
+            .check_log(&target.repo, &url, &target.reader_token)
+            .await
+            .unwrap();
+        assert_eq!(log, fake::JOB_LOG);
+    }
+}
+
+#[tokio::test]
+async fn a_check_log_signs_in_again_once_the_session_expires() {
+    let target = Target::new().await;
+    let Some(fake) = &target._fake else {
+        return;
+    };
+    let reviews = reviews_signing_in(&target, fake::BOT_PASSWORD);
+    let url = job_url(&target, target.repo.name());
+    reviews
+        .check_log(&target.repo, &url, &target.reader_token)
+        .await
+        .unwrap();
+    fake.expire_sessions();
+    let again = reviews
+        .check_log(&target.repo, &url, &target.reader_token)
+        .await
+        .unwrap();
+    assert_eq!(again, fake::JOB_LOG);
+}
+
+#[tokio::test]
+async fn a_check_log_is_refused_to_a_caller_who_cannot_read_the_repository() {
+    let target = Target::new().await;
+    if target._fake.is_none() {
+        return;
+    }
+    let reviews = reviews_signing_in(&target, fake::BOT_PASSWORD);
+    let url = job_url(&target, target.repo.name());
+    let refused = reviews
+        .check_log(&target.repo, &url, "not-a-token")
+        .await
+        .unwrap_err();
+    assert!(
+        matches!(refused, SourceControlError::Unauthorized { .. }),
+        "{refused:?}"
+    );
+    let elsewhere = reviews
+        .check_log(&target.repo, &job_url(&target, "other"), &target.token)
+        .await
+        .unwrap_err();
+    assert!(
+        elsewhere
+            .to_string()
+            .contains("is not a Forgejo Actions job of"),
+        "{elsewhere}"
+    );
+}
+
+#[tokio::test]
+async fn a_wrong_bot_password_says_the_bot_could_not_sign_in() {
+    let target = Target::new().await;
+    if target._fake.is_none() {
+        return;
+    }
+    let reviews = reviews_signing_in(&target, "wrong");
+    let url = job_url(&target, target.repo.name());
+    let error = reviews
+        .check_log(&target.repo, &url, &target.token)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("could not sign in"), "{error}");
+}
+
+#[tokio::test]
+async fn a_host_whose_bot_has_no_password_says_how_to_give_it_one() {
+    let target = Target::new().await;
+    let reviews = ForgejoPullRequestReviews::new(target.client());
+    let url = job_url(&target, target.repo.name());
+    let error = reviews
+        .check_log(&target.repo, &url, &target.token)
+        .await
+        .unwrap_err();
+    assert!(error.to_string().contains("passwordSecretRef"), "{error}");
 }

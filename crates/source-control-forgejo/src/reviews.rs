@@ -4,6 +4,7 @@
 //! [`SourceControlError::Unsupported`], as its definition says.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use async_trait::async_trait;
 use futures::{StreamExt, TryStreamExt};
@@ -22,6 +23,7 @@ use serde_json::json;
 
 use crate::checks::{checks, mark_required};
 use crate::client::{ForgejoClient, repo_api};
+use crate::job_logs::ForgejoJobLogs;
 use crate::wire::{
     REACTIONS, WireChangedFile, WireComment, WireCommit, WireLabel, WirePull, WireReaction,
     WireRepository, WireReview, WireTimelineEvent, WireUser, actor, commit_entry, iso, list_item,
@@ -47,11 +49,22 @@ const MAX_FILE_BYTES: usize = 4 * 1024 * 1024;
 /// Forgejo's pull request page reads and writes, on one host.
 pub struct ForgejoPullRequestReviews {
     client: ForgejoClient,
+    /// `None` where the host's bot has no password to sign in with.
+    job_logs: Option<Arc<ForgejoJobLogs>>,
 }
 
 impl ForgejoPullRequestReviews {
     pub fn new(client: ForgejoClient) -> Self {
-        Self { client }
+        Self {
+            client,
+            job_logs: None,
+        }
+    }
+
+    /// Reads a check's log through `job_logs`.
+    pub fn with_job_logs(mut self, job_logs: Arc<ForgejoJobLogs>) -> Self {
+        self.job_logs = Some(job_logs);
+        self
     }
 
     async fn get<T: serde::de::DeserializeOwned>(
@@ -754,6 +767,25 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
         _token: &str,
     ) -> Result<ReviewThreadCommentPage, SourceControlError> {
         Ok(ReviewThreadCommentPage::default())
+    }
+
+    async fn check_log(
+        &self,
+        repo: &SourceControlRepo,
+        url: &str,
+        token: &str,
+    ) -> Result<String, SourceControlError> {
+        let Some(job_logs) = &self.job_logs else {
+            return Err(SourceControlError::Rejected {
+                label: "Forgejo",
+                message: format!(
+                    "Forgejo serves a job log only to a signed-in browser, and {}'s \
+                     `connections` entry gives its bot no `passwordSecretRef` to sign in with",
+                    repo.host()
+                ),
+            });
+        };
+        job_logs.tail(repo, url, token).await
     }
 
     async fn status(

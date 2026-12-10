@@ -69,6 +69,9 @@ pub struct ForgejoOAuth {
 pub struct ForgejoBot {
     pub user: UserRef,
     pub token: String,
+    /// Signs the bot in to Forgejo's web UI, whose pages (an Actions job log)
+    /// take no token.
+    pub password: Option<String>,
 }
 
 #[derive(Clone)]
@@ -227,6 +230,8 @@ struct RawForgejoOAuth {
 struct RawForgejoBot {
     user: UserRef,
     token_env: String,
+    #[serde(default)]
+    password_env: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -364,6 +369,10 @@ fn resolve(
                 .map(|b| {
                     Ok::<_, ConfigError>(ForgejoBot {
                         token: secret(&key, "bot.tokenSecretRef", &b.token_env, read)?,
+                        password: b
+                            .password_env
+                            .map(|env| secret(&key, "bot.passwordSecretRef", &env, read))
+                            .transpose()?,
                         user: b.user,
                     })
                 })
