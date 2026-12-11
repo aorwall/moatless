@@ -3,20 +3,22 @@
 use super::error::LoopError;
 use super::models::{LoopFrontmatter, ParsedLoop, SourceMatcher};
 use super::reconcile::LoopSyncService;
-use crate::loops::models::{ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource};
+use crate::loops::models::{
+    ManagedLoopSource, ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource,
+};
 use crate::loops::schedule::next_fire_at;
 use chrono::{DateTime, Utc};
 use moatless_core::access_policies::AccessPolicies;
 use moatless_tasks::agent::catalog;
 use moatless_types::access_control::{Actor, ScopeContext};
+use moatless_types::adapter::AdapterKind;
 use moatless_types::agent::{AgentProfile, AgentProperties};
-use moatless_types::loops::{LoopKind, RoutingMode};
+use moatless_types::loops::RoutingMode;
 use moatless_workspace_types::repository::{Repository, RepositoryRemote};
 use tracing::warn;
 
 /// Resolved values for one loop, ready to write to the loop tables.
 pub(super) struct ResolvedLoop {
-    kind: LoopKind,
     /// Display name for `loops.name`, from the required `name` frontmatter.
     name: String,
     routing_mode: RoutingMode,
@@ -36,12 +38,17 @@ pub(super) struct ResolvedLoop {
     message_buffer_seconds: Option<i32>,
     room: Option<moatless_types::loops::RoomSpec>,
     fallback_to_other_agent: bool,
-    adapter: Option<ResolvedAdapterSource>,
-    schedule: Option<ResolvedScheduleSource>,
+    source: ResolvedSource,
+}
+
+/// What fires the Loop, and so its `LoopKind`.
+enum ResolvedSource {
+    Adapter(ResolvedAdapterSource),
+    Schedule(ResolvedScheduleSource),
 }
 
 struct ResolvedAdapterSource {
-    adapter_kind: String,
+    adapter_kind: AdapterKind,
     connection_id: String,
     source_matcher: String,
     /// See [`NewAdapterEventSource::extra_source_matchers`].
@@ -195,7 +202,7 @@ impl LoopSyncService {
         // the task, not in this database.
         let skills = fm.skills.clone().unwrap_or_default();
 
-        let (kind, adapter, schedule) = match fm.on.trim() {
+        let source = match fm.on.trim() {
             on if is_pull_request_trigger(on) => {
                 let Some(remote) = repo.remote.as_ref() else {
                     return Ok(ResolveOutcome::Skipped(
@@ -210,7 +217,13 @@ impl LoopSyncService {
                 };
                 // Connections are one Adapter kind per provider, named as the
                 // provider is.
-                let adapter_kind = parsed.provider().as_str();
+                let Some(kind) = AdapterKind::parse(parsed.provider().as_str()) else {
+                    return Ok(ResolveOutcome::Skipped(format!(
+                        "no pull request adapter serves {}",
+                        parsed.provider()
+                    )));
+                };
+                let adapter_kind = kind.as_str();
                 let (owner, repo_name) = (parsed.owner(), parsed.name());
                 let Some(connection) = self
                     .adapter_connections
@@ -245,18 +258,14 @@ impl LoopSyncService {
                     .event_filter
                     .clone()
                     .unwrap_or_else(|| serde_json::json!([]));
-                (
-                    LoopKind::AdapterEvent,
-                    Some(ResolvedAdapterSource {
-                        adapter_kind: adapter_kind.to_string(),
-                        connection_id: connection.id,
-                        source_matcher,
-                        extra_source_matchers: Vec::new(),
-                        event_filter,
-                        adapter_config: fm.adapter_config.clone(),
-                    }),
-                    None,
-                )
+                ResolvedSource::Adapter(ResolvedAdapterSource {
+                    adapter_kind: kind,
+                    connection_id: connection.id,
+                    source_matcher,
+                    extra_source_matchers: Vec::new(),
+                    event_filter,
+                    adapter_config: fm.adapter_config.clone(),
+                })
             }
             "slack" => {
                 // Resolve the slack connection from `teamId`, or fall back to the
@@ -297,18 +306,14 @@ impl LoopSyncService {
                     .event_filter
                     .clone()
                     .unwrap_or_else(|| serde_json::json!([]));
-                (
-                    LoopKind::AdapterEvent,
-                    Some(ResolvedAdapterSource {
-                        adapter_kind: "slack".to_string(),
-                        connection_id: connection.id,
-                        source_matcher,
-                        extra_source_matchers,
-                        event_filter,
-                        adapter_config: fm.adapter_config.clone(),
-                    }),
-                    None,
-                )
+                ResolvedSource::Adapter(ResolvedAdapterSource {
+                    adapter_kind: AdapterKind::Slack,
+                    connection_id: connection.id,
+                    source_matcher,
+                    extra_source_matchers,
+                    event_filter,
+                    adapter_config: fm.adapter_config.clone(),
+                })
             }
             "linear" => {
                 // Resolve the Linear connection from `teamId` (the Linear
@@ -357,18 +362,14 @@ impl LoopSyncService {
                     .event_filter
                     .clone()
                     .unwrap_or_else(|| serde_json::json!([]));
-                (
-                    LoopKind::AdapterEvent,
-                    Some(ResolvedAdapterSource {
-                        adapter_kind: "linear".to_string(),
-                        connection_id: connection.id,
-                        source_matcher,
-                        extra_source_matchers: Vec::new(),
-                        event_filter,
-                        adapter_config: Some(build_linear_adapter_config(fm)),
-                    }),
-                    None,
-                )
+                ResolvedSource::Adapter(ResolvedAdapterSource {
+                    adapter_kind: AdapterKind::Linear,
+                    connection_id: connection.id,
+                    source_matcher,
+                    extra_source_matchers: Vec::new(),
+                    event_filter,
+                    adapter_config: Some(build_linear_adapter_config(fm)),
+                })
             }
             "schedule" => {
                 let sched = fm.schedule.as_ref();
@@ -394,16 +395,12 @@ impl LoopSyncService {
                 let message_template = sched
                     .and_then(|s| s.message.clone())
                     .unwrap_or_else(|| default_schedule_message(&fm.name));
-                (
-                    LoopKind::Schedule,
-                    None,
-                    Some(ResolvedScheduleSource {
-                        cron_expression: cron,
-                        timezone,
-                        message_template,
-                        next_fire_at: next_fire,
-                    }),
-                )
+                ResolvedSource::Schedule(ResolvedScheduleSource {
+                    cron_expression: cron,
+                    timezone,
+                    message_template,
+                    next_fire_at: next_fire,
+                })
             }
             other => {
                 return Ok(ResolveOutcome::Skipped(format!(
@@ -413,7 +410,6 @@ impl LoopSyncService {
         };
 
         Ok(ResolveOutcome::Resolved(Box::new(ResolvedLoop {
-            kind,
             name: fm.name.clone(),
             routing_mode,
             workspace_id,
@@ -431,8 +427,7 @@ impl LoopSyncService {
             message_buffer_seconds: fm.message_buffer_seconds,
             room: fm.room.clone(),
             fallback_to_other_agent: fm.fallback_to_other_agent.unwrap_or(true),
-            adapter,
-            schedule,
+            source,
         })))
     }
 }
@@ -449,24 +444,26 @@ pub(super) fn managed_loop_input(
         .clone()
         .unwrap_or_else(|| ctx.user_id.clone());
 
-    let adapter = resolved.adapter.as_ref().map(|a| NewAdapterEventSource {
-        adapter_kind: a.adapter_kind.clone(),
-        connection_id: a.connection_id.clone(),
-        source_matcher: a.source_matcher.clone(),
-        extra_source_matchers: a.extra_source_matchers.clone(),
-        source_name: None,
-        event_filter: a.event_filter.clone(),
-        adapter_config: a.adapter_config.clone(),
-        allow_direct_send: parsed.frontmatter.allow_direct_send,
-        close_task_on_close: true,
-        notify_on_success: false,
-    });
-    let schedule = resolved.schedule.as_ref().map(|s| NewScheduleSource {
-        cron_expression: s.cron_expression.clone(),
-        timezone: s.timezone.clone(),
-        message_template: s.message_template.clone(),
-        next_fire_at: s.next_fire_at,
-    });
+    let source = match &resolved.source {
+        ResolvedSource::Adapter(a) => ManagedLoopSource::AdapterEvent(NewAdapterEventSource {
+            adapter_kind: a.adapter_kind,
+            connection_id: a.connection_id.clone(),
+            source_matcher: a.source_matcher.clone(),
+            extra_source_matchers: a.extra_source_matchers.clone(),
+            source_name: None,
+            event_filter: a.event_filter.clone(),
+            adapter_config: a.adapter_config.clone(),
+            allow_direct_send: parsed.frontmatter.allow_direct_send,
+            close_task_on_close: true,
+            notify_on_success: false,
+        }),
+        ResolvedSource::Schedule(s) => ManagedLoopSource::Schedule(NewScheduleSource {
+            cron_expression: s.cron_expression.clone(),
+            timezone: s.timezone.clone(),
+            message_template: s.message_template.clone(),
+            next_fire_at: s.next_fire_at,
+        }),
+    };
 
     ManagedLoopUpsert {
         source_repository_id: repo.id.clone(),
@@ -474,7 +471,6 @@ pub(super) fn managed_loop_input(
         source_key: parsed.dir_name.clone(),
         source_config_path: format!(".moatless/loops/{}/LOOP.md", parsed.dir_name),
         trigger_name: resolved.name.clone(),
-        kind: resolved.kind.as_str().to_string(),
         scope: repo.scope,
         owner_user_id: repo.owner_user_id.clone(),
         created_by,
@@ -493,8 +489,7 @@ pub(super) fn managed_loop_input(
         message_buffer_seconds: resolved.message_buffer_seconds,
         room: resolved.room.clone(),
         fallback_to_other_agent: resolved.fallback_to_other_agent,
-        adapter,
-        schedule,
+        source,
     }
 }
 

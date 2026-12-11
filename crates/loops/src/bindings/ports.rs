@@ -15,7 +15,7 @@ use async_trait::async_trait;
 use moatless_adapter_model::binding::BindingProbe;
 use moatless_api_schemas::bindings::TaskBindingSummary;
 use moatless_tasks::task::bindings::TaskBindings;
-use moatless_types::adapter::TaskBinding;
+use moatless_types::adapter::{AdapterKind, TaskBinding};
 use moatless_types::store::StoreError;
 
 use crate::bindings::operations::Bindings;
@@ -73,7 +73,7 @@ impl BindingProbe for BindingDirectory {
             .on_subject(adapter_kind, subject_kind, subject_key)
             .await?
             .iter()
-            .any(|b| b.active))
+            .any(TaskBinding::is_active))
     }
 }
 
@@ -153,18 +153,18 @@ fn summarize(
         || binding.subject_key.clone(),
         |subscription| subscription.source_matcher.clone(),
     );
-    let external_thread_id = match binding.adapter_kind.as_str() {
-        "github" => binding
-            .destination_config
-            .get("pr_number")
+    let field = |key: &str| binding.destination_config.get(key);
+    let external_thread_id = match binding.adapter_kind {
+        AdapterKind::Github | AdapterKind::Forgejo | AdapterKind::PullRequest => field("pr_number")
             .and_then(serde_json::Value::as_u64)
             .map(|n| n.to_string()),
-        "slack" => binding
-            .destination_config
-            .get("thread_ts")
+        AdapterKind::Slack => field("thread_ts")
             .and_then(serde_json::Value::as_str)
             .map(String::from),
-        _ => None,
+        AdapterKind::Linear => field("issue_id")
+            .and_then(serde_json::Value::as_str)
+            .map(String::from),
+        AdapterKind::Webhook => None,
     };
 
     TaskBindingSummary {
@@ -177,5 +177,63 @@ fn summarize(
         binding_id: Some(binding.id.clone()),
         origin: Some(binding.origin.clone()),
         last_event_at: Some(binding.last_event_at.to_rfc3339()),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn binding(adapter_kind: AdapterKind, destination_config: serde_json::Value) -> TaskBinding {
+        let now = chrono::Utc::now();
+        TaskBinding {
+            id: "ts_1".to_string(),
+            task_id: "task_1".to_string(),
+            adapter_kind,
+            subject_kind: "pull_request".to_string(),
+            subject_key: "key".to_string(),
+            connection_id: "conn_1".to_string(),
+            loop_id: None,
+            destination_config,
+            metadata: serde_json::json!({}),
+            last_external_event_id: None,
+            origin: "test".to_string(),
+            created_at: now,
+            last_event_at: now,
+            external_status: None,
+            external_state_kind: None,
+            external_status_raw: None,
+            external_review_decision: None,
+            external_mergeable_state: None,
+            external_status_updated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
+            watching: true,
+        }
+    }
+
+    #[test]
+    fn every_threaded_adapter_reports_its_thread_id() {
+        let pr = serde_json::json!({"owner": "o", "repo": "r", "pr_number": 7});
+        for kind in [
+            AdapterKind::Github,
+            AdapterKind::Forgejo,
+            AdapterKind::PullRequest,
+        ] {
+            let summary = summarize(&binding(kind, pr.clone()), None);
+            assert_eq!(summary.external_thread_id.as_deref(), Some("7"), "{kind}");
+        }
+        let slack = binding(AdapterKind::Slack, serde_json::json!({"thread_ts": "1.2"}));
+        assert_eq!(
+            summarize(&slack, None).external_thread_id.as_deref(),
+            Some("1.2")
+        );
+        let linear = binding(
+            AdapterKind::Linear,
+            serde_json::json!({"issue_id": "iss-1"}),
+        );
+        assert_eq!(
+            summarize(&linear, None).external_thread_id.as_deref(),
+            Some("iss-1")
+        );
     }
 }

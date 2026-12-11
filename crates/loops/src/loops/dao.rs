@@ -17,10 +17,10 @@ use moatless_types::access_control::{Scope, ScopeContext, ScopedEntity};
 use super::persistence::LoopSpawnConfigRow;
 use super::persistence::SubscriptionMatchRow;
 use crate::loops::models::{
-    LoopAgentChoice, LoopConfigRow, LoopListFilter, LoopRecord, LoopRow, LoopSourceRow,
-    LoopSpawnConfig, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary, ManagedLoopUpsert,
-    NewAdapterEventSource, NewLoopConfig, NewScheduleSource, ResolvedDeclaredLoop, Schedule,
-    ScheduleRow, SubscriptionRow,
+    LoopAgentChoice, LoopConfigRow, LoopLifecycle, LoopListFilter, LoopRecord, LoopRow,
+    LoopSourceRow, LoopSpawnConfig, ManagedLoopOverrideSkip, ManagedLoopReconcileSummary,
+    ManagedLoopSource, ManagedLoopUpsert, NewAdapterEventSource, NewLoopConfig, NewScheduleSource,
+    ResolvedDeclaredLoop, Schedule, ScheduleRow, SubscriptionRow,
 };
 use moatless_core::db::DbPool;
 use moatless_core::db_enum::decode_required;
@@ -52,7 +52,6 @@ struct JoinedLoopRecordRow {
     id: String,
     name: String,
     kind: String,
-    active: bool,
     #[sqlx(try_from = "String")]
     scope: Scope,
     owner_user_id: Option<String>,
@@ -109,8 +108,7 @@ impl JoinedLoopRecordRow {
         let loop_ = LoopRow {
             id: self.id,
             name: self.name,
-            kind,
-            active: self.active,
+            lifecycle: LoopLifecycle::new(self.deleted, self.run_as_user_id.is_some()),
             scope: self.scope,
             owner_user_id: self.owner_user_id,
             created_by: self.created_by,
@@ -120,7 +118,6 @@ impl JoinedLoopRecordRow {
             source_repository_id: self.source_repository_id,
             source_key: self.source_key,
             source_config_path: self.source_config_path,
-            deleted: self.deleted,
         };
         let config = LoopConfigRow {
             workspace_id: self.workspace_id,
@@ -181,7 +178,6 @@ const LOOP_RECORD_SELECT: &str = r#"
     SELECT t.id,
            t.name,
            t.kind,
-           (d.user_id IS NOT NULL AND NOT t.deleted) AS active,
            t.scope,
            t.owner_user_id,
            t.created_by,
@@ -380,7 +376,7 @@ impl LoopDao {
     pub async fn list(
         &self,
         ctx: &ScopeContext,
-        filter: LoopListFilter<'_>,
+        filter: LoopListFilter,
     ) -> Result<Vec<LoopRecord>, sqlx::Error> {
         let access =
             moatless_core::db::access_control::access_filter(ScopedEntity::Resource, "t.", 1);
@@ -407,10 +403,10 @@ impl LoopDao {
             .bind(ctx.is_admin)
             .bind(&ctx.user_id);
         if let Some(kind) = filter.kind {
-            query = query.bind(kind);
+            query = query.bind(kind.as_str());
         }
         if let Some(adapter_kind) = filter.adapter_kind {
-            query = query.bind(adapter_kind);
+            query = query.bind(adapter_kind.as_str());
         }
         let declared = self.declared();
         let rows = query
@@ -700,7 +696,7 @@ impl LoopDao {
                     )
                     .bind(&id)
                     .bind(&input.trigger_name)
-                    .bind(&input.kind)
+                    .bind(input.source.kind().as_str())
                     .bind(input.scope.as_str())
                     .bind(&input.owner_user_id)
                     .bind(&input.source_config_path)
@@ -722,7 +718,7 @@ impl LoopDao {
                     )
                     .bind(&id)
                     .bind(&input.trigger_name)
-                    .bind(&input.kind)
+                    .bind(input.source.kind().as_str())
                     .bind(input.scope.as_str())
                     .bind(&input.owner_user_id)
                     .bind(&input.created_by)
@@ -1094,10 +1090,14 @@ async fn replace_managed_loop_rows(
     )
     .await?;
 
-    if let Some(adapter) = &input.adapter {
-        insert_adapter_event_source(tx, loop_id, adapter).await?;
-    }
-    replace_managed_schedule(tx, loop_id, input.schedule.as_ref()).await?;
+    let schedule = match &input.source {
+        ManagedLoopSource::AdapterEvent(adapter) => {
+            insert_adapter_event_source(tx, loop_id, adapter).await?;
+            None
+        }
+        ManagedLoopSource::Schedule(schedule) => Some(schedule),
+    };
+    replace_managed_schedule(tx, loop_id, schedule).await?;
     Ok(())
 }
 
@@ -1194,7 +1194,7 @@ async fn insert_adapter_event_source(
            VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11)"#,
     )
     .bind(loop_id)
-    .bind(&source.adapter_kind)
+    .bind(source.adapter_kind.as_str())
     .bind(&source.connection_id)
     .bind(&source.source_matcher)
     .bind(&source.source_name)

@@ -328,8 +328,7 @@ pub(super) async fn seed_binding(
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         },
     )
@@ -996,8 +995,7 @@ async fn a_task_bound_twice_to_one_issue_receives_a_comment_once(pool: PgPool) {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         },
     )

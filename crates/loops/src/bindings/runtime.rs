@@ -256,7 +256,7 @@ impl RoutingService {
         // Skip bindings whose task has closed — a closed task is terminal and must
         // not be resurrected by a new inbound message. Fresh bindings for the
         // originating / ongoing task are re-added active below.
-        bindings.retain(|b| b.active);
+        bindings.retain(TaskBinding::is_active);
 
         if let Some(origin_task_id) = origin_task_id.as_deref()
             && !bindings.iter().any(|s| s.task_id == origin_task_id)
@@ -1027,7 +1027,7 @@ impl RoutingService {
             record_buffer_drop(batch, inbound_reason::BINDING_GONE, "");
             return Ok(());
         };
-        if !binding.active {
+        if !binding.is_active() {
             info!(task_id = %binding.task_id, "Dropping buffered events: the binding is no longer active");
             record_buffer_drop(batch, inbound_reason::BINDING_GONE, &binding.connection_id);
             return Ok(());
@@ -1385,8 +1385,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }

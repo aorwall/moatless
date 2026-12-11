@@ -534,7 +534,7 @@ async fn create_tasks_for_status_entry(
 
 /// Whether `binding` is a live Task `rule` already started on this connection.
 fn is_open_for_rule(binding: &TaskBinding, connection_id: &str, rule_id: &str) -> bool {
-    binding.active
+    binding.is_active()
         && binding.connection_id == connection_id
         && binding.loop_id.as_deref() == Some(rule_id)
 }
@@ -897,7 +897,7 @@ async fn notify_bindings_of_state_change(
         // the message with a conflict.
         for binding in bindings
             .into_iter()
-            .filter(|b| b.active && !super::subject::hears_only_replies_on_issue(b))
+            .filter(|b| b.is_active() && !super::subject::hears_only_replies_on_issue(b))
         {
             if !notified.insert(binding.task_id.clone()) {
                 continue;
@@ -1061,8 +1061,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }
@@ -1075,7 +1074,7 @@ mod tests {
         assert!(is_open_for_rule(&binding, "pc_1", "tr_1"));
         assert!(!is_open_for_rule(&binding, "pc_1", "tr_2"));
         assert!(!is_open_for_rule(&binding, "pc_2", "tr_1"));
-        binding.active = false;
+        binding.state = moatless_types::adapter::BindingState::Inactive { at: None };
         assert!(!is_open_for_rule(&binding, "pc_1", "tr_1"));
     }
 }

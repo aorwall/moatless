@@ -10,7 +10,7 @@ use std::sync::Arc;
 use chrono::Utc;
 use moatless_access::{Operation, Place, SourceControlCapability, SourceControlProxy};
 use moatless_adapter_model::binding::BindScope;
-use moatless_adapter_model::error::AdapterError;
+use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_core::decision_log::SandboxCaller;
 use moatless_types::adapter::{AdapterConnection, AdapterKind, TaskBinding};
 use moatless_types::loops::SubscriptionMatch;
@@ -68,7 +68,7 @@ impl Bindings {
             .for_subject(adapter_kind, subject_kind, subject_key)
             .await?
             .into_iter()
-            .find(|b| b.active && b.task_id != task_id))
+            .find(|b| b.is_active() && b.task_id != task_id))
     }
 
     /// Every active, watching Binding on a subject of `subject_kinds`, oldest
@@ -90,7 +90,7 @@ impl Bindings {
         pull_request: &PullRequestRef,
     ) -> Result<bool, sqlx::Error> {
         Ok(self.for_task(task_id).await?.iter().any(|b| {
-            b.active
+            b.is_active()
                 && b.subject_kind == PULL_REQUEST_SUBJECT_KIND
                 && parse_pull_request_key(&b.subject_key)
                     .is_some_and(|held| names_one_pull_request(&held, pull_request))
@@ -221,6 +221,9 @@ impl Bindings {
         last_external_event_id: Option<String>,
         scope: &BindScope,
     ) -> Result<TaskBinding, AdapterError> {
+        let adapter_kind = AdapterKind::parse(provider).ok_or_else(|| {
+            SharedAdapterError::BadRequest(format!("unknown adapter kind `{provider}`"))
+        })?;
         let now = Utc::now();
         let filter_uid = destination_config
             .get("filter_user_id")
@@ -231,7 +234,7 @@ impl Bindings {
         let binding = TaskBinding {
             id: format!("ts_{}", uuid::Uuid::new_v4()),
             task_id: task_id.to_string(),
-            adapter_kind: AdapterKind::parse_or_webhook(provider),
+            adapter_kind,
             subject_kind: subject_kind.to_string(),
             subject_key: subject_key.to_string(),
             connection_id: connection.id.clone(),
@@ -248,8 +251,7 @@ impl Bindings {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         };
         Ok(self.store.upsert(&binding).await?)

@@ -625,8 +625,7 @@ fn review_binding(task_id: &str, loop_id: &str, active: bool) -> TaskBinding {
         external_review_decision: None,
         external_mergeable_state: None,
         external_status_updated_at: None,
-        active,
-        deactivated_at: None,
+        state: moatless_types::adapter::BindingState::from_columns(active, None),
         watching: true,
     }
 }

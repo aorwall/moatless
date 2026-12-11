@@ -13,6 +13,7 @@ use super::persistence::TaskBindingRow;
 use moatless_adapter_model::binding::ADAPTER_EVENT_BINDING_ORIGIN;
 use moatless_types::adapter::TaskBinding;
 use moatless_types::pull_request_key::PULL_REQUEST_SUBJECT_KIND;
+use moatless_types::task::TaskStatus;
 
 /// Flat row returned by [`PgTaskBindingDao::find_recent_for_loop`]. Binding
 /// columns are optional — schedule loops spawn tasks without a binding.
@@ -21,7 +22,8 @@ pub(crate) struct LoopRecentTaskRow {
     pub task_id: String,
     pub short_id: Option<String>,
     pub title: Option<String>,
-    pub status: String,
+    #[sqlx(try_from = "String")]
+    pub status: TaskStatus,
     pub task_created_at: String,
     // binding fields (None for schedule loops — no return-channel binding)
     pub binding_id: Option<String>,
@@ -768,8 +770,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }

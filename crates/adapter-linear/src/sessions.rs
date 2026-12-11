@@ -217,7 +217,7 @@ pub(super) async fn handle_session_prompted(
         .await?
         .into_iter()
         // Skip bindings whose task has closed — a closed task is terminal.
-        .filter(|b| b.active)
+        .filter(TaskBinding::is_active)
         .collect();
 
     if bindings.is_empty() {
@@ -750,7 +750,7 @@ fn reopens(update: &IssueUpdateDelivery, rules: &[SubscriptionMatch]) -> bool {
 
 /// Whether the issue had an agent session and every one has closed.
 fn all_sessions_closed(sessions: &[TaskBinding]) -> bool {
-    !sessions.is_empty() && sessions.iter().all(|b| !b.active)
+    !sessions.is_empty() && sessions.iter().all(|b| !b.is_active())
 }
 
 /// An issue's workflow state at session pickup, with its team's default state.
@@ -867,8 +867,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::from_columns(active, None),
             watching: true,
         }
     }

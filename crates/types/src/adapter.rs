@@ -725,17 +725,44 @@ pub struct TaskBinding {
     pub external_mergeable_state: Option<String>,
     /// When [`Self::external_status`] was last refreshed.
     pub external_status_updated_at: Option<DateTime<Utc>>,
-    /// Whether this binding still routes inbound events. Flipped to `false`
-    /// when the Task closes, which is terminal. Inbound routing skips inactive
-    /// bindings; a reader that labels a Task does not filter on this, so a
-    /// closed Task keeps its adapter label.
-    pub active: bool,
-    /// When this binding was deactivated; `None` while active.
-    pub deactivated_at: Option<DateTime<Utc>>,
+    pub state: BindingState,
     /// Whether inbound events on the subject wake the Task's agent. Off mutes
-    /// the binding without releasing it, unlike [`Self::active`]: status
-    /// refreshes still land on the row.
+    /// the binding without releasing it, unlike an inactive [`Self::state`]:
+    /// status refreshes still land on the row.
     pub watching: bool,
+}
+
+impl TaskBinding {
+    /// See [`BindingState::Active`].
+    pub fn is_active(&self) -> bool {
+        self.state == BindingState::Active
+    }
+}
+
+/// Whether a Binding still routes inbound events, from the `active` and
+/// `deactivated_at` columns, which one write always sets together.
+///
+/// arch-allow(floor-type-admission): part of the `TaskBinding` contract.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum BindingState {
+    /// Routes inbound events.
+    Active,
+    /// Deactivated when its Task closed. Inbound routing skips it; a reader
+    /// that labels a Task does not, so a closed Task keeps its adapter label.
+    /// `at` is `None` only on a row no write path stamped.
+    Inactive { at: Option<DateTime<Utc>> },
+}
+
+impl BindingState {
+    /// Decode the `active` and `deactivated_at` columns. A stale
+    /// `deactivated_at` on an active row is ignored: `active` decides routing.
+    pub fn from_columns(active: bool, deactivated_at: Option<DateTime<Utc>>) -> Self {
+        if active {
+            Self::Active
+        } else {
+            Self::Inactive { at: deactivated_at }
+        }
+    }
 }
 
 /// Deployment defaults for how long an Adapter's inbound events are buffered, in

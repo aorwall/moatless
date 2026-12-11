@@ -1,14 +1,14 @@
 //! Persisted Task binding rows and domain decoding.
 
 use chrono::{DateTime, Utc};
-use moatless_types::adapter::{AdapterKind, TaskBinding};
+use moatless_types::adapter::{AdapterKind, BindingState, TaskBinding};
 
 /// Row from the `task_bindings` table.
 ///
-/// `external_*` and `active` are `#[sqlx(default)]` since many `SELECT`s don't
-/// project them; `active` defaults to `false` (fail-safe — a forgotten
-/// projection drops delivery, not resurrects a Task), and live paths project
-/// the real value via `TASK_BINDING_SELECT`/`upsert`'s `RETURNING`.
+/// `external_*` are `#[sqlx(default)]` since many `SELECT`s don't project
+/// them. `active` and `deactivated_at` deliberately have no default: a `SELECT`
+/// that omits them fails to decode rather than reading every Binding as
+/// inactive and dropping its delivery.
 #[derive(sqlx::FromRow, Debug, Clone)]
 pub struct TaskBindingRow {
     pub id: String,
@@ -36,9 +36,7 @@ pub struct TaskBindingRow {
     pub external_mergeable_state: Option<String>,
     #[sqlx(default)]
     pub external_status_updated_at: Option<DateTime<Utc>>,
-    #[sqlx(default)]
     pub active: bool,
-    #[sqlx(default)]
     pub deactivated_at: Option<DateTime<Utc>>,
     /// `None` where a `SELECT` does not project it, read as watching: the
     /// column's own default.
@@ -68,8 +66,7 @@ impl From<TaskBindingRow> for TaskBinding {
             external_review_decision: row.external_review_decision,
             external_mergeable_state: row.external_mergeable_state,
             external_status_updated_at: row.external_status_updated_at,
-            active: row.active,
-            deactivated_at: row.deactivated_at,
+            state: BindingState::from_columns(row.active, row.deactivated_at),
             watching: row.watching.unwrap_or(true),
         }
     }

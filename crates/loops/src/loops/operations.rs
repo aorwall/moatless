@@ -55,7 +55,7 @@ impl Loops {
     pub(crate) async fn list(
         &self,
         ctx: &ScopeContext,
-        filter: LoopListFilter<'_>,
+        filter: LoopListFilter,
     ) -> Result<Vec<LoopRecord>, sqlx::Error> {
         self.store.list(ctx, filter).await
     }
@@ -92,7 +92,7 @@ impl Loops {
     ) -> Result<String, AdapterError> {
         require_admin(ctx)?;
         let record = self.load_for_auth(ctx, id).await?;
-        if record.loop_.deleted {
+        if record.loop_.lifecycle.is_deleted() {
             return Err(SharedAdapterError::NotFound(format!("Loop {id} not found")).into());
         }
         let text = match (message.filter(|m| !m.trim().is_empty()), &record.source) {
@@ -117,7 +117,7 @@ impl Loops {
             text,
             run_as_user_id,
             requester: Some(ctx.user_id.clone()),
-            active: record.loop_.active,
+            active: record.loop_.lifecycle.is_active(),
             event_id: format!("run:{id}:{}", uuid::Uuid::new_v4()),
         };
         ports.fire(&route, &firing, &self.store).await.map_err(|e| {

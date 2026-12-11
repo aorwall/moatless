@@ -179,7 +179,7 @@ impl GithubPrInboundRouter {
             .for_subject(ADAPTER, SUBJECT_KIND, &subject_key)
             .await?
             .into_iter()
-            .filter(|binding| binding.active && !auto_close_owns(rule, binding))
+            .filter(|binding| binding.is_active() && !auto_close_owns(rule, binding))
             .collect();
         let recipients = self.unmuted(Some(rule), filter, recipients).await?;
         if recipients.is_empty() {
@@ -358,8 +358,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }
@@ -489,7 +488,7 @@ mod tests {
         opted_in.metadata = serde_json::json!({ "close_on_subject_close": true });
         assert!(auto_close_owns(&rule("ir_1", false), &opted_in));
         assert!(auto_close_owns(&rule("ir_1", true), &opted_in));
-        opted_in.active = false;
+        opted_in.state = moatless_types::adapter::BindingState::Inactive { at: None };
         assert!(!auto_close_owns(&rule("ir_1", true), &opted_in));
     }
 }

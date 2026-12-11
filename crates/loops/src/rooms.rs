@@ -224,7 +224,7 @@ impl AdapterDeliveryHandler for TaskRooms {
             .for_task(&payload.task_id)
             .await
             .map_err(AdapterDeliveryFailure::retryable)?;
-        let on_via = |b: &&TaskBinding| b.adapter_kind == via && b.active;
+        let on_via = |b: &&TaskBinding| b.adapter_kind == via && b.is_active();
         if bindings
             .iter()
             .filter(on_via)

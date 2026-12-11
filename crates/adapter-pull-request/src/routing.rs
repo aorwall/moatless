@@ -101,7 +101,8 @@ pub fn closes_with_pr(
 ) -> bool {
     let created_by_trigger = binding.origin == ADAPTER_EVENT_BINDING_ORIGIN
         && binding.loop_id.as_deref() == Some(rule.id.as_str());
-    (trigger_closes && created_by_trigger) || (binding.active && closes_on_subject_close(binding))
+    (trigger_closes && created_by_trigger)
+        || (binding.is_active() && closes_on_subject_close(binding))
 }
 
 /// What a bound Task can be told about its pull request. Approvals and passing
@@ -123,7 +124,7 @@ const BOUND_TASK_EVENTS: &[&str] = &[
 /// A Task `rule` opened hears what its loop's filters keep; a Task closing with
 /// the pull request hears nothing after the merge.
 pub fn notified_events(rule: Option<&SubscriptionMatch>, binding: &TaskBinding) -> Vec<String> {
-    if !binding.active {
+    if !binding.is_active() {
         return Vec::new();
     }
     let own_loop = rule
@@ -174,7 +175,7 @@ fn bindings_holding_open(binding: &TaskBinding, rows: &[TaskBinding]) -> usize {
     }
     let open_prs = rows.iter().filter(|row| {
         row.id != binding.id
-            && row.active
+            && row.is_active()
             && row.adapter_kind == binding.adapter_kind
             && row.subject_kind == moatless_types::pull_request_key::PULL_REQUEST_SUBJECT_KIND
             && !pr_is_closed(row)
@@ -318,7 +319,7 @@ impl PullRequestRouter {
         // Skip bindings whose task has closed — a closed task is terminal and must
         // not be resurrected by a new PR comment. (A fresh binding for the
         // originating task is re-added active just below.)
-        bindings.retain(|b| b.active);
+        bindings.retain(TaskBinding::is_active);
 
         // If the originating task isn't subscribed yet (e.g. agent ran
         // `gh pr comment` from a task that never connected to the PR), attach a
@@ -1135,8 +1136,7 @@ pub(crate) mod tests {
                 external_review_decision: None,
                 external_mergeable_state: None,
                 external_status_updated_at: None,
-                active: true,
-                deactivated_at: None,
+                state: moatless_types::adapter::BindingState::Active,
                 watching: true,
             }
         }
@@ -1360,7 +1360,7 @@ pub(crate) mod tests {
             assert!(!closes_with_pr(&rule, true, &connected));
             connected.metadata = serde_json::json!({ "close_on_subject_close": true });
             assert!(closes_with_pr(&rule, false, &connected));
-            connected.active = false;
+            connected.state = moatless_types::adapter::BindingState::Inactive { at: None };
             assert!(!closes_with_pr(&rule, true, &connected));
         }
 
@@ -1395,7 +1395,7 @@ pub(crate) mod tests {
             assert!(notified_events(Some(&filtering), &connected).contains(&"post_merge".into()));
 
             let inactive = TaskBinding {
-                active: false,
+                state: moatless_types::adapter::BindingState::Inactive { at: None },
                 ..connected
             };
             assert!(notified_events(None, &inactive).is_empty());

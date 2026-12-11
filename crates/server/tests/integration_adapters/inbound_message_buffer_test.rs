@@ -156,8 +156,7 @@ async fn seed_bound_thread(state: &AppState, pool: &PgPool, window: i32) {
         external_review_decision: None,
         external_mergeable_state: None,
         external_status_updated_at: None,
-        active: true,
-        deactivated_at: None,
+        state: moatless_types::adapter::BindingState::Active,
         watching: true,
     };
     upsert_binding(&state.task_bindings, &binding)

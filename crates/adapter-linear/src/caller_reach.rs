@@ -183,7 +183,7 @@ impl LinearCaller {
             return;
         }
         match bindings_in_scope(bindings, BindingScope::OnIssue(issue_uuid)).await {
-            Ok(rows) if rows.iter().any(|b| b.active && b.loop_id.is_some()) => {
+            Ok(rows) if rows.iter().any(|b| b.is_active() && b.loop_id.is_some()) => {
                 self.handoff("relation to a ticket a Loop owns");
             }
             Ok(_) => {}
@@ -215,7 +215,7 @@ impl LinearCaller {
         };
         let tasks: BTreeSet<&str> = rows
             .iter()
-            .filter(|b| b.active)
+            .filter(|b| b.is_active())
             .map(|b| b.task_id.as_str())
             .collect();
         let tasks: Vec<&str> = tasks.into_iter().collect();

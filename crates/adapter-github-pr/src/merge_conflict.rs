@@ -6,7 +6,7 @@ use tracing::{debug, info, warn};
 use moatless_adapter_model::error::AdapterError;
 use moatless_types::adapter::AdapterConnection;
 use moatless_types::adapter::AdapterKind;
-use moatless_types::adapter::{Audience, InboundMessage};
+use moatless_types::adapter::{Audience, InboundMessage, TaskBinding};
 use moatless_types::loops::SubscriptionMatch;
 
 use super::router::GithubPrInboundRouter;
@@ -89,7 +89,7 @@ impl GithubPrInboundRouter {
             .for_subject("github", crate::subject::SUBJECT_KIND, &subject_key)
             .await?
             .iter()
-            .any(|binding| binding.active)
+            .any(TaskBinding::is_active)
         {
             debug!(
                 subject_key,
@@ -209,7 +209,7 @@ impl GithubPrInboundRouter {
         };
 
         let is_news = bindings.iter().any(|binding| {
-            binding.active && binding.external_mergeable_state.as_deref() != Some("dirty")
+            binding.is_active() && binding.external_mergeable_state.as_deref() != Some("dirty")
         });
 
         for binding in &bindings {

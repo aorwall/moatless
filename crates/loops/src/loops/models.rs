@@ -98,8 +98,7 @@ pub struct Schedule {
 pub(crate) struct LoopRow {
     pub id: String,
     pub name: String,
-    pub kind: LoopKind,
-    pub active: bool,
+    pub lifecycle: LoopLifecycle,
     pub scope: Scope,
     pub owner_user_id: Option<String>,
     pub created_by: String,
@@ -109,7 +108,36 @@ pub(crate) struct LoopRow {
     pub source_repository_id: Option<String>,
     pub source_key: Option<String>,
     pub source_config_path: Option<String>,
-    pub deleted: bool,
+}
+
+/// Where a Loop stands, from its `deleted` column and whether Helm declares a
+/// run-as user for it: the two inputs the runnable filter reads.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LoopLifecycle {
+    /// Declared with a run-as user and not deleted: it fires.
+    Active,
+    /// Not deleted, but no run-as user is declared, so it never fires.
+    AwaitingApproval,
+    /// Soft-deleted. `declared` keeps the run-as declaration the API shows.
+    Deleted { declared: bool },
+}
+
+impl LoopLifecycle {
+    pub(crate) fn new(deleted: bool, declared: bool) -> Self {
+        match (deleted, declared) {
+            (true, declared) => Self::Deleted { declared },
+            (false, true) => Self::Active,
+            (false, false) => Self::AwaitingApproval,
+        }
+    }
+
+    pub(crate) fn is_active(self) -> bool {
+        self == Self::Active
+    }
+
+    pub(crate) fn is_deleted(self) -> bool {
+        matches!(self, Self::Deleted { .. })
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -170,6 +198,16 @@ pub(crate) enum LoopSourceRow {
     Manual,
 }
 
+impl LoopSourceRow {
+    pub(crate) fn kind(&self) -> LoopKind {
+        match self {
+            Self::AdapterEvent(_) => LoopKind::AdapterEvent,
+            Self::Schedule(_) => LoopKind::Schedule,
+            Self::Manual => LoopKind::Manual,
+        }
+    }
+}
+
 #[derive(Debug, Clone)]
 pub(crate) struct LoopRecord {
     pub loop_: LoopRow,
@@ -178,9 +216,9 @@ pub(crate) struct LoopRecord {
 }
 
 #[derive(Debug, Default)]
-pub struct LoopListFilter<'a> {
-    pub kind: Option<&'a str>,
-    pub adapter_kind: Option<&'a str>,
+pub struct LoopListFilter {
+    pub kind: Option<LoopKind>,
+    pub adapter_kind: Option<AdapterKind>,
 }
 
 // =============================================================================
@@ -222,7 +260,7 @@ pub struct NewLoopConfig {
 }
 
 pub struct NewAdapterEventSource {
-    pub adapter_kind: String,
+    pub adapter_kind: AdapterKind,
     pub connection_id: String,
     pub source_matcher: String,
     /// Sources matched as well as `source_matcher`, by
@@ -254,7 +292,6 @@ pub struct ManagedLoopUpsert {
     pub source_key: String,
     pub source_config_path: String,
     pub trigger_name: String,
-    pub kind: String,
     pub scope: Scope,
     pub owner_user_id: Option<String>,
     pub created_by: String,
@@ -280,8 +317,22 @@ pub struct ManagedLoopUpsert {
     pub room: Option<RoomSpec>,
     /// See [`NewLoopConfig::fallback_to_other_agent`].
     pub fallback_to_other_agent: bool,
-    pub adapter: Option<NewAdapterEventSource>,
-    pub schedule: Option<NewScheduleSource>,
+    pub source: ManagedLoopSource,
+}
+
+/// What fires a Git-owned Loop; a `LOOP.md` declares no manual Loop.
+pub enum ManagedLoopSource {
+    AdapterEvent(NewAdapterEventSource),
+    Schedule(NewScheduleSource),
+}
+
+impl ManagedLoopSource {
+    pub fn kind(&self) -> LoopKind {
+        match self {
+            Self::AdapterEvent(_) => LoopKind::AdapterEvent,
+            Self::Schedule(_) => LoopKind::Schedule,
+        }
+    }
 }
 
 /// One Loop the deployment activates, its repository and user already resolved.
@@ -308,4 +359,22 @@ pub struct ManagedLoopOverrideSkip {
     /// The Loop's directory is gone from the repository, so only the local
     /// row keeps the Loop alive.
     pub source_absent: bool,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::LoopLifecycle;
+
+    #[test]
+    fn a_deleted_loop_is_never_active_whatever_its_declaration() {
+        assert_eq!(LoopLifecycle::new(false, true), LoopLifecycle::Active);
+        assert_eq!(
+            LoopLifecycle::new(false, false),
+            LoopLifecycle::AwaitingApproval
+        );
+        for declared in [true, false] {
+            let lifecycle = LoopLifecycle::new(true, declared);
+            assert!(lifecycle.is_deleted() && !lifecycle.is_active());
+        }
+    }
 }

@@ -29,10 +29,9 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
             return Vec::new();
         };
         let mut bound = Vec::new();
-        for binding in bindings
-            .into_iter()
-            .filter(|binding| binding.active && binding.subject_kind == PULL_REQUEST_SUBJECT_KIND)
-        {
+        for binding in bindings.into_iter().filter(|binding| {
+            binding.is_active() && binding.subject_kind == PULL_REQUEST_SUBJECT_KIND
+        }) {
             if let Some(pr) = self.bound_pull_request_from_binding(&binding) {
                 bound.push(pr);
                 continue;
@@ -89,7 +88,7 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
             // authorized the viewer against these Tasks.
             let task_ids: Vec<String> = bindings
                 .into_iter()
-                .filter(|binding| binding.active)
+                .filter(TaskBinding::is_active)
                 .map(|binding| binding.task_id)
                 .collect();
             if !task_ids.is_empty() {

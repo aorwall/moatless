@@ -305,7 +305,7 @@ fn new_skills(requested: &[String], held: &[String]) -> Vec<String> {
 /// closed one's creation claim rather than being dropped.
 pub(super) fn loop_binding(bindings: Vec<TaskBinding>, loop_id: &str) -> Option<TaskBinding> {
     bindings.into_iter().find(|b| {
-        b.active
+        b.is_active()
             && b.origin == super::routing::ORIGIN_ADAPTER_EVENT
             && b.loop_id.as_deref() == Some(loop_id)
     })
