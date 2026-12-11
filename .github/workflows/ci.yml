@@ -1924,9 +1924,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: v2.6.1
+        uses: soaplabs/soap-platform-ci/actions/setup-cosign@main
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -2020,7 +2018,7 @@ jobs:
           set -euo pipefail
           for pair in "moatless-sandbox-base=$BASE" "moatless-sandbox-tools=$TOOLS" "moatless-sandbox=$SANDBOX"; do
             [ -n "${pair#*=}" ] || continue
-            cosign sign --yes "${PRERELEASE_REGISTRY}/${pair%%=*}@${pair#*=}"
+            .github/scripts/cosign-sign-once.sh "${PRERELEASE_REGISTRY}/${pair%%=*}@${pair#*=}"
           done
 
       - name: Summarize
@@ -2110,9 +2108,7 @@ jobs:
         uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
 
       - name: Install cosign
-        uses: sigstore/cosign-installer@7e8b541eb2e61bf99390e1afd4be13a184e9ebc5 # v3.10.1
-        with:
-          cosign-release: v2.6.1
+        uses: soaplabs/soap-platform-ci/actions/setup-cosign@main
 
       - name: Set up Docker Buildx
         uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4
@@ -2148,7 +2144,7 @@ jobs:
       - name: Sign pushed image
         env:
           DIGEST: ${{ steps.backend.outputs.digest }}
-        run: cosign sign --yes "${PRERELEASE_REGISTRY}/moatless-backend@${DIGEST}"
+        run: .github/scripts/cosign-sign-once.sh "${PRERELEASE_REGISTRY}/moatless-backend@${DIGEST}"
 
       - name: Summarize
         run: |
