@@ -130,6 +130,8 @@ pub struct AdminMemoryRow {
     pub entry: MemoryEntryRow,
     pub reads: i64,
     pub last_read_at: Option<DateTime<Utc>>,
+    pub listings: i64,
+    pub last_listed_at: Option<DateTime<Utc>>,
 }
 
 /// Narrows a preload to entries a Task other than `reader_task_id` wrote

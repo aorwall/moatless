@@ -65,7 +65,7 @@ The keys you will use most:
 | `skills` | Skill names, from `.claude/skills/` or `.agents/skills/`, that every fresh agent session activates |
 | `adapterConfig` | Adapter-specific settings. See Triggers below |
 | `model` | The model tasks run on. Omit it for the profile's default |
-| `memory.preload` | Memory keys, or `prefix*` patterns, summarised in each task's prompt |
+| `memory.preload` | Memory keys, or `prefix*` patterns, summarised in each task's prompt. They read the Loop's scope; `@workspace:<pattern>` or `@repository:<pattern>` reads that shared scope |
 | `policy` | The Access policy every task it opens meets: a name under Helm's `accessPolicies.policies`. It only narrows the run-as user's policy, and nothing enforces it yet. A name Helm does not define, or a policy whose `profiles` mixes Sealed and Trusted profiles, is stored with a sync warning, and every task the loop opens is refused. Without one, its tasks meet Helm's `accessPolicies.loopDefault` when that is set, which may mix: each task keeps only its profiles in its Workspace's isolation family |
 | `room` | Gives each task its own Task Room, such as a private [Slack code channel](https://slack.com/features/code-channels) |
 | `routingMode` | `by_subject` (the default) or `ongoing`. See Routing |

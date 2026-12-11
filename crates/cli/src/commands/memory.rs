@@ -161,6 +161,10 @@ pub struct PutArgs {
     target: Target,
 }
 
+/// `--data` past this many bytes gets a hint on stderr; the server's own cap
+/// is far larger.
+const LARGE_DATA_BYTES: usize = 8 * 1024;
+
 pub async fn run(
     moat: &MoatClient,
     action: MemoryAction,
@@ -177,6 +181,18 @@ pub async fn run(
                 (None, Some(path)) => Some(read_body(&path)?),
                 (None, None) => None,
             };
+            if args
+                .data
+                .as_ref()
+                .is_some_and(|d| d.len() > LARGE_DATA_BYTES)
+            {
+                eprintln!(
+                    "hint: --data is over {}KB. Memory holds what later Tasks need to \
+                     decide, not a dump: keep the fields a reader acts on, and cite \
+                     where the rest lives.",
+                    LARGE_DATA_BYTES / 1024
+                );
+            }
             let data = args
                 .data
                 .map(|raw| serde_json::from_str(&raw))
@@ -407,13 +423,14 @@ fn emit_all(json: bool, resp: &impl output::ServerJson, items: &[AdminMemoryEntr
                     e.updated_at.get(..10).unwrap_or(&e.updated_at).to_string(),
                     format!("v{}", e.version),
                     s.reads.to_string(),
+                    s.listings.to_string(),
                     e.summary.clone(),
                 ]
             })
             .collect();
         output::print_table(
             &[
-                "SCOPE", "SCOPE ID", "KEY", "UPDATED", "VERSION", "READS", "SUMMARY",
+                "SCOPE", "SCOPE ID", "KEY", "UPDATED", "VERSION", "READS", "LISTED", "SUMMARY",
             ],
             &rows,
         );

@@ -2,17 +2,19 @@
 //! declares `memory.preload`, and the note a resumed turn carries of what
 //! changed since: one summary line per entry, never a body.
 //!
-//! Only the Loop's own scope is preloaded.
+//! A pattern reads the Loop's own scope unless it names a shared one; see
+//! [`preload_scope`].
 
 use std::fmt::Write as _;
 
 use chrono::{DateTime, Utc};
 
-use super::models::{ChangedSince, MemoryEntryRow, decode_scope};
+use super::models::{ChangedSince, MemoryEntryRow, ScopeRef, decode_scope};
 use super::operations::Memories;
-use crate::scope_reach::loop_scope;
+use crate::scope_reach::scope_ref;
 use crate::task::models::Task;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::memory::preload_scope;
 
 /// Most entries the index lists, so a broad prefix cannot flood the prompt.
 const MAX_PRELOAD_ENTRIES: usize = 100;
@@ -34,6 +36,8 @@ pub async fn preload_index(
             tracing::warn!(task_id = %task.task_id, error = %e, "memory preload failed");
         })
         .ok()?;
+    let shown = &rows[..rows.len().min(MAX_PRELOAD_ENTRIES)];
+    super::service::record_listings(memories, &task.task_id, shown).await;
     render(INDEX_HEADER, &rows)
 }
 
@@ -102,22 +106,45 @@ async fn matching(
     changed: Option<ChangedSince>,
     reader: &ScopeContext,
 ) -> Result<Vec<MemoryEntryRow>, sqlx::Error> {
-    let Some(scope) = loop_scope(task).filter(|_| !task.memory_preload.is_empty()) else {
-        return Ok(Vec::new());
-    };
-    let (keys, prefixes) = split_patterns(&task.memory_preload);
-    let rows = memories
-        .store
-        .preload(
-            &[scope],
-            &keys,
-            &prefixes,
-            changed,
-            (MAX_PRELOAD_ENTRIES + 1) as i64,
-            &reader.clearance,
-        )
-        .await?;
+    let mut rows = Vec::new();
+    for (scope, patterns) in by_scope(task, reader) {
+        let (keys, prefixes) = split_patterns(&patterns);
+        rows.extend(
+            memories
+                .store
+                .preload(
+                    &[scope],
+                    &keys,
+                    &prefixes,
+                    changed.clone(),
+                    (MAX_PRELOAD_ENTRIES + 1) as i64,
+                    &reader.clearance,
+                )
+                .await?,
+        );
+    }
+    rows.sort_by(|a, b| b.updated_at.cmp(&a.updated_at).then(a.key.cmp(&b.key)));
+    rows.truncate(MAX_PRELOAD_ENTRIES + 1);
     Ok(super::service::cleared(reader, rows))
+}
+
+/// `task.memory_preload` grouped by the scope each pattern reads, as
+/// [`preload_scope`] parses it, without the scopes the Task lacks.
+fn by_scope(task: &Task, reader: &ScopeContext) -> Vec<(ScopeRef, Vec<String>)> {
+    let mut groups: Vec<(ScopeRef, Vec<String>)> = Vec::new();
+    for pattern in &task.memory_preload {
+        let Some((scope, within)) = preload_scope(pattern) else {
+            continue;
+        };
+        let Ok(scope_ref) = scope_ref(reader, task, Some(scope), "memory") else {
+            continue;
+        };
+        match groups.iter_mut().find(|(s, _)| s.scope == scope) {
+            Some((_, patterns)) => patterns.push(within.to_string()),
+            None => groups.push((scope_ref, vec![within.to_string()])),
+        }
+    }
+    groups
 }
 
 /// `key*` patterns become prefixes; the rest are exact keys.
@@ -134,11 +161,12 @@ fn split_patterns(patterns: &[String]) -> (Vec<String>, Vec<String>) {
 }
 
 const INDEX_HEADER: &str = "## Preloaded memory\n\nPreloaded by this loop's LOOP.md. \
-     Read an entry with `moat memory get <key>` and check its citations before acting on it.\n\n";
+     Read an entry with `moat memory get <key> --scope <scope>` and check its citations before \
+     acting on it.\n\n";
 
 const CHANGES_HEADER: &str = "## Memory updated since your last turn\n\nEntries this \
      loop's LOOP.md preloads that another Task wrote since your last turn. Read one with \
-     `moat memory get <key>` before relying on what you knew of it.\n\n";
+     `moat memory get <key> --scope <scope>` before relying on what you knew of it.\n\n";
 
 fn render(header: &str, rows: &[MemoryEntryRow]) -> Option<String> {
     if rows.is_empty() {
@@ -159,7 +187,7 @@ fn render(header: &str, rows: &[MemoryEntryRow]) -> Option<String> {
         let _ = writeln!(
             out,
             "\nMore entries match than the {MAX_PRELOAD_ENTRIES} newest listed here; \
-             run `moat memory list --prefix <prefix>` for the rest."
+             run `moat memory list --prefix <prefix> --scope <scope>` for the rest."
         );
     }
     Some(out)

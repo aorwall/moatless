@@ -126,6 +126,9 @@ pub trait MemoryDao: Send + Sync {
     /// or deleted.
     /// Answers how many rows went.
     async fn sweep(&self, closed_for: Duration, limit: i64) -> Result<u64, sqlx::Error>;
+    /// Record that `task_id` saw each entry's summary in a listing.
+    async fn record_listings(&self, task_id: &str, entry_ids: &[String])
+    -> Result<(), sqlx::Error>;
     /// Record that `task_id` read each `(entry_id, version)`.
     async fn record_reads(&self, task_id: &str, reads: &[(String, i32)])
     -> Result<(), sqlx::Error>;
@@ -483,11 +486,15 @@ impl MemoryDao for PgMemoryDao {
     ) -> Result<Vec<AdminMemoryRow>, sqlx::Error> {
         let label = label_filter("e.", 8);
         let sql = format!(
-            "SELECT {}, COALESCE(r.reads, 0) AS reads, r.last_read_at \
+            "SELECT {}, COALESCE(r.reads, 0) AS reads, r.last_read_at, \
+                 COALESCE(l.listings, 0) AS listings, l.last_listed_at \
              FROM memory_entries e \
              LEFT JOIN LATERAL ( \
                  SELECT count(*) AS reads, max(mr.read_at) AS last_read_at \
                  FROM memory_reads mr WHERE mr.entry_id = e.entry_id) r ON true \
+             LEFT JOIN LATERAL ( \
+                 SELECT count(*) AS listings, max(ml.listed_at) AS last_listed_at \
+                 FROM memory_listings ml WHERE ml.entry_id = e.entry_id) l ON true \
              WHERE (e.expires_at IS NULL OR e.expires_at > now()) AND {} \
              AND ($1::text IS NULL OR e.scope_kind = $1) \
              AND ($2::text IS NULL OR e.scope_id = $2) \
@@ -575,6 +582,23 @@ impl MemoryDao for PgMemoryDao {
             .bind(clearance.sealed_profile())
             .fetch_all(&self.0)
             .await
+    }
+
+    async fn record_listings(
+        &self,
+        task_id: &str,
+        entry_ids: &[String],
+    ) -> Result<(), sqlx::Error> {
+        sqlx::query(
+            r#"INSERT INTO memory_listings (entry_id, task_id)
+               SELECT l.entry_id, $1 FROM unnest($2::text[]) AS l(entry_id)
+               ON CONFLICT (entry_id, task_id) DO UPDATE SET listed_at = now()"#,
+        )
+        .bind(task_id)
+        .bind(entry_ids)
+        .execute(&self.0)
+        .await?;
+        Ok(())
     }
 
     async fn record_reads(

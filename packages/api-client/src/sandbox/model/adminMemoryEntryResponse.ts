@@ -12,7 +12,11 @@ import type { MemoryEntryResponse } from './memoryEntryResponse';
  */
 export type AdminMemoryEntryResponse = MemoryEntryResponse & ({
   /** @nullable */
+  lastListedAt?: string | null;
+  /** @nullable */
   lastReadAt?: string | null;
+  /** Tasks that saw the summary in `list`, `search` or a preload index. */
+  listings?: number;
   /** Reads Tasks recorded through `get`, across every version. */
   reads: number;
   /**

@@ -653,6 +653,8 @@ async fn the_admin_listing_names_each_entrys_scope_id_and_reads() {
             entry: row("fp:1", MemoryScope::Loop, "loop-9"),
             reads: 4,
             last_read_at: None,
+            listings: 2,
+            last_listed_at: None,
         }])
     });
     let items = list_all(
@@ -692,4 +694,35 @@ async fn a_summary_that_repeats_its_key_is_a_bad_request() {
     )
     .await;
     assert!(matches!(result, Err(MemoryError::BadRequest(_))));
+}
+
+#[tokio::test]
+async fn a_search_records_that_the_task_saw_each_summary() {
+    let mut store = MockMemoryDao::new();
+    store.expect_search().returning(|_, _, _, _| {
+        Ok(vec![
+            row("ci:flaky", MemoryScope::Loop, "loop-1"),
+            row("ci:slow", MemoryScope::Loop, "loop-1"),
+        ])
+    });
+    store
+        .expect_record_listings()
+        .withf(|task_id, ids| task_id == "task-1" && ids.len() == 2)
+        .times(1)
+        .returning(|_, _| Err(sqlx::Error::PoolTimedOut));
+    let found = search(
+        &tasks(),
+        &memories(store),
+        &ctx("user-1"),
+        "task-1",
+        "flaky",
+        None,
+        None,
+    )
+    .await;
+    assert_eq!(
+        found.map(|v| v.len()).ok(),
+        Some(2),
+        "a failed record still answers"
+    );
 }

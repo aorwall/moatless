@@ -9476,11 +9476,22 @@
               "reads"
             ],
             "properties": {
+              "lastListedAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
               "lastReadAt": {
                 "type": [
                   "string",
                   "null"
                 ]
+              },
+              "listings": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Tasks that saw the summary in `list`, `search` or a preload index."
               },
               "reads": {
                 "type": "integer",

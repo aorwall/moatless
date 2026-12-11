@@ -75,7 +75,7 @@ moat memory get ci:flaky-e2e
 
 A memory scope says who shares an entry: `task`, `loop`, `workspace`, `repository`, `user` or `global`. Without `--scope`, a command reaches the task's Loop, or the task itself when it has no Loop. A command that names a scope reaches that scope only. Writing `workspace` or `repository` memory needs write access to it, and `global` needs an admin.
 
-A task's prompt lists entry summaries only for keys named under `memory.preload` in its Loop's `LOOP.md`, and `preload` reads only the Loop's own `loop` scope. Triage preloads `triage:runs`. Anything in another scope has to be fetched with `moat memory get --scope <scope>`.
+A task's prompt lists entry summaries only for keys named under `memory.preload` in its Loop's `LOOP.md`, and a pattern reads the Loop's own `loop` scope unless it starts `@workspace:` or `@repository:`. `user`, `task` and `global` are never preloaded. Triage preloads `triage:runs`. Anything else has to be fetched with `moat memory get --scope <scope>`.
 
 ### Working with shared entries
 

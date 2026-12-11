@@ -306,8 +306,10 @@ commits, PRs, issues and docs already remember their own contents.
 
 Every command reaches one scope: this task's Loop, else this task, unless
 `--scope workspace|repository|user|global|task|loop` names another. Pass the
-same `--scope` to read an entry back. A Loop's `memory.preload` reads only its
-`loop` scope. Entries expire after 28 days unless verified, updated or written
+same `--scope` to read an entry back. Before a design decision, run
+`moat memory search \"<words>\" --scope repository`, and `--scope workspace`,
+for one made earlier. A Loop's `memory.preload` reads its `loop` scope, and
+`@workspace:` or `@repository:` patterns those scopes. Entries expire after 28 days unless verified, updated or written
 with `--no-expiry`. Memory can be wrong or stale: check an entry's citations
 before you act on it.";
 

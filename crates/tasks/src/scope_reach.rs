@@ -76,8 +76,8 @@ pub fn scope_ref(
         })
 }
 
-/// The Loop scope of `task`, which a Loop's `memory.preload` reads.
-pub fn loop_scope(task: &Task) -> Option<ScopeRef> {
+/// The Loop scope of `task`.
+fn loop_scope(task: &Task) -> Option<ScopeRef> {
     task.loop_id
         .as_deref()
         .filter(|id| !id.is_empty())

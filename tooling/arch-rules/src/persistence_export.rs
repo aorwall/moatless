@@ -413,6 +413,7 @@ pub const CONCERNS: &[Concern] = &[
         tables: &[
             "memory_entries",
             "memory_events",
+            "memory_listings",
             "memory_reads",
             "memory_seen",
         ],

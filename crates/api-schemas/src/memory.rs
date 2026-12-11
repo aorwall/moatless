@@ -203,6 +203,11 @@ pub struct AdminMemoryEntryResponse {
     pub reads: i64,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub last_read_at: Option<String>,
+    /// Tasks that saw the summary in `list`, `search` or a preload index.
+    #[serde(default)]
+    pub listings: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_listed_at: Option<String>,
     #[serde(flatten)]
     pub entry: MemoryEntryResponse,
 }

@@ -190,8 +190,8 @@ async fn a_task_preloading_nothing_reads_nothing() {
     assert!(read.note.is_none() && read.read_at.is_none());
 }
 
-/// No `expect_preload`: only a Loop's own scope is preloaded, so a Task
-/// without a Loop reads nothing however many patterns it carries.
+/// No `expect_preload`: a pattern naming no scope reads the Loop's, so a
+/// Task without a Loop reads nothing for it.
 #[tokio::test]
 async fn a_task_without_a_loop_preloads_nothing() {
     let mut task = preloading_task();
@@ -201,4 +201,48 @@ async fn a_task_without_a_loop_preloads_nothing() {
             .await
             .is_none()
     );
+}
+
+#[tokio::test]
+async fn a_shared_scope_pattern_reads_that_scope_and_the_newest_come_first() {
+    let mut task = preloading_task();
+    task.workspace_id = Some("ws-1".to_string());
+    task.memory_preload = vec![
+        "triage:*".to_string(),
+        "@workspace:conventions:*".to_string(),
+    ];
+    let mut store = MockMemoryDao::new();
+    store
+        .expect_preload()
+        .withf(|scopes, _, prefixes, _, _, _| {
+            scopes[0].scope == MemoryScope::Loop && prefixes == ["triage:"]
+        })
+        .returning(|_, _, _, _, _, _| Ok(vec![row("triage:SP-1", "loop", false)]));
+    store
+        .expect_preload()
+        .withf(|scopes, _, prefixes, _, _, _| {
+            scopes
+                == [ScopeRef {
+                    scope: MemoryScope::Workspace,
+                    id: "ws-1".to_string(),
+                }]
+                && prefixes == ["conventions:"]
+        })
+        .returning(|_, _, _, _, _, _| {
+            let mut newer = row("conventions:naming", "workspace", false);
+            newer.updated_at += chrono::Duration::days(1);
+            Ok(vec![newer])
+        });
+    store
+        .expect_record_listings()
+        .withf(|task_id, ids| task_id == "task-1" && ids.len() == 2)
+        .times(1)
+        .returning(|_, _| Ok(()));
+
+    let index = preload_index(&memories(store), &task, &reader())
+        .await
+        .unwrap_or_default();
+    let workspace = index.find("conventions:naming (workspace");
+    let own = index.find("triage:SP-1 (loop");
+    assert!(workspace.is_some() && workspace < own, "{index}");
 }

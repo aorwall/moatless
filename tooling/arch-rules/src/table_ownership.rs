@@ -31,6 +31,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("loops", "moatless-loops"),
     ("memory_entries", "moatless-tasks"),
     ("memory_events", "moatless-tasks"),
+    ("memory_listings", "moatless-tasks"),
     ("memory_reads", "moatless-tasks"),
     ("memory_seen", "moatless-tasks"),
     ("oidc_identities", "moatless-identity"),

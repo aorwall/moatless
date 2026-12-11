@@ -547,6 +547,11 @@ async fn the_admin_listing_spans_scopes_and_counts_reads(pool: PgPool) {
     let reads = [(in_loop.entry_id.clone(), 1)];
     dao.record_reads("task-1", &reads).await.expect("read");
     dao.record_reads("task-2", &reads).await.expect("read");
+    let listed = [in_loop.entry_id.clone()];
+    dao.record_listings("task-1", &listed).await.expect("list");
+    dao.record_listings("task-1", &listed)
+        .await
+        .expect("list again");
 
     let everything = AdminListFilter {
         list: ListFilter {
@@ -559,12 +564,12 @@ async fn the_admin_listing_spans_scopes_and_counts_reads(pool: PgPool) {
         .list_all(&everything, &Clearance::Unnarrowed)
         .await
         .expect("list all");
-    let mut seen: Vec<(&str, i64)> = all
+    let mut seen: Vec<(&str, i64, i64)> = all
         .iter()
-        .map(|r| (r.entry.scope_id.as_str(), r.reads))
+        .map(|r| (r.entry.scope_id.as_str(), r.reads, r.listings))
         .collect();
     seen.sort_unstable();
-    assert_eq!(seen, vec![("loop-1", 2), ("ws-1", 0)]);
+    assert_eq!(seen, vec![("loop-1", 2, 1), ("ws-1", 0, 0)]);
 
     let one_loop = AdminListFilter {
         scope: Some(MemoryScope::Loop),

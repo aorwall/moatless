@@ -156,7 +156,8 @@ pub struct LoopFrontmatter {
 #[serde(rename_all = "camelCase")]
 pub struct LoopMemory {
     /// Keys, or `prefix*` patterns, whose one-line summaries each spawned
-    /// task's system prompt lists. Bodies are read with `moat memory get`.
+    /// task's system prompt lists; see [`moatless_types::memory::preload_scope`]
+    /// for the `@workspace:` and `@repository:` forms.
     #[serde(default)]
     pub preload: Vec<String>,
 }

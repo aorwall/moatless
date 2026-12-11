@@ -46,11 +46,38 @@ pub fn is_valid_key(key: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, ':' | '.' | '_' | '/' | '-'))
 }
 
-/// Why a LOOP.md `memory.preload` pattern is unusable, if it is: an exact key,
-/// or a key prefix ending in `*`. A bare `*` is refused because it would
-/// preload every visible entry.
+/// The scope a `memory.preload` pattern reads, and its key pattern there.
+///
+/// `@workspace:<pattern>` and `@repository:<pattern>` name a shared scope,
+/// anything else is the Loop's own. `None` for an `@` naming any other
+/// scope: `user`, `task` and `global` are never preloaded, deliberately, as
+/// a preload puts their text in a prompt nobody asked for it in.
+pub fn preload_scope(pattern: &str) -> Option<(MemoryScope, &str)> {
+    let Some(scoped) = pattern.strip_prefix('@') else {
+        return Some((MemoryScope::Loop, pattern));
+    };
+    let (scope, rest) = scoped.split_once(':')?;
+    match scope.parse().ok()? {
+        scope @ (MemoryScope::Loop | MemoryScope::Workspace | MemoryScope::Repository) => {
+            Some((scope, rest))
+        }
+        _ => None,
+    }
+}
+
+/// Why a LOOP.md `memory.preload` pattern is unusable, if it is.
+///
+/// A pattern is an exact key or a key prefix ending in `*`, optionally under
+/// a [`preload_scope`]. A bare `*` is refused because it would preload every
+/// visible entry.
 pub fn preload_pattern_error(pattern: &str) -> Option<String> {
-    let key = pattern.strip_suffix('*').unwrap_or(pattern);
+    let Some((_, within)) = preload_scope(pattern) else {
+        return Some(format!(
+            "memory.preload pattern {pattern:?} may name only `@workspace:`, `@repository:` \
+             or `@loop:`"
+        ));
+    };
+    let key = within.strip_suffix('*').unwrap_or(within);
     (!is_valid_key(key)).then(|| {
         format!(
             "memory.preload pattern {pattern:?} must be a key or a key prefix ending in `*`: \
@@ -88,5 +115,21 @@ mod tests {
         assert!(preload_pattern_error("*").is_some());
         assert!(preload_pattern_error("").is_some());
         assert!(preload_pattern_error("bad key*").is_some());
+    }
+
+    #[test]
+    fn a_preload_pattern_may_name_a_shared_scope_but_not_a_private_one() {
+        assert_eq!(
+            preload_scope("@repository:deploy:*"),
+            Some((MemoryScope::Repository, "deploy:*"))
+        );
+        assert_eq!(
+            preload_scope("ci:flaky"),
+            Some((MemoryScope::Loop, "ci:flaky"))
+        );
+        assert!(preload_pattern_error("@workspace:conventions:*").is_none());
+        assert!(preload_pattern_error("@global:x").is_some());
+        assert!(preload_pattern_error("@user:x").is_some());
+        assert!(preload_pattern_error("@workspace:*").is_some());
     }
 }

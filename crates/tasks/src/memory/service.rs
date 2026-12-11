@@ -285,6 +285,7 @@ pub async fn list(
         .list(&scopes, &filter, &ctx.clearance)
         .await?;
     let rows = cleared(ctx, rows);
+    record_listings(memories, task_id, &rows).await;
     Ok(rows.iter().map(summary_response).collect())
 }
 
@@ -377,7 +378,20 @@ pub async fn search(
             .search(&scopes, query, limit, &ctx.clearance)
             .await?,
     );
+    record_listings(memories, task_id, &rows).await;
     Ok(rows.iter().map(summary_response).collect())
+}
+
+/// Record that `task_id` saw `rows`' summaries. A failure is logged: it must
+/// not cost the agent the listing.
+pub(crate) async fn record_listings(memories: &Memories, task_id: &str, rows: &[MemoryEntryRow]) {
+    if rows.is_empty() {
+        return;
+    }
+    let ids: Vec<String> = rows.iter().map(|r| r.entry_id.clone()).collect();
+    if let Err(e) = memories.store.record_listings(task_id, &ids).await {
+        tracing::warn!(error = %e, task_id, "Failed to record memory listings");
+    }
 }
 
 /// The entry `key` names for a write, after the write access check.
@@ -691,6 +705,8 @@ fn admin_entry_response(row: &AdminMemoryRow) -> AdminMemoryEntryResponse {
         scope_id: row.entry.scope_id.clone(),
         reads: row.reads,
         last_read_at: row.last_read_at.map(rfc3339),
+        listings: row.listings,
+        last_listed_at: row.last_listed_at.map(rfc3339),
         entry: entry_response(&row.entry),
     }
 }
