@@ -12,7 +12,7 @@ use moatless_types::activity::{
     AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome,
     TaskRequested,
 };
-use moatless_types::task::{ExternalOrigin, TaskStatus};
+use moatless_types::task::{ExternalOrigin, Task, TaskStatus};
 use uuid::Uuid;
 
 use super::dao::{self, HeldRow, RequestRow};
@@ -45,6 +45,10 @@ pub struct Approving {
     pub workspace: String,
     /// The created Task's first message: the request, as data.
     pub first_message: String,
+    /// The requesting Task's agent profile and model, which the created Task
+    /// runs with: task creation refuses a Task that names no profile.
+    pub agent_profile: String,
+    pub model: Option<String>,
 }
 
 /// What a person does with a held answer.
@@ -119,7 +123,7 @@ impl TaskRequests {
         requester_task_id: &str,
         request_id: Uuid,
     ) -> Result<Approving, TaskRequestError> {
-        let row = self
+        let (requester, row) = self
             .readable_request(viewer, requester_task_id, request_id)
             .await?;
         if !dao::claim(&self.db, request_id).await? {
@@ -130,6 +134,8 @@ impl TaskRequests {
             requester_task_id: row.requester_task_id.clone(),
             workspace: row.workspace.clone(),
             first_message: first_message(&row),
+            agent_profile: requester.agent_profile.as_str().to_string(),
+            model: requester.model,
         })
     }
 
@@ -200,7 +206,7 @@ impl TaskRequests {
         requester_task_id: &str,
         request_id: Uuid,
     ) -> Result<(), TaskRequestError> {
-        let row = self
+        let (_, row) = self
             .readable_request(viewer, requester_task_id, request_id)
             .await?;
         let answered = TaskRequestAnswered {
@@ -388,20 +394,22 @@ impl TaskRequests {
         viewer: &ScopeContext,
         requester_task_id: &str,
         request_id: Uuid,
-    ) -> Result<RequestRow, TaskRequestError> {
+    ) -> Result<(Task, RequestRow), TaskRequestError> {
         if matches!(viewer.clearance, Clearance::Sandbox(_)) {
             return Err(TaskRequestError::Forbidden(
                 "Only a person can answer a task request.".to_string(),
             ));
         }
-        self.tasks
+        let requester = self
+            .tasks
             .find_by_id(requester_task_id, viewer)
             .await?
             .ok_or_else(|| TaskRequestError::TaskNotFound(requester_task_id.to_string()))?;
-        dao::find(&self.db, request_id)
+        let row = dao::find(&self.db, request_id)
             .await?
             .filter(|row| row.requester_task_id == requester_task_id)
-            .ok_or_else(|| TaskRequestError::NotFound(request_id.to_string()))
+            .ok_or_else(|| TaskRequestError::NotFound(request_id.to_string()))?;
+        Ok((requester, row))
     }
 
     async fn writable_task(
