@@ -588,3 +588,137 @@ async fn the_admin_listing_spans_scopes_and_counts_reads(pool: PgPool) {
         .expect("offset");
     assert!(none.is_empty());
 }
+
+#[sqlx::test]
+async fn an_unchanged_put_renews_the_expiry_and_keeps_the_version(pool: PgPool) {
+    let dao = PgMemoryDao(pool.clone());
+    let mut put = entry("status", Some("s"), Some("same"));
+    put.ttl = TtlChange::Set(60);
+    let first = written(&dao, &put).await;
+    sqlx::query("UPDATE memory_entries SET expires_at = now() + interval '1 second'")
+        .execute(&pool)
+        .await
+        .expect("age");
+
+    let again = written(&dao, &put).await;
+    assert_eq!(again.version, 1);
+    assert_eq!(again.updated_at, first.updated_at);
+    assert!(again.expires_at > first.expires_at, "the expiry is renewed");
+    assert_eq!(dao.log(&first.entry_id, 10).await.expect("log").len(), 1);
+
+    let mut longer = put.clone();
+    longer.ttl = TtlChange::Set(120);
+    assert_eq!(
+        written(&dao, &longer).await.version,
+        2,
+        "a new TTL is a change"
+    );
+}
+
+/// A claim marker as `writable_entry_or_create` makes one: summary = key.
+async fn claimed_marker(dao: &PgMemoryDao, key: &str) -> MemoryEntryRow {
+    let row = written(dao, &entry(key, Some(key), None)).await;
+    let claimed = dao
+        .claim(&row.entry_id, 3600, &writer("task-1"))
+        .await
+        .expect("claim");
+    assert!(matches!(claimed, Some(ClaimOutcome::Claimed(_))));
+    row
+}
+
+#[sqlx::test]
+async fn releasing_an_empty_claim_marker_deletes_it(pool: PgPool) {
+    seed_bare_task(&pool, "task-1", "open").await;
+    let dao = PgMemoryDao(pool);
+    let empty = claimed_marker(&dao, "ticket:SP-1").await;
+    let filled = claimed_marker(&dao, "ticket:SP-2").await;
+    dao.append(&filled.entry_id, "picked up", &writer("task-1"))
+        .await
+        .expect("append");
+
+    for row in [&empty, &filled] {
+        assert!(
+            dao.release(&row.entry_id, &writer("task-1"))
+                .await
+                .expect("release")
+        );
+    }
+    assert!(
+        dao.find(&[loop_scope()], "ticket:SP-1")
+            .await
+            .expect("find")
+            .is_empty()
+    );
+    assert_eq!(
+        dao.find(&[loop_scope()], "ticket:SP-2")
+            .await
+            .expect("find")
+            .len(),
+        1,
+        "an appended marker holds a record"
+    );
+}
+
+#[sqlx::test]
+async fn the_sweep_deletes_only_rows_nothing_reads(pool: PgPool) {
+    seed_bare_task(&pool, "task-1", "open").await;
+    seed_bare_task(&pool, "task-old", "closed").await;
+    seed_bare_task(&pool, "task-recent", "closed").await;
+    sqlx::query(
+        "UPDATE tasks SET closed_at = now() - CASE task_id \
+             WHEN 'task-old' THEN interval '8 days' ELSE interval '1 day' END \
+         WHERE status = 'closed'",
+    )
+    .execute(&pool)
+    .await
+    .expect("close");
+    let dao = PgMemoryDao(pool.clone());
+
+    written(&dao, &entry("expired", Some("s"), None)).await;
+    written(&dao, &entry("kept", Some("s"), None)).await;
+    let marker = claimed_marker(&dao, "ticket:SP-1").await;
+    for task_id in ["task-old", "task-recent", "task-deleted"] {
+        let mut own = entry("scratch", Some("s"), None);
+        own.scope = ScopeRef {
+            scope: MemoryScope::Task,
+            id: task_id.to_string(),
+        };
+        written(&dao, &own).await;
+        dao.stage_seen(task_id, None).await.expect("stage");
+    }
+    sqlx::query(
+        "UPDATE memory_entries SET expires_at = now() - interval '1 second' WHERE key = 'expired'",
+    )
+    .execute(&pool)
+    .await
+    .expect("expire");
+    sqlx::query("UPDATE memory_entries SET claim_expires_at = now() WHERE entry_id = $1")
+        .bind(&marker.entry_id)
+        .execute(&pool)
+        .await
+        .expect("lapse claim");
+
+    let deleted = dao
+        .sweep(std::time::Duration::from_hours(7 * 24), 100)
+        .await
+        .expect("sweep");
+
+    assert_eq!(deleted, 6, "task-deleted has no tasks row");
+    let keys: Vec<(String, String)> =
+        sqlx::query_as("SELECT key, scope_id FROM memory_entries ORDER BY key, scope_id")
+            .fetch_all(&pool)
+            .await
+            .expect("keys");
+    assert_eq!(
+        keys,
+        vec![
+            ("kept".to_string(), "loop-1".to_string()),
+            ("scratch".to_string(), "task-recent".to_string()),
+        ]
+    );
+    let seen: Vec<String> = sqlx::query_scalar("SELECT task_id FROM memory_seen")
+        .fetch_all(&pool)
+        .await
+        .expect("seen");
+    assert_eq!(seen, vec!["task-recent".to_string()]);
+}

@@ -563,6 +563,16 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_handler::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
     );
 
+    // Optional for the same reason as task retention below.
+    supervisor.supervise(
+        "memory-sweep",
+        Criticality::Optional,
+        moatless_tasks::memory::sweep::spawn_memory_sweep(
+            app_state.memories.clone(),
+            cancel.clone(),
+        ),
+    );
+
     // Optional: a stalled sweep keeps closed tasks longer and changes no answer.
     if app_state.config.sandbox.task_retention_days > 0 {
         supervisor.supervise(

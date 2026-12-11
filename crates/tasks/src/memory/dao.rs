@@ -1,6 +1,8 @@
 //! Memory DAO — queries for `memory_entries`, `memory_events` and
 //! `memory_reads`.
 
+use std::time::Duration;
+
 use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use moatless_core::db::access_control::label_filter;
@@ -41,6 +43,28 @@ macro_rules! visible {
     () => {
         "(e.scope_kind, e.scope_id) IN (SELECT * FROM unnest($1::text[], $2::text[])) \
          AND (e.expires_at IS NULL OR e.expires_at > now())"
+    };
+}
+
+/// Whether the put bound as in `update_existing` leaves every field of the
+/// row as it is, its TTL included.
+macro_rules! unchanged_sql {
+    () => {
+        "(COALESCE($2::text, summary), COALESCE($3::text, body), COALESCE($4::jsonb, data), \
+          COALESCE($5::text[], tags), COALESCE($6::text[], citations), \
+          COALESCE($8::bigint, stale_after_seconds), $7::bigint) \
+         IS NOT DISTINCT FROM \
+         (summary, body, data, tags, citations, stale_after_seconds, ttl_seconds)"
+    };
+}
+
+/// An entry a claim created that still holds nothing: no put has given it
+/// a body, data or its own summary, and no task appended to it.
+macro_rules! empty_claim_marker {
+    () => {
+        "e.version = 1 AND e.body = '' AND e.data IS NULL AND e.summary = left(e.key, 160) \
+         AND NOT EXISTS (SELECT 1 FROM memory_events ev \
+                         WHERE ev.entry_id = e.entry_id AND ev.op = 'append')"
     };
 }
 
@@ -96,6 +120,12 @@ pub trait MemoryDao: Send + Sync {
         limit: i64,
         clearance: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
+    /// Delete up to `limit` rows of each kind nothing reads any more: expired
+    /// entries, claim markers whose claim ended holding nothing, and the
+    /// `task` scope and `memory_seen` rows of Tasks closed `closed_for` ago
+    /// or deleted.
+    /// Answers how many rows went.
+    async fn sweep(&self, closed_for: Duration, limit: i64) -> Result<u64, sqlx::Error>;
     /// Record that `task_id` read each `(entry_id, version)`.
     async fn record_reads(&self, task_id: &str, reads: &[(String, i32)])
     -> Result<(), sqlx::Error>;
@@ -251,16 +281,30 @@ async fn insert_new(
     .await
 }
 
-/// Answers false, writing nothing, when [`StoredLabel::narrowed`] refuses
-/// the write's label over the entry's.
+/// What [`update_existing`] did.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Updated {
+    /// [`StoredLabel::narrowed`] refused the write's label over the entry's.
+    ///
+    /// [`StoredLabel::narrowed`]: crate::record_access::StoredLabel::narrowed
+    Refused,
+    /// Every field the put names already held its value: only the expiry
+    /// was renewed, and the version, `updated_*` and history stay.
+    Unchanged,
+    Changed,
+}
+
+/// Write `entry` over the locked row `entry_id`.
 ///
-/// [`StoredLabel::narrowed`]: crate::record_access::StoredLabel::narrowed
+/// An unchanged put keeps its version deliberately rather than bumping it:
+/// a Loop that re-puts the same status every few seconds otherwise grows
+/// the history without end and marks the entry changed for every preload.
 async fn update_existing(
     conn: &mut PgConnection,
     entry: &PutEntry,
     entry_id: &str,
     current_ttl: Option<i64>,
-) -> Result<bool, sqlx::Error> {
+) -> Result<Updated, sqlx::Error> {
     let ttl = match entry.ttl {
         TtlChange::Keep => current_ttl,
         TtlChange::Set(seconds) => Some(seconds),
@@ -268,8 +312,10 @@ async fn update_existing(
     };
     let narrowed = narrowed_sql("", "$12::text", "$13::text");
     let narrowable = narrowable_sql("", "$13::text");
-    let updated = sqlx::query(AssertSqlSafe(format!(
-        r#"UPDATE memory_entries SET
+    let changed = format!("NOT ({})", unchanged_sql!());
+    let updated: Option<bool> = sqlx::query_scalar(AssertSqlSafe(format!(
+        r#"WITH old AS (SELECT {changed} AS changed FROM memory_entries WHERE entry_id = $1)
+           UPDATE memory_entries SET
                summary = COALESCE($2, summary),
                body = COALESCE($3, body),
                data = COALESCE($4, data),
@@ -278,13 +324,15 @@ async fn update_existing(
                ttl_seconds = $7,
                expires_at = now() + ($7::double precision * interval '1 second'),
                stale_after_seconds = COALESCE($8, stale_after_seconds),
-               version = version + 1,
-               updated_by_task_id = $9,
-               updated_by_loop_id = $10,
-               updated_by_user_id = $11,
+               version = version + CASE WHEN old.changed THEN 1 ELSE 0 END,
+               updated_by_task_id = CASE WHEN old.changed THEN $9 ELSE updated_by_task_id END,
+               updated_by_loop_id = CASE WHEN old.changed THEN $10 ELSE updated_by_loop_id END,
+               updated_by_user_id = CASE WHEN old.changed THEN $11 ELSE updated_by_user_id END,
                {narrowed},
-               updated_at = now()
-           WHERE entry_id = $1 AND {narrowable}"#
+               updated_at = CASE WHEN old.changed THEN now() ELSE updated_at END
+           FROM old
+           WHERE entry_id = $1 AND {narrowable}
+           RETURNING old.changed"#
     )))
     .bind(entry_id)
     .bind(&entry.summary)
@@ -299,9 +347,13 @@ async fn update_existing(
     .bind(&entry.writer.user_id)
     .bind(&entry.writer.label.writer_task_id)
     .bind(&entry.writer.label.sealed_profile)
-    .execute(conn)
+    .fetch_optional(conn)
     .await?;
-    Ok(updated.rows_affected() > 0)
+    Ok(match updated {
+        None => Updated::Refused,
+        Some(false) => Updated::Unchanged,
+        Some(true) => Updated::Changed,
+    })
 }
 
 #[async_trait]
@@ -328,8 +380,16 @@ impl MemoryDao for PgMemoryDao {
                         current: Some(version),
                     });
                 }
-                if !update_existing(&mut tx, entry, &entry_id, current_ttl).await? {
-                    return Ok(PutOutcome::SealedElsewhere);
+                match update_existing(&mut tx, entry, &entry_id, current_ttl).await? {
+                    Updated::Refused => return Ok(PutOutcome::SealedElsewhere),
+                    Updated::Unchanged => {
+                        let row = fetch_entry(&mut tx, &entry_id)
+                            .await?
+                            .ok_or(sqlx::Error::RowNotFound)?;
+                        tx.commit().await?;
+                        return Ok(PutOutcome::Written(Box::new(row)));
+                    }
+                    Updated::Changed => {}
                 }
                 entry_id
             } else {
@@ -654,8 +714,54 @@ impl MemoryDao for PgMemoryDao {
             return Ok(false);
         };
         insert_event(&mut tx, entry_id, MemoryOp::Release, version, None, writer).await?;
+        sqlx::query(concat!(
+            "DELETE FROM memory_entries e WHERE e.entry_id = $1 AND ",
+            empty_claim_marker!()
+        ))
+        .bind(entry_id)
+        .execute(&mut *tx)
+        .await?;
         tx.commit().await?;
         Ok(true)
+    }
+
+    async fn sweep(&self, closed_for: Duration, limit: i64) -> Result<u64, sqlx::Error> {
+        let mut deleted = 0;
+        for sql in [
+            "DELETE FROM memory_entries WHERE entry_id IN ( \
+                 SELECT entry_id FROM memory_entries \
+                 WHERE expires_at <= now() LIMIT $1)",
+            // The predicate is repeated on the target row: a `DELETE` that
+            // waits on a concurrent re-claim re-checks only its own `WHERE`,
+            // so with the test in the subquery alone it deletes the new claim.
+            concat!(
+                "DELETE FROM memory_entries e WHERE e.claim_expires_at <= now() AND ",
+                empty_claim_marker!(),
+                " AND e.entry_id IN (SELECT e.entry_id FROM memory_entries e \
+                     WHERE e.claim_expires_at <= now() AND ",
+                empty_claim_marker!(),
+                " LIMIT $1)"
+            ),
+            // A Task deleted outright, or by retention, has no row to join.
+            "DELETE FROM memory_entries WHERE entry_id IN ( \
+                 SELECT e.entry_id FROM memory_entries e LEFT JOIN tasks t ON t.task_id = e.scope_id \
+                 WHERE e.scope_kind = 'task' AND (t.task_id IS NULL OR (t.status = 'closed' \
+                   AND t.closed_at <= now() - ($2::double precision * interval '1 second'))) \
+                 LIMIT $1)",
+            "DELETE FROM memory_seen WHERE task_id IN ( \
+                 SELECT s.task_id FROM memory_seen s LEFT JOIN tasks t ON t.task_id = s.task_id \
+                 WHERE t.task_id IS NULL OR (t.status = 'closed' \
+                   AND t.closed_at <= now() - ($2::double precision * interval '1 second')) \
+                 LIMIT $1)",
+        ] {
+            let done = sqlx::query(sql)
+                .bind(limit)
+                .bind(closed_for.as_secs_f64())
+                .execute(&self.0)
+                .await?;
+            deleted += done.rows_affected();
+        }
+        Ok(deleted)
     }
 
     async fn delete(&self, entry_id: &str) -> Result<bool, sqlx::Error> {

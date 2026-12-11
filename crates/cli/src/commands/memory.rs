@@ -16,7 +16,8 @@ use crate::output;
 
 #[derive(Subcommand)]
 pub enum MemoryAction {
-    /// Create or update an entry. A new entry needs `--summary`.
+    /// Create or update an entry. A new entry needs `--summary`, which may
+    /// not repeat the key; a put that changes nothing only renews the expiry.
     Put(Box<PutArgs>),
     /// Print entries in full and record the read. `prefix*` prints every
     /// match.
@@ -96,7 +97,8 @@ pub enum MemoryAction {
         #[command(flatten)]
         target: Target,
     },
-    /// Drop this task's claim on an entry
+    /// Drop this task's claim on an entry, deleting it when the claim created
+    /// it and nothing was written to it since
     Release {
         key: String,
         #[command(flatten)]

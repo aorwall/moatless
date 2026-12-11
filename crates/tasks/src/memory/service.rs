@@ -86,8 +86,28 @@ async fn writable_task(
     Ok((task, writer))
 }
 
-/// Create or update an entry.
+/// Create or update an entry. A put that changes nothing only renews its
+/// expiry.
 pub async fn put(
+    tasks: &TaskCommands,
+    memories: &Memories,
+    ctx: &ScopeContext,
+    task_id: &str,
+    req: PutMemoryRequest,
+) -> Result<MemoryEntryResponse, MemoryError> {
+    // A summary that repeats the key tells a reader of `list` nothing.
+    if req.summary.as_deref().is_some_and(|s| s.trim() == req.key) {
+        return Err(MemoryError::BadRequest(format!(
+            "the summary of {} repeats its key: say what the entry holds",
+            req.key
+        )));
+    }
+    put_entry(tasks, memories, ctx, task_id, req).await
+}
+
+/// [`put`] without its summary check, for the entry a claim or append
+/// creates under its key.
+async fn put_entry(
     tasks: &TaskCommands,
     memories: &Memories,
     ctx: &ScopeContext,
@@ -406,7 +426,7 @@ async fn writable_entry_or_create(
         if_version: Some(0),
         ..PutMemoryRequest::default()
     };
-    match put(tasks, memories, ctx, task_id, create).await {
+    match put_entry(tasks, memories, ctx, task_id, create).await {
         // A concurrent writer created it first.
         Ok(_) | Err(MemoryError::Conflict(_)) => {}
         Err(e) => return Err(e),

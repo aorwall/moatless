@@ -676,3 +676,20 @@ async fn the_admin_listing_names_each_entrys_scope_id_and_reads() {
         "the listing returns whole entries"
     );
 }
+
+#[tokio::test]
+async fn a_summary_that_repeats_its_key_is_a_bad_request() {
+    let req = PutMemoryRequest {
+        summary: Some("ticket:SP-1".to_string()),
+        ..put_req("ticket:SP-1")
+    };
+    let result = put(
+        &tasks(),
+        &memories(MockMemoryDao::new()),
+        &ctx("user-1"),
+        "task-1",
+        req,
+    )
+    .await;
+    assert!(matches!(result, Err(MemoryError::BadRequest(_))));
+}
