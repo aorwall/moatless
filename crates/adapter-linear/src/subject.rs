@@ -107,7 +107,7 @@ pub(super) async fn active_comment_bindings(
     // not be resurrected by a new comment.
     Ok(rows
         .into_iter()
-        .filter(|b| b.connection_id == connection.id && b.active)
+        .filter(|b| b.connection_id == connection.id && b.is_active())
         .collect())
 }
 
@@ -299,8 +299,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }

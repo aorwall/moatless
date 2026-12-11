@@ -477,7 +477,7 @@ fn select_binding_for_reply<'a>(
         && let Some(room) = rows
             .iter()
             .filter(on_candidate)
-            .find(|b| b.active && b.origin == ROOM_BINDING_ORIGIN)
+            .find(|b| b.is_active() && b.origin == ROOM_BINDING_ORIGIN)
     {
         return Some(room);
     }
@@ -519,7 +519,8 @@ mod tests {
         TaskBinding {
             id: id.to_string(),
             task_id: "task_1".to_string(),
-            adapter_kind: moatless_types::adapter::AdapterKind::parse_or_webhook(provider),
+            adapter_kind: moatless_types::adapter::AdapterKind::try_from(provider)
+                .expect("a known adapter kind"),
             subject_kind: "slack_thread".to_string(),
             subject_key: subject_key.to_string(),
             connection_id: "conn_1".to_string(),
@@ -536,8 +537,7 @@ mod tests {
             external_review_decision: None,
             external_mergeable_state: None,
             external_status_updated_at: None,
-            active: true,
-            deactivated_at: None,
+            state: moatless_types::adapter::BindingState::Active,
             watching: true,
         }
     }
@@ -664,7 +664,7 @@ mod tests {
         assert_eq!(selected.id, "bind_room");
 
         let mut closed = rows.clone();
-        closed[1].active = false;
+        closed[1].state = moatless_types::adapter::BindingState::Inactive { at: None };
         let selected = select_binding_for_reply(&closed, &slack, Some("T06:C0A:thread_a")).unwrap();
         assert_eq!(selected.id, "bind_thread");
     }

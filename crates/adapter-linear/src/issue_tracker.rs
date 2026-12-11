@@ -726,7 +726,10 @@ impl LinearIssueTracker {
             .await
             .map_err(store_error)?;
         let mut tasks: Vec<String> = Vec::new();
-        for binding in bound.into_iter().filter(|binding| binding.active) {
+        for binding in bound
+            .into_iter()
+            .filter(moatless_types::adapter::TaskBinding::is_active)
+        {
             if !tasks.contains(&binding.task_id) {
                 tasks.push(binding.task_id);
             }

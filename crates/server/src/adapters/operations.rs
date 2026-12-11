@@ -160,7 +160,9 @@ impl AdapterCommands {
                     &subject_key,
                 )
                 .await
-            && bindings.iter().any(|b| b.active && b.task_id == task_id)
+            && bindings
+                .iter()
+                .any(|b| b.is_active() && b.task_id == task_id)
         {
             let _ = caller.decide("rest", Operation::AnswerMessage);
             return;
@@ -347,7 +349,7 @@ impl AdapterCommands {
             .map_err(|e| SharedAdapterError::Internal(e.to_string()))?;
         let origin = bindings
             .iter()
-            .find(|b| b.active && b.adapter_kind == req.via);
+            .find(|b| b.is_active() && b.adapter_kind == req.via);
         let named = match (&req.anchor, origin) {
             (Some(_), _) => req.connection_id.as_deref(),
             (None, Some(origin)) => Some(

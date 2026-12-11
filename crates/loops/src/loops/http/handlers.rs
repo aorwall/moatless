@@ -5,7 +5,6 @@ use moatless_types::adapter::AdapterKind;
 use axum::Json;
 use axum::extract::{Path, Query, State};
 use moatless_api_schemas::bindings::TaskBindingResponse;
-use moatless_api_schemas::enums::TaskStatus;
 use moatless_api_schemas::loops::{
     Loop, LoopRecentTaskItem, LoopRecentTaskSummary, RunLoopRequest, RunLoopResponse,
 };
@@ -31,7 +30,6 @@ pub struct RecentTasksQuery {
 }
 
 fn map_recent_task_item(row: &LoopRecentTaskRow) -> LoopRecentTaskItem {
-    let status = TaskStatus::try_from(row.status.as_str()).unwrap_or(TaskStatus::Open);
     let binding = match (
         row.binding_id.as_ref(),
         row.adapter_kind.as_ref(),
@@ -77,7 +75,7 @@ fn map_recent_task_item(row: &LoopRecentTaskRow) -> LoopRecentTaskItem {
             task_id: row.task_id.clone(),
             short_id: row.short_id.clone(),
             title: row.title.clone().unwrap_or_default(),
-            status,
+            status: row.status,
             created_at: row.task_created_at.clone(),
         },
         binding,
@@ -96,16 +94,12 @@ pub async fn list_loops(
     Query(query): Query<LoopFilter>,
 ) -> Result<Json<Vec<Loop>>, AdapterError> {
     let ctx = auth.scope_context();
-    let kind = query.kind.map(|kind| kind.as_str().to_string());
-    let adapter_kind = query
-        .adapter_kind
-        .map(|adapter_kind| adapter_kind.as_str().to_string());
     let records = loops
         .list(
             &ctx,
             LoopListFilter {
-                kind: kind.as_deref(),
-                adapter_kind: adapter_kind.as_deref(),
+                kind: query.kind,
+                adapter_kind: query.adapter_kind,
             },
         )
         .await?;

@@ -160,8 +160,7 @@ fn transient_binding(
         external_review_decision: None,
         external_mergeable_state: None,
         external_status_updated_at: None,
-        active: false,
-        deactivated_at: None,
+        state: moatless_types::adapter::BindingState::Inactive { at: None },
         watching: false,
     }
 }

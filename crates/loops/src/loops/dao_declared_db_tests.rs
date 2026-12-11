@@ -18,10 +18,11 @@ use moatless_workspace_types::repository::{Repository, RepositoryKind};
 use super::LoopDao;
 use crate::loops::activation::DeclaredLoopActivation;
 use crate::loops::models::{
-    LoopSourceRow, ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource,
+    LoopSourceRow, ManagedLoopSource, ManagedLoopUpsert, NewAdapterEventSource, NewScheduleSource,
 };
 use moatless_adapter_model::loops::LoopReader;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::adapter::AdapterKind;
 
 const REPO: &str = "repo-1";
 
@@ -32,7 +33,6 @@ fn upsert(source_key: &str, name: &str) -> ManagedLoopUpsert {
         source_key: source_key.to_string(),
         source_config_path: format!(".moatless/loops/{source_key}/LOOP.md"),
         trigger_name: name.to_string(),
-        kind: "schedule".to_string(),
         scope: Scope::Global,
         owner_user_id: None,
         created_by: "user-1".to_string(),
@@ -51,8 +51,7 @@ fn upsert(source_key: &str, name: &str) -> ManagedLoopUpsert {
         message_buffer_seconds: None,
         room: None,
         fallback_to_other_agent: true,
-        adapter: None,
-        schedule: Some(NewScheduleSource {
+        source: ManagedLoopSource::Schedule(NewScheduleSource {
             cron_expression: "0 0 6 * * * *".to_string(),
             timezone: "UTC".to_string(),
             message_template: "Run.".to_string(),
@@ -256,9 +255,8 @@ async fn a_refresh_picks_up_a_bot_created_after_startup(pool: PgPool) {
 
 fn slack_upsert(source_key: &str, channel: &str, extras: &[&str]) -> ManagedLoopUpsert {
     ManagedLoopUpsert {
-        kind: "adapter_event".to_string(),
-        adapter: Some(NewAdapterEventSource {
-            adapter_kind: "slack".to_string(),
+        source: ManagedLoopSource::AdapterEvent(NewAdapterEventSource {
+            adapter_kind: AdapterKind::Slack,
             connection_id: "conn-slack".to_string(),
             source_matcher: channel.to_string(),
             extra_source_matchers: extras.iter().map(ToString::to_string).collect(),
@@ -269,7 +267,6 @@ fn slack_upsert(source_key: &str, channel: &str, extras: &[&str]) -> ManagedLoop
             close_task_on_close: true,
             notify_on_success: false,
         }),
-        schedule: None,
         ..upsert(source_key, source_key)
     }
 }

@@ -1,6 +1,6 @@
 //! Loop wire responses and read filters.
 
-use crate::loops::models::{LoopRecord, LoopSourceRow};
+use crate::loops::models::{LoopLifecycle, LoopRecord, LoopSourceRow};
 use moatless_api_schemas::loops::{
     Loop, LoopConfig, LoopExecutionState, LoopSource, ManualSource, Schedule, Subscription,
 };
@@ -16,15 +16,14 @@ pub struct LoopFilter {
 }
 
 pub(crate) fn loop_response(record: &LoopRecord) -> Loop {
-    let kind = LoopKind::try_from(record.loop_.kind.as_str()).unwrap_or(LoopKind::Manual);
-    let config_source = LoopConfigSource::try_from(record.loop_.config_source.as_str())
-        .unwrap_or(LoopConfigSource::Manual);
-    let execution_state = if record.loop_.active {
-        LoopExecutionState::Active
-    } else if record.config.run_as_user_id.is_some() {
-        LoopExecutionState::Paused
-    } else {
-        LoopExecutionState::AwaitingApproval
+    let lifecycle = record.loop_.lifecycle;
+    let config_source = record.loop_.config_source;
+    let execution_state = match lifecycle {
+        LoopLifecycle::Active => LoopExecutionState::Active,
+        LoopLifecycle::Deleted { declared: true } => LoopExecutionState::Paused,
+        LoopLifecycle::AwaitingApproval | LoopLifecycle::Deleted { declared: false } => {
+            LoopExecutionState::AwaitingApproval
+        }
     };
     let source = match &record.source {
         LoopSourceRow::AdapterEvent(source) => LoopSource::AdapterEvent(Subscription {
@@ -54,19 +53,19 @@ pub(crate) fn loop_response(record: &LoopRecord) -> Loop {
     Loop {
         id: record.loop_.id.clone(),
         name: record.loop_.name.clone(),
-        kind,
-        active: record.loop_.active,
+        kind: record.source.kind(),
+        active: lifecycle.is_active(),
         scope: record.loop_.scope,
         owner_user_id: record.loop_.owner_user_id.clone(),
         created_by: record.loop_.created_by.clone(),
         created_at: record.loop_.created_at.to_rfc3339(),
         updated_at: record.loop_.updated_at.to_rfc3339(),
         config_source,
-        synced_from_git: config_source == LoopConfigSource::Git && !record.loop_.deleted,
+        synced_from_git: config_source == LoopConfigSource::Git && !lifecycle.is_deleted(),
         source_repository_id: record.loop_.source_repository_id.clone(),
         source_key: record.loop_.source_key.clone(),
         source_config_path: record.loop_.source_config_path.clone(),
-        deleted: record.loop_.deleted,
+        deleted: lifecycle.is_deleted(),
         execution_state,
         config: LoopConfig {
             workspace_id: record.config.workspace_id.clone(),

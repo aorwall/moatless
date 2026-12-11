@@ -308,7 +308,7 @@ async fn bound_tasks(routing: &RoutingService, thread: &str) -> Vec<String> {
         .await
         .unwrap()
         .into_iter()
-        .filter(|b| b.active)
+        .filter(moatless_types::adapter::TaskBinding::is_active)
         .map(|b| b.task_id)
         .collect();
     tasks.sort();

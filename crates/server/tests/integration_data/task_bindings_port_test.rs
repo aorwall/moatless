@@ -63,8 +63,7 @@ fn binding(id: &str, task_id: &str, connection_id: &str, subject_key: &str) -> T
         external_review_decision: None,
         external_mergeable_state: None,
         external_status_updated_at: None,
-        active: true,
-        deactivated_at: None,
+        state: moatless_types::adapter::BindingState::Active,
         watching: true,
     }
 }
