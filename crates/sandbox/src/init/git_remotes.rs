@@ -1,10 +1,13 @@
-//! Keep credentials out of the git URLs whose origin the credential broker
-//! answers.
+//! Keep the git URLs whose origin the credential broker answers plain and
+//! pointed at this pod's backend origin.
 //!
 //! A credential in a URL outranks every credential helper, so a token written
 //! into `remote.<name>.url` or a `url.<base>.insteadOf` base keeps being sent
-//! after it expires. `.git/config` is in the workspace snapshot, so a restored
-//! sandbox brings such a URL back; [`scrub_workspace`] runs on every start.
+//! after it expires. A URL on the backend's host at another port (`:8080`
+//! before the sandbox listener) matches no helper and no port the sandbox
+//! `NetworkPolicy` admits. `.git/config` is in the workspace snapshot, so a
+//! restored sandbox brings such URLs back; [`scrub_workspace`] runs on every
+//! start.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -25,24 +28,54 @@ pub(crate) fn url_origin(url: &str) -> Option<String> {
     split_http_url(url).map(|parts| parts.origin)
 }
 
-/// `url` without its userinfo, when it has one and its origin is in
-/// `broker_origins`. Any other URL keeps its credential: no helper answers its
-/// host, so stripping it would leave git with nothing.
-pub(crate) fn strip_broker_userinfo(url: &str, broker_origins: &[String]) -> Option<String> {
-    let parts = split_http_url(url)?;
-    if !parts.has_userinfo
-        || !broker_origins
+/// The origins whose git URLs [`scrub_workspace`] rewrites.
+pub(crate) struct BrokerOrigins<'a> {
+    /// Every origin the broker answers, `backend` among them.
+    pub(crate) answered: &'a [String],
+    /// This pod's backend origin, from `BACKEND_API_URL`.
+    pub(crate) backend: Option<&'a str>,
+}
+
+impl BrokerOrigins<'_> {
+    /// `url` rewritten, or `None` when it needs nothing: moved onto
+    /// [`Self::backend`] when it names a `/git/` path on the backend's host at
+    /// another origin, and without its userinfo when its origin is answered.
+    /// Any other URL keeps its credential: no helper answers its host, so
+    /// stripping it would leave git with nothing.
+    pub(crate) fn rewrite(&self, url: &str) -> Option<String> {
+        let parts = split_http_url(url)?;
+        // Only `/git/` is the backend's: a local sandbox's backend is
+        // `127.0.0.1`, which other loopback remotes share.
+        let moved_to = self.backend.filter(|backend| {
+            parts.path.starts_with("/git/")
+                && !backend.eq_ignore_ascii_case(&parts.origin)
+                && origin_host(backend).eq_ignore_ascii_case(origin_host(&parts.origin))
+        });
+        // A moved URL drops its userinfo too: the broker answers the backend.
+        if let Some(backend) = moved_to {
+            return Some(format!("{backend}{}", parts.path));
+        }
+        let answered = self
+            .answered
             .iter()
-            .any(|origin| origin.eq_ignore_ascii_case(&parts.origin))
-    {
-        return None;
+            .any(|answered| answered.eq_ignore_ascii_case(&parts.origin));
+        (parts.has_userinfo && answered).then_some(parts.plain)
     }
-    Some(parts.plain)
+}
+
+/// The host of a `scheme://host[:port]` origin, port dropped.
+fn origin_host(origin: &str) -> &str {
+    let authority = origin.split_once("://").map_or(origin, |(_, rest)| rest);
+    match authority.rsplit_once(':') {
+        Some((host, port)) if !port.is_empty() && port.bytes().all(|b| b.is_ascii_digit()) => host,
+        _ => authority,
+    }
 }
 
 struct HttpUrlParts {
     origin: String,
     plain: String,
+    path: String,
     has_userinfo: bool,
 }
 
@@ -67,15 +100,16 @@ fn split_http_url(url: &str) -> Option<HttpUrlParts> {
     Some(HttpUrlParts {
         origin: format!("{}{host}", scheme.to_ascii_lowercase()),
         plain: format!("{scheme}{host}{path}"),
+        path: path.to_string(),
         has_userinfo,
     })
 }
 
-/// Strip broker-origin credentials from the global git config and from every
+/// Apply [`BrokerOrigins::rewrite`] to the global git config and to every
 /// checkout under `workspace_dir`. Best-effort: a failure is logged and the
 /// start goes on.
-pub(crate) async fn scrub_workspace(workspace_dir: &Path, broker_origins: &[String]) {
-    if broker_origins.is_empty() {
+pub(crate) async fn scrub_workspace(workspace_dir: &Path, origins: &BrokerOrigins<'_>) {
+    if origins.answered.is_empty() {
         return;
     }
     let root = workspace_dir.to_path_buf();
@@ -86,14 +120,14 @@ pub(crate) async fn scrub_workspace(workspace_dir: &Path, broker_origins: &[Stri
             Vec::new()
         });
 
-    let mut scrubbed = scrub_config(&ConfigScope::Global, broker_origins).await;
+    let mut scrubbed = scrub_config(&ConfigScope::Global, origins).await;
     for checkout in checkouts {
-        scrubbed += scrub_config(&ConfigScope::Local(checkout), broker_origins).await;
+        scrubbed += scrub_config(&ConfigScope::Local(checkout), origins).await;
     }
     if scrubbed > 0 {
         info!(
             entries = scrubbed,
-            "Removed credentials from git remote URLs"
+            "Rewrote git remote URLs to the broker's plain origins"
         );
     }
 }
@@ -130,8 +164,9 @@ enum ConfigScope {
     Local(PathBuf),
 }
 
-/// One scope's credential-bearing entries rewritten; returns how many.
-async fn scrub_config(scope: &ConfigScope, broker_origins: &[String]) -> usize {
+/// One scope's entries rewritten by [`BrokerOrigins::rewrite`]; returns how
+/// many.
+async fn scrub_config(scope: &ConfigScope, origins: &BrokerOrigins<'_>) -> usize {
     let entries = list_entries(scope).await;
     let mut scrubbed = 0;
 
@@ -154,29 +189,29 @@ async fn scrub_config(scope: &ConfigScope, broker_origins: &[String]) -> usize {
     }
 
     for (key, values) in remote_values {
-        if !values
-            .iter()
-            .any(|value| strip_broker_userinfo(value, broker_origins).is_some())
-        {
+        if !values.iter().any(|value| origins.rewrite(value).is_some()) {
             continue;
         }
         let mut ok = run_git(scope, &["--unset-all", key]).await;
         for value in &values {
-            let plain = strip_broker_userinfo(value, broker_origins);
+            let plain = origins.rewrite(value);
             scrubbed += usize::from(plain.is_some());
             ok &= run_git(scope, &["--add", key, plain.as_deref().unwrap_or(value)]).await;
         }
         report(ok, scope, key);
     }
 
-    for (base, rewrites) in url_sections {
-        let Some(plain) = strip_broker_userinfo(base, broker_origins) else {
+    for (base, rewrites) in &url_sections {
+        let Some(plain) = origins.rewrite(base) else {
             continue;
         };
         let mut ok = run_git(scope, &["--remove-section", &format!("url.{base}")]).await;
-        for (variable, value) in &rewrites {
-            // A rewrite onto its own plain base does nothing.
-            if *value != plain {
+        let existing = url_sections.get(plain.as_str());
+        for (variable, value) in rewrites {
+            // A rewrite onto its own plain base does nothing, and one the
+            // plain base already holds would be a duplicate.
+            if *value != plain && !existing.is_some_and(|held| held.contains(&(*variable, *value)))
+            {
                 ok &= run_git(scope, &["--add", &format!("url.{plain}.{variable}"), value]).await;
             }
         }
@@ -245,32 +280,64 @@ mod tests {
 
     const GITHUB: &str = "https://github.com";
 
-    fn origins() -> Vec<String> {
-        vec![GITHUB.to_string(), "http://backend:8080".to_string()]
+    const BACKEND: &str = "http://backend:8081";
+
+    fn answered() -> Vec<String> {
+        vec![GITHUB.to_string(), BACKEND.to_string()]
+    }
+
+    fn rewrite(url: &str) -> Option<String> {
+        BrokerOrigins {
+            answered: &answered(),
+            backend: Some(BACKEND),
+        }
+        .rewrite(url)
     }
 
     #[test]
     fn only_a_broker_origin_loses_its_userinfo() {
         assert_eq!(
-            strip_broker_userinfo("https://x-access-token:ghs_old@github.com/o/r", &origins()),
+            rewrite("https://x-access-token:ghs_old@github.com/o/r"),
             Some("https://github.com/o/r".to_string())
         );
         assert_eq!(
-            strip_broker_userinfo("http://x:jwt@backend:8080/git/r.git", &origins()),
-            Some("http://backend:8080/git/r.git".to_string())
+            rewrite("http://x:jwt@backend:8081/git/r.git"),
+            Some("http://backend:8081/git/r.git".to_string())
         );
         // Already plain.
-        assert_eq!(
-            strip_broker_userinfo("https://github.com/o/r", &origins()),
-            None
-        );
+        assert_eq!(rewrite("https://github.com/o/r"), None);
+        assert_eq!(rewrite("http://backend:8081/git/r.git"), None);
         // No helper answers GitLab, so its token is all git has.
+        assert_eq!(rewrite("https://oauth2:glpat@gitlab.com/o/r"), None);
+        assert_eq!(rewrite("git@github.com:o/r.git"), None);
+    }
+
+    /// A checkout cloned before the sandbox listener names the backend's main
+    /// port, which neither the helper nor the `NetworkPolicy` admits.
+    #[test]
+    fn the_backend_host_at_another_port_moves_to_the_pods_origin() {
         assert_eq!(
-            strip_broker_userinfo("https://oauth2:glpat@gitlab.com/o/r", &origins()),
-            None
+            rewrite("http://backend:8080/git/r.git"),
+            Some("http://backend:8081/git/r.git".to_string())
         );
         assert_eq!(
-            strip_broker_userinfo("git@github.com:o/r.git", &origins()),
+            rewrite("http://x:jwt@BACKEND:8080/git/r.git"),
+            Some("http://backend:8081/git/r.git".to_string())
+        );
+        assert_eq!(
+            rewrite("http://backend/git/r.git"),
+            Some("http://backend:8081/git/r.git".to_string())
+        );
+        // Another host, even one sharing the port, is not the backend.
+        assert_eq!(rewrite("http://backend-2:8080/git/r.git"), None);
+        // Nor is a path the git proxy does not serve on the backend's host.
+        assert_eq!(rewrite("http://backend:3000/o/r"), None);
+        assert_eq!(
+            BrokerOrigins {
+                answered: &answered(),
+                backend: None,
+            }
+            .rewrite("http://backend:8080/git/r.git"),
             None
         );
     }
@@ -356,8 +423,13 @@ mod tests {
         // run.
         let found = find_checkouts(tmp.path());
         assert_eq!(found.len(), 3);
+        let answered = answered();
+        let origins = BrokerOrigins {
+            answered: &answered,
+            backend: Some(BACKEND),
+        };
         for dir in found {
-            scrub_config(&ConfigScope::Local(dir), &origins()).await;
+            scrub_config(&ConfigScope::Local(dir), &origins).await;
         }
 
         let config = std::fs::read_to_string(primary.join(".git/config")).unwrap();
@@ -390,6 +462,68 @@ mod tests {
         assert_eq!(
             git(&gitlab, &["config", "remote.origin.url"]),
             "https://oauth2:glpat@gitlab.com/o/infra.git"
+        );
+    }
+
+    /// The OP-1184 shape: a snapshot taken while the backend's git proxy was on
+    /// port 8080 restored into a pod whose `BACKEND_API_URL` names 8081.
+    #[tokio::test]
+    async fn a_restored_checkout_on_the_old_backend_port_is_moved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let checkout = tmp.path().join("ops");
+        std::fs::create_dir_all(&checkout).unwrap();
+        git(&checkout, &["init", "--quiet"]);
+        git(
+            &checkout,
+            &["remote", "add", "origin", "http://backend:8080/git/r1"],
+        );
+        git(
+            &checkout,
+            &["remote", "add", "github", "https://github.com/o/ops.git"],
+        );
+        for base in [
+            "http://backend:8080/git/gitlab/",
+            "http://backend:8081/git/gitlab/",
+        ] {
+            git(
+                &checkout,
+                &[
+                    "config",
+                    "--add",
+                    &format!("url.{base}.insteadOf"),
+                    "https://gitlab.com/",
+                ],
+            );
+        }
+
+        let answered = answered();
+        let origins = BrokerOrigins {
+            answered: &answered,
+            backend: Some(BACKEND),
+        };
+        scrub_config(&ConfigScope::Local(checkout.clone()), &origins).await;
+
+        assert_eq!(
+            git(&checkout, &["config", "remote.origin.url"]),
+            "http://backend:8081/git/r1"
+        );
+        assert_eq!(
+            git(&checkout, &["config", "remote.github.url"]),
+            "https://github.com/o/ops.git"
+        );
+        let config = std::fs::read_to_string(checkout.join(".git/config")).unwrap();
+        assert!(!config.contains(":8080"), "{config}");
+        assert_eq!(
+            git(
+                &checkout,
+                &[
+                    "config",
+                    "--local",
+                    "--get-all",
+                    "url.http://backend:8081/git/gitlab/.insteadOf"
+                ]
+            ),
+            "https://gitlab.com/"
         );
     }
 

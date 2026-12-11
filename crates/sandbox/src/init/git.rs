@@ -272,10 +272,16 @@ pub(crate) fn broker_origins(config: &Config) -> Vec<String> {
 const GITHUB_ORIGIN: &str = "https://github.com";
 
 /// Strip broker-origin credentials from every git config the sandbox can
-/// reach; see [`super::git_remotes`].
+/// reach, and move a stale backend origin onto this pod's; see
+/// [`super::git_remotes`].
 pub async fn scrub_remote_credentials(config: &Config) {
-    super::git_remotes::scrub_workspace(Path::new(&config.workspace_dir), &broker_origins(config))
-        .await;
+    let answered = broker_origins(config);
+    let backend = config.backend_api_origin();
+    let origins = super::git_remotes::BrokerOrigins {
+        answered: &answered,
+        backend: backend.as_deref(),
+    };
+    super::git_remotes::scrub_workspace(Path::new(&config.workspace_dir), &origins).await;
 }
 
 /// Clone every repository the task's workspace names, each into its own dir.
