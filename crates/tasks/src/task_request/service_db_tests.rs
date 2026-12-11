@@ -98,6 +98,27 @@ async fn a_sandbox_cannot_answer_even_its_own_tasks_request(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn an_approval_runs_the_new_task_on_the_requesters_profile_and_model(pool: PgPool) {
+    let requests = requests(&pool).await;
+    sqlx::query(
+        "UPDATE tasks SET agent_profile = 'codex', model = 'gpt-6.1-sol' WHERE task_id = 'req-1'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let asked = requests.request(&sandbox(), "req-1", ask()).await.unwrap();
+    let id = Uuid::parse_str(&asked.request_id).unwrap();
+
+    let approving = requests
+        .begin_approval(&ScopeContext::user(OWNER), "req-1", id)
+        .await
+        .unwrap();
+
+    assert_eq!(approving.agent_profile, "codex");
+    assert_eq!(approving.model.as_deref(), Some("gpt-6.1-sol"));
+}
+
+#[sqlx::test]
 async fn a_sealed_task_cannot_request(pool: PgPool) {
     let requests = requests(&pool).await;
     sqlx::query(
