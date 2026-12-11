@@ -6,6 +6,7 @@ SET LOCAL lock_timeout = '5s';
 
 ALTER TABLE memory_events DROP CONSTRAINT IF EXISTS memory_events_entry_id_fkey;
 
+-- `NOT VALID`, and validated by 0300 outside this lock.
 ALTER TABLE memory_events DROP CONSTRAINT IF EXISTS memory_events_op_check;
 ALTER TABLE memory_events ADD CONSTRAINT memory_events_op_check
-    CHECK (op = ANY (ARRAY['put', 'append', 'verify', 'claim', 'release', 'delete']));
+    CHECK (op = ANY (ARRAY['put', 'append', 'verify', 'claim', 'release', 'delete'])) NOT VALID;
