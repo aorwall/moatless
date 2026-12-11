@@ -1410,6 +1410,110 @@
         }
       }
     },
+    "/api/v1/admin/memory": {
+      "get": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "List whole entries across every scope, newest first. Admin only.",
+        "operationId": "admin_list_memory",
+        "parameters": [
+          {
+            "name": "scope",
+            "in": "query",
+            "description": "Every scope when omitted.",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/MemoryScope"
+            }
+          },
+          {
+            "name": "scopeId",
+            "in": "query",
+            "description": "The Task, Loop, Workspace, repository or user id within `scope`.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "prefix",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "tag",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "updatedSinceSeconds",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          },
+          {
+            "name": "offset",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "format": "int64"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Entries with their scope ids and reads",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminListMemoryResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings/codex/config": {
       "post": {
         "tags": [
@@ -9344,6 +9448,53 @@
             "type": "string"
           }
         }
+      },
+      "AdminListMemoryResponse": {
+        "type": "object",
+        "description": "Response of `GET /api/v1/admin/memory`, newest first.",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AdminMemoryEntryResponse"
+            }
+          }
+        }
+      },
+      "AdminMemoryEntryResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/MemoryEntryResponse"
+          },
+          {
+            "type": "object",
+            "required": [
+              "scopeId",
+              "reads"
+            ],
+            "properties": {
+              "lastReadAt": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "reads": {
+                "type": "integer",
+                "format": "int64",
+                "description": "Reads Tasks recorded through `get`, across every version."
+              },
+              "scopeId": {
+                "type": "string",
+                "description": "The Task, Loop, Workspace, repository or user `scope` names; empty for\n`global`."
+              }
+            }
+          }
+        ],
+        "description": "An entry in any scope, as `GET /api/v1/admin/memory` returns it."
       },
       "AdminResetPasswordRequest": {
         "type": "object",

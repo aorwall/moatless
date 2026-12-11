@@ -5,14 +5,14 @@ use chrono::{DateTime, Utc};
 
 use super::error::MemoryError;
 use super::models::{
-    ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow, PutEntry, PutOutcome, ScopeRef,
-    TtlChange, Writer, decode_op, decode_scope,
+    AdminListFilter, AdminMemoryRow, ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow,
+    PutEntry, PutOutcome, ScopeRef, TtlChange, Writer, decode_op, decode_scope,
 };
 use super::operations::Memories;
 use super::schemas::{
-    AppendMemoryRequest, ClaimMemoryRequest, MAX_BODY_BYTES, MAX_MEMORY_KEY_LEN, MAX_SUMMARY_CHARS,
-    MemoryEntryResponse, MemoryEventResponse, MemoryLogResponse, MemorySummaryResponse,
-    PutMemoryRequest,
+    AdminMemoryEntryResponse, AppendMemoryRequest, ClaimMemoryRequest, MAX_BODY_BYTES,
+    MAX_MEMORY_KEY_LEN, MAX_SUMMARY_CHARS, MemoryEntryResponse, MemoryEventResponse,
+    MemoryLogResponse, MemorySummaryResponse, PutMemoryRequest,
 };
 use crate::record_access::label_write;
 use crate::scope_reach::{ScopeOwners, check_scope_write, scope_ref};
@@ -266,6 +266,71 @@ pub async fn list(
         .await?;
     let rows = cleared(ctx, rows);
     Ok(rows.iter().map(summary_response).collect())
+}
+
+/// What the admin listing is narrowed by.
+#[derive(Debug, Clone, Default)]
+pub struct AdminListParams {
+    pub scope: Option<MemoryScope>,
+    pub scope_id: Option<String>,
+    pub prefix: Option<String>,
+    pub tag: Option<String>,
+    pub updated_since_seconds: Option<i64>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
+}
+
+/// Whole entries across every scope, newest first, for an admin.
+///
+/// Records no read, deliberately: `memory_reads` counts what Tasks read, and
+/// an admin's survey would inflate the counts it reports.
+pub async fn list_all(
+    memories: &Memories,
+    ctx: &ScopeContext,
+    params: AdminListParams,
+) -> Result<Vec<AdminMemoryEntryResponse>, MemoryError> {
+    if !ctx.is_admin {
+        return Err(MemoryError::Forbidden(
+            "only an admin lists every scope's memory".to_string(),
+        ));
+    }
+    let scope_id = params.scope_id.filter(|id| !id.is_empty());
+    if scope_id.is_some() && params.scope.is_none() {
+        return Err(MemoryError::BadRequest(
+            "scopeId needs scope: one id means different things in different scopes".to_string(),
+        ));
+    }
+    let offset = params.offset.unwrap_or(0);
+    if offset < 0 {
+        return Err(MemoryError::BadRequest(
+            "offset must be 0 or more".to_string(),
+        ));
+    }
+    let updated_since = params
+        .updated_since_seconds
+        .map(|s| validate_seconds("updatedSinceSeconds", s).map(|s| since(Utc::now(), s)))
+        .transpose()?;
+    let filter = AdminListFilter {
+        scope: params.scope,
+        scope_id,
+        list: ListFilter {
+            prefix: params.prefix.filter(|p| !p.is_empty()),
+            tag: params
+                .tag
+                .map(|t| t.trim().to_lowercase())
+                .filter(|t| !t.is_empty()),
+            updated_since,
+            limit: clamp_limit(params.limit, DEFAULT_LIST_LIMIT, MAX_LIST_LIMIT),
+        },
+        offset,
+    };
+    let rows = memories.store.list_all(&filter, &ctx.clearance).await?;
+    let mut gate = moatless_core::clearance::RecordGate::new(ctx, "memory");
+    Ok(rows
+        .iter()
+        .filter(|row| gate.admits(&row.entry.entry_id, row.entry.label.get()))
+        .map(admin_entry_response)
+        .collect())
 }
 
 /// Summaries of the entries matching `query`, best match first.
@@ -598,6 +663,15 @@ pub(crate) fn entry_response(row: &MemoryEntryRow) -> MemoryEntryResponse {
         created_by_user_id: row.created_by_user_id.clone(),
         created_at: rfc3339(row.created_at),
         updated_at: rfc3339(row.updated_at),
+    }
+}
+
+fn admin_entry_response(row: &AdminMemoryRow) -> AdminMemoryEntryResponse {
+    AdminMemoryEntryResponse {
+        scope_id: row.entry.scope_id.clone(),
+        reads: row.reads,
+        last_read_at: row.last_read_at.map(rfc3339),
+        entry: entry_response(&row.entry),
     }
 }
 

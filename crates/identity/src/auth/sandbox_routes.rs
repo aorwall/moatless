@@ -103,6 +103,7 @@ pub const ROUTES: &[Route] = &[
         "/api/v1/admin/settings/codex/config",
         Op(Operation::Credential),
     ),
+    route("GET", "/api/v1/admin/memory", Records(Area::Admin)),
     route(
         "POST",
         "/api/v1/admin/users/{user_id}/provider-tokens/codex",

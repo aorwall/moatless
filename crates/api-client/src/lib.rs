@@ -10,7 +10,7 @@ mod with_raw;
 pub use artifacts::{ArtifactData, InlineArtifact, PageOptions};
 pub use client::ApiClient;
 pub use error::ApiError;
-pub use memory::MemoryListQuery;
+pub use memory::{AdminMemoryListQuery, MemoryListQuery};
 pub use with_raw::WithRaw;
 
 /// Wire contracts used by the Rust client.

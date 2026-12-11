@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 
 use clap::{Args, Subcommand};
-use moatless_api_client::MemoryListQuery;
+use moatless_api_client::{AdminMemoryListQuery, MemoryListQuery};
 use moatless_api_schemas::memory::{
-    AppendMemoryRequest, ClaimMemoryRequest, MemoryEntryResponse, MemoryKeyRequest, MemoryScope,
-    MemorySummaryResponse, PutMemoryRequest,
+    AdminMemoryEntryResponse, AppendMemoryRequest, ClaimMemoryRequest, MemoryEntryResponse,
+    MemoryKeyRequest, MemoryScope, MemorySummaryResponse, PutMemoryRequest,
 };
 
 use crate::client::MoatClient;
@@ -36,6 +36,17 @@ pub enum MemoryAction {
         since: Option<i64>,
         #[arg(long)]
         limit: Option<i64>,
+        /// Every scope's entries, not one task's: admin only. `--json` prints
+        /// them whole, with their scope ids and read counts
+        #[arg(long, conflicts_with = "task")]
+        all: bool,
+        /// With `--all` and `--scope`: the Loop, task, Workspace, repository
+        /// or user id within that scope
+        #[arg(long, requires_all = ["all", "scope"])]
+        scope_id: Option<String>,
+        /// With `--all`: skip this many entries, for walking past `--limit`
+        #[arg(long, requires = "all")]
+        offset: Option<i64>,
         #[command(flatten)]
         target: Target,
     },
@@ -204,18 +215,31 @@ pub async fn run(
             tag,
             since,
             limit,
+            all,
+            scope_id,
+            offset,
             target,
         } => {
-            let task_id = task_id(cfg, target.task)?;
-            let query = MemoryListQuery {
+            let list = MemoryListQuery {
                 scope: target.scope,
                 prefix: prefix.as_deref(),
                 tag: tag.as_deref(),
                 updated_since_seconds: since,
                 limit,
             };
-            let resp = api.list_memory(&task_id, &query).await?;
-            emit_summaries(json, &resp, &resp.items);
+            if all {
+                let query = AdminMemoryListQuery {
+                    scope_id: scope_id.as_deref(),
+                    offset,
+                    list,
+                };
+                let resp = api.list_all_memory(&query).await?;
+                emit_all(json, &resp, &resp.items);
+            } else {
+                let task_id = task_id(cfg, target.task)?;
+                let resp = api.list_memory(&task_id, &list).await?;
+                emit_summaries(json, &resp, &resp.items);
+            }
         }
         MemoryAction::Search {
             query,
@@ -363,6 +387,32 @@ fn emit_summaries(json: bool, resp: &impl output::ServerJson, items: &[MemorySum
             .collect();
         output::print_table(
             &["KEY", "SCOPE", "UPDATED", "EXPIRES", "FLAGS", "SUMMARY"],
+            &rows,
+        );
+    });
+}
+
+fn emit_all(json: bool, resp: &impl output::ServerJson, items: &[AdminMemoryEntryResponse]) {
+    output::emit(json, resp, || {
+        let rows: Vec<Vec<String>> = items
+            .iter()
+            .map(|s| {
+                let e = &s.entry;
+                vec![
+                    e.scope.to_string(),
+                    s.scope_id.clone(),
+                    e.key.clone(),
+                    e.updated_at.get(..10).unwrap_or(&e.updated_at).to_string(),
+                    format!("v{}", e.version),
+                    s.reads.to_string(),
+                    e.summary.clone(),
+                ]
+            })
+            .collect();
+        output::print_table(
+            &[
+                "SCOPE", "SCOPE ID", "KEY", "UPDATED", "VERSION", "READS", "SUMMARY",
+            ],
             &rows,
         );
     });

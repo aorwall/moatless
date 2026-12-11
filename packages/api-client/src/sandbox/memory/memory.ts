@@ -25,6 +25,8 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AdminListMemoryParams,
+  AdminListMemoryResponse,
   AppendMemoryRequest,
   ClaimMemoryRequest,
   DeleteMemoryParams,
@@ -68,7 +70,111 @@ const withQueryKey = <T extends object, K>(query: T, queryKey: K): T & { queryKe
   return result;
 };
 
-export type listMemoryResponse200 = {
+export type adminListMemoryResponse200 = {
+  data: AdminListMemoryResponse
+  status: 200
+}
+
+export type adminListMemoryResponse400 = {
+  data: ErrorBody
+  status: 400
+}
+
+export type adminListMemoryResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type adminListMemoryResponseSuccess = (adminListMemoryResponse200) & {
+  headers: Headers;
+};
+export type adminListMemoryResponseError = (adminListMemoryResponse400 | adminListMemoryResponse403) & {
+  headers: Headers;
+};
+
+export type adminListMemoryResponse = (adminListMemoryResponseSuccess | adminListMemoryResponseError)
+
+export const getAdminListMemoryUrl = (params?: AdminListMemoryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/memory?${stringifiedParams}` : `/api/v1/admin/memory`
+}
+
+/**
+ * @summary List whole entries across every scope, newest first. Admin only.
+ */
+export const adminListMemory = async (params?: AdminListMemoryParams, options?: Parameters<typeof customInstance>[1]): Promise<adminListMemoryResponse> => {
+
+  return customInstance<adminListMemoryResponse>(getAdminListMemoryUrl(params),
+  {
+    ...options,
+    method: 'GET'
+
+
+  }
+);}
+
+
+
+
+
+export const getAdminListMemoryMutationKey = () => ['adminListMemory'] as const;
+
+export const getAdminListMemoryMutationOptions = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminListMemory>>, TError,AdminListMemoryMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+): UseMutationOptions<Awaited<ReturnType<typeof adminListMemory>>, TError,AdminListMemoryMutationVariables, TContext> => {
+
+const mutationKey = getAdminListMemoryMutationKey();
+const {mutation: mutationOptions, request: requestOptions} = options ?
+      options.mutation && 'mutationKey' in options.mutation && options.mutation.mutationKey ?
+      options
+      : {...options, mutation: {...options.mutation, mutationKey}}
+      : {mutation: { mutationKey, }, request: undefined};
+
+
+
+
+      const mutationFn: MutationFunction<Awaited<ReturnType<typeof adminListMemory>>, AdminListMemoryMutationVariables> = (props) => {
+          const {params} = props ?? {};
+
+          return  adminListMemory(params,requestOptions)
+        }
+
+
+
+
+
+
+  return  { mutationFn, ...mutationOptions }}
+
+    export type AdminListMemoryMutationResult = NonNullable<Awaited<ReturnType<typeof adminListMemory>>>
+
+    export type AdminListMemoryMutationError = ErrorType<ErrorBody>
+    export type AdminListMemoryMutationVariables = {params?: AdminListMemoryParams}
+
+    /**
+ * @summary List whole entries across every scope, newest first. Admin only.
+ */
+export const useAdminListMemory = <TError = ErrorType<ErrorBody>,
+    TContext = unknown>(options?: { mutation?:UseMutationOptions<Awaited<ReturnType<typeof adminListMemory>>, TError,AdminListMemoryMutationVariables, TContext>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient): UseMutationResult<
+        Awaited<ReturnType<typeof adminListMemory>>,
+        TError,
+        AdminListMemoryMutationVariables,
+        TContext
+      > => {
+      return useMutation(getAdminListMemoryMutationOptions(options), queryClient);
+    }
+    export type listMemoryResponse200 = {
   data: ListMemoryResponse
   status: 200
 }

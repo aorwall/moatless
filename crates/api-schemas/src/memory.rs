@@ -1,9 +1,9 @@
 //! Memory request/response types.
 //!
-//! Every route sits under `/api/v1/tasks/{task_id}/memory`: the Task names the
-//! scope ids, so a request only ever names a [`MemoryScope`]. A request
-//! reaches that one scope, or the Task's Loop, else the Task, when it names
-//! none.
+//! Every route but the admin listing sits under
+//! `/api/v1/tasks/{task_id}/memory`: the Task names the scope ids, so a request
+//! only ever names a [`MemoryScope`]. A request reaches that one scope, or the
+//! Task's Loop, else the Task, when it names none.
 
 use serde::{Deserialize, Serialize};
 
@@ -189,4 +189,28 @@ pub struct MemoryLogResponse {
     pub key: String,
     pub scope: MemoryScope,
     pub items: Vec<MemoryEventResponse>,
+}
+
+/// An entry in any scope, as `GET /api/v1/admin/memory` returns it.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AdminMemoryEntryResponse {
+    /// The Task, Loop, Workspace, repository or user `scope` names; empty for
+    /// `global`.
+    pub scope_id: String,
+    /// Reads Tasks recorded through `get`, across every version.
+    pub reads: i64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub last_read_at: Option<String>,
+    #[serde(flatten)]
+    pub entry: MemoryEntryResponse,
+}
+
+/// Response of `GET /api/v1/admin/memory`, newest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct AdminListMemoryResponse {
+    pub items: Vec<AdminMemoryEntryResponse>,
 }
