@@ -5,8 +5,8 @@ use chrono::{DateTime, Utc};
 
 use super::error::MemoryError;
 use super::models::{
-    AdminListFilter, AdminMemoryRow, ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow,
-    PutEntry, PutOutcome, ScopeRef, TtlChange, Writer, decode_op, decode_scope,
+    AdminListFilter, AdminMemoryRow, ClaimOutcome, Deleter, ListFilter, MemoryEntryRow,
+    MemoryEventRow, PutEntry, PutOutcome, ScopeRef, TtlChange, Writer, decode_op, decode_scope,
 };
 use super::operations::Memories;
 use super::schemas::{
@@ -559,6 +559,47 @@ pub async fn delete(
     } else {
         Err(MemoryError::NotFound(key.to_string()))
     }
+}
+
+/// Delete the entry `entry_id` names in any scope, for an admin, leaving a
+/// `delete` event naming the admin and `task_id`, the Task acted from.
+pub async fn admin_delete(
+    tasks: &TaskCommands,
+    memories: &Memories,
+    ctx: &ScopeContext,
+    entry_id: &str,
+    task_id: Option<&str>,
+) -> Result<(), MemoryError> {
+    if !ctx.is_admin {
+        return Err(MemoryError::Forbidden(
+            "only an admin deletes memory by entry id".to_string(),
+        ));
+    }
+    if let Some(task_id) = task_id {
+        readable_task(tasks, ctx, task_id).await?;
+    }
+    let row = memories.store.find_by_id(entry_id).await?;
+    let row = cleared(ctx, row.into_iter().collect())
+        .into_iter()
+        .next()
+        .ok_or_else(|| MemoryError::NotFound(entry_id.to_string()))?;
+    let by = Deleter {
+        user_id: ctx.user_id.clone(),
+        task_id: task_id.map(str::to_string),
+    };
+    if !memories.store.delete_by_admin(entry_id, &by).await? {
+        return Err(MemoryError::NotFound(entry_id.to_string()));
+    }
+    tracing::info!(
+        entry_id,
+        scope = %row.scope_kind,
+        scope_id = %row.scope_id,
+        key = %row.key,
+        user_id = %by.user_id,
+        task_id = ?by.task_id,
+        "Admin deleted memory entry"
+    );
+    Ok(())
 }
 
 /// The entry's history, newest first.

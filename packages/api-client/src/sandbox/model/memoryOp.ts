@@ -18,4 +18,5 @@ export const MemoryOp = {
   verify: 'verify',
   claim: 'claim',
   release: 'release',
+  delete: 'delete',
 } as const;

@@ -1514,6 +1514,60 @@
         }
       }
     },
+    "/api/v1/admin/memory/{entry_id}": {
+      "delete": {
+        "tags": [
+          "memory"
+        ],
+        "summary": "Delete an entry in any scope by id, with its history, leaving a `delete`\nevent that names the admin. Admin only.",
+        "operationId": "admin_delete_memory",
+        "parameters": [
+          {
+            "name": "entry_id",
+            "in": "path",
+            "description": "Memory entry id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "taskId",
+            "in": "query",
+            "description": "The Task the admin acts from, recorded on the `delete` event.",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted"
+          },
+          "403": {
+            "description": "Admin only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Entry or task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/admin/settings/codex/config": {
       "post": {
         "tags": [
@@ -13756,7 +13810,8 @@
           "append",
           "verify",
           "claim",
-          "release"
+          "release",
+          "delete"
         ]
       },
       "MemoryScope": {

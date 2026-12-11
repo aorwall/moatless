@@ -680,6 +680,79 @@ async fn the_admin_listing_names_each_entrys_scope_id_and_reads() {
 }
 
 #[tokio::test]
+async fn only_an_admin_deletes_by_entry_id() {
+    // No store expectation: a refused caller never reaches the store.
+    let refused = admin_delete(
+        &tasks(),
+        &memories(MockMemoryDao::new()),
+        &ctx("user-1"),
+        "user-fp:1",
+        Some("task-1"),
+    )
+    .await;
+    assert!(matches!(refused, Err(MemoryError::Forbidden(_))));
+}
+
+#[tokio::test]
+async fn an_admin_deletes_another_users_entry_naming_itself_and_its_task() {
+    let deleted = Arc::new(Mutex::new(Vec::new()));
+    let mut store = MockMemoryDao::new();
+    store
+        .expect_find_by_id()
+        .returning(|id| Ok((id == "user-fp:1").then(|| row("fp:1", MemoryScope::User, "user-2"))));
+    let seen = deleted.clone();
+    store.expect_delete_by_admin().returning(move |id, by| {
+        seen.lock()
+            .expect("lock")
+            .push((id.to_string(), by.clone()));
+        Ok(true)
+    });
+    admin_delete(
+        &tasks(),
+        &memories(store),
+        &ScopeContext::admin("admin"),
+        "user-fp:1",
+        Some("task-shared"),
+    )
+    .await
+    .map_err(|e| e.to_string())
+    .expect("deleted");
+    let deleted = deleted.lock().expect("lock");
+    assert_eq!(deleted.len(), 1);
+    assert_eq!(deleted[0].0, "user-fp:1");
+    assert_eq!(deleted[0].1.user_id, "admin");
+    assert_eq!(deleted[0].1.task_id.as_deref(), Some("task-shared"));
+}
+
+#[tokio::test]
+async fn an_admin_delete_of_an_unknown_entry_id_is_not_found() {
+    let mut store = MockMemoryDao::new();
+    store.expect_find_by_id().returning(|_| Ok(None));
+    let missing = admin_delete(
+        &tasks(),
+        &memories(store),
+        &ScopeContext::admin("admin"),
+        "nope",
+        None,
+    )
+    .await;
+    assert!(matches!(missing, Err(MemoryError::NotFound(_))));
+}
+
+#[tokio::test]
+async fn an_admin_delete_naming_an_unknown_task_deletes_nothing() {
+    let missing = admin_delete(
+        &tasks(),
+        &memories(MockMemoryDao::new()),
+        &ScopeContext::admin("admin"),
+        "user-fp:1",
+        Some("task-gone"),
+    )
+    .await;
+    assert!(matches!(missing, Err(MemoryError::TaskNotFound(_))));
+}
+
+#[tokio::test]
 async fn a_summary_that_repeats_its_key_is_a_bad_request() {
     let req = PutMemoryRequest {
         summary: Some("ticket:SP-1".to_string()),

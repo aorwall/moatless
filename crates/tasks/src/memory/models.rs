@@ -58,6 +58,14 @@ pub struct Writer {
     pub label: crate::record_access::StoredLabel,
 }
 
+/// Who deleted an entry by id across scopes, recorded on its `delete` event.
+#[derive(Debug, Clone)]
+pub struct Deleter {
+    pub user_id: String,
+    /// The Task the admin acted from, when it named one.
+    pub task_id: Option<String>,
+}
+
 /// A validated put. `None` keeps the entry's current value.
 #[derive(Debug, Clone)]
 pub struct PutEntry {

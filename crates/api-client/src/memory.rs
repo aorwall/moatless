@@ -125,6 +125,18 @@ impl ApiClient {
             .await
     }
 
+    /// DELETE `/api/v1/admin/memory/{entry_id}` — an entry in any scope, by
+    /// id. Admin only; `task_id` is recorded as the Task acted from.
+    pub async fn admin_delete_memory(
+        &self,
+        entry_id: &str,
+        task_id: Option<&str>,
+    ) -> Result<(), ApiError> {
+        let pairs = [("taskId", task_id.map(str::to_string))];
+        let path = format!("/api/v1/admin/memory/{}", urlenc(entry_id));
+        self.delete_request(&with_query(path, &pairs)).await
+    }
+
     /// GET `/api/v1/tasks/{task_id}/memory/search` — summaries, best first.
     pub async fn search_memory(
         &self,

@@ -12,6 +12,7 @@ export * from './adapterSendResponse';
 export * from './addMessageReactionRequest';
 export * from './addTaskRepositoryRequest';
 export * from './adminDeleteBotProviderTokenParams';
+export * from './adminDeleteMemoryParams';
 export * from './adminGetBotProviderTokenParams';
 export * from './adminListMemoryParams';
 export * from './adminListMemoryResponse';

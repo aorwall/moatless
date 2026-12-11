@@ -55,6 +55,15 @@ pub struct AdminListQuery {
     pub offset: Option<i64>,
 }
 
+/// Query of the admin delete.
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminDeleteQuery {
+    /// The Task the admin acts from, recorded on the `delete` event.
+    pub task_id: Option<String>,
+}
+
 /// Query of the search route.
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
 #[into_params(parameter_in = Query)]
@@ -138,6 +147,37 @@ pub async fn admin_list_memory(
     };
     let items = service::list_all(memories.as_ref(), &auth.scope_context(), params).await?;
     Ok(Json(AdminListMemoryResponse { items }))
+}
+
+/// Delete an entry in any scope by id, with its history, leaving a `delete`
+/// event that names the admin. Admin only.
+#[utoipa::path(
+    delete,
+    path = "/api/v1/admin/memory/{entry_id}",
+    tag = "memory",
+    params(("entry_id" = String, Path, description = "Memory entry id"), AdminDeleteQuery),
+    responses(
+        (status = 204, description = "Deleted"),
+        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody),
+        (status = 404, description = "Entry or task not found", body = moatless_api_schemas::error::ErrorBody)
+    )
+)]
+pub async fn admin_delete_memory(
+    State(tasks): State<Arc<TaskCommands>>,
+    State(memories): State<Arc<Memories>>,
+    auth: AuthUser,
+    Path(entry_id): Path<String>,
+    Query(query): Query<AdminDeleteQuery>,
+) -> Result<StatusCode, MemoryError> {
+    service::admin_delete(
+        tasks.as_ref(),
+        memories.as_ref(),
+        &auth.scope_context(),
+        &entry_id,
+        query.task_id.as_deref().filter(|id| !id.is_empty()),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 /// Read whole entries and record the read.

@@ -25,6 +25,7 @@ import type {
 } from '@tanstack/react-query';
 
 import type {
+  AdminDeleteMemoryParams,
   AdminListMemoryParams,
   AdminListMemoryResponse,
   AppendMemoryRequest,
@@ -174,7 +175,164 @@ export const useAdminListMemory = <TError = ErrorType<ErrorBody>,
       > => {
       return useMutation(getAdminListMemoryMutationOptions(options), queryClient);
     }
-    export type listMemoryResponse200 = {
+    export type adminDeleteMemoryResponse204 = {
+  data: void
+  status: 204
+}
+
+export type adminDeleteMemoryResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
+export type adminDeleteMemoryResponse404 = {
+  data: ErrorBody
+  status: 404
+}
+
+export type adminDeleteMemoryResponseSuccess = (adminDeleteMemoryResponse204) & {
+  headers: Headers;
+};
+export type adminDeleteMemoryResponseError = (adminDeleteMemoryResponse403 | adminDeleteMemoryResponse404) & {
+  headers: Headers;
+};
+
+export type adminDeleteMemoryResponse = (adminDeleteMemoryResponseSuccess | adminDeleteMemoryResponseError)
+
+export const getAdminDeleteMemoryUrl = (entryId: string,
+    params?: AdminDeleteMemoryParams,) => {
+  const normalizedParams = new URLSearchParams();
+
+  Object.entries(params || {}).forEach(([key, value]) => {
+
+    if (value !== undefined) {
+      normalizedParams.append(key, value === null ? 'null' : String(value))
+    }
+  });
+
+  const stringifiedParams = normalizedParams.toString();
+
+  return stringifiedParams.length > 0 ? `/api/v1/admin/memory/${entryId}?${stringifiedParams}` : `/api/v1/admin/memory/${entryId}`
+}
+
+/**
+ * @summary Delete an entry in any scope by id, with its history, leaving a `delete`
+event that names the admin. Admin only.
+ */
+export const adminDeleteMemory = async (entryId: string,
+    params?: AdminDeleteMemoryParams, options?: Parameters<typeof customInstance>[1]): Promise<adminDeleteMemoryResponse> => {
+
+  return customInstance<adminDeleteMemoryResponse>(getAdminDeleteMemoryUrl(entryId,params),
+  {
+    ...options,
+    method: 'DELETE'
+
+
+  }
+);}
+
+
+
+
+
+export const getAdminDeleteMemoryQueryKey = (entryId: string,
+    params?: AdminDeleteMemoryParams,) => {
+    return [
+    'DELETE', `/api/v1/admin/memory/${entryId}`, ...(params ? [params] : [])
+    ] as const;
+    }
+
+
+export const getAdminDeleteMemoryQueryOptions = <TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(entryId: string,
+    params?: AdminDeleteMemoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getAdminDeleteMemoryQueryKey(entryId,params);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof adminDeleteMemory>>> = ({ signal }) => adminDeleteMemory(entryId,params, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, enabled: entryId !== null && entryId !== undefined, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type AdminDeleteMemoryQueryResult = NonNullable<Awaited<ReturnType<typeof adminDeleteMemory>>>
+export type AdminDeleteMemoryQueryError = ErrorType<ErrorBody>
+
+
+export function useAdminDeleteMemory<TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(
+ entryId: string,
+    params: undefined |  AdminDeleteMemoryParams, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof adminDeleteMemory>>,
+          TError,
+          Awaited<ReturnType<typeof adminDeleteMemory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAdminDeleteMemory<TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(
+ entryId: string,
+    params?: AdminDeleteMemoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof adminDeleteMemory>>,
+          TError,
+          Awaited<ReturnType<typeof adminDeleteMemory>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useAdminDeleteMemory<TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(
+ entryId: string,
+    params?: AdminDeleteMemoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Delete an entry in any scope by id, with its history, leaving a `delete`
+event that names the admin. Admin only.
+ */
+
+export function useAdminDeleteMemory<TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(
+ entryId: string,
+    params?: AdminDeleteMemoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getAdminDeleteMemoryQueryOptions(entryId,params,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary Delete an entry in any scope by id, with its history, leaving a `delete`
+event that names the admin. Admin only.
+ */
+export const prefetchAdminDeleteMemoryQuery = async <TData = Awaited<ReturnType<typeof adminDeleteMemory>>, TError = ErrorType<ErrorBody>>(
+ queryClient: QueryClient, entryId: string,
+    params?: AdminDeleteMemoryParams, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof adminDeleteMemory>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getAdminDeleteMemoryQueryOptions(entryId,params,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
+export type listMemoryResponse200 = {
   data: ListMemoryResponse
   status: 200
 }

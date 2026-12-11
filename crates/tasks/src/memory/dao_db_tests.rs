@@ -4,8 +4,8 @@ use sqlx::PgPool;
 
 use super::{MemoryDao, PgMemoryDao};
 use crate::memory::models::{
-    AdminListFilter, ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, PutEntry, PutOutcome,
-    ScopeRef, TtlChange, Writer,
+    AdminListFilter, ChangedSince, ClaimOutcome, Deleter, ListFilter, MemoryEntryRow, PutEntry,
+    PutOutcome, ScopeRef, TtlChange, Writer,
 };
 use crate::record_access::StoredLabel;
 use crate::task::test_support::seed_bare_task;
@@ -382,6 +382,97 @@ async fn delete_removes_the_entry_and_its_history(pool: PgPool) {
     assert_eq!(events, 0);
 }
 
+/// `op`, `version`, `text`, `task_id`, `user_id`.
+type DeleteEvent = (String, i32, Option<String>, Option<String>, Option<String>);
+
+fn admin(task_id: Option<&str>) -> Deleter {
+    Deleter {
+        user_id: "admin-1".to_string(),
+        task_id: task_id.map(str::to_string),
+    }
+}
+
+#[sqlx::test]
+async fn an_admin_delete_reaches_any_scope_and_leaves_one_delete_event(pool: PgPool) {
+    let dao = PgMemoryDao(pool.clone());
+    let kept = written(&dao, &entry("a", Some("s"), None)).await;
+    let mut other = entry("a", Some("s"), None);
+    other.scope = workspace_scope();
+    let gone = written(&dao, &other).await;
+    dao.append(&gone.entry_id, "note", &writer("task-1"))
+        .await
+        .expect("append");
+
+    assert!(
+        dao.delete_by_admin(&gone.entry_id, &admin(Some("task-9")))
+            .await
+            .expect("delete")
+    );
+    assert!(
+        !dao.delete_by_admin(&gone.entry_id, &admin(None))
+            .await
+            .expect("delete again")
+    );
+
+    let ids: Vec<String> = sqlx::query_scalar("SELECT entry_id FROM memory_entries")
+        .fetch_all(&pool)
+        .await
+        .expect("entries");
+    assert_eq!(ids, vec![kept.entry_id]);
+    let events: Vec<DeleteEvent> = sqlx::query_as(
+        "SELECT op, version, text, task_id, user_id FROM memory_events WHERE entry_id = $1",
+    )
+    .bind(&gone.entry_id)
+    .fetch_all(&pool)
+    .await
+    .expect("events");
+    assert_eq!(
+        events,
+        vec![(
+            "delete".to_string(),
+            1,
+            Some("workspace ws-1 a".to_string()),
+            Some("task-9".to_string()),
+            Some("admin-1".to_string()),
+        )],
+        "the history goes and one event names who deleted what"
+    );
+}
+
+#[sqlx::test]
+async fn the_sweep_keeps_a_delete_event_until_deleted_for_passes(pool: PgPool) {
+    let dao = PgMemoryDao(pool.clone());
+    for key in ["recent", "old"] {
+        let row = written(&dao, &entry(key, Some("s"), None)).await;
+        dao.delete_by_admin(&row.entry_id, &admin(None))
+            .await
+            .expect("delete");
+    }
+    sqlx::query(
+        "UPDATE memory_events SET created_at = now() - interval '91 days' \
+         WHERE text LIKE '% old'",
+    )
+    .execute(&pool)
+    .await
+    .expect("age");
+
+    let deleted = dao
+        .sweep(
+            std::time::Duration::from_hours(7 * 24),
+            std::time::Duration::from_hours(90 * 24),
+            100,
+        )
+        .await
+        .expect("sweep");
+
+    assert_eq!(deleted, 1);
+    let left: Vec<String> = sqlx::query_scalar("SELECT text FROM memory_events")
+        .fetch_all(&pool)
+        .await
+        .expect("events");
+    assert_eq!(left, vec!["loop loop-1 recent".to_string()]);
+}
+
 fn labelled(task_id: &str, sealed_profile: Option<&str>) -> StoredLabel {
     StoredLabel {
         writer_task_id: Some(task_id.to_string()),
@@ -704,11 +795,26 @@ async fn the_sweep_deletes_only_rows_nothing_reads(pool: PgPool) {
         .expect("lapse claim");
 
     let deleted = dao
-        .sweep(std::time::Duration::from_hours(7 * 24), 100)
+        .sweep(
+            std::time::Duration::from_hours(7 * 24),
+            std::time::Duration::from_hours(90 * 24),
+            100,
+        )
         .await
         .expect("sweep");
 
-    assert_eq!(deleted, 6, "task-deleted has no tasks row");
+    assert_eq!(
+        deleted, 11,
+        "six entries, task-deleted's without a tasks row, and their five events"
+    );
+    let orphaned: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM memory_events ev \
+         WHERE NOT EXISTS (SELECT 1 FROM memory_entries e WHERE e.entry_id = ev.entry_id)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("orphans");
+    assert_eq!(orphaned, 0);
     let keys: Vec<(String, String)> =
         sqlx::query_as("SELECT key, scope_id FROM memory_entries ORDER BY key, scope_id")
             .fetch_all(&pool)

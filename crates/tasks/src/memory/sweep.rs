@@ -18,6 +18,9 @@ const SWEEP_INTERVAL: Duration = Duration::from_hours(1);
 /// Task reopened soon after it closed still finds them.
 const CLOSED_FOR: Duration = Duration::from_hours(7 * 24);
 
+/// How long an admin's `delete` event outlives its entry.
+const DELETED_FOR: Duration = Duration::from_hours(90 * 24);
+
 /// Rows of each kind deleted per sweep, so one sweep stays short.
 const SWEEP_LIMIT: i64 = 1000;
 
@@ -26,7 +29,7 @@ const SWEEP_LIMIT: i64 = 1000;
 pub fn spawn_memory_sweep(memories: Arc<Memories>, cancel: CancellationToken) -> JoinHandle<()> {
     metrics::describe_counter!(
         "moatless_memory_swept_total",
-        "Expired memory entries, empty claim markers and closed Tasks' memory rows deleted"
+        "Expired memory entries, empty claim markers, closed Tasks' memory rows and orphaned events deleted"
     );
     tokio::spawn(async move {
         let mut ticker = tokio::time::interval(SWEEP_INTERVAL);
@@ -34,7 +37,7 @@ pub fn spawn_memory_sweep(memories: Arc<Memories>, cancel: CancellationToken) ->
         loop {
             tokio::select! {
                 () = cancel.cancelled() => break,
-                _ = ticker.tick() => match memories.store.sweep(CLOSED_FOR, SWEEP_LIMIT).await {
+                _ = ticker.tick() => match memories.store.sweep(CLOSED_FOR, DELETED_FOR, SWEEP_LIMIT).await {
                     Ok(0) => {}
                     Ok(deleted) => {
                         metrics::counter!("moatless_memory_swept_total").increment(deleted);

@@ -106,7 +106,12 @@ pub enum MemoryAction {
     },
     /// Delete an entry and its history
     Delete {
-        key: String,
+        #[arg(required_unless_present = "entry_id")]
+        key: Option<String>,
+        /// Delete the entry with this id in any scope instead, as `list --all
+        /// --json` prints it: admin only, recorded with the admin and task
+        #[arg(long, conflicts_with_all = ["key", "scope"])]
+        entry_id: Option<String>,
         #[command(flatten)]
         target: Target,
     },
@@ -354,11 +359,24 @@ pub async fn run(
                 println!("Released {key}");
             }
         }
-        MemoryAction::Delete { key, target } => {
-            let task_id = task_id(cfg, target.task)?;
-            api.delete_memory(&task_id, &key, target.scope).await?;
+        MemoryAction::Delete {
+            key,
+            entry_id,
+            target,
+        } => {
+            let deleted = if let Some(entry_id) = entry_id {
+                let task_id = target.task.or_else(|| cfg.task_id().map(str::to_string));
+                api.admin_delete_memory(&entry_id, task_id.as_deref())
+                    .await?;
+                entry_id
+            } else {
+                let key = key.ok_or("a key or --entry-id is required")?;
+                let task_id = task_id(cfg, target.task)?;
+                api.delete_memory(&task_id, &key, target.scope).await?;
+                key
+            };
             if !json {
-                println!("Deleted {key}");
+                println!("Deleted {deleted}");
             }
         }
     }

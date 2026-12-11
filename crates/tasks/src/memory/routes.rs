@@ -19,6 +19,7 @@ use moatless_core::http_auth::UserTokenVerifier;
     ),
     paths(
         handlers::admin_list_memory,
+        handlers::admin_delete_memory,
         handlers::list_memory,
         handlers::get_memory,
         handlers::put_memory,
@@ -44,6 +45,7 @@ where
 {
     let (router, api) = OpenApiRouter::with_openapi(MemoryApiDoc::openapi())
         .routes(routes!(handlers::admin_list_memory))
+        .routes(routes!(handlers::admin_delete_memory))
         .routes(routes!(handlers::list_memory))
         .routes(routes!(
             handlers::get_memory,

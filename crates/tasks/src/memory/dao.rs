@@ -11,8 +11,8 @@ use sqlx::{AssertSqlSafe, PgConnection};
 use crate::record_access::{narrowable_sql, narrowed_sql};
 
 use super::models::{
-    AdminListFilter, AdminMemoryRow, ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow,
-    MemoryEventRow, PutEntry, PutOutcome, ScopeRef, SeenAt, TtlChange, Writer,
+    AdminListFilter, AdminMemoryRow, ChangedSince, ClaimOutcome, Deleter, ListFilter,
+    MemoryEntryRow, MemoryEventRow, PutEntry, PutOutcome, ScopeRef, SeenAt, TtlChange, Writer,
 };
 use moatless_api_schemas::memory::DEFAULT_TTL_SECONDS;
 use moatless_core::db::DbPool;
@@ -121,11 +121,16 @@ pub trait MemoryDao: Send + Sync {
         clearance: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
     /// Delete up to `limit` rows of each kind nothing reads any more: expired
-    /// entries, claim markers whose claim ended holding nothing, and the
-    /// `task` scope and `memory_seen` rows of Tasks closed `closed_for` ago
-    /// or deleted.
-    /// Answers how many rows went.
-    async fn sweep(&self, closed_for: Duration, limit: i64) -> Result<u64, sqlx::Error>;
+    /// entries, empty ended claim markers, the `task` scope and `memory_seen`
+    /// rows of Tasks closed `closed_for` ago or deleted, and events whose
+    /// entry is gone, a `delete` event once `deleted_for` old. Answers how
+    /// many rows went.
+    async fn sweep(
+        &self,
+        closed_for: Duration,
+        deleted_for: Duration,
+        limit: i64,
+    ) -> Result<u64, sqlx::Error>;
     /// Record that `task_id` saw each entry's summary in a listing.
     async fn record_listings(&self, task_id: &str, entry_ids: &[String])
     -> Result<(), sqlx::Error>;
@@ -163,6 +168,11 @@ pub trait MemoryDao: Send + Sync {
     async fn release(&self, entry_id: &str, writer: &Writer) -> Result<bool, sqlx::Error>;
     /// Delete the entry with its history and reads. `false` when absent.
     async fn delete(&self, entry_id: &str) -> Result<bool, sqlx::Error>;
+    /// The entry `entry_id` names in any scope, expired or not.
+    async fn find_by_id(&self, entry_id: &str) -> Result<Option<MemoryEntryRow>, sqlx::Error>;
+    /// Delete the entry as [`MemoryDao::delete`] does, leaving one `delete`
+    /// event naming `by` and the entry's scope and key. `false` when absent.
+    async fn delete_by_admin(&self, entry_id: &str, by: &Deleter) -> Result<bool, sqlx::Error>;
     /// The entry's history, newest first, at most `limit`.
     async fn log(&self, entry_id: &str, limit: i64) -> Result<Vec<MemoryEventRow>, sqlx::Error>;
     /// The task's committed `memory_seen` time, with the database's `now()`.
@@ -220,6 +230,27 @@ async fn insert_event(
     .execute(conn)
     .await?;
     Ok(())
+}
+
+/// Delete the entry and its events, answering its scope kind, scope id, key
+/// and version. `memory_events` has no cascade: a `delete` event outlives its
+/// entry.
+async fn delete_entry(
+    conn: &mut PgConnection,
+    entry_id: &str,
+) -> Result<Option<(String, String, String, i32)>, sqlx::Error> {
+    let deleted = sqlx::query_as::<_, (String, String, String, i32)>(
+        "DELETE FROM memory_entries WHERE entry_id = $1 \
+         RETURNING scope_kind, scope_id, key, version",
+    )
+    .bind(entry_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    sqlx::query("DELETE FROM memory_events WHERE entry_id = $1")
+        .bind(entry_id)
+        .execute(&mut *conn)
+        .await?;
+    Ok(deleted)
 }
 
 /// The live, unexpired row id and version of `(scope, key)`, locked.
@@ -749,7 +780,12 @@ impl MemoryDao for PgMemoryDao {
         Ok(true)
     }
 
-    async fn sweep(&self, closed_for: Duration, limit: i64) -> Result<u64, sqlx::Error> {
+    async fn sweep(
+        &self,
+        closed_for: Duration,
+        deleted_for: Duration,
+        limit: i64,
+    ) -> Result<u64, sqlx::Error> {
         let mut deleted = 0;
         for sql in [
             "DELETE FROM memory_entries WHERE entry_id IN ( \
@@ -777,10 +813,18 @@ impl MemoryDao for PgMemoryDao {
                  WHERE t.task_id IS NULL OR (t.status = 'closed' \
                    AND t.closed_at <= now() - ($2::double precision * interval '1 second')) \
                  LIMIT $1)",
+            // Last, so the entries deleted above lose their events this sweep.
+            "DELETE FROM memory_events WHERE event_id IN ( \
+                 SELECT ev.event_id FROM memory_events ev \
+                 WHERE NOT EXISTS (SELECT 1 FROM memory_entries e WHERE e.entry_id = ev.entry_id) \
+                   AND (ev.op <> 'delete' \
+                     OR ev.created_at <= now() - ($3::double precision * interval '1 second')) \
+                 LIMIT $1)",
         ] {
             let done = sqlx::query(sql)
                 .bind(limit)
                 .bind(closed_for.as_secs_f64())
+                .bind(deleted_for.as_secs_f64())
                 .execute(&self.0)
                 .await?;
             deleted += done.rows_affected();
@@ -789,11 +833,37 @@ impl MemoryDao for PgMemoryDao {
     }
 
     async fn delete(&self, entry_id: &str) -> Result<bool, sqlx::Error> {
-        let done = sqlx::query("DELETE FROM memory_entries WHERE entry_id = $1")
-            .bind(entry_id)
-            .execute(&self.0)
-            .await?;
-        Ok(done.rows_affected() > 0)
+        let mut tx = self.0.begin().await?;
+        let deleted = delete_entry(&mut tx, entry_id).await?.is_some();
+        tx.commit().await?;
+        Ok(deleted)
+    }
+
+    async fn find_by_id(&self, entry_id: &str) -> Result<Option<MemoryEntryRow>, sqlx::Error> {
+        let mut conn = self.0.acquire().await?;
+        fetch_entry(&mut conn, entry_id).await
+    }
+
+    async fn delete_by_admin(&self, entry_id: &str, by: &Deleter) -> Result<bool, sqlx::Error> {
+        let mut tx = self.0.begin().await?;
+        let Some((scope_kind, scope_id, key, version)) = delete_entry(&mut tx, entry_id).await?
+        else {
+            return Ok(false);
+        };
+        sqlx::query(
+            r#"INSERT INTO memory_events (entry_id, op, version, text, task_id, user_id)
+               VALUES ($1, $2, $3, $4, $5, $6)"#,
+        )
+        .bind(entry_id)
+        .bind(MemoryOp::Delete.as_str())
+        .bind(version)
+        .bind(format!("{scope_kind} {scope_id} {key}"))
+        .bind(&by.task_id)
+        .bind(&by.user_id)
+        .execute(&mut *tx)
+        .await?;
+        tx.commit().await?;
+        Ok(true)
     }
 
     async fn log(&self, entry_id: &str, limit: i64) -> Result<Vec<MemoryEventRow>, sqlx::Error> {

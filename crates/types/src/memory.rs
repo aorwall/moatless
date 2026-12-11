@@ -27,6 +27,8 @@ crate::string_enum!(
         Verify => "verify",
         Claim => "claim",
         Release => "release",
+        /// An admin's delete: the only event that outlives its entry.
+        Delete => "delete",
     }
 );
 
