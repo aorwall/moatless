@@ -671,6 +671,7 @@ async fn the_admin_listing_names_each_entrys_scope_id_and_reads() {
     .map_err(|e| e.to_string())
     .expect("listed");
     assert_eq!(items.len(), 1);
+    assert_eq!(items[0].entry_id, "loop-fp:1");
     assert_eq!(items[0].scope_id, "loop-9");
     assert_eq!(items[0].reads, 4);
     assert_eq!(

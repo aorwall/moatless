@@ -9530,6 +9530,10 @@
               "reads"
             ],
             "properties": {
+              "entryId": {
+                "type": "string",
+                "description": "What `DELETE /api/v1/admin/memory/{entry_id}` takes."
+              },
               "lastListedAt": {
                 "type": [
                   "string",

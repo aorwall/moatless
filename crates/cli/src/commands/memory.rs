@@ -37,8 +37,8 @@ pub enum MemoryAction {
         since: Option<i64>,
         #[arg(long)]
         limit: Option<i64>,
-        /// Every scope's entries, not one task's: admin only. `--json` prints
-        /// them whole, with their scope ids and read counts
+        /// Every scope's entries, not one task's: admin only. Prints each
+        /// entry's id for `delete --entry-id`; `--json` prints them whole
         #[arg(long, conflicts_with = "task")]
         all: bool,
         /// With `--all` and `--scope`: the Loop, task, Workspace, repository
@@ -435,6 +435,7 @@ fn emit_all(json: bool, resp: &impl output::ServerJson, items: &[AdminMemoryEntr
             .map(|s| {
                 let e = &s.entry;
                 vec![
+                    s.entry_id.clone(),
                     e.scope.to_string(),
                     s.scope_id.clone(),
                     e.key.clone(),
@@ -448,7 +449,8 @@ fn emit_all(json: bool, resp: &impl output::ServerJson, items: &[AdminMemoryEntr
             .collect();
         output::print_table(
             &[
-                "SCOPE", "SCOPE ID", "KEY", "UPDATED", "VERSION", "READS", "LISTED", "SUMMARY",
+                "ID", "SCOPE", "SCOPE ID", "KEY", "UPDATED", "VERSION", "READS", "LISTED",
+                "SUMMARY",
             ],
             &rows,
         );

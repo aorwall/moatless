@@ -196,6 +196,9 @@ pub struct MemoryLogResponse {
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
 #[serde(rename_all = "camelCase")]
 pub struct AdminMemoryEntryResponse {
+    /// What `DELETE /api/v1/admin/memory/{entry_id}` takes.
+    #[serde(default)]
+    pub entry_id: String,
     /// The Task, Loop, Workspace, repository or user `scope` names; empty for
     /// `global`.
     pub scope_id: String,

@@ -11,6 +11,8 @@ import type { MemoryEntryResponse } from './memoryEntryResponse';
  * An entry in any scope, as `GET /api/v1/admin/memory` returns it.
  */
 export type AdminMemoryEntryResponse = MemoryEntryResponse & ({
+  /** What `DELETE /api/v1/admin/memory/{entry_id}` takes. */
+  entryId?: string;
   /** @nullable */
   lastListedAt?: string | null;
   /** @nullable */

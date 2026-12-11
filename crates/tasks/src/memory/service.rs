@@ -743,6 +743,7 @@ pub(crate) fn entry_response(row: &MemoryEntryRow) -> MemoryEntryResponse {
 
 fn admin_entry_response(row: &AdminMemoryRow) -> AdminMemoryEntryResponse {
     AdminMemoryEntryResponse {
+        entry_id: row.entry.entry_id.clone(),
         scope_id: row.entry.scope_id.clone(),
         reads: row.reads,
         last_read_at: row.last_read_at.map(rfc3339),
