@@ -117,6 +117,9 @@ crate::string_enum!(
         /// That call approved, declined or withdrawn; the payload is an
         /// [`crate::activity::ApprovalResolved`].
         ApprovalResolved => "approval_resolved",
+        /// The agent's prediction of the next message a person sends, as
+        /// `{text}`, published after the run it follows has finished.
+        PromptSuggestion => "prompt_suggestion",
     }
 );
 

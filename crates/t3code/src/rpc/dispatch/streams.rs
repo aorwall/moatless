@@ -9,9 +9,12 @@ use crate::local_servers;
 use crate::local_servers::DiscoverInput;
 use crate::oauth::Scope;
 use crate::projection::ShellWire;
+use crate::prompt_suggestion;
+use crate::prompt_suggestion::PromptSuggestionInput;
 use crate::rpc::config::descriptor;
 use crate::rpc::config::server_config;
 use crate::rpc::config::sources_event;
+use crate::rpc::envelope::failure_exit;
 use crate::rpc::errors::sandbox_failure_exit;
 use crate::rpc::errors::shell_failure_exit;
 use crate::rpc::errors::terminal_failure_exit;
@@ -42,6 +45,11 @@ pub(super) fn stream_methods() -> MethodTable {
             "orchestration.subscribeShell",
             Scope::OrchestrationRead,
             |session, request| Box::pin(session.orchestration_subscribe_shell(request)),
+        )
+        .stream(
+            "orchestration.subscribePromptSuggestion",
+            Scope::OrchestrationRead,
+            |session, request| Box::pin(session.orchestration_subscribe_prompt_suggestion(request)),
         )
         .stream(
             "pullRequests.subscribeRefreshes",
@@ -149,6 +157,42 @@ impl ProtocolSession {
         self.streams.start_produced(&id, None, move |sink| {
             local_servers::watch(sink, scripts, sandboxes, viewer, task_id)
         })
+    }
+
+    /// One Task's newest prompt suggestion; see [`prompt_suggestion::watch`].
+    pub(super) async fn orchestration_subscribe_prompt_suggestion(
+        &mut self,
+        request: Request<PromptSuggestionInput>,
+    ) -> Vec<Value> {
+        let Request {
+            id,
+            payload: PromptSuggestionInput { thread_id: task_id },
+            state,
+            identity,
+            ..
+        } = request;
+        let viewer = viewer_scope(&identity);
+        // Watched before the seed read, so a suggestion landing between them
+        // still wakes the stream.
+        let signals = state.changes.thread(&task_id);
+        let conversations = state.reads.conversations();
+        let seeded = match conversations.can_read_conversation(&viewer, &task_id).await {
+            Ok(true) => prompt_suggestion::current(conversations, &task_id).await,
+            Ok(false) => return vec![failure_exit(&id, "Conversation not found")],
+            Err(error) => Err(error),
+        };
+        let seeded = match seeded {
+            Ok(seeded) => seeded,
+            Err(error) => {
+                tracing::error!(%error, %task_id, "Failed to read the prompt suggestion");
+                return vec![failure_exit(&id, "Failed to read the prompt suggestion")];
+            }
+        };
+        let reads = state.reads.clone();
+        self.streams
+            .start_produced(&id, Some(vec![seeded.clone()]), move |sink| {
+                prompt_suggestion::watch(sink, reads, viewer, task_id, signals, seeded)
+            })
     }
 
     pub(super) async fn terminal_observe(&mut self, request: Request<TerminalInput>) -> Vec<Value> {

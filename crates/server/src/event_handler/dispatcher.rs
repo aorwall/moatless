@@ -274,6 +274,7 @@ impl EventDispatcher {
                 | AgentSubType::RecordingStopped
                 // Projected as an activity by `persist_event`.
                 | AgentSubType::ContextWindow
+                | AgentSubType::PromptSuggestion
                 | AgentSubType::ApprovalRequested
                 | AgentSubType::ApprovalResolved,
             )

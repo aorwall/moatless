@@ -49,6 +49,19 @@ async fn drive_turn(
     }
 }
 
+/// Whether the turn's driver wants the agent's prediction of their next
+/// message. A turn no person drives (a Loop, an adapter, a child task) never
+/// does: nobody sits at its composer.
+async fn suggests_prompts(service: &BackendSandboxServiceImpl, driver: Option<&str>) -> bool {
+    let (Some(driver), Some(handlers)) = (driver, service.handlers.as_ref()) else {
+        return false;
+    };
+    let Ok(user_id) = uuid::Uuid::parse_str(driver) else {
+        return false;
+    };
+    moatless_t3code::prompt_suggestions_enabled(handlers.viewer_settings.as_ref(), &user_id).await
+}
+
 /// What the Task may still spend under `TASK_SPEND_LIMIT_USD`, sent with each
 /// delivery so a Claude turn stops at it. `None` without a limit or when the
 /// read fails; that turn then runs without a budget.
@@ -312,15 +325,14 @@ pub(super) async fn get_pending_messages(
     // An idle agent's fetch is the turn start: stamped here, a running turn
     // never changes identity under the agent.
     let mut user_auth_token = String::new();
-    if !req.hold_queued {
-        let driver = deliveries
-            .first()
-            .and_then(|delivery| turn_driver(&pending, &delivery.message_uuids));
-        if let (Some(driver), Some(handlers)) = (driver, service.handlers.as_ref())
-            && let Some(token) = drive_turn(handlers.drivers.as_ref(), &req.task_id, driver).await?
-        {
-            user_auth_token = token;
-        }
+    let driver = deliveries
+        .first()
+        .and_then(|delivery| turn_driver(&pending, &delivery.message_uuids));
+    if !req.hold_queued
+        && let (Some(driver), Some(handlers)) = (driver, service.handlers.as_ref())
+        && let Some(token) = drive_turn(handlers.drivers.as_ref(), &req.task_id, driver).await?
+    {
+        user_auth_token = token;
     }
     if let (Some((memories, _)), Some(delivery)) = (preload_memories, deliveries.first()) {
         let staged = memory_read.read_at.filter(|_| delivery.memory_current);
@@ -328,6 +340,7 @@ pub(super) async fn get_pending_messages(
     }
     let max_budget_usd = remaining_budget_usd(service, &req.task_id).await;
     let runtime_mode = task.as_ref().and_then(chosen_runtime_mode);
+    let prompt_suggestions = suggests_prompts(service, driver).await;
     let deliveries = deliveries
         .into_iter()
         .map(|delivery| sandbox_proto::PendingAgentDelivery {
@@ -367,6 +380,7 @@ pub(super) async fn get_pending_messages(
             }),
             max_budget_usd,
             runtime_mode: runtime_mode.clone(),
+            prompt_suggestions,
             deferred_count: u32::try_from(delivery.deferred_count).unwrap_or(u32::MAX),
         })
         .collect();

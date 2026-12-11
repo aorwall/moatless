@@ -50,6 +50,9 @@ pub enum Step {
     /// Block until the driver requests cancellation, then terminate. Models a
     /// long-running Turn interrupted by a cancel.
     WaitForCancel,
+    /// Report the agent's prediction of the next message; meaningful after
+    /// `Completed` in a [`Script::suggesting`] script.
+    PromptSuggestion(String),
     /// Block until the driver requests cancellation, then end the execution
     /// while the process persists (the persistent counterpart of
     /// [`Step::WaitForCancel`]).
@@ -74,6 +77,8 @@ pub struct Script {
     /// awaits `initialize`, `thread/start` and `turn/start`), so a Stop has to
     /// reach it there.
     pub open_blocks: bool,
+    /// Whether the process reports [`AgentProcess::awaits_prompt_suggestion`].
+    pub suggests: bool,
     pub steps: Vec<Step>,
 }
 
@@ -83,6 +88,7 @@ impl Script {
             submit_error: None,
             injects: false,
             open_blocks: false,
+            suggests: false,
             steps,
         }
     }
@@ -107,12 +113,23 @@ impl Script {
         }
     }
 
+    /// A script whose process may predict the next message after its
+    /// `Completed`, the way the Claude subprocess adapter does when asked.
+    #[cfg(test)]
+    pub fn suggesting(steps: Vec<Step>) -> Self {
+        Self {
+            suggests: true,
+            ..Self::new(steps)
+        }
+    }
+
     /// A script whose `submit` fails before any execution starts.
     pub fn rejecting(error: HarnessError) -> Self {
         Self {
             submit_error: Some(error),
             injects: false,
             open_blocks: false,
+            suggests: false,
             steps: Vec::new(),
         }
     }
@@ -128,6 +145,7 @@ pub(crate) struct ScriptedProcess {
     submit_error: Option<HarnessError>,
     injects: bool,
     open_blocks: bool,
+    suggests: bool,
     steps: VecDeque<Step>,
     cancelled: bool,
     /// The handle the driver cancels through while `submit` holds the process.
@@ -146,6 +164,7 @@ impl ScriptedProcess {
             submit_error: script.submit_error,
             injects: script.injects,
             open_blocks: script.open_blocks,
+            suggests: script.suggests,
             steps: script.steps.into(),
             cancelled: false,
             cancel_token: CancellationToken::new(),
@@ -197,6 +216,10 @@ impl AgentProcess for ScriptedProcess {
 
     fn accepts_injection(&self) -> bool {
         self.injects
+    }
+
+    fn awaits_prompt_suggestion(&self) -> bool {
+        self.suggests
     }
 
     async fn cancel(&mut self) {
@@ -273,6 +296,7 @@ impl AgentProcess for ScriptedProcess {
                 Step::ExecutionEnded => Some(ProcessEvent::ExecutionEnded {
                     termination: ProcessTermination::Completed,
                 }),
+                Step::PromptSuggestion(text) => Some(ProcessEvent::PromptSuggestion(text)),
                 Step::Eof => None,
                 // Handled by the peek above; unreachable via pop.
                 Step::WaitForCancel | Step::WaitForCancelThenEnd | Step::AwaitInput => None,

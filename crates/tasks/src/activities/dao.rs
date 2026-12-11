@@ -18,7 +18,8 @@ macro_rules! known_kinds {
           'plan_updated', 'context_window_updated', 'agent_switched', \
           'compaction', 'artifact_shown', 'secret_requested', 'secret_request_answered', \
           'approval_requested', 'approval_resolved', 'task_requested', \
-          'task_request_answered', 'answer_held', 'answer_released')"
+          'task_request_answered', 'answer_held', 'answer_released', \
+          'prompt_suggested')"
     };
 }
 
@@ -198,6 +199,21 @@ pub(crate) async fn find_tool_call(
         .fetch_optional(pool)
         .await
         .map(|row| row.map(|row| row.0))
+}
+
+/// The Task's newest `prompt_suggested` activity.
+pub(crate) async fn latest_prompt_suggestion(
+    pool: &DbPool,
+    task_id: &str,
+) -> Result<Option<Activity>, sqlx::Error> {
+    sqlx::query_as::<_, StoredActivity>(read_activities!(
+        "task_id = $1 AND kind = 'prompt_suggested' \
+         ORDER BY position DESC, ordinal DESC, activity_id DESC LIMIT 1"
+    ))
+    .bind(task_id)
+    .fetch_optional(pool)
+    .await
+    .map(|row| row.map(|row| row.0))
 }
 
 struct StoredActivity(Activity);

@@ -46,6 +46,7 @@ impl T3ActivityViewExt for ActivityView<'_> {
             | ActivityKind::UserInputResolved
             | ActivityKind::PlanUpdated
             | ActivityKind::ContextWindowUpdated
+            | ActivityKind::PromptSuggested
             | ActivityKind::AgentSwitched
             | ActivityKind::ArtifactShown
             | ActivityKind::SecretRequested
@@ -102,6 +103,9 @@ impl T3ActivityViewExt for ActivityView<'_> {
             ActivityKind::UserInputResolved => USER_INPUT_RESOLVED_KIND,
             ActivityKind::PlanUpdated => "turn.plan.updated",
             ActivityKind::ContextWindowUpdated => "context-window.updated",
+            // Not a work-log row: `orchestration.subscribePromptSuggestion`
+            // serves it, and the v2 timeline skips it.
+            ActivityKind::PromptSuggested => "prompt-suggestion.updated",
         }
     }
 
@@ -544,6 +548,7 @@ mod tests {
             (ActivityKind::UserInputResolved, "user-input.resolved"),
             (ActivityKind::PlanUpdated, "turn.plan.updated"),
             (ActivityKind::ContextWindowUpdated, "context-window.updated"),
+            (ActivityKind::PromptSuggested, "prompt-suggestion.updated"),
             (ActivityKind::Compaction, "task.progress"),
             (ActivityKind::AgentSwitched, "runtime.warning"),
             (ActivityKind::ArtifactShown, "task.progress"),

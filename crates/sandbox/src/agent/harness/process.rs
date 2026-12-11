@@ -70,6 +70,9 @@ pub(crate) enum ProcessEvent {
     ExecutionEnded { termination: ProcessTermination },
     /// The process ended on its own.
     Terminated { termination: ProcessTermination },
+    /// The agent's prediction of the person's next message, after a completed
+    /// `Terminated`. See [`AgentProcess::awaits_prompt_suggestion`].
+    PromptSuggestion(String),
 }
 
 /// One Agent process implementation.
@@ -87,6 +90,14 @@ pub(crate) trait AgentProcess: Send {
     /// Consulted only by the one-execution-per-process driver; a process
     /// that opens a fresh execution per submit must leave this `false`.
     fn accepts_injection(&self) -> bool {
+        false
+    }
+
+    /// Whether a completed `Terminated` may be followed by a
+    /// `PromptSuggestion` before EOF. The driver reads on past the terminal
+    /// only when this is `true`, so a process that never sends one or EOF
+    /// would hold the driver until the next input.
+    fn awaits_prompt_suggestion(&self) -> bool {
         false
     }
 

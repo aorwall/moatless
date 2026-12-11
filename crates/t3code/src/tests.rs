@@ -115,6 +115,7 @@ mod listing;
 pub(crate) mod methods;
 mod origin;
 mod pairing;
+mod prompt_suggestion;
 mod refusals;
 mod request_ids;
 mod sandbox_status;

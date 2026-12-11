@@ -35,6 +35,7 @@ orchestration.launchThread	orchestration:operate	session
 orchestration.searchThread	orchestration:read	detached
 orchestration.searchThreadStream	orchestration:read	stream
 orchestration.searchThreads	orchestration:read	detached
+orchestration.subscribePromptSuggestion	orchestration:read	stream
 orchestration.subscribeShell	orchestration:read	stream
 orchestration.subscribeThread	orchestration:read	stream
 preview.automationConnect	orchestration:operate	declared

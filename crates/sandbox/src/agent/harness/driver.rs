@@ -287,6 +287,8 @@ async fn drive_persistent_event(
             emit(signal_tx, Signal::Activity(activity)).await?;
             Ok(true)
         }
+        // The tmux transport never asks the CLI for one.
+        Some(ProcessEvent::PromptSuggestion(_)) => Ok(true),
         Some(ProcessEvent::ExecutionEnded { termination }) => {
             // Terminal for the current execution; the process persists. Release
             // buffered source only if the input was actually accepted — a terminal
@@ -609,7 +611,11 @@ async fn run_execution<P: AgentProcess>(
                         // emitted; a terminal never synthesizes it.
                         flush_early(signal_tx, started, accepted, &mut early).await?;
                         settle_unconsumed(&mut injected_inputs, queue, signal_tx, cancel_requested).await?;
-                        return finalize(
+                        let trails = started
+                            && !cancel_requested
+                            && termination == ProcessTermination::Completed
+                            && process.awaits_prompt_suggestion();
+                        finalize(
                             signal_tx,
                             started,
                             cancel_requested,
@@ -617,8 +623,14 @@ async fn run_execution<P: AgentProcess>(
                             run_totals,
                             &input_id,
                         )
-                        .await;
+                        .await?;
+                        if trails {
+                            trail_prompt_suggestion(process, submit_rx, cancel_rx, signal_tx, queue, commands_open, cancel_open).await?;
+                        }
+                        return Ok(());
                     }
+                    // Only a finished execution carries one; see `trail_prompt_suggestion`.
+                    Some(ProcessEvent::PromptSuggestion(_)) => {}
                     Some(ProcessEvent::InternalStart { .. }) => {}
                     None => {
                         // EOF with no prior Terminated: an unexpected exit.
@@ -636,6 +648,44 @@ async fn run_execution<P: AgentProcess>(
                     }
                 }
             }
+        }
+    }
+}
+
+/// Read on past a completed execution's terminal for the process's prompt
+/// suggestion, emitted after `ExecutionFinished`. A new input or a cancel ends
+/// the wait, the input queued for the next execution, so a person who types
+/// first never waits on a prediction they no longer need.
+async fn trail_prompt_suggestion<P: AgentProcess>(
+    process: &mut P,
+    submit_rx: &mut mpsc::Receiver<Input>,
+    cancel_rx: &mut mpsc::Receiver<()>,
+    signal_tx: &mpsc::Sender<Signal>,
+    queue: &mut VecDeque<Input>,
+    commands_open: &mut bool,
+    cancel_open: &mut bool,
+) -> Result<(), SignalClosed> {
+    loop {
+        tokio::select! {
+            biased;
+            cancelled = cancel_rx.recv(), if *cancel_open => match cancelled {
+                Some(()) => return Ok(()),
+                None => *cancel_open = false,
+            },
+            submitted = submit_rx.recv(), if *commands_open => match submitted {
+                Some(next) => {
+                    queue.push_back(next);
+                    return Ok(());
+                }
+                None => *commands_open = false,
+            },
+            event = process.next() => match event {
+                Some(ProcessEvent::PromptSuggestion(text)) => {
+                    return emit(signal_tx, Signal::PromptSuggestion { text }).await;
+                }
+                Some(_) => {}
+                None => return Ok(()),
+            },
         }
     }
 }

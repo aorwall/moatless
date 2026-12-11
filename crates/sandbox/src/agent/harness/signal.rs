@@ -80,6 +80,9 @@ pub struct Input {
     /// Which tool calls wait for a person; `None` keeps the pod's configured
     /// permission mode.
     pub runtime_mode: Option<RuntimeMode>,
+    /// Ask the agent to predict the person's next message once this Turn
+    /// ends. Only Claude in subprocess mode honours it.
+    pub prompt_suggestions: bool,
     /// Resolved subprocess environment for this Turn (credentials the
     /// coordinator refreshed before submit).
     pub env: Option<HashMap<String, String>>,
@@ -102,6 +105,7 @@ impl Input {
             switch_harness: false,
             max_budget_usd: None,
             runtime_mode: None,
+            prompt_suggestions: false,
             env: None,
             system_prompt: None,
         }
@@ -245,4 +249,8 @@ pub enum Signal {
     ExecutionFinished { outcome: Outcome },
     /// A submitted input that never opened an execution.
     InputRejected { input: InputId, reason: Rejection },
+    /// The agent's prediction of the person's next message, after the
+    /// `ExecutionFinished` of the execution it follows and before the next
+    /// `ExecutionStarted`.
+    PromptSuggestion { text: String },
 }

@@ -59,6 +59,8 @@ pub struct HandlerDbPorts {
     pub provider_link: Arc<dyn ProviderIdentityLink>,
     /// The moatless login of the user a task's system prompt names.
     pub user_logins: Arc<dyn UserResolver>,
+    /// Read for whether a turn's driver wants prompt suggestions.
+    pub viewer_settings: Arc<dyn moatless_t3code::ports::ViewerSettingsStore>,
     /// The git author identity the pod's commits attribute to.
     pub commit_identity: Arc<dyn CommitIdentity>,
     /// The trajectory store `AppendTrajectory` and `ReadTrajectory` answer

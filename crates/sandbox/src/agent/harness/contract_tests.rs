@@ -761,3 +761,79 @@ async fn cancelling_rejects_queued_injections_that_were_not_consumed() {
         "the queued input's dispatcher must not wait forever"
     );
 }
+
+#[tokio::test]
+async fn a_prompt_suggestion_follows_the_finished_execution() {
+    let mut harness = HarnessRuntime::scripted(Script::suggesting(vec![
+        Step::SessionReady(SessionId("sess-1".into())),
+        Step::AcceptInput,
+        Step::Completed,
+        Step::PromptSuggestion("run the tests".into()),
+    ]));
+    harness.submit(Input::text("in-1", "go")).await.unwrap();
+
+    let signals = drain_to_terminal(&mut harness).await;
+    assert!(matches!(
+        signals.last(),
+        Some(Signal::ExecutionFinished {
+            outcome: Outcome::Completed { .. }
+        })
+    ));
+    assert_eq!(
+        harness.next_signal().await,
+        Some(Signal::PromptSuggestion {
+            text: "run the tests".into()
+        })
+    );
+}
+
+#[tokio::test]
+async fn a_new_input_ends_the_wait_for_a_prompt_suggestion() {
+    // `WaitForCancel` stands in for a suggestion that never comes.
+    let mut harness = HarnessRuntime::scripted_sequence(vec![
+        Script::suggesting(vec![
+            Step::SessionReady(SessionId("first".into())),
+            Step::AcceptInput,
+            Step::Completed,
+            Step::WaitForCancel,
+        ]),
+        Script::new(vec![
+            Step::SessionReady(SessionId("second".into())),
+            Step::AcceptInput,
+            Step::Completed,
+        ]),
+    ]);
+    harness.submit(Input::text("first", "go")).await.unwrap();
+    drain_to_terminal(&mut harness).await;
+    harness.submit(Input::text("next", "more")).await.unwrap();
+
+    let signals = drain_to_terminal(&mut harness).await;
+    assert!(
+        matches!(&signals[0], Signal::ExecutionStarted { cause: Cause::Input(id), .. } if id.0 == "next")
+    );
+}
+
+#[tokio::test]
+async fn a_failed_execution_is_not_followed_by_a_prompt_suggestion() {
+    let mut harness = HarnessRuntime::scripted_sequence(vec![
+        Script::suggesting(vec![
+            Step::SessionReady(SessionId("first".into())),
+            Step::AcceptInput,
+            Step::Failed(failure(ErrorClass::ProcessExit)),
+            Step::PromptSuggestion("unwanted".into()),
+        ]),
+        Script::new(vec![
+            Step::SessionReady(SessionId("second".into())),
+            Step::AcceptInput,
+            Step::Completed,
+        ]),
+    ]);
+    harness.submit(Input::text("first", "go")).await.unwrap();
+    drain_to_terminal(&mut harness).await;
+    harness.submit(Input::text("next", "more")).await.unwrap();
+
+    assert!(matches!(
+        harness.next_signal().await,
+        Some(Signal::ExecutionStarted { .. })
+    ));
+}

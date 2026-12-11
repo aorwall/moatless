@@ -35,6 +35,10 @@ pub struct ClaudeOptions {
     pub max_turns: Option<u32>,
     pub max_budget_usd: Option<f64>,
     pub max_thinking_tokens: Option<i64>,
+    /// How long the message stream stays open after `result` for the
+    /// `prompt_suggestion` that `--prompt-suggestions` makes the CLI send. Set
+    /// turns the flag on; `None` leaves it off and ends the stream at `result`.
+    pub prompt_suggestion_wait: Option<std::time::Duration>,
 
     // -- Timeouts --
     /// Timeout for the initialize control request. Default: 60s.

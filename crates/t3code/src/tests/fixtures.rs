@@ -966,7 +966,7 @@ fn stub_conversations() -> MockConversationDao {
     conversations
 }
 
-fn state_over(
+pub(super) fn state_over(
     attachments: Arc<dyn ports::AttachmentStore>,
     conversations: MockConversationDao,
 ) -> UiRpcState {

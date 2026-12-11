@@ -193,3 +193,41 @@ fn an_unavailable_provider_is_reported_under_its_own_reason() {
     let payload = super::super::seam::error_payload(&error, None);
     assert_eq!(payload["reason"], "provider_unavailable");
 }
+
+#[tokio::test]
+async fn a_prompt_suggestion_is_published_under_the_turn_it_follows() {
+    let (events, received, _cancel) = recording_publisher();
+    let script = Script::suggesting(vec![
+        Step::SessionReady(SessionId("sess-1".to_string())),
+        Step::AcceptInput,
+        Step::Completed,
+        Step::PromptSuggestion("run the tests".to_string()),
+    ]);
+    let mut coord = Coordinator::new(HarnessRuntime::scripted(script), events.clone(), "task-1");
+
+    let (ack_tx, _ack_rx) = oneshot::channel();
+    coord
+        .submit(Input::text("in-1", "hi"), ack_tx)
+        .await
+        .expect("submit");
+    coord.pump_one_execution().await;
+    let signal = coord.next_signal().await.expect("the suggestion");
+    coord.handle_signal(signal).await;
+    flush(&events).await;
+
+    assert_eq!(
+        sub_types(&received),
+        vec![
+            "started",
+            "active",
+            "session_init",
+            "completed",
+            "prompt_suggestion"
+        ],
+    );
+    let suggestion = only(&received, "prompt_suggestion");
+    assert_eq!(suggestion.run_id, only(&received, "started").run_id);
+    let payload: serde_json::Value =
+        serde_json::from_str(&suggestion.payload_json).expect("json payload");
+    assert_eq!(payload["text"], "run the tests");
+}

@@ -59,6 +59,9 @@ pub enum ActivityKind {
     AnswerHeld,
     /// That answer released or withheld; the payload is an [`AnswerReleased`].
     AnswerReleased,
+    /// The agent's predicted next message after a Turn, as `{text,
+    /// turnNumber}`. Never shown in the timeline: the composer offers it.
+    PromptSuggested,
 }
 
 // `ALL` is used by the SQL narrowing in `dao::known_kinds`, which a test
@@ -85,6 +88,7 @@ crate::string_enum_mapping!(
         TaskRequestAnswered => "task_request_answered",
         AnswerHeld => "answer_held",
         AnswerReleased => "answer_released",
+        PromptSuggested => "prompt_suggested",
     }
 );
 

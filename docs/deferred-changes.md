@@ -1114,3 +1114,10 @@ Advisories `deny.toml` ignores, each with its reason there.
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | The README has no screenshot | `README.md` first screen, between the `> [!NOTE]` block and the feature list; no `docs/images/` exists yet | Before the repository is shared outside Soap Labs. Then add one T3 Code screenshot of a task with its sandbox preview and a child task |
+
+## Prompt suggestions
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A Codex turn predicts no next prompt | `crates/sandbox/src/agent/harness/codex/process.rs` keeps the default `AgentProcess::awaits_prompt_suggestion`. The app-server can produce one through `thread/sample` (`threadId`, `expectedTurnId`, `prompt`, `effort`), but only with `experimentalApi` set at `initialize` | When `thread/sample` leaves the experimental API, or Codex users ask for suggestions. Then sample after a completed turn and emit `ProcessEvent::PromptSuggestion` the way `ClaudeProcess` does |
+| The tmux (`persistent`) Claude transport predicts no next prompt | `crates/sandbox/src/agent/harness/driver.rs::drive_persistent_event` ignores `ProcessEvent::PromptSuggestion`, and `claude/persistent.rs` never asks the TUI for one | When the persistent transport serves interactive Tasks by default |

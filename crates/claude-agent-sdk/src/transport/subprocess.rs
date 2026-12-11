@@ -427,6 +427,11 @@ pub(crate) fn build_cli_args(options: &ClaudeOptions) -> Vec<String> {
         args.push(agent.clone());
     }
 
+    if options.prompt_suggestion_wait.is_some() {
+        args.push("--prompt-suggestions".to_string());
+        args.push("true".to_string());
+    }
+
     if let Some(extra) = &options.extra_args {
         for (key, value) in extra {
             args.push(format!("--{key}"));
@@ -647,6 +652,12 @@ fn log_sdk_message(msg: &SdkMessage) {
         }
         SdkMessage::ToolUseSummary(m) => {
             debug!("CLI stdout: tool_use_summary {}", truncate(&m.summary, 120));
+        }
+        SdkMessage::PromptSuggestion(m) => {
+            debug!(
+                "CLI stdout: prompt_suggestion {}",
+                truncate(&m.suggestion, 120)
+            );
         }
     }
 }
@@ -1119,6 +1130,23 @@ mod tests {
 
         assert!(args.contains(&"--custom-flag".to_string()));
         assert!(args.contains(&"--bool-flag".to_string()));
+    }
+
+    #[test]
+    fn a_suggestion_wait_turns_prompt_suggestions_on() {
+        let off = build_cli_args(&ClaudeOptions::default());
+        assert!(!off.contains(&"--prompt-suggestions".to_string()));
+
+        let options = ClaudeOptions {
+            prompt_suggestion_wait: Some(std::time::Duration::from_secs(1)),
+            ..Default::default()
+        };
+        let args = build_cli_args(&options);
+        let flag = args.iter().position(|arg| arg == "--prompt-suggestions");
+        assert_eq!(
+            flag.and_then(|at| args.get(at + 1)).map(String::as_str),
+            Some("true")
+        );
     }
 
     #[test]

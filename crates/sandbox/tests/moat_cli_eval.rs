@@ -434,7 +434,7 @@ impl TrajectoryRecorder {
                 });
                 None
             }
-            Signal::SlashCommands(_) => None,
+            Signal::SlashCommands(_) | Signal::PromptSuggestion { .. } => None,
             Signal::ExecutionFinished { outcome } => {
                 let (terminal, outcome) = match outcome {
                     Outcome::Completed { ref totals } => {

@@ -45,6 +45,7 @@ pub(crate) use project::ui_script;
 pub(crate) use search::thread_matches;
 pub(crate) use shell_wire::ShellWire;
 pub(crate) use subtask::subtask;
+pub(crate) use turn::turn_id;
 pub(crate) use v2::Lineage;
 pub(crate) use v2::archived_shell_snapshot_v2;
 pub(crate) use v2::listed_threads_v2;

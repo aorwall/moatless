@@ -55,6 +55,11 @@ pub trait ActivitySource: Send + Sync {
         tool_use_id: &str,
     ) -> Result<Option<Activity>, StoreError>;
 
+    /// The Task's newest `prompt_suggested` activity, whichever Turn it
+    /// follows.
+    async fn latest_prompt_suggestion(&self, task_id: &str)
+    -> Result<Option<Activity>, StoreError>;
+
     /// Of these tool calls, the ones no longer in progress. An empty slice
     /// reads nothing.
     async fn settled_calls(

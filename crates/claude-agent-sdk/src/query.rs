@@ -230,6 +230,7 @@ pub async fn query(prompt: &str, options: ClaudeOptions) -> Result<QueryHandle> 
         stdin_writer.clone(),
         cancellation_token.clone(),
         session_cost,
+        options.prompt_suggestion_wait,
     );
 
     let init_request = build_initialize_request(&options);
@@ -361,6 +362,7 @@ pub async fn query_streaming(options: ClaudeOptions) -> Result<QueryHandle> {
         stdin_writer.clone(),
         cancellation_token.clone(),
         session_cost,
+        options.prompt_suggestion_wait,
     );
 
     let init_request = build_initialize_request(&options);

@@ -130,7 +130,7 @@ async fn send_directly(state: &SandboxState, task_id: &str, text: String) {
     // lifecycle task takes this command off an unbounded channel, so the turn
     // starts after the send returns.
     let ack_rx = admitted.context.agent_handle.send(
-        text, None, None, None, None, None, false, None, false, None, None,
+        text, None, None, None, None, None, false, None, false, None, None, false,
     );
     hold_until_accepted(state.clone(), admitted.permit, ack_rx);
 }
@@ -260,6 +260,7 @@ async fn dispatch_pending_messages_for_context(
     let effort = delivery.effort;
     let max_budget_usd = delivery.max_budget_usd;
     let runtime_mode = runtime_mode_from_wire(delivery.runtime_mode.as_deref());
+    let prompt_suggestions = delivery.prompt_suggestions;
     let resume_session_id = delivery.resume_session_id;
     let start_fresh = delivery.start_fresh;
     let switch_harness = delivery.switch_harness;
@@ -380,6 +381,7 @@ async fn dispatch_pending_messages_for_context(
         switch_harness,
         max_budget_usd,
         runtime_mode,
+        prompt_suggestions,
     );
 
     if uuids.is_empty() {

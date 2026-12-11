@@ -201,6 +201,10 @@ pub trait ConversationDao: Send + Sync {
         tool_use_id: &str,
     ) -> Result<Option<InteractiveCall>, sqlx::Error>;
 
+    /// The newest prompt suggestion's text and the Turn it follows. Unscoped
+    /// for the reason [`ConversationDao::transcript`] is.
+    async fn prompt_suggestion(&self, task_id: &str) -> Result<Option<(String, i32)>, sqlx::Error>;
+
     /// The highest position this conversation's change log has reached.
     async fn conversation_head(&self, task_id: &str) -> Result<ConversationHead, sqlx::Error>;
 
@@ -412,6 +416,19 @@ impl ConversationDao for PgConversationDao {
         task_ids: &[String],
     ) -> Result<HashMap<String, String>, sqlx::Error> {
         self.listing.readable_names(viewer, task_ids).await
+    }
+
+    async fn prompt_suggestion(&self, task_id: &str) -> Result<Option<(String, i32)>, sqlx::Error> {
+        let activity = self
+            .activities
+            .latest_prompt_suggestion(task_id)
+            .await
+            .map_err(store_read)?;
+        Ok(activity.and_then(|activity| {
+            let text = activity.payload.get("text")?.as_str()?.to_string();
+            let turn = activity.payload.get("turnNumber")?.as_i64()?;
+            Some((text, i32::try_from(turn).ok()?))
+        }))
     }
 
     async fn conversation_head(&self, task_id: &str) -> Result<ConversationHead, sqlx::Error> {

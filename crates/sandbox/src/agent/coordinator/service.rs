@@ -83,6 +83,8 @@ pub(crate) struct CoordinatorService {
     last_max_budget_usd: Option<f64>,
     /// The `runtime_mode` from the most recent `AgentCommand::Send`.
     last_runtime_mode: Option<RuntimeMode>,
+    /// The `prompt_suggestions` from the most recent `AgentCommand::Send`.
+    last_prompt_suggestions: bool,
     /// Builds the harness for another Agent profile; `None` keeps the one
     /// the service was built with.
     harness_factory: Option<HarnessFactory>,
@@ -160,6 +162,7 @@ struct SendCommand {
     switch_harness: bool,
     max_budget_usd: Option<f64>,
     runtime_mode: Option<RuntimeMode>,
+    prompt_suggestions: bool,
     ack: oneshot::Sender<RunAck>,
 }
 
@@ -212,6 +215,7 @@ impl CoordinatorService {
             last_switch_harness: false,
             last_max_budget_usd: None,
             last_runtime_mode: None,
+            last_prompt_suggestions: false,
             harness_factory: None,
             retry_attempt: 0,
             retry_at: None,
@@ -565,6 +569,7 @@ impl CoordinatorService {
                             Ok(mut input) => {
                                 input.max_budget_usd = self.last_max_budget_usd;
                                 input.runtime_mode = self.last_runtime_mode;
+                                input.prompt_suggestions = self.last_prompt_suggestions;
                                 let (throwaway_tx, _throwaway_rx) = oneshot::channel();
                                 if self.coordinator.submit(input, throwaway_tx).await.is_err() {
                                     // HarnessClosed — signal loop will see None next.
@@ -592,6 +597,7 @@ impl CoordinatorService {
                             switch_harness,
                             max_budget_usd,
                             runtime_mode,
+                            prompt_suggestions,
                             ack,
                         }) => {
                             let send = SendCommand {
@@ -606,6 +612,7 @@ impl CoordinatorService {
                                 switch_harness,
                                 max_budget_usd,
                                 runtime_mode,
+                                prompt_suggestions,
                                 ack,
                             };
                             self.handle_send_command(&task_id, send).await;
@@ -834,6 +841,7 @@ impl CoordinatorService {
         // `None` only on a send that bypassed the backend (`send_directly`),
         // which must not drop a supervised Task to full access.
         self.last_runtime_mode = send.runtime_mode.or(self.last_runtime_mode);
+        self.last_prompt_suggestions = send.prompt_suggestions;
 
         let input = match self
             .build_input(
@@ -851,6 +859,7 @@ impl CoordinatorService {
             Ok(input) => Input {
                 max_budget_usd: send.max_budget_usd,
                 runtime_mode: self.last_runtime_mode,
+                prompt_suggestions: send.prompt_suggestions,
                 ..input
             },
             Err(err) => {
@@ -1108,6 +1117,7 @@ impl CoordinatorService {
             switch_harness,
             max_budget_usd: None,
             runtime_mode: None,
+            prompt_suggestions: false,
             env,
             system_prompt,
         })

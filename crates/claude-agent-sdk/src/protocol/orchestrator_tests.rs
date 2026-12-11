@@ -35,6 +35,13 @@ mod tests {
 
     impl TestHarness {
         fn new(permission_handler: Option<Arc<dyn PermissionHandler>>) -> Self {
+            Self::with_suggestion_wait(permission_handler, None)
+        }
+
+        fn with_suggestion_wait(
+            permission_handler: Option<Arc<dyn PermissionHandler>>,
+            prompt_suggestion_wait: Option<std::time::Duration>,
+        ) -> Self {
             let (msg_tx, msg_rx) = mpsc::channel(64);
             let (sdk_tx, sdk_rx) = mpsc::channel(64);
             let (stdin_writer, stdin_rx) = MockStdinWriter::new();
@@ -51,6 +58,7 @@ mod tests {
                 Arc::new(stdin_writer),
                 cancel.clone(),
                 SessionCost::default(),
+                prompt_suggestion_wait,
             );
 
             Self {
@@ -119,6 +127,72 @@ mod tests {
 
         let msg = h.recv().await;
         assert!(matches!(msg, SdkMessage::Assistant(_)));
+    }
+
+    fn result_message() -> SdkMessage {
+        SdkMessage::from_value(serde_json::json!({
+            "type": "result",
+            "subtype": "success",
+            "uuid": "msg-1",
+            "session_id": "sess-1",
+            "duration_ms": 100,
+            "duration_api_ms": 80,
+            "is_error": false,
+            "num_turns": 1,
+            "result": "Done",
+            "total_cost_usd": 0.01,
+            "usage": {"input_tokens": 10, "output_tokens": 5},
+            "modelUsage": {},
+            "permission_denials": []
+        }))
+        .unwrap()
+    }
+
+    fn suggestion_message(text: &str) -> SdkMessage {
+        SdkMessage::from_value(serde_json::json!({
+            "type": "prompt_suggestion",
+            "suggestion": text,
+            "uuid": "msg-2",
+            "session_id": "sess-1"
+        }))
+        .unwrap()
+    }
+
+    #[tokio::test]
+    async fn a_suggestion_wait_carries_the_suggestion_then_ends_the_stream() {
+        let mut h =
+            TestHarness::with_suggestion_wait(None, Some(std::time::Duration::from_secs(5)));
+        h.feed(RawStdoutMessage::Sdk(Box::new(result_message())))
+            .await;
+        assert!(matches!(h.recv().await, SdkMessage::Result(_)));
+
+        h.feed(RawStdoutMessage::Sdk(Box::new(result_message())))
+            .await;
+        h.feed(RawStdoutMessage::Sdk(Box::new(suggestion_message(
+            "Run the tests",
+        ))))
+        .await;
+        match h.recv().await {
+            SdkMessage::PromptSuggestion(suggestion) => {
+                assert_eq!(suggestion.suggestion, "Run the tests");
+            }
+            other => panic!("expected the suggestion, got {other:?}"),
+        }
+        let next =
+            tokio::time::timeout(std::time::Duration::from_millis(200), h.sdk_rx.recv()).await;
+        assert!(next.unwrap().is_none());
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn a_suggestion_wait_ends_the_stream_when_none_arrives() {
+        let mut h =
+            TestHarness::with_suggestion_wait(None, Some(std::time::Duration::from_secs(5)));
+        h.feed(RawStdoutMessage::Sdk(Box::new(result_message())))
+            .await;
+        assert!(matches!(h.recv().await, SdkMessage::Result(_)));
+
+        let next = tokio::time::timeout(std::time::Duration::from_secs(10), h.sdk_rx.recv()).await;
+        assert!(next.unwrap().is_none());
     }
 
     #[tokio::test]
@@ -616,6 +690,7 @@ mod tests {
             Arc::new(stdin_writer),
             cancel.clone(),
             SessionCost::default(),
+            None,
         );
 
         // Drop the feeder to signal EOF

@@ -478,6 +478,9 @@ message PendingAgentDelivery {
   // ("full-access", "auto-accept-edits", "approval-required"). Absent is the
   // pod's own `SANDBOX_PERMISSION_MODE`; a harness that cannot ask ignores it.
   optional string runtime_mode = 17;
+  // The Turn driver wants the agent's prediction of their next message once
+  // the turn ends. False for a turn no person drives.
+  bool prompt_suggestions = 18;
 }
 
 // Where a fork's first turn branches from.

@@ -176,6 +176,9 @@ pub enum SdkMessage {
     AuthStatus(AuthStatusMessage),
     /// type: "`tool_use_summary`"
     ToolUseSummary(ToolUseSummaryMessage),
+    /// type: "`prompt_suggestion`" — sent after `result` under
+    /// `--prompt-suggestions`
+    PromptSuggestion(PromptSuggestionMessage),
 }
 
 impl SdkMessage {
@@ -251,6 +254,8 @@ impl SdkMessage {
             }
             "tool_use_summary" => try_deser::<ToolUseSummaryMessage>(value, "tool_use_summary")
                 .map(SdkMessage::ToolUseSummary),
+            "prompt_suggestion" => try_deser::<PromptSuggestionMessage>(value, "prompt_suggestion")
+                .map(SdkMessage::PromptSuggestion),
             _ => None,
         }
     }
@@ -647,6 +652,14 @@ pub struct ToolUseSummaryMessage {
     pub session_id: String,
     pub summary: String,
     pub preceding_tool_use_ids: Vec<String>,
+}
+
+// ---------- Prompt Suggestion ----------
+
+/// The CLI's prediction of the next message the user sends.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PromptSuggestionMessage {
+    pub suggestion: String,
 }
 
 #[cfg(test)]

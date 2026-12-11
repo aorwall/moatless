@@ -749,6 +749,29 @@ pub fn context_window_updated(
     }
 }
 
+/// The agent's predicted next message after Turn `turn_number`; identified by
+/// the event that carried it, so redelivery writes nothing.
+pub fn prompt_suggested(
+    event_id: &str,
+    task_id: &str,
+    text: &str,
+    turn_number: i32,
+) -> ActivityRow {
+    ActivityRow {
+        activity_id: event_id.to_string(),
+        task_id: task_id.to_string(),
+        ordinal: 0,
+        message_uuid: None,
+        parent_uuid: None,
+        kind: ActivityKind::PromptSuggested,
+        status: ActivityStatus::Completed,
+        tool_use_id: None,
+        summary: "Prompt suggested".to_string(),
+        payload: json!({ "text": text, "turnNumber": turn_number }),
+        is_error: false,
+    }
+}
+
 /// The platform moving a Task to another agent, which happened on no Message.
 /// `from` and `to` are the Agent profiles the switch left and took; `chosen`
 /// is a person's pick rather than a fallback.

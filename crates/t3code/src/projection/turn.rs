@@ -102,6 +102,6 @@ pub(super) fn running_inputs(
 /// Moatless identifies a turn by (task, turn number) with no single-column id,
 /// so the pair is joined into one — stable and unique across the deployment, as
 /// the contract's identity requires.
-pub(super) fn turn_id(task_id: &str, turn_number: i32) -> String {
+pub(crate) fn turn_id(task_id: &str, turn_number: i32) -> String {
     format!("{task_id}:{turn_number}")
 }

@@ -291,6 +291,7 @@ pub fn grpc_service(
             provider_link: p.user_directory.clone(),
             user_logins: p.user_directory.clone(),
             commit_identity: p.user_directory.clone(),
+            viewer_settings: p.user_directory.clone(),
             trajectory: p.task_graph.trajectory(),
             tags: p.tags.clone(),
             plugin_archives: moatless_workspaces::compose::plugin_archives(

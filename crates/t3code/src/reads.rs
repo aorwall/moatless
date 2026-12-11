@@ -197,6 +197,13 @@ mod refusal {
             self.0.can_read_conversation(viewer, task_id).await
         }
 
+        async fn prompt_suggestion(
+            &self,
+            task_id: &str,
+        ) -> Result<Option<(String, i32)>, sqlx::Error> {
+            self.0.prompt_suggestion(task_id).await
+        }
+
         async fn writes_conversation(
             &self,
             viewer: &ScopeContext,

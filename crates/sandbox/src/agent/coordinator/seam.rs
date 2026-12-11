@@ -312,6 +312,7 @@ impl Coordinator {
             }
             Signal::ContextWindow(window) => self.publish_context_window(window).await,
             Signal::SlashCommands(commands) => self.publish_slash_commands(commands).await,
+            Signal::PromptSuggestion { text } => self.publish_prompt_suggestion(text).await,
             Signal::ExecutionFinished { outcome } => {
                 self.drop_accepted_injected_acks("execution finished before non-terminal output");
                 // Leave the turn *before* the events say it ended, mirroring the
@@ -509,6 +510,19 @@ impl Coordinator {
             .await;
     }
 
+    /// Published under the finished execution's run, which `run_events` still
+    /// names until the next `ExecutionStarted`: the backend files the
+    /// suggestion under the Turn it follows.
+    async fn publish_prompt_suggestion(&mut self, text: String) {
+        self.run_events()
+            .publish_agent_event(
+                &self.task_id,
+                AgentSubType::PromptSuggestion,
+                json!({ "text": text }),
+            )
+            .await;
+    }
+
     async fn publish_slash_commands(&mut self, list: SlashCommandList) {
         if self.published_slash_commands.as_ref() == Some(&list) {
             return;
@@ -625,6 +639,7 @@ fn recovery_input(original: &Input, task_id: &str) -> Input {
         effort: original.effort.clone(),
         max_budget_usd: original.max_budget_usd,
         runtime_mode: original.runtime_mode,
+        prompt_suggestions: original.prompt_suggestions,
         resume: None,
         start_fresh: true,
         // A recovery prompt opens a new Session outright; there is no cut to

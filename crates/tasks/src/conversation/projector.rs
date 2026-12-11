@@ -12,8 +12,8 @@ use super::dao::{self, MessageRow, Source};
 use super::ids;
 use crate::activities::mapping::{
     ActivityKind, ActivityRow, ActivityStatus, AdmittedUsage, BlockContext, ConversationWrite,
-    ToolOutcome, agent_switched, compaction, context_window_updated, map_content, sandbox_activity,
-    user_input_resolved,
+    ToolOutcome, agent_switched, compaction, context_window_updated, map_content, prompt_suggested,
+    sandbox_activity, user_input_resolved,
 };
 use crate::activities::start_steps::is_start_step;
 use crate::inbox::{InboxItem, InboxOrigin, RunStamp};
@@ -513,6 +513,22 @@ impl Projector {
                         .and_then(Value::as_i64)
                         .filter(|max| *max > 0);
                     let row = context_window_updated(&name, task_id, used, max);
+                    dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
+                }
+                // Without its Turn the suggestion names no run to offer it after.
+                "prompt_suggestion" => {
+                    let (Some(text), Some(turn)) = (
+                        event
+                            .payload
+                            .get("text")
+                            .and_then(Value::as_str)
+                            .map(str::trim)
+                            .filter(|text| !text.is_empty()),
+                        event.turn_number,
+                    ) else {
+                        return Ok(());
+                    };
+                    let row = prompt_suggested(&name, task_id, text, turn);
                     dao::standalone_activity(tx, &row, Source::TaskEvent(event.event_id)).await?;
                 }
                 "approval_requested" => {

@@ -45,6 +45,8 @@ pub(crate) enum AgentCommand {
         max_budget_usd: Option<f64>,
         /// Which tool calls wait for a person this turn.
         runtime_mode: Option<RuntimeMode>,
+        /// The person driving this turn wants the next prompt predicted.
+        prompt_suggestions: bool,
         ack: oneshot::Sender<RunAck>,
     },
     /// Replay an interrupted run on startup, behaving like `Send` but forcing
@@ -120,6 +122,7 @@ impl AgentHandle {
         switch_harness: bool,
         max_budget_usd: Option<f64>,
         runtime_mode: Option<RuntimeMode>,
+        prompt_suggestions: bool,
     ) -> oneshot::Receiver<RunAck> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.submit(AgentCommand::Send {
@@ -134,6 +137,7 @@ impl AgentHandle {
             switch_harness,
             max_budget_usd,
             runtime_mode,
+            prompt_suggestions,
             ack: ack_tx,
         });
         ack_rx

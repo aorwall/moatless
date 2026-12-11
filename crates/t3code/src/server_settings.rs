@@ -16,6 +16,9 @@ const HIDE_TAGGED_THREADS: &str = "hideTaggedThreads";
 /// SQL by `moatless_tasks::task::group_dao`, which gates every group write on
 /// it: a rename here strands every stored value.
 const THREAD_GROUPS_ENABLED: &str = "threadGroupsEnabled";
+/// Whether the agent predicts the viewer's next message after a turn they
+/// drive. On until the viewer saves `false`, as in T3.
+const PROMPT_SUGGESTIONS_ENABLED: &str = "promptSuggestionsEnabled";
 
 /// The contract's `ThreadTag` length limit.
 const MAX_TAG_CHARS: usize = 64;
@@ -42,6 +45,7 @@ pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Val
                 HIDDEN_THREAD_TAGS,
                 HIDE_TAGGED_THREADS,
                 THREAD_GROUPS_ENABLED,
+                PROMPT_SUGGESTIONS_ENABLED,
             ]
             .contains(&key.as_str())
         })
@@ -52,7 +56,11 @@ pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Val
         return Err(PatchRefusal::Unsupported(unsupported));
     }
     let mut stored = Map::new();
-    for key in [HIDE_TAGGED_THREADS, THREAD_GROUPS_ENABLED] {
+    for key in [
+        HIDE_TAGGED_THREADS,
+        THREAD_GROUPS_ENABLED,
+        PROMPT_SUGGESTIONS_ENABLED,
+    ] {
         if let Some(value) = patch.get(key) {
             let Some(on) = value.as_bool() else {
                 return Err(invalid(key, "must be true or false"));
@@ -112,7 +120,9 @@ fn readable(stored: Map<String, Value>) -> Map<String, Value> {
     stored
         .into_iter()
         .filter(|(key, value)| match key.as_str() {
-            HIDE_TAGGED_THREADS | THREAD_GROUPS_ENABLED => value.is_boolean(),
+            HIDE_TAGGED_THREADS | THREAD_GROUPS_ENABLED | PROMPT_SUGGESTIONS_ENABLED => {
+                value.is_boolean()
+            }
             HIDDEN_THREAD_TAGS => value.is_array(),
             _ => false,
         })
@@ -129,7 +139,10 @@ pub(crate) fn settings_object(stored: Map<String, Value>) -> Value {
         .into_iter()
         .map(|id| (id.to_string(), json!({ "driver": id, "enabled": true })))
         .collect();
-    let mut settings = json!({ "providerInstances": instances });
+    let mut settings = json!({
+        "providerInstances": instances,
+        PROMPT_SUGGESTIONS_ENABLED: true,
+    });
     if let Value::Object(fields) = &mut settings {
         fields.extend(readable(stored));
     }
@@ -147,6 +160,24 @@ pub(crate) async fn viewer_settings(state: &UiRpcState, identity: &UiRpcAuthIden
         }
     };
     settings_object(stored)
+}
+
+/// Whether a turn `user_id` drives asks the agent for a prompt suggestion. A
+/// failed read answers `false`: a missing suggestion costs nothing.
+pub async fn prompt_suggestions_enabled(
+    store: &dyn crate::ports::ViewerSettingsStore,
+    user_id: &uuid::Uuid,
+) -> bool {
+    match store.read(user_id).await {
+        Ok(stored) => stored
+            .get(PROMPT_SUGGESTIONS_ENABLED)
+            .and_then(Value::as_bool)
+            .unwrap_or(true),
+        Err(error) => {
+            warn!(%user_id, %error, "T3 viewer settings read failed");
+            false
+        }
+    }
 }
 
 #[cfg(test)]
@@ -191,6 +222,19 @@ mod tests {
             unreachable!()
         };
         assert_eq!(settings_object(stored)["threadGroupsEnabled"], json!(true));
+    }
+
+    #[test]
+    fn prompt_suggestions_are_on_until_the_viewer_turns_them_off() {
+        assert_eq!(
+            settings_object(Map::new())[PROMPT_SUGGESTIONS_ENABLED],
+            json!(true)
+        );
+        let off = patch(json!({ PROMPT_SUGGESTIONS_ENABLED: false })).unwrap();
+        assert_eq!(
+            settings_object(off)[PROMPT_SUGGESTIONS_ENABLED],
+            json!(false)
+        );
     }
 
     #[test]

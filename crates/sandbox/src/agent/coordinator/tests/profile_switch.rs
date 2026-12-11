@@ -300,6 +300,7 @@ fn send_on(
         switch_harness: false,
         max_budget_usd: None,
         runtime_mode: None,
+        prompt_suggestions: false,
         ack,
     }
 }

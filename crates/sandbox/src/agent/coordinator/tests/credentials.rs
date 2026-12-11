@@ -135,6 +135,7 @@ fn send_text(tx: &mpsc::Sender<AgentCommand>, text: &str) {
         switch_harness: false,
         max_budget_usd: None,
         runtime_mode: None,
+        prompt_suggestions: false,
         ack: ack_tx,
     })
     .expect("channel open");

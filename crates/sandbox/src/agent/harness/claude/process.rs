@@ -22,6 +22,10 @@ use moatless_types::message::is_slash_command;
 
 use super::normalize::{Normalizer, assistant_blocks, user_blocks};
 
+/// How long the CLI may run past a completed Turn's result to predict the
+/// person's next message. The CLI's own shutdown waits up to 30s for one.
+const PROMPT_SUGGESTION_WAIT: std::time::Duration = std::time::Duration::from_secs(20);
+
 /// What the turn's last main-thread response says about the context window.
 ///
 /// `max_tokens` is the largest window across all models used in the run (a
@@ -107,6 +111,8 @@ pub(crate) struct ClaudeProcess {
     input_id: Option<InputId>,
     /// The Turn's prompt is a CLI command, whose result carries no model turn.
     slash_command: bool,
+    /// The CLI was asked for a prompt suggestion after this Turn's result.
+    suggests_prompt: bool,
     session_ready: bool,
     input_accepted: bool,
     /// Session id reported by the CLI's `System` init, needed to address a
@@ -173,6 +179,7 @@ impl ClaudeProcess {
             pending: VecDeque::new(),
             input_id: None,
             slash_command: false,
+            suggests_prompt: false,
             session_ready: false,
             input_accepted: false,
             session_id: None,
@@ -258,6 +265,10 @@ impl ClaudeProcess {
                 self.pending.push_back(ProcessEvent::Terminated {
                     termination: classify::classify_result(&result, self.slash_command),
                 });
+            }
+            SdkMessage::PromptSuggestion(suggestion) => {
+                self.pending
+                    .push_back(ProcessEvent::PromptSuggestion(suggestion.suggestion));
             }
             // Partial streaming frames, replays, and system subtypes carry no
             // committed content block for this path.
@@ -375,7 +386,7 @@ impl AgentProcess for ClaudeProcess {
             max_budget_usd: input.max_budget_usd,
             runtime_mode: input.runtime_mode,
         };
-        let options = build_options(
+        let mut options = build_options(
             &self.cfg.config,
             &request,
             self.cancel_token.clone(),
@@ -383,6 +394,9 @@ impl AgentProcess for ClaudeProcess {
             input.env.clone(),
             self.cfg.events.clone(),
         );
+        // A slash command's result has no model turn to predict a reply to.
+        let suggests_prompt = input.prompt_suggestions && !is_slash_command(&input.text);
+        options.prompt_suggestion_wait = suggests_prompt.then_some(PROMPT_SUGGESTION_WAIT);
 
         match query(&input.text, options).await {
             Ok(mut handle) => {
@@ -396,6 +410,7 @@ impl AgentProcess for ClaudeProcess {
                     .collect();
                 self.input_id = Some(input.id);
                 self.slash_command = is_slash_command(&input.text);
+                self.suggests_prompt = suggests_prompt;
                 self.handle = Some(handle);
                 Ok(())
             }
@@ -405,6 +420,10 @@ impl AgentProcess for ClaudeProcess {
 
     fn accepts_injection(&self) -> bool {
         true
+    }
+
+    fn awaits_prompt_suggestion(&self) -> bool {
+        self.suggests_prompt
     }
 
     async fn cancel(&mut self) {

@@ -1,6 +1,8 @@
 use std::sync::Arc;
+use std::time::Duration;
 use tokio::sync::{Mutex, mpsc};
 use tokio::task::JoinHandle;
+use tokio::time::Instant;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, error, info, warn};
 
@@ -22,6 +24,10 @@ pub(crate) struct Orchestrator;
 
 impl Orchestrator {
     /// Spawn the orchestrator background task.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a separate handle the read loop owns; a struct would only relocate the arity"
+    )]
     pub(crate) fn spawn(
         mut transport: Box<dyn Transport>,
         message_tx: mpsc::Sender<Result<SdkMessage>>,
@@ -30,6 +36,7 @@ impl Orchestrator {
         stdin_writer: Arc<dyn StdinWriter>,
         cancellation_token: CancellationToken,
         mut session_cost: SessionCost,
+        prompt_suggestion_wait: Option<Duration>,
     ) -> JoinHandle<()> {
         tokio::spawn(async move {
             let result = Self::run_loop(
@@ -40,6 +47,7 @@ impl Orchestrator {
                 &stdin_writer,
                 &cancellation_token,
                 &mut session_cost,
+                prompt_suggestion_wait,
             )
             .await;
             session_cost.mark_exiting();
@@ -74,6 +82,13 @@ impl Orchestrator {
         })
     }
 
+    /// Route stdout until EOF or the `result`. With `prompt_suggestion_wait`
+    /// set, the stream outlives the `result` by that long, carrying only the
+    /// `prompt_suggestion` the CLI generates after it.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "each argument is a separate handle the read loop owns; a struct would only relocate the arity"
+    )]
     async fn run_loop(
         transport: &mut dyn Transport,
         message_tx: &mpsc::Sender<Result<SdkMessage>>,
@@ -82,12 +97,20 @@ impl Orchestrator {
         stdin_writer: &Arc<dyn StdinWriter>,
         cancellation_token: &CancellationToken,
         session_cost: &mut SessionCost,
+        prompt_suggestion_wait: Option<Duration>,
     ) -> Result<()> {
+        // Set once the `result` is delivered: the instant the stream ends
+        // without a suggestion.
+        let mut suggestion_deadline: Option<Instant> = None;
         loop {
             let msg = tokio::select! {
                 result = transport.read_message() => result?,
                 () = cancellation_token.cancelled() => {
                     return Err(SdkError::Cancelled);
+                }
+                () = sleep_until_some(suggestion_deadline) => {
+                    debug!("No prompt suggestion before the wait ran out — ending message stream");
+                    return Ok(());
                 }
             };
 
@@ -99,13 +122,27 @@ impl Orchestrator {
             match msg {
                 RawStdoutMessage::Sdk(sdk_msg) => {
                     let mut sdk_msg = *sdk_msg;
+                    let is_suggestion = matches!(&sdk_msg, SdkMessage::PromptSuggestion(_));
+                    if suggestion_deadline.is_some() && !is_suggestion {
+                        debug!(
+                            "Message after the result while awaiting a prompt suggestion — dropped"
+                        );
+                        continue;
+                    }
                     session_cost.observe(&mut sdk_msg);
                     let is_result = matches!(&sdk_msg, SdkMessage::Result(_));
                     if message_tx.send(Ok(sdk_msg)).await.is_err() {
                         warn!("Consumer dropped — orchestrator exiting");
                         return Ok(());
                     }
+                    if is_suggestion && suggestion_deadline.is_some() {
+                        return Ok(());
+                    }
                     if is_result {
+                        if let Some(wait) = prompt_suggestion_wait {
+                            suggestion_deadline = Some(Instant::now() + wait);
+                            continue;
+                        }
                         info!("Result message delivered — ending message stream");
                         return Ok(()); // Drops message_tx → recv() returns None naturally
                     }
@@ -331,5 +368,13 @@ impl Orchestrator {
                 }
             }
         }
+    }
+}
+
+/// Sleep until `deadline`, or forever when there is none.
+async fn sleep_until_some(deadline: Option<Instant>) {
+    match deadline {
+        Some(deadline) => tokio::time::sleep_until(deadline).await,
+        None => std::future::pending().await,
     }
 }

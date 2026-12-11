@@ -69,6 +69,7 @@ async fn coordinator_service_arms_and_fires_scheduled_wakeup() {
         switch_harness: false,
         max_budget_usd: None,
         runtime_mode: None,
+        prompt_suggestions: false,
         ack: ack_tx,
     })
     .expect("channel open");

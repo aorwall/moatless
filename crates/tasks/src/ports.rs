@@ -603,6 +603,17 @@ impl ActivitySource for Activities {
             })
     }
 
+    async fn latest_prompt_suggestion(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<Activity>, StoreError> {
+        crate::activities::dao::latest_prompt_suggestion(&self.pool, task_id)
+            .await
+            .map_err(|e| {
+                StoreError::with_source(format!("read the prompt suggestion on {task_id}"), e)
+            })
+    }
+
     async fn settled_calls(
         &self,
         task_id: &str,
