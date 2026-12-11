@@ -18,6 +18,7 @@ use moatless_core::http_auth::UserTokenVerifier;
         (name = "memory", description = "What agents learn, shared across Tasks by scope"),
     ),
     paths(
+        handlers::admin_list_memory,
         handlers::list_memory,
         handlers::get_memory,
         handlers::put_memory,
@@ -42,6 +43,7 @@ where
     Arc<dyn UserTokenVerifier>: FromRef<S>,
 {
     let (router, api) = OpenApiRouter::with_openapi(MemoryApiDoc::openapi())
+        .routes(routes!(handlers::admin_list_memory))
         .routes(routes!(handlers::list_memory))
         .routes(routes!(
             handlers::get_memory,

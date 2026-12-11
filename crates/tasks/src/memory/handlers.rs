@@ -12,10 +12,11 @@ use moatless_core::http_auth::AuthUser;
 use super::error::MemoryError;
 use super::operations::Memories;
 use super::schemas::{
-    AppendMemoryRequest, ClaimMemoryRequest, GetMemoryResponse, ListMemoryResponse,
-    MemoryEntryResponse, MemoryKeyRequest, MemoryLogResponse, MemoryScope, PutMemoryRequest,
+    AdminListMemoryResponse, AppendMemoryRequest, ClaimMemoryRequest, GetMemoryResponse,
+    ListMemoryResponse, MemoryEntryResponse, MemoryKeyRequest, MemoryLogResponse, MemoryScope,
+    PutMemoryRequest,
 };
-use super::service::{self, ListParams};
+use super::service::{self, AdminListParams, ListParams};
 
 /// Query naming one entry, or a `prefix*`.
 #[derive(Debug, serde::Deserialize, utoipa::IntoParams)]
@@ -36,6 +37,22 @@ pub struct ListQuery {
     pub tag: Option<String>,
     pub updated_since_seconds: Option<i64>,
     pub limit: Option<i64>,
+}
+
+/// Query of the admin listing.
+#[derive(Debug, Default, serde::Deserialize, utoipa::IntoParams)]
+#[into_params(parameter_in = Query)]
+#[serde(rename_all = "camelCase")]
+pub struct AdminListQuery {
+    /// Every scope when omitted.
+    pub scope: Option<MemoryScope>,
+    /// The Task, Loop, Workspace, repository or user id within `scope`.
+    pub scope_id: Option<String>,
+    pub prefix: Option<String>,
+    pub tag: Option<String>,
+    pub updated_since_seconds: Option<i64>,
+    pub limit: Option<i64>,
+    pub offset: Option<i64>,
 }
 
 /// Query of the search route.
@@ -91,6 +108,36 @@ pub async fn list_memory(
     )
     .await?;
     Ok(Json(ListMemoryResponse { items }))
+}
+
+/// List whole entries across every scope, newest first. Admin only.
+#[utoipa::path(
+    get,
+    path = "/api/v1/admin/memory",
+    tag = "memory",
+    params(AdminListQuery),
+    responses(
+        (status = 200, description = "Entries with their scope ids and reads", body = AdminListMemoryResponse),
+        (status = 400, description = "Invalid request", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "Admin only", body = moatless_api_schemas::error::ErrorBody)
+    )
+)]
+pub async fn admin_list_memory(
+    State(memories): State<Arc<Memories>>,
+    auth: AuthUser,
+    Query(query): Query<AdminListQuery>,
+) -> Result<Json<AdminListMemoryResponse>, MemoryError> {
+    let params = AdminListParams {
+        scope: query.scope,
+        scope_id: query.scope_id,
+        prefix: query.prefix,
+        tag: query.tag,
+        updated_since_seconds: query.updated_since_seconds,
+        limit: query.limit,
+        offset: query.offset,
+    };
+    let items = service::list_all(memories.as_ref(), &auth.scope_context(), params).await?;
+    Ok(Json(AdminListMemoryResponse { items }))
 }
 
 /// Read whole entries and record the read.

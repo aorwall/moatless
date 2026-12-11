@@ -9,13 +9,13 @@ use sqlx::{AssertSqlSafe, PgConnection};
 use crate::record_access::{narrowable_sql, narrowed_sql};
 
 use super::models::{
-    ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, MemoryEventRow, PutEntry, PutOutcome,
-    ScopeRef, SeenAt, TtlChange, Writer,
+    AdminListFilter, AdminMemoryRow, ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow,
+    MemoryEventRow, PutEntry, PutOutcome, ScopeRef, SeenAt, TtlChange, Writer,
 };
 use moatless_api_schemas::memory::DEFAULT_TTL_SECONDS;
 use moatless_core::db::DbPool;
 use moatless_types::access_control::Clearance;
-use moatless_types::memory::MemoryOp;
+use moatless_types::memory::{MemoryOp, MemoryScope};
 
 /// The [`MemoryEntryRow`] projection of `memory_entries e`. A claim reads as
 /// held only while unexpired and its Task open, so a crashed holder frees it.
@@ -68,6 +68,14 @@ pub trait MemoryDao: Send + Sync {
         filter: &ListFilter,
         clearance: &Clearance,
     ) -> Result<Vec<MemoryEntryRow>, sqlx::Error>;
+    /// Unexpired entries in every scope, or the one `filter` names, that
+    /// `clearance` reads, newest first. Only an admin's request may reach it:
+    /// it resolves no scope for a Task.
+    async fn list_all(
+        &self,
+        filter: &AdminListFilter,
+        clearance: &Clearance,
+    ) -> Result<Vec<AdminMemoryRow>, sqlx::Error>;
     /// Unexpired entries in `scopes` matching `query` as a web-search
     /// expression, best match first.
     async fn search(
@@ -402,6 +410,42 @@ impl MemoryDao for PgMemoryDao {
             .bind(&filter.tag)
             .bind(filter.updated_since)
             .bind(filter.limit)
+            .bind(clearance.enforced_reach())
+            .bind(clearance.sealed_profile())
+            .fetch_all(&self.0)
+            .await
+    }
+
+    async fn list_all(
+        &self,
+        filter: &AdminListFilter,
+        clearance: &Clearance,
+    ) -> Result<Vec<AdminMemoryRow>, sqlx::Error> {
+        let label = label_filter("e.", 8);
+        let sql = format!(
+            "SELECT {}, COALESCE(r.reads, 0) AS reads, r.last_read_at \
+             FROM memory_entries e \
+             LEFT JOIN LATERAL ( \
+                 SELECT count(*) AS reads, max(mr.read_at) AS last_read_at \
+                 FROM memory_reads mr WHERE mr.entry_id = e.entry_id) r ON true \
+             WHERE (e.expires_at IS NULL OR e.expires_at > now()) AND {} \
+             AND ($1::text IS NULL OR e.scope_kind = $1) \
+             AND ($2::text IS NULL OR e.scope_id = $2) \
+             AND ($3::text IS NULL OR starts_with(e.key, $3)) \
+             AND ($4::text IS NULL OR $4 = ANY(e.tags)) \
+             AND ($5::timestamptz IS NULL OR e.updated_at >= $5) \
+             ORDER BY e.updated_at DESC, e.entry_id LIMIT $6 OFFSET $7",
+            entry_columns!(),
+            label.sql(),
+        );
+        sqlx::query_as::<_, AdminMemoryRow>(AssertSqlSafe(sql))
+            .bind(filter.scope.map(MemoryScope::as_str))
+            .bind(&filter.scope_id)
+            .bind(&filter.list.prefix)
+            .bind(&filter.list.tag)
+            .bind(filter.list.updated_since)
+            .bind(filter.list.limit)
+            .bind(filter.offset)
             .bind(clearance.enforced_reach())
             .bind(clearance.sealed_profile())
             .fetch_all(&self.0)

@@ -82,6 +82,7 @@ A task's prompt lists entry summaries only for keys named under `memory.preload`
 - **Claims.** `moat memory claim <key> --ttl 2h` stops another open task from working the same item, and `moat memory release <key>` drops it. A claim is advisory: other tasks can still append to the entry.
 - **Concurrent updates.** Pass `--if-version <n>` when you update an entry you read. If someone else wrote first, you get a 409 and nothing is overwritten.
 - **Expiry.** An entry expires 28 days after its last put or verify. `moat memory verify` renews it, and `moat memory put --no-expiry` keeps it from expiring.
+- **Every scope.** `moat memory list --all` lists entries in every scope for an admin, with each one's scope id and how many times Tasks read it. `--scope` and `--scope-id` narrow it to one Loop, Workspace or user, and `--json` prints whole entries.
 
 ### Two traps
 

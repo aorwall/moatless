@@ -615,3 +615,64 @@ async fn an_enforced_sandbox_cannot_put_over_an_entry_it_may_not_read() {
         "{result:?}"
     );
 }
+
+#[tokio::test]
+async fn only_an_admin_lists_every_scope() {
+    // No `list_all` expectation: a refused caller never reaches the store.
+    let refused = list_all(
+        &memories(MockMemoryDao::new()),
+        &ctx("user-1"),
+        AdminListParams::default(),
+    )
+    .await;
+    assert!(matches!(refused, Err(MemoryError::Forbidden(_))));
+}
+
+#[tokio::test]
+async fn a_scope_id_without_its_scope_is_refused() {
+    let refused = list_all(
+        &memories(MockMemoryDao::new()),
+        &ScopeContext::admin("admin"),
+        AdminListParams {
+            scope_id: Some("loop-1".to_string()),
+            ..AdminListParams::default()
+        },
+    )
+    .await;
+    assert!(matches!(refused, Err(MemoryError::BadRequest(_))));
+}
+
+#[tokio::test]
+async fn the_admin_listing_names_each_entrys_scope_id_and_reads() {
+    let mut store = MockMemoryDao::new();
+    store.expect_list_all().returning(|filter, _| {
+        assert_eq!(filter.scope, Some(MemoryScope::Loop));
+        assert_eq!(filter.scope_id.as_deref(), Some("loop-9"));
+        assert_eq!(filter.offset, 100);
+        Ok(vec![AdminMemoryRow {
+            entry: row("fp:1", MemoryScope::Loop, "loop-9"),
+            reads: 4,
+            last_read_at: None,
+        }])
+    });
+    let items = list_all(
+        &memories(store),
+        &ScopeContext::admin("admin"),
+        AdminListParams {
+            scope: Some(MemoryScope::Loop),
+            scope_id: Some("loop-9".to_string()),
+            offset: Some(100),
+            ..AdminListParams::default()
+        },
+    )
+    .await
+    .map_err(|e| e.to_string())
+    .expect("listed");
+    assert_eq!(items.len(), 1);
+    assert_eq!(items[0].scope_id, "loop-9");
+    assert_eq!(items[0].reads, 4);
+    assert_eq!(
+        items[0].entry.body, "body",
+        "the listing returns whole entries"
+    );
+}

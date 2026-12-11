@@ -113,6 +113,25 @@ pub struct ListFilter {
     pub limit: i64,
 }
 
+/// Narrowing for the admin listing across every scope.
+#[derive(Debug, Clone, Default)]
+pub struct AdminListFilter {
+    pub scope: Option<MemoryScope>,
+    /// Only with `scope`: one id means different things in different scopes.
+    pub scope_id: Option<String>,
+    pub list: ListFilter,
+    pub offset: i64,
+}
+
+/// A [`MemoryEntryRow`] with the reads `memory_reads` holds for it.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct AdminMemoryRow {
+    #[sqlx(flatten)]
+    pub entry: MemoryEntryRow,
+    pub reads: i64,
+    pub last_read_at: Option<DateTime<Utc>>,
+}
+
 /// Narrows a preload to entries a Task other than `reader_task_id` wrote
 /// after `since`.
 #[derive(Debug, Clone)]

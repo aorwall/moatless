@@ -4,8 +4,8 @@ use sqlx::PgPool;
 
 use super::{MemoryDao, PgMemoryDao};
 use crate::memory::models::{
-    ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, PutEntry, PutOutcome, ScopeRef,
-    TtlChange, Writer,
+    AdminListFilter, ChangedSince, ClaimOutcome, ListFilter, MemoryEntryRow, PutEntry, PutOutcome,
+    ScopeRef, TtlChange, Writer,
 };
 use crate::record_access::StoredLabel;
 use crate::task::test_support::seed_bare_task;
@@ -535,4 +535,56 @@ async fn a_sealed_row_is_read_from_its_profile_whoever_wrote_it(pool: PgPool) {
             .expect("list");
         assert_eq!(listed.len(), read, "{isolation:?}");
     }
+}
+
+#[sqlx::test]
+async fn the_admin_listing_spans_scopes_and_counts_reads(pool: PgPool) {
+    let dao = PgMemoryDao(pool);
+    let in_loop = written(&dao, &entry("a", Some("in loop"), None)).await;
+    let mut other = entry("b", Some("in workspace"), None);
+    other.scope = workspace_scope();
+    written(&dao, &other).await;
+    let reads = [(in_loop.entry_id.clone(), 1)];
+    dao.record_reads("task-1", &reads).await.expect("read");
+    dao.record_reads("task-2", &reads).await.expect("read");
+
+    let everything = AdminListFilter {
+        list: ListFilter {
+            limit: 10,
+            ..ListFilter::default()
+        },
+        ..AdminListFilter::default()
+    };
+    let all = dao
+        .list_all(&everything, &Clearance::Unnarrowed)
+        .await
+        .expect("list all");
+    let mut seen: Vec<(&str, i64)> = all
+        .iter()
+        .map(|r| (r.entry.scope_id.as_str(), r.reads))
+        .collect();
+    seen.sort_unstable();
+    assert_eq!(seen, vec![("loop-1", 2), ("ws-1", 0)]);
+
+    let one_loop = AdminListFilter {
+        scope: Some(MemoryScope::Loop),
+        scope_id: Some("loop-1".to_string()),
+        ..everything.clone()
+    };
+    let narrowed = dao
+        .list_all(&one_loop, &Clearance::Unnarrowed)
+        .await
+        .expect("list one loop");
+    assert_eq!(narrowed.len(), 1);
+    assert_eq!(narrowed[0].entry.key, "a");
+
+    let past_the_end = AdminListFilter {
+        offset: 2,
+        ..everything
+    };
+    let none = dao
+        .list_all(&past_the_end, &Clearance::Unnarrowed)
+        .await
+        .expect("offset");
+    assert!(none.is_empty());
 }
