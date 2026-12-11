@@ -1,7 +1,7 @@
 //! Unit tests for the pure translations: a binding's pull request, a refusal's
 //! shape, and which agent a thread created from T3 runs.
 
-use super::commands::{create_refusal, free_thread_id, group_refusal};
+use super::commands::{create_refusal, free_thread_id, group_refusal, the_one_named};
 use super::pull_request_reviews::review_error;
 use moatless_ports::source_control::SourceControlError;
 use moatless_t3code::default_agent_for;
@@ -12,6 +12,24 @@ use moatless_tasks::task::models::{Task, TaskStatus};
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_types::access_control::ScopeContext;
 use std::sync::Arc;
+
+/// A request names its Workspace as the requester typed it, usually the name,
+/// while task creation takes only an id.
+#[test]
+fn a_requested_workspace_resolves_to_the_one_id_its_name_matches() {
+    let ids = |list: &[&str]| list.iter().map(ToString::to_string).collect();
+
+    let one = the_one_named("prod-observability", ids(&["ws_prod-observability"]));
+    assert_eq!(one.unwrap(), "ws_prod-observability");
+
+    for found in [ids(&[]), ids(&["ws_a", "ws_b"])] {
+        let refused = the_one_named("prod-observability", found).unwrap_err();
+        assert!(
+            matches!(&refused, CommandRefusal::Rejected { message } if message.contains("`prod-observability`")),
+            "{refused:?}"
+        );
+    }
+}
 
 /// The instance a person picks in T3 is what decides which agent runs the
 /// thread. Getting this backwards creates a Claude Task for somebody who asked

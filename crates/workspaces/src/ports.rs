@@ -197,6 +197,22 @@ impl WorkspaceResolver for WorkspaceProjection {
             .map_err(|e| StoreError::with_source(format!("read workspace {workspace_id}"), e))
     }
 
+    async fn find_by_name(
+        &self,
+        ctx: &ScopeContext,
+        name: &str,
+    ) -> Result<Vec<Workspace>, StoreError> {
+        let listed = self
+            .workspaces
+            .list(ctx)
+            .await
+            .map_err(|e| StoreError::with_source(format!("list workspaces named {name}"), e))?;
+        Ok(listed
+            .into_iter()
+            .filter(|w| w.name.eq_ignore_ascii_case(name))
+            .collect())
+    }
+
     async fn for_repository(&self, repository_id: &str) -> Result<Vec<Workspace>, StoreError> {
         self.workspaces
             .find_by_repository(repository_id)

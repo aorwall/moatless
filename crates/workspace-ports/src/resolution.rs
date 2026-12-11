@@ -100,6 +100,15 @@ pub trait WorkspaceResolver: Send + Sync {
         workspace_id: &str,
     ) -> Result<Option<Workspace>, StoreError>;
 
+    /// The Workspaces `ctx` may see whose name is `name`, ignoring case.
+    /// Scoped like [`Self::describe`]; more than one means the name is
+    /// ambiguous to this caller.
+    async fn find_by_name(
+        &self,
+        ctx: &ScopeContext,
+        name: &str,
+    ) -> Result<Vec<Workspace>, StoreError>;
+
     /// The live Workspaces placing this repository, primary placement first
     /// then oldest first. Deleted Workspaces are absent, and the result is not
     /// scope-filtered.

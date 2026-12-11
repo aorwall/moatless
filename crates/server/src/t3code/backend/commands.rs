@@ -29,6 +29,7 @@ use moatless_types::agent::Harness;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
 use moatless_types::source_control::{PullRequestRef, SourceControlProviderKind};
 use moatless_types::task::Visibility;
+use moatless_workspace_ports::WorkspaceResolver as _;
 use std::sync::Arc;
 
 pub struct AppStateCommands(pub AppState);
@@ -220,9 +221,10 @@ impl AppStateCommands {
         viewer: &ScopeContext,
         approving: &Approving,
     ) -> Result<String, CommandRefusal> {
+        let workspace_id = self.requested_workspace_id(viewer, approving).await?;
         let request = moatless_api_schemas::task::CreateTaskRequest {
             repository_id: None,
-            workspace_id: Some(approving.workspace.clone()),
+            workspace_id: Some(workspace_id),
             sandbox_id: None,
             checkout_mode: None,
             agent_profile: Some(approving.agent_profile.clone()),
@@ -256,6 +258,32 @@ impl AppStateCommands {
         .await
         .map_err(refused)?;
         Ok(outcome.task.task_id)
+    }
+
+    /// The id of the Workspace a request names, as `viewer` sees it. A
+    /// requester cannot see the Workspace it asks for, so the CLI sends what it
+    /// was given, usually the name; task creation takes only an id.
+    async fn requested_workspace_id(
+        &self,
+        viewer: &ScopeContext,
+        approving: &Approving,
+    ) -> Result<String, CommandRefusal> {
+        let named = approving.workspace.as_str();
+        if named.starts_with("ws_") {
+            return Ok(named.to_string());
+        }
+        let found = self
+            .0
+            .workspace_resolver
+            .find_by_name(viewer, named)
+            .await
+            .map_err(|error| {
+                tracing::warn!(%error, workspace = named, "Failed to look up a requested workspace");
+                CommandRefusal::Failed {
+                    message: "The request could not be answered.".to_string(),
+                }
+            })?;
+        the_one_named(named, found.into_iter().map(|w| w.id).collect())
     }
 
     /// Whether this turn's Message is already persisted (the frame is a
@@ -1389,6 +1417,20 @@ pub(super) fn create_refusal(task_id: &str, error: TaskError) -> CommandRefusal 
                 message: "The action could not be completed.".to_string(),
             }
         }
+    }
+}
+
+/// The only id in `ids`, the Workspaces named `named`; refused when there is
+/// none or more than one.
+pub(super) fn the_one_named(named: &str, mut ids: Vec<String>) -> Result<String, CommandRefusal> {
+    match ids.len() {
+        1 => Ok(ids.remove(0)),
+        0 => Err(CommandRefusal::Rejected {
+            message: format!("You have no workspace named `{named}`."),
+        }),
+        _ => Err(CommandRefusal::Rejected {
+            message: format!("More than one of your workspaces is named `{named}`."),
+        }),
     }
 }
 
