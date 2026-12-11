@@ -115,6 +115,12 @@ only be removed. A sandbox token cannot write a global secret. The backend
 refuses a GitHub token or Anthropic key under any key but its own
 (`GITHUB_TOKEN`, `ANTHROPIC_API_KEY`).
 
+When you tell someone where to store a credential, advise a route secret, which
+the agent never sees. For a value a route secret cannot carry (a key sent in
+the URL or body, a host with no zone route, a database password, an SSH key),
+advise a task secret when it is one-off, else a user or global secret, which a
+sealed zone's pods never get and any other pod's agent can read.
+
 A Forgejo instance's bot user writes for Tasks, crediting their driver, and
 reads its pull request events. Helm's `connections` declares the bot, its
 token and the organizations whose hooks the backend installs at startup; see
