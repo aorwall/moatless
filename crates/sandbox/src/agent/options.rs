@@ -8,6 +8,9 @@ use claude_agent_sdk::api::options::{PluginConfig, SettingSource, SystemPrompt};
 use claude_agent_sdk::{ClaudeOptions, PermissionMode};
 use moatless_types::agent::{CLAUDE_ENV_DEFAULTS, RuntimeMode};
 use moatless_types::model::{CLAUDE_EFFORT_LEVELS, claude_model_id};
+use moatless_workspace_types::instructions::{
+    CLAUDE_INSTRUCTION_FILENAMES, CODEX_INSTRUCTION_FILENAMES, instruction_path, read_capped,
+};
 use moatless_workspace_types::plugin::{
     PLUGIN_MARKETPLACE_PATHS, PluginMarketplaceSource, marketplace_local_path,
 };
@@ -455,11 +458,10 @@ fn build_managed_command_note(config: &Config) -> Option<String> {
     )
 }
 
-/// The root instruction filenames to look for, in preference order: Claude
-/// reads `CLAUDE.md`, Codex reads `AGENTS.md`.
+/// The root instruction filenames, the running agent's own first.
 ///
-/// The agent is pointed at the file it would load itself; the other name is the
-/// fallback, since a repo commits one as a symlink to the other.
+/// The other name is the fallback, since a repo commits one as a symlink to the
+/// other.
 fn repo_instruction_filenames(config: &Config) -> [&'static str; 2] {
     let is_codex = config
         .agent_profile
@@ -467,16 +469,11 @@ fn repo_instruction_filenames(config: &Config) -> [&'static str; 2] {
         .and_then(|raw| resolve_agent_harness(raw).ok())
         == Some(moatless_types::agent::Harness::Codex);
     if is_codex {
-        ["AGENTS.md", "CLAUDE.md"]
+        CODEX_INSTRUCTION_FILENAMES
     } else {
-        ["CLAUDE.md", "AGENTS.md"]
+        CLAUDE_INSTRUCTION_FILENAMES
     }
 }
-
-/// Cap on how much of one repo's instruction file is inlined. Generous enough
-/// that a normal `CLAUDE.md` lands whole; the cut only protects the prompt from
-/// a runaway file, and what is dropped is still reachable at the path shown.
-const MAX_INLINED_INSTRUCTIONS_BYTES: usize = 64 * 1024;
 
 /// Build the "# Repository Instructions" section for each checked-out
 /// repo's root instruction file, inlined by default since a pointer alone
@@ -489,7 +486,8 @@ fn build_repo_instructions_section(config: &Config) -> Option<String> {
     let paths: Vec<String> = config
         .repo_dirs()
         .iter()
-        .filter_map(|dir| repo_instruction_path(dir, filenames))
+        .filter_map(|dir| instruction_path(Path::new(dir), filenames))
+        .map(|path| path.to_string_lossy().into_owned())
         .collect();
 
     if paths.is_empty() {
@@ -514,25 +512,28 @@ fn build_repo_instructions_section(config: &Config) -> Option<String> {
          when working in it rather than re-reading the file."
             .to_string(),
     ];
-    sections.extend(paths.iter().map(|path| inline_repo_instructions(path)));
+    sections.extend(
+        paths
+            .iter()
+            .map(|path| inline_repo_instructions(path, config.repo_instructions_max_bytes)),
+    );
     Some(sections.join("\n\n"))
 }
 
 /// Render one repo instruction file as a section titled by its path.
 ///
 /// A read failure degrades to pointing at the file instead of inlining it.
-fn inline_repo_instructions(path: &str) -> String {
-    match read_capped(path, MAX_INLINED_INSTRUCTIONS_BYTES) {
+fn inline_repo_instructions(path: &str, limit: usize) -> String {
+    match read_capped(Path::new(path), limit) {
         Ok((contents, truncated)) => {
             let body = contents.trim_end();
             if truncated {
                 warn!(
                     path,
-                    limit = MAX_INLINED_INSTRUCTIONS_BYTES,
-                    "Repo instruction file exceeds the inline cap; truncating"
+                    limit, "Repo instruction file exceeds the inline cap; truncating"
                 );
                 format!(
-                    "## `{path}`\n\n{body}\n\n_Truncated at {MAX_INLINED_INSTRUCTIONS_BYTES} bytes — read `{path}` for the rest._"
+                    "## `{path}`\n\n{body}\n\n_Truncated at {limit} bytes — read `{path}` for the rest._"
                 )
             } else {
                 format!("## `{path}`\n\n{body}")
@@ -545,45 +546,6 @@ fn inline_repo_instructions(path: &str) -> String {
             )
         }
     }
-}
-
-/// Read at most `limit` bytes of `path`, stopping there instead of reading the
-/// whole file first.
-///
-/// The cap must apply *while* reading: `path` is repo-controlled and may
-/// symlink to something endless (`/dev/zero`), so reading whole and trimming
-/// after would let a repo dictate assembly's memory and time.
-fn read_capped(path: &str, limit: usize) -> std::io::Result<(String, bool)> {
-    use std::io::Read;
-
-    // One byte past the cap is what distinguishes "ends exactly at the cap" from
-    // "there is more we are not showing".
-    let mut buf = Vec::new();
-    std::fs::File::open(path)?
-        .take(limit as u64 + 1)
-        .read_to_end(&mut buf)?;
-
-    let truncated = buf.len() > limit;
-    buf.truncate(limit);
-
-    let valid_up_to = match std::str::from_utf8(&buf) {
-        Ok(_) => buf.len(),
-        Err(error) => error.valid_up_to(),
-    };
-    buf.truncate(valid_up_to);
-
-    // Lossless: the buffer is now exactly the prefix `from_utf8` accepted.
-    Ok((String::from_utf8_lossy(&buf).into_owned(), truncated))
-}
-
-/// The path of a repo's root instruction file: the first of `filenames` that
-/// exists. Existence follows symlinks (the `CLAUDE.md -> AGENTS.md`
-/// convention), so either committed name resolves.
-fn repo_instruction_path(dir: &str, filenames: [&'static str; 2]) -> Option<String> {
-    filenames.into_iter().find_map(|filename| {
-        let path = Path::new(dir).join(filename);
-        path.exists().then(|| path.to_string_lossy().into_owned())
-    })
 }
 
 /// Build plugin configs from the plugins cloned into the sandbox.
@@ -730,6 +692,7 @@ mod tests {
     use super::*;
 
     use crate::config::test_support::minimal_config;
+    use moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES;
     use moatless_workspace_types::workspace::RepoCheckout;
     use std::fs;
     use tempfile::tempdir;
@@ -1430,7 +1393,7 @@ mod tests {
         let root = tempdir().unwrap();
         let ws = root.path().to_string_lossy().to_string();
         let api_dir = format!("{ws}/api");
-        let body = "x".repeat(MAX_INLINED_INSTRUCTIONS_BYTES + 500);
+        let body = "x".repeat(DEFAULT_INSTRUCTIONS_MAX_BYTES + 500);
         write(&PathBuf::from(&api_dir).join("CLAUDE.md"), &body);
 
         let mut config = test_config(false);
@@ -1445,39 +1408,27 @@ mod tests {
         assert!(append.len() < body.len() + 4096);
     }
 
-    /// The cap cuts on a UTF-8 boundary, and a file within it is returned
-    /// whole.
+    /// The cap Helm sets replaces the default.
     #[test]
-    fn read_capped_stops_at_the_limit_without_splitting_a_character() {
+    fn inlined_repo_instructions_follow_the_configured_cap() {
         let root = tempdir().unwrap();
-        let path = root.path().join("CLAUDE.md");
-        write(&path, "ééé"); // 2 bytes each
-        let path = path.to_string_lossy().to_string();
+        let ws = root.path().to_string_lossy().to_string();
+        let api_dir = format!("{ws}/api");
+        write(
+            &PathBuf::from(&api_dir).join("CLAUDE.md"),
+            "KEEP-the-rest-is-cut",
+        );
 
-        // An odd limit lands mid-character, so the cut backs off to 2 bytes.
-        let (text, truncated) = read_capped(&path, 3).unwrap();
-        assert_eq!(text, "é");
-        assert!(truncated);
+        let mut config = test_config(false);
+        config.workspace_dir = ws;
+        config.repo_dir = api_dir;
+        config.repos = vec![repo("api", true)];
+        config.repo_instructions_max_bytes = 4;
 
-        // Exactly at the limit is not "there is more".
-        let (text, truncated) = read_capped(&path, 6).unwrap();
-        assert_eq!(text, "ééé");
-        assert!(!truncated);
+        let append = build_prompt_append(&config, &test_request());
 
-        let (text, truncated) = read_capped(&path, 64).unwrap();
-        assert_eq!(text, "ééé");
-        assert!(!truncated);
-    }
-
-    /// The cap has to bound the read itself. `/dev/zero` never ends, so this
-    /// only terminates if the limit is applied during I/O rather than after —
-    /// the case a repo could reach by symlinking its `CLAUDE.md`.
-    #[cfg(unix)]
-    #[test]
-    fn read_capped_terminates_on_a_non_terminating_file() {
-        let (text, truncated) = read_capped("/dev/zero", 128).unwrap();
-        assert_eq!(text.len(), 128);
-        assert!(truncated);
+        assert!(append.contains("KEEP\n\n_Truncated at 4 bytes"), "{append}");
+        assert!(!append.contains("the-rest-is-cut"));
     }
 
     /// An unreadable path degrades to pointing at the file rather than failing
@@ -1490,7 +1441,7 @@ mod tests {
             .join("nope/CLAUDE.md")
             .to_string_lossy()
             .to_string();
-        let section = inline_repo_instructions(&missing);
+        let section = inline_repo_instructions(&missing, DEFAULT_INSTRUCTIONS_MAX_BYTES);
         assert!(section.contains(&format!("## `{missing}`")));
         assert!(section.contains("could not be read"));
     }

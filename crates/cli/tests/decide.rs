@@ -128,6 +128,9 @@ async fn each_fails_the_command_after_every_row_when_an_item_failed() {
         sandbox_grpc_port: "50052".to_string(),
         gh_repo: None,
         github_token_set: false,
+        under_claude_code: false,
+        repo_instructions_max_bytes:
+            moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
         http: HttpConfig::default(),
         frontend_url: None,
     };

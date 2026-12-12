@@ -1,7 +1,8 @@
 # Workspace types
 
 Keep domain values in `workspace`, `repository`, and `plugin`; put wire
-contracts under the optional `schemas` module. Domain values must not import
+contracts under the optional `schemas` module. `instructions` reads a
+checkout's root instruction file for both the sandbox and the CLI. Domain values must not import
 wire contracts. Preserve distinct domain and wire representations.
 
 Use `moatless_types::string_enum` for string enums and keep its invocation name

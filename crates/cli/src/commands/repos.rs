@@ -4,6 +4,8 @@
 //! the workspace (synced from the repo's `.moatless/`), so these commands set
 //! only git-connection fields.
 
+use std::path::Path;
+
 use clap::Subcommand;
 use moatless_api_client::WithRaw;
 use moatless_api_schemas::enums::{RepositoryKind, Scope, SourceControlProviderKind};
@@ -14,6 +16,10 @@ use moatless_workspace_types::schemas::repository::{
 };
 use moatless_workspace_types::workspace::{
     derive_mount_name, github_remote_config, proxy_clone_url, sanitize_mount_name,
+};
+
+use moatless_workspace_types::instructions::{
+    CLAUDE_INSTRUCTION_FILENAMES, CODEX_INSTRUCTION_FILENAMES, instruction_path, read_capped,
 };
 
 use crate::client::{ClientError, MoatClient};
@@ -133,6 +139,8 @@ pub async fn run(
     action: RepoAction,
     json: bool,
     task_id: Option<&str>,
+    under_claude_code: bool,
+    instructions_max_bytes: usize,
 ) -> Result<(), ClientError> {
     match action {
         RepoAction::List {
@@ -179,14 +187,29 @@ pub async fn run(
                     );
                 }
             }
+            let filenames = instruction_filenames(under_claude_code);
+            let instructions = instruction_path(Path::new(&target), filenames);
             output::emit_typed(
                 json,
                 &serde_json::json!({
                     "id": repo.id,
                     "name": repo.name,
                     "path": target,
+                    "instructionsPath": instructions,
                 }),
-                || println!("Cloned {} into {target}", repo.name),
+                || {
+                    println!("Cloned {} into {target}", repo.name);
+                    // Only an agent in a task needs the rules in its context;
+                    // a person at a terminal opens the file.
+                    if task_id.is_some()
+                        && let Some(path) = &instructions
+                    {
+                        println!(
+                            "\n{}",
+                            clone_instructions(&repo.name, path, instructions_max_bytes)
+                        );
+                    }
+                },
             );
         }
         RepoAction::Create {
@@ -437,6 +460,42 @@ fn checkout_dir(repo: &RepositoryResponse) -> String {
     match repo.remote.as_ref().map(|remote| remote.url.as_str()) {
         Some(remote_url) => derive_mount_name(remote_url),
         None => sanitize_mount_name(&repo.name).unwrap_or_else(|| "repo".to_string()),
+    }
+}
+
+/// The root instruction filenames, the calling agent's own first.
+///
+/// `CLAUDE.md` under Claude Code, and `AGENTS.md` otherwise, as Codex reads.
+fn instruction_filenames(under_claude: bool) -> [&'static str; 2] {
+    if under_claude {
+        CLAUDE_INSTRUCTION_FILENAMES
+    } else {
+        CODEX_INSTRUCTION_FILENAMES
+    }
+}
+
+/// The cloned repository's instruction file, inlined for the agent that cloned it.
+///
+/// Session start inlines only the checkouts the workspace places, so without
+/// this a repository cloned mid-task never shows the agent its rules, including
+/// which skills to load before changing it.
+fn clone_instructions(name: &str, path: &Path, limit: usize) -> String {
+    let shown = path.display();
+    let heading = format!(
+        "# Instructions for {name}\n\n\
+         `{shown}` holds the standing rules for working in this repository, inlined \
+         below. Follow them, and load the skills they name, before you change \
+         anything in it."
+    );
+    match read_capped(path, limit) {
+        Ok((contents, false)) => format!("{heading}\n\n{}", contents.trim_end()),
+        Ok((contents, true)) => format!(
+            "{heading}\n\n{}\n\n_Truncated at {limit} bytes — read `{shown}` for the rest._",
+            contents.trim_end()
+        ),
+        Err(error) => format!(
+            "# Instructions for {name}\n\n`{shown}` could not be read ({error}). Read it yourself before you change anything in this repository."
+        ),
     }
 }
 
@@ -833,7 +892,53 @@ fn format_repo_detail(r: &RepositoryResponse) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES;
     use moatless_workspace_types::schemas::repository::RepositoryRemoteResponse;
+
+    #[test]
+    fn a_clone_under_claude_looks_for_claude_md_first() {
+        assert_eq!(instruction_filenames(true), ["CLAUDE.md", "AGENTS.md"]);
+        assert_eq!(instruction_filenames(false), ["AGENTS.md", "CLAUDE.md"]);
+    }
+
+    #[test]
+    fn a_cloned_repository_s_instructions_are_inlined_under_its_name() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("CLAUDE.md");
+        std::fs::write(&path, "Load `java-code-conventions`.\n\n").unwrap();
+
+        let out = clone_instructions("soap-backend", &path, DEFAULT_INSTRUCTIONS_MAX_BYTES);
+
+        assert!(
+            out.starts_with("# Instructions for soap-backend\n\n"),
+            "{out}"
+        );
+        assert!(out.contains(&format!("`{}`", path.display())), "{out}");
+        assert!(out.ends_with("Load `java-code-conventions`."), "{out}");
+    }
+
+    #[test]
+    fn an_instruction_file_past_the_cap_is_cut_and_points_at_the_rest() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("CLAUDE.md");
+        std::fs::write(&path, "KEEP-the-rest-is-cut").unwrap();
+
+        let out = clone_instructions("big", &path, 4);
+
+        assert!(out.contains("KEEP\n\n_Truncated at 4 bytes"), "{out}");
+        assert!(!out.contains("the-rest-is-cut"), "{out}");
+    }
+
+    #[test]
+    fn an_unreadable_instruction_file_is_pointed_at() {
+        let root = tempfile::tempdir().unwrap();
+        let out = clone_instructions(
+            "gone",
+            &root.path().join("CLAUDE.md"),
+            DEFAULT_INSTRUCTIONS_MAX_BYTES,
+        );
+        assert!(out.contains("could not be read"), "{out}");
+    }
 
     const REPO_ID: &str = "6a12f676-2716-4de8-9bcc-8889e7f7fe3c";
     const BASE_URL: &str = "https://moatless.example.com";

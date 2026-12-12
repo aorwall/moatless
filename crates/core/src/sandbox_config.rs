@@ -224,6 +224,9 @@ pub struct SandboxConfig {
     /// How long one turn may run before the sandbox stops it, env
     /// `SANDBOX_TURN_TIME_LIMIT_MINUTES`; `0` sets no limit.
     pub turn_time_limit_minutes: u64,
+    /// How much of one repo instruction file a sandbox inlines, env
+    /// `SANDBOX_REPO_INSTRUCTIONS_MAX_BYTES`; passed on to every sandbox pod.
+    pub repo_instructions_max_bytes: usize,
     /// What one Task may spend over all its turns, in USD, env
     /// `TASK_SPEND_LIMIT_USD`; `None` when unset or `0`.
     pub task_spend_limit_usd: Option<f64>,

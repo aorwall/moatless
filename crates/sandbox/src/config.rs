@@ -3,6 +3,7 @@
 //! The sandbox runs inside a sandbox pod and receives its configuration via
 //! environment variables set by the orchestrator.
 
+use moatless_workspace_types::instructions::{INSTRUCTIONS_MAX_BYTES_ENV, instructions_max_bytes};
 use std::collections::HashMap;
 use std::env;
 use std::path::{Path, PathBuf};
@@ -206,6 +207,9 @@ pub struct Config {
     /// `SANDBOX_TURN_TIME_LIMIT_MINUTES`), at most
     /// [`MAX_TURN_TIME_LIMIT_MINUTES`]. `None` when unset or `0`.
     pub turn_time_limit: Option<Duration>,
+    /// How much of one repo instruction file is inlined into the prompt, from
+    /// `SANDBOX_REPO_INSTRUCTIONS_MAX_BYTES`.
+    pub repo_instructions_max_bytes: usize,
     /// Credential refresh period (env: `CREDENTIAL_REFRESH_INTERVAL_SECS`,
     /// default 900s; `0` or garbage keeps the default).
     pub credential_refresh_interval: Duration,
@@ -686,6 +690,9 @@ impl Config {
             claude_disallowed_tools: tool_list(
                 env::var("SANDBOX_CLAUDE_DISALLOWED_TOOLS").ok().as_deref(),
             ),
+            repo_instructions_max_bytes: instructions_max_bytes(
+                env::var(INSTRUCTIONS_MAX_BYTES_ENV).ok().as_deref(),
+            ),
             turn_time_limit: env::var("SANDBOX_TURN_TIME_LIMIT_MINUTES")
                 .ok()
                 .and_then(|minutes| minutes.trim().parse::<u64>().ok())
@@ -833,6 +840,8 @@ pub(crate) mod test_support {
             headless: false,
             claude_disallowed_tools: None,
             turn_time_limit: None,
+            repo_instructions_max_bytes:
+                moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
             credential_refresh_interval: Duration::from_secs(DEFAULT_REFRESH_INTERVAL_SECS),
             transcript_sync_interval: Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)),
             workspace_sync_interval: Some(Duration::from_secs(DEFAULT_SYNC_INTERVAL_SECS)),

@@ -12,6 +12,7 @@
 pub(crate) use moatless_types::string_enum;
 
 pub mod config;
+pub mod instructions;
 pub mod plugin;
 pub mod repository;
 #[cfg(feature = "schemas")]

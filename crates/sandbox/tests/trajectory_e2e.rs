@@ -192,6 +192,8 @@ impl RealEnv {
             headless: false,
             claude_disallowed_tools: None,
             turn_time_limit: None,
+            repo_instructions_max_bytes:
+                moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
             credential_refresh_interval: std::time::Duration::from_mins(15),
             transcript_sync_interval: None,
             workspace_sync_interval: None,

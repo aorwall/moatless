@@ -1051,6 +1051,11 @@ kubernetes:
   # -- Minutes one agent turn may run before the sandbox stops it and tells
   # the person. `0` sets no limit. Maps to SANDBOX_TURN_TIME_LIMIT_MINUTES.
   sandboxTurnTimeLimitMinutes: 0
+  # -- Bytes of a repository's root CLAUDE.md or AGENTS.md an agent is shown,
+  # at session start and after `moat repos clone`. A longer file is cut there
+  # and the agent is told where to read the rest. At most 1048576; a larger
+  # value is clamped to it. Maps to SANDBOX_REPO_INSTRUCTIONS_MAX_BYTES.
+  repoInstructionsMaxBytes: 65536
   # -- USD one task may spend over all its turns, summed from what each turn
   # reported. At the limit a send is refused, and a Claude turn in subprocess
   # mode stops at what is left. Empty sets no limit. Maps to TASK_SPEND_LIMIT_USD.

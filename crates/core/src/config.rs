@@ -4,6 +4,7 @@
 //! Config is grouped into logical sub-structs for readability and to enable
 //! passing only relevant config to subsystems.
 
+use moatless_workspace_types::instructions::{INSTRUCTIONS_MAX_BYTES_ENV, instructions_max_bytes};
 use std::env;
 use std::str::FromStr;
 
@@ -768,6 +769,9 @@ impl Config {
                 codex_refresher_interval_secs: env_or("CODEX_REFRESHER_INTERVAL_SECS", 3600),
                 max_crash_restart_count: env_or("SANDBOX_MAX_CRASH_RESTART_COUNT", 5),
                 turn_time_limit_minutes: env_or("SANDBOX_TURN_TIME_LIMIT_MINUTES", 0),
+                repo_instructions_max_bytes: instructions_max_bytes(
+                    env_opt(INSTRUCTIONS_MAX_BYTES_ENV).as_deref(),
+                ),
                 task_spend_limit_usd: env_opt("TASK_SPEND_LIMIT_USD")
                     .and_then(|usd| usd.trim().parse::<f64>().ok())
                     .filter(|usd| *usd > 0.0),
@@ -1309,6 +1313,8 @@ impl Config {
                 node_selector_json: None,
                 pod_annotations_json: None,
                 turn_time_limit_minutes: 0,
+                repo_instructions_max_bytes:
+                    moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
                 task_spend_limit_usd: None,
                 tolerations_json: None,
                 runtime_class_name: None,

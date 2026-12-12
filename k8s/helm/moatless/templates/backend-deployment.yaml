@@ -246,6 +246,8 @@ spec:
               value: {{ .Values.kubernetes.sandboxStorage.coldAfterHours | quote }}
             - name: SANDBOX_TURN_TIME_LIMIT_MINUTES
               value: {{ .Values.kubernetes.sandboxTurnTimeLimitMinutes | default 0 | quote }}
+            - name: SANDBOX_REPO_INSTRUCTIONS_MAX_BYTES
+              value: {{ .Values.kubernetes.repoInstructionsMaxBytes | default 65536 | quote }}
             {{- with .Values.kubernetes.taskSpendLimitUsd }}
             - name: TASK_SPEND_LIMIT_USD
               value: {{ . | quote }}

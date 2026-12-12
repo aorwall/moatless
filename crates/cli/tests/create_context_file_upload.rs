@@ -115,6 +115,9 @@ async fn a_context_file_is_uploaded_and_its_id_is_what_create_attaches() {
         sandbox_grpc_port: "50052".to_string(),
         gh_repo: None,
         github_token_set: false,
+        under_claude_code: false,
+        repo_instructions_max_bytes:
+            moatless_workspace_types::instructions::DEFAULT_INSTRUCTIONS_MAX_BYTES,
         http: HttpConfig::default(),
         frontend_url: None,
     };

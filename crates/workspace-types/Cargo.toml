@@ -17,6 +17,9 @@ tracing = { workspace = true }
 utoipa = { workspace = true, features = ["uuid"], optional = true }
 uuid = { workspace = true, features = ["serde"] }
 
+[dev-dependencies]
+tempfile = { workspace = true }
+
 [features]
 default = []
 schemas = []

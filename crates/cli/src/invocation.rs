@@ -96,7 +96,15 @@ async fn run_shared(
             commands::agents::run(moat, action, json).await?;
         }
         SharedCommands::Repos { action } => {
-            commands::repos::run(moat, *action, json, cfg.task_id()).await?;
+            commands::repos::run(
+                moat,
+                *action,
+                json,
+                cfg.task_id(),
+                cfg.under_claude_code,
+                cfg.repo_instructions_max_bytes,
+            )
+            .await?;
         }
         SharedCommands::Workspaces { action } => {
             commands::workspaces::run(moat, action, json).await?;

@@ -495,6 +495,11 @@ pub(super) fn build_sandbox_container(
         env.push(env_var("SANDBOX_BOOTSTRAP_TOKEN", tokens.bootstrap));
     }
 
+    env.push(env_var(
+        moatless_workspace_types::instructions::INSTRUCTIONS_MAX_BYTES_ENV,
+        &config.sandbox.repo_instructions_max_bytes.to_string(),
+    ));
+
     if config.sandbox.turn_time_limit_minutes > 0 {
         env.push(env_var(
             "SANDBOX_TURN_TIME_LIMIT_MINUTES",

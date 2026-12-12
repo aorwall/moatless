@@ -8,6 +8,7 @@
 
 use crate::client::ClientError;
 pub use crate::http_config::HttpConfig;
+use moatless_workspace_types::instructions::{INSTRUCTIONS_MAX_BYTES_ENV, instructions_max_bytes};
 
 /// Authentication mode.
 #[derive(Debug, Clone)]
@@ -40,6 +41,12 @@ pub struct Config {
     /// off a sandbox: inside one, `gh` reaches GitHub through the backend
     /// proxy and no GitHub token is delivered to the pod.
     pub github_token_set: bool,
+    /// Whether Claude Code runs this command: it sets `CLAUDECODE` in its
+    /// shells, and Codex sets nothing comparable.
+    pub under_claude_code: bool,
+    /// How much of a cloned repository's instruction file `moat repos clone`
+    /// prints, from `SANDBOX_REPO_INSTRUCTIONS_MAX_BYTES`.
+    pub repo_instructions_max_bytes: usize,
     /// Every HTTP client's timeouts.
     pub http: HttpConfig,
     /// `FRONTEND_URL`, the base a task link is built on; set in a sandbox.
@@ -115,6 +122,10 @@ impl Config {
                 .filter(|repo| !repo.is_empty()),
             github_token_set: std::env::var("GH_TOKEN").is_ok_and(|v| !v.trim().is_empty())
                 || std::env::var("GITHUB_TOKEN").is_ok_and(|v| !v.trim().is_empty()),
+            under_claude_code: std::env::var_os("CLAUDECODE").is_some(),
+            repo_instructions_max_bytes: instructions_max_bytes(
+                std::env::var(INSTRUCTIONS_MAX_BYTES_ENV).ok().as_deref(),
+            ),
             http: HttpConfig::from_vars(|key| std::env::var(key).ok()),
             frontend_url: std::env::var("FRONTEND_URL")
                 .ok()

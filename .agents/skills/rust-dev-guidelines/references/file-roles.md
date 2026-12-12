@@ -62,6 +62,7 @@ Keep database transaction ownership intact when dividing an implementation.
 | Domain `models.rs` | Local domain or persistence shapes and explicit re-exports. Distinguish row types from domain types by name. |
 | Domain `schemas.rs` | HTTP request/response definitions or re-exports from the owning schema crate. |
 | `workspace-types/src/{workspace,repository,plugin}.rs` | Workspace domain values. |
+| `workspace-types/src/instructions.rs` | Reads a checkout's root instruction file, for both the sandbox and the CLI. |
 | `workspace-types/src/schemas/` | Workspace request/response contracts, behind `schemas`. |
 | `workspace-ports/src/` | Workspace capabilities and supporting contract types. |
 | `types/src/<domain>.rs` | Pure shared domain values admitted by the repository's type rules. |
