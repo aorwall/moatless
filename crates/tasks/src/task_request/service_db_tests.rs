@@ -1,5 +1,5 @@
-//! PostgreSQL tests for the refusals a task request's service makes before it
-//! sends anything.
+//! PostgreSQL tests for a task request's service: the refusals it makes, and
+//! what an approval and a follow-up leave behind.
 
 use std::sync::Arc;
 
@@ -8,6 +8,7 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::message::send::SelfEchoGuard;
+use crate::task::dao::TaskDao as _;
 use crate::task::test_support::{make_task_row, seed_task};
 use moatless_workspaces::test_support::make_repository_row;
 
@@ -15,13 +16,13 @@ const OWNER: &str = "user-1";
 
 struct NoEcho;
 
-/// Every test here is refused before anything is sent, so nothing wakes.
+/// No Sandbox runs here, so a wake has nothing to reach.
 struct NoWake;
 
 #[async_trait::async_trait]
 impl SandboxWaker for NoWake {
-    async fn wake(&self, task_id: &str) -> Result<(), String> {
-        panic!("woke {task_id}")
+    async fn wake(&self, _task_id: &str) -> Result<(), String> {
+        Ok(())
     }
 }
 
@@ -35,12 +36,17 @@ impl SelfEchoGuard for NoEcho {
 }
 
 async fn requests(pool: &PgPool) -> TaskRequests {
-    let repo = make_repository_row("repo-1", OWNER);
+    requests_for(pool, OWNER).await
+}
+
+/// Tasks `req-1`, `req-2` and `prod-1`, owned by `owner`.
+async fn requests_for(pool: &PgPool, owner: &str) -> TaskRequests {
+    let repo = make_repository_row("repo-1", owner);
     moatless_workspaces::compose::seed_repository(pool, &repo)
         .await
         .unwrap();
     for task_id in ["req-1", "req-2", "prod-1"] {
-        seed_task(pool, &make_task_row(task_id, OWNER))
+        seed_task(pool, &make_task_row(task_id, owner))
             .await
             .unwrap();
     }
@@ -72,7 +78,12 @@ fn ask() -> NewTaskRequest {
 
 /// The owner's own Sandbox on `req-1`.
 fn sandbox() -> ScopeContext {
-    ScopeContext::user(OWNER).with_clearance(Clearance::Sandbox(SandboxClearance {
+    sandbox_of(OWNER)
+}
+
+/// `req-1`'s Sandbox, acting for `owner`.
+fn sandbox_of(owner: &str) -> ScopeContext {
+    ScopeContext::user(owner).with_clearance(Clearance::Sandbox(SandboxClearance {
         sandbox_id: "sbx-1".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(vec!["req-1".to_string()].into()),
@@ -148,4 +159,83 @@ async fn a_follow_up_names_only_its_own_tasks_request(pool: PgPool) {
         .follow_up(&ScopeContext::user(OWNER), "req-1", id, "And now?")
         .await;
     assert!(matches!(unapproved, Err(TaskRequestError::LinkClosed(_))));
+}
+
+/// A person with `threadGroupsEnabled` on, and their id.
+async fn seed_grouping_user(pool: &PgPool) -> String {
+    let id = Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO users (id, login, email, provider, created_at, last_login_at, settings)
+           VALUES ($1, $2, $3, 'github', now(), now(), $4)"#,
+    )
+    .bind(id)
+    .bind(format!("user-{id}"))
+    .bind(format!("{id}@example.com"))
+    .bind(serde_json::json!({ "t3": { "threadGroupsEnabled": true } }))
+    .execute(pool)
+    .await
+    .unwrap();
+    id.to_string()
+}
+
+/// `prod-1` approved for `req-1`'s request, by `approver`.
+async fn approved(requests: &TaskRequests, approver: &str) -> Uuid {
+    let asked = requests
+        .request(&sandbox_of(approver), "req-1", ask())
+        .await
+        .unwrap();
+    let id = Uuid::parse_str(&asked.request_id).unwrap();
+    let person = ScopeContext::user(approver);
+    let approving = requests.begin_approval(&person, "req-1", id).await.unwrap();
+    requests
+        .complete_approval(&person, "albert", &approving, "prod-1")
+        .await
+        .unwrap();
+    id
+}
+
+#[sqlx::test]
+async fn an_approved_task_joins_its_requesters_thread_group(pool: PgPool) {
+    let approver = seed_grouping_user(&pool).await;
+    let requests = requests_for(&pool, &approver).await;
+    let store = crate::task::dao::store_over(&pool);
+    for task_id in ["req-1", "prod-1"] {
+        store.follow_task(&approver, task_id).await.unwrap();
+    }
+
+    approved(&requests, &approver).await;
+
+    let groups: Vec<Option<String>> = sqlx::query_scalar(
+        "SELECT group_id FROM task_follows WHERE user_id = $1 AND task_id IN ('req-1', 'prod-1')",
+    )
+    .bind(&approver)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(groups.len(), 2);
+    assert!(groups[0].is_some() && groups[0] == groups[1], "{groups:?}");
+}
+
+#[sqlx::test]
+async fn a_follow_up_names_no_task_to_reply_to(pool: PgPool) {
+    let requests = requests(&pool).await;
+    let id = approved(&requests, OWNER).await;
+
+    requests
+        .follow_up(&sandbox(), "req-1", id, "And yesterday?")
+        .await
+        .unwrap();
+
+    let (text, source): (String, Option<String>) = sqlx::query_as(
+        "SELECT text, source_task_id FROM task_inbox WHERE task_id = 'prod-1' \
+          ORDER BY created_at DESC LIMIT 1",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        source, None,
+        "a source task becomes a `moat send` reply line"
+    );
+    assert!(text.contains("Never message that task yourself"), "{text}");
 }
