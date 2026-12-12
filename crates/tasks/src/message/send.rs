@@ -237,7 +237,7 @@ pub async fn enqueue_sandbox_message(
         return Ok(None);
     };
 
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = chrono::Utc::now();
     tasks
         .update_task(
             task_id,
@@ -571,7 +571,7 @@ impl MessageSendService {
             }
         }
 
-        let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+        let now = chrono::Utc::now();
         let id = match message_uuid.as_deref() {
             Some(uuid) => parse_message_id(uuid)?,
             None => uuid::Uuid::new_v4(),

@@ -1155,3 +1155,17 @@ Advisories `deny.toml` ignores, each with its reason there.
 |---|---|---|
 | The ports below the lifecycle still take `&str` | `moatless_sandbox_runtime::runtime::SandboxRuntime` (each method's sandbox id), `lifecycle/orchestrator.rs::LifecycleLock::try_acquire`, `AgentStopPort`, `LifecycleEventSink`, `LifecycleDao::sandbox_shape`/`record_running_commands`/`bump_token_generation`/`switch_driver`, `reconciler.rs::SandboxMember` and `dao.rs::ReconcileCandidate`. Each takes one id, so it cannot be swapped with the other | When one of them gains a second id parameter, or a mix-up is traced to one |
 | `LifecycleError`'s `task_id` field sometimes holds a Sandbox id | `lifecycle/orchestrator.rs::Lifecycle::allocate` and `Lifecycle::persist` key by the Sandbox and report it as `task_id`, as they did before the types | When `LifecycleError` is next reshaped: name the field for what it holds, or carry both ids |
+
+## Status values in SQL
+
+`status-literal-owner` in `tooling/arch-rules` holds the literals left in its
+baseline; each baselined method is one of these rows.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| Validate the status checks | `crates/core/migrations/0305_task_and_turn_status_checks.sql` adds `tasks_status_check` and `task_turns_status_check` `NOT VALID`: no deployment's rows were counted against the sets, and a failed `VALIDATE` stops the rollout in the `migrate` init container | When `SELECT status, count(*) FROM tasks GROUP BY 1` and the same on `task_turns` show only enum values on every deployment (run it before this migration rolls out too: a `NOT VALID` check still refuses the next `UPDATE` of a row outside the set): ship `VALIDATE CONSTRAINT` for both, as `0300_validate_memory_events_op_check.sql` does |
+| Literals whose column has a partial index stay spelled into the text | `TurnStatus::OPEN_SQL_LIST` (`idx_task_turns_open`) and the `sub_type = 'error'` in `task_listing/listed_dao.rs::statement` and `conversation/transcript_dao.rs::turn_outcomes` (`task_events_turn_error_idx`) are formatted from the enum, not bound: a generic plan cannot prove `= ANY($1)` implies the index predicate | When those indexes are rebuilt without a status predicate, bind them like the rest |
+| Memory claims and sweeps read `tasks.status` literals | `memory/dao.rs::entry_columns!` and `PgMemoryDao::sweep` share one parameter list across several statements, so a bound status shifts every one of them | When either is next edited: give the status its own placeholder in each statement |
+| `task_events` reads outside the conversation DAOs | `task_event/dao.rs::agent_run_already_terminal`, `get_latest_agent_lifecycle`, `get_latest_agent_activity` | When `task_event/dao.rs` is next edited |
+| Inbox, action and adapter-delivery statuses | `inbox/dao.rs` (`pending`/`delivered`, partly behind `task_inbox_pending_idx`), `action/dao.rs`, `loops/src/adapters/delivery/dao.rs`: their `status-literal-owner` baseline rows | When the owning DAO is next edited; keep a literal its partial index needs spelled into the text |
+| Sandbox desired state, activity kinds, scope kinds and loop kinds | The other `status-literal-owner` baseline rows (`desired_state`, `kind`, `scope_kind`, `subject_kind`) | When the owning DAO is next edited |

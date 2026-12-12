@@ -7,6 +7,12 @@ use sqlx::PgConnection;
 use uuid::Uuid;
 
 use super::dao::ForkPair;
+
+use moatless_types::agent::AgentSubType;
+use moatless_types::event::EventType;
+use moatless_types::sandbox::SandboxStatus;
+use moatless_types::task::{TaskSubType, TurnStatus};
+
 use crate::inbox::InboxItem;
 use crate::inbox::models::InboxRow;
 use crate::trajectory::models::TrajectorySession;
@@ -199,6 +205,40 @@ pub(crate) async fn inbox_items(
     rows.into_iter().map(InboxItem::try_from).collect()
 }
 
+/// The `task` events [`task_events`] reads.
+const PROJECTED_TASK_EVENTS: &[TaskSubType] = &[
+    TaskSubType::Error,
+    TaskSubType::BindingReplySent,
+    TaskSubType::AgentSwitched,
+    TaskSubType::ArtifactShown,
+    TaskSubType::SecretRequested,
+    TaskSubType::SecretRequestAnswered,
+    TaskSubType::TaskRequested,
+    TaskSubType::TaskRequestAnswered,
+    TaskSubType::AnswerHeld,
+    TaskSubType::AnswerReleased,
+    TaskSubType::ActionRequested,
+    TaskSubType::ActionAnswered,
+    TaskSubType::ActionFinished,
+];
+
+/// The `agent` events [`task_events`] reads.
+const PROJECTED_AGENT_EVENTS: &[AgentSubType] = &[
+    AgentSubType::Completed,
+    AgentSubType::ContextWindow,
+    AgentSubType::RecordingStopped,
+    AgentSubType::ApprovalRequested,
+    AgentSubType::ApprovalResolved,
+];
+
+/// The `sandbox` events [`task_events`] reads.
+const PROJECTED_SANDBOX_EVENTS: &[SandboxStatus] = &[
+    SandboxStatus::Initializing,
+    SandboxStatus::Ready,
+    SandboxStatus::Stopped,
+    SandboxStatus::Error,
+];
+
 /// `task_id`'s task events the Projector reads: an ancestor's before turn
 /// `before_turn` (or, with no turn, at or before `cut_at`), or all of the
 /// Task's own since `after`. An event of a turn a rewind deleted and a later
@@ -214,20 +254,14 @@ pub(crate) async fn task_events(
                   t.payload::jsonb AS payload, t.created_at
              FROM task_events t
             WHERE t.task_id = $1
-              AND ((t.type = 'task' AND t.sub_type IN ('error', 'binding_reply_sent', 'agent_switched',
-                                                            'artifact_shown', 'secret_requested',
-                                                            'secret_request_answered', 'task_requested',
-                                                            'task_request_answered', 'answer_held',
-                                                            'answer_released', 'action_requested',
-                                                            'action_answered', 'action_finished'))
-                   OR (t.type = 'agent' AND t.sub_type IN ('completed', 'context_window', 'recording_stopped',
-                                                             'approval_requested', 'approval_resolved'))
-                   OR (t.type = 'sandbox' AND t.sub_type IN ('initializing', 'ready', 'stopped', 'error')))
+              AND ((t.type = $5 AND t.sub_type = ANY($6))
+                   OR (t.type = $7 AND t.sub_type = ANY($8))
+                   OR (t.type = $9 AND t.sub_type = ANY($10)))
               AND ($2::int IS NULL
                    OR t.turn_number < $2
                    OR (t.turn_number IS NULL AND t.created_at <= $3))
               AND ($4::timestamptz IS NULL OR t.created_at > $4)
-              AND (t.type = 'sandbox' OR t.turn_number IS NULL OR EXISTS (
+              AND (t.type = $9 OR t.turn_number IS NULL OR EXISTS (
                       SELECT 1 FROM task_turns tt
                        WHERE tt.task_id = t.task_id AND tt.turn_number = t.turn_number
                          AND tt.started_at <= t.created_at))
@@ -237,6 +271,12 @@ pub(crate) async fn task_events(
     .bind(before_turn.map(|(turn, _)| turn))
     .bind(before_turn.map(|(_, at)| at))
     .bind(after)
+    .bind(EventType::Task.as_str())
+    .bind(TaskSubType::wire_values(PROJECTED_TASK_EVENTS))
+    .bind(EventType::Agent.as_str())
+    .bind(AgentSubType::wire_values(PROJECTED_AGENT_EVENTS))
+    .bind(EventType::Sandbox.as_str())
+    .bind(SandboxStatus::wire_values(PROJECTED_SANDBOX_EVENTS))
     .fetch_all(tx)
     .await
 }
@@ -289,8 +329,8 @@ pub(crate) async fn close_cut_turn(
         r#"INSERT INTO task_turns
                (task_id, turn_number, status, agent_profile, started_at, ended_at, trigger_decided)
            SELECT $2, $3,
-                  CASE WHEN t.status IS NULL THEN 'completed'
-                       WHEN t.status IN ('active', 'interrupted') THEN 'stopped'
+                  CASE WHEN t.status IS NULL THEN $4
+                       WHEN t.status = ANY($5) THEN $6
                        ELSE t.status END,
                   t.agent_profile, NOW(), NOW(), true
              FROM (SELECT 1) one
@@ -300,6 +340,9 @@ pub(crate) async fn close_cut_turn(
     .bind(&pair.source)
     .bind(&pair.fork)
     .bind(turn_number)
+    .bind(TurnStatus::Completed.as_str())
+    .bind(&TurnStatus::OPEN_WIRE[..])
+    .bind(TurnStatus::Stopped.as_str())
     .execute(tx)
     .await?;
     Ok(())

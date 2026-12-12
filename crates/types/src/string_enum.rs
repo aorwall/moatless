@@ -56,6 +56,13 @@ macro_rules! string_enum {
                 $($variant => $value $(| $alias)*),+
             }
         );
+
+        impl $name {
+            /// `set`'s wire values, for binding a subset as a SQL `text[]`.
+            pub fn wire_values(set: &[Self]) -> Vec<&'static str> {
+                set.iter().map(|value| value.as_str()).collect()
+            }
+        }
     };
 }
 

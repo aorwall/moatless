@@ -1238,3 +1238,40 @@ async fn a_turn_end_removes_the_turn_secrets_it_first_used(pool: PgPool) {
     .unwrap();
     assert_eq!(task_secret_keys(&pool, "task-s").await, ["UNUSED"]);
 }
+
+/// `task_turns_status_check` and `tasks_status_check` admit exactly the
+/// enums' wire values, so the migration's lists cannot drift from them.
+#[sqlx::test]
+async fn the_status_checks_admit_exactly_the_enum_values(pool: PgPool) {
+    seed_task(&pool, "task-checks").await;
+    for (turn_number, status) in (1..).zip(TurnStatus::ALL) {
+        sqlx::query("INSERT INTO task_turns (task_id, turn_number, status) VALUES ($1, $2, $3)")
+            .bind("task-checks")
+            .bind(turn_number)
+            .bind(status.as_str())
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{status} refused: {e}"));
+    }
+    let unknown_turn = sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status) VALUES ($1, 99, 'abandoned')",
+    )
+    .bind("task-checks")
+    .execute(&pool)
+    .await;
+    assert!(unknown_turn.is_err(), "an unknown turn status was stored");
+
+    for status in TaskStatus::ALL {
+        sqlx::query("UPDATE tasks SET status = $2 WHERE task_id = $1")
+            .bind("task-checks")
+            .bind(status.as_str())
+            .execute(&pool)
+            .await
+            .unwrap_or_else(|e| panic!("{status} refused: {e}"));
+    }
+    let unknown_task = sqlx::query("UPDATE tasks SET status = 'archived' WHERE task_id = $1")
+        .bind("task-checks")
+        .execute(&pool)
+        .await;
+    assert!(unknown_task.is_err(), "an unknown task status was stored");
+}

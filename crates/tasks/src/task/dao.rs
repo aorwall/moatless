@@ -20,7 +20,7 @@ use moatless_core::db::DbPool;
 use moatless_identity::secret::task_secrets::{TaskSecretRemoval, remove_task_secrets};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::agent::{AgentProfile, AgentProperties};
-use moatless_types::task::TaskRelationType;
+use moatless_types::task::{TaskRelationType, TurnStatus};
 
 /// DAO trait for task persistence. The generated mock inherits this trait's
 /// visibility; `test-support` gates it since
@@ -866,8 +866,11 @@ impl TaskDao for PgTaskDao {
             // sets the other. `COALESCE` keeps the original time on a
             // close-to-close write: a task already closed was closed then.
             run_field!(
-                "status = $2, closed_at = CASE \
-                 WHEN $2 = 'closed' THEN COALESCE(closed_at, NOW()) ELSE NULL END",
+                if *status == TaskStatus::Closed {
+                    "status = $2, closed_at = COALESCE(closed_at, NOW())"
+                } else {
+                    "status = $2, closed_at = NULL"
+                },
                 status.as_str()
             );
         }
@@ -880,8 +883,12 @@ impl TaskDao for PgTaskDao {
         if let Some(ref description) = patch.description {
             run_field!("description = $2", description);
         }
-        if let Some(ref last_message_at) = patch.last_message_at {
-            run_field!("last_message_at = $2", last_message_at);
+        if let Some(last_message_at) = patch.last_message_at {
+            // `tasks.last_message_at` is text: see `parse_timestamp`.
+            run_field!(
+                "last_message_at = $2",
+                last_message_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)
+            );
         }
         if let Some(total_cost_usd) = patch.total_cost_usd {
             run_field!("total_cost_usd = $2", total_cost_usd);
@@ -953,22 +960,26 @@ impl TaskDao for PgTaskDao {
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
         moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
-        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Task, "", 3);
+        let ctrl = moatless_core::db::access_control::write_filter(ScopedEntity::Task, "", 4);
         // `closed_at` is a fact of `status` — the same rule `update_task`
         // applies. Without it this path leaves the two disagreeing: a task
         // closed here would be archived with no time to show for it, and a
         // reopen here would keep the old close time and stay in the archive.
+        let closed_at = if new_status == TaskStatus::Closed {
+            "COALESCE(closed_at, NOW())"
+        } else {
+            "NULL"
+        };
         let sql = format!(
-            "UPDATE tasks SET status = $2, \
-             closed_at = CASE WHEN $2 = 'closed' THEN COALESCE(closed_at, NOW()) ELSE NULL END, \
-             updated_at = NOW() \
-             WHERE task_id = $1 AND status <> 'closed' AND {}",
+            "UPDATE tasks SET status = $2, closed_at = {closed_at}, updated_at = NOW() \
+             WHERE task_id = $1 AND status <> $3 AND {}",
             ctrl.sql()
         );
         let mut tx = self.pool.begin().await?;
         let res = sqlx::query(AssertSqlSafe(sql))
             .bind(task_id)
             .bind(new_status.as_str())
+            .bind(TaskStatus::Closed.as_str())
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
             .bind(ctx.clearance.enforced_reach())
@@ -1013,9 +1024,9 @@ impl TaskDao for PgTaskDao {
         ctx: &ScopeContext,
     ) -> Result<bool, sqlx::Error> {
         moatless_core::clearance::log_unreached(ctx, "task_write", &[task_id]);
-        let ctrl = moatless_core::db::access_control::owner_filter(ScopedEntity::Task, "", 2);
+        let ctrl = moatless_core::db::access_control::owner_filter(ScopedEntity::Task, "", 3);
         let sql = format!(
-            "UPDATE tasks SET status = 'closed' WHERE task_id = $1 AND {} \
+            "UPDATE tasks SET status = $2 WHERE task_id = $1 AND {} \
              AND NOT EXISTS (SELECT 1 FROM task_inbox WHERE task_id = $1) \
              AND NOT EXISTS (SELECT 1 FROM task_turns WHERE task_id = $1 AND turn_number > COALESCE((SELECT at_turn FROM task_forks WHERE task_id = $1), 0)) \
              AND NOT EXISTS (SELECT 1 FROM trajectory_sessions s JOIN trajectory_events e ON e.session_id = s.id WHERE s.task_id = $1) \
@@ -1024,6 +1035,7 @@ impl TaskDao for PgTaskDao {
         );
         Ok(sqlx::query(AssertSqlSafe(sql))
             .bind(task_id)
+            .bind(TaskStatus::Closed.as_str())
             .bind(ctx.is_admin)
             .bind(&ctx.user_id)
             .bind(ctx.clearance.enforced_reach())
@@ -1034,8 +1046,8 @@ impl TaskDao for PgTaskDao {
     }
 
     async fn side_chat_ids(&self, task_id: &str) -> Result<Vec<String>, sqlx::Error> {
-        sqlx::query_scalar("SELECT from_task_id FROM task_relations WHERE to_task_id = $1 AND relation_type = 'forked_from' AND context -> 'side_chat' = 'true'::jsonb")
-            .bind(task_id).fetch_all(&self.pool).await
+        sqlx::query_scalar("SELECT from_task_id FROM task_relations WHERE to_task_id = $1 AND relation_type = $2 AND context -> 'side_chat' = 'true'::jsonb")
+            .bind(task_id).bind(TaskRelationType::ForkedFrom.as_str()).fetch_all(&self.pool).await
     }
 
     async fn delete_task(&self, task_id: &str, ctx: &ScopeContext) -> Result<bool, sqlx::Error> {
@@ -1254,10 +1266,10 @@ impl TaskDao for PgTaskDao {
     }
 
     async fn list_open_task_ids(&self) -> Result<Vec<String>, sqlx::Error> {
-        let rows: Vec<(String,)> =
-            sqlx::query_as(r#"SELECT task_id FROM tasks WHERE status = 'open'"#)
-                .fetch_all(&self.pool)
-                .await?;
+        let rows: Vec<(String,)> = sqlx::query_as(r#"SELECT task_id FROM tasks WHERE status = $1"#)
+            .bind(TaskStatus::Open.as_str())
+            .fetch_all(&self.pool)
+            .await?;
         Ok(rows.into_iter().map(|(id,)| id).collect())
     }
 
@@ -1272,10 +1284,11 @@ impl TaskDao for PgTaskDao {
             SELECT task_id, sandbox_id
             FROM tasks
             WHERE sandbox_id = ANY($1)
-              AND status IN ('open', 'error')
+              AND status = ANY($2)
             "#,
         )
         .bind(sandbox_ids)
+        .bind(&TaskStatus::LIVE_WIRE[..])
         .fetch_all(&self.pool)
         .await
     }
@@ -1307,7 +1320,7 @@ impl TaskDao for PgTaskDao {
                     SELECT 1
                     FROM task_turns tt
                     WHERE tt.task_id = t.task_id
-                      AND tt.status IN ('active', 'interrupted')
+                      AND tt.status = ANY($2)
               )
               AND NOT EXISTS (
                     SELECT 1
@@ -1334,11 +1347,13 @@ impl TaskDao for PgTaskDao {
                     FROM tasks peer
                     WHERE peer.sandbox_id = s.sandbox_id
                       AND peer.task_id <> t.task_id
-                      AND peer.status IN ('open', 'error')
+                      AND peer.status = ANY($3)
               )
             "#,
         )
         .bind(task_id)
+        .bind(&TurnStatus::OPEN_WIRE[..])
+        .bind(&TaskStatus::LIVE_WIRE[..])
         .fetch_optional(&self.pool)
         .await
     }

@@ -6,6 +6,10 @@
 //! candidate, the other decides whether a re-drive got past resume.
 
 use moatless_core::db::DbPool;
+use moatless_types::agent::AgentSubType;
+use moatless_types::event::EventType;
+use moatless_types::sandbox::SandboxStatus;
+use moatless_types::task::{TaskTurnSubType, TurnStatus};
 
 use super::models::InterruptedTurn;
 
@@ -132,7 +136,7 @@ pub(crate) async fn find_interrupted_turn(
                  AND EXISTS (
                    SELECT 1 FROM task_turns t
                    WHERE t.task_id = c.task_id AND t.turn_number = c.turn_number
-                     AND t.status IN ('active', 'interrupted')
+                     AND t.status = ANY($2)
                  )
                  -- `>=`: a later turn that finished superseded this one.
                  AND NOT EXISTS (
@@ -140,9 +144,8 @@ pub(crate) async fn find_interrupted_turn(
                    WHERE e.task_id = c.task_id
                      AND e.turn_number >= c.turn_number
                      AND (
-                       (e.type = 'agent' AND e.sub_type IN ('completed', 'error', 'stopped'))
-                       OR (e.type = 'taskTurn' AND e.sub_type IN ('completed', 'error', 'stopped'))
-                       OR (e.type = 'sandbox' AND e.sub_type = 'stopped')
+                       (e.type = ANY($3) AND e.sub_type = ANY($4))
+                       OR (e.type = $5 AND e.sub_type = $6)
                      )
                  )
                ORDER BY c.turn_number DESC
@@ -151,6 +154,11 @@ pub(crate) async fn find_interrupted_turn(
            ORDER BY i.created_at, i.id"#,
     )
     .bind(task_id)
+    .bind(&TurnStatus::OPEN_WIRE[..])
+    .bind(&EventType::TURN_ENDING_WIRE[..])
+    .bind(&TaskTurnSubType::ENDED_WIRE[..])
+    .bind(EventType::Sandbox.as_str())
+    .bind(SandboxStatus::Stopped.as_str())
     .fetch_all(pool)
     .await?;
 
@@ -230,13 +238,15 @@ pub(crate) async fn turn_progressed_since_last_recovery(
                    (SELECT MAX(r.created_at) FROM task_events r
                       WHERE r.task_id = $1
                         AND r.turn_number = $2
-                        AND r.type = 'agent'
-                        AND r.sub_type = 'recovery_started'),
+                        AND r.type = $3
+                        AND r.sub_type = $4),
                    '-infinity'::timestamptz)
            )"#,
     )
     .bind(task_id)
     .bind(turn_number)
+    .bind(EventType::Agent.as_str())
+    .bind(AgentSubType::RecoveryStarted.as_str())
     .fetch_one(pool)
     .await?;
     Ok(progressed)

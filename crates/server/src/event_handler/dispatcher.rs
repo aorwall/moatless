@@ -161,8 +161,16 @@ impl EventDispatcher {
                 }
             },
         };
-        let at = chrono::DateTime::parse_from_rfc3339(&event.timestamp)
-            .map_or_else(|_| chrono::Utc::now(), |dt| dt.with_timezone(&chrono::Utc));
+        let at = event.occurred_at().unwrap_or_else(|e| {
+            warn!(
+                task_id = %event.task_id,
+                event_id = %event.event_id,
+                timestamp = %event.timestamp,
+                error = %e,
+                "Turn-state fallback: event timestamp is not RFC 3339, projecting it at now"
+            );
+            chrono::Utc::now()
+        });
         if let Err(e) = self
             .state
             .task_turns

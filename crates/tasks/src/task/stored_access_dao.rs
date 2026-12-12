@@ -1,6 +1,7 @@
 //! The SQL behind each Task's stored Task access, `tasks.access`.
 
 use moatless_access::TaskAccess;
+use moatless_types::task::{TaskRelationType, TaskStatus};
 use sqlx::PgPool;
 
 /// Writes `access` to the Task `task_id` unless it has one. Only creation and
@@ -52,17 +53,27 @@ pub(super) struct Subject {
 }
 
 /// A [`Subject`]'s columns over `tasks t`, each with its first `created_by`
-/// parent.
+/// parent. Binds `$1` and `$2` through [`bind_subject`].
 const SUBJECT: &str = "SELECT t.task_id, t.created_at, t.workspace_id,
                 COALESCE(t.owner_user_id, t.created_by) AS owner,
                 t.run_as_user_id, t.loop_id, t.visibility, p.to_task_id AS parent,
-                t.status = 'closed' AS closed, t.access
+                t.status = $1 AS closed, t.access
            FROM tasks t
            LEFT JOIN LATERAL (
                 SELECT r.to_task_id FROM task_relations r
-                 WHERE r.from_task_id = t.task_id AND r.relation_type = 'created_by'
+                 WHERE r.from_task_id = t.task_id AND r.relation_type = $2
                  ORDER BY r.created_at LIMIT 1
            ) p ON true";
+
+/// Binds [`SUBJECT`]'s `$1` and `$2`, which a statement built on it leaves
+/// to this rather than numbering its own parameters from `$1`.
+fn bind_subject<O>(
+    query: sqlx::query::QueryAs<'_, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
+) -> sqlx::query::QueryAs<'_, sqlx::Postgres, O, sqlx::postgres::PgArguments> {
+    query
+        .bind(TaskStatus::Closed.as_str())
+        .bind(TaskRelationType::CreatedBy.as_str())
+}
 
 /// Up to `limit` Tasks with a Workspace, closed or not as `closed` says,
 /// oldest first, after the `(created_at, task_id)` key `after`, so a parent
@@ -75,13 +86,13 @@ pub(super) async fn subjects_after(
 ) -> Result<Vec<Subject>, sqlx::Error> {
     let sql = format!(
         "{SUBJECT}
-          WHERE t.workspace_id IS NOT NULL AND (t.status = 'closed') = $1
-            AND ($2::text IS NULL OR (t.created_at, t.task_id) > ($2, $3))
+          WHERE t.workspace_id IS NOT NULL AND (t.status = $1) = $3
+            AND ($4::text IS NULL OR (t.created_at, t.task_id) > ($4, $5))
           ORDER BY t.created_at ASC, t.task_id ASC
-          LIMIT $4"
+          LIMIT $6"
     );
     let (created_at, task_id) = after.cloned().unzip();
-    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    bind_subject(sqlx::query_as(sqlx::AssertSqlSafe(sql)))
         .bind(closed)
         .bind(created_at)
         .bind(task_id)
@@ -92,8 +103,8 @@ pub(super) async fn subjects_after(
 
 /// The Task `task_id`, if it has a Workspace.
 pub(super) async fn subject(pool: &PgPool, task_id: &str) -> Result<Option<Subject>, sqlx::Error> {
-    let sql = format!("{SUBJECT} WHERE t.task_id = $1 AND t.workspace_id IS NOT NULL");
-    sqlx::query_as(sqlx::AssertSqlSafe(sql))
+    let sql = format!("{SUBJECT} WHERE t.task_id = $3 AND t.workspace_id IS NOT NULL");
+    bind_subject(sqlx::query_as(sqlx::AssertSqlSafe(sql)))
         .bind(task_id)
         .fetch_optional(pool)
         .await

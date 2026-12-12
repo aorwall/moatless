@@ -28,8 +28,8 @@ impl MergeBackDao {
         if previous.is_some_and(|previous| previous >= through) {
             return Ok(true);
         }
-        let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_turns WHERE task_id = $1 AND status IN ('active', 'interrupted')) OR EXISTS(SELECT 1 FROM task_inbox WHERE task_id = $1 AND status = 'pending')")
-            .bind(target).fetch_one(&mut *tx).await?;
+        let busy: bool = sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM task_turns WHERE task_id = $1 AND status = ANY($2)) OR EXISTS(SELECT 1 FROM task_inbox WHERE task_id = $1 AND status = 'pending')")
+            .bind(target).bind(&moatless_types::task::TurnStatus::OPEN_WIRE[..]).fetch_one(&mut *tx).await?;
         if busy {
             return Ok(false);
         }

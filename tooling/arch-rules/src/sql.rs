@@ -4,6 +4,7 @@ use proc_macro2::{TokenStream, TokenTree};
 use regex::Regex;
 use std::collections::BTreeSet;
 use std::sync::OnceLock;
+use syn::spanned::Spanned;
 use syn::visit::Visit;
 
 #[derive(Default)]
@@ -45,6 +46,38 @@ pub fn impl_item_literals(item: &syn::ImplItem) -> Vec<String> {
     found.visit_impl_item(item);
     found.values
 }
+/// The literals of an item, split per `impl` method so a key names the method;
+/// an `impl`'s consts and macros share the `impl`'s own scope.
+pub(crate) fn scopes(item: &syn::Item) -> Vec<(Option<String>, usize, Vec<String>)> {
+    match item {
+        syn::Item::Impl(i) => {
+            let mut out: Vec<_> = i
+                .items
+                .iter()
+                .filter_map(|m| match m {
+                    syn::ImplItem::Fn(f) if !crate::source_index::test_only(&f.attrs) => Some((
+                        Some(f.sig.ident.to_string()),
+                        f.span().start().line,
+                        impl_item_literals(m),
+                    )),
+                    _ => None,
+                })
+                .collect();
+            let shared: Vec<String> = i
+                .items
+                .iter()
+                .filter(|m| !matches!(m, syn::ImplItem::Fn(_)))
+                .flat_map(impl_item_literals)
+                .collect();
+            if !shared.is_empty() {
+                out.push((None, i.span().start().line, shared));
+            }
+            out
+        }
+        _ => vec![(None, item.span().start().line, literals(item))],
+    }
+}
+
 pub(crate) fn pattern(cell: &'static OnceLock<Regex>, expression: &str) -> &'static Regex {
     cell.get_or_init(|| {
         Regex::new(expression).unwrap_or_else(|e| panic!("invalid SQL matcher: {e}"))

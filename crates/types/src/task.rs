@@ -159,6 +159,20 @@ crate::string_enum!(
 );
 
 impl TaskTurnSubType {
+    /// The sub-types of the event that ends a Turn, under either of
+    /// [`EventType::TURN_ENDING_WIRE`]; [`TurnStatus::from_event`] maps each
+    /// to a member of [`TurnStatus::ENDED`].
+    ///
+    /// [`EventType::TURN_ENDING_WIRE`]: crate::event::EventType::TURN_ENDING_WIRE
+    pub const ENDED: [Self; 3] = [Self::Completed, Self::Error, Self::Stopped];
+
+    /// [`Self::ENDED`]'s wire values, for binding as a `text[]`.
+    pub const ENDED_WIRE: [&'static str; 3] = [
+        Self::ENDED[0].as_str(),
+        Self::ENDED[1].as_str(),
+        Self::ENDED[2].as_str(),
+    ];
+
     pub fn is_error(&self) -> bool {
         matches!(self, Self::Error)
     }
@@ -301,7 +315,41 @@ crate::string_enum!(
     }
 );
 
+impl TaskStatus {
+    /// The statuses whose Task still has a sandbox to run and work to admit:
+    /// an errored Task is retried, so only `Closed` is over.
+    pub const LIVE: [Self; 2] = [Self::Open, Self::Error];
+
+    /// [`Self::LIVE`]'s wire values, for binding as a `text[]`.
+    pub const LIVE_WIRE: [&'static str; 2] = [Self::LIVE[0].as_str(), Self::LIVE[1].as_str()];
+}
+
 impl TurnStatus {
+    /// The statuses of a Turn still running; [`Self::is_open`] reads this set.
+    ///
+    /// `Interrupted` counts: the pod went away mid-turn and the run resumes on
+    /// the same row; reading it as ended would show a turn about to carry on as
+    /// one that finished.
+    pub const OPEN: [Self; 2] = [Self::Active, Self::Interrupted];
+
+    /// [`Self::OPEN`]'s wire values, for binding as a `text[]`.
+    pub const OPEN_WIRE: [&'static str; 2] = [Self::OPEN[0].as_str(), Self::OPEN[1].as_str()];
+
+    /// [`Self::OPEN`] as a SQL `IN` list, for a statement the partial index
+    /// `idx_task_turns_open` must serve: a generic plan cannot prove a bound
+    /// `= ANY($1)` implies the index predicate, so it falls back to a scan.
+    pub const OPEN_SQL_LIST: &'static str = "('active', 'interrupted')";
+
+    /// The statuses of a Turn that ended, the complement of [`Self::OPEN`].
+    pub const ENDED: [Self; 3] = [Self::Completed, Self::Error, Self::Stopped];
+
+    /// [`Self::ENDED`]'s wire values, for binding as a `text[]`.
+    pub const ENDED_WIRE: [&'static str; 3] = [
+        Self::ENDED[0].as_str(),
+        Self::ENDED[1].as_str(),
+        Self::ENDED[2].as_str(),
+    ];
+
     /// Parse a `task_turns.status` string. `None` for a value this build does
     /// not know — a row written by a newer backend, which has no honest
     /// counterpart here.
@@ -309,13 +357,10 @@ impl TurnStatus {
         Self::try_from(s).ok()
     }
 
-    /// Whether a turn in this state is still running.
-    ///
-    /// `Interrupted` counts: the pod went away mid-turn and the run resumes on
-    /// the same row; reading it as ended would show a turn about to carry on as
-    /// one that finished.
+    /// Whether a turn in this state is still running: a member of
+    /// [`Self::OPEN`].
     pub fn is_open(self) -> bool {
-        matches!(self, Self::Active | Self::Interrupted)
+        Self::OPEN.contains(&self)
     }
 
     /// The turn state an event's `(type, sub_type)` reports, or `None` for an
@@ -411,14 +456,46 @@ mod wire_contract {
                 "{relation}"
             );
         }
-        let quoted: Vec<String> = TaskRelationType::PARENT_WIRE
-            .iter()
-            .map(|wire| format!("'{wire}'"))
-            .collect();
         assert_eq!(
             TaskRelationType::PARENT_SQL_LIST,
-            format!("({})", quoted.join(", "))
+            sql_list(&TaskRelationType::PARENT_WIRE)
         );
+    }
+
+    fn sql_list(wire: &[&str]) -> String {
+        let quoted: Vec<String> = wire.iter().map(|wire| format!("'{wire}'")).collect();
+        format!("({})", quoted.join(", "))
+    }
+
+    #[test]
+    fn each_status_set_is_stated_the_same_way_in_every_form() {
+        assert_eq!(TurnStatus::OPEN_SQL_LIST, sql_list(&TurnStatus::OPEN_WIRE));
+        for (set, wire) in [
+            (&TurnStatus::OPEN[..], &TurnStatus::OPEN_WIRE[..]),
+            (&TurnStatus::ENDED[..], &TurnStatus::ENDED_WIRE[..]),
+        ] {
+            let spelled: Vec<&str> = set.iter().map(|status| status.as_str()).collect();
+            assert_eq!(spelled, wire);
+        }
+        for status in TurnStatus::ALL {
+            assert_ne!(
+                TurnStatus::OPEN.contains(status),
+                TurnStatus::ENDED.contains(status),
+                "{status} must be open or ended, never both"
+            );
+        }
+        for event_type in crate::event::EventType::TURN_ENDING_WIRE {
+            for sub_type in TaskTurnSubType::ENDED_WIRE {
+                let status = TurnStatus::from_event(event_type, sub_type);
+                assert!(
+                    status.is_some_and(|status| TurnStatus::ENDED.contains(&status)),
+                    "{event_type}.{sub_type} must end a Turn"
+                );
+            }
+        }
+        let live: Vec<&str> = TaskStatus::LIVE.iter().map(|s| s.as_str()).collect();
+        assert_eq!(live, TaskStatus::LIVE_WIRE);
+        assert!(!TaskStatus::LIVE.contains(&TaskStatus::Closed));
     }
 
     /// The wire strings are a contract: `openapi-specs.json` and the generated

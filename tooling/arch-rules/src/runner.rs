@@ -8,9 +8,9 @@ use crate::{
     manifest_inheritance, migration_contract, module_names, persistence_export,
     persistence_sql_location, port_admission, process_exit, provider_kind_branch, reqwest_default,
     route_coverage, route_registration, row_stays_with_query, sandbox_id_fallback,
-    session_line_parsing, single_implementation_trait, sqlx_test_migrations, store_privacy,
-    table_ownership, token_owner, transport_direction, vendor_crate_owner, vendor_type_export,
-    wildcard_projection, wire_dto_construction,
+    session_line_parsing, single_implementation_trait, sqlx_test_migrations, status_literal_owner,
+    store_privacy, table_ownership, token_owner, transport_direction, vendor_crate_owner,
+    vendor_type_export, wildcard_projection, wire_dto_construction,
 };
 use anyhow::{Context, Result};
 
@@ -79,6 +79,7 @@ rules!(
     migration_contract => "A migration dropping or renaming a table or column names the release that stopped reading it.",
     provider_kind_branch => "Only the source-control drivers and `server::compose` branch on the provider kind.",
     wildcard_projection => "Production SQL names its projected columns rather than `*`.",
+    status_literal_owner => "Production SQL takes an enum-backed column's value from its `string_enum!`, not a quoted literal.",
     access_purity => "The access crate depends on nothing outside its closed list.",
     access_column_owner => "Only task creation and its backfill write a Task's stored access.",
     admin_fence => "Only the identity crate builds an admin `ScopeContext`.",

@@ -11,7 +11,6 @@ use anyhow::Result;
 use regex::Regex;
 use std::collections::BTreeMap;
 use std::sync::OnceLock;
-use syn::spanned::Spanned;
 
 pub const RULE: &str = "wildcard-projection";
 
@@ -48,38 +47,6 @@ fn wildcards(literal: &str) -> Vec<&'static str> {
         }
     }
     found
-}
-
-/// The literals of an item, split per `impl` method so a key names the method;
-/// an `impl`'s consts and macros share the `impl`'s own scope.
-fn scopes(item: &syn::Item) -> Vec<(Option<String>, usize, Vec<String>)> {
-    match item {
-        syn::Item::Impl(i) => {
-            let mut out: Vec<_> = i
-                .items
-                .iter()
-                .filter_map(|m| match m {
-                    syn::ImplItem::Fn(f) if !crate::source_index::test_only(&f.attrs) => Some((
-                        Some(f.sig.ident.to_string()),
-                        f.span().start().line,
-                        sql::impl_item_literals(m),
-                    )),
-                    _ => None,
-                })
-                .collect();
-            let shared: Vec<String> = i
-                .items
-                .iter()
-                .filter(|m| !matches!(m, syn::ImplItem::Fn(_)))
-                .flat_map(sql::impl_item_literals)
-                .collect();
-            if !shared.is_empty() {
-                out.push((None, i.span().start().line, shared));
-            }
-            out
-        }
-        _ => vec![(None, item.span().start().line, sql::literals(item))],
-    }
 }
 
 /// One violation per scope and form, keyed with its count so a new wildcard in
@@ -119,7 +86,7 @@ pub fn check(ws: &Workspace) -> Result<Vec<Violation>> {
         {
             continue;
         }
-        out.extend(judge(&r.id, &r.file, scopes(&r.item)));
+        out.extend(judge(&r.id, &r.file, sql::scopes(&r.item)));
     }
     out.sort();
     Ok(out)
@@ -175,7 +142,7 @@ mod tests {
             .records
             .iter()
             .filter(|r| !r.test)
-            .flat_map(|r| judge(&r.id, &r.file, scopes(&r.item)))
+            .flat_map(|r| judge(&r.id, &r.file, sql::scopes(&r.item)))
             .map(|v| v.key)
             .collect();
         found.sort();

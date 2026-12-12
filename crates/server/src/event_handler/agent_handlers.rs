@@ -115,7 +115,7 @@ pub async fn handle_agent_completed(state: &AppState, event: &AgentEvent) {
     // `update_status_if_not_closed`, so a task closed mid-run isn't
     // resurrected. Cost isn't added here either: at-least-once delivery would
     // double-count it, so `total_cost_usd` is recomputed below instead.
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = chrono::Utc::now();
     let patch = TaskPatch {
         last_message_at: Some(now),
         ..Default::default()
@@ -447,7 +447,7 @@ pub async fn handle_agent_stopped(state: &AppState, event: &AgentEvent) {
     // Prometheus: count the stopped run once, after the duplicate-stop guard.
     super::metrics::record_run("stopped", event.agent_profile.as_deref());
 
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = chrono::Utc::now();
 
     if let Err(e) = state
         .tasks
@@ -550,7 +550,7 @@ async fn finish_errored_run(ports: &AgentErrorPorts, event: &AgentEvent, reopen:
         .and_then(|v| v.as_str())
         .unwrap_or("Unknown agent error");
 
-    let now = chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true);
+    let now = chrono::Utc::now();
 
     // No transcript row: a run outcome isn't something somebody said. The one
     // failure worth reading — the sandbox dying under the agent — already

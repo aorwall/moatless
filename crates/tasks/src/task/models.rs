@@ -228,7 +228,7 @@ pub struct TaskPatch {
     pub name: Option<String>,
     pub branch: Option<String>,
     pub description: Option<String>,
-    pub last_message_at: Option<String>,
+    pub last_message_at: Option<DateTime<Utc>>,
     pub total_cost_usd: Option<f64>,
     pub visibility: Option<Visibility>,
     pub short_id: Option<String>,

@@ -177,6 +177,7 @@ enforce!(
     agent_id_literal,
     deployment_identifiers,
     wildcard_projection,
+    status_literal_owner,
     access_purity,
     access_column_owner,
     admin_fence,

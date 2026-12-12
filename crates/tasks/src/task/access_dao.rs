@@ -6,6 +6,7 @@ use sqlx::AssertSqlSafe;
 use super::dao::{PgTaskDao, TaskDao};
 use super::models::{Task, TaskRow, TaskStatus};
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
+use moatless_types::task::TaskRelationType;
 
 /// The E-(b) session-gate port over `TaskDao`: `verify_handler` (identity)
 /// holds `Arc<dyn PreviewAccess>`, not a `TaskDao`, so identity keeps no `task`
@@ -45,12 +46,13 @@ impl PgTaskDao {
                  UNION
                  SELECT r.from_task_id FROM task_relations r
                    JOIN reach ON r.to_task_id = reach.task_id
-                  WHERE $2 AND r.relation_type = 'created_by'
+                  WHERE $2 AND r.relation_type = $3
              )
              SELECT task_id FROM reach ORDER BY task_id",
         )
         .bind(sandbox_id)
         .bind(tree)
+        .bind(TaskRelationType::CreatedBy.as_str())
         .fetch_all(&mut *tx)
         .await?;
         tx.commit().await?;
@@ -77,12 +79,13 @@ impl PgTaskDao {
                  UNION
                  SELECT r.to_task_id FROM task_relations r
                    JOIN up ON r.from_task_id = up.task_id
-                  WHERE r.relation_type = 'created_by'
+                  WHERE r.relation_type = $3
              )
              SELECT EXISTS (SELECT 1 FROM up WHERE task_id = $2)",
         )
         .bind(sandbox_id)
         .bind(task_id)
+        .bind(TaskRelationType::CreatedBy.as_str())
         .fetch_one(&mut *tx)
         .await?;
         tx.commit().await?;

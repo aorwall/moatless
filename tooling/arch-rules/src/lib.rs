@@ -48,6 +48,7 @@ pub mod single_implementation_trait;
 mod source_index;
 mod sql;
 pub mod sqlx_test_migrations;
+pub mod status_literal_owner;
 pub mod store_privacy;
 pub mod table_ownership;
 pub mod token_owner;

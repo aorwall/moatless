@@ -14,6 +14,10 @@ use sqlx::Postgres;
 use sqlx::postgres::PgArguments;
 use sqlx::query::Query;
 
+use moatless_types::agent::AgentSubType;
+use moatless_types::event::EventType;
+use moatless_types::task::{TaskStatus, TaskTurnSubType};
+
 use super::models::{
     ClosedTurn, ForkPoint, SettledTurn, TurnSignals, TurnStateEvent, TurnStatus, TurnTransition,
     UnclosedTurn,
@@ -37,31 +41,35 @@ fn turn_projection_query<'a>(
     match transition {
         TurnTransition::Open => sqlx::query(
             r#"INSERT INTO task_turns (task_id, turn_number, status, agent_profile, started_at)
-               VALUES ($1, $2, 'active', $3, $4)
+               VALUES ($1, $2, $5, $3, $4)
                ON CONFLICT (task_id, turn_number) DO UPDATE
-                 SET status = 'active',
+                 SET status = $5,
                      ended_at = NULL,
                      interrupted_at = NULL,
                      agent_profile = COALESCE(task_turns.agent_profile, EXCLUDED.agent_profile)
-                 WHERE task_turns.status = 'interrupted'"#,
+                 WHERE task_turns.status = $6"#,
         )
         .bind(task_id)
         .bind(turn_number)
         .bind(agent_profile)
-        .bind(at),
+        .bind(at)
+        .bind(TurnStatus::Active.as_str())
+        .bind(TurnStatus::Interrupted.as_str()),
         // The second arm stamps a row interrupted before `interrupted_at`
         // existed, so the reaper's recovery window has a start.
         TurnTransition::Interrupted => sqlx::query(
             r#"UPDATE task_turns
-                 SET status = 'interrupted',
+                 SET status = $4,
                      interrupted_at = $3
                WHERE task_id = $1 AND turn_number = $2
-                 AND (status = 'active'
-                      OR (status = 'interrupted' AND interrupted_at IS NULL))"#,
+                 AND (status = $5
+                      OR (status = $4 AND interrupted_at IS NULL))"#,
         )
         .bind(task_id)
         .bind(turn_number)
-        .bind(at),
+        .bind(at)
+        .bind(TurnStatus::Interrupted.as_str())
+        .bind(TurnStatus::Active.as_str()),
         TurnTransition::Terminal(status) => sqlx::query(
             r#"INSERT INTO task_turns (task_id, turn_number, status, agent_profile, started_at, ended_at)
                VALUES ($1, $2, $3, $4, $5, $5)
@@ -70,13 +78,14 @@ fn turn_projection_query<'a>(
                      ended_at = EXCLUDED.ended_at,
                      interrupted_at = NULL,
                      agent_profile = COALESCE(task_turns.agent_profile, EXCLUDED.agent_profile)
-                 WHERE task_turns.status IN ('active', 'interrupted')"#,
+                 WHERE task_turns.status = ANY($6)"#,
         )
         .bind(task_id)
         .bind(turn_number)
         .bind(status.as_str())
         .bind(agent_profile)
-        .bind(at),
+        .bind(at)
+        .bind(&TurnStatus::OPEN_WIRE[..]),
     }
 }
 
@@ -344,10 +353,12 @@ impl TaskTurnDao for PgTaskTurnDao {
         //    never resurrected by an automated agent-lifecycle event.
         if ev.transition.is_terminal() {
             sqlx::query(
-                "UPDATE tasks SET status = 'open', updated_at = NOW() \
-                 WHERE task_id = $1 AND status <> 'closed'",
+                "UPDATE tasks SET status = $2, updated_at = NOW() \
+                 WHERE task_id = $1 AND status <> $3",
             )
             .bind(&ev.task_id)
+            .bind(TaskStatus::Open.as_str())
+            .bind(TaskStatus::Closed.as_str())
             .execute(&mut *tx)
             .await?;
         }
@@ -396,10 +407,12 @@ impl TaskTurnDao for PgTaskTurnDao {
         &self,
         older_than: DateTime<Utc>,
     ) -> Result<Vec<UnclosedTurn>, sqlx::Error> {
-        let rows: Vec<(String, i32, Option<String>, Option<DateTime<Utc>>)> = sqlx::query_as(
+        // The open set is spelled into the text rather than bound: see
+        // `TurnStatus::OPEN_SQL_LIST`.
+        let sql = format!(
             r#"SELECT tt.task_id, tt.turn_number, tt.agent_profile, tt.interrupted_at
                FROM task_turns tt
-               WHERE tt.status IN ('active', 'interrupted')
+               WHERE tt.status IN {open}
                  AND tt.started_at < $1
                  AND tt.turn_number = GREATEST(
                    COALESCE((
@@ -413,10 +426,13 @@ impl TaskTurnDao for PgTaskTurnDao {
                      WHERE m.task_id = tt.task_id
                    ), 0)
                  )"#,
-        )
-        .bind(older_than)
-        .fetch_all(&self.0)
-        .await?;
+            open = TurnStatus::OPEN_SQL_LIST,
+        );
+        let rows: Vec<(String, i32, Option<String>, Option<DateTime<Utc>>)> =
+            sqlx::query_as(sqlx::AssertSqlSafe(sql))
+                .bind(older_than)
+                .fetch_all(&self.0)
+                .await?;
 
         Ok(rows
             .into_iter()
@@ -442,7 +458,7 @@ impl TaskTurnDao for PgTaskTurnDao {
         let rows: Vec<(String, i32, Option<String>, Option<String>)> = sqlx::query_as(
             r#"SELECT tt.task_id, tt.turn_number, tt.agent_profile, tt.run_id
                FROM task_turns tt
-               WHERE tt.status IN ('completed', 'error', 'stopped')
+               WHERE tt.status = ANY($1)
                  AND tt.ended_at IS NOT NULL
                  AND tt.turn_number = (
                    SELECT MAX(later_tt.turn_number)
@@ -453,11 +469,14 @@ impl TaskTurnDao for PgTaskTurnDao {
                    SELECT 1
                    FROM task_events e
                    WHERE e.task_id = tt.task_id
-                     AND e.type = 'agent'
-                     AND e.sub_type = 'activity'
+                     AND e.type = $2
+                     AND e.sub_type = $3
                      AND e.created_at > tt.ended_at
                  )"#,
         )
+        .bind(&TurnStatus::ENDED_WIRE[..])
+        .bind(EventType::Agent.as_str())
+        .bind(AgentSubType::Activity.as_str())
         .fetch_all(&self.0)
         .await?;
 
@@ -482,10 +501,10 @@ impl TaskTurnDao for PgTaskTurnDao {
         // below the task's high-water mark. That later turn is the proof of
         // supersession, so no age of the row itself is required — the floor is
         // only a guard against racing a terminal event still in flight.
-        let rows: Vec<(String, i32, Option<String>)> = sqlx::query_as(
+        let sql = format!(
             r#"SELECT tt.task_id, tt.turn_number, tt.agent_profile
                FROM task_turns tt
-               WHERE tt.status IN ('active', 'interrupted')
+               WHERE tt.status IN {open}
                  AND tt.started_at < $1
                  AND tt.turn_number < GREATEST(
                    COALESCE((
@@ -499,10 +518,12 @@ impl TaskTurnDao for PgTaskTurnDao {
                      WHERE m.task_id = tt.task_id
                    ), 0)
                  )"#,
-        )
-        .bind(older_than)
-        .fetch_all(&self.0)
-        .await?;
+            open = TurnStatus::OPEN_SQL_LIST,
+        );
+        let rows: Vec<(String, i32, Option<String>)> = sqlx::query_as(sqlx::AssertSqlSafe(sql))
+            .bind(older_than)
+            .fetch_all(&self.0)
+            .await?;
 
         Ok(rows
             .into_iter()
@@ -600,22 +621,25 @@ impl TaskTurnDao for PgTaskTurnDao {
         // lost terminal event (or seeded stale by migration 0071) sits
         // alongside the live one, and the reaper reconciles whichever it finds.
         sqlx::query(
-            "UPDATE task_turns SET status = 'interrupted' \
-             WHERE task_id = $1 AND status = 'active'",
+            "UPDATE task_turns SET status = $2 \
+             WHERE task_id = $1 AND status = $3",
         )
         .bind(task_id)
+        .bind(TurnStatus::Interrupted.as_str())
+        .bind(TurnStatus::Active.as_str())
         .execute(&mut *tx)
         .await?;
 
         sqlx::query(
             r#"INSERT INTO task_turns (task_id, turn_number, run_id, status, started_at)
-               VALUES ($1, $2, $3, 'active', NOW())
+               VALUES ($1, $2, $3, $4, NOW())
                ON CONFLICT (task_id, turn_number) DO UPDATE
                  SET run_id = COALESCE(task_turns.run_id, EXCLUDED.run_id)"#,
         )
         .bind(task_id)
         .bind(turn_number)
         .bind(run_id)
+        .bind(TurnStatus::Active.as_str())
         .execute(&mut *tx)
         .await?;
 
@@ -680,7 +704,7 @@ impl TaskTurnDao for PgTaskTurnDao {
     async fn latest_closed_turn(&self, task_id: &str) -> Result<Option<ClosedTurn>, sqlx::Error> {
         let row: Option<(String, Option<String>)> = sqlx::query_as(
             r#"SELECT tt.status,
-                 CASE WHEN tt.status = 'error' AND terminal.sub_type = 'error'
+                 CASE WHEN tt.status = $2 AND terminal.sub_type = $3
                    AND terminal.payload->>'reason' = 'invalid_configuration'
                    AND terminal.payload->>'sessionImpact' = 'intact'
                  THEN NULLIF(terminal.payload->>'resumeSessionId', '') END
@@ -688,16 +712,21 @@ impl TaskTurnDao for PgTaskTurnDao {
                LEFT JOIN LATERAL (
                  SELECT e.sub_type, e.payload::jsonb AS payload FROM task_events e
                  WHERE e.task_id = tt.task_id AND e.turn_number = tt.turn_number
-                   AND e.type IN ('agent', 'taskTurn')
-                   AND e.sub_type IN ('completed', 'error', 'stopped')
+                   AND e.type = ANY($4)
+                   AND e.sub_type = ANY($5)
                  ORDER BY e.id DESC LIMIT 1
                ) terminal ON true
                WHERE tt.task_id = $1
-                 AND tt.status IN ('completed', 'error', 'stopped')
+                 AND tt.status = ANY($6)
                ORDER BY tt.turn_number DESC
                LIMIT 1"#,
         )
         .bind(task_id)
+        .bind(TurnStatus::Error.as_str())
+        .bind(TaskTurnSubType::Error.as_str())
+        .bind(&EventType::TURN_ENDING_WIRE[..])
+        .bind(&TaskTurnSubType::ENDED_WIRE[..])
+        .bind(&TurnStatus::ENDED_WIRE[..])
         .fetch_optional(&self.0)
         .await?;
         Ok(row.and_then(|(status, resume_session_id)| {
@@ -715,13 +744,14 @@ impl TaskTurnDao for PgTaskTurnDao {
     ) -> Result<i32, sqlx::Error> {
         let (attempts,): (i32,) = sqlx::query_as(
             r#"INSERT INTO task_turns (task_id, turn_number, status, recovery_attempts)
-               VALUES ($1, $2, 'interrupted', 1)
+               VALUES ($1, $2, $3, 1)
                ON CONFLICT (task_id, turn_number) DO UPDATE
                  SET recovery_attempts = task_turns.recovery_attempts + 1
                RETURNING recovery_attempts"#,
         )
         .bind(task_id)
         .bind(turn_number)
+        .bind(TurnStatus::Interrupted.as_str())
         .fetch_one(&self.0)
         .await?;
         Ok(attempts)
@@ -738,10 +768,11 @@ impl TaskTurnDao for PgTaskTurnDao {
         // later turns prove the agent moved on, and nothing will resume it.
         let open_turn: Option<i32> = sqlx::query_scalar(
             "SELECT turn_number FROM task_turns \
-             WHERE task_id = $1 AND status IN ('active', 'interrupted') \
+             WHERE task_id = $1 AND status = ANY($2) \
                AND turn_number = (SELECT MAX(turn_number) FROM task_turns WHERE task_id = $1)",
         )
         .bind(task_id)
+        .bind(&TurnStatus::OPEN_WIRE[..])
         .fetch_optional(&self.0)
         .await?;
 
@@ -752,12 +783,13 @@ impl TaskTurnDao for PgTaskTurnDao {
             r#"SELECT turn_number, agent_turn_id FROM task_turns
                WHERE task_id = $1
                  AND ($2::int IS NULL OR turn_number = $2)
-                 AND ($2::int IS NOT NULL OR status NOT IN ('active', 'interrupted'))
+                 AND ($2::int IS NOT NULL OR status <> ALL($3))
                ORDER BY turn_number DESC
                LIMIT 1"#,
         )
         .bind(task_id)
         .bind(at_turn)
+        .bind(&TurnStatus::OPEN_WIRE[..])
         .fetch_optional(&self.0)
         .await?;
 
@@ -850,11 +882,12 @@ impl TaskTurnDao for PgTaskTurnDao {
         let result = sqlx::query(
             r#"UPDATE task_turns
                   SET stop_unresponsive_at = COALESCE(stop_unresponsive_at, $2)
-                WHERE task_id = $1 AND status = 'active'
+                WHERE task_id = $1 AND status = $3
                   AND turn_number = (SELECT MAX(turn_number) FROM task_turns WHERE task_id = $1)"#,
         )
         .bind(task_id)
         .bind(at)
+        .bind(TurnStatus::Active.as_str())
         .execute(&mut *tx)
         .await?;
         record_turn_change(&mut tx, task_id, result.rows_affected()).await?;

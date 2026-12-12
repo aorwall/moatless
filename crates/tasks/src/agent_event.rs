@@ -6,6 +6,7 @@
 //! orphaned turns). Placed at the tasks band so neither consumer reaches up
 //! into the other.
 
+use chrono::{DateTime, Utc};
 use moatless_types::agent::AgentSubType;
 use moatless_types::event::EventType;
 use moatless_types::message::MessageSubType;
@@ -64,6 +65,13 @@ impl AgentEvent {
         }
     }
 
+    /// `timestamp` decoded as RFC 3339. Kept a `String` on the wire, since
+    /// `task_events.timestamp` stores what the publisher sent; a caller that
+    /// needs the instant decodes it here and logs an `Err`.
+    pub fn occurred_at(&self) -> Result<DateTime<Utc>, chrono::ParseError> {
+        DateTime::parse_from_rfc3339(&self.timestamp).map(|at| at.with_timezone(&Utc))
+    }
+
     fn unknown(&self) -> EventKey {
         EventKey::Unknown(self.event_type.to_string(), self.sub_type.clone())
     }
@@ -113,6 +121,29 @@ mod tests {
         assert!(evt.is_error);
         assert!(evt.agent_profile.is_none());
         assert!(evt.turn_number.is_none());
+    }
+
+    #[test]
+    fn occurred_at_decodes_the_timestamp_and_refuses_a_malformed_one() {
+        let event = |timestamp: &str| -> AgentEvent {
+            serde_json::from_value(json!({
+                "eventId": "e",
+                "type": "agent",
+                "subType": "completed",
+                "taskId": "t",
+                "timestamp": timestamp,
+                "isError": false,
+                "payload": {}
+            }))
+            .unwrap()
+        };
+        assert_eq!(
+            event("2025-01-01T01:00:00+01:00").occurred_at(),
+            Ok(DateTime::parse_from_rfc3339("2025-01-01T00:00:00Z")
+                .unwrap()
+                .with_timezone(&Utc))
+        );
+        assert!(event("now").occurred_at().is_err());
     }
 
     #[test]

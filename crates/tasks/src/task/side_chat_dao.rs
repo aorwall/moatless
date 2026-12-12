@@ -16,7 +16,7 @@ pub(crate) async fn first_message_context(
     let parent: Option<(String, Option<i32>)> = sqlx::query_as(
         "SELECT r.to_task_id, (r.context ->> 'at_turn')::int FROM task_relations r \
          JOIN task_inbox current ON current.id = $2 AND current.task_id = r.from_task_id \
-         WHERE r.from_task_id = $1 AND r.relation_type = 'forked_from' \
+         WHERE r.from_task_id = $1 AND r.relation_type = $4 \
            AND r.context -> 'side_chat' = 'true'::jsonb AND current.text !~ $3 \
            AND NOT EXISTS (SELECT 1 FROM task_inbox WHERE task_id = $1 AND id <> $2 \
                 AND origin <> 'sandbox' AND answers_tool_use_id IS NULL AND text !~ $3)",
@@ -24,6 +24,7 @@ pub(crate) async fn first_message_context(
     .bind(task_id)
     .bind(inbox_id)
     .bind("^[[:space:]]*/(compact|goal)([[:space:]]|$)")
+    .bind(moatless_types::task::TaskRelationType::ForkedFrom.as_str())
     .fetch_optional(&mut **tx)
     .await?;
     let Some((parent_id, at_turn)) = parent else {

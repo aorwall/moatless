@@ -645,3 +645,54 @@ async fn an_enforced_clearance_narrows_the_followed_listing_to_its_isolation(poo
         ["reached", "unreached"]
     );
 }
+
+/// A pull request bound on any source-control provider is a chip: a binding
+/// is written under its provider's name (`PullRequestSubject::binding_provider`),
+/// never the `pull_request` Adapter's.
+#[sqlx::test]
+async fn a_pull_request_bound_on_every_provider_is_listed(pool: PgPool) {
+    seed_owned_task(&pool).await;
+    for (id, provider, key, number) in [
+        ("b-github", "github", "github:github.com/acme/api#1", 1),
+        (
+            "b-gitlab",
+            "gitlab",
+            "gitlab:gitlab.example.com/acme/api#2",
+            2,
+        ),
+        (
+            "b-forgejo",
+            "forgejo",
+            "forgejo:git.example.com/acme/api#3",
+            3,
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO task_bindings (id, task_id, adapter_kind, connection_id, subject_kind, \
+             subject_key, destination_config) VALUES ($1, $2, $3, 'connection', 'pull_request', $4, $5)",
+        )
+        .bind(id)
+        .bind(TASK)
+        .bind(provider)
+        .bind(key)
+        .bind(serde_json::json!({"url": format!("https://example.com/acme/api/pulls/{number}")}))
+        .execute(&pool)
+        .await
+        .expect("seed binding");
+    }
+    let owner = ScopeContext::user(USER_1.to_string());
+    let row = listing_over(&pool)
+        .readable_by_id(&owner, TASK)
+        .await
+        .unwrap()
+        .expect("readable");
+    let mut numbers: Vec<i64> = row
+        .pull_requests
+        .expect("pull request chips")
+        .0
+        .into_iter()
+        .map(|pr| pr.number)
+        .collect();
+    numbers.sort_unstable();
+    assert_eq!(numbers, [1, 2, 3]);
+}

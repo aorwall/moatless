@@ -733,12 +733,13 @@ impl MemoryDao for PgMemoryDao {
                       OR e.claim_expires_at <= now()
                       OR NOT EXISTS (SELECT 1 FROM tasks t
                                      WHERE t.task_id = e.claimed_by_task_id
-                                       AND t.status = 'open'))
+                                       AND t.status = $4))
                RETURNING e.version"#,
         )
         .bind(entry_id)
         .bind(&writer.task_id)
         .bind(ttl_seconds)
+        .bind(moatless_types::task::TaskStatus::Open.as_str())
         .fetch_optional(&mut *tx)
         .await?;
         let Some(row) = fetch_entry(&mut tx, entry_id).await? else {

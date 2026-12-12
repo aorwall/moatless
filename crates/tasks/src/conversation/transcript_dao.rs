@@ -2,6 +2,8 @@
 //! columns a transcript reads, and the Turn rows it is rendered with.
 
 use moatless_core::db::DbPool;
+use moatless_types::event::EventType;
+use moatless_types::task::{TaskTurnSubType, TurnStatus};
 use sqlx::AssertSqlSafe;
 
 use super::transcript::{RewoundTurn, TranscriptEntry, TurnOutcome};
@@ -136,7 +138,9 @@ pub(super) async fn turn_outcomes(
     pool: &DbPool,
     task_id: &str,
 ) -> Result<Vec<TurnOutcome>, sqlx::Error> {
-    sqlx::query_as(
+    // The error sub-type is spelled into the text rather than bound, so the
+    // plan keeps `task_events_turn_error_idx`'s `sub_type = 'error'` predicate.
+    let sql = format!(
         r#"SELECT tt.turn_number, tt.status, tt.started_at, tt.ended_at,
                   failure.error, failure.reason, failure.resets_at
              FROM task_turns tt
@@ -145,20 +149,24 @@ pub(super) async fn turn_outcomes(
                         (e.payload::jsonb)->>'reason' AS reason,
                         (e.payload::jsonb)->>'resetsAt' AS resets_at
                  FROM task_events e
-                 WHERE tt.status = 'error'
+                 WHERE tt.status = $2
                    AND e.task_id = tt.task_id
                    AND e.turn_number = tt.turn_number
-                   AND e.type IN ('agent', 'taskTurn')
-                   AND e.sub_type = 'error'
+                   AND e.type = ANY($3)
+                   AND e.sub_type = '{error}'
                  ORDER BY e.id DESC
                  LIMIT 1
              ) failure ON TRUE
             WHERE tt.task_id = $1
             ORDER BY tt.turn_number"#,
-    )
-    .bind(task_id)
-    .fetch_all(pool)
-    .await
+        error = TaskTurnSubType::Error.as_str(),
+    );
+    sqlx::query_as(AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(TurnStatus::Error.as_str())
+        .bind(&EventType::TURN_ENDING_WIRE[..])
+        .fetch_all(pool)
+        .await
 }
 
 /// The turns a rewind cut, ascending.
@@ -233,7 +241,7 @@ pub(super) async fn settled_turn_numbers(
 ) -> Result<Vec<i32>, sqlx::Error> {
     sqlx::query_scalar(
         r#"SELECT turn_number FROM task_turns
-           WHERE task_id = $1 AND status NOT IN ('active', 'interrupted')
+           WHERE task_id = $1 AND status <> ALL($4)
              AND turn_number > COALESCE($2, -1)
            ORDER BY turn_number
            LIMIT $3"#,
@@ -241,6 +249,7 @@ pub(super) async fn settled_turn_numbers(
     .bind(task_id)
     .bind(above)
     .bind(limit)
+    .bind(&TurnStatus::OPEN_WIRE[..])
     .fetch_all(pool)
     .await
 }

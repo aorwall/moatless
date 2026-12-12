@@ -4,6 +4,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use moatless_core::db::DbPool;
+use moatless_types::task::{TaskStatus, TurnStatus};
 
 use super::models::{DeliveryOptions, InboxItem, InboxRow, NewInboxItem, RunStamp};
 
@@ -474,19 +475,21 @@ pub(crate) async fn stranded(
              JOIN tasks t ON t.task_id = i.task_id
              JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
             WHERE i.status = 'pending'
-              AND t.status = 'open'
+              AND t.status = $2
               AND (s.desired_state = 'running'
                    OR (s.desired_state = 'stopped'
                        AND COALESCE(s.stop_reason, 'system') IN ('idle_reaper', 'system')))
               AND NOT EXISTS (
                   SELECT 1 FROM task_turns tt
-                   WHERE tt.task_id = t.task_id AND tt.status IN ('active', 'interrupted')
+                   WHERE tt.task_id = t.task_id AND tt.status = ANY($3)
               )
             GROUP BY t.task_id
            HAVING MIN(i.created_at) < $1
             ORDER BY oldest_pending_at"#,
     )
     .bind(cutoff)
+    .bind(TaskStatus::Open.as_str())
+    .bind(&TurnStatus::OPEN_WIRE[..])
     .fetch_all(pool)
     .await
 }
@@ -502,7 +505,7 @@ pub(crate) async fn members_awaiting_dispatch(
              FROM tasks t
              JOIN tasks peer ON peer.sandbox_id = t.sandbox_id
             WHERE t.task_id = $1
-              AND peer.status IN ('open', 'error')
+              AND peer.status = ANY($2)
               AND EXISTS (
                   SELECT 1 FROM task_inbox i
                    WHERE i.task_id = peer.task_id AND i.status = 'pending'
@@ -510,6 +513,7 @@ pub(crate) async fn members_awaiting_dispatch(
             ORDER BY peer.created_at_db NULLS LAST, peer.task_id"#,
     )
     .bind(task_id)
+    .bind(&TaskStatus::LIVE_WIRE[..])
     .fetch_all(pool)
     .await
 }

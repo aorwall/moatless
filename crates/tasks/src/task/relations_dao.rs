@@ -105,10 +105,11 @@ impl TaskRelationDao for PgTaskRelationDao {
     async fn count_open_children(&self, to_task_id: &str) -> Result<i64, sqlx::Error> {
         sqlx::query_scalar(
             "SELECT COUNT(*) FROM task_relations r JOIN tasks t ON t.task_id = r.from_task_id \
-             WHERE r.to_task_id = $1 AND r.relation_type = $2 AND t.status <> 'closed'",
+             WHERE r.to_task_id = $1 AND r.relation_type = $2 AND t.status <> $3",
         )
         .bind(to_task_id)
         .bind(TaskRelationType::CreatedBy.as_str())
+        .bind(moatless_types::task::TaskStatus::Closed.as_str())
         .fetch_one(&self.0)
         .await
     }

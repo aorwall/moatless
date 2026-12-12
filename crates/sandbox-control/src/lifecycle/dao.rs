@@ -26,6 +26,7 @@ use moatless_sandbox_runtime::operation::{
     CorrelationMarker, IntentEffect, OperationGeneration, OperationKind,
 };
 use moatless_types::sandbox::ArchiveRetention;
+use moatless_types::task::TaskStatus;
 
 /// What a Sandbox's pod is built from, all of it off the `sandboxes` row.
 ///
@@ -423,11 +424,12 @@ impl LifecycleDao for PgLifecycleDao {
             r#"SELECT DISTINCT ON (s.sandbox_id) t.task_id, s.pending_work_at
                FROM sandboxes s
                JOIN tasks t ON t.sandbox_id = s.sandbox_id
-               WHERE (s.desired_state = 'running' AND t.status IN ('open', 'error'))
-                  OR (s.pending_work_at IS NOT NULL AND t.status IN ('open', 'error'))
+               WHERE (s.desired_state = 'running' AND t.status = ANY($1))
+                  OR (s.pending_work_at IS NOT NULL AND t.status = ANY($1))
                   OR s.operation_generation IS NOT NULL
                ORDER BY s.sandbox_id, t.created_at_db NULLS LAST, t.task_id"#,
         )
+        .bind(&TaskStatus::LIVE_WIRE[..])
         .fetch_all(&self.pool)
         .await
         .map_err(|e| StoreError::with_source("load reconcile candidates", e))
@@ -443,9 +445,10 @@ impl LifecycleDao for PgLifecycleDao {
                FROM sandboxes s
                JOIN tasks t ON t.sandbox_id = s.sandbox_id
                WHERE s.desired_state = 'running'
-                 AND t.status IN ('open', 'error')
+                 AND t.status = ANY($1)
                ORDER BY s.sandbox_id, t.created_at_db NULLS LAST, t.task_id"#,
         )
+        .bind(&TaskStatus::LIVE_WIRE[..])
         .fetch_all(&self.pool)
         .await
         .map_err(|e| StoreError::with_source("load running sandbox members", e))?;
@@ -464,11 +467,12 @@ impl LifecycleDao for PgLifecycleDao {
                    FROM tasks
                    WHERE sandbox_id = $1
                      AND task_id <> $2
-                     AND status IN ('open', 'error')
+                     AND status = ANY($3)
                )"#,
         )
         .bind(sandbox_id)
         .bind(task_id)
+        .bind(&TaskStatus::LIVE_WIRE[..])
         .fetch_one(&self.pool)
         .await
         .map_err(|e| StoreError::with_source("load active sandbox peers", e))

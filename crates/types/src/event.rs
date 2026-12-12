@@ -33,6 +33,12 @@ crate::string_enum!(
     }
 );
 
+impl EventType {
+    /// The event types whose terminal sub-type ends a Turn, for binding as a
+    /// `text[]`; [`crate::task::TurnStatus::from_event`] reads both.
+    pub const TURN_ENDING_WIRE: [&'static str; 2] = [Self::Agent.as_str(), Self::TaskTurn.as_str()];
+}
+
 /// SSE event envelope — the shape of events streamed to the frontend.
 ///
 /// The canonical wire format for all SSE events; the frontend dispatches on

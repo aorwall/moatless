@@ -87,7 +87,7 @@ pub(super) async fn expired_task_ids(
 ) -> Result<Vec<String>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT task_id FROM tasks
-          WHERE status = 'closed' AND closed_at < now() - make_interval(days => $1)
+          WHERE status = $4 AND closed_at < now() - make_interval(days => $1)
             AND task_id <> ALL($3)
           ORDER BY closed_at
           LIMIT $2",
@@ -95,6 +95,7 @@ pub(super) async fn expired_task_ids(
     .bind(i32::try_from(retention_days).unwrap_or(i32::MAX))
     .bind(limit)
     .bind(skip)
+    .bind(moatless_types::task::TaskStatus::Closed.as_str())
     .fetch_all(pool)
     .await
 }

@@ -11,9 +11,11 @@ use tracing::warn;
 use moatless_core::db::DbPool;
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::activity::{PLAN_TOOL, QUESTION_TOOL};
+use moatless_types::adapter::AdapterKind;
+use moatless_types::event::EventType;
 use moatless_types::pull_request_key::PULL_REQUEST_KEY_PATTERN;
-use moatless_types::source_control::GITHUB_HOST;
-use moatless_types::task::{TaskRelationType, TaskStatus};
+use moatless_types::source_control::{GITHUB_HOST, SourceControlProviderKind};
+use moatless_types::task::{TaskRelationType, TaskStatus, TaskTurnSubType, TurnStatus};
 
 use super::listed::{ListedTask, ListingCursor};
 use super::operations::{ListingError, ListingFilter, status_list};
@@ -199,10 +201,20 @@ pub(super) fn statement(
 ) -> String {
     // The access filter's parameters start at `$1`; the follower follows
     // them. The read rule is a shared fragment, not a copy, so a
-    // change to "may read" reaches this listing too. The status filter
-    // uses the enum's own spelling, not a literal: `tasks.status` has no
-    // CHECK constraint, so a typo here would silently return nothing.
+    // change to "may read" reaches this listing too. Every enum value below
+    // is spelled into the text from its enum rather than bound, so the plan
+    // keeps `task_events_turn_error_idx`'s `sub_type = 'error'` predicate.
     let statuses = status_list(statuses);
+    let turn_error = TurnStatus::Error.as_str();
+    let error_sub_type = TaskTurnSubType::Error.as_str();
+    let turn_ending = sql_list(&EventType::TURN_ENDING_WIRE);
+    let pull_request_providers = sql_list(
+        &SourceControlProviderKind::ALL
+            .iter()
+            .map(|provider| provider.as_str())
+            .collect::<Vec<_>>(),
+    );
+    let linear = AdapterKind::Linear.as_str();
     let access = moatless_core::db::access_control::access_filter(ScopedEntity::Task, "t.", 1);
     let follower = access.next_param();
     // `picked` spells the reach only when it is enforced, rather than as
@@ -425,11 +437,11 @@ pub(super) fn statement(
                           (e.payload::jsonb)->>'reason' AS turn_error_reason,
                           (e.payload::jsonb)->>'resetsAt' AS turn_error_resets_at
                    FROM task_events e
-                   WHERE turn.status = 'error'
+                   WHERE turn.status = '{turn_error}'
                      AND e.task_id = t.task_id
                      AND e.turn_number = turn.turn_number
-                     AND e.type IN ('agent', 'taskTurn')
-                     AND e.sub_type = 'error'
+                     AND e.type IN {turn_ending}
+                     AND e.sub_type = '{error_sub_type}'
                    ORDER BY e.id DESC
                    LIMIT 1
                ) failure ON TRUE
@@ -603,7 +615,7 @@ pub(super) fn statement(
                        FROM task_bindings b
                        WHERE b.task_id = t.task_id
                          AND b.active
-                         AND b.adapter_kind IN ('github', 'forgejo')
+                         AND b.adapter_kind IN {pull_request_providers}
                          AND b.subject_kind = 'pull_request'
                          AND b.subject_key ~ '{PULL_REQUEST_KEY_PATTERN}'
                          AND (b.subject_key !~ '^(gitlab|forgejo):'
@@ -646,7 +658,7 @@ pub(super) fn statement(
                        FROM task_bindings b
                        WHERE b.task_id = t.task_id
                          AND b.active
-                         AND b.adapter_kind = 'linear'
+                         AND b.adapter_kind = '{linear}'
                          AND b.subject_kind = 'linear_issue'
                        ORDER BY identifier, b.created_at
                    ) bound
@@ -706,6 +718,12 @@ pub(super) fn bind<'q, O>(
     query
 }
 
+/// `wire` as a SQL `IN` list, for enum values spelled into the text.
+fn sql_list(wire: &[&str]) -> String {
+    let quoted: Vec<String> = wire.iter().map(|value| format!("'{value}'")).collect();
+    format!("({})", quoted.join(", "))
+}
+
 /// The listing's `LEFT JOIN LATERAL … parent`: each row's first parent edge,
 /// picked as `TaskRelationSource::parent` picks it, named only when the viewer
 /// may read the parent (the listing's access filter, from `$1`). Following the
@@ -719,6 +737,7 @@ fn listed_parent_join() -> String {
     );
     let access = access.sql();
     let parent = TaskRelationType::PARENT_SQL_LIST;
+    let forked_from = TaskRelationType::ForkedFrom.as_str();
     format!(
         "LEFT JOIN LATERAL (
             SELECT p.task_id, edge.relation_type,
@@ -726,7 +745,7 @@ fn listed_parent_join() -> String {
                          AND (edge.context ->> 'at_turn')::numeric BETWEEN 1 AND 2147483647
                         THEN (edge.context ->> 'at_turn')::numeric::int
                    END AS fork_at_turn,
-                   (edge.relation_type = 'forked_from' AND edge.context -> 'side_chat' = 'true'::jsonb) AS side_chat
+                   (edge.relation_type = '{forked_from}' AND edge.context -> 'side_chat' = 'true'::jsonb) AS side_chat
             FROM (
                 SELECT r.to_task_id, r.relation_type, r.context
                 FROM task_relations r
@@ -751,6 +770,7 @@ fn listed_children_join() -> String {
     );
     let access = access.sql();
     let parent = TaskRelationType::PARENT_SQL_LIST;
+    let forked_from = TaskRelationType::ForkedFrom.as_str();
     format!(
         "LEFT JOIN LATERAL (
             SELECT count(DISTINCT c.task_id) AS child_count
@@ -758,7 +778,7 @@ fn listed_children_join() -> String {
             JOIN tasks c ON c.task_id = r.from_task_id
             WHERE r.to_task_id = t.task_id
               AND r.relation_type IN {parent}
-              AND (r.relation_type <> 'forked_from'
+              AND (r.relation_type <> '{forked_from}'
                    OR r.context -> 'side_chat' IS DISTINCT FROM 'true'::jsonb)
               AND {access}
         ) children ON TRUE"
