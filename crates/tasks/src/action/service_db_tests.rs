@@ -510,6 +510,74 @@ async fn click(
     actions.answer(&person(), login, "req-1", answer).await
 }
 
+/// Answer as `viewer`, signed in as `login`, without a posted message.
+async fn answer_seen_by(
+    actions: &Arc<Actions>,
+    pool: &PgPool,
+    viewer: &ScopeContext,
+    login: &str,
+    request_id: Uuid,
+) -> Result<(), ActionError> {
+    let shown_hash: String =
+        sqlx::query_scalar("SELECT approval_hash FROM action_requests WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_optional(pool)
+            .await
+            .unwrap()
+            .unwrap_or_default();
+    let answer = ActionAnswer {
+        request_id,
+        shown_hash: &shown_hash,
+        approve: false,
+        surface: "slack",
+        posted: None,
+    };
+    actions.answer(viewer, login, "req-1", answer).await
+}
+
+/// A Loop's Task is often readable by no responder but as an admin, and a
+/// Slack click never carries an admin scope.
+#[sqlx::test]
+async fn a_group_member_who_cannot_read_the_task_still_answers_its_request(pool: PgPool) {
+    let actions = actions(&pool, MockActionExecutor::new(), false).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    let responder = ScopeContext::user("responder-2");
+    let tasks = TaskCommands::new(Arc::new(crate::task::dao::store_over(&pool)));
+    assert!(
+        tasks
+            .find_by_id("req-1", &responder)
+            .await
+            .unwrap()
+            .is_none(),
+        "the responder cannot read the requesting Task"
+    );
+
+    let stranger = answer_seen_by(&actions, &pool, &responder, "mallory", asked.request_id).await;
+    assert!(
+        matches!(stranger, Err(ActionError::TaskNotFound(_))),
+        "a non-member who cannot read the Task learns nothing: {stranger:?}"
+    );
+    let missing = answer_seen_by(&actions, &pool, &responder, "mallory", Uuid::new_v4()).await;
+    assert!(
+        matches!(missing, Err(ActionError::TaskNotFound(_))),
+        "{missing:?}"
+    );
+    assert_eq!(status_of(&pool, asked.request_id).await, "pending");
+
+    answer_seen_by(&actions, &pool, &responder, "alice", asked.request_id)
+        .await
+        .unwrap();
+    let done = actions
+        .status(&person(), "req-1", asked.request_id)
+        .await
+        .unwrap();
+    assert_eq!(done.status, "declined");
+    assert_eq!(done.answered_by_login.as_deref(), Some("alice"));
+}
+
 #[sqlx::test]
 async fn an_action_naming_no_slack_channel_is_never_posted(pool: PgPool) {
     let actions = actions(&pool, MockActionExecutor::new(), false).await;

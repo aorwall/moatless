@@ -161,8 +161,8 @@ impl SlackAnswers {
     /// Answer `click` as its linked user, and tell them alone when it was
     /// refused.
     async fn answer(&self, click: &Click) {
-        // Never an admin scope: a Slack click reads the Task only as far as the
-        // person's own access reaches, so an admin flag cannot widen it.
+        // Never an admin scope, so an admin flag widens nothing; a group member
+        // answers without reading the Task, see `Actions::answer`.
         let viewer = ScopeContext::user(click.user.id.to_string());
         let answered = self
             .actions
