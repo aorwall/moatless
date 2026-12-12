@@ -90,6 +90,7 @@ fn sandbox_of(owner: &str) -> ScopeContext {
         feedback_read: false,
         reads_all_feedback: false,
         enforced: false,
+        trusted_senders: Default::default(),
     }))
 }
 

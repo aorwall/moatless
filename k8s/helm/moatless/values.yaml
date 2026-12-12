@@ -574,9 +574,9 @@ workspaceDefaults: {}
 # Access policies: what a Task may do, lever by lever. A Task's access will be
 # the meet of the ceiling, its Workspace's policy, its owner's and run-as
 # user's, and its Loop's; nothing enforces it yet. `policies` maps a name
-# (lowercase letters, digits, `-`) to its levers under twelve keys:
-# profiles, audience, sourceControl, secrets, linear, slack, artifacts,
-# feedback, memory, credentials, delegate and budget.
+# (lowercase letters, digits, `-`) to its levers under thirteen keys:
+# profiles, audience, sourceControl, secrets, linear, slack, trustedSenders,
+# artifacts, feedback, memory, credentials, delegate and budget.
 # `credentials: [botProviderTokens]` is enforced: only a Task every policy of
 # which lists it may set a bot's provider token, and only for an admin owner.
 # Policies are flat, and a
@@ -584,7 +584,11 @@ workspaceDefaults: {}
 # keys) and `slack` (Slack channel names): left out everywhere, they are any
 # on a Trusted profile. A Sealed Task reaches only the names every policy it
 # meets lists; one leaving them out gives none, and `any` alone grants
-# nothing. A Task clones every registered repository its profile's
+# nothing. `trustedSenders` lists Moatless logins, or `any`,
+# and follows the same rule: a Task reads a message unwrapped only from a
+# writer linked to a login every policy it meets lists, and wraps every other
+# one as `<untrusted>`. Left out everywhere, a Trusted Task trusts every
+# linked writer and a Sealed one no one. A Task clones every registered repository its profile's
 # `sourceControl` reaches, and reads the Tasks its owner sees within its
 # profile's isolation: no policy lever narrows either.
 # `ceiling` narrows every Task and leaves out what it

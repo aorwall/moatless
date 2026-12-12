@@ -879,8 +879,8 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under twelve keys: `profiles`, `audience`,
-`sourceControl`, `secrets`, `linear`, `slack`,
+everything it allows under thirteen keys: `profiles`, `audience`,
+`sourceControl`, `secrets`, `linear`, `slack`, `trustedSenders`,
 `artifacts`, `feedback`, `memory`, `credentials`, `delegate` and `budget`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
@@ -890,13 +890,16 @@ secrets belong to the profile's zone instead. `credentials:
 [botProviderTokens]` lets an admin's Task set a bot user's provider token
 (`moat user set-token`), and is enforced: a Compatibility policy grants it
 never, so every declared policy the Task meets must list it. `linear` (team keys) and
-`slack` (channel names) are the exception to narrowest: left unset they are
+`slack` (channel names) and `trustedSenders` (the logins whose linked writers
+a Task reads unwrapped) are the exception to narrowest: left unset they are
 `any` on a Trusted profile. A Sealed Task reaches only names every policy it
 meets lists: unset there is none, and `any` alone grants nothing. A Task always answers
 its bound thread or issue. A Sealed Task never hands a Linear issue to an
 agent (an app assignee or delegate, a Loop's trigger label, an agent mention,
 a relation onto a Loop's issue), and reads Linear, Slack and pull request text
-inside `<untrusted>`.
+inside `<untrusted>`, except a message whose writer is linked to a login
+every policy it meets lists in `trustedSenders`. A Trusted Task with
+`trustedSenders` listed wraps every other writer's message too.
 A policy a Workspace or a Loop names lists only Sealed profiles (a Sealed
 policy) or only Trusted ones, never both and never `any` while a Sealed
 profile exists; one only users name, the `ceiling` and a Compatibility policy

@@ -314,11 +314,10 @@ pub(super) async fn get_pending_messages(
         &login_cache,
     )
     .with_memory_note(memory_read.note)
-    // A Sealed task reads every external word as data, a linked member's too.
-    .with_trust_linked_senders(
-        service.backend_config.trust_linked_senders
-            && !grant.ctx.clearance.reads_external_as_data(),
-    );
+    .with_sender_trust(sender_trust(
+        service.backend_config.trust_linked_senders,
+        &grant.ctx.clearance,
+    ));
     let deliveries = builder
         .build_pending_deliveries(&pending, &contexts_by_message)
         .await;
@@ -651,6 +650,24 @@ pub(super) async fn get_system_prompt(
     Ok(Response::new(GetSystemPromptResponse { system_prompt }))
 }
 
+/// Whose adapter messages a Task with `clearance` reads unwrapped: a writer
+/// linked to a login its policies' `trustedSenders` all list, or, when none
+/// sets it on a Trusted Task, any linked writer. A Sealed Task's unset is none.
+fn sender_trust(
+    trust_linked_senders: bool,
+    clearance: &moatless_types::access_control::Clearance,
+) -> moatless_tasks::message::enricher::SenderTrust {
+    use moatless_tasks::message::enricher::SenderTrust;
+    if !trust_linked_senders {
+        return SenderTrust::Nobody;
+    }
+    match clearance.trusted_senders() {
+        Some(logins) => SenderTrust::Logins(logins.to_vec()),
+        None if clearance.reads_external_as_data() => SenderTrust::Nobody,
+        None => SenderTrust::Linked,
+    }
+}
+
 /// The logins `<from>` names, keyed by [`moatless_tasks::message::enricher::sender_key`]
 /// over the writer's own Adapter id: the only field that names the writer
 /// rather than the trigger owner.
@@ -709,6 +726,65 @@ mod tests {
     use std::time::Duration;
 
     use super::*;
+
+    fn sandbox(
+        isolation: moatless_types::access_control::Isolation,
+        trusted: Option<&[&str]>,
+    ) -> moatless_types::access_control::Clearance {
+        moatless_types::access_control::Clearance::Sandbox(
+            moatless_types::access_control::SandboxClearance {
+                sandbox_id: "sb-1".to_string(),
+                isolation,
+                reach: None,
+                feedback_read: false,
+                reads_all_feedback: false,
+                enforced: false,
+                trusted_senders: trusted
+                    .map(|logins| logins.iter().map(|l| (*l).to_string()).collect()),
+            },
+        )
+    }
+
+    #[test]
+    fn a_listed_policy_narrows_trust_and_only_a_trusted_tasks_unset_is_every_linked_writer() {
+        use moatless_tasks::message::enricher::SenderTrust;
+        use moatless_types::access_control::{Clearance, Isolation};
+        let sealed = || Isolation::Sealed {
+            profile: "prod-observability".to_string(),
+        };
+        let aorwall = SenderTrust::Logins(vec!["aorwall".to_string()]);
+
+        assert_eq!(
+            sender_trust(true, &sandbox(sealed(), Some(&["aorwall"]))),
+            aorwall
+        );
+        assert_eq!(
+            sender_trust(true, &sandbox(Isolation::Trusted, Some(&["aorwall"]))),
+            aorwall,
+            "a Trusted task whose policies list senders trusts only them"
+        );
+        assert_eq!(
+            sender_trust(true, &sandbox(Isolation::Trusted, None)),
+            SenderTrust::Linked
+        );
+        assert_eq!(
+            sender_trust(true, &sandbox(sealed(), None)),
+            SenderTrust::Nobody,
+            "a Sealed task never trusts every linked writer"
+        );
+        assert_eq!(
+            sender_trust(true, &sandbox(Isolation::Unknown, None)),
+            SenderTrust::Logins(Vec::new())
+        );
+        assert_eq!(
+            sender_trust(true, &Clearance::Unnarrowed),
+            SenderTrust::Linked
+        );
+        assert_eq!(
+            sender_trust(false, &sandbox(sealed(), Some(&["aorwall"]))),
+            SenderTrust::Nobody
+        );
+    }
 
     /// Trajectories over a database that never answers.
     fn unreachable() -> std::sync::Arc<moatless_tasks::trajectory::operations::Trajectories> {

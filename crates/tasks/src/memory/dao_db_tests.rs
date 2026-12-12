@@ -560,6 +560,7 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     });
     let filter = ListFilter {
         limit: 1,
@@ -606,6 +607,7 @@ async fn a_sealed_row_is_read_from_its_profile_whoever_wrote_it(pool: PgPool) {
             feedback_read: false,
             reads_all_feedback: false,
             enforced: true,
+            trusted_senders: Default::default(),
         })
     };
     let filter = ListFilter {

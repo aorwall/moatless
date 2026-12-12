@@ -1,0 +1,11 @@
+# trustedSenders takes a list of logins or `any`, and reaches the backend as written.
+# expect: \"trustedSenders\":[\"aorwall\",\"martsam-fp\"]
+# expect: \"trustedSenders\":\"any\"
+accessPolicies:
+  policies:
+    responder: {trustedSenders: [aorwall, martsam-fp]}
+    member: {trustedSenders: any}
+auth:
+  users:
+    - {identity: "github|1", policy: responder}
+    - {identity: "github|2", policy: member}

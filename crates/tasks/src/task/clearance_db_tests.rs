@@ -40,6 +40,7 @@ fn sandbox_reaching(reach: &[&str], enforced: bool) -> ScopeContext {
         feedback_read: false,
         reads_all_feedback: false,
         enforced,
+        trusted_senders: Default::default(),
     }))
 }
 
@@ -241,6 +242,7 @@ fn isolated_sandbox(isolation: Isolation) -> ScopeContext {
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }))
 }
 

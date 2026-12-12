@@ -146,6 +146,9 @@ pub struct SandboxClearance {
     pub reads_all_feedback: bool,
     /// False while the data gate only logs what it would hide.
     pub enforced: bool,
+    /// The logins whose linked writers it reads unwrapped, its access's
+    /// `trustedSenders`; `None` is every linked writer.
+    pub trusted_senders: Option<std::sync::Arc<[String]>>,
 }
 
 /// The `sealed_profile` of a row whose label is not resolved yet.
@@ -253,6 +256,17 @@ impl Clearance {
         match self {
             Self::Sandbox(sandbox) => sandbox.isolation != Isolation::Trusted,
             Self::Unnarrowed => false,
+        }
+    }
+
+    /// The logins whose linked writers this caller reads unwrapped; `None` is
+    /// every linked writer. An [`Isolation::Unknown`] Sandbox, whose access
+    /// did not read, trusts no one.
+    pub fn trusted_senders(&self) -> Option<&[String]> {
+        match self {
+            Self::Sandbox(sandbox) if sandbox.isolation == Isolation::Unknown => Some(&[]),
+            Self::Sandbox(sandbox) => sandbox.trusted_senders.as_deref(),
+            Self::Unnarrowed => None,
         }
     }
 
@@ -509,6 +523,7 @@ mod tests {
             feedback_read: false,
             reads_all_feedback: false,
             enforced,
+            trusted_senders: Default::default(),
         })
     }
 

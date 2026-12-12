@@ -116,6 +116,7 @@ async fn a_scoped_collection_is_created_once_and_outlives_the_task_that_wrote_it
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     });
     let hidden = records
         .list_collections("loop", "loop-1", &sandbox)

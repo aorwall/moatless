@@ -411,6 +411,7 @@ async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPoo
             feedback_read: true,
             reads_all_feedback,
             enforced: true,
+            trusted_senders: Default::default(),
         })),
         ..filter()
     };
@@ -536,6 +537,7 @@ fn sandbox(isolation: Isolation) -> ScopeContext {
         feedback_read: true,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }))
 }
 
@@ -618,6 +620,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
         feedback_read: true,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }));
     dao.insert(&Feedback {
         label: StoredLabel::written_by(&parent.clearance, "task-parent"),
@@ -637,6 +640,7 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
             feedback_read: true,
             reads_all_feedback: false,
             enforced: true,
+            trusted_senders: Default::default(),
         }))
     };
     let listed = |scope| {

@@ -191,6 +191,12 @@ impl TaskAccess {
         self.places(LeverKey::Slack)
     }
 
+    /// The logins whose linked writers it reads unwrapped: `any` is every
+    /// linked writer, as a Trusted task with no policy listing one reads.
+    pub fn trusted_senders(&self) -> Names {
+        self.places(LeverKey::TrustedSenders)
+    }
+
     /// A [`Value::Unset`] lever reads as `any` on a Trusted access. A Sealed
     /// one reaches only names some policy listed: unset and `any` are none.
     fn places(&self, key: LeverKey) -> Names {

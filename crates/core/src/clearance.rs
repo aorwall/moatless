@@ -8,7 +8,7 @@
 
 use std::sync::Arc;
 
-use moatless_access::{DECISION_LOG, LeverKey, TaskAccess};
+use moatless_access::{DECISION_LOG, LeverKey, Names, TaskAccess};
 
 use crate::http_auth::{SandboxAccessError, SandboxAccessReader};
 use moatless_types::access_control::{
@@ -47,6 +47,11 @@ pub fn of_sandbox(
         reads_all_feedback: access
             .is_some_and(|access| access.policy_grants(LeverKey::FeedbackRead)),
         enforced: ENFORCED,
+        trusted_senders: match access.map(TaskAccess::trusted_senders) {
+            Some(Names::Any) => None,
+            Some(Names::Only(logins)) => Some(logins.into_iter().collect()),
+            None => Some(Arc::from([])),
+        },
     })
 }
 
@@ -248,6 +253,7 @@ pub fn enforced(ctx: &ScopeContext) -> ScopeContext {
     };
     let clearance = Clearance::Sandbox(SandboxClearance {
         enforced: true,
+        trusted_senders: Default::default(),
         ..sandbox.clone()
     });
     ctx.clone().with_clearance(clearance)
@@ -368,6 +374,7 @@ mod tests {
             feedback_read: false,
             reads_all_feedback: false,
             enforced,
+            trusted_senders: Default::default(),
         }))
     }
 

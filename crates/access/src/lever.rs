@@ -26,6 +26,7 @@ pub enum LeverKey {
     Sandboxes,
     Linear,
     Slack,
+    TrustedSenders,
     Credentials,
 }
 
@@ -76,7 +77,7 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 19] = [
+const KEYS: [LeverKey; 20] = [
     LeverKey::AudienceRead,
     LeverKey::AudienceDrive,
     LeverKey::Profiles,
@@ -95,6 +96,7 @@ const KEYS: [LeverKey; 19] = [
     LeverKey::Sandboxes,
     LeverKey::Linear,
     LeverKey::Slack,
+    LeverKey::TrustedSenders,
     LeverKey::Credentials,
 ];
 
@@ -154,6 +156,7 @@ impl LeverKey {
             LeverKey::Sandboxes => def("budget.sandboxes", Kind::Limit(Unit::Count)),
             LeverKey::Linear => def("linear", Kind::Places),
             LeverKey::Slack => def("slack", Kind::Places),
+            LeverKey::TrustedSenders => def("trustedSenders", Kind::Places),
             LeverKey::Credentials => def("credentials", Kind::Set(Some(&[BOT_PROVIDER_TOKENS]))),
         }
     }
@@ -550,7 +553,7 @@ mod tests {
             LeverKey::Credentials => vec![json!([]), json!(["botProviderTokens"])],
             LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
-            LeverKey::Linear | LeverKey::Slack => {
+            LeverKey::Linear | LeverKey::Slack | LeverKey::TrustedSenders => {
                 vec![json!([]), json!(["OP"]), json!(["OP", "SP"]), json!("any")]
             }
             _ => vec![],

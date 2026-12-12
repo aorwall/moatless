@@ -144,7 +144,7 @@ impl<'s> Today<'s> {
 }
 
 /// The levers whose unset reads by isolation class.
-const PLACE_KEYS: [LeverKey; 2] = [LeverKey::Linear, LeverKey::Slack];
+const PLACE_KEYS: [LeverKey; 3] = [LeverKey::Linear, LeverKey::Slack, LeverKey::TrustedSenders];
 
 /// `levers` with each unset place lever read as `any`, as a Trusted Task reads it.
 fn unset_places_as_any(levers: &mut Levers) {
@@ -529,6 +529,69 @@ mod tests {
             trusted.linear_teams(),
             Names::Any,
             "a Trusted task keeps unset = any"
+        );
+    }
+
+    fn with_trusted(mut source: Source, logins: serde_json::Value) -> Source {
+        let value = Value::parse(LeverKey::TrustedSenders, &logins).expect("parses");
+        source.levers.set(LeverKey::TrustedSenders, value);
+        source
+    }
+
+    #[test]
+    fn trusted_senders_are_the_logins_every_policy_lists_and_unset_reads_by_isolation() {
+        let trusted = |sources: &[Source], today| {
+            compile(sources, today, facts)
+                .expect("compiles")
+                .trusted_senders()
+        };
+        let none = Names::Only(Default::default());
+        let only = |logins: &[&str]| Names::Only(logins.iter().map(|l| (*l).to_string()).collect());
+        let sealed = Today::Workspace("obs");
+        let workspace = with_trusted(
+            source("workspace prod-logs", Some(&["obs"])),
+            json!(["aorwall", "martsam-fp"]),
+        );
+        let ceiling = Source::ceiling(&crate::policies::Resolved::base(true));
+
+        assert_eq!(
+            trusted(
+                &[
+                    workspace.clone(),
+                    with_trusted(source("user", None), json!(["aorwall", "eve"])),
+                    ceiling.clone(),
+                ],
+                sealed,
+            ),
+            only(&["aorwall"]),
+            "only a login every policy lists, and the ceiling narrows only what it names"
+        );
+        assert_eq!(
+            trusted(&[workspace.clone(), source("user", None)], sealed),
+            none,
+            "a policy leaving it out takes part in a Sealed task's meet"
+        );
+        assert_eq!(
+            trusted(&[with_trusted(workspace, json!("any"))], sealed),
+            none,
+            "`any` alone trusts no one on a Sealed task"
+        );
+
+        assert_eq!(
+            trusted(&[source("user", None)], Today::None),
+            Names::Any,
+            "a Trusted task no policy sets it on trusts every linked writer"
+        );
+        assert_eq!(
+            trusted(
+                &[
+                    with_trusted(source("user", None), json!(["aorwall"])),
+                    ceiling
+                ],
+                Today::None,
+            ),
+            only(&["aorwall"]),
+            "a Trusted task whose policy lists senders trusts only them"
         );
     }
 

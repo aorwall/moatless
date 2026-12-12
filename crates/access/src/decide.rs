@@ -26,6 +26,9 @@ pub enum Lever {
     Linear,
     /// The Slack channels a task posts new messages to: the `slack` lever.
     Slack,
+    /// Whose adapter messages reach a Sealed task unwrapped: the
+    /// `trustedSenders` lever.
+    TrustedSenders,
     /// Records no task owns: users, Loops, feedback, secrets and the rest.
     Records,
     Credentials,

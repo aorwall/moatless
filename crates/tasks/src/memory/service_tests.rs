@@ -608,6 +608,7 @@ async fn an_enforced_sandbox_cannot_put_over_an_entry_it_may_not_read() {
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }));
     let result = put(&tasks(), &memories(store), &sandbox, "task-1", put_req("a")).await;
     assert!(

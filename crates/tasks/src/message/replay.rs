@@ -6,7 +6,7 @@ use uuid::Uuid;
 
 use crate::inbox::models::{DeliveryOptions, InboxItem, InboxOrigin, NewInboxItem};
 
-use super::enricher::frame_message;
+use super::enricher::{SenderTrust, frame_message};
 
 /// A failed turn's input, folded into the one item that re-runs it.
 #[derive(Debug, Clone)]
@@ -28,12 +28,16 @@ pub fn fallback_replay(task_id: &str, turn_number: i32, items: &[InboxItem]) -> 
     let text = items
         .iter()
         .map(|item| {
-            // No logins resolved here, so a linked writer's text is wrapped
-            // too: the replay errs toward the label.
+            // The Task's clearance is not known here, so every adapter text
+            // is wrapped, deliberately: `Linked` would replay a Sealed Task's
+            // row naming no writer bare, which its delivery had wrapped.
             match item.origin {
-                InboxOrigin::Adapter { .. } => {
-                    frame_message(&item.as_message(), &item.text, &no_logins, true)
-                }
+                InboxOrigin::Adapter { .. } => frame_message(
+                    &item.as_message(),
+                    &item.text,
+                    &no_logins,
+                    &SenderTrust::Nobody,
+                ),
                 _ => item.text.clone(),
             }
         })
@@ -181,7 +185,8 @@ mod tests {
             replay
                 .item
                 .text
-                .ends_with("Please re-check the null handling.")
+                .ends_with("Please re-check the null handling.\n</untrusted>"),
+            "a replay wraps every adapter text, whatever the Task's clearance"
         );
         assert_eq!(replay.item.origin, InboxOrigin::System);
     }

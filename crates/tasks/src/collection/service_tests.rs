@@ -400,6 +400,7 @@ async fn an_enforced_sandbox_neither_deletes_nor_saves_over_a_record_it_may_not_
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }));
     let records = records(store);
     for req in [

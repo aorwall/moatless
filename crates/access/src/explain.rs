@@ -45,6 +45,10 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
             row(Lever::Secrets, "the policies' scopes"),
             row(Lever::Linear, "the policies' teams, any when unset"),
             row(Lever::Slack, "the policies' channels, any when unset"),
+            row(
+                Lever::TrustedSenders,
+                "the logins every policy lists; unset gives every linked writer",
+            ),
             row(Lever::Records, "driver"),
             row(
                 Lever::Credentials,
@@ -81,6 +85,10 @@ pub fn explain(access: &TaskAccess) -> Vec<Explained> {
         row(
             Lever::Slack,
             "the channels every policy lists; unset or `any` alone gives none, no Slack Connect",
+        ),
+        row(
+            Lever::TrustedSenders,
+            "writers linked to a login every policy lists; unset gives none",
         ),
         row(Lever::Records, "reads the users and the repositories"),
         row(Lever::Credentials, "none"),
@@ -163,6 +171,6 @@ mod tests {
     fn an_open_access_without_a_profile_is_the_default() {
         let rows = explain(&TaskAccess::open());
         assert!(rows.iter().all(|r| r.source == "default"));
-        assert_eq!(rows.len(), 12);
+        assert_eq!(rows.len(), 13);
     }
 }

@@ -596,6 +596,7 @@ mod tests {
             feedback_read: false,
             reads_all_feedback: false,
             enforced: true,
+            trusted_senders: Default::default(),
         }))
     }
 

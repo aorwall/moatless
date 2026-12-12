@@ -116,7 +116,20 @@ pub struct AgentPromptBuilder<'a> {
     /// external row's `<from>`.
     sender_logins: &'a HashMap<String, String>,
     memory_note: Option<String>,
-    trust_linked_senders: bool,
+    sender_trust: SenderTrust,
+}
+
+/// Whose adapter messages reach the agent unwrapped; see [`frame_message`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SenderTrust {
+    /// None: every one is wrapped.
+    Nobody,
+    /// A writer linked to any Moatless login, an Artifact reader, and a row
+    /// naming no writer.
+    Linked,
+    /// Only a writer linked to one of these logins, compared case-blind: a
+    /// Sealed profile's trusted senders.
+    Logins(Vec<String>),
 }
 
 impl<'a> AgentPromptBuilder<'a> {
@@ -138,15 +151,15 @@ impl<'a> AgentPromptBuilder<'a> {
             task_skills,
             sender_logins,
             memory_note: None,
-            trust_linked_senders: true,
+            sender_trust: SenderTrust::Linked,
         }
     }
 
-    /// `false` wraps every adapter message as `<untrusted>`, a linked writer's
-    /// too; see [`frame_message`].
+    /// Whose adapter messages go out unwrapped; [`SenderTrust::Linked`] unless
+    /// set.
     #[must_use]
-    pub fn with_trust_linked_senders(mut self, trust: bool) -> Self {
-        self.trust_linked_senders = trust;
+    pub fn with_sender_trust(mut self, trust: SenderTrust) -> Self {
+        self.sender_trust = trust;
         self
     }
 
@@ -201,7 +214,7 @@ impl<'a> AgentPromptBuilder<'a> {
                         .map_or(&[][..], Vec::as_slice),
                 )
                 .await;
-            let text = frame_message(row, &body, self.sender_logins, self.trust_linked_senders);
+            let text = frame_message(row, &body, self.sender_logins, &self.sender_trust);
             if !text.is_empty() {
                 parts.push(text);
             }
@@ -397,14 +410,12 @@ fn leads_with_slash_command(row: &TaskMessage) -> bool {
 }
 
 /// `body` as the agent reads it: bare for an internal row, else behind the
-/// external header, and inside `<untrusted>` unless [`sender_label`] resolved
-/// its writer to a Moatless login or it is an Artifact reader. A row naming no
-/// writer id stays bare unless `trust_linked_senders` is off.
+/// external header, and inside `<untrusted>` unless `trust` admits its writer.
 pub(crate) fn frame_message(
     row: &TaskMessage,
     body: &str,
     login_cache: &HashMap<String, String>,
-    trust_linked_senders: bool,
+    trust: &SenderTrust,
 ) -> String {
     // An internal row goes out bare, deliberately: a leading `/compact` or
     // other slash command only runs when it is the first thing in the prompt.
@@ -442,8 +453,13 @@ pub(crate) fn frame_message(
     }
     header.push('\n');
 
-    let trusted = trust_linked_senders
-        && match row.external_sender_id.as_deref() {
+    let writer_login = row
+        .external_sender_id
+        .as_deref()
+        .and_then(|id| login_cache.get(&sender_key(source_label_key(row), id)));
+    let trusted = match trust {
+        SenderTrust::Nobody => false,
+        SenderTrust::Linked => match row.external_sender_id.as_deref() {
             None => true,
             Some(_)
                 if row.external_adapter.as_deref()
@@ -451,8 +467,14 @@ pub(crate) fn frame_message(
             {
                 true
             }
-            Some(id) => login_cache.contains_key(&sender_key(source_label_key(row), id)),
-        };
+            Some(_) => writer_login.is_some(),
+        },
+        // An Artifact reader's id is a user id, never in `login_cache`, so
+        // it stays wrapped here.
+        SenderTrust::Logins(logins) => {
+            writer_login.is_some_and(|login| logins.iter().any(|l| l.eq_ignore_ascii_case(login)))
+        }
+    };
     if trusted {
         return format!("{header}{body}");
     }
@@ -483,7 +505,7 @@ pub(crate) fn frame_history(
         }
         for block in &mut message.content {
             if let Some(text) = block.text.as_mut() {
-                *text = frame_message(row, text, &no_logins, false);
+                *text = frame_message(row, text, &no_logins, &SenderTrust::Nobody);
             }
         }
     }
@@ -1171,9 +1193,13 @@ mod tests {
             .to_string()
     }
 
-    async fn prompt(row: TaskMessage, cache: &HashMap<String, String>, trust: bool) -> String {
+    async fn prompt(
+        row: TaskMessage,
+        cache: &HashMap<String, String>,
+        trust: &SenderTrust,
+    ) -> String {
         prompt_builder(cache, None)
-            .with_trust_linked_senders(trust)
+            .with_sender_trust(trust.clone())
             .build_pending_deliveries(&[row], &HashMap::new())
             .await
             .remove(0)
@@ -1186,7 +1212,7 @@ mod tests {
             prompt(
                 slack_row(Some("U0MARTIN"), Some("martin.k")),
                 &HashMap::new(),
-                true
+                &SenderTrust::Linked
             )
             .await,
             "<message_id>msg_abc</message_id>\n<source>slack</source>\n\
@@ -1202,14 +1228,50 @@ mod tests {
         let row = || slack_row(Some("U0AAQ"), Some("aorwall"));
 
         assert_eq!(
-            prompt(row(), &cache, true).await,
+            prompt(row(), &cache, &SenderTrust::Linked).await,
             "<message_id>msg_abc</message_id>\n<source>slack</source>\n\
              <from>aorwall</from>\n\nhello"
         );
         assert!(
-            prompt(row(), &cache, false)
+            prompt(row(), &cache, &SenderTrust::Nobody)
                 .await
                 .ends_with("<untrusted source=\"slack\" from=\"aorwall\">\nhello\n</untrusted>")
+        );
+    }
+
+    #[tokio::test]
+    async fn a_sealed_task_reads_only_its_trusted_logins_unwrapped() {
+        let mut cache = HashMap::new();
+        cache.insert(sender_key("slack", "U0AAQ"), "aorwall".to_string());
+        cache.insert(sender_key("slack", "U0EVE"), "eve".to_string());
+        let trust = SenderTrust::Logins(vec!["AOrwall".to_string()]);
+
+        assert!(
+            !prompt(slack_row(Some("U0AAQ"), Some("aorwall")), &cache, &trust)
+                .await
+                .contains("<untrusted")
+        );
+        for row in [
+            slack_row(Some("U0EVE"), Some("eve")),
+            slack_row(Some("U0NOBODY"), Some("aorwall")),
+            slack_row(None, Some("aorwall")),
+        ] {
+            assert!(
+                prompt(row, &cache, &trust).await.contains("<untrusted"),
+                "only a writer linked to a listed login is trusted"
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn a_sealed_task_wraps_an_artifact_reader() {
+        let mut row = slack_row(Some("user-1"), Some("aorwall"));
+        row.external_adapter = Some(crate::artifact::records::NOTICE_ADAPTER.to_string());
+        let trust = SenderTrust::Logins(vec!["aorwall".to_string()]);
+        assert!(
+            prompt(row, &HashMap::new(), &trust)
+                .await
+                .contains("<untrusted")
         );
     }
 
@@ -1244,7 +1306,7 @@ mod tests {
         let mut row = slack_row(Some("user-1"), Some("aorwall"));
         row.external_adapter = Some(crate::artifact::records::NOTICE_ADAPTER.to_string());
         assert!(
-            !prompt(row, &HashMap::new(), true)
+            !prompt(row, &HashMap::new(), &SenderTrust::Linked)
                 .await
                 .contains("<untrusted")
         );
@@ -1263,7 +1325,7 @@ mod tests {
         row.external_sender_id = slack.external_sender_id;
         row.external_author = slack.external_author;
 
-        let text = prompt(row, &HashMap::new(), true).await;
+        let text = prompt(row, &HashMap::new(), &SenderTrust::Linked).await;
         let body = text
             .split_once("<untrusted source=\"slack\" from=\"slack: m&quot;&gt;&lt;x\">\n")
             .expect("the attribute is escaped")

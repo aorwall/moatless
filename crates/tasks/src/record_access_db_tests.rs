@@ -214,6 +214,7 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
         feedback_read: false,
         reads_all_feedback: false,
         enforced: true,
+        trusted_senders: Default::default(),
     }));
     assert_eq!(
         label_write(&tasks, &sandbox, "task-1", Some(MemoryScope::User)).await,

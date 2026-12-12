@@ -208,6 +208,10 @@
           "description": "Slack channel names a Task posts new messages to, or `any`; replies in its bound thread need none. Left out: any on a Trusted profile, none on a Sealed one.",
           "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
         },
+        "trustedSenders": {
+          "description": "Moatless logins whose linked writers a Task reads as instructions rather than `<untrusted>` data, or `any`. A Task trusts only the logins every policy it meets lists. Left out: every linked writer on a Trusted profile, none on a Sealed one.",
+          "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
+        },
         "artifacts": {
           "type": "object",
           "additionalProperties": false,
