@@ -83,7 +83,10 @@ fn a_new_task_runs_the_publishing_tasks_agent() {
         moatless_types::agent::AgentProfile::Codex
     );
     assert_eq!(task.model.as_deref(), Some("gpt-5"));
-    assert_eq!(task.workspace, WorkspaceTarget::Id("ws-2".to_string()));
+    assert_eq!(
+        task.workspace,
+        WorkspaceTarget::Id(moatless_types::workspace::WorkspaceId::new("ws-2"))
+    );
     assert_eq!(
         task.name.as_deref(),
         Some(&*format!("Bob's report{FORK_NAME_SUFFIX}"))

@@ -4,6 +4,7 @@ use moatless_ports::task::{NewTask, TaskOpenError, TaskOpened, TaskOpener};
 use moatless_types::loops::LoopContext;
 use moatless_types::task::RelatedTask;
 use moatless_types::task::Visibility;
+use moatless_types::workspace::WorkspaceId;
 
 use moatless_types::adapter::InboundMessage;
 
@@ -88,7 +89,7 @@ pub async fn create_task_from_loop(
     let run_as_user_id = Some(run_as.to_string());
     let outcome = task_creation
         .open(NewTask {
-            workspace_id: config.workspace_id.clone(),
+            workspace_id: WorkspaceId::new(config.workspace_id.as_str()),
             agent_profile: config.agent_profile,
             model: config.model.clone(),
             name: params.name,

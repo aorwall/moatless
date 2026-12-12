@@ -1,6 +1,7 @@
 //! The Task access of a Sandbox: its founding Task's stored access, else,
 //! until that Task is compiled, its Workspace's Sandbox profile.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -91,7 +92,10 @@ impl SandboxAccesses {
 
     /// The access of a task in `workspace_id`.
     async fn of_workspace(&self, workspace_id: &str) -> Result<TaskAccess, StoreError> {
-        let workspace = self.workspaces.resolve(workspace_id).await?;
+        let workspace = self
+            .workspaces
+            .resolve(&WorkspaceId::new(workspace_id))
+            .await?;
         Ok(self
             .profiles
             .task_access(workspace.and_then(|w| w.profile).as_deref()))

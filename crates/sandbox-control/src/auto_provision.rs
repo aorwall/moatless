@@ -5,6 +5,7 @@
 //! and adapter callers do not provision through this module; they call
 //! `state.sandbox`.
 
+use moatless_types::workspace::WorkspaceId;
 use std::collections::HashMap;
 
 use serde_json::json;
@@ -115,7 +116,8 @@ pub(crate) async fn build_provision_request(
     // propagates; a placement pointing at a row that is gone is a permanent
     // misconfiguration, reported below.
     // A Workspace that places none provisions a sandbox that clones nothing.
-    let placements = workspaces.placements(&shape.workspace_id).await?;
+    let workspace_id = WorkspaceId::new(shape.workspace_id.clone());
+    let placements = workspaces.placements(&workspace_id).await?;
     let primary = placements
         .first()
         .map(|primary| {
@@ -166,7 +168,7 @@ pub(crate) async fn build_provision_request(
     // Run-config source: the sandbox's workspace. The primary placement above
     // supplies the checkout's URL/branch/provider, which also feed the
     // `GIT_CLONE_URL` env.
-    let workspace = workspaces.resolve(&shape.workspace_id).await?;
+    let workspace = workspaces.resolve(&workspace_id).await?;
 
     let resolved = resolve_placements(&placements, sandbox_id, &shape.workspace_id);
     let repo_checkouts = build_repo_checkouts(
@@ -250,10 +252,7 @@ pub(crate) async fn build_provision_request(
         .run_as_user_id
         .as_deref()
         .and_then(|id| uuid::Uuid::parse_str(id).ok());
-    match workspaces
-        .plugin_deliveries(run_as, &shape.workspace_id)
-        .await
-    {
+    match workspaces.plugin_deliveries(run_as, &workspace_id).await {
         Ok(deliveries) => {
             if !deliveries.picked.is_empty() {
                 info!(
@@ -602,7 +601,7 @@ mod tests {
 
     fn workspace_declaring(env_vars: HashMap<String, String>) -> ResolvedWorkspace {
         ResolvedWorkspace {
-            id: "ws_1".to_string(),
+            id: moatless_types::workspace::WorkspaceId::new("ws_1"),
             name: "ws".to_string(),
             docker_image: None,
             docker_access: None,

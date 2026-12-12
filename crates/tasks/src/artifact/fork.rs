@@ -6,6 +6,7 @@
 
 use crate::record_access::{StoredLabel, persons_label};
 use moatless_types::access_control::Clearance;
+use moatless_types::workspace::WorkspaceId;
 use std::future::Future;
 use std::sync::Arc;
 
@@ -220,7 +221,7 @@ async fn publishing_task(tasks: &TaskCommands, task_id: &str) -> Result<Task, Ar
 /// profile and model of `publisher`.
 fn new_task(publisher: &Task, workspace_id: String, title: &str) -> CreateTask {
     CreateTask {
-        workspace: WorkspaceTarget::Id(workspace_id),
+        workspace: WorkspaceTarget::Id(WorkspaceId::new(workspace_id)),
         sandbox: None,
         agent_profile: publisher.agent_profile,
         model: publisher.model.clone(),

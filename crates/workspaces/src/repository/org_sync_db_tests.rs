@@ -265,10 +265,13 @@ async fn a_registered_repository_takes_its_declared_entry(pool: PgPool) {
         .collect();
     assert_eq!(ids, ["ws_ops"], "the entry stands in for the default");
     let resolved = crate::compose::workspace_resolver(pool, catalog)
-        .resolve(&format!("ws_repo_{}", ops.id))
+        .resolve(&moatless_types::workspace::WorkspaceId::new(format!(
+            "ws_repo_{}",
+            ops.id
+        )))
         .await
         .unwrap()
         .unwrap();
-    assert_eq!(resolved.id, "ws_ops");
+    assert_eq!(resolved.id.as_str(), "ws_ops");
     assert_eq!(resolved.profile.as_deref(), Some("cluster-reader"));
 }

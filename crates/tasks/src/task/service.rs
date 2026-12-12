@@ -31,6 +31,7 @@ use moatless_types::access_control::ensure_can_use_repository;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
 use moatless_types::agent::{AgentMode, AgentProfile, AgentProperties};
 use moatless_types::task::{CheckoutMode, Visibility};
+use moatless_types::workspace::WorkspaceId;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 use moatless_workspace_types::repository::RepositoryKind;
 
@@ -61,7 +62,7 @@ pub struct CreateTask {
 /// The Workspace a new Task runs in.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum WorkspaceTarget {
-    Id(String),
+    Id(WorkspaceId),
     /// The Workspace of this Task, read under the caller's scope.
     ParentOf(String),
 }
@@ -78,7 +79,7 @@ impl CreateTask {
             .map(str::trim)
             .filter(|w| !w.is_empty())
         {
-            Some(workspace_id) => WorkspaceTarget::Id(workspace_id.to_string()),
+            Some(workspace_id) => WorkspaceTarget::Id(WorkspaceId::new(workspace_id)),
             None => match &req.parent_task_id {
                 Some(parent) => WorkspaceTarget::ParentOf(parent.clone()),
                 None => return Err(TaskError::BadRequest("workspaceId is required".to_string())),
@@ -407,7 +408,7 @@ pub struct CreateTaskPorts<'a> {
 /// Workspace places none, and the Task then runs with no repository.
 pub(crate) async fn primary_repository_id(
     workspaces: &dyn WorkspaceResolver,
-    workspace_id: &str,
+    workspace_id: &WorkspaceId,
 ) -> Result<Option<String>, moatless_types::store::StoreError> {
     Ok(workspaces
         .placements(workspace_id)
@@ -541,14 +542,14 @@ pub async fn normalize(
     )
     .await?;
     let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req.workspace).await?;
-    let workspace = workspaces
+    workspaces
         .describe(scope_ctx, &workspace_id)
         .await?
         .ok_or_else(|| TaskError::NotFound(format!("workspace {workspace_id}")))?;
 
     // A Workspace that places no repository runs its Task in an empty
     // workspace directory, so there is nothing to check access to.
-    let repository_id = primary_repository_id(workspaces, &workspace.id).await?;
+    let repository_id = primary_repository_id(workspaces, &workspace_id).await?;
     let repo = match &repository_id {
         Some(repository_id) => Some(
             repositories
@@ -690,7 +691,7 @@ async fn resolve_workspace_id(
     tasks: &TaskCommands,
     scope_ctx: &ScopeContext,
     target: &WorkspaceTarget,
-) -> Result<String, TaskError> {
+) -> Result<WorkspaceId, TaskError> {
     let parent_task_id = match target {
         WorkspaceTarget::Id(workspace_id) => return Ok(workspace_id.clone()),
         WorkspaceTarget::ParentOf(parent_task_id) => parent_task_id,
@@ -699,7 +700,7 @@ async fn resolve_workspace_id(
         .find_by_id(parent_task_id, scope_ctx)
         .await?
         .ok_or_else(|| TaskError::NotFound(parent_task_id.clone()))?;
-    parent.workspace_id.ok_or_else(|| {
+    parent.workspace_id.map(WorkspaceId::new).ok_or_else(|| {
         TaskError::BadRequest(format!(
             "workspaceId is required: parent task {parent_task_id} runs in no workspace"
         ))
@@ -716,7 +717,7 @@ async fn inherited_run_as(
     workspaces: &dyn WorkspaceResolver,
     scope_ctx: &ScopeContext,
     parent_task_id: Option<&str>,
-    workspace_id: &str,
+    workspace_id: &WorkspaceId,
 ) -> Result<Option<String>, TaskError> {
     let Some(parent_task_id) = parent_task_id else {
         return Ok(None);
@@ -1221,7 +1222,7 @@ mod tests {
         let mut workspaces = MockWorkspaceResolver::new();
         workspaces.expect_resolve().returning(move |id| {
             Ok(Some(moatless_workspace_ports::ResolvedWorkspace {
-                id: id.to_string(),
+                id: id.clone(),
                 name: id.to_string(),
                 docker_image: None,
                 docker_access: None,
@@ -1251,7 +1252,7 @@ mod tests {
             &workspace_running_as(workspace_run_as),
             &ctx(caller, false),
             Some("task-parent"),
-            "ws-child",
+            &WorkspaceId::new("ws-child"),
         )
         .await
         .expect("inheritance reads succeed")
@@ -1290,11 +1291,11 @@ mod tests {
         let target = CreateTask::from_wire(create_request(Some("ws-a"), Some("task-parent")))
             .expect("the request parses")
             .workspace;
-        assert_eq!(target, WorkspaceTarget::Id("ws-a".to_string()));
+        assert_eq!(target, WorkspaceTarget::Id(WorkspaceId::new("ws-a")));
         let resolved = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &target)
             .await
             .expect("a named workspace needs no lookup");
-        assert_eq!(resolved, "ws-a");
+        assert_eq!(resolved.as_str(), "ws-a");
     }
 
     #[tokio::test]
@@ -1306,7 +1307,7 @@ mod tests {
         let resolved = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &target)
             .await
             .expect("the parent names the workspace");
-        assert_eq!(resolved, "ws-parent");
+        assert_eq!(resolved.as_str(), "ws-parent");
     }
 
     /// A repository places any number of Workspaces, so there is nothing to

@@ -1,4 +1,5 @@
 use super::*;
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Mutex;
 
 use crate::tag::dao::MockTagDao;
@@ -62,7 +63,7 @@ fn sample_request() -> NewTaskRequest {
         loop_id: None,
         task_id: None,
         provision: true,
-        workspace_id: WORKSPACE.into(),
+        workspace_id: WorkspaceId::new(WORKSPACE),
         sandbox_id: None,
         checkout_mode: None,
         template_id: None,
@@ -192,9 +193,9 @@ fn open_access() -> Arc<dyn AccessCompiler> {
 }
 
 /// A declared Workspace `id` with nothing set.
-fn resolved(id: &str) -> moatless_workspace_ports::ResolvedWorkspace {
+fn resolved(id: &WorkspaceId) -> moatless_workspace_ports::ResolvedWorkspace {
     moatless_workspace_ports::ResolvedWorkspace {
-        id: id.to_string(),
+        id: id.clone(),
         name: id.to_string(),
         docker_image: None,
         docker_access: None,

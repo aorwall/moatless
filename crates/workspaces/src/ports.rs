@@ -10,6 +10,7 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::store::StoreError;
+use moatless_types::workspace::{WorkspaceId, WorkspaceRef};
 use moatless_workspace_ports::{
     PluginDeliveries, PluginDelivery, RepoPlacement, RepositoryReader, ResolvedWorkspace,
     WorkspaceResolver,
@@ -79,7 +80,7 @@ impl WorkspaceProjection {
 fn project(catalog: &CatalogWorkspace) -> ResolvedWorkspace {
     let workspace = catalog.workspace.clone();
     ResolvedWorkspace {
-        id: workspace.id,
+        id: WorkspaceId::new(workspace.id),
         name: workspace.name,
         docker_image: workspace.docker_image,
         docker_access: workspace.docker_access,
@@ -97,14 +98,24 @@ fn project(catalog: &CatalogWorkspace) -> ResolvedWorkspace {
 
 #[async_trait]
 impl WorkspaceResolver for WorkspaceProjection {
-    async fn resolve(&self, workspace_id: &str) -> Result<Option<ResolvedWorkspace>, StoreError> {
-        Ok(self.workspaces.get(workspace_id).as_deref().map(project))
+    async fn resolve(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<ResolvedWorkspace>, StoreError> {
+        Ok(self
+            .workspaces
+            .get(workspace_id.as_str())
+            .as_deref()
+            .map(project))
     }
 
-    async fn placements(&self, workspace_id: &str) -> Result<Vec<RepoPlacement>, StoreError> {
+    async fn placements(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<RepoPlacement>, StoreError> {
         let placements = self
             .workspaces
-            .find_repos(workspace_id)
+            .find_repos(workspace_id.as_str())
             .await
             .map_err(|e| {
                 StoreError::with_source(
@@ -142,8 +153,9 @@ impl WorkspaceResolver for WorkspaceProjection {
     async fn plugin_deliveries(
         &self,
         user_id: Option<Uuid>,
-        workspace_id: &str,
+        workspace_id: &WorkspaceId,
     ) -> Result<PluginDeliveries, StoreError> {
+        let workspace_id = workspace_id.as_str();
         // Synced first: the sandbox prunes every skill these names omit, so a
         // stale snapshot deletes the skills upstream added since. Only plugins
         // a record here names; with no run-as identity there is no credential
@@ -174,43 +186,58 @@ impl WorkspaceResolver for WorkspaceProjection {
         })
     }
 
-    async fn names(&self, workspace_ids: &[String]) -> Result<HashMap<String, String>, StoreError> {
+    async fn names(
+        &self,
+        workspace_ids: &[WorkspaceId],
+    ) -> Result<HashMap<WorkspaceId, String>, StoreError> {
         if workspace_ids.is_empty() {
             return Ok(HashMap::new());
         }
+        let ids: Vec<String> = workspace_ids.iter().map(ToString::to_string).collect();
         let pairs = self
             .workspaces
-            .find_names_by_ids(workspace_ids)
+            .find_names_by_ids(&ids)
             .await
             .map_err(|e| StoreError::with_source("batch read workspace names", e))?;
-        Ok(pairs.into_iter().collect())
+        Ok(pairs
+            .into_iter()
+            .map(|(id, name)| (WorkspaceId::new(id), name))
+            .collect())
     }
 
     async fn describe(
         &self,
         ctx: &ScopeContext,
-        workspace_id: &str,
+        workspace_id: &WorkspaceId,
     ) -> Result<Option<Workspace>, StoreError> {
         self.workspaces
-            .find_by_id(workspace_id, ctx)
+            .find_by_id(workspace_id.as_str(), ctx)
             .await
             .map_err(|e| StoreError::with_source(format!("read workspace {workspace_id}"), e))
     }
 
-    async fn find_by_name(
+    async fn resolve_ref(
         &self,
         ctx: &ScopeContext,
-        name: &str,
-    ) -> Result<Vec<Workspace>, StoreError> {
-        let listed = self
+        workspace: &WorkspaceRef,
+    ) -> Result<Vec<WorkspaceId>, StoreError> {
+        let name = match workspace {
+            WorkspaceRef::Id(id) => {
+                return Ok(self
+                    .describe(ctx, id)
+                    .await?
+                    .map(|_| id.clone())
+                    .into_iter()
+                    .collect());
+            }
+            WorkspaceRef::Name(name) => name,
+        };
+        let visible = self
             .workspaces
             .list(ctx)
             .await
-            .map_err(|e| StoreError::with_source(format!("list workspaces named {name}"), e))?;
-        Ok(listed
-            .into_iter()
-            .filter(|w| w.name.eq_ignore_ascii_case(name))
-            .collect())
+            .map_err(|e| StoreError::with_source("list workspaces", e))?;
+        Ok(named(&visible, name))
     }
 
     async fn for_repository(&self, repository_id: &str) -> Result<Vec<Workspace>, StoreError> {
@@ -224,6 +251,19 @@ impl WorkspaceResolver for WorkspaceProjection {
                 )
             })
     }
+}
+
+/// The live Workspaces in `visible` that `name` names: the one declared under
+/// it, else every one whose display name it is, compared without case.
+fn named(visible: &[Workspace], name: &str) -> Vec<WorkspaceId> {
+    let live = || visible.iter().filter(|w| !w.deleted);
+    if let Some(declared) = live().find(|w| w.source_key.as_deref() == Some(name)) {
+        return vec![WorkspaceId::new(declared.id.as_str())];
+    }
+    live()
+        .filter(|w| w.name.eq_ignore_ascii_case(name))
+        .map(|w| WorkspaceId::new(w.id.as_str()))
+        .collect()
 }
 
 /// The `repositories` store, narrowed to what a peer band reads.
@@ -274,5 +314,60 @@ impl RepositoryReader for RepositoryProjection {
             .await
             .map_err(|e| StoreError::with_source("batch read repository names", e))?;
         Ok(pairs.into_iter().collect())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::test_support::make_workspace_row;
+
+    fn workspace(id: &str, name: &str, key: Option<&str>) -> Workspace {
+        let mut row = make_workspace_row(id, "u1");
+        row.name = name.to_string();
+        row.source_key = key.map(str::to_string);
+        row
+    }
+
+    #[test]
+    fn a_declared_key_resolves_to_its_id() {
+        let visible = [workspace(
+            "ws_prod-observability",
+            "Prod observability",
+            Some("prod-observability"),
+        )];
+        assert_eq!(
+            named(&visible, "prod-observability"),
+            [WorkspaceId::declared("prod-observability")]
+        );
+    }
+
+    #[test]
+    fn a_key_outranks_another_workspace_s_display_name() {
+        let visible = [
+            workspace("ws_repo_1", "infra", None),
+            workspace("ws_infra", "Infrastructure", Some("infra")),
+        ];
+        assert_eq!(named(&visible, "infra"), [WorkspaceId::declared("infra")]);
+    }
+
+    #[test]
+    fn a_display_name_matches_every_workspace_carrying_it() {
+        let visible = [
+            workspace("ws_repo_1", "Moatless", None),
+            workspace("ws_repo_2", "moatless", None),
+            workspace("ws_repo_3", "other", None),
+        ];
+        assert_eq!(
+            named(&visible, "moatless"),
+            [WorkspaceId::new("ws_repo_1"), WorkspaceId::new("ws_repo_2")]
+        );
+    }
+
+    #[test]
+    fn a_deleted_workspace_is_not_named() {
+        let mut gone = workspace("ws_old", "old", Some("old"));
+        gone.deleted = true;
+        assert!(named(&[gone], "old").is_empty());
     }
 }

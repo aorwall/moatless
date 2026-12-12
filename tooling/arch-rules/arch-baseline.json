@@ -168,5 +168,6 @@
   "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1",
   "wire-dto-construction::moatless_adapter_linear::issue_tracker::impl  for LinearIssueTracker builds LinearIssueCreateRequest",
   "wire-dto-construction::moatless_adapter_linear::issue_tracker::impl  for LinearIssueTracker builds LinearIssueUpdateRequest",
-  "wire-dto-construction::moatless_tasks::memory::service::writable_entry_or_create builds PutMemoryRequest"
+  "wire-dto-construction::moatless_tasks::memory::service::writable_entry_or_create builds PutMemoryRequest",
+  "workspace-id-prefix::moatless_cli::commands::tasks::resolve spells the workspace id prefix"
 ]

@@ -1,6 +1,7 @@
 //! The policy's entry point: the cached scope per Workspace and run-as user,
 //! and the log line.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -77,7 +78,7 @@ impl WorkspacePolicy {
         };
         let placements = self
             .workspaces
-            .placements(workspace_id)
+            .placements(&WorkspaceId::new(workspace_id))
             .await
             .map_err(|e| unreadable(e.to_string()))?;
         let grant = self

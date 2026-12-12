@@ -223,9 +223,12 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
 }
 
 /// A Workspace on `profile`, as the resolver answers it.
-fn workspace_on(id: &str, profile: Option<&str>) -> moatless_workspace_ports::ResolvedWorkspace {
+fn workspace_on(
+    id: &moatless_types::workspace::WorkspaceId,
+    profile: Option<&str>,
+) -> moatless_workspace_ports::ResolvedWorkspace {
     moatless_workspace_ports::ResolvedWorkspace {
-        id: id.to_string(),
+        id: id.clone(),
         name: id.to_string(),
         docker_image: None,
         docker_access: None,

@@ -30,7 +30,9 @@ use moatless_types::access_control::ScopeContext;
 use moatless_types::agent::Harness;
 use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, pull_request_key};
 use moatless_types::source_control::{PullRequestRef, SourceControlProviderKind};
+use moatless_types::store::StoreError;
 use moatless_types::task::Visibility;
+use moatless_types::workspace::{WorkspaceId, WorkspaceRef};
 use moatless_workspace_ports::WorkspaceResolver as _;
 use std::sync::Arc;
 
@@ -262,28 +264,32 @@ impl AppStateCommands {
 
     /// The id of the Workspace a request names, as `viewer` sees it. A
     /// requester cannot see the Workspace it asks for, so the CLI sends what it
-    /// was given, usually the name; task creation takes only an id.
+    /// was given: an id, a declared key or a display name, tried in that order.
     async fn requested_workspace_id(
         &self,
         viewer: &ScopeContext,
         approving: &Approving,
-    ) -> Result<String, CommandRefusal> {
+    ) -> Result<WorkspaceId, CommandRefusal> {
         let named = approving.workspace.as_str();
-        if named.starts_with("ws_") {
-            return Ok(named.to_string());
-        }
-        let found = self
-            .0
-            .workspace_resolver
-            .find_by_name(viewer, named)
-            .await
-            .map_err(|error| {
-                tracing::warn!(%error, workspace = named, "Failed to look up a requested workspace");
-                CommandRefusal::Failed {
-                    message: "The request could not be answered.".to_string(),
-                }
-            })?;
-        the_one_named(named, found.into_iter().map(|w| w.id).collect())
+        let resolver = &self.0.workspace_resolver;
+        let looked_up = async {
+            let by_id = resolver
+                .resolve_ref(viewer, &WorkspaceRef::Id(WorkspaceId::new(named)))
+                .await?;
+            if !by_id.is_empty() {
+                return Ok(by_id);
+            }
+            resolver
+                .resolve_ref(viewer, &WorkspaceRef::Name(named.to_string()))
+                .await
+        };
+        let found = looked_up.await.map_err(|error: StoreError| {
+            tracing::warn!(%error, workspace = named, "Failed to look up a requested workspace");
+            CommandRefusal::Failed {
+                message: "The request could not be answered.".to_string(),
+            }
+        })?;
+        the_one_named(named, found)
     }
 
     /// Whether this turn's Message is already persisted (the frame is a
@@ -376,7 +382,7 @@ impl ThreadCommandSink for AppStateCommands {
         };
 
         let request = task_service::CreateTask {
-            workspace: task_service::WorkspaceTarget::Id(thread.workspace_id),
+            workspace: task_service::WorkspaceTarget::Id(WorkspaceId::new(thread.workspace_id)),
             sandbox: None,
             agent_profile,
             // Created unnamed: the agent names it on its first turn, and the
@@ -1462,7 +1468,10 @@ pub(super) fn create_refusal(task_id: &str, error: TaskError) -> CommandRefusal 
 
 /// The only id in `ids`, the Workspaces named `named`; refused when there is
 /// none or more than one.
-pub(super) fn the_one_named(named: &str, mut ids: Vec<String>) -> Result<String, CommandRefusal> {
+pub(super) fn the_one_named(
+    named: &str,
+    mut ids: Vec<WorkspaceId>,
+) -> Result<WorkspaceId, CommandRefusal> {
     match ids.len() {
         1 => Ok(ids.remove(0)),
         0 => Err(CommandRefusal::Rejected {

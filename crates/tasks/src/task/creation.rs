@@ -33,6 +33,7 @@ use moatless_core::events::EventPublisher;
 use moatless_types::agent::{AgentMode, AgentProfile};
 use moatless_types::task::RelatedTask;
 use moatless_types::task::Visibility;
+use moatless_types::workspace::WorkspaceId;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 use moatless_workspaces::repository::models::Repository;
 
@@ -71,7 +72,7 @@ pub struct NewTaskRequest {
     pub loop_id: Option<String>,
     /// The Workspace the Task runs in. Every Task has one — a caller that names
     /// none is resolved to one, or refused, before it reaches here.
-    pub workspace_id: String,
+    pub workspace_id: WorkspaceId,
     pub sandbox_id: Option<String>,
     pub checkout_mode: Option<moatless_types::task::CheckoutMode>,
     pub template_id: Option<String>,
@@ -382,7 +383,7 @@ impl TaskCreationService {
             close_after_settled_days: req.close_after_settled_days,
             settle_after_hours: req.settle_after_hours,
             loop_id: req.loop_id.clone(),
-            workspace_id: Some(req.workspace_id.clone()),
+            workspace_id: Some(req.workspace_id.to_string()),
             sandbox_id: req.sandbox_id.clone(),
             checkout_mode: persisted_checkout_mode,
             skills: req.skills.clone(),
@@ -433,7 +434,7 @@ impl TaskCreationService {
             .access
             .compile(&AccessSubject {
                 task_id: task_id.clone(),
-                workspace_id: req.workspace_id.clone(),
+                workspace_id: req.workspace_id.to_string(),
                 owner_user_id: row.owner_user_id.clone(),
                 run_as_user_id: row.run_as_user_id.clone(),
                 loop_id: row.loop_id.clone(),

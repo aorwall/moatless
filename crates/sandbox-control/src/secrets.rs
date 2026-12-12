@@ -1,5 +1,6 @@
 //! Task credential resolution for sandbox runtime consumers.
 
+use moatless_types::workspace::WorkspaceId;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -309,7 +310,7 @@ pub async fn resolve_workspace_env_vars(
     let (Some(workspaces), Some(workspace_id)) = (workspaces, workspace_id) else {
         return HashMap::new();
     };
-    let resolved = match workspaces.resolve(workspace_id).await {
+    let resolved = match workspaces.resolve(&WorkspaceId::new(workspace_id)).await {
         Ok(workspace) => workspace.and_then(|workspace| workspace.env_vars),
         Err(e) => {
             warn!(error = %e, workspace_id, "Failed to read the workspace env vars");
@@ -377,7 +378,7 @@ async fn run_as_identity(
     let (Some(workspaces), Some(workspace_id)) = (workspaces, workspace_id) else {
         return owner;
     };
-    let run_as = match workspaces.resolve(workspace_id).await {
+    let run_as = match workspaces.resolve(&WorkspaceId::new(workspace_id)).await {
         Ok(workspace) => workspace.and_then(|workspace| workspace.run_as_user_id),
         Err(e) => {
             warn!(error = %e, workspace_id, "Failed to read the workspace run-as identity");
@@ -687,7 +688,7 @@ mod tests {
         let mut resolver = moatless_workspace_ports::MockWorkspaceResolver::new();
         resolver.expect_resolve().returning(move |id| {
             Ok(Some(moatless_workspace_ports::ResolvedWorkspace {
-                id: id.to_string(),
+                id: id.clone(),
                 name: "ws".to_string(),
                 docker_image: None,
                 docker_access: None,

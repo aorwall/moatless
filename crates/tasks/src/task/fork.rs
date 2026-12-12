@@ -8,6 +8,7 @@
 //! app-server call only a pod can make, and a same-Sandbox fork copies no
 //! archive.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use moatless_api_schemas::task::ForkTaskRequest;
@@ -519,7 +520,7 @@ impl TaskForkService {
             request.message.as_deref(),
         );
         let create = CreateTask {
-            workspace: WorkspaceTarget::Id(workspace_id),
+            workspace: WorkspaceTarget::Id(WorkspaceId::new(workspace_id)),
             sandbox: joined_sandbox,
             agent_profile,
             name,

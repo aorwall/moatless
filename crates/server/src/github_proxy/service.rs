@@ -1,5 +1,6 @@
 //! Deciding which GitHub host a proxied request reaches, and with whose token.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use moatless_access::{Operation, SourceControlProxy};
@@ -390,7 +391,7 @@ impl GitHubProxy {
     ) -> Result<Option<Repository>, GitHubProxyError> {
         Ok(self
             .workspaces
-            .placements(&scope.workspace)
+            .placements(&WorkspaceId::new(scope.workspace.as_str()))
             .await
             .map_err(|e| {
                 warn!(error = %e, workspace_id = %scope.workspace, "Failed to read the workspace placements");

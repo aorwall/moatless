@@ -4,6 +4,7 @@
 //! sandbox fetches it separately and appends the backend-supplied string
 //! verbatim.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use tracing::warn;
@@ -352,7 +353,7 @@ pub async fn build_for_task(
 ) -> String {
     let workspace = match (task, workspaces) {
         (Some(t), Some(ws)) => match t.workspace_id.as_deref() {
-            Some(ws_id) => ws.resolve(ws_id).await.ok().flatten(),
+            Some(ws_id) => ws.resolve(&WorkspaceId::new(ws_id)).await.ok().flatten(),
             None => None,
         },
         _ => None,

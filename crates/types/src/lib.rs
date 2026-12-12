@@ -46,6 +46,7 @@ mod string_enum;
 pub mod task;
 pub mod untrusted;
 pub mod user;
+pub mod workspace;
 
 pub mod activity;
 pub mod codex;

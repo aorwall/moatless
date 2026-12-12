@@ -1,6 +1,7 @@
 //! Deciding which upstream a proxied git request reaches, and with whose
 //! credential.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use moatless_access::{Operation, Place, SourceControlProxy, TaskAccess};
@@ -340,7 +341,7 @@ impl GitProxy {
         let caller = self.authenticate(task_token).await?;
         let placed = self
             .workspaces
-            .placements(&caller.workspace)
+            .placements(&WorkspaceId::new(caller.workspace.as_str()))
             .await
             .map_err(|e| {
                 warn!(error = %e, workspace_id = %caller.workspace, "Failed to read the workspace placements");
@@ -550,7 +551,7 @@ impl GitProxy {
         };
         let placed = self
             .workspaces
-            .placements(workspace_id)
+            .placements(&WorkspaceId::new(workspace_id))
             .await
             .is_ok_and(|placements| {
                 placements
@@ -826,10 +827,13 @@ async fn host_placed(
     workspace_id: &str,
     repo: &SourceControlRepo,
 ) -> Result<bool, GitProxyError> {
-    let placements = workspaces.placements(workspace_id).await.map_err(|e| {
-        warn!(error = %e, workspace_id, "Failed to read the workspace placements");
-        GitProxyError::Upstream("Failed to read the workspace".to_string())
-    })?;
+    let placements = workspaces
+        .placements(&WorkspaceId::new(workspace_id))
+        .await
+        .map_err(|e| {
+            warn!(error = %e, workspace_id, "Failed to read the workspace placements");
+            GitProxyError::Upstream("Failed to read the workspace".to_string())
+        })?;
     Ok(placements
         .iter()
         .filter_map(|p| git_host_repo(p.repository.as_ref()?))

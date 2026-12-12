@@ -1,5 +1,6 @@
 //! The plugin archives a sandbox unpacks in place of cloning its plugins.
 
+use moatless_types::workspace::WorkspaceId;
 use std::pin::Pin;
 
 use futures::{Stream, StreamExt};
@@ -80,7 +81,7 @@ pub(super) async fn fetch_plugin(
         .and_then(|id| uuid::Uuid::parse_str(id).ok());
     let deliveries = handlers
         .workspace_resolver
-        .plugin_deliveries(run_as, workspace_id)
+        .plugin_deliveries(run_as, &WorkspaceId::new(workspace_id))
         .await
         .map_err(|e| {
             warn!(task_id, error = %e, "Failed to resolve the task's plugins");

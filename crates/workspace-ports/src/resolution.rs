@@ -1,6 +1,7 @@
 use async_trait::async_trait;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::store::StoreError;
+use moatless_types::workspace::{WorkspaceId, WorkspaceRef};
 use moatless_workspace_types::plugin::PluginDelivery;
 use moatless_workspace_types::repository::Repository;
 use moatless_workspace_types::workspace::LanguageServer;
@@ -25,7 +26,7 @@ pub struct PluginDeliveries {
 /// access-control, and timestamp columns stay behind the seam.
 #[derive(Debug, Clone)]
 pub struct ResolvedWorkspace {
-    pub id: String,
+    pub id: WorkspaceId,
     pub name: String,
     pub docker_image: Option<String>,
     pub docker_access: Option<bool>,
@@ -72,10 +73,16 @@ pub trait WorkspaceResolver: Send + Sync {
     /// The Workspace's run configuration, or `None` when no such Workspace
     /// exists. Resolves across owners: the caller's authorization decided the
     /// Workspace may be run before it got here.
-    async fn resolve(&self, workspace_id: &str) -> Result<Option<ResolvedWorkspace>, StoreError>;
+    async fn resolve(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Option<ResolvedWorkspace>, StoreError>;
 
     /// Every repository the Workspace places, primary first.
-    async fn placements(&self, workspace_id: &str) -> Result<Vec<RepoPlacement>, StoreError>;
+    async fn placements(
+        &self,
+        workspace_id: &WorkspaceId,
+    ) -> Result<Vec<RepoPlacement>, StoreError>;
 
     /// The effective plugins for an identity working in a Workspace, each with
     /// the skills to keep. `user_id: None` is nobody in particular and yields
@@ -83,12 +90,15 @@ pub trait WorkspaceResolver: Send + Sync {
     async fn plugin_deliveries(
         &self,
         user_id: Option<Uuid>,
-        workspace_id: &str,
+        workspace_id: &WorkspaceId,
     ) -> Result<PluginDeliveries, StoreError>;
 
     /// Display name per Workspace id. Ids with no Workspace are absent from the
     /// map. Resolves across owners, like the rest of this port.
-    async fn names(&self, workspace_ids: &[String]) -> Result<HashMap<String, String>, StoreError>;
+    async fn names(
+        &self,
+        workspace_ids: &[WorkspaceId],
+    ) -> Result<HashMap<WorkspaceId, String>, StoreError>;
 
     /// The Workspace `ctx` may see, or `None` when there is none to show.
     ///
@@ -97,17 +107,19 @@ pub trait WorkspaceResolver: Send + Sync {
     async fn describe(
         &self,
         ctx: &ScopeContext,
-        workspace_id: &str,
+        workspace_id: &WorkspaceId,
     ) -> Result<Option<Workspace>, StoreError>;
 
-    /// The Workspaces `ctx` may see whose name is `name`, ignoring case.
-    /// Scoped like [`Self::describe`]; more than one means the name is
-    /// ambiguous to this caller.
-    async fn find_by_name(
+    /// The Workspaces `ctx` may see that `workspace` names; more than one
+    /// means the name is ambiguous to this caller.
+    ///
+    /// A `Name` matches a declared key, else every display name equal to it
+    /// without case. Scoped like [`Self::describe`].
+    async fn resolve_ref(
         &self,
         ctx: &ScopeContext,
-        name: &str,
-    ) -> Result<Vec<Workspace>, StoreError>;
+        workspace: &WorkspaceRef,
+    ) -> Result<Vec<WorkspaceId>, StoreError>;
 
     /// The live Workspaces placing this repository, primary placement first
     /// then oldest first. Deleted Workspaces are absent, and the result is not

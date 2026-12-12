@@ -9,10 +9,11 @@ use std::sync::{Arc, RwLock};
 
 use async_trait::async_trait;
 use moatless_core::db::DbPool;
-use moatless_core::declared_workspaces::{DeclaredWorkspaces, default_workspace_id, workspace_id};
+use moatless_core::declared_workspaces::DeclaredWorkspaces;
 use moatless_types::access_control::{Scope, ScopeContext, ScopedResource};
 use moatless_types::store::StoreError;
 use moatless_types::user::UserRef;
+use moatless_types::workspace::WorkspaceId;
 use moatless_workspace_types::config::WorkspaceConfig;
 use tracing::{info, warn};
 
@@ -377,9 +378,10 @@ fn build(
                     && let Some(repo) = workspace.repos.first()
                 {
                     replaced.insert(repo.repository_id.clone());
-                    snapshot
-                        .renamed
-                        .insert(default_workspace_id(&repo.repository_id), id);
+                    snapshot.renamed.insert(
+                        WorkspaceId::default_for(&repo.repository_id).into_string(),
+                        id,
+                    );
                 }
                 entries.push(workspace);
             }
@@ -404,7 +406,7 @@ fn build(
 }
 
 fn default_workspace(declared: &DeclaredWorkspaces, repository: &Repository) -> CatalogWorkspace {
-    let id = default_workspace_id(&repository.id);
+    let id = WorkspaceId::default_for(&repository.id).into_string();
     let config = declared
         .defaults
         .entry(DEFAULT_KEY.to_string(), repository.name.clone());
@@ -427,7 +429,7 @@ fn resolve_entry(
     by_url: &HashMap<String, Vec<&Repository>>,
     users: &HashMap<String, Option<String>>,
 ) -> Result<CatalogWorkspace, String> {
-    let id = workspace_id(&entry.key);
+    let id = WorkspaceId::declared(&entry.key).into_string();
     let user = |field: &str, user: &Option<UserRef>| -> Result<Option<String>, String> {
         let Some(user) = user else {
             return Ok(None);

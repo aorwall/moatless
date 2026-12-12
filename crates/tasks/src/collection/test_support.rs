@@ -18,7 +18,8 @@ pub(crate) fn records(store: MockRecordDao) -> Records {
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces.expect_describe().returning(|_, id| {
         Ok(Some(moatless_workspaces::test_support::make_workspace_row(
-            id, "user-1",
+            id.as_str(),
+            "user-1",
         )))
     });
     Records::new(

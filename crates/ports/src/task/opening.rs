@@ -3,6 +3,7 @@ use moatless_types::agent::AgentProfile;
 use moatless_types::store::StoreError;
 use moatless_types::task::RelatedTask;
 use moatless_types::task::Visibility;
+use moatless_types::workspace::WorkspaceId;
 
 /// A Task a Loop asks the task band to open.
 ///
@@ -13,7 +14,7 @@ use moatless_types::task::Visibility;
 pub struct NewTask {
     /// The Workspace the Loop names. Its primary placement is the repository
     /// the Task runs against.
-    pub workspace_id: String,
+    pub workspace_id: WorkspaceId,
     pub agent_profile: AgentProfile,
     /// The model the spawned Task runs on. `None` keeps the platform default.
     pub model: Option<String>,

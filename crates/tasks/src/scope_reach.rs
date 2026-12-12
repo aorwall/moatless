@@ -4,6 +4,7 @@
 use moatless_types::access_control::{ScopeContext, ScopedResource};
 use moatless_types::memory::MemoryScope;
 use moatless_types::store::StoreError;
+use moatless_types::workspace::WorkspaceId;
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 
 use crate::task::models::Task;
@@ -121,7 +122,7 @@ pub async fn check_scope_write(
         MemoryScope::Global => ctx.is_admin,
         MemoryScope::Workspace => owners
             .workspaces
-            .describe(ctx, &scope.id)
+            .describe(ctx, &WorkspaceId::new(scope.id.as_str()))
             .await?
             .is_some_and(|w| ctx.can_write(&ScopedResource::new(w.scope, w.owner_user_id), None)),
         MemoryScope::Repository => owners
@@ -183,7 +184,11 @@ pub async fn can_read_scope(
     Ok(match scope.scope {
         MemoryScope::Task | MemoryScope::Loop => reads_task,
         MemoryScope::User => ctx.is_admin || ctx.user_id == scope.id,
-        MemoryScope::Workspace => owners.workspaces.describe(ctx, &scope.id).await?.is_some(),
+        MemoryScope::Workspace => owners
+            .workspaces
+            .describe(ctx, &WorkspaceId::new(scope.id.as_str()))
+            .await?
+            .is_some(),
         MemoryScope::Repository => owners
             .repositories
             .describe(ctx, &scope.id)

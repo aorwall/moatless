@@ -313,7 +313,7 @@ mod tests {
 
     fn new_task(room: Option<RoomSpec>) -> NewTask {
         NewTask {
-            workspace_id: "ws-1".into(),
+            workspace_id: moatless_types::workspace::WorkspaceId::new("ws-1"),
             agent_profile: AgentProfile::ClaudeCode,
             model: None,
             name: Some("SP-1234".into()),

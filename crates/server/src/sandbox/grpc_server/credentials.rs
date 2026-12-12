@@ -1,5 +1,6 @@
 //! The credentials a sandbox is issued.
 
+use moatless_types::workspace::WorkspaceId;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::sync::Arc;
 
@@ -103,7 +104,11 @@ async fn network_secrets(
         return Vec::new();
     }
     let granted = match workspace_id {
-        Some(id) => match handlers.workspace_resolver.resolve(id).await {
+        Some(id) => match handlers
+            .workspace_resolver
+            .resolve(&WorkspaceId::new(id))
+            .await
+        {
             Ok(workspace) => workspace.and_then(|w| w.profile),
             Err(error) => {
                 warn!(%error, workspace_id = id, "Failed to read the workspace's granted profile");
@@ -184,7 +189,7 @@ async fn primary_repository(
     workspace_id: &str,
 ) -> Option<SourceControlRepo> {
     let placements = workspaces
-        .placements(workspace_id)
+        .placements(&WorkspaceId::new(workspace_id))
         .await
         .map_err(|error| {
             warn!(%error, workspace_id, "Failed to read the workspace placements for the commit author");
@@ -206,10 +211,13 @@ async fn runs_in_sealed_zone(
     if !profiles.zones().any(|(_, zone)| zone.sealed) {
         return Ok(false);
     }
-    let workspace = workspaces.resolve(workspace_id).await.map_err(|error| {
-        warn!(%error, workspace_id, "Failed to read the workspace's granted profile");
-        Status::internal("Failed to resolve the workspace's granted profile")
-    })?;
+    let workspace = workspaces
+        .resolve(&WorkspaceId::new(workspace_id))
+        .await
+        .map_err(|error| {
+            warn!(%error, workspace_id, "Failed to read the workspace's granted profile");
+            Status::internal("Failed to resolve the workspace's granted profile")
+        })?;
     Ok(workspace
         .and_then(|w| w.profile)
         .is_some_and(|profile| profiles.zone(&profile).is_some_and(|zone| zone.sealed)))
@@ -509,7 +517,7 @@ mod tests {
         let mut resolver = MockWorkspaceResolver::new();
         resolver.expect_resolve().returning(move |id| {
             Ok(Some(ResolvedWorkspace {
-                id: id.to_string(),
+                id: id.clone(),
                 name: "ws".to_string(),
                 docker_image: None,
                 docker_access: None,

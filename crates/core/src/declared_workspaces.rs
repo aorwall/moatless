@@ -17,25 +17,11 @@ use crate::sandbox_profiles::SandboxProfiles;
 use crate::secret_keys::{is_sandbox_floor_key, looks_like_secret_key};
 use crate::workspace_sync::valid_slug_part;
 
-/// The prefix of a repository's derived default Workspace's id, before the
-/// repository id.
-pub const DEFAULT_WORKSPACE_ID_PREFIX: &str = "ws_repo_";
-
 /// The deployment's declared Workspaces.
 #[derive(Debug, Clone, Default)]
 pub struct DeclaredWorkspaces {
     pub defaults: WorkspaceDefaults,
     pub entries: Vec<WorkspaceConfig>,
-}
-
-/// The id of the Workspace declared under `key`.
-pub fn workspace_id(key: &str) -> String {
-    format!("ws_{key}")
-}
-
-/// The id of the default Workspace derived from `repository_id`.
-pub fn default_workspace_id(repository_id: &str) -> String {
-    format!("{DEFAULT_WORKSPACE_ID_PREFIX}{repository_id}")
 }
 
 /// Parse and validate the two env values; unset or blank declares nothing.

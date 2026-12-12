@@ -6,6 +6,7 @@
 //! means eight independent lookups against eight ports, shared by both the
 //! single-task path (`enrich_task`) and the list path's batch resolvers.
 
+use moatless_types::workspace::WorkspaceId;
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -88,15 +89,17 @@ impl TaskPresenter {
         // Same reasoning as `repo_name` above — labelling the workspace the caller
         // already has access to via the task.
         let workspace_name = match &row.workspace_id {
-            Some(wid) => self
-                .workspaces
-                .names(std::slice::from_ref(wid))
-                .await
-                .unwrap_or_else(|e| {
-                    tracing::warn!(error = %e, workspace_id = %wid, "Failed to resolve workspace name");
-                    HashMap::new()
-                })
-                .remove(wid),
+            Some(wid) => {
+                let wid = WorkspaceId::new(wid.as_str());
+                self.workspaces
+                    .names(std::slice::from_ref(&wid))
+                    .await
+                    .unwrap_or_else(|e| {
+                        tracing::warn!(error = %e, workspace_id = %wid, "Failed to resolve workspace name");
+                        HashMap::new()
+                    })
+                    .remove(&wid)
+            }
             None => None,
         };
 
@@ -224,8 +227,12 @@ impl TaskPresenter {
         if workspace_ids.is_empty() {
             return HashMap::new();
         }
-        match self.workspaces.names(workspace_ids).await {
-            Ok(names) => names,
+        let ids: Vec<WorkspaceId> = workspace_ids.iter().map(WorkspaceId::new).collect();
+        match self.workspaces.names(&ids).await {
+            Ok(names) => names
+                .into_iter()
+                .map(|(id, name)| (id.into_string(), name))
+                .collect(),
             Err(e) => {
                 tracing::warn!(error = %e, "Failed to batch resolve workspace names");
                 HashMap::new()

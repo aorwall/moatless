@@ -58,6 +58,7 @@ pub mod vendor_type_export;
 pub mod wildcard_projection;
 pub mod wire_dto_construction;
 pub mod workspace;
+pub mod workspace_id_prefix;
 
 mod runner;
 mod violation;

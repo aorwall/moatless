@@ -3,6 +3,7 @@
 //! Repository seams stay behind the lifecycle module. Runtime adapters receive
 //! this bundled dependency and ask it for a fresh provision request.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use crate::auto_provision::{
@@ -76,7 +77,7 @@ impl ProvisionDeps {
             .ok_or_else(|| RuntimeError::Rejected(format!("sandbox {sandbox_id} not found")))?;
         let workspace = self
             .workspaces
-            .resolve(&shape.workspace_id)
+            .resolve(&WorkspaceId::new(shape.workspace_id.clone()))
             .await
             .map_err(|e| RuntimeError::Infrastructure(format!("read workspace run config: {e}")))?;
         let base = workspace.as_ref().map_or_else(
@@ -112,7 +113,7 @@ impl ProvisionDeps {
         task_id: &str,
         default_image: &str,
     ) -> Result<String, RuntimeError> {
-        let workspace_id = self.intent(task_id).await?.workspace_id;
+        let workspace_id = WorkspaceId::new(self.intent(task_id).await?.workspace_id);
         let image = self
             .workspaces
             .resolve(&workspace_id)

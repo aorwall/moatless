@@ -11,16 +11,17 @@ use moatless_tasks::task::error::TaskError;
 use moatless_tasks::task::models::{Task, TaskStatus};
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_types::access_control::ScopeContext;
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 /// A request names its Workspace as the requester typed it, usually the name,
 /// while task creation takes only an id.
 #[test]
 fn a_requested_workspace_resolves_to_the_one_id_its_name_matches() {
-    let ids = |list: &[&str]| list.iter().map(ToString::to_string).collect();
+    let ids = |list: &[&str]| list.iter().copied().map(WorkspaceId::new).collect();
 
     let one = the_one_named("prod-observability", ids(&["ws_prod-observability"]));
-    assert_eq!(one.unwrap(), "ws_prod-observability");
+    assert_eq!(one.unwrap(), WorkspaceId::declared("prod-observability"));
 
     for found in [ids(&[]), ids(&["ws_a", "ws_b"])] {
         let refused = the_one_named("prod-observability", found).unwrap_err();

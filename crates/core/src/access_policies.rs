@@ -367,7 +367,7 @@ impl AccessPolicies {
         let declared = workspaces
             .entries
             .iter()
-            .find(|w| crate::declared_workspaces::workspace_id(&w.key) == id);
+            .find(|w| moatless_types::workspace::WorkspaceId::declared(&w.key).as_str() == id);
         match declared {
             Some(entry) => self.workspace_policy(entry, false),
             None => workspaces

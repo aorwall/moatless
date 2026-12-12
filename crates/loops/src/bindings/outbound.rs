@@ -1,5 +1,6 @@
 //! Outbound adapter notifications — event-driven replies and explicit sends.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use tracing::warn;
@@ -309,7 +310,11 @@ impl OutboundSender {
 
         let mut workspace_name = None;
         if let Some(workspace_id) = task.as_ref().and_then(|t| t.workspace_id.as_deref()) {
-            match self.workspaces.resolve(workspace_id).await {
+            match self
+                .workspaces
+                .resolve(&WorkspaceId::new(workspace_id))
+                .await
+            {
                 Ok(Some(w)) => workspace_name = Some(w.name),
                 Ok(None) => {}
                 Err(e) => {

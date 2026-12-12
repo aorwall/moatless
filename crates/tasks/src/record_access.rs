@@ -1,5 +1,6 @@
 //! The label each record stores for whoever wrote it.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use moatless_core::db::DbPool;
@@ -172,7 +173,11 @@ impl WorkspaceIsolation {
         let Some(workspace_id) = workspace_id else {
             return Isolation::Unknown;
         };
-        match self.workspaces.resolve(workspace_id).await {
+        match self
+            .workspaces
+            .resolve(&WorkspaceId::new(workspace_id))
+            .await
+        {
             Ok(Some(workspace)) => moatless_core::clearance::isolation_of(
                 &self.profiles.task_access(workspace.profile.as_deref()),
             ),

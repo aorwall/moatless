@@ -1,6 +1,7 @@
 //! Compiles each new Task's Task access from Helm's policies and what the
 //! Task names: its Workspace, owner, run-as identity, Loop and parent.
 
+use moatless_types::workspace::WorkspaceId;
 use std::sync::Arc;
 
 use async_trait::async_trait;
@@ -78,7 +79,10 @@ impl PolicyCompiler {
 impl AccessCompiler for PolicyCompiler {
     async fn compile(&self, subject: &AccessSubject) -> Result<Compiled, AccessCompileError> {
         let policies = self.policies();
-        let workspace = self.workspaces.resolve(&subject.workspace_id).await?;
+        let workspace = self
+            .workspaces
+            .resolve(&WorkspaceId::new(subject.workspace_id.as_str()))
+            .await?;
         let mut sources = vec![Source::ceiling(policies.policies().ceiling())];
         let workspace_policy =
             policies.workspace_policy_of(&self.config.declared_workspaces, &subject.workspace_id);

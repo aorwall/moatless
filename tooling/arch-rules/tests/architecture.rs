@@ -183,7 +183,8 @@ enforce!(
     admin_fence,
     token_owner,
     route_coverage,
-    sandbox_id_fallback
+    sandbox_id_fallback,
+    workspace_id_prefix
 );
 
 #[test]

@@ -45,7 +45,7 @@ fn shape() -> SandboxShape {
 
 fn workspace(resources: Option<ResourceConfig>) -> ResolvedWorkspace {
     ResolvedWorkspace {
-        id: "ws_repo-x".to_string(),
+        id: moatless_types::workspace::WorkspaceId::new("ws_repo-x"),
         name: "repo-x".to_string(),
         docker_image: None,
         docker_access: None,

@@ -60,7 +60,7 @@ fn memories_over(store: MockMemoryDao, shared: Scope) -> Memories {
     });
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces.expect_describe().returning(move |_, id| {
-        let mut workspace = make_workspace_row(id, "user-1");
+        let mut workspace = make_workspace_row(id.as_str(), "user-1");
         workspace.scope = shared;
         workspace.owner_user_id = owner.clone();
         Ok(Some(workspace))

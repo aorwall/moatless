@@ -37,7 +37,7 @@ async fn seed_local_repository(pool: &PgPool, repository_id: &str) {
 
 fn loop_task(workspace_id: &str) -> NewTask {
     NewTask {
-        workspace_id: workspace_id.to_string(),
+        workspace_id: moatless_types::workspace::WorkspaceId::new(workspace_id),
         agent_profile: AgentProfile::ClaudeCode,
         model: None,
         name: Some("loop task".to_string()),
