@@ -1,0 +1,6 @@
+# Without Traefik IngressRoutes the Ingress routes Slack's interactivity
+# Request URL straight to the backend, which checks its signature.
+# expect: path: /api/v1/adapters/slack/interactions
+proxy:
+  traefikIngressRoute:
+    enabled: false

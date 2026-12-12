@@ -31,6 +31,7 @@ use moatless_loops::bindings;
         bindings::handlers::add_message_reaction,
         bindings::handlers::remove_message_reaction,
         slack::handlers::slack_webhook,
+        crate::action_slack::slack_interactions,
         github_pr::handlers::github_webhook,
         forgejo::forgejo_webhook,
         github_pr::api_routes::create_pr,
@@ -68,6 +69,7 @@ pub fn adapter_router(state: AppState) -> (axum::Router, utoipa::openapi::OpenAp
         .routes(routes!(bindings::handlers::add_message_reaction))
         .routes(routes!(bindings::handlers::remove_message_reaction))
         .routes(routes!(slack::handlers::slack_webhook))
+        .routes(routes!(crate::action_slack::slack_interactions))
         .routes(routes!(github_pr::handlers::github_webhook))
         .routes(routes!(forgejo::forgejo_webhook))
         .routes(routes!(github_pr::api_routes::create_pr))

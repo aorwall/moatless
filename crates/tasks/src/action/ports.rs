@@ -1,11 +1,13 @@
 //! Declares the capabilities Actions consume from other crates: running an
-//! executor, and telling which Loop opened a Task.
+//! executor, telling which Loop opened a Task, and showing a request to its
+//! approvers outside the Task.
 
 use async_trait::async_trait;
+use moatless_types::action_notice::{ActionNotice, PostedNotice};
 use moatless_types::store::StoreError;
 use serde_json::Value;
 
-use super::spec::{ExecutorSpec, LoopRef};
+use super::spec::{ExecutorSpec, LoopRef, SlackApprovals};
 
 /// What an executor answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -49,4 +51,30 @@ pub trait LoopProvenance: Send + Sync {
     /// and `LOOP.md` directory. `false` for a repository this deployment
     /// does not know.
     async fn is(&self, loop_id: &str, named: &LoopRef) -> Result<bool, StoreError>;
+}
+
+/// Why a notice could not be posted or updated. The request stands either way.
+#[derive(Debug, thiserror::Error)]
+#[error("{message}")]
+pub struct NotifyError {
+    pub message: String,
+}
+
+/// Shows Action requests where their approvers answer them, as `approvedBy.slack`
+/// names. Each click must reach [`super::service::Actions::answer`].
+#[cfg_attr(test, mockall::automock)]
+#[async_trait]
+pub trait ActionNotifier: Send + Sync {
+    /// Post a pending request to `to`, with buttons that carry
+    /// `notice.approval_hash`, and say where it landed.
+    async fn post(
+        &self,
+        to: &SlackApprovals,
+        notice: &ActionNotice,
+    ) -> Result<PostedNotice, NotifyError>;
+
+    /// Rewrite the message at `posted` to show `notice`. A notice that is not
+    /// [`moatless_types::action_notice::NoticeState::Pending`] keeps no button.
+    async fn update(&self, posted: &PostedNotice, notice: &ActionNotice)
+    -> Result<(), NotifyError>;
 }

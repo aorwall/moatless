@@ -704,6 +704,173 @@ export const prefetchAdapterSendQuery = async <TData = Awaited<ReturnType<typeof
 
 
 
+export type slackInteractionsResponse200 = {
+  data: void
+  status: 200
+}
+
+export type slackInteractionsResponse400 = {
+  data: void
+  status: 400
+}
+
+export type slackInteractionsResponse401 = {
+  data: void
+  status: 401
+}
+
+export type slackInteractionsResponse403 = {
+  data: void
+  status: 403
+}
+
+export type slackInteractionsResponse404 = {
+  data: void
+  status: 404
+}
+
+export type slackInteractionsResponseSuccess = (slackInteractionsResponse200) & {
+  headers: Headers;
+};
+export type slackInteractionsResponseError = (slackInteractionsResponse400 | slackInteractionsResponse401 | slackInteractionsResponse403 | slackInteractionsResponse404) & {
+  headers: Headers;
+};
+
+export type slackInteractionsResponse = (slackInteractionsResponseSuccess | slackInteractionsResponseError)
+
+export const getSlackInteractionsUrl = () => {
+
+
+
+
+  return `/api/v1/adapters/slack/interactions`
+}
+
+/**
+ * @summary Slack's interactivity Request URL. Answers `200` to every signed request
+it could read: Slack shows the clicker any other status as a failure.
+ */
+export const slackInteractions = async (slackInteractionsBody: string, options?: Parameters<typeof customInstance>[1]): Promise<slackInteractionsResponse> => {
+    const formUrlEncoded = new URLSearchParams();
+formUrlEncoded.append('data', slackInteractionsBody)
+
+    const getHeaders = (h?: NonNullable<RequestInit['headers']>): Record<string, string | readonly string[]> => {
+    if (!h) return {};
+    if (h instanceof Headers) return Object.fromEntries(h.entries());
+    if (Symbol.iterator in h) {
+      return Object.fromEntries(
+        Array.from(h as Iterable<Iterable<string>>, (entry) => Array.from(entry) as [string, string]),
+      );
+    }
+    const headers: Record<string, string | readonly string[]> = {};
+    for (const [name, value] of Object.entries<string | readonly string[] | undefined>(h)) {
+      if (value !== undefined) headers[name] = value;
+    }
+    return headers;
+  };
+return customInstance<slackInteractionsResponse>(getSlackInteractionsUrl(),
+  {
+    ...options,
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded', ...getHeaders(options?.headers) },
+    body: formUrlEncoded
+  }
+);}
+
+
+
+
+
+export const getSlackInteractionsQueryKey = (slackInteractionsBody?: string,) => {
+    return [
+    'POST', `/api/v1/adapters/slack/interactions`, slackInteractionsBody
+    ] as const;
+    }
+
+
+export const getSlackInteractionsQueryOptions = <TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(slackInteractionsBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+) => {
+
+const {query: queryOptions, request: requestOptions} = options ?? {};
+
+  const queryKey =  queryOptions?.queryKey ?? getSlackInteractionsQueryKey(slackInteractionsBody);
+
+
+
+    const queryFn: QueryFunction<Awaited<ReturnType<typeof slackInteractions>>> = ({ signal }) => slackInteractions(slackInteractionsBody, { signal, ...requestOptions });
+
+
+
+
+
+   return  { queryKey, queryFn, ...queryOptions} as UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData> & { queryKey: DataTag<QueryKey, TData, TError> }
+}
+
+export type SlackInteractionsQueryResult = NonNullable<Awaited<ReturnType<typeof slackInteractions>>>
+export type SlackInteractionsQueryError = ErrorType<void>
+
+
+export function useSlackInteractions<TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(
+ slackInteractionsBody: string, options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>> & Pick<
+        DefinedInitialDataOptions<
+          Awaited<ReturnType<typeof slackInteractions>>,
+          TError,
+          Awaited<ReturnType<typeof slackInteractions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSlackInteractions<TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(
+ slackInteractionsBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>> & Pick<
+        UndefinedInitialDataOptions<
+          Awaited<ReturnType<typeof slackInteractions>>,
+          TError,
+          Awaited<ReturnType<typeof slackInteractions>>
+        > , 'initialData'
+      >, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+export function useSlackInteractions<TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(
+ slackInteractionsBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
+/**
+ * @summary Slack's interactivity Request URL. Answers `200` to every signed request
+it could read: Slack shows the clicker any other status as a failure.
+ */
+
+export function useSlackInteractions<TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(
+ slackInteractionsBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+ , queryClient?: QueryClient
+ ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
+
+  const queryOptions = getSlackInteractionsQueryOptions(slackInteractionsBody,options)
+
+  const query = useQuery(queryOptions, queryClient) as  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> };
+
+  return withQueryKey(query, queryOptions.queryKey);
+}
+
+/**
+ * @summary Slack's interactivity Request URL. Answers `200` to every signed request
+it could read: Slack shows the clicker any other status as a failure.
+ */
+export const prefetchSlackInteractionsQuery = async <TData = Awaited<ReturnType<typeof slackInteractions>>, TError = ErrorType<void>>(
+ queryClient: QueryClient, slackInteractionsBody: string, options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof slackInteractions>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+
+  ): Promise<QueryClient> => {
+
+  const queryOptions = getSlackInteractionsQueryOptions(slackInteractionsBody,options)
+
+  await queryClient.query(queryOptions).catch(() => {});
+
+  return queryClient;
+}
+
+
+
+
+
 export type slackWebhookResponse200 = {
   data: void
   status: 200

@@ -379,7 +379,13 @@ impl ProviderIdentityLink for UserDirectory {
                     e,
                 )
             })?;
-        Ok(user.map(|user| LinkedUser {
+        let Some(user) = user else {
+            return Ok(None);
+        };
+        let access = self.access.of(&user.id).await.map_err(|e| {
+            StoreError::with_source(format!("read the access of user {}", user.id), e)
+        })?;
+        Ok(access.is_active().then_some(LinkedUser {
             id: user.id,
             login: user.login,
         }))

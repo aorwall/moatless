@@ -88,7 +88,7 @@ spec:
         - name: {{ $fullname }}-backend
           port: 8080
 ---
-# Adapter webhook routes — NO ForwardAuth (webhooks use provider-specific signature verification)
+# Adapter webhook and Slack interactivity routes — NO ForwardAuth (each verifies its provider's signature)
 apiVersion: traefik.io/v1alpha1
 kind: IngressRoute
 metadata:
@@ -100,7 +100,7 @@ spec:
   entryPoints:
     - {{ $entryPoint }}
   routes:
-    - match: "{{ $hostMatch }} && PathPrefix(`/api/v1/adapters/`) && PathRegexp(`/api/v1/adapters/[^/]+/webhook.*`)"
+    - match: "{{ $hostMatch }} && PathPrefix(`/api/v1/adapters/`) && PathRegexp(`/api/v1/adapters/([^/]+/webhook.*|slack/interactions)`)"
       kind: Rule
       {{- if $securityMw }}
       middlewares:

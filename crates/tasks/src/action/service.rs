@@ -7,6 +7,7 @@ use chrono::{Duration, Utc};
 use moatless_core::db::DbPool;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_types::access_control::{Clearance, ScopeContext};
+use moatless_types::action_notice::{ActionNotice, NoticeState, PostedNotice};
 use moatless_types::activity::{ActionAnswered, ActionOutcome, ActionRequested};
 use moatless_types::task::{ExternalOrigin, TaskStatus};
 use serde_json::{Map, Value, json};
@@ -17,7 +18,7 @@ use super::catalog::ActionCatalog;
 use super::dao::{self, NotStarted, RequestRow};
 use super::error::ActionError;
 use super::events::{ActionFinished, ActionRunOutcome};
-use super::ports::{ActionExecutor, Invocation, LoopProvenance};
+use super::ports::{ActionExecutor, ActionNotifier, Invocation, LoopProvenance};
 use super::spec::ActionSpec;
 use crate::message::send::MessageSendService;
 use crate::task::models::Task;
@@ -57,6 +58,9 @@ pub struct ActionAnswer<'a> {
     pub approve: bool,
     /// Where the answer came from, e.g. `task`.
     pub surface: &'a str,
+    /// The posted message the answer was clicked on; refused unless it is
+    /// the one [`ActionNotifier::post`] recorded for this request.
+    pub posted: Option<&'a PostedNotice>,
 }
 
 /// One request as its requester reads it.
@@ -83,6 +87,7 @@ pub struct Actions {
     loops: Arc<dyn LoopProvenance>,
     executor: Arc<dyn ActionExecutor>,
     catalog: Arc<ActionCatalog>,
+    notifier: Option<Arc<dyn ActionNotifier>>,
     runs: TaskTracker,
 }
 
@@ -91,6 +96,9 @@ pub struct ActionPorts {
     pub loops: Arc<dyn LoopProvenance>,
     pub executor: Arc<dyn ActionExecutor>,
     pub catalog: Arc<ActionCatalog>,
+    /// Posts requests whose Action names `approvedBy.slack`; `None` posts
+    /// none.
+    pub notifier: Option<Arc<dyn ActionNotifier>>,
 }
 
 impl Actions {
@@ -109,6 +117,7 @@ impl Actions {
             loops: ports.loops,
             executor: ports.executor,
             catalog: ports.catalog,
+            notifier: ports.notifier,
             runs: TaskTracker::new(),
         }
     }
@@ -211,6 +220,7 @@ impl Actions {
             &asked,
         )
         .await?;
+        self.refresh_notice(request_id).await;
         Ok(Requested {
             request_id,
             reused: false,
@@ -260,6 +270,7 @@ impl Actions {
             shown_hash,
             approve,
             surface,
+            posted,
         } = answer;
         if matches!(viewer.clearance, Clearance::Sandbox(_)) {
             return Err(ActionError::Forbidden(
@@ -293,6 +304,12 @@ impl Actions {
                     .to_string(),
             ));
         }
+        if posted.is_some_and(|clicked| row.posted().as_ref() != Some(clicked)) {
+            return Err(ActionError::Conflict(
+                "That message is not where this request was posted, so the answer was not taken."
+                    .to_string(),
+            ));
+        }
         let answered = ActionAnswered {
             request_id: request_id.to_string(),
             outcome: if approve {
@@ -308,6 +325,7 @@ impl Actions {
             if !dao::close_pending(&self.db, &row, &answered).await? {
                 return Err(ActionError::AlreadyAnswered);
             }
+            self.refresh_notice(request_id).await;
             let text = format!(
                 "{login} declined your request to run `{}` (request {request_id}).",
                 row.action
@@ -341,6 +359,8 @@ impl Actions {
         let surface = surface.to_string();
         let approver = viewer.user_id.clone();
         self.runs.spawn(async move {
+            // Before the run, so its end cannot be overwritten by this.
+            this.refresh_notice(request_id).await;
             let approval = Approval::Approved {
                 login: &login,
                 surface: &surface,
@@ -369,6 +389,11 @@ impl Actions {
             self.finish(&row, finished, "").await?;
         }
         Ok(())
+    }
+
+    /// Run `work` beside the runs, so [`Self::drain`] waits for it too.
+    pub fn track(&self, work: impl std::future::Future<Output = ()> + Send + 'static) {
+        self.runs.spawn(work);
     }
 
     /// Wait for runs in flight, for shutdown.
@@ -437,6 +462,7 @@ impl Actions {
         if !dao::finish(&self.db, row, &finished).await? {
             return Ok(());
         }
+        self.refresh_notice(row.request_id).await;
         let mut text = format!(
             "`{}` {} (request {}).",
             row.action, finished.outcome, row.request_id
@@ -468,6 +494,7 @@ impl Actions {
             surface: None,
         };
         if dao::close_pending(&self.db, row, &answered).await? {
+            self.refresh_notice(row.request_id).await;
             let text = format!(
                 "Nobody answered your request to run `{}` (request {}) in time, so it expired. \
                  Request it again if it is still needed.",
@@ -476,6 +503,97 @@ impl Actions {
             self.tell(row, &text, None, "").await;
         }
         Ok(())
+    }
+
+    /// Show `request_id` where its approvers answer it: post it to its
+    /// Action's `approvedBy.slack` while it is pending and was never posted,
+    /// else rewrite the message it was posted as. Failures are logged and
+    /// change nothing: the card in the Task's thread still answers it.
+    pub async fn refresh_notice(&self, request_id: Uuid) {
+        let Some(notifier) = self.notifier.as_deref() else {
+            return;
+        };
+        let row = match dao::find_request(&self.db, request_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, %request_id, "Could not read an Action request to show it");
+                return;
+            }
+        };
+        let notice = self.notice_of(&row);
+        if let Some(posted) = row.posted() {
+            if let Err(error) = notifier.update(&posted, &notice).await {
+                tracing::warn!(%error, %request_id, channel = %posted.channel, "Could not update an Action request's message");
+            }
+            return;
+        }
+        let Some(to) = self
+            .catalog
+            .get(&row.action)
+            .and_then(|spec| spec.approved_by.slack.as_ref())
+        else {
+            return;
+        };
+        if notice.state != NoticeState::Pending {
+            return;
+        }
+        let posted = match notifier.post(to, &notice).await {
+            Ok(posted) => posted,
+            Err(error) => {
+                tracing::warn!(%error, %request_id, channel = %to.channel, "Could not post an Action request");
+                return;
+            }
+        };
+        // An unrecorded message's clicks are refused by `answer`'s `posted`
+        // check, so a lost write leaves no live button.
+        match dao::set_posted(&self.db, request_id, &posted).await {
+            Ok(true) => {}
+            Ok(false) => return,
+            Err(error) => {
+                tracing::warn!(%error, %request_id, "Could not record where an Action request was posted");
+                return;
+            }
+        }
+        // Answered while it was being posted: that answer's refresh found no
+        // message to update.
+        if let Ok(Some(now)) = dao::find_request(&self.db, request_id).await
+            && now.status != row.status
+            && let Err(error) = notifier.update(&posted, &self.notice_of(&now)).await
+        {
+            tracing::warn!(%error, %request_id, "Could not update an Action request's message");
+        }
+    }
+
+    fn notice_of(&self, row: &RequestRow) -> ActionNotice {
+        let spec = self.catalog.get(&row.action);
+        let by = || row.answered_by_login.clone().unwrap_or_default();
+        let state = match row.status.as_str() {
+            "pending" => NoticeState::Pending,
+            "declined" => NoticeState::Declined { by: by() },
+            "running" => NoticeState::Running { by: by() },
+            "succeeded" => NoticeState::Succeeded { by: by() },
+            "failed" => NoticeState::Failed {
+                by: by(),
+                error: row.error.clone(),
+            },
+            // `expired`, and a status this replica predates: no button.
+            _ => NoticeState::Expired,
+        };
+        ActionNotice {
+            request_id: row.request_id.to_string(),
+            requester_task_id: row.requester_task_id.clone(),
+            action: row.action.clone(),
+            title: spec.map_or_else(|| row.action.clone(), |s| s.title.clone()),
+            description: spec.map_or_else(String::new, |s| s.description.clone()),
+            reason: row.reason.clone(),
+            inputs: row.inputs.0.clone(),
+            preview: row.preview.as_ref().map(|json| json.0.clone()),
+            approval_hash: row.approval_hash.clone(),
+            approver_group: spec.map_or_else(String::new, |s| s.approved_by.group.clone()),
+            expires_at: row.expires_at,
+            state,
+        }
     }
 
     async fn request_of(&self, task_id: &str, request_id: Uuid) -> Result<RequestRow, ActionError> {

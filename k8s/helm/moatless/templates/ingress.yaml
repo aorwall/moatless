@@ -103,6 +103,13 @@ spec:
                 name: {{ $fullname }}-backend
                 port:
                   number: 8080
+          - path: /api/v1/adapters/slack/interactions
+            pathType: Exact
+            backend:
+              service:
+                name: {{ $fullname }}-backend
+                port:
+                  number: 8080
           - path: /openapi.json
             pathType: Exact
             backend:

@@ -133,6 +133,22 @@ pub struct ApprovedBy {
     pub group: String,
     #[serde(default = "one")]
     pub approvals: u32,
+    /// Where a request is also posted for an answer. `None` shows it only on
+    /// the card in its Task's thread.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slack: Option<SlackApprovals>,
+}
+
+/// Helm's `approvedBy.slack`: the one channel an Action's requests are posted
+/// to, with Approve and Decline buttons. Neither a Loop nor an agent names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct SlackApprovals {
+    /// The key of a Slack entry in Helm's `connections`, whose app posts the
+    /// request and whose signing secret every click is verified with.
+    pub connection: String,
+    /// The channel's id, e.g. `C0123ABCD`, not its name.
+    pub channel: String,
 }
 
 impl ActionSpec {
@@ -185,6 +201,21 @@ impl ActionSpec {
                 "`approvedBy.approvals` must be 1: the two-person rule is not supported yet"
                     .to_string(),
             );
+        }
+        if let Some(slack) = &self.approved_by.slack {
+            if slack.connection.trim().is_empty() {
+                return Err("`approvedBy.slack.connection` is empty".to_string());
+            }
+            let id = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
+            let channel = slack.channel.as_str();
+            if !(channel.starts_with('C') || channel.starts_with('G'))
+                || !(9..=21).contains(&channel.len())
+                || !channel.chars().all(id)
+            {
+                return Err(format!(
+                    "`approvedBy.slack.channel` `{channel}` is not a Slack channel id like `C0123ABCD`"
+                ));
+            }
         }
         if self.concurrency == 0 {
             return Err("`concurrency` must be at least 1".to_string());

@@ -1328,6 +1328,7 @@ impl ThreadCommandSink for AppStateCommands {
                     shown_hash,
                     approve,
                     surface: "task",
+                    posted: None,
                 },
             )
             .await

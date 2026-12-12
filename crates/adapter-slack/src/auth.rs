@@ -474,6 +474,21 @@ mod db_tests {
         );
     }
 
+    /// A disabled account keeps its Slack link in `auth.users`, but the link
+    /// names nobody: it must not answer an Action request from Slack.
+    #[sqlx::test]
+    async fn a_disabled_account_is_not_found_by_its_slack_id(pool: PgPool) {
+        seed_user(&pool, "alice", "alice@example.com").await;
+        let mut auth = moatless_core::config::Config::test_minimal().auth;
+        auth.declared_users = serde_json::from_str(
+            r#"[{"identity":"local|local:alice@example.com","status":"disabled","providerIds":{"slack":"U1"}}]"#,
+        )
+        .unwrap();
+        let users = moatless_identity::compose::user_directory(pool.clone(), &auth);
+
+        assert_eq!(user_by_slack_id(users.as_ref(), "U1").await.unwrap(), None);
+    }
+
     /// An account `auth.users` does not list is refused everywhere, so its
     /// address names nobody.
     #[sqlx::test]

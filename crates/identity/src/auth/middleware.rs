@@ -96,12 +96,12 @@ fn is_exempt(path: &str) -> bool {
     // the per-task authorization the sandbox handlers enforce. Every real
     // caller (frontend, CLI) already carries a session cookie or API key.
 
-    // Webhook and slash-command endpoints use adapter-specific verification (HMAC, secret token, etc.)
-    // Match /api/v1/adapters/{adapter}/webhook and
-    // /api/v1/adapters/{adapter}/slash.
+    // Webhook, slash-command and interactivity endpoints use adapter-specific
+    // verification (HMAC, secret token, etc.). Match
+    // /api/v1/adapters/{adapter}/webhook, …/slash and …/interactions.
     if let Some(rest) = path.strip_prefix("/api/v1/adapters/") {
         let segments: Vec<&str> = rest.split('/').filter(|s| !s.is_empty()).collect();
-        if segments.len() >= 2 && (segments[1] == "webhook" || segments[1] == "slash") {
+        if segments.len() >= 2 && matches!(segments[1], "webhook" | "slash" | "interactions") {
             return true;
         }
         // A per-instance webhook, `/adapters/forgejo/{host}/webhook`, signed
@@ -842,6 +842,7 @@ mod tests {
     fn exempt_webhook_routes() {
         assert!(is_exempt("/api/v1/adapters/slack/webhook"));
         assert!(is_exempt("/api/v1/adapters/slack/webhook/"));
+        assert!(is_exempt("/api/v1/adapters/slack/interactions"));
         assert!(is_exempt("/api/v1/adapters/github/webhook"));
         assert!(is_exempt("/api/v1/adapters/linear/webhook"));
         assert!(is_exempt(

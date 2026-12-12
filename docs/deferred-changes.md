@@ -548,7 +548,8 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
-| A request is answered only in T3 | `ThreadCommandSink::answer_action_request` is the only answer path; no REST route, CLI or Slack button answers | When an approver has to answer from Slack. Then add an interactive Slack card whose click is refused unless the Slack user maps to a Moatless user in the group |
+| A Slack message can show a stale state briefly | `crates/tasks/src/action/service.rs::Actions::refresh_notice` reads the row and calls `chat.update` without ordering across replicas, so two refreshes racing (an answer on T3 while a sweep expires it) may land in either order. Buttons never return: only a pending row renders them | When a message is seen showing a state its request has left. Then compare a stored update counter before `chat.update` |
+| A Slack approver is never an admin | `crates/server/src/action_slack.rs::SlackAnswers::answer` answers as `ScopeContext::user`, since `admin-fence` keeps admin scopes in `moatless-identity`; an admin who reads a Task only as admin is refused there and must answer in T3 | When a responder is refused in Slack for that reason. Then resolve the scope through an identity-crate helper |
 | The only executor is `aws-lambda` | `ExecutorSpec` has one variant; `crates/server/src/action_executor.rs::Executors` dispatches it | When an Action has to call an HTTP endpoint, start a Task or dispatch a GitHub workflow |
 | One approval suffices | `ActionSpec::check` refuses `approvedBy.approvals` other than 1 | When an Action needs a two-person rule. Then record approvals per request and start the run at the count |
 | The result goes only to the requesting Task | `Actions::finish` tells the Task; the Slack thread that started it hears only what the agent relays | When approvers follow Actions in Slack rather than in T3 |

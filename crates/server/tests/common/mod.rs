@@ -405,7 +405,7 @@ fn build_app_state(
         events,
         None, // s3
         adapter_installations,
-        Arc::default(),
+        Default::default(),
     )
 }
 

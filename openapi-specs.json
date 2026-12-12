@@ -1387,6 +1387,42 @@
         }
       }
     },
+    "/api/v1/adapters/slack/interactions": {
+      "post": {
+        "tags": [
+          "adapters"
+        ],
+        "summary": "Slack's interactivity Request URL. Answers `200` to every signed request\nit could read: Slack shows the clicker any other status as a failure.",
+        "operationId": "slack_interactions",
+        "requestBody": {
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "string"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Read; a click is answered after this returns"
+          },
+          "400": {
+            "description": "Signed, but not a payload Slack sends"
+          },
+          "401": {
+            "description": "Not signed by a Slack app Actions post through"
+          },
+          "403": {
+            "description": "From another Slack workspace"
+          },
+          "404": {
+            "description": "No Action posts to Slack"
+          }
+        }
+      }
+    },
     "/api/v1/adapters/slack/webhook": {
       "post": {
         "tags": [
@@ -9768,7 +9804,8 @@
           "recording_stopped",
           "slash_commands",
           "approval_requested",
-          "approval_resolved"
+          "approval_resolved",
+          "prompt_suggestion"
         ]
       },
       "AllowedPrompt": {

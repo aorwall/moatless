@@ -90,6 +90,11 @@ pub const ROUTES: &[Route] = &[
     route("POST", "/api/v1/adapters/send", Op(Operation::Slack)),
     route(
         "POST",
+        "/api/v1/adapters/slack/interactions",
+        Records(Area::Adapters),
+    ),
+    route(
+        "POST",
         "/api/v1/adapters/slack/webhook",
         Records(Area::Adapters),
     ),

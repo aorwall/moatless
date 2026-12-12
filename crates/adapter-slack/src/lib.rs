@@ -17,6 +17,8 @@
 mod access;
 pub mod adapter;
 mod api;
+mod approval_card;
+pub mod approvals;
 mod auth;
 mod config;
 mod context;

@@ -13,12 +13,13 @@ pub fn verify_signature(
     body: &[u8],
     expected_signature: &str,
 ) -> Result<(), AdapterError> {
-    // Reject requests older than 5 minutes to prevent replay attacks
-    if let Ok(ts) = timestamp.parse::<i64>() {
-        let now = chrono::Utc::now().timestamp();
-        if (now - ts).unsigned_abs() > 300 {
-            return Err(SharedAdapterError::SignatureInvalid.into());
-        }
+    // A replay window: a timestamp that does not parse is refused, not
+    // waved through, or a captured request could be replayed forever.
+    let ts: i64 = timestamp
+        .parse()
+        .map_err(|_| SharedAdapterError::SignatureInvalid)?;
+    if (chrono::Utc::now().timestamp() - ts).unsigned_abs() > 300 {
+        return Err(SharedAdapterError::SignatureInvalid.into());
     }
 
     let expected_hex = expected_signature
@@ -57,6 +58,16 @@ mod tests {
         let now = chrono::Utc::now().timestamp().to_string();
         let result = verify_signature("secret", &now, b"body", "v0=badbeef");
         assert!(result.is_err());
+    }
+
+    #[test]
+    fn a_timestamp_that_is_not_a_number_is_refused() {
+        let secret = "secret";
+        let body = b"payload=%7B%7D";
+        let mut mac = HmacSha256::new_from_slice(secret.as_bytes()).unwrap();
+        mac.update(format!("v0:soon:{}", String::from_utf8_lossy(body)).as_bytes());
+        let signed = format!("v0={}", hex::encode(mac.finalize().into_bytes()));
+        assert!(verify_signature(secret, "soon", body, &signed).is_err());
     }
 
     #[test]

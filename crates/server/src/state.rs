@@ -279,6 +279,9 @@ pub struct AppState {
     pub secret_requests: Arc<SecretRequests>,
     pub task_requests: Arc<TaskRequests>,
     pub actions: Arc<Actions>,
+    /// Reads Slack clicks on Action requests; `None` when no Action names
+    /// `approvedBy.slack`.
+    pub slack_answers: Option<Arc<crate::action_slack::SlackAnswers>>,
     /// Presents a task row as a `TaskResponse`; holds the eight ports the
     /// response is assembled from so presenting handlers name one service
     /// instead of eight DAOs.
@@ -856,6 +859,12 @@ impl axum::extract::FromRef<AppState>
 impl axum::extract::FromRef<AppState> for Arc<crate::adapters::operations::AdapterCommands> {
     fn from_ref(state: &AppState) -> Self {
         state.adapter_commands.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Option<Arc<crate::action_slack::SlackAnswers>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.slack_answers.clone()
     }
 }
 

@@ -14,7 +14,6 @@ use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_loops::compose::{ExternalReplyInputs, OutboundSenderInputs, RoutingInputs};
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::sandbox::{PreflightPort, SandboxJoiner};
-use moatless_tasks::action::catalog::ActionCatalog;
 use moatless_tasks::action::service::{ActionPorts, Actions};
 use moatless_tasks::compose::{TaskOperations, TaskWorkflowInputs};
 use moatless_tasks::secret_request::service::SecretRequests;
@@ -32,7 +31,7 @@ impl AppState {
         clippy::too_many_arguments,
         reason = "nine independent infrastructure handles — ports, config, \
                   lifecycle, connector, sandbox_notify, events, s3, \
-                  adapter_installations and the action catalog — each wired in from the composition \
+                  adapter_installations and the declared Actions — each wired in from the composition \
                   root; bundling them behind a one-use struct only shuffles the \
                   same fields."
     )]
@@ -45,7 +44,7 @@ impl AppState {
         events: Option<Arc<dyn EventPublisher>>,
         s3: Option<moatless_s3::S3Storage>,
         adapter_installations: Option<Arc<AdapterInstallations>>,
-        action_catalog: Arc<ActionCatalog>,
+        declared_actions: crate::action_slack::ActionSetup,
     ) -> Self {
         let Ports {
             pool,
@@ -416,15 +415,27 @@ impl AppState {
                 executor: Arc::new(crate::action_executor::Executors {
                     lambda: moatless_aws_lambda::LambdaInvoker::default(),
                 }),
-                catalog: action_catalog,
+                catalog: declared_actions.catalog,
+                notifier: declared_actions.slack.clone().map(|cards| {
+                    Arc::new(crate::action_slack::SlackNotifier(cards))
+                        as Arc<dyn moatless_tasks::action::ports::ActionNotifier>
+                }),
             },
         ));
+        let slack_answers = declared_actions.slack.map(|cards| {
+            Arc::new(crate::action_slack::SlackAnswers {
+                cards,
+                actions: actions.clone(),
+                users: user_directory.clone(),
+            })
+        });
 
         Self {
             adapter_commands,
             secret_requests,
             task_requests,
             actions,
+            slack_answers,
             tasks,
             task_reader,
             task_creation,
@@ -529,7 +540,7 @@ pub(crate) fn build(
     connector: Arc<dyn SandboxConnector>,
     events: Arc<dyn EventPublisher>,
     s3: Option<moatless_s3::S3Storage>,
-    action_catalog: Arc<ActionCatalog>,
+    declared_actions: crate::action_slack::ActionSetup,
 ) -> ApplicationAssembly {
     let adapter_installations = Arc::new(AdapterInstallations::install(config, ports));
     let events = Some(events);
@@ -548,7 +559,7 @@ pub(crate) fn build(
         events,
         s3,
         Some(adapter_installations.clone()),
-        action_catalog,
+        declared_actions,
     );
     ApplicationAssembly {
         app_state,

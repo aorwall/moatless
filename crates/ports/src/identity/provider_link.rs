@@ -17,7 +17,8 @@ pub struct LinkedUser {
 #[cfg_attr(feature = "test-support", mockall::automock)]
 #[async_trait]
 pub trait ProviderIdentityLink: Send + Sync {
-    /// The user linked to `provider_user_id` at `provider`.
+    /// The active user linked to `provider_user_id` at `provider`; a
+    /// disabled or unlisted one is `None`, as at sign-in.
     async fn user_at(
         &self,
         _provider: &str,
@@ -26,7 +27,7 @@ pub trait ProviderIdentityLink: Send + Sync {
         Ok(None)
     }
 
-    /// The user who holds this address.
+    /// The active user who holds this address.
     async fn user_by_email(&self, _email: &str) -> Result<Option<LinkedUser>, StoreError> {
         Ok(None)
     }

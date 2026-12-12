@@ -236,6 +236,69 @@ impl SlackApi {
             })
     }
 
+    /// Post `blocks` to `channel` as they are, with no text-only retry: a
+    /// card whose blocks Slack refuses must not post without its buttons'
+    /// context. Returns the message's `ts`.
+    pub(crate) async fn post_blocks(
+        &self,
+        channel: &str,
+        text: &str,
+        blocks: &[serde_json::Value],
+    ) -> Result<String, AdapterError> {
+        let body = serde_json::json!({ "channel": channel, "text": text, "blocks": blocks });
+        self.call("chat.postMessage", &body)
+            .await?
+            .ok_or_else(|| SharedAdapterError::AdapterApi("chat.postMessage: no ts".into()).into())
+    }
+
+    /// Replace the message at `ts` in `channel` with `blocks`.
+    pub(crate) async fn update_blocks(
+        &self,
+        channel: &str,
+        ts: &str,
+        text: &str,
+        blocks: &[serde_json::Value],
+    ) -> Result<(), AdapterError> {
+        let body =
+            serde_json::json!({ "channel": channel, "ts": ts, "text": text, "blocks": blocks });
+        self.call("chat.update", &body).await.map(drop)
+    }
+
+    /// Show `text` to `user` alone, in `channel`.
+    pub(crate) async fn post_ephemeral(
+        &self,
+        channel: &str,
+        user: &str,
+        text: &str,
+    ) -> Result<(), AdapterError> {
+        let body = serde_json::json!({ "channel": channel, "user": user, "text": text });
+        self.call("chat.postEphemeral", &body).await.map(drop)
+    }
+
+    /// One Web API call; Slack's `ok: false` is an error. Returns any `ts`.
+    async fn call(
+        &self,
+        method: &str,
+        body: &serde_json::Value,
+    ) -> Result<Option<String>, AdapterError> {
+        let resp: PostMessageResponse = self
+            .client
+            .post(format!("{}/{method}", self.base_url))
+            .bearer_auth(&self.token)
+            .json(body)
+            .send()
+            .await
+            .map_err(|e| SharedAdapterError::provider_unreachable(method, e))?
+            .json()
+            .await
+            .map_err(|e| SharedAdapterError::provider_response_invalid(method, e))?;
+        if !resp.ok {
+            let err = resp.error.unwrap_or_default();
+            return Err(SharedAdapterError::AdapterApi(format!("{method}: {err}")).into());
+        }
+        Ok(resp.ts)
+    }
+
     /// Resolve the identity of the Slack token via `auth.test`.
     pub async fn auth_test(&self) -> Result<AuthTestInfo, AdapterError> {
         let resp: AuthTestResponse = self

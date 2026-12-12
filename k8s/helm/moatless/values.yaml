@@ -1737,7 +1737,13 @@ loops: null
 #         replicas: {integer: true, min: 0, optional: true}
 #       requestedBy:                 # Loops as `loops` names them
 #         loops: [{repo: "https://github.com/acme/ops.git", loop: alerts-critical-monitor}]
-#       approvedBy: {group: prod-responders}
+#       approvedBy:
+#         group: prod-responders
+#         # Optional: also post each request to this Slack channel (an id, not
+#         # a name) through the `connections` entry keyed `connection`, with
+#         # Approve and Decline buttons. Needs the app's interactivity Request
+#         # URL set to https://<host>/api/v1/adapters/slack/interactions.
+#         slack: {connection: slack, channel: C0123ABCD}
 #       expiresAfter: 30m
 #       concurrency: 1
 actions: null

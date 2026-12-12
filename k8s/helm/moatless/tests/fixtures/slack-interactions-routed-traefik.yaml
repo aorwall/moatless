@@ -1,0 +1,10 @@
+# Slack's interactivity Request URL reaches the backend past ForwardAuth, behind
+# the security headers, like the adapter webhooks; the backend checks its
+# signature.
+# expect: PathRegexp(`/api/v1/adapters/([^/]+/webhook.*|slack/interactions)`)
+# expect: name: test-moatless-security-headers
+proxy:
+  traefikIngressRoute:
+    enabled: true
+  securityHeaders:
+    enabled: true

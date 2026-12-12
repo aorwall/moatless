@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE action_requests\n              SET slack_connection = $2, slack_channel = $3, slack_ts = $4\n            WHERE request_id = $1 AND slack_ts IS NULL",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Uuid",
+        "Text",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "ad378c88d72d28449b9f47f40ff1d6f035f7866d27e2a6312aab10a91e746af0"
+}

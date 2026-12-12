@@ -264,10 +264,8 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         sandbox_connector.clone(),
         event_publisher,
         s3_client,
-        Arc::new(
-            moatless_tasks::action::catalog::ActionCatalog::from_declared(&config.declared_actions)
-                .map_err(|error| format!("Helm `actions` is invalid: {error}"))?,
-        ),
+        crate::action_slack::ActionSetup::from_config(&config)
+            .map_err(|error| format!("Helm `actions` is invalid: {error}"))?,
     );
 
     if let Some(zones) = crate::compose::egress_zones::egress_authz(

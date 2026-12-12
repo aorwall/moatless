@@ -165,7 +165,19 @@
           "type": "object",
           "required": ["group"],
           "additionalProperties": false,
-          "properties": { "group": { "$ref": "#/definitions/nonBlank" }, "approvals": { "const": 1 } }
+          "properties": {
+            "group": { "$ref": "#/definitions/nonBlank" },
+            "approvals": { "const": 1 },
+            "slack": {
+              "type": "object",
+              "required": ["connection", "channel"],
+              "additionalProperties": false,
+              "properties": {
+                "connection": { "$ref": "#/definitions/nonBlank" },
+                "channel": { "type": "string", "pattern": "^[CG][A-Z0-9]{8,20}$" }
+              }
+            }
+          }
         },
         "expiresAfter": { "type": "string", "pattern": "^[0-9]+[smh]$" },
         "concurrency": { "type": "integer", "minimum": 1 }

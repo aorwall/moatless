@@ -169,3 +169,36 @@ fn the_approval_hash_ignores_key_order_and_covers_the_preview() {
         )
     );
 }
+
+#[test]
+fn a_slack_channel_must_be_a_channel_id_on_a_named_connection() {
+    let mut spec = containment();
+    for (connection, channel, ok) in [
+        ("slack-main", "C0123ABCD", true),
+        ("slack-main", "G0123ABCDEF", true),
+        ("slack-main", "#alerts-critical", false),
+        ("slack-main", "c0123abcd", false),
+        ("slack-main", "U0123ABCD", false),
+        ("slack-main", "C01", false),
+        (" ", "C0123ABCD", false),
+    ] {
+        spec.approved_by.slack = Some(SlackApprovals {
+            connection: connection.into(),
+            channel: channel.into(),
+        });
+        assert_eq!(spec.check().is_ok(), ok, "{connection} {channel}");
+    }
+}
+
+#[test]
+fn approved_by_slack_reads_from_helm_and_refuses_unknown_fields() {
+    let mut raw = serde_json::to_value(containment()).unwrap();
+    raw["approvedBy"]["slack"] = json!({ "connection": "slack-main", "channel": "C0123ABCD" });
+    let spec: ActionSpec = serde_json::from_value(raw.clone()).unwrap();
+    assert_eq!(
+        spec.approved_by.slack.as_ref().map(|s| s.channel.as_str()),
+        Some("C0123ABCD")
+    );
+    raw["approvedBy"]["slack"]["mention"] = json!("<!channel>");
+    assert!(serde_json::from_value::<ActionSpec>(raw).is_err());
+}

@@ -64,6 +64,10 @@ oauth_config:
   pkce_enabled: false
 
 settings:
+  # Clicks on Action request messages (Helm `approvedBy.slack`).
+  interactivity:
+    is_enabled: true
+    request_url: https://YOUR_DOMAIN/api/v1/adapters/slack/interactions
   event_subscriptions:
     request_url: https://YOUR_DOMAIN/api/v1/adapters/slack/webhook
     bot_events:

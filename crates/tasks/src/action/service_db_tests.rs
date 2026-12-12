@@ -9,7 +9,7 @@ use moatless_types::store::StoreError;
 use sqlx::PgPool;
 
 use super::*;
-use crate::action::ports::MockActionExecutor;
+use crate::action::ports::{MockActionExecutor, MockActionNotifier};
 use crate::action::spec::LoopRef;
 use crate::message::send::SelfEchoGuard;
 use crate::task::test_support::{make_task_row, seed_task};
@@ -49,7 +49,13 @@ impl LoopProvenance for Monitor {
     }
 }
 
-fn catalog(dry_run: bool) -> ActionCatalog {
+const CHANNEL: &str = "C0123ABCD";
+
+fn catalog(dry_run: bool, slack: bool) -> ActionCatalog {
+    let mut approved_by = json!({ "group": "responders" });
+    if slack {
+        approved_by["slack"] = json!({ "connection": "slack-main", "channel": CHANNEL });
+    }
     ActionCatalog::from_declared(&DeclaredActions {
         groups: [("responders".to_string(), vec!["alice".to_string()])].into(),
         definitions: vec![json!({
@@ -62,7 +68,7 @@ fn catalog(dry_run: bool) -> ActionCatalog {
             },
             "inputs": { "target": { "enum": ["api", "web"] } },
             "requestedBy": { "loops": [{ "repo": "https://github.com/acme/ops", "loop": "monitor" }] },
-            "approvedBy": { "group": "responders" },
+            "approvedBy": approved_by,
             "expiresAfter": "30m"
         })],
         aws_lambda: moatless_core::config::ActionLambdaConfig {
@@ -72,8 +78,19 @@ fn catalog(dry_run: bool) -> ActionCatalog {
     .unwrap()
 }
 
-/// `req-1` was opened by a Loop; `manual-1` was not.
 async fn actions(pool: &PgPool, executor: MockActionExecutor, dry_run: bool) -> Arc<Actions> {
+    actions_posting(pool, executor, dry_run, None).await
+}
+
+/// `req-1` was opened by a Loop; `manual-1` was not. With a `notifier`, the
+/// Action names `approvedBy.slack`.
+async fn actions_posting(
+    pool: &PgPool,
+    executor: MockActionExecutor,
+    dry_run: bool,
+    notifier: Option<MockActionNotifier>,
+) -> Arc<Actions> {
+    let slack = notifier.is_some();
     let repo = make_repository_row("repo-1", OWNER);
     moatless_workspaces::compose::seed_repository(pool, &repo)
         .await
@@ -112,7 +129,8 @@ async fn actions(pool: &PgPool, executor: MockActionExecutor, dry_run: bool) -> 
         ActionPorts {
             loops: Arc::new(Monitor),
             executor: Arc::new(executor),
-            catalog: Arc::new(catalog(dry_run)),
+            catalog: Arc::new(catalog(dry_run, slack)),
+            notifier: notifier.map(|n| Arc::new(n) as Arc<dyn ActionNotifier>),
         },
     ))
 }
@@ -161,6 +179,7 @@ async fn answer_as(
         shown_hash: &shown_hash,
         approve,
         surface: "task",
+        posted: None,
     };
     actions.answer(viewer, login, "req-1", answer).await
 }
@@ -389,9 +408,229 @@ async fn an_answer_to_a_card_showing_other_inputs_is_refused(pool: PgPool) {
                 shown_hash: &benign,
                 approve: true,
                 surface: "task",
+                posted: None,
             },
         )
         .await;
     assert!(matches!(forged, Err(ActionError::Conflict(_))));
+    assert_eq!(status_of(&pool, asked.request_id).await, "pending");
+}
+
+fn posted() -> PostedNotice {
+    PostedNotice {
+        connection: "slack-main".to_string(),
+        channel: CHANNEL.to_string(),
+        ts: "1700000000.000100".to_string(),
+    }
+}
+
+/// A notifier that posts each pending request once, to [`CHANNEL`].
+fn posting_notifier() -> MockActionNotifier {
+    let mut notifier = MockActionNotifier::new();
+    notifier
+        .expect_post()
+        .withf(|to, notice| {
+            to.channel == CHANNEL
+                && notice.state == NoticeState::Pending
+                && notice.reason == "5xx on checkout"
+                && notice.approver_group == "responders"
+        })
+        .times(1)
+        .returning(|_, _| Ok(posted()));
+    notifier
+}
+
+/// Answer from the Slack message `posted`, as a click there does.
+async fn click(
+    actions: &Arc<Actions>,
+    pool: &PgPool,
+    login: &str,
+    request_id: Uuid,
+    approve: bool,
+    posted: &PostedNotice,
+) -> Result<(), ActionError> {
+    let shown_hash: String =
+        sqlx::query_scalar("SELECT approval_hash FROM action_requests WHERE request_id = $1")
+            .bind(request_id)
+            .fetch_one(pool)
+            .await
+            .unwrap();
+    let answer = ActionAnswer {
+        request_id,
+        shown_hash: &shown_hash,
+        approve,
+        surface: "slack",
+        posted: Some(posted),
+    };
+    actions.answer(&person(), login, "req-1", answer).await
+}
+
+#[sqlx::test]
+async fn an_action_naming_no_slack_channel_is_never_posted(pool: PgPool) {
+    let actions = actions(&pool, MockActionExecutor::new(), false).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    let row = dao::find_request(&pool, asked.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.posted(), None);
+}
+
+#[sqlx::test]
+async fn a_slack_decline_is_recorded_from_slack_and_takes_the_buttons_away(pool: PgPool) {
+    let mut notifier = posting_notifier();
+    notifier
+        .expect_update()
+        .withf(|at, notice| {
+            *at == posted()
+                && notice.state
+                    == NoticeState::Declined {
+                        by: "alice".to_string(),
+                    }
+        })
+        .times(1)
+        .returning(|_, _| Ok(()));
+    let actions = actions_posting(&pool, MockActionExecutor::new(), false, Some(notifier)).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    let row = dao::find_request(&pool, asked.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.posted(), Some(posted()));
+
+    click(&actions, &pool, "alice", asked.request_id, false, &posted())
+        .await
+        .unwrap();
+    let done = actions
+        .status(&person(), "req-1", asked.request_id)
+        .await
+        .unwrap();
+    assert_eq!(done.status, "declined");
+    assert_eq!(done.answered_via.as_deref(), Some("slack"));
+}
+
+#[sqlx::test]
+async fn a_slack_approval_shows_the_run_and_then_its_end(pool: PgPool) {
+    let mut executor = MockActionExecutor::new();
+    executor
+        .expect_invoke()
+        .withf(|_, payload| payload["surface"] == json!("slack"))
+        .times(1)
+        .returning(|_, _| {
+            Ok(Invocation {
+                invocation_id: Some("inv-1".to_string()),
+                result: json!({ "restarted": "api" }),
+                function_error: None,
+            })
+        });
+    let mut notifier = posting_notifier();
+    let mut order = mockall::Sequence::new();
+    for state in [
+        NoticeState::Running {
+            by: "alice".to_string(),
+        },
+        NoticeState::Succeeded {
+            by: "alice".to_string(),
+        },
+    ] {
+        notifier
+            .expect_update()
+            .withf(move |at, notice| *at == posted() && notice.state == state)
+            .times(1)
+            .in_sequence(&mut order)
+            .returning(|_, _| Ok(()));
+    }
+    let actions = actions_posting(&pool, executor, false, Some(notifier)).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+
+    click(&actions, &pool, "alice", asked.request_id, true, &posted())
+        .await
+        .unwrap();
+    let again = click(&actions, &pool, "alice", asked.request_id, true, &posted()).await;
+    assert!(matches!(again, Err(ActionError::AlreadyAnswered)));
+    actions.drain().await;
+    assert_eq!(status_of(&pool, asked.request_id).await, "succeeded");
+}
+
+#[sqlx::test]
+async fn an_expired_slack_request_loses_its_buttons_and_refuses_a_click(pool: PgPool) {
+    let mut notifier = posting_notifier();
+    notifier
+        .expect_update()
+        .withf(|_, notice| notice.state == NoticeState::Expired)
+        .times(1)
+        .returning(|_, _| Ok(()));
+    let actions = actions_posting(&pool, MockActionExecutor::new(), false, Some(notifier)).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("web"))
+        .await
+        .unwrap();
+    sqlx::query("UPDATE action_requests SET expires_at = now() - interval '1 second'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    actions.sweep().await.unwrap();
+    let late = click(&actions, &pool, "alice", asked.request_id, true, &posted()).await;
+    assert!(matches!(late, Err(ActionError::AlreadyAnswered)));
+}
+
+#[sqlx::test]
+async fn a_click_from_an_outsider_another_message_or_another_hash_is_refused(pool: PgPool) {
+    let actions = actions_posting(
+        &pool,
+        MockActionExecutor::new(),
+        false,
+        Some(posting_notifier()),
+    )
+    .await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+
+    let outsider = click(
+        &actions,
+        &pool,
+        "mallory",
+        asked.request_id,
+        true,
+        &posted(),
+    )
+    .await;
+    assert!(matches!(outsider, Err(ActionError::Forbidden(_))));
+
+    let elsewhere = PostedNotice {
+        ts: "1700000000.999999".to_string(),
+        ..posted()
+    };
+    let other_message = click(&actions, &pool, "alice", asked.request_id, true, &elsewhere).await;
+    assert!(matches!(other_message, Err(ActionError::Conflict(_))));
+
+    let benign = super::super::spec::approval_hash(&json!({ "target": "web" }), None);
+    let other_hash = actions
+        .answer(
+            &person(),
+            "alice",
+            "req-1",
+            ActionAnswer {
+                request_id: asked.request_id,
+                shown_hash: &benign,
+                approve: true,
+                surface: "slack",
+                posted: Some(&posted()),
+            },
+        )
+        .await;
+    assert!(matches!(other_hash, Err(ActionError::Conflict(_))));
     assert_eq!(status_of(&pool, asked.request_id).await, "pending");
 }

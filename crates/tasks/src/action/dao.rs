@@ -12,6 +12,7 @@ use super::events::ActionFinished;
 use crate::conversation::projector::Projector;
 use crate::task_event::dao::latest_turn_event;
 use moatless_core::db::DbPool;
+use moatless_types::action_notice::PostedNotice;
 use moatless_types::activity::{ActionAnswered, ActionRequested};
 use moatless_types::task::TaskSubType;
 
@@ -22,6 +23,7 @@ pub(crate) struct RequestRow {
     pub requester_task_id: String,
     pub action: String,
     pub inputs: Json<Value>,
+    pub reason: String,
     pub preview: Option<Json<Value>>,
     pub approval_hash: String,
     pub status: String,
@@ -31,10 +33,24 @@ pub(crate) struct RequestRow {
     pub invocation_id: Option<String>,
     pub result: Option<Json<Value>>,
     pub error: Option<String>,
+    pub slack_connection: Option<String>,
+    pub slack_channel: Option<String>,
+    pub slack_ts: Option<String>,
 }
 
-const REQUEST_COLUMNS: &str = "request_id, requester_task_id, action, inputs, preview, approval_hash, status, expires_at, answered_by_login, answered_via, \
-     invocation_id, result, error";
+impl RequestRow {
+    /// The Slack message the request was posted as, if it was.
+    pub fn posted(&self) -> Option<PostedNotice> {
+        Some(PostedNotice {
+            connection: self.slack_connection.clone()?,
+            channel: self.slack_channel.clone()?,
+            ts: self.slack_ts.clone()?,
+        })
+    }
+}
+
+const REQUEST_COLUMNS: &str = "request_id, requester_task_id, action, inputs, reason, preview, approval_hash, status, expires_at, answered_by_login, answered_via, \
+     invocation_id, result, error, slack_connection, slack_channel, slack_ts";
 
 /// What [`create_request`] stores beside the card's payload.
 pub(crate) struct NewRequest<'a> {
@@ -93,6 +109,27 @@ pub(crate) async fn find_request(
     .bind(request_id)
     .fetch_optional(db)
     .await
+}
+
+/// Record where the request was posted, unless it already was: a second
+/// post's message stays unrecorded rather than orphaning the first.
+pub(crate) async fn set_posted(
+    db: &DbPool,
+    request_id: Uuid,
+    posted: &PostedNotice,
+) -> Result<bool, sqlx::Error> {
+    let updated = sqlx::query!(
+        r#"UPDATE action_requests
+              SET slack_connection = $2, slack_channel = $3, slack_ts = $4
+            WHERE request_id = $1 AND slack_ts IS NULL"#,
+        request_id,
+        posted.connection,
+        posted.channel,
+        posted.ts,
+    )
+    .execute(db)
+    .await?;
+    Ok(updated.rows_affected() == 1)
 }
 
 /// A request from `task_id` for the same Action and inputs that still waits

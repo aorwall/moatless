@@ -21,6 +21,7 @@
 )]
 
 pub mod access_control;
+pub mod action_notice;
 pub mod adapter;
 pub mod agent;
 pub mod attribution;
