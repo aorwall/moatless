@@ -114,7 +114,7 @@ async fn an_approval_runs_the_new_task_on_the_requesters_profile_and_model(pool:
         .await
         .unwrap();
 
-    assert_eq!(approving.agent_profile, "codex");
+    assert_eq!(approving.agent_profile, AgentProfile::Codex);
     assert_eq!(approving.model.as_deref(), Some("gpt-6.1-sol"));
 }
 

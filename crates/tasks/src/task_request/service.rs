@@ -8,14 +8,12 @@ use chrono::Utc;
 use moatless_core::db::DbPool;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_types::access_control::{Clearance, ScopeContext};
-use moatless_types::activity::{
-    AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome,
-    TaskRequested,
-};
+use moatless_types::activity::{AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequested};
+use moatless_types::agent::AgentProfile;
 use moatless_types::task::{ExternalOrigin, Task, TaskStatus};
 use uuid::Uuid;
 
-use super::dao::{self, HeldRow, RequestRow};
+use super::dao::{self, Answer, HeldRow, HeldStatus, RequestRow};
 use super::error::TaskRequestError;
 use crate::message::send::MessageSendService;
 use crate::task::access::TaskAccesses;
@@ -47,7 +45,7 @@ pub struct Approving {
     pub first_message: String,
     /// The requesting Task's agent profile and model, which the created Task
     /// runs with: task creation refuses a Task that names no profile.
-    pub agent_profile: String,
+    pub agent_profile: AgentProfile,
     pub model: Option<String>,
 }
 
@@ -134,7 +132,7 @@ impl TaskRequests {
             requester_task_id: row.requester_task_id.clone(),
             workspace: row.workspace.clone(),
             first_message: first_message(&row),
-            agent_profile: requester.agent_profile.as_str().to_string(),
+            agent_profile: requester.agent_profile,
             model: requester.model,
         })
     }
@@ -157,22 +155,10 @@ impl TaskRequests {
         let row = dao::find(&self.db, approving.request_id)
             .await?
             .ok_or_else(|| TaskRequestError::NotFound(approving.request_id.to_string()))?;
-        let answered = TaskRequestAnswered {
-            request_id: row.request_id.to_string(),
-            outcome: TaskRequestOutcome::Approved,
-            answered_by: viewer.user_id.clone(),
-            answered_by_login: login.to_string(),
-            task_id: Some(target_task_id.to_string()),
+        let answer = Answer::Approved {
+            task_id: target_task_id.to_string(),
         };
-        if !dao::record_answer(
-            &self.db,
-            &row,
-            dao::Answering::Claimed,
-            &answered,
-            LINK_HOURS,
-        )
-        .await?
-        {
+        if !dao::record_answer(&self.db, &row, &answer, &viewer.user_id, login, LINK_HOURS).await? {
             return Err(TaskRequestError::AlreadyAnswered);
         }
         let text = format!(
@@ -209,18 +195,12 @@ impl TaskRequests {
         let (_, row) = self
             .readable_request(viewer, requester_task_id, request_id)
             .await?;
-        let answered = TaskRequestAnswered {
-            request_id: row.request_id.to_string(),
-            outcome: TaskRequestOutcome::Declined,
-            answered_by: viewer.user_id.clone(),
-            answered_by_login: login.to_string(),
-            task_id: None,
-        };
         if !dao::record_answer(
             &self.db,
             &row,
-            dao::Answering::Unanswered,
-            &answered,
+            &Answer::Declined,
+            &viewer.user_id,
+            login,
             LINK_HOURS,
         )
         .await?
@@ -336,7 +316,7 @@ impl TaskRequests {
             .await?
             .filter(|held| held.target_task_id == task_id)
             .ok_or_else(|| TaskRequestError::NotFound(answer_id.to_string()))?;
-        if held.status != "held" {
+        if held.status != HeldStatus::Held {
             return Err(TaskRequestError::AlreadyAnswered);
         }
         let row = dao::find(&self.db, held.request_id)

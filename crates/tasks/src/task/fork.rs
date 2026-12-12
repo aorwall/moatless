@@ -10,15 +10,15 @@
 
 use std::sync::Arc;
 
-use moatless_api_schemas::task::{CreateTaskRequest, ForkTaskRequest};
+use moatless_api_schemas::task::ForkTaskRequest;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
-use moatless_types::agent::{AgentMode, Harness};
+use moatless_types::agent::{AgentMode, AgentProfile, Harness};
 use moatless_types::task::CheckoutMode;
 
 use super::creation::{ForkedFrom, TaskCreationOutcome, TaskCreationService};
 use super::dao::TaskDao;
 use super::error::TaskError;
-use super::service::{self, CreateTaskIntent, CreateTaskPorts};
+use super::service::{self, CreateTask, CreateTaskIntent, CreateTaskPorts, WorkspaceTarget};
 use super::switch::TaskSwitchService;
 use super::title::TitleSeed;
 use crate::conversation::dao::ForkPair;
@@ -308,7 +308,7 @@ pub enum ForkProfile {
     Source,
     /// A named profile. The source's model belongs to the source's profile,
     /// so only the request's model applies.
-    Named(String),
+    Named(AgentProfile),
     /// The profile `harness` runs in the Sandbox the fork lands in; only the
     /// request's model applies.
     Harness(Harness),
@@ -342,13 +342,18 @@ pub struct ForkRequest {
 }
 
 impl ForkRequest {
-    /// The fork the HTTP endpoint asks for, under an id minted here.
+    /// The fork the HTTP endpoint asks for, under an id minted here. An
+    /// unknown `agentProfile` is a bad request.
     pub fn minted(
         source_task_id: &str,
         req: ForkTaskRequest,
         caller_sandbox: Option<String>,
-    ) -> Self {
-        Self {
+    ) -> Result<Self, TaskError> {
+        let profile = match req.agent_profile.as_deref() {
+            Some(profile) => ForkProfile::Named(service::parse_agent_profile(Some(profile))?),
+            None => ForkProfile::Source,
+        };
+        Ok(Self {
             source_task_id: source_task_id.to_string(),
             new_task_id: None,
             side_chat: false,
@@ -356,15 +361,13 @@ impl ForkRequest {
             message: req.message,
             name: None,
             same_sandbox: req.same_sandbox.unwrap_or(false),
-            profile: req
-                .agent_profile
-                .map_or(ForkProfile::Source, ForkProfile::Named),
+            profile,
             model: req.model,
             agent_mode: req.agent_mode,
             effort: req.effort,
             skills: req.skills,
             caller_sandbox,
-        }
+        })
     }
 }
 
@@ -469,7 +472,7 @@ impl TaskForkService {
 
         let (agent_profile, model) = match request.profile {
             ForkProfile::Source => (
-                source.agent_profile.to_string(),
+                source.agent_profile,
                 request.model.or_else(|| source.model.clone()),
             ),
             ForkProfile::Named(profile) => (profile, request.model),
@@ -480,8 +483,24 @@ impl TaskForkService {
                     .profile_for(sandbox_id, harness)
                     .await
                     .map_err(ForkError::Source)?;
-                (profile.to_string(), request.model)
+                (profile, request.model)
             }
+        };
+
+        let workspace_id = source.workspace_id.clone().ok_or_else(|| {
+            ForkError::Source(TaskError::BadRequest(format!(
+                "workspaceId is required: task {source_task_id} runs in no workspace"
+            )))
+        })?;
+        let joined_sandbox = if same_sandbox {
+            let sandbox_id = source.sandbox_id.clone().ok_or_else(|| {
+                ForkError::Source(TaskError::BadRequest(format!(
+                    "task {source_task_id} has no Sandbox to join"
+                )))
+            })?;
+            Some((sandbox_id, CheckoutMode::Shared))
+        } else {
+            None
         };
 
         // Minted before the creation service runs: the conversation is
@@ -499,12 +518,10 @@ impl TaskForkService {
             source.name.as_deref(),
             request.message.as_deref(),
         );
-        let create = CreateTaskRequest {
-            repository_id: source.repository_id.clone(),
-            workspace_id: source.workspace_id.clone(),
-            sandbox_id: same_sandbox.then(|| source.sandbox_id.clone()).flatten(),
-            checkout_mode: same_sandbox.then_some(CheckoutMode::Shared),
-            agent_profile: Some(agent_profile),
+        let create = CreateTask {
+            workspace: WorkspaceTarget::Id(workspace_id),
+            sandbox: joined_sandbox,
+            agent_profile,
             name,
             description: None,
             branch: source.branch.clone(),
@@ -520,7 +537,7 @@ impl TaskForkService {
             // A fork inherits the source Task's run-as through its Sandbox row, so
             // naming one here would be a second answer to the same question.
             run_as_user_id: None,
-            headless: None,
+            headless: false,
             skills: request.skills,
             agent_properties: source.agent_properties.clone(),
         };

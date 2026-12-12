@@ -18,7 +18,7 @@ use super::error::TaskError;
 use super::models::{Task, TaskStatus};
 use super::operations::TaskCommands;
 use super::relations::CreatedByParent;
-use super::schemas::CreateTaskRequest;
+use super::schemas::{CreateTaskRequest, MessageContextInput};
 use crate::agent::catalog;
 use crate::credential_sync::CredentialSync;
 use crate::message::send::MessageSendService;
@@ -29,14 +29,95 @@ use moatless_ports::identity::{SecretCatalog, UserResolver};
 use moatless_ports::sandbox::{AgentStopOutcome, SandboxLifecycle};
 use moatless_types::access_control::ensure_can_use_repository;
 use moatless_types::access_control::{ScopeContext, ScopedResource};
-use moatless_types::agent::AgentProfile;
-use moatless_types::task::Visibility;
+use moatless_types::agent::{AgentMode, AgentProfile, AgentProperties};
+use moatless_types::task::{CheckoutMode, Visibility};
 use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
 use moatless_workspace_types::repository::RepositoryKind;
 
-/// A create request plus the two things only an internal caller supplies.
+/// A Task to create, already parsed. Server-side callers build this directly;
+/// only the HTTP handler goes through [`CreateTask::from_wire`].
+pub struct CreateTask {
+    pub workspace: WorkspaceTarget,
+    /// An existing Sandbox to join, and the checkout it joins on.
+    pub sandbox: Option<(String, CheckoutMode)>,
+    pub agent_profile: AgentProfile,
+    pub model: Option<String>,
+    pub name: Option<String>,
+    pub description: Option<String>,
+    pub branch: Option<String>,
+    pub message: Option<String>,
+    pub agent_mode: Option<AgentMode>,
+    pub effort: Option<String>,
+    pub contexts: Vec<MessageContextInput>,
+    pub file_ids: Vec<String>,
+    pub parent_task_id: Option<String>,
+    /// A user id or login; [`normalize`] resolves and authorizes it.
+    pub run_as_user_id: Option<String>,
+    pub headless: bool,
+    pub skills: Vec<String>,
+    pub agent_properties: AgentProperties,
+}
+
+/// The Workspace a new Task runs in.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum WorkspaceTarget {
+    Id(String),
+    /// The Workspace of this Task, read under the caller's scope.
+    ParentOf(String),
+}
+
+impl CreateTask {
+    /// Parse the HTTP create request. A missing or unknown profile, no
+    /// Workspace and no parent, or a `checkoutMode` with no `sandboxId` is a
+    /// bad request.
+    pub fn from_wire(req: CreateTaskRequest) -> Result<Self, TaskError> {
+        let agent_profile = parse_agent_profile(req.agent_profile.as_deref())?;
+        let workspace = match req
+            .workspace_id
+            .as_deref()
+            .map(str::trim)
+            .filter(|w| !w.is_empty())
+        {
+            Some(workspace_id) => WorkspaceTarget::Id(workspace_id.to_string()),
+            None => match &req.parent_task_id {
+                Some(parent) => WorkspaceTarget::ParentOf(parent.clone()),
+                None => return Err(TaskError::BadRequest("workspaceId is required".to_string())),
+            },
+        };
+        let sandbox = match (req.sandbox_id, req.checkout_mode) {
+            (Some(sandbox_id), mode) => Some((sandbox_id, mode.unwrap_or(CheckoutMode::Shared))),
+            (None, Some(_)) => {
+                return Err(TaskError::BadRequest(
+                    "checkout_mode requires sandbox_id".to_string(),
+                ));
+            }
+            (None, None) => None,
+        };
+        Ok(Self {
+            workspace,
+            sandbox,
+            agent_profile,
+            model: req.model,
+            name: req.name,
+            description: req.description,
+            branch: req.branch,
+            message: req.message,
+            agent_mode: req.agent_mode,
+            effort: req.effort,
+            contexts: req.contexts,
+            file_ids: req.file_ids,
+            parent_task_id: req.parent_task_id,
+            run_as_user_id: req.run_as_user_id,
+            headless: req.headless.unwrap_or(false),
+            skills: req.skills,
+            agent_properties: req.agent_properties,
+        })
+    }
+}
+
+/// A Task to create plus the things only an internal caller supplies.
 pub struct CreateTaskIntent {
-    pub request: CreateTaskRequest,
+    pub request: CreateTask,
     /// The task's id when the caller owns it — see [`NewTaskRequest::task_id`].
     pub task_id: Option<String>,
     /// Whether to start a sandbox as part of creation.
@@ -54,7 +135,7 @@ pub struct CreateTaskIntent {
 
 impl CreateTaskIntent {
     /// The ordinary case: the server picks every id and starts a sandbox.
-    pub fn new(request: CreateTaskRequest) -> Self {
+    pub fn new(request: CreateTask) -> Self {
         Self {
             request,
             task_id: None,
@@ -447,7 +528,9 @@ pub async fn normalize(
         caller_sandbox,
         access_parent: named_access_parent,
     } = intent;
-    let agent_profile = validate_agent_profile(req.agent_profile.as_deref(), req.model.as_deref())?;
+    let agent_profile = req.agent_profile;
+    catalog::validate_agent_model(agent_profile, req.model.as_deref())
+        .map_err(TaskError::BadRequest)?;
 
     let access_parent = access_parent(
         tasks,
@@ -457,7 +540,7 @@ pub async fn normalize(
             .or(named_access_parent.as_deref()),
     )
     .await?;
-    let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req).await?;
+    let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req.workspace).await?;
     let workspace = workspaces
         .describe(scope_ctx, &workspace_id)
         .await?
@@ -538,12 +621,15 @@ pub async fn normalize(
         reporter_user_id,
         owner_user_id: None,
         run_as_user_id,
-        headless: req.headless.unwrap_or(false),
+        headless: req.headless,
         visibility: Visibility::Private,
         loop_id: None,
         workspace_id,
-        sandbox_id: req.sandbox_id.clone(),
-        checkout_mode: req.checkout_mode,
+        sandbox_id: req
+            .sandbox
+            .as_ref()
+            .map(|(sandbox_id, _)| sandbox_id.clone()),
+        checkout_mode: req.sandbox.as_ref().map(|(_, mode)| *mode),
         template_id: if is_template {
             repository_id.clone()
         } else {
@@ -599,29 +685,20 @@ pub async fn normalize(
     })
 }
 
-/// The Workspace a create request runs in: the one it names, else its parent
-/// Task's. A repository-only request is refused — a repository places many
-/// Workspaces, and picking one nobody chose is wrong.
+/// The Workspace `target` names, reading a parent's under `scope_ctx`.
 async fn resolve_workspace_id(
     tasks: &TaskCommands,
     scope_ctx: &ScopeContext,
-    req: &CreateTaskRequest,
+    target: &WorkspaceTarget,
 ) -> Result<String, TaskError> {
-    if let Some(workspace_id) = req
-        .workspace_id
-        .as_deref()
-        .map(str::trim)
-        .filter(|w| !w.is_empty())
-    {
-        return Ok(workspace_id.to_string());
-    }
-    let Some(parent_task_id) = req.parent_task_id.as_deref() else {
-        return Err(TaskError::BadRequest("workspaceId is required".to_string()));
+    let parent_task_id = match target {
+        WorkspaceTarget::Id(workspace_id) => return Ok(workspace_id.clone()),
+        WorkspaceTarget::ParentOf(parent_task_id) => parent_task_id,
     };
     let parent = tasks
         .find_by_id(parent_task_id, scope_ctx)
         .await?
-        .ok_or_else(|| TaskError::NotFound(parent_task_id.to_string()))?;
+        .ok_or_else(|| TaskError::NotFound(parent_task_id.clone()))?;
     parent.workspace_id.ok_or_else(|| {
         TaskError::BadRequest(format!(
             "workspaceId is required: parent task {parent_task_id} runs in no workspace"
@@ -711,16 +788,13 @@ pub(super) fn validate_task_name(name: &str) -> Result<(), TaskError> {
     Ok(())
 }
 
-fn validate_agent_profile(
-    agent_profile: Option<&str>,
-    model: Option<&str>,
-) -> Result<AgentProfile, TaskError> {
+/// Parse a wire `agentProfile`. Missing or unknown is a bad request listing
+/// the catalog.
+pub(crate) fn parse_agent_profile(agent_profile: Option<&str>) -> Result<AgentProfile, TaskError> {
     let Some(agent_profile) = agent_profile else {
         return Err(agent_profile_error("agentProfile is required"));
     };
-    let agent_profile = agent_profile.parse().map_err(TaskError::BadRequest)?;
-    catalog::validate_agent_model(agent_profile, model).map_err(TaskError::BadRequest)?;
-    Ok(agent_profile)
+    agent_profile.parse().map_err(TaskError::BadRequest)
 }
 
 fn agent_profile_error(reason: &str) -> TaskError {
@@ -907,7 +981,9 @@ mod tests {
     fn an_unknown_agent_profile_is_a_bad_request_listing_the_options() {
         let req: CreateTaskRequest =
             serde_json::from_str(r#"{"agentProfile":"gemini"}"#).expect("the request deserializes");
-        let err = validate_agent_profile(req.agent_profile.as_deref(), None).unwrap_err();
+        let Err(err) = CreateTask::from_wire(req) else {
+            panic!("an unknown profile parses");
+        };
         let TaskError::BadRequest(message) = err else {
             panic!("expected a bad request, got {err:?}");
         };
@@ -915,6 +991,33 @@ mod tests {
             message.contains("gemini") && message.contains("codex"),
             "{message}"
         );
+    }
+
+    #[test]
+    fn a_wire_request_naming_no_profile_keeps_its_bad_request() {
+        let mut req = create_request(Some("ws-a"), None);
+        req.agent_profile = None;
+        let Err(TaskError::BadRequest(message)) = CreateTask::from_wire(req) else {
+            panic!("a request with no profile parses");
+        };
+        assert!(message.starts_with("agentProfile is required"), "{message}");
+    }
+
+    #[test]
+    fn a_checkout_mode_without_a_sandbox_is_a_bad_request() {
+        let mut req = create_request(Some("ws-a"), None);
+        req.checkout_mode = Some(CheckoutMode::Isolated);
+        let Err(TaskError::BadRequest(message)) = CreateTask::from_wire(req) else {
+            panic!("a checkout mode with no sandbox parses");
+        };
+        assert_eq!(message, "checkout_mode requires sandbox_id");
+
+        let mut req = create_request(Some("ws-a"), None);
+        req.sandbox_id = Some("sbx-1".to_string());
+        let joined = CreateTask::from_wire(req)
+            .expect("joining names no mode")
+            .sandbox;
+        assert_eq!(joined, Some(("sbx-1".to_string(), CheckoutMode::Shared)));
     }
 
     const ADMIN: &str = "11111111-1111-1111-1111-111111111111";
@@ -1042,7 +1145,7 @@ mod tests {
             workspace_id: workspace_id.map(str::to_string),
             sandbox_id: None,
             checkout_mode: None,
-            agent_profile: None,
+            agent_profile: Some("claude-code".to_string()),
             name: None,
             description: None,
             branch: None,
@@ -1184,37 +1287,35 @@ mod tests {
     #[tokio::test]
     async fn a_named_workspace_is_used_as_given() {
         let tasks = TaskCommands::new(Arc::new(crate::task::dao::MockTaskDao::new()));
-        let resolved = resolve_workspace_id(
-            &tasks,
-            &ctx(ADMIN, false),
-            &create_request(Some("ws-a"), None),
-        )
-        .await
-        .expect("a named workspace needs no lookup");
+        let target = CreateTask::from_wire(create_request(Some("ws-a"), Some("task-parent")))
+            .expect("the request parses")
+            .workspace;
+        assert_eq!(target, WorkspaceTarget::Id("ws-a".to_string()));
+        let resolved = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &target)
+            .await
+            .expect("a named workspace needs no lookup");
         assert_eq!(resolved, "ws-a");
     }
 
     #[tokio::test]
     async fn a_subtask_inherits_its_parents_workspace() {
         let tasks = parent_running_in(Some("ws-parent"));
-        let resolved = resolve_workspace_id(
-            &tasks,
-            &ctx(ADMIN, false),
-            &create_request(None, Some("task-parent")),
-        )
-        .await
-        .expect("the parent names the workspace");
+        let target = CreateTask::from_wire(create_request(None, Some("task-parent")))
+            .expect("the request parses")
+            .workspace;
+        let resolved = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &target)
+            .await
+            .expect("the parent names the workspace");
         assert_eq!(resolved, "ws-parent");
     }
 
     /// A repository places any number of Workspaces, so there is nothing to
     /// fall back to.
-    #[tokio::test]
-    async fn a_request_with_only_a_repository_is_rejected() {
-        let tasks = TaskCommands::new(Arc::new(crate::task::dao::MockTaskDao::new()));
-        let error = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &create_request(None, None))
-            .await
-            .expect_err("a repository does not name a workspace");
+    #[test]
+    fn a_request_with_only_a_repository_is_rejected() {
+        let Err(error) = CreateTask::from_wire(create_request(None, None)) else {
+            panic!("a repository does not name a workspace");
+        };
         assert!(
             matches!(&error, TaskError::BadRequest(message) if message.contains("workspaceId is required")),
             "{error:?}"
@@ -1224,13 +1325,10 @@ mod tests {
     #[tokio::test]
     async fn a_parent_that_runs_in_no_workspace_is_rejected() {
         let tasks = parent_running_in(None);
-        let error = resolve_workspace_id(
-            &tasks,
-            &ctx(ADMIN, false),
-            &create_request(None, Some("task-parent")),
-        )
-        .await
-        .expect_err("a parent predating workspaces names none");
+        let target = WorkspaceTarget::ParentOf("task-parent".to_string());
+        let error = resolve_workspace_id(&tasks, &ctx(ADMIN, false), &target)
+            .await
+            .expect_err("a parent predating workspaces names none");
         assert!(matches!(error, TaskError::BadRequest(_)), "{error:?}");
     }
 

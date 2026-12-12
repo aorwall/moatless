@@ -4,7 +4,7 @@ use sqlx::PgPool;
 
 use super::*;
 use crate::task::test_support::{make_task_row, seed_task};
-use moatless_types::activity::{AnswerReleaseOutcome, TaskRequestOutcome};
+use moatless_types::activity::AnswerReleaseOutcome;
 use moatless_workspaces::test_support::make_repository_row;
 
 async fn seed(pool: &PgPool) {
@@ -32,13 +32,9 @@ async fn requested(pool: &PgPool) -> RequestRow {
     find(pool, request_id).await.unwrap().unwrap()
 }
 
-fn approved(row: &RequestRow) -> TaskRequestAnswered {
-    TaskRequestAnswered {
-        request_id: row.request_id.to_string(),
-        outcome: TaskRequestOutcome::Approved,
-        answered_by: "approver".to_string(),
-        answered_by_login: "ada".to_string(),
-        task_id: Some("prod-1".to_string()),
+fn approved() -> Answer {
+    Answer::Approved {
+        task_id: "prod-1".to_string(),
     }
 }
 
@@ -55,7 +51,7 @@ fn held(row: &RequestRow, turn_number: i32) -> AnswerHeld {
 async fn one_approver_claims_a_request_and_its_approval_opens_the_link(pool: PgPool) {
     seed(&pool).await;
     let row = requested(&pool).await;
-    assert_eq!(row.status, "pending");
+    assert_eq!(row.status, TaskRequestStatus::Pending);
 
     assert!(claim(&pool, row.request_id).await.unwrap());
     assert!(
@@ -63,12 +59,12 @@ async fn one_approver_claims_a_request_and_its_approval_opens_the_link(pool: PgP
         "a second approver loses"
     );
     assert!(
-        record_answer(&pool, &row, Answering::Claimed, &approved(&row), 8)
+        record_answer(&pool, &row, &approved(), "approver", "ada", 8)
             .await
             .unwrap()
     );
     assert!(
-        !record_answer(&pool, &row, Answering::Claimed, &approved(&row), 8)
+        !record_answer(&pool, &row, &approved(), "approver", "ada", 8)
             .await
             .unwrap(),
         "an approval is recorded once"
@@ -94,13 +90,8 @@ async fn a_stale_claim_can_be_claimed_or_declined_again(pool: PgPool) {
     seed(&pool).await;
     let row = requested(&pool).await;
     assert!(claim(&pool, row.request_id).await.unwrap());
-    let declined = TaskRequestAnswered {
-        outcome: TaskRequestOutcome::Declined,
-        task_id: None,
-        ..approved(&row)
-    };
     assert!(
-        !record_answer(&pool, &row, Answering::Unanswered, &declined, 8)
+        !record_answer(&pool, &row, &Answer::Declined, "approver", "ada", 8)
             .await
             .unwrap(),
         "a live claim holds off a decline"
@@ -119,7 +110,7 @@ async fn a_stale_claim_can_be_claimed_or_declined_again(pool: PgPool) {
         .await
         .unwrap();
     assert!(
-        record_answer(&pool, &row, Answering::Unanswered, &declined, 8)
+        record_answer(&pool, &row, &Answer::Declined, "approver", "ada", 8)
             .await
             .unwrap()
     );
@@ -130,7 +121,7 @@ async fn a_turn_is_held_once_and_decided_once(pool: PgPool) {
     seed(&pool).await;
     let row = requested(&pool).await;
     claim(&pool, row.request_id).await.unwrap();
-    record_answer(&pool, &row, Answering::Claimed, &approved(&row), 8)
+    record_answer(&pool, &row, &approved(), "approver", "ada", 8)
         .await
         .unwrap();
 

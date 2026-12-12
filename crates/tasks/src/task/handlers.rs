@@ -93,7 +93,7 @@ pub async fn create_task(
         &user_id,
         service::CreateTaskIntent {
             caller_sandbox: auth.sandbox_id.clone(),
-            ..service::CreateTaskIntent::new(req)
+            ..service::CreateTaskIntent::new(service::CreateTask::from_wire(req)?)
         },
     )
     .await?;
@@ -202,7 +202,7 @@ pub async fn fork_task(
         task_creation: &task_creation,
         message_send,
         switch: &task_switch,
-    }, &auth.scope_context(), super::fork::ForkRequest::minted(&task_id, req, auth.sandbox_id.clone()), move |task| async move {
+    }, &auth.scope_context(), super::fork::ForkRequest::minted(&task_id, req, auth.sandbox_id.clone())?, move |task| async move {
             match presenter_ev.enrich_task(&task, &uid_ev).await {
                 Ok(resp) => {
                     let payload = serde_json::json!({ "task": resp });

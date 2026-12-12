@@ -224,24 +224,22 @@ impl AppStateCommands {
         approving: &Approving,
     ) -> Result<String, CommandRefusal> {
         let workspace_id = self.requested_workspace_id(viewer, approving).await?;
-        let request = moatless_api_schemas::task::CreateTaskRequest {
-            repository_id: None,
-            workspace_id: Some(workspace_id),
-            sandbox_id: None,
-            checkout_mode: None,
-            agent_profile: Some(approving.agent_profile.clone()),
+        let request = task_service::CreateTask {
+            workspace: task_service::WorkspaceTarget::Id(workspace_id),
+            sandbox: None,
+            agent_profile: approving.agent_profile,
+            model: approving.model.clone(),
             name: None,
             description: None,
             branch: None,
             message: Some(approving.first_message.clone()),
-            model: approving.model.clone(),
             agent_mode: None,
             effort: None,
             contexts: vec![],
             file_ids: vec![],
             parent_task_id: None,
             run_as_user_id: None,
-            headless: Some(false),
+            headless: false,
             skills: vec![],
             agent_properties: Default::default(),
         };
@@ -377,12 +375,10 @@ impl ThreadCommandSink for AppStateCommands {
             },
         };
 
-        let request = moatless_api_schemas::task::CreateTaskRequest {
-            repository_id: None,
-            workspace_id: Some(thread.workspace_id),
-            sandbox_id: None,
-            checkout_mode: None,
-            agent_profile: Some(agent_profile.to_string()),
+        let request = task_service::CreateTask {
+            workspace: task_service::WorkspaceTarget::Id(thread.workspace_id),
+            sandbox: None,
+            agent_profile,
             // Created unnamed: the agent names it on its first turn, and the
             // client's create title is a placeholder.
             name: None,
@@ -400,7 +396,7 @@ impl ThreadCommandSink for AppStateCommands {
             parent_task_id: None,
             // The T3 surface has no run-as control; a task it opens runs as its caller.
             run_as_user_id: None,
-            headless: Some(false),
+            headless: false,
             skills: thread
                 .first_message
                 .as_ref()

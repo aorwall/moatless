@@ -10,7 +10,7 @@ use crate::{
     route_coverage, route_registration, row_stays_with_query, sandbox_id_fallback,
     session_line_parsing, single_implementation_trait, sqlx_test_migrations, store_privacy,
     table_ownership, token_owner, transport_direction, vendor_crate_owner, vendor_type_export,
-    wildcard_projection,
+    wildcard_projection, wire_dto_construction,
 };
 use anyhow::{Context, Result};
 
@@ -46,6 +46,7 @@ rules!(
     process_exit => "Process termination stays in executable entry functions.",
     env_read_owner => "Environment reads stay in a binary's Config, and each name in one crate.",
     reqwest_default => "A reqwest client is not built through `Default`, which sets no timeout.",
+    wire_dto_construction => "Only the wire edge builds an api-schemas `*Request`.",
     adapter_boundaries => "Bindings and providers keep their Adapter module boundaries.",
     store_privacy => "Store types and drivers stay with table owners.",
     table_ownership => "Production SQL names only tables its crate owns.",

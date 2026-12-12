@@ -153,6 +153,7 @@ enforce!(
     provider_kind_branch,
     env_read_owner,
     reqwest_default,
+    wire_dto_construction,
     annotations,
     clippy_fence,
     row_stays_with_query,

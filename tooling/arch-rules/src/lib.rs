@@ -55,6 +55,7 @@ pub mod transport_direction;
 pub mod vendor_crate_owner;
 pub mod vendor_type_export;
 pub mod wildcard_projection;
+pub mod wire_dto_construction;
 pub mod workspace;
 
 mod runner;

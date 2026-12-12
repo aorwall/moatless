@@ -10,7 +10,6 @@ use std::future::Future;
 use std::sync::Arc;
 
 use moatless_api_schemas::artifact::{ArtifactForkMode, ForkArtifactRequest};
-use moatless_api_schemas::task::CreateTaskRequest;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::task::ExternalOrigin;
 
@@ -26,7 +25,8 @@ use crate::task::fork::{
     fork_first_message,
 };
 use crate::task::models::Task;
-use crate::task::service::{self, CreateTaskIntent, CreateTaskPorts};
+use crate::task::operations::TaskCommands;
+use crate::task::service::{self, CreateTask, CreateTaskIntent, CreateTaskPorts, WorkspaceTarget};
 
 /// Longest reader message a fork's first message carries.
 const MAX_MESSAGE_LEN: usize = 20_000;
@@ -130,6 +130,7 @@ where
                 .ok_or_else(|| {
                     ArtifactError::BadRequest("a new Task needs a workspaceId".to_string())
                 })?;
+            let publisher = publishing_task(tasks, &row.task_id).await?;
             let task = create_task(
                 ports.create.normalize,
                 ports.create.task_creation,
@@ -138,8 +139,7 @@ where
                     scope,
                     sandbox: caller_sandbox,
                 },
-                workspace_id,
-                &row.title,
+                new_task(&publisher, workspace_id, &row.title),
                 build_event_payload,
             )
             .await?;
@@ -201,14 +201,52 @@ where
     })
 }
 
-/// Create the idle Task a `new` fork lands in, in `workspace_id`.
+/// The Task that published an Artifact. Read unscoped: a public Artifact's
+/// reader may not be able to read it, and only its agent is used.
+async fn publishing_task(tasks: &TaskCommands, task_id: &str) -> Result<Task, ArtifactError> {
+    #[expect(
+        clippy::disallowed_methods,
+        reason = "a public Artifact's reader may not read the Task that published it"
+    )]
+    let system = ScopeContext::system();
+    tasks
+        .find_by_id(task_id, &system)
+        .await
+        .map_err(TaskError::Db)?
+        .ok_or_else(|| ArtifactError::NotFound(format!("task {task_id}")))
+}
+
+/// The idle Task a `new` fork lands in, in `workspace_id`, on the agent
+/// profile and model of `publisher`.
+fn new_task(publisher: &Task, workspace_id: String, title: &str) -> CreateTask {
+    CreateTask {
+        workspace: WorkspaceTarget::Id(workspace_id),
+        sandbox: None,
+        agent_profile: publisher.agent_profile,
+        model: publisher.model.clone(),
+        name: Some(format!("{title}{FORK_NAME_SUFFIX}")),
+        description: None,
+        branch: None,
+        message: None,
+        agent_mode: None,
+        effort: None,
+        contexts: Vec::new(),
+        file_ids: Vec::new(),
+        parent_task_id: None,
+        run_as_user_id: None,
+        headless: false,
+        skills: Vec::new(),
+        agent_properties: Default::default(),
+    }
+}
+
+/// Create the idle Task a `new` fork lands in.
 async fn create_task<EvFut>(
     normalize: CreateTaskPorts<'_>,
     task_creation: &TaskCreationService,
     message_send: Arc<MessageSendService>,
     caller: ForkCaller<'_>,
-    workspace_id: String,
-    title: &str,
+    request: CreateTask,
     build_event_payload: impl FnOnce(Task) -> EvFut + Send,
 ) -> Result<Task, ArtifactError>
 where
@@ -218,27 +256,6 @@ where
         scope,
         sandbox: caller_sandbox,
     } = caller;
-    let request = CreateTaskRequest {
-        repository_id: None,
-        workspace_id: Some(workspace_id),
-        sandbox_id: None,
-        checkout_mode: None,
-        agent_profile: None,
-        name: Some(format!("{title}{FORK_NAME_SUFFIX}")),
-        description: None,
-        branch: None,
-        message: None,
-        model: None,
-        agent_mode: None,
-        effort: None,
-        contexts: Vec::new(),
-        file_ids: Vec::new(),
-        parent_task_id: None,
-        run_as_user_id: None,
-        headless: None,
-        skills: Vec::new(),
-        agent_properties: Default::default(),
-    };
     let new_task = service::normalize(
         normalize,
         scope,

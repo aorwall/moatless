@@ -110,5 +110,8 @@
   "wildcard-projection::moatless_tasks::task::dao::impl TaskDao for PgTaskDao::list_tasks uses SELECT * x2",
   "wildcard-projection::moatless_tasks::task_listing::listed_dao::statement uses SELECT * x2",
   "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::find_by_id uses SELECT * x1",
-  "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1"
+  "wildcard-projection::moatless_workspaces::plugin::dao::impl PluginDao for PgPluginDao::list_all uses SELECT * x1",
+  "wire-dto-construction::moatless_adapter_linear::issue_tracker::impl  for LinearIssueTracker builds LinearIssueCreateRequest",
+  "wire-dto-construction::moatless_adapter_linear::issue_tracker::impl  for LinearIssueTracker builds LinearIssueUpdateRequest",
+  "wire-dto-construction::moatless_tasks::memory::service::writable_entry_or_create builds PutMemoryRequest"
 ]

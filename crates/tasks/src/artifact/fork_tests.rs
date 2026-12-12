@@ -71,3 +71,21 @@ fn a_brief_in_a_fork_of_the_task_names_the_agents_own_artifact() {
 fn a_title_is_one_shell_word() {
     assert_eq!(shell_quote("a 'b' $c"), r"'a '\''b'\'' $c'");
 }
+
+#[test]
+fn a_new_task_runs_the_publishing_tasks_agent() {
+    let mut publisher = crate::task::test_support::make_task_row("task-1", "user-1");
+    publisher.agent_profile = moatless_types::agent::AgentProfile::Codex;
+    publisher.model = Some("gpt-5".to_string());
+    let task = new_task(&publisher, "ws-2".to_string(), "Bob's report");
+    assert_eq!(
+        task.agent_profile,
+        moatless_types::agent::AgentProfile::Codex
+    );
+    assert_eq!(task.model.as_deref(), Some("gpt-5"));
+    assert_eq!(task.workspace, WorkspaceTarget::Id("ws-2".to_string()));
+    assert_eq!(
+        task.name.as_deref(),
+        Some(&*format!("Bob's report{FORK_NAME_SUFFIX}"))
+    );
+}

@@ -8,8 +8,60 @@ use uuid::Uuid;
 use crate::conversation::projector::Projector;
 use crate::task_event::dao::latest_turn_event;
 use moatless_core::db::DbPool;
-use moatless_types::activity::{AnswerHeld, AnswerReleased, TaskRequestAnswered, TaskRequested};
+use moatless_types::activity::{
+    AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome,
+    TaskRequested,
+};
 use moatless_types::task::TaskSubType;
+
+/// A `task_requests` row's `status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum TaskRequestStatus {
+    Pending,
+    /// Claimed by an approver creating its Task; see [`claim`].
+    Approving,
+    Approved,
+    Declined,
+}
+
+moatless_types::string_enum_mapping!(TaskRequestStatus {
+    Pending => "pending",
+    Approving => "approving",
+    Approved => "approved",
+    Declined => "declined",
+});
+
+impl From<TaskRequestOutcome> for TaskRequestStatus {
+    fn from(outcome: TaskRequestOutcome) -> Self {
+        match outcome {
+            TaskRequestOutcome::Approved => Self::Approved,
+            TaskRequestOutcome::Declined => Self::Declined,
+        }
+    }
+}
+
+/// A `held_answers` row's `status`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum HeldStatus {
+    Held,
+    Released,
+    Withheld,
+}
+
+moatless_types::string_enum_mapping!(HeldStatus {
+    Held => "held",
+    Released => "released",
+    Withheld => "withheld",
+});
+
+impl From<AnswerReleaseOutcome> for HeldStatus {
+    fn from(outcome: AnswerReleaseOutcome) -> Self {
+        match outcome {
+            AnswerReleaseOutcome::Released => Self::Released,
+            AnswerReleaseOutcome::Withheld => Self::Withheld,
+        }
+    }
+}
 
 /// One `task_requests` row.
 #[derive(Debug, Clone, sqlx::FromRow)]
@@ -19,7 +71,8 @@ pub(crate) struct RequestRow {
     pub workspace: String,
     pub message: String,
     pub reason: String,
-    pub status: String,
+    #[sqlx(try_from = "String")]
+    pub status: TaskRequestStatus,
     pub answered_by: Option<String>,
     pub target_task_id: Option<String>,
     pub link_expires_at: Option<DateTime<Utc>>,
@@ -30,7 +83,7 @@ impl RequestRow {
     /// The approved request's Task, while its link has not ended or expired.
     /// Says nothing of the requester, which the service checks.
     pub fn open_target(&self, now: DateTime<Utc>) -> Option<&str> {
-        let open = self.status == "approved"
+        let open = self.status == TaskRequestStatus::Approved
             && self.link_ended_at.is_none()
             && self.link_expires_at.is_some_and(|expires| expires > now);
         open.then_some(self.target_task_id.as_deref()).flatten()
@@ -44,7 +97,8 @@ pub(crate) struct HeldRow {
     pub request_id: Uuid,
     pub target_task_id: String,
     pub text: String,
-    pub status: String,
+    #[sqlx(try_from = "String")]
+    pub status: HeldStatus,
 }
 
 /// Store the request and its `TaskRequested` event on `asked`'s Task, in one
@@ -93,13 +147,44 @@ pub(crate) async fn find(db: &DbPool, request_id: Uuid) -> Result<Option<Request
     .await
 }
 
-/// The state [`record_answer`] requires.
-#[derive(Debug, Clone, Copy)]
-pub(crate) enum Answering {
-    /// The caller's own claim, from [`claim`].
-    Claimed,
-    /// Unanswered and not claimed by a live approval, as [`claim`] takes it.
-    Unanswered,
+/// How a person answered a request.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) enum Answer {
+    /// Approved, creating `task_id`; the approver holds the request's claim.
+    Approved { task_id: String },
+    /// Declined; the request is unanswered and not claimed by a live approval.
+    Declined,
+}
+
+impl Answer {
+    fn outcome(&self) -> TaskRequestOutcome {
+        match self {
+            Self::Approved { .. } => TaskRequestOutcome::Approved,
+            Self::Declined => TaskRequestOutcome::Declined,
+        }
+    }
+
+    fn task_id(&self) -> Option<&str> {
+        match self {
+            Self::Approved { task_id } => Some(task_id),
+            Self::Declined => None,
+        }
+    }
+
+    fn event(
+        &self,
+        row: &RequestRow,
+        answered_by: &str,
+        answered_by_login: &str,
+    ) -> TaskRequestAnswered {
+        TaskRequestAnswered {
+            request_id: row.request_id.to_string(),
+            outcome: self.outcome(),
+            answered_by: answered_by.to_string(),
+            answered_by_login: answered_by_login.to_string(),
+            task_id: self.task_id().map(str::to_string),
+        }
+    }
 }
 
 /// Claim an unanswered request for an approval, so a second approver cannot
@@ -110,12 +195,14 @@ pub(crate) enum Answering {
 /// would keep the request unanswerable for good.
 pub(crate) async fn claim(db: &DbPool, request_id: Uuid) -> Result<bool, sqlx::Error> {
     let claimed = sqlx::query(
-        "UPDATE task_requests SET status = 'approving', claimed_at = now() \
+        "UPDATE task_requests SET status = $2, claimed_at = now() \
           WHERE request_id = $1 \
-            AND (status = 'pending' \
-                 OR (status = 'approving' AND claimed_at < now() - interval '5 minutes'))",
+            AND (status = $3 \
+                 OR (status = $2 AND claimed_at < now() - interval '5 minutes'))",
     )
     .bind(request_id)
+    .bind(TaskRequestStatus::Approving.as_str())
+    .bind(TaskRequestStatus::Pending.as_str())
     .execute(db)
     .await?;
     Ok(claimed.rows_affected() == 1)
@@ -124,24 +211,29 @@ pub(crate) async fn claim(db: &DbPool, request_id: Uuid) -> Result<bool, sqlx::E
 /// Return a claimed request to `pending`, after the Task could not be created.
 pub(crate) async fn unclaim(db: &DbPool, request_id: Uuid) -> Result<(), sqlx::Error> {
     sqlx::query(
-        "UPDATE task_requests SET status = 'pending', claimed_at = NULL \
-          WHERE request_id = $1 AND status = 'approving'",
+        "UPDATE task_requests SET status = $2, claimed_at = NULL \
+          WHERE request_id = $1 AND status = $3",
     )
     .bind(request_id)
+    .bind(TaskRequestStatus::Pending.as_str())
+    .bind(TaskRequestStatus::Approving.as_str())
     .execute(db)
     .await
     .map(drop)
 }
 
-/// Record `answered` on the request and its requester's thread. `false` when
-/// the request is no longer in the state `answering` requires.
+/// Record `answer`, given by `answered_by`, on the request and its
+/// requester's thread. `false` when the request is no longer in the state
+/// `answer` requires.
 pub(crate) async fn record_answer(
     db: &DbPool,
     row: &RequestRow,
-    answering: Answering,
-    answered: &TaskRequestAnswered,
+    answer: &Answer,
+    answered_by: &str,
+    answered_by_login: &str,
     link_hours: i64,
 ) -> Result<bool, sqlx::Error> {
+    let answered = answer.event(row, answered_by, answered_by_login);
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
         r#"UPDATE task_requests
@@ -149,17 +241,19 @@ pub(crate) async fn record_answer(
                   link_expires_at = CASE WHEN $4::text IS NULL THEN NULL
                                          ELSE now() + make_interval(hours => $5) END
             WHERE request_id = $1
-              AND CASE WHEN $6 THEN status = 'approving'
-                       ELSE status = 'pending'
-                            OR (status = 'approving'
+              AND CASE WHEN $6 THEN status = $7
+                       ELSE status = $8
+                            OR (status = $7
                                 AND claimed_at < now() - interval '5 minutes') END"#,
     )
     .bind(row.request_id)
-    .bind(answered.outcome.as_str())
+    .bind(TaskRequestStatus::from(answer.outcome()).as_str())
     .bind(&answered.answered_by)
-    .bind(&answered.task_id)
+    .bind(answer.task_id())
     .bind(i32::try_from(link_hours).unwrap_or(i32::MAX))
-    .bind(matches!(answering, Answering::Claimed))
+    .bind(matches!(answer, Answer::Approved { .. }))
+    .bind(TaskRequestStatus::Approving.as_str())
+    .bind(TaskRequestStatus::Pending.as_str())
     .execute(&mut *tx)
     .await?;
     if updated.rows_affected() != 1 {
@@ -170,7 +264,7 @@ pub(crate) async fn record_answer(
         &row.requester_task_id,
         derived_id("task_request_answered", row.request_id),
         TaskSubType::TaskRequestAnswered,
-        answered,
+        &answered,
     )
     .await?;
     crate::task_event::dao::insert_in(&mut tx, &event).await?;
@@ -189,12 +283,13 @@ pub(crate) async fn open_for_target(
         r#"SELECT request_id, requester_task_id, workspace, message, reason,
                   status, answered_by, target_task_id, link_expires_at, link_ended_at
              FROM task_requests
-            WHERE target_task_id = $1 AND status = 'approved'
+            WHERE target_task_id = $1 AND status = $2
               AND link_ended_at IS NULL AND link_expires_at > now()
             ORDER BY created_at DESC
             LIMIT 1"#,
     )
     .bind(target_task_id)
+    .bind(TaskRequestStatus::Approved.as_str())
     .fetch_optional(db)
     .await
 }
@@ -292,11 +387,12 @@ pub(crate) async fn decide(
     let mut tx = db.begin().await?;
     let updated = sqlx::query(
         r#"UPDATE held_answers SET status = $2, decided_by = $3, decided_at = now()
-            WHERE answer_id = $1 AND status = 'held'"#,
+            WHERE answer_id = $1 AND status = $4"#,
     )
     .bind(held.answer_id)
-    .bind(decided.outcome.as_str())
+    .bind(HeldStatus::from(decided.outcome).as_str())
     .bind(&decided.decided_by)
+    .bind(HeldStatus::Held.as_str())
     .execute(&mut *tx)
     .await?;
     if updated.rows_affected() != 1 {
