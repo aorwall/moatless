@@ -551,7 +551,6 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | The only executor is `aws-lambda` | `ExecutorSpec` has one variant; `crates/server/src/action_executor.rs::Executors` dispatches it | When an Action has to call an HTTP endpoint, start a Task or dispatch a GitHub workflow |
 | One approval suffices | `ActionSpec::check` refuses `approvedBy.approvals` other than 1 | When an Action needs a two-person rule. Then record approvals per request and start the run at the count |
 | The result goes only to the requesting Task | `Actions::finish` tells the Task; the Slack thread that started it hears only what the agent relays | When approvers follow Actions in Slack rather than in T3 |
-| Every Action shares one invoker role | Helm `actions.awsLambda.roleArn`, assumed by `moatless_aws_lambda::LambdaInvoker` | When two Actions need different blast radii. Then name a role per definition |
 
 ## Sandbox token scope
 

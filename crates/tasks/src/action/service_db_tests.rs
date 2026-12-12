@@ -65,7 +65,9 @@ fn catalog(dry_run: bool) -> ActionCatalog {
             "approvedBy": { "group": "responders" },
             "expiresAfter": "30m"
         })],
-        aws_lambda: Default::default(),
+        aws_lambda: moatless_core::config::ActionLambdaConfig {
+            role_arn: Some("arn:aws:iam::1:role/invoker".to_string()),
+        },
     })
     .unwrap()
 }

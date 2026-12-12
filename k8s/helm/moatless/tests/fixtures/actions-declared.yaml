@@ -2,12 +2,16 @@
 # expect: name: DECLARED_ACTIONS_JSON
 # expect: \"name\":\"restart\"
 # expect: \"prod-responders\":[\"alice\"]
+# expect: \"roleArn\":\"arn:aws:iam::1:role/restart-invoker\"
 actions:
   groups: {prod-responders: [alice]}
   definitions:
     - name: restart
       title: Restart a deployment
-      executor: {kind: aws-lambda, function: "arn:aws:lambda:eu-north-1:1:function:restart"}
+      executor:
+        kind: aws-lambda
+        function: "arn:aws:lambda:eu-north-1:1:function:restart"
+        roleArn: "arn:aws:iam::1:role/restart-invoker"
       inputs:
         target: {pattern: '^[a-z0-9-]{1,63}$'}
       requestedBy: {loops: [{repo: "https://github.com/acme/ops.git", loop: monitor}]}

@@ -823,7 +823,8 @@ _Avoid_: calling the requested Task a child; it has no parent.
 **Action**:
 A named, typed operation an agent requests and the backend runs, such as a
 production containment step. Helm's `actions` defines each one: its executor
-(an AWS Lambda), its typed inputs, the Loops whose Tasks may request it, and
+(an AWS Lambda, invoked as an invoker role of its own and never as the
+backend), its typed inputs, the Loops whose Tasks may request it, and
 the approver group whose member must approve each **Action request**
 (`crates/tasks/src/action/`).
 _Avoid_: calling it a tool or a command; the agent only asks for it.

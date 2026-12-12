@@ -42,8 +42,8 @@ fn one() -> u32 {
     1
 }
 
-/// What runs an approved request. The backend invokes it with its own
-/// credentials; none reaches a Sandbox.
+/// What runs an approved request. The backend invokes it as the Action's
+/// invoker role; no credential reaches a Sandbox.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", deny_unknown_fields)]
 pub enum ExecutorSpec {
@@ -55,6 +55,13 @@ pub enum ExecutorSpec {
         /// on the card.
         #[serde(default)]
         dry_run: bool,
+        /// The role assumed to invoke `function`. [`ActionCatalog`] fills it
+        /// from `awsLambda.roleArn` when unset, and refuses an Action with
+        /// neither rather than invoke as the backend.
+        ///
+        /// [`ActionCatalog`]: super::catalog::ActionCatalog
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        role_arn: Option<String>,
     },
 }
 
@@ -142,9 +149,17 @@ impl ActionSpec {
             return Err("`title` is empty".to_string());
         }
         match &self.executor {
-            ExecutorSpec::AwsLambda { function, .. } => {
+            ExecutorSpec::AwsLambda {
+                function, role_arn, ..
+            } => {
                 if !function.starts_with("arn:aws:lambda:") {
                     return Err("`executor.function` must be a Lambda function ARN".to_string());
+                }
+                if role_arn
+                    .as_deref()
+                    .is_some_and(|role| !role.starts_with("arn:aws:iam::"))
+                {
+                    return Err("`executor.roleArn` must be an IAM role ARN".to_string());
                 }
             }
         }

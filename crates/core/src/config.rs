@@ -258,8 +258,8 @@ pub struct DeclaredActions {
 #[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ActionLambdaConfig {
-    /// The invoker role the backend assumes to invoke a function, so the
-    /// grant sits on a role of its own rather than the backend's.
+    /// The invoker role for every Action whose executor names none. An
+    /// Action with neither fails startup: none invokes as the backend.
     pub role_arn: Option<String>,
 }
 

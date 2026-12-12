@@ -20,19 +20,25 @@ impl ActionExecutor for Executors {
         payload: Value,
     ) -> Result<Invocation, ExecutorError> {
         match executor {
-            ExecutorSpec::AwsLambda { function, .. } => {
+            ExecutorSpec::AwsLambda {
+                function, role_arn, ..
+            } => {
+                let role_arn = role_arn.as_deref().ok_or_else(|| ExecutorError {
+                    message: format!("{function} has no invoker role"),
+                    source: None,
+                })?;
                 let body = serde_json::to_vec(&payload).map_err(|e| ExecutorError {
                     message: "the payload could not be encoded".to_string(),
                     source: Some(Box::new(e)),
                 })?;
-                let answer =
-                    self.lambda
-                        .invoke(function, body)
-                        .await
-                        .map_err(|e| ExecutorError {
-                            message: format!("invoking {function} failed"),
-                            source: Some(Box::new(e)),
-                        })?;
+                let answer = self
+                    .lambda
+                    .invoke(function, role_arn, body)
+                    .await
+                    .map_err(|e| ExecutorError {
+                        message: format!("invoking {function} failed"),
+                        source: Some(Box::new(e)),
+                    })?;
                 Ok(Invocation {
                     invocation_id: answer.request_id,
                     result: parsed(&answer.payload),

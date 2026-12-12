@@ -28,7 +28,7 @@ pub struct ExecutorError {
     pub source: Option<Box<dyn std::error::Error + Send + Sync>>,
 }
 
-/// Runs an Action's executor with the backend's own credentials.
+/// Runs an Action's executor as the role its spec names, never as the backend.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait ActionExecutor: Send + Sync {

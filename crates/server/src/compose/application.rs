@@ -414,11 +414,7 @@ impl AppState {
             ActionPorts {
                 loops: loop_graph.loop_provenance(repository_reader.clone()),
                 executor: Arc::new(crate::action_executor::Executors {
-                    lambda: moatless_aws_lambda::LambdaInvoker::new(
-                        moatless_aws_lambda::InvokerConfig {
-                            role_arn: config.declared_actions.aws_lambda.role_arn.clone(),
-                        },
-                    ),
+                    lambda: moatless_aws_lambda::LambdaInvoker::default(),
                 }),
                 catalog: action_catalog,
             },

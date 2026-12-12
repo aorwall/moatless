@@ -1,7 +1,7 @@
 //! Actions: named, typed operations defined in Helm's `actions`.
 //!
 //! A Task's agent requests one, a person in its approver group approves, and
-//! the backend runs it with its own credentials. Nothing an executor needs
+//! the backend runs it as the Action's invoker role. Nothing an executor needs
 //! reaches the Sandbox.
 
 pub mod catalog;

@@ -121,7 +121,8 @@
           "properties": {
             "kind": { "enum": ["aws-lambda"] },
             "function": { "type": "string", "pattern": "^arn:aws:lambda:" },
-            "dryRun": { "type": "boolean" }
+            "dryRun": { "type": "boolean" },
+            "roleArn": { "type": "string", "pattern": "^arn:aws:iam::" }
           }
         },
         "inputs": {
