@@ -17,6 +17,7 @@ budget.storage               40Gi                                     admin
 budget.sandboxes             3                                        admin
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+trustedSenders               any on a Trusted profile, none on a Sealed one unset: by profile
 credentials                  none                                     unset: narrowest
 == member
 audience.read                team                                     member
@@ -37,6 +38,7 @@ budget.storage               40Gi                                     member
 budget.sandboxes             3                                        member
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+trustedSenders               any on a Trusted profile, none on a Sealed one unset: by profile
 credentials                  none                                     unset: narrowest
 == observe
 audience.read                team                                     observe
@@ -57,6 +59,7 @@ budget.storage               20Gi                                     observe
 budget.sandboxes             1                                        observe
 linear                       OP                                       observe
 slack                        alerts-major                             observe
+trustedSenders               any on a Trusted profile, none on a Sealed one unset: by profile
 credentials                  none                                     unset: narrowest
 == reviewer
 audience.read                team                                     reviewer
@@ -77,6 +80,7 @@ budget.storage               40Gi                                     reviewer
 budget.sandboxes             3                                        reviewer
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+trustedSenders               any on a Trusted profile, none on a Sealed one unset: by profile
 credentials                  none                                     unset: narrowest
 == unattended
 audience.read                team                                     unattended
@@ -97,4 +101,5 @@ budget.storage               20Gi                                     unattended
 budget.sandboxes             2                                        unattended
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
 slack                        any on a Trusted profile, none on a Sealed one unset: by profile
+trustedSenders               any on a Trusted profile, none on a Sealed one unset: by profile
 credentials                  none                                     unset: narrowest
