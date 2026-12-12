@@ -14,6 +14,12 @@ pub(super) enum Call {
         request_id: Uuid,
         approve: bool,
     },
+    AnswerActionRequest {
+        task_id: String,
+        request_id: Uuid,
+        shown_hash: String,
+        approve: bool,
+    },
     ReleaseHeldAnswer {
         task_id: String,
         answer_id: Uuid,
@@ -616,6 +622,22 @@ impl ThreadCommandSink for RecordingSink {
             task_id: task_id.to_string(),
             answer_id,
             release,
+        });
+        Ok(())
+    }
+    async fn answer_action_request(
+        &self,
+        _viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: Uuid,
+        shown_hash: &str,
+        approve: bool,
+    ) -> Result<(), CommandRefusal> {
+        self.0.lock().unwrap().push(Call::AnswerActionRequest {
+            task_id: requester_task_id.to_string(),
+            request_id,
+            shown_hash: shown_hash.to_string(),
+            approve,
         });
         Ok(())
     }

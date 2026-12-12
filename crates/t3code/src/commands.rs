@@ -31,7 +31,7 @@ use super::ports::{
 };
 use super::providers;
 use crate::message_context::inline_message_text;
-use crate::projection::{HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};
+use crate::projection::{ACTION_REQUEST_PREFIX, HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};
 use crate::skills;
 use moatless_tasks::task::group::{GroupExpectation, TaskGroup};
 use moatless_tasks::task_request::service::Release;
@@ -976,11 +976,23 @@ async fn approval_respond(
     Ok(())
 }
 
-/// An answer to a task request's or held answer's card, which the server
-/// rather than a running agent takes.
+/// An answer to a task request's, held answer's or Action request's card,
+/// which the server rather than a running agent takes.
 enum ServerAnswer {
-    TaskRequest { id: Uuid, approve: bool },
-    HeldAnswer { id: Uuid, release: Release },
+    TaskRequest {
+        id: Uuid,
+        approve: bool,
+    },
+    HeldAnswer {
+        id: Uuid,
+        release: Release,
+    },
+    /// `shown_hash` is the approval hash of what the card displayed.
+    ActionRequest {
+        id: Uuid,
+        shown_hash: String,
+        approve: bool,
+    },
 }
 
 impl ServerAnswer {
@@ -999,6 +1011,14 @@ impl ServerAnswer {
         if let Some(id) = request_id.strip_prefix(TASK_REQUEST_PREFIX) {
             return Some(parse(id).map(|id| Self::TaskRequest {
                 id,
+                approve: accepted,
+            }));
+        }
+        if let Some(rest) = request_id.strip_prefix(ACTION_REQUEST_PREFIX) {
+            let (id, shown_hash) = rest.split_once(':').unwrap_or((rest, ""));
+            return Some(parse(id).map(|id| Self::ActionRequest {
+                id,
+                shown_hash: shown_hash.to_string(),
                 approve: accepted,
             }));
         }
@@ -1026,6 +1046,15 @@ impl ServerAnswer {
             Self::HeldAnswer { id, release } => {
                 ctx.sink
                     .release_held_answer(viewer, task_id, id, release)
+                    .await
+            }
+            Self::ActionRequest {
+                id,
+                shown_hash,
+                approve,
+            } => {
+                ctx.sink
+                    .answer_action_request(viewer, task_id, id, &shown_hash, approve)
                     .await
             }
         }

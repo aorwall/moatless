@@ -23,6 +23,7 @@ pub const BANDS: &[(&[&str], &str)] = &[
             "claude-agent-sdk",
             "sandbox-proto",
             "moatless-s3",
+            "moatless-aws-lambda",
             "moatless-supervisor",
         ],
         "leaf protocols and infrastructure",

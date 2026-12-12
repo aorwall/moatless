@@ -165,3 +165,33 @@ pub(crate) fn spawn_workspace_catalog_rebuild(
         }
     })
 }
+
+/// How often each replica expires Action requests nobody answered and fails
+/// runs whose replica stopped. A row is closed by one conditional update, so
+/// replicas sweeping together tell each Task once.
+const ACTION_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(30);
+const ACTION_DRAIN: std::time::Duration = std::time::Duration::from_secs(20);
+
+/// Runs [`Actions::sweep`] every [`ACTION_SWEEP_INTERVAL`], and on shutdown
+/// waits up to [`ACTION_DRAIN`] for runs in flight; a run cut off there is
+/// failed by a later sweep.
+///
+/// [`Actions::sweep`]: moatless_tasks::action::service::Actions::sweep
+pub(crate) fn spawn_action_sweep(
+    actions: Arc<moatless_tasks::action::service::Actions>,
+    cancel: tokio_util::sync::CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        loop {
+            tokio::select! {
+                () = cancel.cancelled() => break,
+                () = tokio::time::sleep(ACTION_SWEEP_INTERVAL) => {}
+            }
+            if let Err(error) = actions.sweep().await {
+                tracing::warn!(error = %moatless_core::error::causal_chain(&error), "Action sweep failed");
+            }
+        }
+        // reason: a run still going is recorded failed by the next sweep.
+        let _ = tokio::time::timeout(ACTION_DRAIN, actions.drain()).await;
+    })
+}

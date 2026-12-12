@@ -531,6 +531,18 @@ Gaps left by the first scoped-collection change, each reached from `crates/tasks
 | A requested Task's answers are held only while the link is open | `TaskRequests::hold_answer` holds nothing for a Task whose link has ended or expired, and nothing reaches the requester then anyway; an answer the approver writes in the Task's own thread after that is the approver's to pass on | When a requester needs a late answer. Then let a person release a turn from the Task's thread by hand |
 | No test approves a request through to a created Task | `create_requested_task` in `crates/server/src/t3code/backend/commands.rs` runs the whole task-creation stack, which no `moatless-tasks` db test builds, so the T3 approval path is covered only up to `TaskRequests::begin_approval` | When the e2e suite can answer a T3 approval card. Then add a `tests/api` chain that requests, approves, releases an answer and asks a follow-up |
 
+## Actions
+
+`crates/tasks/src/action/` runs a Helm-defined Action once a person approves its request; this is phase 1 of the Actions design.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A request is answered only in T3 | `ThreadCommandSink::answer_action_request` is the only answer path; no REST route, CLI or Slack button answers | When an approver has to answer from Slack. Then add an interactive Slack card whose click is refused unless the Slack user maps to a Moatless user in the group |
+| The only executor is `aws-lambda` | `ExecutorSpec` has one variant; `crates/server/src/action_executor.rs::Executors` dispatches it | When an Action has to call an HTTP endpoint, start a Task or dispatch a GitHub workflow |
+| One approval suffices | `ActionSpec::check` refuses `approvedBy.approvals` other than 1 | When an Action needs a two-person rule. Then record approvals per request and start the run at the count |
+| The result goes only to the requesting Task | `Actions::finish` tells the Task; the Slack thread that started it hears only what the agent relays | When approvers follow Actions in Slack rather than in T3 |
+| Every Action shares one invoker role | Helm `actions.awsLambda.roleArn`, assumed by `moatless_aws_lambda::LambdaInvoker` | When two Actions need different blast radii. Then name a role per definition |
+
 ## Sandbox token scope
 
 `crates/server/src/sandbox_listener.rs::refused_route` refuses a task token, on either port, every route `sandbox_routes::ROUTES` has no entry for or names `Operation::Credential`. Every other route runs under the driver's access control.

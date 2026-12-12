@@ -58,4 +58,4 @@ pub(crate) use v2::thread_shell_v2;
 pub(crate) use v2::thread_updated_v2;
 pub(crate) use v2::turn_count_of_checkpoint;
 pub(crate) use v2::turn_number_of_run;
-pub(crate) use v2_task_requests::{HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};
+pub(crate) use v2_task_requests::{ACTION_REQUEST_PREFIX, HELD_ANSWER_PREFIX, TASK_REQUEST_PREFIX};

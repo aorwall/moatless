@@ -19,7 +19,7 @@ macro_rules! known_kinds {
           'compaction', 'artifact_shown', 'secret_requested', 'secret_request_answered', \
           'approval_requested', 'approval_resolved', 'task_requested', \
           'task_request_answered', 'answer_held', 'answer_released', \
-          'prompt_suggested')"
+          'prompt_suggested', 'action_requested', 'action_answered', 'action_finished')"
     };
 }
 

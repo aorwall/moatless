@@ -15,10 +15,14 @@ pub const RULE: &str = "vendor-crate-owner";
 const OWNERS: &[(&str, &[&str])] = &[
     ("aws-sdk-s3", &["moatless-s3"]),
     ("aws-sdk-sts", &["moatless-s3"]),
-    ("aws-config", &["moatless-s3"]),
-    ("aws-types", &["moatless-s3"]),
-    ("aws-credential-types", &["moatless-s3"]),
-    ("aws-smithy-*", &["moatless-s3"]),
+    ("aws-sdk-lambda", &["moatless-aws-lambda"]),
+    ("aws-config", &["moatless-s3", "moatless-aws-lambda"]),
+    ("aws-types", &["moatless-s3", "moatless-aws-lambda"]),
+    (
+        "aws-credential-types",
+        &["moatless-s3", "moatless-aws-lambda"],
+    ),
+    ("aws-smithy-*", &["moatless-s3", "moatless-aws-lambda"]),
     ("kube", &["moatless-sandbox-k8s"]),
     ("kube-*", &["moatless-sandbox-k8s"]),
     ("k8s-openapi", &["moatless-sandbox-k8s"]),

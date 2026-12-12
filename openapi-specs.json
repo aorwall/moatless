@@ -18044,7 +18044,10 @@
           "task_requested",
           "task_request_answered",
           "answer_held",
-          "answer_released"
+          "answer_released",
+          "action_requested",
+          "action_answered",
+          "action_finished"
         ]
       },
       "TaskTokenTotals": {

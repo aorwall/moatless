@@ -264,6 +264,10 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         sandbox_connector.clone(),
         event_publisher,
         s3_client,
+        Arc::new(
+            moatless_tasks::action::catalog::ActionCatalog::from_declared(&config.declared_actions)
+                .map_err(|error| format!("Helm `actions` is invalid: {error}"))?,
+        ),
     );
 
     if let Some(zones) = crate::compose::egress_zones::egress_authz(
@@ -445,6 +449,14 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
             ports.workspace_catalog.clone(),
             cancel.clone(),
         ),
+    );
+
+    supervisor.supervise(
+        "action-sweep",
+        // Optional: without it a request nobody answered stays pending on its
+        // card past `expiresAfter`; an approval of it is still refused.
+        Criticality::Optional,
+        crate::compose::workers::spawn_action_sweep(app_state.actions.clone(), cancel.clone()),
     );
 
     // Background workers

@@ -1708,6 +1708,29 @@ plugins:
 # directory name and `runAs` a bot user's login: only bots run Loops.
 loops: null
 
+# Actions, rendered as DECLARED_ACTIONS_JSON: operations a Task's agent
+# requests with `moat actions request`, a person in the Action's approver
+# group approves on the card in its thread, and the backend runs with its own
+# credentials. Only a definition listed here exists; an invalid one stops the
+# backend's startup. e.g.
+#   groups: {prod-responders: [alice, bob]}     # logins
+#   awsLambda: {roleArn: "arn:aws:iam::1:role/moatless-actions-invoker"}
+#   definitions:
+#     - name: prod-containment
+#       title: Run a prod containment step
+#       description: What it does and when to use it; the agent and approver read it.
+#       executor: {kind: aws-lambda, function: "arn:aws:lambda:…:function:…", dryRun: true}
+#       inputs:                      # typed values only: enum, pattern or integer
+#         action: {enum: [cordon, uncordon]}
+#         targets: {pattern: '^[a-z0-9.-]{1,63}$', list: true, max: 5}
+#         replicas: {integer: true, min: 0, optional: true}
+#       requestedBy:                 # Loops as `loops` names them
+#         loops: [{repo: "https://github.com/acme/ops.git", loop: alerts-critical-monitor}]
+#       approvedBy: {group: prod-responders}
+#       expiresAfter: 30m
+#       concurrency: 1
+actions: null
+
 # Extra environment variables (dynamically injected into deployment)
 # Add any custom environment variables here as key-value pairs
 extraEnv:

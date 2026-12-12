@@ -702,3 +702,23 @@ fn the_github_sender_gate_is_off_unless_set_to_linked() {
     );
     assert!(parse_github_sender_gate(Some("Linked")).is_err());
 }
+
+#[test]
+fn declared_actions_parse_groups_and_definitions() {
+    let declared = parse_declared_actions(Some(
+        r#"{"groups":{"prod-responders":["Alice"]},
+            "definitions":[{"name":"restart"}]}"#
+            .to_string(),
+    ))
+    .expect("valid JSON");
+    assert_eq!(
+        declared.groups["prod-responders"],
+        vec!["Alice".to_string()]
+    );
+    assert_eq!(declared.definitions[0]["name"], "restart");
+    assert_eq!(
+        parse_declared_actions(None).expect("unset"),
+        crate::config::DeclaredActions::default()
+    );
+    assert!(parse_declared_actions(Some(r#"{"definition":[]}"#.to_string())).is_err());
+}

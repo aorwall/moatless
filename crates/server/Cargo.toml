@@ -106,6 +106,8 @@ moatless-source-control-github = { workspace = true }
 moatless-source-control-gitlab = { workspace = true }
 moatless-workspaces = { workspace = true }
 moatless-s3 = { workspace = true, features = ["default-chain", "sts"] }
+# The `aws-lambda` Action executor.
+moatless-aws-lambda = { workspace = true }
 moatless-tasks = { workspace = true }
 moatless-loops = { workspace = true }
 moatless-decisions = { workspace = true }

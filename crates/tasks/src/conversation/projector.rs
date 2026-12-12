@@ -10,6 +10,7 @@ use uuid::Uuid;
 
 use super::dao::{self, MessageRow, Source};
 use super::ids;
+use crate::action::events::ActionFinished;
 use crate::activities::mapping::{
     ActivityKind, ActivityRow, ActivityStatus, AdmittedUsage, BlockContext, ConversationWrite,
     ToolOutcome, agent_switched, compaction, context_window_updated, map_content, prompt_suggested,
@@ -21,8 +22,9 @@ use crate::message::models::MessageType;
 use crate::task_event::models::InsertTaskEvent;
 use crate::trajectory::models::{LineProjection, NewEvent, TrajectorySession};
 use moatless_types::activity::{
-    AnswerHeld, AnswerReleased, ApprovalRequested, ApprovalResolved, ArtifactShown,
-    SecretRequestAnswered, SecretRequested, TaskRequestAnswered, TaskRequested,
+    ActionAnswered, ActionRequested, AnswerHeld, AnswerReleased, ApprovalRequested,
+    ApprovalResolved, ArtifactShown, SecretRequestAnswered, SecretRequested, TaskRequestAnswered,
+    TaskRequested,
 };
 use moatless_types::event::EventType;
 use moatless_types::sandbox::SandboxStatus;
@@ -452,7 +454,10 @@ impl Projector {
                     sub_type @ (TaskSubType::TaskRequested
                     | TaskSubType::TaskRequestAnswered
                     | TaskSubType::AnswerHeld
-                    | TaskSubType::AnswerReleased),
+                    | TaskSubType::AnswerReleased
+                    | TaskSubType::ActionRequested
+                    | TaskSubType::ActionAnswered
+                    | TaskSubType::ActionFinished),
                 ) => {
                     let Some(row) = task_request_row(sub_type, &name, task_id, event.payload)
                     else {
@@ -739,7 +744,7 @@ fn secret_request_answered(
     }
 }
 
-/// A task request's or held answer's card row, which happened on no Message.
+/// A task request's, held answer's or Action request's card row, which happened on no Message.
 /// `None` for a payload that does not decode, or another sub-type.
 fn task_request_row(
     sub_type: TaskSubType,
@@ -774,6 +779,27 @@ fn task_request_row(
             (
                 ActivityKind::AnswerReleased,
                 format!("Answer {}", released.outcome),
+            )
+        }
+        TaskSubType::ActionRequested => {
+            let asked: ActionRequested = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::ActionRequested,
+                format!("Action requested: {}", asked.title),
+            )
+        }
+        TaskSubType::ActionAnswered => {
+            let answered: ActionAnswered = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::ActionAnswered,
+                format!("Action request {}", answered.outcome),
+            )
+        }
+        TaskSubType::ActionFinished => {
+            let finished: ActionFinished = serde_json::from_value(payload.clone()).ok()?;
+            (
+                ActivityKind::ActionFinished,
+                format!("Action {}", finished.outcome),
             )
         }
         _ => return None,
@@ -895,6 +921,9 @@ fn projects(event_type: &str, sub_type: &str) -> bool {
                 | "task_request_answered"
                 | "answer_held"
                 | "answer_released"
+                | "action_requested"
+                | "action_answered"
+                | "action_finished"
         ) | (
             "agent",
             "completed"

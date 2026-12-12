@@ -128,3 +128,70 @@ fn a_held_answer_withheld_with_its_link_ended_resolves_as_cancel() {
     let (_, request) = approval(&transcript);
     assert_eq!(request["decision"], json!("cancel"));
 }
+
+fn action_requested() -> Activity {
+    row(
+        "act-5",
+        ActivityKind::ActionRequested,
+        json!({
+            "requestId": "33333333-3333-3333-3333-333333333333",
+            "action": "prod-containment",
+            "title": "Run a prod containment step",
+            "description": "Runs one containment step.",
+            "inputs": { "action": "cordon", "targets": ["node-1"] },
+            "reason": "node-1 is NotReady",
+            "requestedBy": "bot",
+            "approverGroup": "prod-responders",
+            "preview": { "wouldCordon": ["node-1"] },
+            "approvalHash": "sha256:abc",
+            "expiresAt": "2026-07-01T09:30:00Z",
+        }),
+    )
+}
+
+#[test]
+fn an_action_request_shows_its_inputs_and_preview_until_expired() {
+    let mut transcript = Transcript {
+        activities: vec![action_requested()],
+        ..Transcript::default()
+    };
+    let (item, request) = approval(&transcript);
+    // Recomputed from what the card shows, not the payload's `approvalHash`.
+    let shown = moatless_tasks::action::spec::approval_hash(
+        &json!({ "action": "cordon", "targets": ["node-1"] }),
+        Some(&json!({ "wouldCordon": ["node-1"] })),
+    );
+    assert_eq!(
+        item["requestId"],
+        json!(format!(
+            "action-request:33333333-3333-3333-3333-333333333333:{shown}"
+        ))
+    );
+    assert_eq!(item["status"], json!("waiting"));
+    assert_eq!(item["reason"], json!("node-1 is NotReady"));
+    let prompt = item["prompt"].as_str().unwrap();
+    for shown in [
+        "prod-containment",
+        "node-1",
+        "wouldCordon",
+        "prod-responders",
+        shown.as_str(),
+    ] {
+        assert!(prompt.contains(shown), "{shown}");
+    }
+    assert!(!prompt.contains("sha256:abc"));
+    assert_eq!(decisions(&item), [json!("accept"), json!("decline")]);
+    assert_eq!(request["status"], json!("pending"));
+
+    transcript.activities.push(row(
+        "act-6",
+        ActivityKind::ActionAnswered,
+        json!({
+            "requestId": "33333333-3333-3333-3333-333333333333",
+            "outcome": "expired",
+        }),
+    ));
+    let (item, request) = approval(&transcript);
+    assert_eq!(item["status"], json!("completed"));
+    assert_eq!(request["decision"], json!("cancel"));
+}

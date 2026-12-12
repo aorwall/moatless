@@ -62,6 +62,15 @@ pub enum ActivityKind {
     /// The agent's predicted next message after a Turn, as `{text,
     /// turnNumber}`. Never shown in the timeline: the composer offers it.
     PromptSuggested,
+    /// The agent asked to run an Action; the payload is an
+    /// [`ActionRequested`].
+    ActionRequested,
+    /// That request approved, declined or expired; the payload is an
+    /// [`ActionAnswered`].
+    ActionAnswered,
+    /// The approved run finished; the payload is a
+    /// `moatless_tasks::action::events::ActionFinished`.
+    ActionFinished,
 }
 
 // `ALL` is used by the SQL narrowing in `dao::known_kinds`, which a test
@@ -89,6 +98,9 @@ crate::string_enum_mapping!(
         AnswerHeld => "answer_held",
         AnswerReleased => "answer_released",
         PromptSuggested => "prompt_suggested",
+        ActionRequested => "action_requested",
+        ActionAnswered => "action_answered",
+        ActionFinished => "action_finished",
     }
 );
 
@@ -347,6 +359,58 @@ pub struct AnswerReleased {
     /// The person also ended the request's link, so no more follow-ups come.
     #[serde(default)]
     pub link_ended: bool,
+}
+
+/// The payload of an `ActionRequested` activity and of its task event: the
+/// Task's agent asks to run a declared Action with these inputs.
+#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionRequested {
+    pub request_id: String,
+    /// The Action's `name` in Helm `actions.definitions`.
+    pub action: String,
+    pub title: String,
+    /// The definition's `description`, which the approver reads.
+    pub description: String,
+    /// The schema-checked inputs, a JSON object.
+    pub inputs: Value,
+    /// The agent's own words: shown as agent text, passed to nothing.
+    pub reason: String,
+    pub requested_by: String,
+    /// The group whose members may approve it.
+    pub approver_group: String,
+    /// The executor's answer to a dry run, when the Action asks for one.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub preview: Option<Value>,
+    /// The hash of `inputs` and `preview` an approval binds the run to.
+    pub approval_hash: String,
+    pub expires_at: DateTime<Utc>,
+}
+
+crate::string_enum!(
+    /// How an [`ActionRequested`] was answered.
+    ActionOutcome {
+        Approved => "approved",
+        Declined => "declined",
+        /// Nobody answered before its `expiresAfter`.
+        Expired => "expired",
+    }
+);
+
+/// The payload of an `ActionAnswered` activity and of its task event.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ActionAnswered {
+    pub request_id: String,
+    pub outcome: ActionOutcome,
+    /// `None` on an expiry.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub answered_by_login: Option<String>,
+    /// The surface the answer came from, e.g. `task`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<String>,
 }
 
 /// The tool calls that hand the conversation back to a person. Keep in sync

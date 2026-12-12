@@ -379,6 +379,13 @@ pub const CONCERNS: &[Concern] = &[
         slice: 11,
     },
     Concern {
+        name: "action requests",
+        owner: "moatless-tasks",
+        roots: &["crates/tasks/src/action/dao"],
+        tables: &["action_requests"],
+        slice: 11,
+    },
+    Concern {
         name: "inbox",
         owner: "moatless-tasks",
         roots: &["crates/tasks/src/inbox/dao"],

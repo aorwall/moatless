@@ -625,6 +625,10 @@ spec:
             - name: DECLARED_LOOPS_JSON
               value: {{ .Values.loops | toJson | quote }}
             {{- end }}
+            {{- with .Values.actions }}
+            - name: DECLARED_ACTIONS_JSON
+              value: {{ . | toJson | quote }}
+            {{- end }}
             # Dynamic extra env vars from values
             {{- range $key, $value := .Values.extraEnv }}
             - name: {{ $key }}

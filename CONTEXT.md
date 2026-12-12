@@ -820,6 +820,21 @@ settles or closes, or when a person ends it. A Sealed Task cannot make a request
 (`crates/tasks/src/task_request/`).
 _Avoid_: calling the requested Task a child; it has no parent.
 
+**Action**:
+A named, typed operation an agent requests and the backend runs, such as a
+production containment step. Helm's `actions` defines each one: its executor
+(an AWS Lambda), its typed inputs, the Loops whose Tasks may request it, and
+the approver group whose member must approve each **Action request**
+(`crates/tasks/src/action/`).
+_Avoid_: calling it a tool or a command; the agent only asks for it.
+
+**Action request**:
+One ask, made with `moat actions request`, to run an **Action** with given
+inputs. It shows as a card on the requesting Task's thread, with the dry run's
+answer and the **approval hash** over both. The first answer from a member of
+the approver group wins; nobody answering by `expiresAfter` expires it. The run
+receives the approver and the hash, and its result returns to the Task as data.
+
 **Held answer**:
 A requested Task's answer to one Turn, held while the link is open until a
 person releases it to the requesting Task, as data, or withholds it.

@@ -116,6 +116,30 @@ async fn a_task_request_answer_reaches_the_sink_without_a_sandbox() {
     }
 }
 
+/// An Action request's card is answered by the server too; whether the
+/// viewer is in its approver group is the sink's check.
+#[tokio::test]
+async fn an_action_request_answer_reaches_the_sink_without_a_sandbox() {
+    let id = Uuid::new_v4();
+    for (decision, approve) in [("accept", true), ("decline", false)] {
+        let (result, calls) = run(approval_respond(
+            &format!("action-request:{id}:sha256:ab12"),
+            decision,
+        ))
+        .await;
+        assert!(result.is_ok(), "{decision}");
+        assert_eq!(
+            calls,
+            [Call::AnswerActionRequest {
+                task_id: "task-1".to_string(),
+                request_id: id,
+                shown_hash: "sha256:ab12".to_string(),
+                approve,
+            }]
+        );
+    }
+}
+
 #[tokio::test]
 async fn each_held_answer_decision_is_its_release() {
     use moatless_tasks::task_request::service::Release;

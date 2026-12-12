@@ -5,6 +5,7 @@ use tonic::{Request, Response, Status};
 use tracing::{debug, warn};
 
 use moatless_types::agent::AgentSubType;
+use moatless_types::task::TaskSubType;
 use sandbox_proto::{
     InterruptedTurn as ProtoInterruptedTurn, PublishEventRequest, PublishEventResponse,
     RecoverInterruptedRunRequest, RecoverInterruptedRunResponse,
@@ -23,8 +24,9 @@ use super::state::BackendSandboxServiceImpl;
 /// Decode one `PublishEventRequest` into the parts admission needs, rejecting
 /// wire-contract violations terminally.
 ///
-/// All three cases (unknown event type, absent event id, non-JSON payload) are
-/// unfixable by repetition, so each is [`AdmissionError::Invalid`].
+/// Every case (unknown event type, absent event id, a sub-type only the backend
+/// writes, non-JSON payload) is unfixable by repetition, so each is
+/// [`AdmissionError::Invalid`].
 fn decode_request(event: &PublishEventRequest) -> Result<(&'static str, Value), AdmissionError> {
     // `event_type` is an open integer on the wire. Validate it here, at
     // ingress, so an unknown discriminant is rejected instead of defaulting
@@ -49,6 +51,22 @@ fn decode_request(event: &PublishEventRequest) -> Result<(&'static str, Value), 
         return Err(AdmissionError::Invalid(
             "event_id is required: retries must reuse a stable, non-empty id".to_string(),
         ));
+    }
+
+    // A forged one would render a card whose content the backend never
+    // stored; see `TaskSubType::is_server_authored`.
+    if event_type == moatless_types::event::EventType::Task.as_str()
+        && TaskSubType::try_from(event.sub_type.as_str()).is_ok_and(|sub| sub.is_server_authored())
+    {
+        warn!(
+            task_id = %event.task_id,
+            sub_type = %event.sub_type,
+            "Sandbox published a sub-type only the backend writes, rejecting"
+        );
+        return Err(AdmissionError::Invalid(format!(
+            "task.{} is written only by the backend",
+            event.sub_type
+        )));
     }
 
     // An empty payload is a legitimate "no fields" event; anything else must
@@ -498,6 +516,29 @@ mod tests {
         .expect("decodes");
         assert_eq!(event_type, "agent");
         assert_eq!(payload["uuid"], "msg-1");
+    }
+
+    #[test]
+    fn a_sub_type_only_the_backend_writes_is_refused_terminally() {
+        for sub_type in [
+            "action_requested",
+            "action_answered",
+            "action_finished",
+            "task_requested",
+            "task_request_answered",
+            "answer_held",
+            "answer_released",
+        ] {
+            let mut forged = request(sandbox_proto::EventType::Task as i32, "evt-1", "{}");
+            forged.sub_type = sub_type.to_string();
+            assert!(
+                matches!(decode_request(&forged), Err(AdmissionError::Invalid(_))),
+                "{sub_type}"
+            );
+        }
+        let mut lifecycle = request(sandbox_proto::EventType::Task as i32, "evt-1", "{}");
+        lifecycle.sub_type = "metadata.updated".to_string();
+        assert!(decode_request(&lifecycle).is_ok());
     }
 
     #[test]

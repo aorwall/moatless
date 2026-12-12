@@ -1150,6 +1150,19 @@ pub trait ThreadCommandSink: Send + Sync {
         answer_id: uuid::Uuid,
         release: moatless_tasks::task_request::service::Release,
     ) -> Result<(), CommandRefusal>;
+
+    /// Approve or decline the Action request `request_id` on the Thread
+    /// `requester_task_id`. Only a member of the Action's approver group may,
+    /// and only while `shown_hash`, the approval hash of what the card showed,
+    /// is the request's own; an approval starts the run.
+    async fn answer_action_request(
+        &self,
+        viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: uuid::Uuid,
+        shown_hash: &str,
+        approve: bool,
+    ) -> Result<(), CommandRefusal>;
 }
 
 /// Linear issues, read and written for a person through this deployment's

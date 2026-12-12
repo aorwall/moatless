@@ -1,4 +1,4 @@
-//! Task requests and held answers as T3's approval cards.
+//! Task requests, held answers and Action requests as T3's approval cards.
 //!
 //! The server answers both, not a running agent, so neither expires with its
 //! turn: a card waits until its answering row exists. `commands::approval_respond`
@@ -13,15 +13,18 @@ use super::v2_items::layered;
 use super::v2_provider::provider_session_id;
 use crate::dao::Conversation;
 use crate::transcript::Transcript;
+use moatless_tasks::action::spec::approval_hash;
 use moatless_types::activity::{
-    Activity, ActivityKind, AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered,
-    TaskRequestOutcome, TaskRequested,
+    ActionAnswered, ActionOutcome, ActionRequested, Activity, ActivityKind, AnswerHeld,
+    AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome, TaskRequested,
 };
 
 /// The `requestId` prefix of a task request's card.
 pub(crate) const TASK_REQUEST_PREFIX: &str = "task-request:";
 /// The `requestId` prefix of a held answer's card.
 pub(crate) const HELD_ANSWER_PREFIX: &str = "held-answer:";
+/// The `requestId` prefix of an Action request's card.
+pub(crate) const ACTION_REQUEST_PREFIX: &str = "action-request:";
 
 /// One card: what it asks, and the decision it was answered with, if any.
 struct Card {
@@ -91,6 +94,52 @@ fn held_answer_card(transcript: &Transcript, activity: &Activity) -> Option<Card
     })
 }
 
+fn action_request_card(transcript: &Transcript, activity: &Activity) -> Option<Card> {
+    let asked: ActionRequested = serde_json::from_value(activity.payload.clone()).ok()?;
+    let answered =
+        answer_of::<ActionAnswered>(transcript, ActivityKind::ActionAnswered, |answered| {
+            answered.request_id == asked.request_id
+        })
+        .map(|(answered, at)| {
+            let decision = match answered.outcome {
+                ActionOutcome::Approved => "accept",
+                ActionOutcome::Declined => "decline",
+                ActionOutcome::Expired => "cancel",
+            };
+            (decision, at)
+        });
+    let pretty = |value: &Value| serde_json::to_string_pretty(value).unwrap_or_default();
+    let dry_run = asked
+        .preview
+        .as_ref()
+        .map_or_default(|preview| format!("\n\nDry run:\n{}", pretty(preview)));
+    // Recomputed from what this card shows rather than read from the payload,
+    // and carried in the request id, so an approval names what it saw.
+    let shown_hash = approval_hash(&asked.inputs, asked.preview.as_ref());
+    let prompt = format!(
+        "Run the Action `{}`: {}\n\n{}\n\nInputs:\n{}{dry_run}\n\n\
+         Only a member of `{}` may answer. Approving binds the run to {}. \
+         Unanswered, it expires at {}.",
+        asked.action,
+        asked.title,
+        asked.description,
+        pretty(&asked.inputs),
+        asked.approver_group,
+        shown_hash,
+        instant(asked.expires_at),
+    );
+    Some(Card {
+        request_id: format!("{ACTION_REQUEST_PREFIX}{}:{shown_hash}", asked.request_id),
+        prompt,
+        reason: Some(asked.reason).filter(|reason| !reason.trim().is_empty()),
+        options: json!([
+            { "decision": "accept", "label": "Approve and run" },
+            { "decision": "decline", "label": "Decline" },
+        ]),
+        answered,
+    })
+}
+
 /// The answering row's payload, and when it was answered.
 fn answer_of<T: serde::de::DeserializeOwned>(
     transcript: &Transcript,
@@ -112,12 +161,13 @@ fn card(transcript: &Transcript, activity: &Activity) -> Option<Card> {
     match activity.kind {
         ActivityKind::TaskRequested => task_request_card(transcript, activity),
         ActivityKind::AnswerHeld => held_answer_card(transcript, activity),
+        ActivityKind::ActionRequested => action_request_card(transcript, activity),
         _ => None,
     }
 }
 
-/// The `approval_request` turn item for a `TaskRequested` or `AnswerHeld`
-/// row; `None` for any other.
+/// The `approval_request` turn item for a `TaskRequested`, `AnswerHeld` or
+/// `ActionRequested` row; `None` for any other.
 pub(super) fn task_request_item(
     transcript: &Transcript,
     activity: &Activity,

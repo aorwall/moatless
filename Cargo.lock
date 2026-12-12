@@ -408,6 +408,31 @@ dependencies = [
 ]
 
 [[package]]
+name = "aws-sdk-lambda"
+version = "1.163.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a07777d7d7268ebed4b98f249ba0b1b2bda94393419c809e443a92ae4141971e"
+dependencies = [
+ "arc-swap",
+ "aws-credential-types",
+ "aws-runtime",
+ "aws-smithy-async",
+ "aws-smithy-eventstream",
+ "aws-smithy-http",
+ "aws-smithy-json",
+ "aws-smithy-observability",
+ "aws-smithy-runtime",
+ "aws-smithy-runtime-api",
+ "aws-smithy-schema",
+ "aws-smithy-types",
+ "aws-types",
+ "fastrand",
+ "http",
+ "regex-lite",
+ "tracing",
+]
+
+[[package]]
 name = "aws-sdk-s3"
 version = "1.162.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2088,7 +2113,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "39cab71617ae0d63f51a36d69f866391735b51691dbda63cf6f96d042b63efeb"
 dependencies = [
  "libc",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -3810,6 +3835,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "moatless-aws-lambda"
+version = "0.1.0"
+dependencies = [
+ "aws-config",
+ "aws-sdk-lambda",
+ "thiserror 2.0.18",
+ "tokio",
+]
+
+[[package]]
 name = "moatless-backend"
 version = "0.1.0"
 dependencies = [
@@ -3836,6 +3871,7 @@ dependencies = [
  "moatless-adapter-pull-request",
  "moatless-adapter-slack",
  "moatless-api-schemas",
+ "moatless-aws-lambda",
  "moatless-core",
  "moatless-decisions",
  "moatless-identity",
@@ -4407,6 +4443,7 @@ dependencies = [
  "axum",
  "axum-extra",
  "chrono",
+ "hex",
  "http-body-util",
  "jsonwebtoken",
  "metrics",
@@ -4424,8 +4461,10 @@ dependencies = [
  "mockall",
  "moka",
  "nanoid",
+ "regex",
  "serde",
  "serde_json",
+ "sha2 0.11.0",
  "sqlx",
  "thiserror 2.0.18",
  "tokio",
@@ -6022,7 +6061,7 @@ dependencies = [
  "errno",
  "libc",
  "linux-raw-sys",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6081,7 +6120,7 @@ dependencies = [
  "security-framework",
  "security-framework-sys",
  "webpki-root-certs",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -6983,10 +7022,10 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.3.4",
+ "getrandom 0.4.2",
  "once_cell",
  "rustix",
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]
@@ -7933,7 +7972,7 @@ version = "0.1.11"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c2a7b1c03c876122aa43f3020e6c3c3ee5c05081c9a00739faf7503aeba10d22"
 dependencies = [
- "windows-sys 0.52.0",
+ "windows-sys 0.61.2",
 ]
 
 [[package]]

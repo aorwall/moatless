@@ -57,6 +57,9 @@ impl T3ActivityViewExt for ActivityView<'_> {
             | ActivityKind::TaskRequestAnswered
             | ActivityKind::AnswerHeld
             | ActivityKind::AnswerReleased
+            | ActivityKind::ActionRequested
+            | ActivityKind::ActionAnswered
+            | ActivityKind::ActionFinished
             | ActivityKind::Compaction => "info",
         }
     }
@@ -95,7 +98,10 @@ impl T3ActivityViewExt for ActivityView<'_> {
             | ActivityKind::TaskRequested
             | ActivityKind::TaskRequestAnswered
             | ActivityKind::AnswerHeld
-            | ActivityKind::AnswerReleased => "task.progress",
+            | ActivityKind::AnswerReleased
+            | ActivityKind::ActionRequested
+            | ActivityKind::ActionAnswered
+            | ActivityKind::ActionFinished => "task.progress",
             // The four the client derives a panel from rather than a work-log
             // row. Each spelling is the one that client's own deriver matches
             // on, which is why they are dotted where the column is not.
@@ -560,6 +566,9 @@ mod tests {
             (ActivityKind::TaskRequestAnswered, "task.progress"),
             (ActivityKind::AnswerHeld, "task.progress"),
             (ActivityKind::AnswerReleased, "task.progress"),
+            (ActivityKind::ActionRequested, "task.progress"),
+            (ActivityKind::ActionAnswered, "task.progress"),
+            (ActivityKind::ActionFinished, "task.progress"),
         ] {
             let row = stored(kind, json!({}));
             assert_eq!(ActivityView::new(&row).t3_kind(), expected);

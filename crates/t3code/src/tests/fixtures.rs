@@ -817,6 +817,16 @@ impl ports::ThreadCommandSink for UnreachableCommands {
     ) -> Result<(), ports::CommandRefusal> {
         unreachable!("no test in this file releases an answer")
     }
+    async fn answer_action_request(
+        &self,
+        _viewer: &ScopeContext,
+        _requester_task_id: &str,
+        _request_id: uuid::Uuid,
+        _shown_hash: &str,
+        _approve: bool,
+    ) -> Result<(), ports::CommandRefusal> {
+        unreachable!("no test in this file answers an Action request")
+    }
     async fn change_queue(
         &self,
         _viewer: &ScopeContext,

@@ -82,6 +82,12 @@ pub(super) enum SharedCommands {
         #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
         args: Vec<String>,
     },
+    /// Actions: operations defined by the deployment that a task asks a person
+    /// to approve, and the backend runs
+    Actions {
+        #[command(subcommand)]
+        action: commands::actions::ActionsAction,
+    },
     /// Loops (recurring agent work, declared in LOOP.md, fired by subscriptions or
     /// schedules)
     Loops {

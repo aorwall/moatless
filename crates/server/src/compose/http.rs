@@ -7,6 +7,7 @@ use axum::{Json, Router};
 use moatless_core::{config::Config, feature_flags::FeatureFlags};
 use moatless_identity::{auth, secret};
 use moatless_loops::loops;
+use moatless_tasks::action;
 use moatless_tasks::{
     agent, artifact, collection, feedback, memory, message, secret_request, tag, task, task_event,
     task_request,
@@ -23,6 +24,7 @@ pub(crate) fn domain_routes(app_state: &AppState) -> (Router, utoipa::openapi::O
         artifact::routes::artifact_router(app_state.clone()),
         secret_request::routes::secret_request_router(app_state.clone()),
         task_request::routes::task_request_router(app_state.clone()),
+        action::routes::action_router(app_state.clone()),
         memory::routes::memory_router(app_state.clone()),
         collection::routes::collection_router(app_state.clone()),
         message::routes::message_router(app_state.clone()),

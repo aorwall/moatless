@@ -60,6 +60,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("task_event_changes", "moatless-core"),
     ("task_event_dispatch_queue", "moatless-core"),
     ("task_event_position", "moatless-core"),
+    ("action_requests", "moatless-tasks"),
     ("harness_cooldowns", "moatless-tasks"),
     ("held_answers", "moatless-tasks"),
     ("task_events", "moatless-tasks"),

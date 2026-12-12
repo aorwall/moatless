@@ -1,0 +1,11 @@
+# A typo in an Action definition fails the render, not the pod.
+# fail: shell
+actions:
+  definitions:
+    - name: restart
+      title: Restart
+      executor: {kind: aws-lambda, function: "arn:aws:lambda:eu-north-1:1:function:restart"}
+      requestedBy: {loops: [{repo: "https://github.com/acme/ops.git", loop: monitor}]}
+      approvedBy: {group: responders}
+      expiresAfter: 30m
+      shell: "kubectl delete"

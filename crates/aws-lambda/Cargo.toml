@@ -1,0 +1,19 @@
+[package]
+name = "moatless-aws-lambda"
+version.workspace = true
+edition.workspace = true
+authors.workspace = true
+license.workspace = true
+description = "Lambda invocation for Actions' `aws-lambda` executor — a leaf over aws-sdk-lambda"
+
+[dependencies]
+aws-sdk-lambda = { workspace = true }
+aws-config = { version = "1" }
+thiserror = { workspace = true }
+tokio = { workspace = true, features = ["sync"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }

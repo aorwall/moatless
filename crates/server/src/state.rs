@@ -32,6 +32,7 @@ use moatless_loops::loops::sync::LoopSyncService;
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::sandbox::PreflightPort;
 use moatless_ports::sandbox::SandboxLifecycle;
+use moatless_tasks::action::service::Actions;
 use moatless_tasks::artifact::operations::Artifacts;
 use moatless_tasks::collection::operations::Records;
 use moatless_tasks::credential_sync::CredentialSync;
@@ -277,6 +278,7 @@ pub struct AppState {
     pub slash_commands: Arc<moatless_tasks::task::slash_commands::SlashCommandReports>,
     pub secret_requests: Arc<SecretRequests>,
     pub task_requests: Arc<TaskRequests>,
+    pub actions: Arc<Actions>,
     /// Presents a task row as a `TaskResponse`; holds the eight ports the
     /// response is assembled from so presenting handlers name one service
     /// instead of eight DAOs.
@@ -743,6 +745,12 @@ impl axum::extract::FromRef<AppState>
 impl axum::extract::FromRef<AppState> for Arc<SecretRequests> {
     fn from_ref(state: &AppState) -> Self {
         state.secret_requests.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Arc<Actions> {
+    fn from_ref(state: &AppState) -> Self {
+        state.actions.clone()
     }
 }
 

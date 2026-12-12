@@ -113,8 +113,35 @@ crate::string_enum!(
         /// A person released or withheld it; projected as an `AnswerReleased`
         /// activity.
         AnswerReleased => "answer_released",
+        /// An agent asked to run an Action; projected as an
+        /// `ActionRequested` activity.
+        ActionRequested => "action_requested",
+        /// A person approved or declined it, or it expired; projected as an
+        /// `ActionAnswered` activity.
+        ActionAnswered => "action_answered",
+        /// The approved run finished; projected as an `ActionFinished`
+        /// activity.
+        ActionFinished => "action_finished",
     }
 );
+
+impl TaskSubType {
+    /// Whether only the backend may write this sub-type. Its activity renders
+    /// a card a person acts on, so a sandbox that published one could show an
+    /// approver content other than what the backend stored.
+    pub fn is_server_authored(&self) -> bool {
+        matches!(
+            self,
+            Self::TaskRequested
+                | Self::TaskRequestAnswered
+                | Self::AnswerHeld
+                | Self::AnswerReleased
+                | Self::ActionRequested
+                | Self::ActionAnswered
+                | Self::ActionFinished
+        )
+    }
+}
 
 crate::string_enum!(
     /// `TaskTurn` sub-types.

@@ -1126,7 +1126,9 @@ pub(crate) fn turn_items_and_messages(
                 };
                 item
             }
-            ActivityKind::TaskRequested | ActivityKind::AnswerHeld => {
+            ActivityKind::TaskRequested
+            | ActivityKind::AnswerHeld
+            | ActivityKind::ActionRequested => {
                 let Some(item) = task_request_item(transcript, activity, base) else {
                     continue;
                 };

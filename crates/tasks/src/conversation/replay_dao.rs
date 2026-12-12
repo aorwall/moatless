@@ -217,7 +217,8 @@ pub(crate) async fn task_events(
                                                             'artifact_shown', 'secret_requested',
                                                             'secret_request_answered', 'task_requested',
                                                             'task_request_answered', 'answer_held',
-                                                            'answer_released'))
+                                                            'answer_released', 'action_requested',
+                                                            'action_answered', 'action_finished'))
                    OR (t.type = 'agent' AND t.sub_type IN ('completed', 'context_window', 'recording_stopped',
                                                              'approval_requested', 'approval_resolved'))
                    OR (t.type = 'sandbox' AND t.sub_type IN ('initializing', 'ready', 'stopped', 'error')))

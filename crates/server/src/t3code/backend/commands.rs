@@ -11,6 +11,8 @@ use moatless_t3code::ports::{
     CommandRefusal, ForkThread, NewThread, QuestionAnswer, QueueChange, SettleScripts,
     ThreadCommandSink, ThreadIssueRef, ThreadMeta, ThreadPullRequestRef, ThreadTurn,
 };
+use moatless_tasks::action::error::ActionError;
+use moatless_tasks::action::service::ActionAnswer;
 use moatless_tasks::message::error::MessageError;
 use moatless_tasks::message::service as message_service;
 use moatless_tasks::task::error::TaskError;
@@ -1288,6 +1290,48 @@ impl ThreadCommandSink for AppStateCommands {
             .map_err(|e| task_request_refusal(task_id, e))
     }
 
+    async fn answer_action_request(
+        &self,
+        viewer: &ScopeContext,
+        requester_task_id: &str,
+        request_id: uuid::Uuid,
+        shown_hash: &str,
+        approve: bool,
+    ) -> Result<(), CommandRefusal> {
+        // The approver group lists logins, so this reads the stored login: the
+        // display name [`Self::login`] falls back to is not one.
+        let login = moatless_ports::identity::UserResolver::run_as_target(
+            self.0.user_directory.as_ref(),
+            &viewer.user_id,
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, user_id = %viewer.user_id, "Could not read an Action approver's login");
+            CommandRefusal::Failed {
+                message: "Could not read your login; try again.".to_string(),
+            }
+        })?
+        .map(|user| user.login)
+        .ok_or_else(|| CommandRefusal::Rejected {
+            message: "Your account has no login, so it is in no approver group.".to_string(),
+        })?;
+        self.0
+            .actions
+            .answer(
+                viewer,
+                &login,
+                requester_task_id,
+                ActionAnswer {
+                    request_id,
+                    shown_hash,
+                    approve,
+                    surface: "task",
+                },
+            )
+            .await
+            .map_err(|e| action_refusal(requester_task_id, e))
+    }
+
     async fn watch_pull_request(
         &self,
         _viewer: &ScopeContext,
@@ -1449,6 +1493,31 @@ fn task_request_refusal(task_id: &str, error: TaskRequestError) -> CommandRefusa
         | TaskRequestError::LinkClosed(message) => CommandRefusal::Rejected { message },
         other @ (TaskRequestError::Access(_) | TaskRequestError::Db(_)) => {
             tracing::warn!(error = %moatless_core::error::causal_chain(&other), task_id, "T3 task request answer failed");
+            CommandRefusal::Failed {
+                message: "The request could not be answered.".to_string(),
+            }
+        }
+    }
+}
+
+fn action_refusal(task_id: &str, error: ActionError) -> CommandRefusal {
+    match error {
+        ActionError::TaskNotFound(_) => CommandRefusal::NotWritable {
+            task_id: task_id.to_string(),
+        },
+        ActionError::RequestNotFound(_) | ActionError::AlreadyAnswered => {
+            CommandRefusal::Rejected {
+                message: "That request is no longer waiting on an answer.".to_string(),
+            }
+        }
+        ActionError::NotFound(message)
+        | ActionError::BadRequest(message)
+        | ActionError::Forbidden(message)
+        | ActionError::Busy(message)
+        | ActionError::Conflict(message)
+        | ActionError::DryRunFailed(message) => CommandRefusal::Rejected { message },
+        other @ (ActionError::Executor(_) | ActionError::Store(_) | ActionError::Db(_)) => {
+            tracing::warn!(error = %moatless_core::error::causal_chain(&other), task_id, "T3 Action request answer failed");
             CommandRefusal::Failed {
                 message: "The request could not be answered.".to_string(),
             }

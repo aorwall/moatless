@@ -1,6 +1,6 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser), crates/core/src/config.rs (DeclaredLoop) and crates/core/src/access_policies.rs (Declaration, ServiceAccount); change them together. Every other key stays open.",
+  "$comment": "Closes only the values the backend parses with deny_unknown_fields, so a typo fails `helm template` rather than the pod. Mirrors crates/core/src/declared_connections.rs, declared_github_apps.rs and crates/types/src/user.rs (DeclaredUser), crates/core/src/config.rs (DeclaredLoop, DeclaredActions), crates/tasks/src/action/spec.rs (ActionSpec) and crates/core/src/access_policies.rs (Declaration, ServiceAccount); change them together. Every other key stays open.",
   "type": "object",
   "properties": {
     "connections": {
@@ -20,6 +20,23 @@
           "loop": { "$ref": "#/definitions/nonBlank" },
           "runAs": { "$ref": "#/definitions/nonBlank" }
         }
+      }
+    },
+    "actions": {
+      "description": "Actions and their approver groups, rendered as DECLARED_ACTIONS_JSON; null offers none.",
+      "type": ["object", "null"],
+      "additionalProperties": false,
+      "properties": {
+        "groups": {
+          "type": "object",
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }
+        },
+        "awsLambda": {
+          "type": "object",
+          "additionalProperties": false,
+          "properties": { "roleArn": { "type": "string", "pattern": "^arn:aws:iam::" } }
+        },
+        "definitions": { "type": "array", "items": { "$ref": "#/definitions/action" } }
       }
     },
     "accessPolicies": {
@@ -89,6 +106,70 @@
   },
   "definitions": {
     "nonBlank": { "type": "string", "pattern": "\\S" },
+    "action": {
+      "type": "object",
+      "required": ["name", "title", "executor", "requestedBy", "approvedBy", "expiresAfter"],
+      "additionalProperties": false,
+      "properties": {
+        "name": { "type": "string", "pattern": "^[a-z0-9-]{1,63}$" },
+        "title": { "$ref": "#/definitions/nonBlank" },
+        "description": { "type": "string" },
+        "executor": {
+          "type": "object",
+          "required": ["kind", "function"],
+          "additionalProperties": false,
+          "properties": {
+            "kind": { "enum": ["aws-lambda"] },
+            "function": { "type": "string", "pattern": "^arn:aws:lambda:" },
+            "dryRun": { "type": "boolean" }
+          }
+        },
+        "inputs": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "object",
+            "additionalProperties": false,
+            "properties": {
+              "enum": { "type": "array", "minItems": 1, "items": { "type": "string" } },
+              "pattern": { "type": "string", "pattern": "^\\^.*\\$$" },
+              "integer": { "type": "boolean" },
+              "min": { "type": "integer" },
+              "max": { "type": "integer" },
+              "list": { "type": "boolean" },
+              "optional": { "type": "boolean" }
+            }
+          }
+        },
+        "requestedBy": {
+          "type": "object",
+          "required": ["loops"],
+          "additionalProperties": false,
+          "properties": {
+            "loops": {
+              "type": "array",
+              "minItems": 1,
+              "items": {
+                "type": "object",
+                "required": ["repo", "loop"],
+                "additionalProperties": false,
+                "properties": {
+                  "repo": { "$ref": "#/definitions/nonBlank" },
+                  "loop": { "$ref": "#/definitions/nonBlank" }
+                }
+              }
+            }
+          }
+        },
+        "approvedBy": {
+          "type": "object",
+          "required": ["group"],
+          "additionalProperties": false,
+          "properties": { "group": { "$ref": "#/definitions/nonBlank" }, "approvals": { "const": 1 } }
+        },
+        "expiresAfter": { "type": "string", "pattern": "^[0-9]+[smh]$" },
+        "concurrency": { "type": "integer", "minimum": 1 }
+      }
+    },
     "accessPolicy": {
       "description": "One Access policy's twelve keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",

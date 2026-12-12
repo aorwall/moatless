@@ -44,6 +44,14 @@ person who approves it. A Sealed task cannot request one. Once approved,
 8 hours, until this task settles or closes, or until a person ends the link.
 Each of its answers arrives as a message only after a person releases it.
 
+`moat actions list` shows the Actions this task may request: named operations a
+deployment defines in Helm, which the backend runs with its own credentials once
+a person in the Action's approver group approves. `moat actions request <name>
+--input key=value [--input …] --reason "<why>"` asks for one in a card on this
+task's thread; repeat `--input` for a list. Inputs are typed, so a value outside
+the Action's schema is refused before anyone is asked. The outcome arrives as a
+message; `moat actions status <request-id>` reads it meanwhile.
+
 `moat tasks fork <task-id>` supports `--at-turn`, `--message`, and `--same-sandbox`.
 Read its help before combining these. Stop/start controls the sandbox, except
 that stopping a Member whose sandbox other active Members share stops only its

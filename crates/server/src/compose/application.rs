@@ -14,6 +14,8 @@ use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_loops::compose::{ExternalReplyInputs, OutboundSenderInputs, RoutingInputs};
 use moatless_ports::identity::GitHostTokenIssuer;
 use moatless_ports::sandbox::{PreflightPort, SandboxJoiner};
+use moatless_tasks::action::catalog::ActionCatalog;
+use moatless_tasks::action::service::{ActionPorts, Actions};
 use moatless_tasks::compose::{TaskOperations, TaskWorkflowInputs};
 use moatless_tasks::secret_request::service::SecretRequests;
 use moatless_tasks::task_request::service::TaskRequests;
@@ -28,9 +30,9 @@ impl AppState {
     /// `ports` rather than in it.
     #[expect(
         clippy::too_many_arguments,
-        reason = "eight independent infrastructure handles — ports, config, \
-                  lifecycle, connector, sandbox_notify, events, s3, and \
-                  adapter_installations — each wired in from the composition \
+        reason = "nine independent infrastructure handles — ports, config, \
+                  lifecycle, connector, sandbox_notify, events, s3, \
+                  adapter_installations and the action catalog — each wired in from the composition \
                   root; bundling them behind a one-use struct only shuffles the \
                   same fields."
     )]
@@ -43,6 +45,7 @@ impl AppState {
         events: Option<Arc<dyn EventPublisher>>,
         s3: Option<moatless_s3::S3Storage>,
         adapter_installations: Option<Arc<AdapterInstallations>>,
+        action_catalog: Arc<ActionCatalog>,
     ) -> Self {
         let Ports {
             pool,
@@ -403,11 +406,29 @@ impl AppState {
             message_send.clone(),
             sandbox_waker.clone(),
         ));
+        let actions = Arc::new(Actions::new(
+            pool.clone(),
+            tasks.clone(),
+            message_send.clone(),
+            sandbox_waker.clone(),
+            ActionPorts {
+                loops: loop_graph.loop_provenance(repository_reader.clone()),
+                executor: Arc::new(crate::action_executor::Executors {
+                    lambda: moatless_aws_lambda::LambdaInvoker::new(
+                        moatless_aws_lambda::InvokerConfig {
+                            role_arn: config.declared_actions.aws_lambda.role_arn.clone(),
+                        },
+                    ),
+                }),
+                catalog: action_catalog,
+            },
+        ));
 
         Self {
             adapter_commands,
             secret_requests,
             task_requests,
+            actions,
             tasks,
             task_reader,
             task_creation,
@@ -512,6 +533,7 @@ pub(crate) fn build(
     connector: Arc<dyn SandboxConnector>,
     events: Arc<dyn EventPublisher>,
     s3: Option<moatless_s3::S3Storage>,
+    action_catalog: Arc<ActionCatalog>,
 ) -> ApplicationAssembly {
     let adapter_installations = Arc::new(AdapterInstallations::install(config, ports));
     let events = Some(events);
@@ -530,6 +552,7 @@ pub(crate) fn build(
         events,
         s3,
         Some(adapter_installations.clone()),
+        action_catalog,
     );
     ApplicationAssembly {
         app_state,

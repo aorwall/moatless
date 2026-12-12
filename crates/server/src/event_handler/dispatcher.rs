@@ -293,7 +293,10 @@ impl EventDispatcher {
                 | TaskSubType::TaskRequested
                 | TaskSubType::TaskRequestAnswered
                 | TaskSubType::AnswerHeld
-                | TaskSubType::AnswerReleased,
+                | TaskSubType::AnswerReleased
+                | TaskSubType::ActionRequested
+                | TaskSubType::ActionAnswered
+                | TaskSubType::ActionFinished,
             )
             | EventKey::TaskTurn(TaskTurnSubType::Active | TaskTurnSubType::Interrupted) => {
                 // `turn_interrupted` is an observability marker only — the turn

@@ -28,4 +28,7 @@ export const TaskSubType = {
   task_request_answered: 'task_request_answered',
   answer_held: 'answer_held',
   answer_released: 'answer_released',
+  action_requested: 'action_requested',
+  action_answered: 'action_answered',
+  action_finished: 'action_finished',
 } as const;

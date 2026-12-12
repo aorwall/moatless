@@ -12,6 +12,7 @@ members = [
     "crates/ports",
     "crates/core",
     "crates/s3",
+    "crates/aws-lambda",
     "crates/adapter-model",
     "crates/identity",
     "crates/workspaces",
@@ -54,6 +55,7 @@ async-trait = { version = "0.1" }
 aws-sdk-s3 = { version = "1", default-features = false, features = ["sigv4a", "http-1x", "default-https-client", "rt-tokio"] }
 # The TLS provider `aws-sdk-s3`'s `default-https-client` selects.
 aws-smithy-http-client = { version = "1", default-features = false, features = ["rustls-aws-lc"] }
+aws-sdk-lambda = { version = "1", default-features = false, features = ["default-https-client", "rt-tokio"] }
 aws-sdk-sts = { version = "1", default-features = false, features = ["sigv4a", "default-https-client", "rt-tokio"] }
 axum = { version = "0.8" }
 base64 = { version = "0.23" }
@@ -85,6 +87,7 @@ moatless-access = { path = "crates/access" }
 moatless-identity = { path = "crates/identity" }
 moatless-loops = { path = "crates/loops" }
 moatless-s3 = { path = "crates/s3" }
+moatless-aws-lambda = { path = "crates/aws-lambda" }
 moatless-sandbox = { path = "crates/sandbox" }
 moatless-sandbox-control = { path = "crates/sandbox-control" }
 moatless-sandbox-docker = { path = "crates/sandbox-docker" }

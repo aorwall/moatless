@@ -237,6 +237,42 @@ fn parse_declared_loops(raw: Option<String>) -> Result<Option<Vec<DeclaredLoop>>
         .map_err(|e| ConfigError::Invalid(format!("DECLARED_LOOPS_JSON: {e}")))
 }
 
+/// Helm's `actions`, from `DECLARED_ACTIONS_JSON`: the approver groups and
+/// the Actions the deployment offers. Unset offers none.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct DeclaredActions {
+    /// Group name to the logins of its members.
+    #[serde(default)]
+    pub groups: std::collections::BTreeMap<String, Vec<String>>,
+    /// Each Action's definition, kept as JSON here: `moatless-tasks` owns
+    /// its shape (`action::spec::ActionSpec`) and checks it at startup.
+    #[serde(default)]
+    pub definitions: Vec<serde_json::Value>,
+    /// How the `aws-lambda` executor authenticates.
+    #[serde(default)]
+    pub aws_lambda: ActionLambdaConfig,
+}
+
+/// Helm's `actions.awsLambda`.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ActionLambdaConfig {
+    /// The invoker role the backend assumes to invoke a function, so the
+    /// grant sits on a role of its own rather than the backend's.
+    pub role_arn: Option<String>,
+}
+
+/// Parse `DECLARED_ACTIONS_JSON`; malformed JSON fails the load rather than
+/// reading as no groups.
+fn parse_declared_actions(raw: Option<String>) -> Result<DeclaredActions, ConfigError> {
+    let Some(raw) = raw.filter(|r| !r.trim().is_empty()) else {
+        return Ok(DeclaredActions::default());
+    };
+    serde_json::from_str(raw.trim())
+        .map_err(|e| ConfigError::Invalid(format!("DECLARED_ACTIONS_JSON: {e}")))
+}
+
 /// The first declared Slack entry, which a connection naming no `app_key`
 /// reads.
 fn slack_config(connections: &crate::declared_connections::DeclaredConnections) -> SlackConfig {
@@ -554,6 +590,8 @@ pub struct Config {
     /// Helm's `loops` (`DECLARED_LOOPS_JSON`); `None` when unset, which
     /// activates no Loop.
     pub declared_loops: Option<Vec<DeclaredLoop>>,
+    /// Helm's `actions` (`DECLARED_ACTIONS_JSON`).
+    pub declared_actions: DeclaredActions,
     /// Helm's `connections` (`DECLARED_CONNECTIONS_JSON`), secrets read.
     pub connections: crate::declared_connections::DeclaredConnections,
     /// `DECLARED_WORKSPACES_JSON` and `WORKSPACE_DEFAULTS_JSON`: every
@@ -877,6 +915,7 @@ impl Config {
 
             declared_plugins: parse_declared_plugins(env_opt("PLUGIN_REPOSITORIES_JSON"))?,
             declared_loops: parse_declared_loops(env_opt("DECLARED_LOOPS_JSON"))?,
+            declared_actions: parse_declared_actions(env_opt("DECLARED_ACTIONS_JSON"))?,
             connections,
             declared_workspaces: crate::declared_workspaces::parse(
                 env_opt("DECLARED_WORKSPACES_JSON"),
@@ -1381,6 +1420,7 @@ impl Config {
             skill: SkillConfig { cache_ttl_secs: 60 },
             declared_plugins: vec![],
             declared_loops: None,
+            declared_actions: DeclaredActions::default(),
             connections: Default::default(),
             declared_workspaces: crate::declared_workspaces::DeclaredWorkspaces::default(),
             github_proxy_policy_mode: crate::proxy_rules::ProxyPolicyMode::default(),

@@ -441,6 +441,14 @@ pub const ROUTES: &[Route] = &[
     route("GET", "/api/v1/tasks/{task_id}", Task),
     route("DELETE", "/api/v1/tasks/{task_id}", Task),
     route("PATCH", "/api/v1/tasks/{task_id}", Task),
+    // No route answers an Action request: only a person does, on T3's card.
+    route("GET", "/api/v1/tasks/{task_id}/actions", Task),
+    route("POST", "/api/v1/tasks/{task_id}/actions/requests", Task),
+    route(
+        "GET",
+        "/api/v1/tasks/{task_id}/actions/requests/{request_id}",
+        Task,
+    ),
     route("GET", "/api/v1/tasks/{task_id}/artifacts", Task),
     route("POST", "/api/v1/tasks/{task_id}/artifacts", Task),
     route("GET", "/api/v1/tasks/{task_id}/bindings", Task),

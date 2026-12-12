@@ -906,6 +906,25 @@ impl LoopDao {
         .map(|row| row.map(LoopAgentChoice::from))
     }
 
+    /// Whether `loop_id` is live and was synced from `repository_id`'s
+    /// `LOOP.md` directory `source_key`.
+    pub async fn is_synced_from(
+        &self,
+        loop_id: &str,
+        repository_id: &str,
+        source_key: &str,
+    ) -> Result<bool, sqlx::Error> {
+        sqlx::query_scalar(
+            "SELECT EXISTS (SELECT 1 FROM loops WHERE id = $1 AND NOT deleted \
+               AND source_repository_id = $2 AND source_key = $3)",
+        )
+        .bind(loop_id)
+        .bind(repository_id)
+        .bind(source_key)
+        .fetch_one(&self.db)
+        .await
+    }
+
     /// The policy the Loop's LOOP.md names; `None` when it names none or the
     /// Loop has no config.
     pub async fn policy(&self, loop_id: &str) -> Result<Option<String>, sqlx::Error> {

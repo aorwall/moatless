@@ -77,6 +77,17 @@ impl LoopGraph {
         Arc::new(Loops::new(self.loops.clone()))
     }
 
+    /// What an Action's `requestedBy.loops` is checked against.
+    pub fn loop_provenance(
+        &self,
+        repositories: Arc<dyn RepositoryReader>,
+    ) -> Arc<dyn moatless_tasks::action::ports::LoopProvenance> {
+        Arc::new(crate::loops::ports::ActionLoops {
+            loops: self.loops.clone(),
+            repositories,
+        })
+    }
+
     /// The Subscription reads an Adapter's webhook route makes.
     pub fn loop_reader(&self) -> Arc<dyn LoopReader> {
         self.loops.clone()

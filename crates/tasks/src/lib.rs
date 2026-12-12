@@ -18,6 +18,7 @@
 //! backend stays the composition root; every router here is generic over state
 //! `S` via `FromRef<S>`, so this crate names no concrete `AppState`.
 
+pub mod action;
 pub mod activities;
 pub mod agent;
 pub mod agent_event;
