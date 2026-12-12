@@ -430,10 +430,13 @@ impl Levers {
 
     /// Every lever by path, in the stored encoding [`Levers::from_stored`]
     /// reads: a level's name, `"any"` or a sorted list, and a limit in its
-    /// unit (`null` unlimited).
+    /// unit (`null` unlimited). An unset `trustedSenders` is left out, so a
+    /// Task whose policies name no trusted sender reads on a version older
+    /// than the lever.
     pub(crate) fn to_stored(&self) -> Json {
         Json::Object(
             LeverKey::all()
+                .filter(|&k| k != LeverKey::TrustedSenders || !matches!(self.get(k), Value::Unset))
                 .map(|k| (k.path().to_string(), stored(k, self.get(k))))
                 .collect(),
         )

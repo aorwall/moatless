@@ -253,7 +253,6 @@ pub fn enforced(ctx: &ScopeContext) -> ScopeContext {
     };
     let clearance = Clearance::Sandbox(SandboxClearance {
         enforced: true,
-        trusted_senders: Default::default(),
         ..sandbox.clone()
     });
     ctx.clone().with_clearance(clearance)

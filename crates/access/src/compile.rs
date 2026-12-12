@@ -272,6 +272,17 @@ pub fn compile<'a>(
             levers.set(key, sealed_places(sources, key));
         }
     }
+    // Stored as unset when it grants what unset grants, so that only a Task
+    // whose policies name a sender needs a reader that knows the lever.
+    let senders = levers.get(LeverKey::TrustedSenders);
+    let as_unset = match (&sealed, senders) {
+        (None, Value::Set(Names::Any)) => true,
+        (Some(_), Value::Set(Names::Only(names))) => names.is_empty(),
+        _ => false,
+    };
+    if as_unset {
+        levers.set(LeverKey::TrustedSenders, Value::Unset);
+    }
     Ok(TaskAccess {
         profile: picked.map(|p| p.name.to_string()),
         sealed,
@@ -592,6 +603,40 @@ mod tests {
             ),
             only(&["aorwall"]),
             "a Trusted task whose policy lists senders trusts only them"
+        );
+    }
+
+    #[test]
+    fn only_a_task_whose_policies_name_a_sender_stores_the_lever() {
+        let stored = |sources: &[Source], today| {
+            let levers = compile(sources, today, facts)
+                .expect("compiles")
+                .to_stored();
+            levers["levers"].get("trustedSenders").cloned()
+        };
+        let listed = with_trusted(source("user", None), json!(["aorwall"]));
+        let sealed = Today::Workspace("obs");
+        let workspace = source("workspace prod-logs", Some(&["obs"]));
+        let ceiling = Source::ceiling(&crate::policies::Resolved::base(true));
+
+        assert_eq!(
+            stored(&[source("user", None), ceiling.clone()], Today::None),
+            None
+        );
+        assert_eq!(
+            stored(&[workspace.clone(), source("user", None)], sealed),
+            None
+        );
+        assert_eq!(
+            stored(&[listed.clone(), ceiling], Today::None),
+            Some(json!(["aorwall"]))
+        );
+        assert_eq!(
+            stored(
+                &[with_trusted(workspace, json!(["aorwall"])), listed],
+                sealed
+            ),
+            Some(json!(["aorwall"]))
         );
     }
 

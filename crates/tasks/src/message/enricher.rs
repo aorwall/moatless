@@ -127,8 +127,8 @@ pub enum SenderTrust {
     /// A writer linked to any Moatless login, an Artifact reader, and a row
     /// naming no writer.
     Linked,
-    /// Only a writer linked to one of these logins, compared case-blind: a
-    /// Sealed profile's trusted senders.
+    /// Only a writer linked to one of these logins, compared case-blind: the
+    /// `trustedSenders` its policies list.
     Logins(Vec<String>),
 }
 
