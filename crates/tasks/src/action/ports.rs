@@ -3,11 +3,11 @@
 //! approvers outside the Task.
 
 use async_trait::async_trait;
-use moatless_types::action_notice::{ActionNotice, PostedNotice};
+use moatless_types::action_notice::{ActionNotice, PostedNotice, SlackConversation};
 use moatless_types::store::StoreError;
 use serde_json::Value;
 
-use super::spec::{ExecutorSpec, LoopRef, SlackApprovals};
+use super::spec::{ExecutorSpec, LoopRef};
 
 /// What an executor answered.
 #[derive(Debug, Clone, PartialEq)]
@@ -60,16 +60,18 @@ pub struct NotifyError {
     pub message: String,
 }
 
-/// Shows Action requests where their approvers answer them, as `approvedBy.slack`
-/// names. Each click must reach [`super::service::Actions::answer`].
+/// Shows Action requests where their approvers answer them, in the requesting
+/// Task's own Slack conversation. Each click must reach
+/// [`super::service::Actions::answer`].
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait ActionNotifier: Send + Sync {
-    /// Post a pending request to `to`, with buttons that carry
-    /// `notice.approval_hash`, and say where it landed.
+    /// Post a pending request in `to`, as a reply when it names a thread,
+    /// with buttons that carry `notice.approval_hash`, and say where it
+    /// landed.
     async fn post(
         &self,
-        to: &SlackApprovals,
+        to: &SlackConversation,
         notice: &ActionNotice,
     ) -> Result<PostedNotice, NotifyError>;
 
@@ -77,4 +79,14 @@ pub trait ActionNotifier: Send + Sync {
     /// [`moatless_types::action_notice::NoticeState::Pending`] keeps no button.
     async fn update(&self, posted: &PostedNotice, notice: &ActionNotice)
     -> Result<(), NotifyError>;
+}
+
+/// The Slack conversations a Task is bound to, which is all that decides where
+/// its Action requests are posted.
+#[cfg_attr(test, mockall::automock)]
+#[async_trait]
+pub trait TaskSlackConversations: Send + Sync {
+    /// The conversations `task_id`'s active Slack Bindings hold, the most
+    /// recently active first.
+    async fn of_task(&self, task_id: &str) -> Result<Vec<SlackConversation>, StoreError>;
 }

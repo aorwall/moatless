@@ -173,14 +173,16 @@ async fn an_org_wide_install_matches_on_the_enterprise_id() {
 }
 
 #[tokio::test]
-async fn an_unlinked_clicker_is_told_so_and_nothing_else_happens() {
+async fn an_unlinked_clicker_is_told_so_in_the_thread_and_nothing_else_happens() {
     let stub = stub().await;
-    let body = form(&click_payload("U_MALLORY", "T_ACME", APPROVE));
-    let received = receive_signed(&cards(&stub), SECRET, &now(), &body).await;
+    let mut payload = click_payload("U_MALLORY", "T_ACME", APPROVE);
+    payload["container"]["thread_ts"] = json!("1699999999.000001");
+    let received = receive_signed(&cards(&stub), SECRET, &now(), &form(&payload)).await;
     assert!(matches!(received, Ok(Received::Unlinked)));
-    let requests = stub.requests();
     assert_eq!(stub.paths(), ["/chat.postEphemeral"]);
-    assert!(requests[0].body.contains("U_MALLORY"));
+    let told: serde_json::Value = serde_json::from_str(&stub.requests()[0].body).unwrap();
+    assert_eq!(told["user"], json!("U_MALLORY"));
+    assert_eq!(told["thread_ts"], json!("1699999999.000001"));
 }
 
 #[tokio::test]
@@ -197,15 +199,20 @@ async fn another_interaction_or_another_button_is_ignored() {
 }
 
 #[tokio::test]
-async fn a_posted_card_is_updated_in_place() {
+async fn a_card_is_posted_as_a_reply_in_the_tasks_thread_and_updated_in_place() {
     let stub = stub().await;
     let cards = cards(&stub);
     let mut notice = super::approval_card::tests::notice();
-    let posted = cards
-        .post("slack-main", "C0123ABCD", &notice)
-        .await
-        .unwrap();
+    let to = SlackConversation {
+        connection: "slack-main".to_string(),
+        channel: "C0123ABCD".to_string(),
+        thread_ts: Some("1699999999.000001".to_string()),
+    };
+    let posted = cards.post(&to, &notice).await.unwrap();
     assert_eq!(posted.ts, "1700000000.000100");
+    assert_eq!(posted.channel, "C0123ABCD");
+    let post: serde_json::Value = serde_json::from_str(&stub.requests()[0].body).unwrap();
+    assert_eq!(post["thread_ts"], json!("1699999999.000001"));
 
     notice.state = NoticeState::Expired;
     cards.update(&posted, &notice).await.unwrap();

@@ -139,16 +139,20 @@ pub struct ApprovedBy {
     pub slack: Option<SlackApprovals>,
 }
 
-/// Helm's `approvedBy.slack`: the one channel an Action's requests are posted
-/// to, with Approve and Decline buttons. Neither a Loop nor an agent names it.
+/// Helm's `approvedBy.slack`: the channels an Action's requests may be posted
+/// to, with Approve and Decline buttons.
+///
+/// A request goes to its Task's own Slack thread or Room, read from the Task's
+/// Binding, and only when that is in one of `channels`; neither a Loop nor an
+/// agent names where.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct SlackApprovals {
     /// The key of a Slack entry in Helm's `connections`, whose app posts the
     /// request and whose signing secret every click is verified with.
     pub connection: String,
-    /// The channel's id, e.g. `C0123ABCD`, not its name.
-    pub channel: String,
+    /// Channel ids, e.g. `C0123ABCD`, not names.
+    pub channels: Vec<String>,
 }
 
 impl ActionSpec {
@@ -206,15 +210,19 @@ impl ActionSpec {
             if slack.connection.trim().is_empty() {
                 return Err("`approvedBy.slack.connection` is empty".to_string());
             }
+            if slack.channels.is_empty() {
+                return Err("`approvedBy.slack.channels` is empty".to_string());
+            }
             let id = |c: char| c.is_ascii_uppercase() || c.is_ascii_digit();
-            let channel = slack.channel.as_str();
-            if !(channel.starts_with('C') || channel.starts_with('G'))
-                || !(9..=21).contains(&channel.len())
-                || !channel.chars().all(id)
-            {
-                return Err(format!(
-                    "`approvedBy.slack.channel` `{channel}` is not a Slack channel id like `C0123ABCD`"
-                ));
+            for channel in &slack.channels {
+                if !(channel.starts_with('C') || channel.starts_with('G'))
+                    || !(9..=21).contains(&channel.len())
+                    || !channel.chars().all(id)
+                {
+                    return Err(format!(
+                        "`approvedBy.slack.channels` `{channel}` is not a Slack channel id like `C0123ABCD`"
+                    ));
+                }
             }
         }
         if self.concurrency == 0 {

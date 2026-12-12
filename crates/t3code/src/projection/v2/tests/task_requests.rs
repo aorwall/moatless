@@ -195,3 +195,23 @@ fn an_action_request_shows_its_inputs_and_preview_until_expired() {
     assert_eq!(item["status"], json!("completed"));
     assert_eq!(request["decision"], json!("cancel"));
 }
+
+#[test]
+fn an_action_request_says_whether_slack_can_answer_it_too() {
+    let prompt_with = |slack: Option<&str>| {
+        let mut asked = action_requested();
+        if let Some(slack) = slack {
+            asked.payload["slack"] = json!(slack);
+        }
+        let transcript = Transcript {
+            activities: vec![asked],
+            ..Transcript::default()
+        };
+        let (item, _) = approval(&transcript);
+        item["prompt"].as_str().unwrap().to_string()
+    };
+    assert!(!prompt_with(None).contains("Slack"));
+    assert!(prompt_with(Some("in_thread")).contains("reply in this task's Slack thread"));
+    assert!(prompt_with(Some("in_channel")).contains("this task's Slack channel"));
+    assert!(prompt_with(Some("not_posted")).contains("answered here only"));
+}

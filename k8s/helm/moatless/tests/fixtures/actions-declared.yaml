@@ -3,6 +3,7 @@
 # expect: \"name\":\"restart\"
 # expect: \"prod-responders\":[\"alice\"]
 # expect: \"roleArn\":\"arn:aws:iam::1:role/restart-invoker\"
+# expect: \"channels\":[\"C0000000001\",\"C0000000002\"]
 actions:
   groups: {prod-responders: [alice]}
   definitions:
@@ -15,5 +16,7 @@ actions:
       inputs:
         target: {pattern: '^[a-z0-9-]{1,63}$'}
       requestedBy: {loops: [{repo: "https://github.com/acme/ops.git", loop: monitor}]}
-      approvedBy: {group: prod-responders}
+      approvedBy:
+        group: prod-responders
+        slack: {connection: slack-main, channels: [C0000000001, C0000000002]}
       expiresAfter: 30m

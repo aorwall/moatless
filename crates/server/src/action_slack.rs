@@ -1,5 +1,5 @@
-//! Action requests in Slack, for Actions whose Helm `approvedBy.slack` names a
-//! channel.
+//! Action requests in Slack, for Actions whose Helm `approvedBy.slack` lists
+//! channels, posted in the requesting Task's own Slack thread.
 //!
 //! Holds the notifier `Actions` posts through, and the interactivity endpoint
 //! whose clicks answer through [`Actions::answer`] as the clicker's linked
@@ -20,9 +20,8 @@ use moatless_tasks::action::catalog::ActionCatalog;
 use moatless_tasks::action::error::ActionError;
 use moatless_tasks::action::ports::{ActionNotifier, NotifyError};
 use moatless_tasks::action::service::{ActionAnswer, Actions};
-use moatless_tasks::action::spec::SlackApprovals;
 use moatless_types::access_control::ScopeContext;
-use moatless_types::action_notice::{ActionNotice, PostedNotice};
+use moatless_types::action_notice::{ActionNotice, PostedNotice, SlackConversation};
 
 /// Helm's `actions`, checked, with the Slack connections they post through.
 #[derive(Default)]
@@ -68,15 +67,12 @@ pub(crate) struct SlackNotifier(pub Arc<ApprovalCards>);
 impl ActionNotifier for SlackNotifier {
     async fn post(
         &self,
-        to: &SlackApprovals,
+        to: &SlackConversation,
         notice: &ActionNotice,
     ) -> Result<PostedNotice, NotifyError> {
-        self.0
-            .post(&to.connection, &to.channel, notice)
-            .await
-            .map_err(|e| NotifyError {
-                message: causal_chain(&e),
-            })
+        self.0.post(to, notice).await.map_err(|e| NotifyError {
+            message: causal_chain(&e),
+        })
     }
 
     async fn update(

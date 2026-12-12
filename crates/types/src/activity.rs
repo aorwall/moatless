@@ -385,7 +385,23 @@ pub struct ActionRequested {
     /// The hash of `inputs` and `preview` an approval binds the run to.
     pub approval_hash: String,
     pub expires_at: DateTime<Utc>,
+    /// Where else it may be answered; `None` when its Action posts nowhere.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slack: Option<ActionSlackPost>,
 }
+
+crate::string_enum!(
+    /// Whether an [`ActionRequested`] whose Action names `approvedBy.slack`
+    /// was offered in Slack, from the requesting Task's Slack Binding.
+    ActionSlackPost {
+        /// As a reply in the Slack thread the Task is bound to.
+        InThread => "in_thread",
+        /// In the channel of the Task Room the Task is bound to.
+        InChannel => "in_channel",
+        /// The Task has no Slack thread in a channel the Action lists.
+        NotPosted => "not_posted",
+    }
+);
 
 crate::string_enum!(
     /// How an [`ActionRequested`] was answered.

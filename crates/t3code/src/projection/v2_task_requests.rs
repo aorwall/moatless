@@ -15,8 +15,9 @@ use crate::dao::Conversation;
 use crate::transcript::Transcript;
 use moatless_tasks::action::spec::approval_hash;
 use moatless_types::activity::{
-    ActionAnswered, ActionOutcome, ActionRequested, Activity, ActivityKind, AnswerHeld,
-    AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome, TaskRequested,
+    ActionAnswered, ActionOutcome, ActionRequested, ActionSlackPost, Activity, ActivityKind,
+    AnswerHeld, AnswerReleaseOutcome, AnswerReleased, TaskRequestAnswered, TaskRequestOutcome,
+    TaskRequested,
 };
 
 /// The `requestId` prefix of a task request's card.
@@ -116,10 +117,24 @@ fn action_request_card(transcript: &Transcript, activity: &Activity) -> Option<C
     // Recomputed from what this card shows rather than read from the payload,
     // and carried in the request id, so an approval names what it saw.
     let shown_hash = approval_hash(&asked.inputs, asked.preview.as_ref());
+    let slack = match asked.slack {
+        None => String::new(),
+        Some(ActionSlackPost::InThread) => {
+            "\n\nAlso posted for an answer as a reply in this task's Slack thread.".to_string()
+        }
+        Some(ActionSlackPost::InChannel) => {
+            "\n\nAlso posted for an answer in this task's Slack channel.".to_string()
+        }
+        Some(ActionSlackPost::NotPosted) => format!(
+            "\n\nNot posted to Slack: this task has no Slack thread in a channel `{}` \
+             posts approvals to, so it is answered here only.",
+            asked.action
+        ),
+    };
     let prompt = format!(
         "Run the Action `{}`: {}\n\n{}\n\nInputs:\n{}{dry_run}\n\n\
          Only a member of `{}` may answer. Approving binds the run to {}. \
-         Unanswered, it expires at {}.",
+         Unanswered, it expires at {}.{slack}",
         asked.action,
         asked.title,
         asked.description,

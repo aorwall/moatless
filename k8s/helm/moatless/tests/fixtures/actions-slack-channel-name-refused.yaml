@@ -1,0 +1,18 @@
+# A Slack approval channel is an id, never a name.
+# fail: '#alerts-critical' does not match pattern
+actions:
+  groups: {prod-responders: [alice]}
+  definitions:
+    - name: restart
+      title: Restart a deployment
+      executor:
+        kind: aws-lambda
+        function: "arn:aws:lambda:eu-north-1:1:function:restart"
+        roleArn: "arn:aws:iam::1:role/restart-invoker"
+      inputs:
+        target: {pattern: '^[a-z0-9-]{1,63}$'}
+      requestedBy: {loops: [{repo: "https://github.com/acme/ops.git", loop: monitor}]}
+      approvedBy:
+        group: prod-responders
+        slack: {connection: slack-main, channels: ["#alerts-critical"]}
+      expiresAfter: 30m

@@ -9,7 +9,7 @@ use std::collections::BTreeMap;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_core::declared_connections::DeclaredConnections;
 use moatless_ports::identity::{LinkedUser, ProviderIdentityLink};
-use moatless_types::action_notice::{ActionNotice, PostedNotice};
+use moatless_types::action_notice::{ActionNotice, PostedNotice, SlackConversation};
 use moatless_types::http::HttpTimeouts;
 use serde::Deserialize;
 use serde_json::Value;
@@ -46,6 +46,8 @@ pub struct Click {
     pub approve: bool,
     /// The message the button was on.
     pub posted: PostedNotice,
+    /// The thread that message is a reply in, if it is one.
+    pub thread_ts: Option<String>,
 }
 
 /// What a signed interaction turned out to be.
@@ -94,6 +96,7 @@ struct Id {
 struct Container {
     channel_id: Option<String>,
     message_ts: Option<String>,
+    thread_ts: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -139,22 +142,26 @@ impl ApprovalCards {
         })
     }
 
-    /// Post `notice` to `channel` through `connection`.
+    /// Post `notice` in `to`, as a reply when it names a thread.
     pub async fn post(
         &self,
-        connection: &str,
-        channel: &str,
+        to: &SlackConversation,
         notice: &ActionNotice,
     ) -> Result<PostedNotice, AdapterError> {
         let card = approval_card::render(notice, self.task_url(notice).as_deref());
         let ts = self
-            .connection(connection)?
+            .connection(&to.connection)?
             .api
-            .post_blocks(channel, &card.text, &card.blocks)
+            .post_blocks(
+                &to.channel,
+                to.thread_ts.as_deref(),
+                &card.text,
+                &card.blocks,
+            )
             .await?;
         Ok(PostedNotice {
-            connection: connection.to_string(),
-            channel: channel.to_string(),
+            connection: to.connection.clone(),
+            channel: to.channel.clone(),
             ts,
         })
     }
@@ -178,6 +185,7 @@ impl ApprovalCards {
             .api
             .post_ephemeral(
                 &click.posted.channel,
+                click.thread_ts.as_deref(),
                 &click.slack_user,
                 &approval_card::escape(text),
             )
@@ -233,9 +241,10 @@ impl ApprovalCards {
         };
         let request_id =
             Uuid::parse_str(&value.request_id).map_err(|e| Refused::Malformed(e.to_string()))?;
-        let (Some(channel), Some(ts)) = payload
-            .container
-            .map_or((None, None), |c| (c.channel_id, c.message_ts))
+        let (Some(channel), Some(ts), thread_ts) =
+            payload.container.map_or((None, None, None), |c| {
+                (c.channel_id, c.message_ts, c.thread_ts)
+            })
         else {
             return Err(Refused::Malformed("no message container".to_string()));
         };
@@ -254,7 +263,7 @@ impl ApprovalCards {
                             cannot answer Action requests here.";
             if let Err(error) = connection
                 .api
-                .post_ephemeral(&posted.channel, &slack_user, unlinked)
+                .post_ephemeral(&posted.channel, thread_ts.as_deref(), &slack_user, unlinked)
                 .await
             {
                 tracing::warn!(%error, "Could not tell an unlinked Slack user why their click did nothing");
@@ -269,6 +278,7 @@ impl ApprovalCards {
             shown_hash: value.hash,
             approve,
             posted,
+            thread_ts,
         })))
     }
 

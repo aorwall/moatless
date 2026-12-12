@@ -170,11 +170,16 @@
             "approvals": { "const": 1 },
             "slack": {
               "type": "object",
-              "required": ["connection", "channel"],
+              "required": ["connection", "channels"],
               "additionalProperties": false,
               "properties": {
                 "connection": { "$ref": "#/definitions/nonBlank" },
-                "channel": { "type": "string", "pattern": "^[CG][A-Z0-9]{8,20}$" }
+                "channels": {
+                  "type": "array",
+                  "minItems": 1,
+                  "uniqueItems": true,
+                  "items": { "type": "string", "pattern": "^[CG][A-Z0-9]{8,20}$" }
+                }
               }
             }
           }
