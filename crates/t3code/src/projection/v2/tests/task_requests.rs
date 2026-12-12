@@ -211,7 +211,24 @@ fn an_action_request_says_whether_slack_can_answer_it_too() {
         item["prompt"].as_str().unwrap().to_string()
     };
     assert!(!prompt_with(None).contains("Slack"));
-    assert!(prompt_with(Some("in_thread")).contains("reply in this task's Slack thread"));
-    assert!(prompt_with(Some("in_channel")).contains("this task's Slack channel"));
-    assert!(prompt_with(Some("not_posted")).contains("answered here only"));
+    // Decided before the post is tried, so the card offers a fallback rather
+    // than claiming the post landed.
+    for (slack, says) in [
+        (
+            "in_thread",
+            "to this task's Slack thread; if it is not there, answer it here",
+        ),
+        (
+            "in_channel",
+            "to this task's Slack channel; if it is not there, answer it here",
+        ),
+        (
+            "not_posted",
+            "bound to no Slack thread in a channel `prod-containment`",
+        ),
+        ("unresolved", "could not be looked up. Answer it here"),
+    ] {
+        let prompt = prompt_with(Some(slack));
+        assert!(prompt.contains(says), "{slack}: {prompt}");
+    }
 }

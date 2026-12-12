@@ -9,6 +9,7 @@ use moatless_ports::sandbox::SandboxWaker;
 use moatless_types::access_control::{Clearance, ScopeContext};
 use moatless_types::action_notice::{ActionNotice, NoticeState, PostedNotice, SlackConversation};
 use moatless_types::activity::{ActionAnswered, ActionOutcome, ActionRequested, ActionSlackPost};
+use moatless_types::store::StoreError;
 use moatless_types::task::{ExternalOrigin, TaskStatus};
 use serde_json::{Map, Value, json};
 use tokio_util::task::TaskTracker;
@@ -206,9 +207,17 @@ impl Actions {
         };
         let expiry = spec.expiry_secs().map_err(ActionError::Conflict)?;
         let approval_hash = super::spec::approval_hash(&inputs, preview.as_ref());
-        let conversation = match &spec.approved_by.slack {
-            Some(approvals) => Some(self.conversation_for(task_id, approvals).await),
-            None => None,
+        // No line on the card unless a post was possible: without Slack ports
+        // nothing is looked up, so neither `NotPosted` nor `Unresolved` holds.
+        let conversation = match (&spec.approved_by.slack, &self.slack) {
+            (Some(approvals), Some(slack)) => {
+                let found = conversation_for(slack, task_id, approvals).await;
+                if let Err(error) = &found {
+                    tracing::warn!(%error, task_id, "Could not read a Task's Slack Bindings; its Action request is not posted");
+                }
+                Some(found)
+            }
+            _ => None,
         };
         let asked = ActionRequested {
             request_id: request_id.to_string(),
@@ -223,11 +232,12 @@ impl Actions {
             preview: preview.clone(),
             expires_at: Utc::now() + Duration::seconds(expiry),
             slack: conversation.as_ref().map(|to| match to {
-                Some(SlackConversation {
+                Ok(Some(SlackConversation {
                     thread_ts: Some(_), ..
-                }) => ActionSlackPost::InThread,
-                Some(_) => ActionSlackPost::InChannel,
-                None => ActionSlackPost::NotPosted,
+                })) => ActionSlackPost::InThread,
+                Ok(Some(_)) => ActionSlackPost::InChannel,
+                Ok(None) => ActionSlackPost::NotPosted,
+                Err(_) => ActionSlackPost::Unresolved,
             }),
         };
         dao::create_request(
@@ -239,7 +249,7 @@ impl Actions {
             &asked,
         )
         .await?;
-        if let Some(Some(to)) = &conversation {
+        if let Some(Ok(Some(to))) = &conversation {
             self.post_notice(request_id, to).await;
         }
         Ok(Requested {
@@ -526,28 +536,6 @@ impl Actions {
         Ok(())
     }
 
-    /// The Slack conversation `task_id` is bound to in one of `approvals`'
-    /// channels, or `None` to answer it in its Task alone. Only the Task's
-    /// Bindings decide it, never the request.
-    async fn conversation_for(
-        &self,
-        task_id: &str,
-        approvals: &SlackApprovals,
-    ) -> Option<SlackConversation> {
-        let slack = self.slack.as_ref()?;
-        let held = match slack.conversations.of_task(task_id).await {
-            Ok(held) => held,
-            Err(error) => {
-                tracing::warn!(%error, task_id, "Could not read a Task's Slack Bindings; its Action request is not posted");
-                return None;
-            }
-        };
-        held.into_iter().find(|conversation| {
-            conversation.connection == approvals.connection
-                && approvals.channels.contains(&conversation.channel)
-        })
-    }
-
     /// Post the new request `request_id` in `to` and record the message.
     /// Failures are logged and change nothing: the card in the Task's thread
     /// still answers it.
@@ -741,6 +729,21 @@ enum Approval<'a> {
     DryRun,
     /// A run `login` approved on `surface`.
     Approved { login: &'a str, surface: &'a str },
+}
+
+/// The Slack conversation `task_id` is bound to in one of `approvals`'
+/// channels, or `None` to answer it in its Task alone. Only the Task's
+/// Bindings decide it, never the request.
+async fn conversation_for(
+    slack: &SlackPorts,
+    task_id: &str,
+    approvals: &SlackApprovals,
+) -> Result<Option<SlackConversation>, StoreError> {
+    let held = slack.conversations.of_task(task_id).await?;
+    Ok(held.into_iter().find(|conversation| {
+        conversation.connection == approvals.connection
+            && approvals.channels.contains(&conversation.channel)
+    }))
 }
 
 /// What the executor receives. It validates `inputs` again, and on a run

@@ -99,19 +99,30 @@ async fn actions_posting(
     dry_run: bool,
     notifier: Option<MockActionNotifier>,
 ) -> Arc<Actions> {
-    actions_bound(pool, executor, dry_run, notifier, vec![thread()]).await
+    let names_slack = notifier.is_some();
+    actions_bound(
+        pool,
+        executor,
+        dry_run,
+        names_slack,
+        notifier,
+        Some(vec![thread()]),
+    )
+    .await
 }
 
-/// `req-1` was opened by a Loop; `manual-1` was not. With a `notifier`, the
-/// Action names `approvedBy.slack`, and `req-1` is bound to `held`.
+/// `req-1` was opened by a Loop; `manual-1` was not. With `names_slack`, the
+/// Action names `approvedBy.slack`. With a `notifier`, Slack ports exist and
+/// `req-1` is bound to `held`; `None` fails to read its Bindings.
 async fn actions_bound(
     pool: &PgPool,
     executor: MockActionExecutor,
     dry_run: bool,
+    names_slack: bool,
     notifier: Option<MockActionNotifier>,
-    held: Vec<SlackConversation>,
+    held: Option<Vec<SlackConversation>>,
 ) -> Arc<Actions> {
-    let slack = notifier.is_some();
+    let slack = names_slack;
     let repo = make_repository_row("repo-1", OWNER);
     moatless_workspaces::compose::seed_repository(pool, &repo)
         .await
@@ -156,7 +167,10 @@ async fn actions_bound(
                 conversations
                     .expect_of_task()
                     .withf(|task_id| task_id == "req-1")
-                    .returning(move |_| Ok(held.clone()));
+                    .returning(move |_| {
+                        held.clone()
+                            .ok_or_else(|| StoreError::new("the Binding store is down"))
+                    });
                 SlackPorts {
                     notifier: Arc::new(notifier),
                     conversations: Arc::new(conversations),
@@ -511,6 +525,25 @@ async fn an_action_naming_no_slack_channel_is_never_posted(pool: PgPool) {
     assert_eq!(slack_post_shown(&pool).await, None);
 }
 
+#[sqlx::test]
+async fn an_action_naming_slack_without_slack_ports_shows_no_slack_line(pool: PgPool) {
+    let actions = actions_bound(&pool, MockActionExecutor::new(), false, true, None, None).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    let row = dao::find_request(&pool, asked.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.posted(), None);
+    assert_eq!(
+        slack_post_shown(&pool).await,
+        None,
+        "nothing was looked up, so the card claims neither a post nor a cause"
+    );
+}
+
 /// What the request's card in its Task says about Slack.
 async fn slack_post_shown(pool: &PgPool) -> Option<String> {
     sqlx::query_scalar(
@@ -534,8 +567,9 @@ async fn a_request_is_posted_as_a_reply_in_its_tasks_slack_thread(pool: PgPool) 
         &pool,
         MockActionExecutor::new(),
         false,
+        true,
         Some(posting_notifier()),
-        vec![elsewhere, thread()],
+        Some(vec![elsewhere, thread()]),
     )
     .await;
     actions
@@ -546,10 +580,15 @@ async fn a_request_is_posted_as_a_reply_in_its_tasks_slack_thread(pool: PgPool) 
 }
 
 /// Request as `req-1` bound to `held`, and check it is answered in its Task
-/// alone. The notifier expects no post, so posting anywhere fails the test.
-async fn answered_in_its_task_alone(pool: &PgPool, held: Vec<SlackConversation>) {
+/// alone and its card says `shown`. The notifier expects no post, so posting
+/// anywhere fails the test.
+async fn answered_in_its_task_alone(
+    pool: &PgPool,
+    held: Option<Vec<SlackConversation>>,
+    shown: &str,
+) {
     let notifier = Some(MockActionNotifier::new());
-    let actions = actions_bound(pool, MockActionExecutor::new(), false, notifier, held).await;
+    let actions = actions_bound(pool, MockActionExecutor::new(), false, true, notifier, held).await;
     let asked = actions
         .request(&sandbox(), "req-1", restart("api"))
         .await
@@ -559,12 +598,17 @@ async fn answered_in_its_task_alone(pool: &PgPool, held: Vec<SlackConversation>)
         .unwrap()
         .unwrap();
     assert_eq!(row.posted(), None);
-    assert_eq!(slack_post_shown(pool).await.as_deref(), Some("not_posted"));
+    assert_eq!(slack_post_shown(pool).await.as_deref(), Some(shown));
 }
 
 #[sqlx::test]
 async fn a_task_with_no_slack_binding_is_answered_in_its_task_alone(pool: PgPool) {
-    answered_in_its_task_alone(&pool, vec![]).await;
+    answered_in_its_task_alone(&pool, Some(vec![]), "not_posted").await;
+}
+
+#[sqlx::test]
+async fn a_task_whose_bindings_cannot_be_read_is_answered_in_its_task_alone(pool: PgPool) {
+    answered_in_its_task_alone(&pool, None, "unresolved").await;
 }
 
 #[sqlx::test]
@@ -579,7 +623,7 @@ async fn a_task_bound_outside_the_listed_channels_or_app_is_answered_in_its_task
         connection: "slack-other".to_string(),
         ..thread()
     };
-    answered_in_its_task_alone(&pool, vec![other_channel, other_app]).await;
+    answered_in_its_task_alone(&pool, Some(vec![other_channel, other_app]), "not_posted").await;
 }
 
 #[sqlx::test]

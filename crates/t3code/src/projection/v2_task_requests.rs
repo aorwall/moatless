@@ -117,19 +117,24 @@ fn action_request_card(transcript: &Transcript, activity: &Activity) -> Option<C
     // Recomputed from what this card shows rather than read from the payload,
     // and carried in the request id, so an approval names what it saw.
     let shown_hash = approval_hash(&asked.inputs, asked.preview.as_ref());
+    // Intent, not result: `slack` is decided before the post is tried, so a
+    // failed post must not leave the card claiming one.
     let slack = match asked.slack {
         None => String::new(),
-        Some(ActionSlackPost::InThread) => {
-            "\n\nAlso posted for an answer as a reply in this task's Slack thread.".to_string()
-        }
-        Some(ActionSlackPost::InChannel) => {
-            "\n\nAlso posted for an answer in this task's Slack channel.".to_string()
-        }
+        Some(ActionSlackPost::InThread) => "\n\nAlso sent for an answer to this task's Slack \
+             thread; if it is not there, answer it here."
+            .to_string(),
+        Some(ActionSlackPost::InChannel) => "\n\nAlso sent for an answer to this task's Slack \
+             channel; if it is not there, answer it here."
+            .to_string(),
         Some(ActionSlackPost::NotPosted) => format!(
-            "\n\nNot posted to Slack: this task has no Slack thread in a channel `{}` \
-             posts approvals to, so it is answered here only.",
+            "\n\nNot sent to Slack: this task is bound to no Slack thread in a channel `{}` \
+             posts approvals to. Answer it here.",
             asked.action
         ),
+        Some(ActionSlackPost::Unresolved) => "\n\nNot sent to Slack: this task's Slack \
+             thread could not be looked up. Answer it here."
+            .to_string(),
     };
     let prompt = format!(
         "Run the Action `{}`: {}\n\n{}\n\nInputs:\n{}{dry_run}\n\n\

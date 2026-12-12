@@ -391,8 +391,9 @@ pub struct ActionRequested {
 }
 
 crate::string_enum!(
-    /// Whether an [`ActionRequested`] whose Action names `approvedBy.slack`
-    /// was offered in Slack, from the requesting Task's Slack Binding.
+    /// Where an [`ActionRequested`] whose Action names `approvedBy.slack` was
+    /// to be posted, decided from the requesting Task's Slack Bindings before
+    /// the post is tried: a post that then fails changes nothing here.
     ActionSlackPost {
         /// As a reply in the Slack thread the Task is bound to.
         InThread => "in_thread",
@@ -400,6 +401,8 @@ crate::string_enum!(
         InChannel => "in_channel",
         /// The Task has no Slack thread in a channel the Action lists.
         NotPosted => "not_posted",
+        /// The Task's Slack Bindings could not be read, so it was not posted.
+        Unresolved => "unresolved",
     }
 );
 
