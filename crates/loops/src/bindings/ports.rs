@@ -14,7 +14,9 @@ use std::sync::Arc;
 use async_trait::async_trait;
 use moatless_adapter_model::binding::BindingProbe;
 use moatless_api_schemas::bindings::TaskBindingSummary;
+use moatless_tasks::action::ports::TaskSlackConversations;
 use moatless_tasks::task::bindings::TaskBindings;
+use moatless_types::action_notice::SlackConversation;
 use moatless_types::adapter::{AdapterKind, TaskBinding};
 use moatless_types::store::StoreError;
 
@@ -144,6 +146,44 @@ impl TaskBindings for BindingDirectory {
     }
 }
 
+#[async_trait]
+impl TaskSlackConversations for BindingDirectory {
+    async fn of_task(&self, task_id: &str) -> Result<Vec<SlackConversation>, StoreError> {
+        let mut bindings =
+            self.bindings.for_task(task_id).await.map_err(|e| {
+                StoreError::with_source(format!("read bindings on task {task_id}"), e)
+            })?;
+        bindings.sort_by_key(|binding| std::cmp::Reverse(binding.last_event_at));
+        Ok(bindings.iter().filter_map(slack_conversation).collect())
+    }
+}
+
+/// The Slack conversation an active Slack thread or Task Room Binding holds.
+/// Reads the `destination_config` keys `adapter-slack`'s `subject.rs` writes.
+fn slack_conversation(binding: &TaskBinding) -> Option<SlackConversation> {
+    if binding.adapter_kind != AdapterKind::Slack || !binding.is_active() {
+        return None;
+    }
+    let field = |key: &str| {
+        binding
+            .destination_config
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .filter(|value| !value.is_empty())
+            .map(String::from)
+    };
+    let thread_ts = match binding.subject_kind.as_str() {
+        "slack_thread" => Some(field("thread_ts")?),
+        "slack_channel" => None,
+        _ => return None,
+    };
+    Some(SlackConversation {
+        connection: binding.connection_id.clone(),
+        channel: field("channel")?,
+        thread_ts,
+    })
+}
+
 /// One Binding as the API presents it, labelled by the Loop that owns it.
 fn summarize(
     binding: &TaskBinding,
@@ -235,5 +275,43 @@ mod tests {
             summarize(&linear, None).external_thread_id.as_deref(),
             Some("iss-1")
         );
+    }
+
+    #[test]
+    fn a_task_is_in_slack_only_where_an_active_slack_thread_or_room_binding_puts_it() {
+        let mut thread = binding(
+            AdapterKind::Slack,
+            serde_json::json!({"channel": "C0ALERTS1", "thread_ts": "1.2", "ts": "1.3"}),
+        );
+        thread.subject_kind = "slack_thread".to_string();
+        assert_eq!(
+            slack_conversation(&thread),
+            Some(SlackConversation {
+                connection: "conn_1".to_string(),
+                channel: "C0ALERTS1".to_string(),
+                thread_ts: Some("1.2".to_string()),
+            })
+        );
+        let mut room = binding(
+            AdapterKind::Slack,
+            serde_json::json!({"channel": "C0ROOM001", "team_id": "T1"}),
+        );
+        room.subject_kind = "slack_channel".to_string();
+        assert_eq!(
+            slack_conversation(&room).map(|c| (c.channel, c.thread_ts)),
+            Some(("C0ROOM001".to_string(), None))
+        );
+
+        let mut ended = thread.clone();
+        ended.state = moatless_types::adapter::BindingState::Inactive { at: None };
+        let mut no_thread = thread.clone();
+        no_thread.destination_config = serde_json::json!({"channel": "C0ALERTS1"});
+        let pull_request = binding(
+            AdapterKind::Github,
+            serde_json::json!({"channel": "C0ALERTS1", "thread_ts": "1.2"}),
+        );
+        for other in [ended, no_thread, pull_request] {
+            assert_eq!(slack_conversation(&other), None);
+        }
     }
 }

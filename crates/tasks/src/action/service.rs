@@ -7,8 +7,8 @@ use chrono::{Duration, Utc};
 use moatless_core::db::DbPool;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_types::access_control::{Clearance, ScopeContext};
-use moatless_types::action_notice::{ActionNotice, NoticeState, PostedNotice};
-use moatless_types::activity::{ActionAnswered, ActionOutcome, ActionRequested};
+use moatless_types::action_notice::{ActionNotice, NoticeState, PostedNotice, SlackConversation};
+use moatless_types::activity::{ActionAnswered, ActionOutcome, ActionRequested, ActionSlackPost};
 use moatless_types::task::{ExternalOrigin, TaskStatus};
 use serde_json::{Map, Value, json};
 use tokio_util::task::TaskTracker;
@@ -18,8 +18,10 @@ use super::catalog::ActionCatalog;
 use super::dao::{self, NotStarted, RequestRow};
 use super::error::ActionError;
 use super::events::{ActionFinished, ActionRunOutcome};
-use super::ports::{ActionExecutor, ActionNotifier, Invocation, LoopProvenance};
-use super::spec::ActionSpec;
+use super::ports::{
+    ActionExecutor, ActionNotifier, Invocation, LoopProvenance, TaskSlackConversations,
+};
+use super::spec::{ActionSpec, SlackApprovals};
 use crate::message::send::MessageSendService;
 use crate::task::models::Task;
 use crate::task::operations::TaskCommands;
@@ -87,8 +89,14 @@ pub struct Actions {
     loops: Arc<dyn LoopProvenance>,
     executor: Arc<dyn ActionExecutor>,
     catalog: Arc<ActionCatalog>,
-    notifier: Option<Arc<dyn ActionNotifier>>,
+    slack: Option<SlackPorts>,
     runs: TaskTracker,
+}
+
+/// What posting requests in Slack takes.
+pub struct SlackPorts {
+    pub notifier: Arc<dyn ActionNotifier>,
+    pub conversations: Arc<dyn TaskSlackConversations>,
 }
 
 /// The ports [`Actions::new`] takes beside the stores.
@@ -98,7 +106,7 @@ pub struct ActionPorts {
     pub catalog: Arc<ActionCatalog>,
     /// Posts requests whose Action names `approvedBy.slack`; `None` posts
     /// none.
-    pub notifier: Option<Arc<dyn ActionNotifier>>,
+    pub slack: Option<SlackPorts>,
 }
 
 impl Actions {
@@ -117,7 +125,7 @@ impl Actions {
             loops: ports.loops,
             executor: ports.executor,
             catalog: ports.catalog,
-            notifier: ports.notifier,
+            slack: ports.slack,
             runs: TaskTracker::new(),
         }
     }
@@ -198,6 +206,10 @@ impl Actions {
         };
         let expiry = spec.expiry_secs().map_err(ActionError::Conflict)?;
         let approval_hash = super::spec::approval_hash(&inputs, preview.as_ref());
+        let conversation = match &spec.approved_by.slack {
+            Some(approvals) => Some(self.conversation_for(task_id, approvals).await),
+            None => None,
+        };
         let asked = ActionRequested {
             request_id: request_id.to_string(),
             action: spec.name.clone(),
@@ -210,6 +222,13 @@ impl Actions {
             approval_hash,
             preview: preview.clone(),
             expires_at: Utc::now() + Duration::seconds(expiry),
+            slack: conversation.as_ref().map(|to| match to {
+                Some(SlackConversation {
+                    thread_ts: Some(_), ..
+                }) => ActionSlackPost::InThread,
+                Some(_) => ActionSlackPost::InChannel,
+                None => ActionSlackPost::NotPosted,
+            }),
         };
         dao::create_request(
             &self.db,
@@ -220,7 +239,9 @@ impl Actions {
             &asked,
         )
         .await?;
-        self.refresh_notice(request_id).await;
+        if let Some(Some(to)) = &conversation {
+            self.post_notice(request_id, to).await;
+        }
         Ok(Requested {
             request_id,
             reused: false,
@@ -505,40 +526,48 @@ impl Actions {
         Ok(())
     }
 
-    /// Show `request_id` where its approvers answer it: post it to its
-    /// Action's `approvedBy.slack` while it is pending and was never posted,
-    /// else rewrite the message it was posted as. Failures are logged and
-    /// change nothing: the card in the Task's thread still answers it.
-    pub async fn refresh_notice(&self, request_id: Uuid) {
-        let Some(notifier) = self.notifier.as_deref() else {
+    /// The Slack conversation `task_id` is bound to in one of `approvals`'
+    /// channels, or `None` to answer it in its Task alone. Only the Task's
+    /// Bindings decide it, never the request.
+    async fn conversation_for(
+        &self,
+        task_id: &str,
+        approvals: &SlackApprovals,
+    ) -> Option<SlackConversation> {
+        let slack = self.slack.as_ref()?;
+        let held = match slack.conversations.of_task(task_id).await {
+            Ok(held) => held,
+            Err(error) => {
+                tracing::warn!(%error, task_id, "Could not read a Task's Slack Bindings; its Action request is not posted");
+                return None;
+            }
+        };
+        held.into_iter().find(|conversation| {
+            conversation.connection == approvals.connection
+                && approvals.channels.contains(&conversation.channel)
+        })
+    }
+
+    /// Post the new request `request_id` in `to` and record the message.
+    /// Failures are logged and change nothing: the card in the Task's thread
+    /// still answers it.
+    async fn post_notice(&self, request_id: Uuid, to: &SlackConversation) {
+        let Some(slack) = self.slack.as_ref() else {
             return;
         };
         let row = match dao::find_request(&self.db, request_id).await {
             Ok(Some(row)) => row,
             Ok(None) => return,
             Err(error) => {
-                tracing::warn!(%error, %request_id, "Could not read an Action request to show it");
+                tracing::warn!(%error, %request_id, "Could not read an Action request to post it");
                 return;
             }
         };
         let notice = self.notice_of(&row);
-        if let Some(posted) = row.posted() {
-            if let Err(error) = notifier.update(&posted, &notice).await {
-                tracing::warn!(%error, %request_id, channel = %posted.channel, "Could not update an Action request's message");
-            }
+        if row.posted().is_some() || notice.state != NoticeState::Pending {
             return;
         }
-        let Some(to) = self
-            .catalog
-            .get(&row.action)
-            .and_then(|spec| spec.approved_by.slack.as_ref())
-        else {
-            return;
-        };
-        if notice.state != NoticeState::Pending {
-            return;
-        }
-        let posted = match notifier.post(to, &notice).await {
+        let posted = match slack.notifier.post(to, &notice).await {
             Ok(posted) => posted,
             Err(error) => {
                 tracing::warn!(%error, %request_id, channel = %to.channel, "Could not post an Action request");
@@ -559,9 +588,31 @@ impl Actions {
         // message to update.
         if let Ok(Some(now)) = dao::find_request(&self.db, request_id).await
             && now.status != row.status
-            && let Err(error) = notifier.update(&posted, &self.notice_of(&now)).await
+            && let Err(error) = slack.notifier.update(&posted, &self.notice_of(&now)).await
         {
             tracing::warn!(%error, %request_id, "Could not update an Action request's message");
+        }
+    }
+
+    /// Rewrite the message `request_id` was posted as, if any, to show where
+    /// it stands. Failures are logged and change nothing.
+    pub async fn refresh_notice(&self, request_id: Uuid) {
+        let Some(slack) = self.slack.as_ref() else {
+            return;
+        };
+        let row = match dao::find_request(&self.db, request_id).await {
+            Ok(Some(row)) => row,
+            Ok(None) => return,
+            Err(error) => {
+                tracing::warn!(%error, %request_id, "Could not read an Action request to show it");
+                return;
+            }
+        };
+        let Some(posted) = row.posted() else {
+            return;
+        };
+        if let Err(error) = slack.notifier.update(&posted, &self.notice_of(&row)).await {
+            tracing::warn!(%error, %request_id, channel = %posted.channel, "Could not update an Action request's message");
         }
     }
 

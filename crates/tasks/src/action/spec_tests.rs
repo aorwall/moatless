@@ -184,7 +184,7 @@ fn a_slack_channel_must_be_a_channel_id_on_a_named_connection() {
     ] {
         spec.approved_by.slack = Some(SlackApprovals {
             connection: connection.into(),
-            channel: channel.into(),
+            channels: vec!["C0000000001".into(), channel.into()],
         });
         assert_eq!(spec.check().is_ok(), ok, "{connection} {channel}");
     }
@@ -193,12 +193,26 @@ fn a_slack_channel_must_be_a_channel_id_on_a_named_connection() {
 #[test]
 fn approved_by_slack_reads_from_helm_and_refuses_unknown_fields() {
     let mut raw = serde_json::to_value(containment()).unwrap();
-    raw["approvedBy"]["slack"] = json!({ "connection": "slack-main", "channel": "C0123ABCD" });
+    raw["approvedBy"]["slack"] = json!({ "connection": "slack-main", "channels": ["C0123ABCD"] });
     let spec: ActionSpec = serde_json::from_value(raw.clone()).unwrap();
     assert_eq!(
-        spec.approved_by.slack.as_ref().map(|s| s.channel.as_str()),
-        Some("C0123ABCD")
+        spec.approved_by.slack.as_ref().map(|s| s.channels.clone()),
+        Some(vec!["C0123ABCD".to_string()])
     );
+    let mut empty = spec.clone();
+    if let Some(slack) = empty.approved_by.slack.as_mut() {
+        slack.channels.clear();
+    }
+    assert!(empty.check().is_err(), "no channel to post in is refused");
+    raw["approvedBy"]["slack"]["channel"] = json!("C0123ABCD");
+    assert!(
+        serde_json::from_value::<ActionSpec>(raw.clone()).is_err(),
+        "the one-channel shape is refused rather than ignored"
+    );
+    raw["approvedBy"]["slack"]
+        .as_object_mut()
+        .unwrap()
+        .remove("channel");
     raw["approvedBy"]["slack"]["mention"] = json!("<!channel>");
     assert!(serde_json::from_value::<ActionSpec>(raw).is_err());
 }

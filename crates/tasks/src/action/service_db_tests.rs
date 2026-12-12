@@ -9,7 +9,7 @@ use moatless_types::store::StoreError;
 use sqlx::PgPool;
 
 use super::*;
-use crate::action::ports::{MockActionExecutor, MockActionNotifier};
+use crate::action::ports::{MockActionExecutor, MockActionNotifier, MockTaskSlackConversations};
 use crate::action::spec::LoopRef;
 use crate::message::send::SelfEchoGuard;
 use crate::task::test_support::{make_task_row, seed_task};
@@ -50,11 +50,22 @@ impl LoopProvenance for Monitor {
 }
 
 const CHANNEL: &str = "C0123ABCD";
+/// Where `req-1`'s Slack thread starts.
+const THREAD: &str = "1699999999.000001";
+
+/// `req-1`'s Slack thread, in the one channel the Action lists.
+fn thread() -> SlackConversation {
+    SlackConversation {
+        connection: "slack-main".to_string(),
+        channel: CHANNEL.to_string(),
+        thread_ts: Some(THREAD.to_string()),
+    }
+}
 
 fn catalog(dry_run: bool, slack: bool) -> ActionCatalog {
     let mut approved_by = json!({ "group": "responders" });
     if slack {
-        approved_by["slack"] = json!({ "connection": "slack-main", "channel": CHANNEL });
+        approved_by["slack"] = json!({ "connection": "slack-main", "channels": [CHANNEL] });
     }
     ActionCatalog::from_declared(&DeclaredActions {
         groups: [("responders".to_string(), vec!["alice".to_string()])].into(),
@@ -82,13 +93,23 @@ async fn actions(pool: &PgPool, executor: MockActionExecutor, dry_run: bool) -> 
     actions_posting(pool, executor, dry_run, None).await
 }
 
-/// `req-1` was opened by a Loop; `manual-1` was not. With a `notifier`, the
-/// Action names `approvedBy.slack`.
 async fn actions_posting(
     pool: &PgPool,
     executor: MockActionExecutor,
     dry_run: bool,
     notifier: Option<MockActionNotifier>,
+) -> Arc<Actions> {
+    actions_bound(pool, executor, dry_run, notifier, vec![thread()]).await
+}
+
+/// `req-1` was opened by a Loop; `manual-1` was not. With a `notifier`, the
+/// Action names `approvedBy.slack`, and `req-1` is bound to `held`.
+async fn actions_bound(
+    pool: &PgPool,
+    executor: MockActionExecutor,
+    dry_run: bool,
+    notifier: Option<MockActionNotifier>,
+    held: Vec<SlackConversation>,
 ) -> Arc<Actions> {
     let slack = notifier.is_some();
     let repo = make_repository_row("repo-1", OWNER);
@@ -130,7 +151,17 @@ async fn actions_posting(
             loops: Arc::new(Monitor),
             executor: Arc::new(executor),
             catalog: Arc::new(catalog(dry_run, slack)),
-            notifier: notifier.map(|n| Arc::new(n) as Arc<dyn ActionNotifier>),
+            slack: notifier.map(|notifier| {
+                let mut conversations = MockTaskSlackConversations::new();
+                conversations
+                    .expect_of_task()
+                    .withf(|task_id| task_id == "req-1")
+                    .returning(move |_| Ok(held.clone()));
+                SlackPorts {
+                    notifier: Arc::new(notifier),
+                    conversations: Arc::new(conversations),
+                }
+            }),
         },
     ))
 }
@@ -424,13 +455,13 @@ fn posted() -> PostedNotice {
     }
 }
 
-/// A notifier that posts each pending request once, to [`CHANNEL`].
+/// A notifier that posts each pending request once, in `req-1`'s [`thread`].
 fn posting_notifier() -> MockActionNotifier {
     let mut notifier = MockActionNotifier::new();
     notifier
         .expect_post()
         .withf(|to, notice| {
-            to.channel == CHANNEL
+            *to == thread()
                 && notice.state == NoticeState::Pending
                 && notice.reason == "5xx on checkout"
                 && notice.approver_group == "responders"
@@ -477,6 +508,78 @@ async fn an_action_naming_no_slack_channel_is_never_posted(pool: PgPool) {
         .unwrap()
         .unwrap();
     assert_eq!(row.posted(), None);
+    assert_eq!(slack_post_shown(&pool).await, None);
+}
+
+/// What the request's card in its Task says about Slack.
+async fn slack_post_shown(pool: &PgPool) -> Option<String> {
+    sqlx::query_scalar(
+        "SELECT payload->>'slack' FROM conversation_activities \
+         WHERE task_id = 'req-1' AND kind = 'action_requested'",
+    )
+    .fetch_one(pool)
+    .await
+    .unwrap()
+}
+
+#[sqlx::test]
+async fn a_request_is_posted_as_a_reply_in_its_tasks_slack_thread(pool: PgPool) {
+    let elsewhere = SlackConversation {
+        channel: "C0OTHER001".to_string(),
+        ..thread()
+    };
+    // The most recent Binding is outside the listed channels, so the next one
+    // is used.
+    let actions = actions_bound(
+        &pool,
+        MockActionExecutor::new(),
+        false,
+        Some(posting_notifier()),
+        vec![elsewhere, thread()],
+    )
+    .await;
+    actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    assert_eq!(slack_post_shown(&pool).await.as_deref(), Some("in_thread"));
+}
+
+/// Request as `req-1` bound to `held`, and check it is answered in its Task
+/// alone. The notifier expects no post, so posting anywhere fails the test.
+async fn answered_in_its_task_alone(pool: &PgPool, held: Vec<SlackConversation>) {
+    let notifier = Some(MockActionNotifier::new());
+    let actions = actions_bound(pool, MockActionExecutor::new(), false, notifier, held).await;
+    let asked = actions
+        .request(&sandbox(), "req-1", restart("api"))
+        .await
+        .unwrap();
+    let row = dao::find_request(pool, asked.request_id)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(row.posted(), None);
+    assert_eq!(slack_post_shown(pool).await.as_deref(), Some("not_posted"));
+}
+
+#[sqlx::test]
+async fn a_task_with_no_slack_binding_is_answered_in_its_task_alone(pool: PgPool) {
+    answered_in_its_task_alone(&pool, vec![]).await;
+}
+
+#[sqlx::test]
+async fn a_task_bound_outside_the_listed_channels_or_app_is_answered_in_its_task_alone(
+    pool: PgPool,
+) {
+    let other_channel = SlackConversation {
+        channel: "C0OTHER001".to_string(),
+        ..thread()
+    };
+    let other_app = SlackConversation {
+        connection: "slack-other".to_string(),
+        ..thread()
+    };
+    answered_in_its_task_alone(&pool, vec![other_channel, other_app]).await;
 }
 
 #[sqlx::test]

@@ -832,8 +832,9 @@ _Avoid_: calling it a tool or a command; the agent only asks for it.
 **Action request**:
 One ask, made with `moat actions request`, to run an **Action** with given
 inputs. It shows as a card on the requesting Task's thread, with the dry run's
-answer and the **approval hash** over both, and, when its Action names
-`approvedBy.slack`, as a Slack message whose Approve and Decline buttons a
+answer and the **approval hash** over both. When its Action names
+`approvedBy.slack` and the Task's Slack **Binding** is in one of the listed
+channels, it is also posted in that thread, with Approve and Decline buttons a
 group member's linked Slack account may click. The first answer from a member of
 the approver group wins; nobody answering by `expiresAfter` expires it. The run
 receives the approver and the hash, and its result returns to the Task as data.

@@ -1739,11 +1739,13 @@ loops: null
 #         loops: [{repo: "https://github.com/acme/ops.git", loop: alerts-critical-monitor}]
 #       approvedBy:
 #         group: prod-responders
-#         # Optional: also post each request to this Slack channel (an id, not
-#         # a name) through the `connections` entry keyed `connection`, with
-#         # Approve and Decline buttons. Needs the app's interactivity Request
-#         # URL set to https://<host>/api/v1/adapters/slack/interactions.
-#         slack: {connection: slack, channel: C0123ABCD}
+#         # Optional: also post each request, with Approve and Decline buttons,
+#         # in the requesting Task's own Slack thread (or Task Room), when its
+#         # Binding came through the `connections` entry keyed `connection` and
+#         # is in one of `channels` (ids, not names). Any other Task is answered
+#         # in T3 alone. Needs the app's interactivity Request URL set to
+#         # https://<host>/api/v1/adapters/slack/interactions.
+#         slack: {connection: slack, channels: [C0123ABCD, C0456EFGH]}
 #       expiresAfter: 30m
 #       concurrency: 1
 actions: null

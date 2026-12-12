@@ -242,10 +242,14 @@ impl SlackApi {
     pub(crate) async fn post_blocks(
         &self,
         channel: &str,
+        thread_ts: Option<&str>,
         text: &str,
         blocks: &[serde_json::Value],
     ) -> Result<String, AdapterError> {
-        let body = serde_json::json!({ "channel": channel, "text": text, "blocks": blocks });
+        let mut body = serde_json::json!({ "channel": channel, "text": text, "blocks": blocks });
+        if let Some(thread_ts) = thread_ts {
+            body["thread_ts"] = serde_json::json!(thread_ts);
+        }
         self.call("chat.postMessage", &body)
             .await?
             .ok_or_else(|| SharedAdapterError::AdapterApi("chat.postMessage: no ts".into()).into())
@@ -264,14 +268,19 @@ impl SlackApi {
         self.call("chat.update", &body).await.map(drop)
     }
 
-    /// Show `text` to `user` alone, in `channel`.
+    /// Show `text` to `user` alone, in `channel`, or in its thread
+    /// `thread_ts`.
     pub(crate) async fn post_ephemeral(
         &self,
         channel: &str,
+        thread_ts: Option<&str>,
         user: &str,
         text: &str,
     ) -> Result<(), AdapterError> {
-        let body = serde_json::json!({ "channel": channel, "user": user, "text": text });
+        let mut body = serde_json::json!({ "channel": channel, "user": user, "text": text });
+        if let Some(thread_ts) = thread_ts {
+            body["thread_ts"] = serde_json::json!(thread_ts);
+        }
         self.call("chat.postEphemeral", &body).await.map(drop)
     }
 

@@ -47,6 +47,16 @@ pub enum NoticeState {
     },
 }
 
+/// Where a requesting Task's conversation is in Slack, read from its Binding.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SlackConversation {
+    /// The key of the Helm `connections` entry the Binding came through.
+    pub connection: String,
+    pub channel: String,
+    /// The thread's root `ts`; `None` for a Task Room, which is the channel.
+    pub thread_ts: Option<String>,
+}
+
 /// The message a notice was posted as, which later updates rewrite.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PostedNotice {

@@ -416,9 +416,11 @@ impl AppState {
                     lambda: moatless_aws_lambda::LambdaInvoker::default(),
                 }),
                 catalog: declared_actions.catalog,
-                notifier: declared_actions.slack.clone().map(|cards| {
-                    Arc::new(crate::action_slack::SlackNotifier(cards))
-                        as Arc<dyn moatless_tasks::action::ports::ActionNotifier>
+                slack: declared_actions.slack.clone().map(|cards| {
+                    moatless_tasks::action::service::SlackPorts {
+                        notifier: Arc::new(crate::action_slack::SlackNotifier(cards)),
+                        conversations: binding_directory.clone(),
+                    }
                 }),
             },
         ));

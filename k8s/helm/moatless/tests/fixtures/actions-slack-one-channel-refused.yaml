@@ -1,0 +1,19 @@
+# An Action's Slack approvals name the channels a Task's own thread may be in,
+# so the one-channel shape is refused rather than read as some other place.
+# fail: additional properties 'channel' not allowed
+actions:
+  groups: {prod-responders: [alice]}
+  definitions:
+    - name: restart
+      title: Restart a deployment
+      executor:
+        kind: aws-lambda
+        function: "arn:aws:lambda:eu-north-1:1:function:restart"
+        roleArn: "arn:aws:iam::1:role/restart-invoker"
+      inputs:
+        target: {pattern: '^[a-z0-9-]{1,63}$'}
+      requestedBy: {loops: [{repo: "https://github.com/acme/ops.git", loop: monitor}]}
+      approvedBy:
+        group: prod-responders
+        slack: {connection: slack-main, channel: C0000000001}
+      expiresAfter: 30m
