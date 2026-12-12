@@ -87,12 +87,23 @@ impl SandboxEventLog for LoggedEvents {
 /// The contract's `WorktreeSetupStreamEvent` for one Task: its newest start, or
 /// `null` when it has none or that start finished before
 /// [`FINISHED_START_SHOWN_FOR`].
-pub(crate) fn snapshot(thread_id: &str, events: &[SandboxLogEvent], now: DateTime<Utc>) -> Value {
+///
+/// `live_ready` says the Sandbox is Ready now; pass it only when
+/// [`awaits_ready`] asked for it.
+pub(crate) fn snapshot(
+    thread_id: &str,
+    events: &[SandboxLogEvent],
+    now: DateTime<Utc>,
+    live_ready: bool,
+) -> Value {
     let Some(start) = events.iter().rposition(is_acceptance) else {
         return Value::Null;
     };
     let accepted = &events[start];
-    let start = Start::read(&events[start..]);
+    let mut start = Start::read(&events[start..]);
+    if live_ready {
+        start.assume_ready();
+    }
     let phase = start.phase();
     let ended_at = match phase {
         Phase::Running => None,
@@ -117,6 +128,17 @@ pub(crate) fn snapshot(thread_id: &str, events: &[SandboxLogEvent], now: DateTim
             _ => Value::Null,
         },
         "sequence": events.last().map_or(0, |event| event.id.max(0)),
+    })
+}
+
+/// Whether the newest start's pod has run its init but no `ready` row ended
+/// it. The watcher writes `pod_ready` only on an edge it sees, so a pod that
+/// turned Ready while the watcher re-synced never gets one, and only the live
+/// status can end the start.
+pub(crate) fn awaits_ready(events: &[SandboxLogEvent]) -> bool {
+    events.iter().rposition(is_acceptance).is_some_and(|start| {
+        let start = Start::read(&events[start..]);
+        start.ended.is_none() && start.ready.is_none() && start.credentials.is_some()
     })
 }
 
@@ -228,6 +250,19 @@ impl Start {
             }
         }
         start
+    }
+
+    /// Ends the agent stage at the newest step the pod reported, the earliest
+    /// it can have been Ready.
+    fn assume_ready(&mut self) {
+        if self.ended.is_some() || self.ready.is_some() {
+            return;
+        }
+        self.ready = [&self.credentials, &self.checkout, &self.plugins]
+            .into_iter()
+            .flatten()
+            .map(|(at, _)| *at)
+            .max();
     }
 
     /// A step reported its own failure. Credentials and the clone end the

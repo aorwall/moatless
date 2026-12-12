@@ -19,7 +19,7 @@ use moatless_ports::sandbox::{
 };
 use moatless_ports::task::{TaskDescriptor, TaskReader};
 use moatless_types::access_control::ScopeContext;
-use moatless_types::sandbox::{SandboxDesiredState, SandboxStopReason};
+use moatless_types::sandbox::{SandboxDesiredState, SandboxStatus, SandboxStopReason};
 
 /// How often a `sandbox.subscribeStatus` subscriber re-reads lifecycle state.
 /// Matched to the server-list poller so the two panels move together.
@@ -186,11 +186,34 @@ pub async fn setup(
                 .map_err(SandboxRpcError::Database)
         })
         .await?;
+    let live_ready =
+        sandbox_setup::awaits_ready(&events) && is_live_ready(state, viewer, task_id).await;
     Ok(sandbox_setup::snapshot(
         task_id,
         &events,
         chrono::Utc::now(),
+        live_ready,
     ))
+}
+
+/// Whether the runtime reports the Sandbox Ready now. A failed read answers
+/// `false`, leaving the start as its events left it.
+async fn is_live_ready(state: &SandboxState, viewer: &ScopeContext, task_id: &str) -> bool {
+    let read = async {
+        let (task, desired) = gated_reads(state, viewer, task_id).await?;
+        state
+            .observer
+            .live_status(task_id, task.status, desired)
+            .await
+            .map_err(SandboxRpcError::Sandbox)
+    };
+    match read.await {
+        Ok(status) => status.sandbox_status == SandboxStatus::Ready,
+        Err(error) => {
+            warn!(%error, task_id, "Failed to read a starting Sandbox's live status");
+            false
+        }
+    }
 }
 
 /// Stops a start still running, answering whether there was one to stop.
@@ -938,5 +961,40 @@ mod tests {
         assert!(payload["image"]["current"].is_null());
         assert_eq!(payload["image"]["latest"], "moatless/sandbox:2");
         assert!(payload["image"]["upToDate"].is_null());
+    }
+
+    /// A start the watcher wrote no `ready` row for, as the pod's own steps
+    /// left it.
+    fn start_without_a_ready_row() -> Vec<crate::sandbox_setup::SandboxLogEvent> {
+        [
+            ("initializing", json!({ "message": "Sandbox initializing" })),
+            ("initializing", json!({ "reason": "CredentialsFetched" })),
+            ("initializing", json!({ "reason": "PluginsCloned" })),
+        ]
+        .into_iter()
+        .zip(1..)
+        .map(
+            |((sub_type, payload), id)| crate::sandbox_setup::SandboxLogEvent {
+                id,
+                sub_type: sub_type.to_string(),
+                payload,
+                at: chrono::Utc::now(),
+            },
+        )
+        .collect()
+    }
+
+    #[tokio::test]
+    async fn a_start_missing_its_ready_row_follows_the_live_status() {
+        for (ready, phase) in [(true, "done"), (false, "running")] {
+            let mut state = watched_state(Arc::new(MovingStatus::at(ready)));
+            state.events = Arc::new(crate::sandbox_setup::LoggedEvents(Mutex::new(
+                start_without_a_ready_row(),
+            )));
+            let setup = setup(&state, &viewer(), "task-1")
+                .await
+                .expect("readable task");
+            assert_eq!(setup["phase"], phase, "live Ready: {ready}");
+        }
     }
 }
