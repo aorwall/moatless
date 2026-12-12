@@ -7,9 +7,10 @@ use crate::{
     duplicate_constant_value, duplicate_names, env_read_owner, file_size, floor_type_admission,
     manifest_inheritance, migration_contract, module_names, persistence_export,
     persistence_sql_location, port_admission, process_exit, provider_kind_branch, reqwest_default,
-    route_coverage, route_registration, row_stays_with_query, session_line_parsing,
-    single_implementation_trait, sqlx_test_migrations, store_privacy, table_ownership, token_owner,
-    transport_direction, vendor_crate_owner, vendor_type_export, wildcard_projection,
+    route_coverage, route_registration, row_stays_with_query, sandbox_id_fallback,
+    session_line_parsing, single_implementation_trait, sqlx_test_migrations, store_privacy,
+    table_ownership, token_owner, transport_direction, vendor_crate_owner, vendor_type_export,
+    wildcard_projection,
 };
 use anyhow::{Context, Result};
 
@@ -82,6 +83,7 @@ rules!(
     admin_fence => "Only the identity crate builds an admin `ScopeContext`.",
     token_owner => "Only `SandboxCallers` verifies a sandbox's task token.",
     route_coverage => "Every route and gRPC call a sandbox reaches has a route-table entry.",
+    sandbox_id_fallback => "A Task's Sandbox is read through `Task::sandbox_id()`, not a hand-written fallback.",
 );
 
 /// Run every registered rule against one workspace read.

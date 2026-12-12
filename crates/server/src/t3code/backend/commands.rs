@@ -167,7 +167,7 @@ impl AppStateCommands {
         model: Option<&str>,
     ) -> Result<(), CommandRefusal> {
         let task = self.readable_task(viewer, task_id).await?;
-        let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id);
+        let sandbox_id = task.sandbox_id();
         let profile = self
             .0
             .task_switch

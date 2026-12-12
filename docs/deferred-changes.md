@@ -1136,3 +1136,12 @@ Advisories `deny.toml` ignores, each with its reason there.
 |---|---|---|
 | A Codex turn predicts no next prompt | `crates/sandbox/src/agent/harness/codex/process.rs` keeps the default `AgentProcess::awaits_prompt_suggestion`. The app-server can produce one through `thread/sample` (`threadId`, `expectedTurnId`, `prompt`, `effort`), but only with `experimentalApi` set at `initialize` | When `thread/sample` leaves the experimental API, or Codex users ask for suggestions. Then sample after a completed turn and emit `ProcessEvent::PromptSuggestion` the way `ClaudeProcess` does |
 | The tmux (`persistent`) Claude transport predicts no next prompt | `crates/sandbox/src/agent/harness/driver.rs::drive_persistent_event` ignores `ProcessEvent::PromptSuggestion`, and `claude/persistent.rs` never asks the TUI for one | When the persistent transport serves interactive Tasks by default |
+
+## Typed ids in the sandbox lifecycle
+
+`TaskId` and `SandboxId` (`crates/sandbox-control/src/lifecycle/ids.rs`) cover the lifecycle functions that take both ids, plus the DAO methods keyed by the Sandbox. Every other id parameter is still a `&str`.
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| The ports below the lifecycle still take `&str` | `moatless_sandbox_runtime::runtime::SandboxRuntime` (each method's sandbox id), `lifecycle/orchestrator.rs::LifecycleLock::try_acquire`, `AgentStopPort`, `LifecycleEventSink`, `LifecycleDao::sandbox_shape`/`record_running_commands`/`bump_token_generation`/`switch_driver`, `reconciler.rs::SandboxMember` and `dao.rs::ReconcileCandidate`. Each takes one id, so it cannot be swapped with the other | When one of them gains a second id parameter, or a mix-up is traced to one |
+| `LifecycleError`'s `task_id` field sometimes holds a Sandbox id | `lifecycle/orchestrator.rs::Lifecycle::allocate` and `Lifecycle::persist` key by the Sandbox and report it as `task_id`, as they did before the types | When `LifecycleError` is next reshaped: name the field for what it holds, or carry both ids |

@@ -18,6 +18,7 @@ use moatless_core::db_enum::{decode_optional, decode_required};
 use moatless_types::sandbox::{SandboxDesiredState, SandboxStopReason, sandbox_intent_epoch};
 
 use super::events::LifecycleEvent;
+use super::ids::{SandboxId, TaskId};
 use super::orchestrator::{OutstandingCommand, StoreError, TaskIntent};
 use super::reconciler::SandboxMember;
 use super::token_generation::DriverChange;
@@ -105,7 +106,7 @@ pub struct IntentWrite {
 /// Durable intent persistence + generation allocation.
 #[async_trait]
 pub trait LifecycleDao: Send + Sync {
-    async fn load(&self, task_id: &str) -> Result<Option<TaskIntent>, StoreError>;
+    async fn load(&self, task_id: &TaskId) -> Result<Option<TaskIntent>, StoreError>;
 
     /// DB-derived reconciler candidates for the reconciler to check.
     ///
@@ -126,22 +127,25 @@ pub trait LifecycleDao: Send + Sync {
     /// still attached.
     async fn has_other_active_members(
         &self,
-        sandbox_id: &str,
-        task_id: &str,
+        sandbox_id: &SandboxId,
+        task_id: &TaskId,
     ) -> Result<bool, StoreError>;
 
     /// The Sandbox's pod shape and access-control pair. Absent when the Sandbox
     /// has no row, which is a Sandbox that was never created.
     async fn sandbox_shape(&self, sandbox_id: &str) -> Result<Option<SandboxShape>, StoreError>;
 
-    /// Allocate the next durable operation generation for the Task.
-    async fn allocate_generation(&self, task_id: &str) -> Result<OperationGeneration, StoreError>;
+    /// Allocate the next durable operation generation for the Sandbox.
+    async fn allocate_generation(
+        &self,
+        sandbox_id: &SandboxId,
+    ) -> Result<OperationGeneration, StoreError>;
 
     /// Atomically persist intent + marker. Returns whether intent actually
     /// changed (desired state, stop reason, or retention).
     async fn persist_intent(
         &self,
-        task_id: &str,
+        sandbox_id: &SandboxId,
         write: &IntentWrite,
     ) -> Result<IntentEffect, StoreError>;
 
@@ -151,8 +155,8 @@ pub trait LifecycleDao: Send + Sync {
     /// fact; the caller publishes only after this returns `Ok`.
     async fn commit_fact_and_clear_marker(
         &self,
-        sandbox_id: &str,
-        task_id: &str,
+        sandbox_id: &SandboxId,
+        task_id: &TaskId,
         event: &LifecycleEvent,
     ) -> Result<(), StoreError>;
 
@@ -161,7 +165,7 @@ pub trait LifecycleDao: Send + Sync {
     /// exist for the generation.
     async fn clear_marker(
         &self,
-        task_id: &str,
+        sandbox_id: &SandboxId,
         generation: OperationGeneration,
     ) -> Result<(), StoreError>;
 
@@ -175,9 +179,9 @@ pub trait LifecycleDao: Send + Sync {
         task_ids: &[String],
     ) -> Result<Vec<(String, DateTime<Utc>)>, StoreError>;
 
-    /// Record that the Task's storage was reclaimed, removing it from
+    /// Record that the Sandbox's storage was reclaimed, removing it from
     /// [`Self::stopped_with_storage`] until a start provisions a fresh volume.
-    async fn mark_storage_reclaimed(&self, task_id: &str) -> Result<(), StoreError>;
+    async fn mark_storage_reclaimed(&self, sandbox_id: &SandboxId) -> Result<(), StoreError>;
 
     /// Record how many `moat cmd` commands `task_id`, a Member of its
     /// Sandbox, is running, as the pod last reported. Absolute, so a missed
@@ -192,7 +196,7 @@ pub trait LifecycleDao: Send + Sync {
     /// the life of the task.
     async fn set_resource_override(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
         resource_override: Option<&ResourceOverride>,
     ) -> Result<(), StoreError>;
 
@@ -260,7 +264,7 @@ const CLEAR_MARKER_SQL: &str = r#"UPDATE sandboxes SET
 /// one and the same statement.
 async fn clear_marker_on<'e, E>(
     executor: E,
-    sandbox_id: &str,
+    sandbox_id: &SandboxId,
     generation: OperationGeneration,
 ) -> Result<(), sqlx::Error>
 where
@@ -324,7 +328,7 @@ fn marker_from_columns(
 
 #[async_trait]
 impl LifecycleDao for PgLifecycleDao {
-    async fn load(&self, task_id: &str) -> Result<Option<TaskIntent>, StoreError> {
+    async fn load(&self, task_id: &TaskId) -> Result<Option<TaskIntent>, StoreError> {
         // Left join: a Task with no Sandbox row is not TaskNotFound — it reads as
         // converged Stopped (never requested) with an epoch intent timestamp and
         // no owner, which only an admin can reach.
@@ -392,7 +396,7 @@ impl LifecycleDao for PgLifecycleDao {
                     // reachable by an admin and nobody else.
                     owner_user_id,
                     reporter_user_id,
-                    sandbox_id,
+                    sandbox_id: SandboxId::new(sandbox_id),
                     workspace_id,
                     headless: headless.unwrap_or(false),
                     desired_state: decode_optional("desired_state", desired_state)?
@@ -451,8 +455,8 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn has_other_active_members(
         &self,
-        sandbox_id: &str,
-        task_id: &str,
+        sandbox_id: &SandboxId,
+        task_id: &TaskId,
     ) -> Result<bool, StoreError> {
         sqlx::query_scalar(
             r#"SELECT EXISTS (
@@ -492,7 +496,7 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn allocate_generation(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
     ) -> Result<OperationGeneration, StoreError> {
         // Task creation writes the Sandbox row, so allocation only increments.
         // Serialized per Sandbox by the lifecycle lock, so no concurrent
@@ -518,10 +522,11 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn persist_intent(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
         write: &IntentWrite,
     ) -> Result<IntentEffect, StoreError> {
-        let task_id = sandbox_id;
+        // The founding Member's listing row, which shares the Sandbox's id.
+        let founder = sandbox_id.as_str();
         // One atomic statement against the row task creation wrote. `prev`
         // captures the pre-image under a row lock, so `changed` reflects
         // only the desired-state/stop-reason/retention delta; the marker
@@ -588,7 +593,7 @@ impl LifecycleDao for PgLifecycleDao {
                    OR (SELECT archive_retention FROM prev) IS DISTINCT FROM $4
                FROM write"#,
         )
-        .bind(task_id)
+        .bind(sandbox_id)
         .bind(write.desired_state.as_str())
         .bind(write.stop_reason.map(SandboxStopReason::as_str))
         .bind(write.retention.map(ArchiveRetention::as_str))
@@ -607,8 +612,8 @@ impl LifecycleDao for PgLifecycleDao {
         // which the conversation shows too. Last, per the lock order in
         // `moatless_core::change_feed`.
         let mut moved: Vec<&str> = cleared.iter().map(String::as_str).collect();
-        if changed == Some(true) && !moved.contains(&task_id) {
-            moved.push(task_id);
+        if changed == Some(true) && !moved.contains(&founder) {
+            moved.push(founder);
         }
         record_changes(&mut tx, &moved, "intent").await?;
         tx.commit()
@@ -626,8 +631,8 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn commit_fact_and_clear_marker(
         &self,
-        sandbox_id: &str,
-        task_id: &str,
+        sandbox_id: &SandboxId,
+        task_id: &TaskId,
         event: &LifecycleEvent,
     ) -> Result<(), StoreError> {
         let payload = serde_json::to_value(event.payload())
@@ -671,7 +676,7 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn clear_marker(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
         generation: OperationGeneration,
     ) -> Result<(), StoreError> {
         clear_marker_on(&self.pool, sandbox_id, generation)
@@ -705,7 +710,7 @@ impl LifecycleDao for PgLifecycleDao {
         .map_err(|e| StoreError::with_source("load stopped sandboxes with storage", e))
     }
 
-    async fn mark_storage_reclaimed(&self, sandbox_id: &str) -> Result<(), StoreError> {
+    async fn mark_storage_reclaimed(&self, sandbox_id: &SandboxId) -> Result<(), StoreError> {
         sqlx::query(
             r#"UPDATE sandboxes SET storage_reclaimed_at = NOW(), updated_at = NOW()
                WHERE sandbox_id = $1"#,
@@ -719,7 +724,7 @@ impl LifecycleDao for PgLifecycleDao {
 
     async fn set_resource_override(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
         resource_override: Option<&ResourceOverride>,
     ) -> Result<(), StoreError> {
         sqlx::query("UPDATE sandboxes SET resource_override = $2 WHERE sandbox_id = $1")
@@ -992,15 +997,24 @@ mod db_tests {
         seed(&pool, "t1").await;
         let store = PgLifecycleDao::new(pool);
         assert_eq!(
-            store.allocate_generation("t1").await.unwrap(),
+            store
+                .allocate_generation(&SandboxId::new("t1"))
+                .await
+                .unwrap(),
             OperationGeneration(1)
         );
         assert_eq!(
-            store.allocate_generation("t1").await.unwrap(),
+            store
+                .allocate_generation(&SandboxId::new("t1"))
+                .await
+                .unwrap(),
             OperationGeneration(2)
         );
         assert_eq!(
-            store.allocate_generation("t1").await.unwrap(),
+            store
+                .allocate_generation(&SandboxId::new("t1"))
+                .await
+                .unwrap(),
             OperationGeneration(3)
         );
     }
@@ -1016,7 +1030,10 @@ mod db_tests {
             marker: marker(OperationKind::Stop, 1),
         };
         assert_eq!(
-            store.persist_intent("t1", &write).await.unwrap(),
+            store
+                .persist_intent(&SandboxId::new("t1"), &write)
+                .await
+                .unwrap(),
             IntentEffect::Changed
         );
         // Same intent, fresh marker → the intent axis is Unchanged even though the
@@ -1026,11 +1043,18 @@ mod db_tests {
             ..write.clone()
         };
         assert_eq!(
-            store.persist_intent("t1", &write2).await.unwrap(),
+            store
+                .persist_intent(&SandboxId::new("t1"), &write2)
+                .await
+                .unwrap(),
             IntentEffect::Unchanged
         );
 
-        let loaded = store.load("t1").await.unwrap().expect("intent");
+        let loaded = store
+            .load(&TaskId::new("t1"))
+            .await
+            .unwrap()
+            .expect("intent");
         assert_eq!(loaded.desired_state, SandboxDesiredState::Stopped);
         assert_eq!(loaded.stop_reason, Some(SandboxStopReason::User));
         let m = loaded.marker.expect("marker");
@@ -1044,7 +1068,7 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool.clone());
         store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Removed,
                     stop_reason: Some(SandboxStopReason::Cleanup),
@@ -1064,16 +1088,16 @@ mod db_tests {
             failure: None,
         };
         store
-            .commit_fact_and_clear_marker("t1", "t1", &event)
+            .commit_fact_and_clear_marker(&SandboxId::new("t1"), &TaskId::new("t1"), &event)
             .await
             .unwrap();
         // At-least-once retry of the same generation must not duplicate the row.
         store
-            .commit_fact_and_clear_marker("t1", "t1", &event)
+            .commit_fact_and_clear_marker(&SandboxId::new("t1"), &TaskId::new("t1"), &event)
             .await
             .unwrap();
 
-        let after = store.load("t1").await.unwrap().unwrap();
+        let after = store.load(&TaskId::new("t1")).await.unwrap().unwrap();
         assert!(after.marker.is_none(), "completion clears the marker");
         // Desired state + retention survive the marker clear.
         assert_eq!(after.desired_state, SandboxDesiredState::Removed);
@@ -1093,7 +1117,7 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool);
         store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Running,
                     stop_reason: None,
@@ -1103,20 +1127,34 @@ mod db_tests {
             )
             .await
             .unwrap();
-        assert!(store.load("t1").await.unwrap().unwrap().marker.is_some());
+        assert!(
+            store
+                .load(&TaskId::new("t1"))
+                .await
+                .unwrap()
+                .unwrap()
+                .marker
+                .is_some()
+        );
         store
-            .clear_marker("t1", OperationGeneration(2))
+            .clear_marker(&SandboxId::new("t1"), OperationGeneration(2))
             .await
             .unwrap();
         assert!(
-            store.load("t1").await.unwrap().unwrap().marker.is_some(),
+            store
+                .load(&TaskId::new("t1"))
+                .await
+                .unwrap()
+                .unwrap()
+                .marker
+                .is_some(),
             "late acknowledgement must not clear a newer marker"
         );
         store
-            .clear_marker("t1", OperationGeneration(1))
+            .clear_marker(&SandboxId::new("t1"), OperationGeneration(1))
             .await
             .unwrap();
-        let after = store.load("t1").await.unwrap().unwrap();
+        let after = store.load(&TaskId::new("t1")).await.unwrap().unwrap();
         assert!(after.marker.is_none());
         // Desired state is untouched by a marker clear.
         assert_eq!(after.desired_state, SandboxDesiredState::Running);
@@ -1128,7 +1166,7 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool);
         store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Running,
                     stop_reason: None,
@@ -1148,11 +1186,11 @@ mod db_tests {
             failure: None,
         };
         store
-            .commit_fact_and_clear_marker("t1", "t1", &old_event)
+            .commit_fact_and_clear_marker(&SandboxId::new("t1"), &TaskId::new("t1"), &old_event)
             .await
             .unwrap();
 
-        let after = store.load("t1").await.unwrap().unwrap();
+        let after = store.load(&TaskId::new("t1")).await.unwrap().unwrap();
         assert_eq!(
             after.marker.map(|marker| marker.generation),
             Some(OperationGeneration(2))
@@ -1176,7 +1214,7 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool.clone());
         store
             .persist_intent(
-                "stopped-open",
+                &SandboxId::new("stopped-open"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Stopped,
                     stop_reason: Some(SandboxStopReason::User),
@@ -1217,7 +1255,7 @@ mod db_tests {
 
         store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Running,
                     stop_reason: None,
@@ -1234,7 +1272,7 @@ mod db_tests {
         // A later stop keeps the original start timestamp — only toward-running writes it.
         store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Stopped,
                     stop_reason: Some(SandboxStopReason::User),
@@ -1275,7 +1313,7 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool.clone());
         let effect = store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Running,
                     stop_reason: None,
@@ -1308,7 +1346,10 @@ mod db_tests {
             .unwrap();
         let store = PgLifecycleDao::new(pool.clone());
 
-        let allocate = store.allocate_generation("t1").await.unwrap_err();
+        let allocate = store
+            .allocate_generation(&SandboxId::new("t1"))
+            .await
+            .unwrap_err();
         assert!(
             allocate.context.contains("t1"),
             "error names the sandbox: {allocate}"
@@ -1316,7 +1357,7 @@ mod db_tests {
 
         let persist = store
             .persist_intent(
-                "t1",
+                &SandboxId::new("t1"),
                 &IntentWrite {
                     desired_state: SandboxDesiredState::Running,
                     stop_reason: None,
@@ -1347,7 +1388,11 @@ mod db_tests {
             .unwrap();
         let store = PgLifecycleDao::new(pool.clone());
 
-        let intent = store.load("t1").await.unwrap().expect("task exists");
+        let intent = store
+            .load(&TaskId::new("t1"))
+            .await
+            .unwrap()
+            .expect("task exists");
         assert_eq!(intent.owner_user_id, None);
         assert_eq!(intent.visibility, moatless_types::task::Visibility::Public);
 
@@ -1357,7 +1402,11 @@ mod db_tests {
             .execute(&pool)
             .await
             .unwrap();
-        let intent = store.load("t1").await.unwrap().expect("task exists");
+        let intent = store
+            .load(&TaskId::new("t1"))
+            .await
+            .unwrap()
+            .expect("task exists");
         assert_eq!(intent.owner_user_id, None);
     }
 
@@ -1369,7 +1418,11 @@ mod db_tests {
         seed_bare_task(&pool, "t1", "open").await;
         let store = PgLifecycleDao::new(pool.clone());
 
-        let intent = store.load("t1").await.unwrap().expect("task exists");
+        let intent = store
+            .load(&TaskId::new("t1"))
+            .await
+            .unwrap()
+            .expect("task exists");
         assert_eq!(intent.desired_state, SandboxDesiredState::Stopped);
         assert!(intent.marker.is_none());
         assert_eq!(intent.stop_reason, None);
@@ -1391,11 +1444,18 @@ mod db_tests {
         let store = PgLifecycleDao::new(pool.clone());
 
         assert_eq!(
-            store.allocate_generation("t1").await.unwrap(),
+            store
+                .allocate_generation(&SandboxId::new("t1"))
+                .await
+                .unwrap(),
             OperationGeneration(1)
         );
 
-        let intent = store.load("t1").await.unwrap().expect("task exists");
+        let intent = store
+            .load(&TaskId::new("t1"))
+            .await
+            .unwrap()
+            .expect("task exists");
         assert_eq!(intent.desired_state, SandboxDesiredState::Stopped);
         assert_eq!(intent.desired_state_updated_at, sandbox_intent_epoch());
     }
@@ -1432,7 +1492,10 @@ mod db_tests {
             marker: marker(OperationKind::Stop, 1),
         };
         assert_eq!(
-            store.persist_intent("t1", &write).await.unwrap(),
+            store
+                .persist_intent(&SandboxId::new("t1"), &write)
+                .await
+                .unwrap(),
             IntentEffect::Changed
         );
 
@@ -1456,7 +1519,10 @@ mod db_tests {
             ..write.clone()
         };
         assert_eq!(
-            store.persist_intent("t1", &again).await.unwrap(),
+            store
+                .persist_intent(&SandboxId::new("t1"), &again)
+                .await
+                .unwrap(),
             IntentEffect::Unchanged
         );
         assert_eq!(
@@ -1492,7 +1558,7 @@ mod db_tests {
         let write = tokio::spawn(async move {
             store
                 .persist_intent(
-                    "t1",
+                    &SandboxId::new("t1"),
                     &IntentWrite {
                         desired_state: SandboxDesiredState::Stopped,
                         stop_reason: Some(SandboxStopReason::User),

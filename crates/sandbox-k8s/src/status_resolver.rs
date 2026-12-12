@@ -12,6 +12,7 @@ use super::pod_status::{
     check_sandbox_permanent_failure, is_sandbox_container_ready, pick_best_pod,
 };
 use super::service;
+use moatless_sandbox_control::lifecycle::{SandboxId, TaskId};
 use moatless_sandbox_control::status::StatusResolve;
 use moatless_sandbox_runtime::client::{AgentStatusSnapshot, SandboxConnector, fetch_agent_status};
 use moatless_sandbox_runtime::container_status::{ContainerState, PodPhase};
@@ -38,12 +39,13 @@ impl StatusResolver {
 impl StatusResolve for StatusResolver {
     async fn resolve_sandbox_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> SandboxStatusFullResponse {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let (phase, resolver_error, current_sandbox_image) = self
             .resolve_pod_phase_and_error(sandbox_id, desired_state)
             .await;
@@ -130,12 +132,13 @@ impl StatusResolve for StatusResolver {
 
     async fn resolve_live_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> LiveStatus {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let (phase, resolver_error, _) = self
             .resolve_pod_phase_and_error(sandbox_id, desired_state)
             .await;

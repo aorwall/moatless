@@ -401,10 +401,7 @@ impl TaskDao for PgTaskDao {
         // existing Sandbox instead. `run_as_user_id` follows `Actor::run_as`
         // (Task > Workspace account > work owner). `storage_reclaimed_at` is
         // stamped since a never-started Sandbox owns no volume.
-        let sandbox_id = row
-            .sandbox_id
-            .clone()
-            .unwrap_or_else(|| row.task_id.clone());
+        let sandbox_id = row.sandbox_id().to_string();
         if row.sandbox_id.is_none() {
             let owner = row.owner_user_id.as_deref().or(row.created_by.as_deref());
             sqlx::query(

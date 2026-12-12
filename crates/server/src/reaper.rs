@@ -13,15 +13,17 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use chrono::{DateTime, Utc};
+use moatless_types::sandbox::AgentStatus;
 use moatless_types::task::{TaskSubType, TaskTurnSubType};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::reaper_decisions::{
-    CloseDecision, OpenTurnCheck, ReapDecision, agent_turn_is_over, check_open_turn, decide_close,
-    decide_cold, decide_reap, decide_settle, fold_latest_activity, fold_reap_floor,
-    fold_ttl_minutes, preview_holds_the_sandbox, silent_since,
+    CloseDecision, OpenTurnCheck, ReapDecision, agent_holds_the_sandbox, agent_may_be_silent,
+    agent_status_from_wire, agent_turn_is_over, check_open_turn, decide_close, decide_cold,
+    decide_reap, decide_settle, fold_latest_activity, fold_reap_floor, fold_ttl_minutes,
+    preview_holds_the_sandbox, silent_since,
 };
 
 use crate::event_handler::agent_handlers::AgentErrorPorts;
@@ -709,7 +711,7 @@ impl TaskReaper {
             let Ok(status) = agent_status_snapshot(self.connector.as_ref(), task_id).await else {
                 continue;
             };
-            if status.status != "running" {
+            if !agent_may_be_silent(agent_status_from_wire(&status.status)) {
                 continue;
             }
             warn!(
@@ -903,7 +905,7 @@ impl TaskReaper {
             let Ok(status) = agent_status_snapshot(self.connector.as_ref(), member).await else {
                 continue;
             };
-            if agent_holds_the_sandbox(&status.status) {
+            if agent_holds_the_sandbox(agent_status_from_wire(&status.status)) {
                 info!(
                     sandbox_id = %sandbox.sandbox_id,
                     task_id = %member,
@@ -968,15 +970,6 @@ impl TaskReaper {
     }
 }
 
-/// Whether a live agent status is one the sandbox must be kept alive for.
-///
-/// `waiting` is not: the run is parked on a person and doing no work, so the
-/// ordinary idle TTL decides; answering it after a reclaim starts a fresh turn
-/// carrying the stored question.
-fn agent_holds_the_sandbox(status: &str) -> bool {
-    !matches!(status, "idle" | "stopped" | "waiting")
-}
-
 fn log_reaper_stats(stats: ReaperStats) {
     if stats.stopped > 0 || stats.settled > 0 || stats.closed > 0 || stats.reclaimed > 0 {
         info!(
@@ -1020,8 +1013,11 @@ impl TaskReaper {
             let in_live_sandbox = running.contains(turn.task_id.as_str());
             let agent_status = if in_live_sandbox {
                 let snapshot = agent_status_snapshot(self.connector.as_ref(), &turn.task_id).await;
-                let status = snapshot.as_ref().ok().map(|resp| resp.status.clone());
-                match check_open_turn(status.as_deref()) {
+                let status = snapshot
+                    .as_ref()
+                    .ok()
+                    .map(|resp| agent_status_from_wire(&resp.status));
+                match check_open_turn(status) {
                     OpenTurnCheck::Over => status,
                     OpenTurnCheck::Live => {
                         debug!(task_id = %turn.task_id, "reconcile: turn still live, skipping");
@@ -1039,7 +1035,7 @@ impl TaskReaper {
                 None
             };
 
-            self.close_orphaned_turn(turn, in_live_sandbox, agent_status.as_deref())
+            self.close_orphaned_turn(turn, in_live_sandbox, agent_status)
                 .await;
         }
         unresponsive
@@ -1075,7 +1071,7 @@ impl TaskReaper {
             };
 
             match classify_live_run(
-                &status.status,
+                agent_status_from_wire(&status.status),
                 status.run_id.as_deref(),
                 turn.run_id.as_deref(),
             ) {
@@ -1211,7 +1207,7 @@ enum LiveRunVerdict<'a> {
 /// This is the whole of the decision; everything around it in the reconcile
 /// loop is a lookup.
 fn classify_live_run<'a>(
-    agent_status: &str,
+    agent_status: AgentStatus,
     live_run_id: Option<&'a str>,
     recorded_run_id: Option<&str>,
 ) -> LiveRunVerdict<'a> {
@@ -1303,7 +1299,7 @@ impl TaskReaper {
         &self,
         turn: &UnclosedTurn,
         in_live_sandbox: bool,
-        agent_status: Option<&str>,
+        agent_status: Option<AgentStatus>,
     ) {
         // False-negative guard: a lost terminal event isn't a lost result. If
         // the agent's final reply for this turn is already in the chat,
@@ -1344,7 +1340,7 @@ impl TaskReaper {
                     task_id = %turn.task_id,
                     turn_number = ?turn.turn_number,
                     in_live_sandbox,
-                    agent_status = ?agent_status,
+                    agent_status = ?agent_status.map(AgentStatus::as_str),
                     "reconcile: no sandbox recovered the interrupted turn; closing it as error"
                 );
                 close_orphaned_turn_as_error(&self.agent_error, turn).await;
@@ -1359,7 +1355,7 @@ impl TaskReaper {
         turn: &UnclosedTurn,
         turn_number: i32,
         in_live_sandbox: bool,
-        agent_status: Option<&str>,
+        agent_status: Option<AgentStatus>,
     ) {
         if let Err(e) = self
             .task_turns
@@ -1402,7 +1398,7 @@ impl TaskReaper {
             task_id = %turn.task_id,
             turn_number,
             in_live_sandbox,
-            agent_status = ?agent_status,
+            agent_status = ?agent_status.map(AgentStatus::as_str),
             "Interrupted orphaned active turn; leaving it for sandbox recovery"
         );
     }

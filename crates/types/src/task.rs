@@ -576,4 +576,10 @@ impl Task {
         ScopedResource::task(self.owner_user_id.as_deref().or(self.created_by.as_deref()))
             .reported_by(self.reporter_user_id.as_deref())
     }
+
+    /// The Sandbox this task runs in: its own id until a start records one,
+    /// since the first start mints a Sandbox under the task's id.
+    pub fn sandbox_id(&self) -> &str {
+        self.sandbox_id.as_deref().unwrap_or(&self.task_id)
+    }
 }

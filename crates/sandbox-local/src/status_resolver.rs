@@ -3,6 +3,7 @@
 
 use async_trait::async_trait;
 
+use moatless_sandbox_control::lifecycle::{SandboxId, TaskId};
 use moatless_sandbox_control::status::StatusResolve;
 use moatless_sandbox_runtime::client::{AgentStatusSnapshot, SandboxConnector, fetch_agent_status};
 use moatless_sandbox_runtime::live_status::{LiveStatus, derive_live_status};
@@ -39,12 +40,13 @@ impl LocalStatusResolver {
 impl StatusResolve for LocalStatusResolver {
     async fn resolve_sandbox_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> SandboxStatusFullResponse {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let sandbox_status = self.inspect(sandbox_id).await;
         let is_running = sandbox_status == SandboxStatus::Ready;
 
@@ -85,12 +87,13 @@ impl StatusResolve for LocalStatusResolver {
 
     async fn resolve_live_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> LiveStatus {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let sandbox_status = self.inspect(sandbox_id).await;
         let (agent_status, commands) = if sandbox_status == SandboxStatus::Ready {
             let snapshot = fetch_agent_status(task_id, connector).await;
@@ -159,8 +162,8 @@ mod tests {
 
         let status = resolver
             .resolve_live_status(
-                "member-task",
-                "lead-task",
+                &TaskId::new("member-task"),
+                &SandboxId::new("lead-task"),
                 TaskStatus::Open,
                 SandboxDesiredState::Running,
                 &NoSandbox,

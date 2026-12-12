@@ -1083,7 +1083,9 @@ impl core_sandbox::SandboxPortPublisher for K8sSandboxAdapter {
 
 impl K8sSandboxAdapter {
     async fn sandbox_id_for_task(&self, task_id: &str) -> Result<String, SandboxError> {
-        status::sandbox_id_for_task(self.plan.as_ref(), task_id).await
+        status::sandbox_id_for_task(self.plan.as_ref(), task_id)
+            .await
+            .map(moatless_sandbox_control::lifecycle::SandboxId::into_string)
     }
 }
 

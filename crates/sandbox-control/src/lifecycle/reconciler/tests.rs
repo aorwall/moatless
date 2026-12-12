@@ -8,6 +8,7 @@ use moatless_types::task::CheckoutMode;
 
 use super::super::dao::IntentWrite;
 use super::super::events::LifecycleEvent;
+use super::super::ids::SandboxId;
 use super::super::orchestrator::{OutstandingCommand, StoreError, TaskIntent};
 use moatless_sandbox_runtime::operation::{IntentEffect, OperationGeneration};
 
@@ -17,7 +18,7 @@ struct MemberStore {
 
 #[async_trait]
 impl LifecycleDao for MemberStore {
-    async fn load(&self, _task_id: &str) -> Result<Option<TaskIntent>, StoreError> {
+    async fn load(&self, _task_id: &TaskId) -> Result<Option<TaskIntent>, StoreError> {
         panic!("member registration test must not load task intent")
     }
 
@@ -43,19 +44,22 @@ impl LifecycleDao for MemberStore {
 
     async fn has_other_active_members(
         &self,
-        _sandbox_id: &str,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
+        _task_id: &TaskId,
     ) -> Result<bool, StoreError> {
         panic!("member registration test must not enumerate active peers")
     }
 
-    async fn allocate_generation(&self, _task_id: &str) -> Result<OperationGeneration, StoreError> {
+    async fn allocate_generation(
+        &self,
+        _sandbox_id: &SandboxId,
+    ) -> Result<OperationGeneration, StoreError> {
         panic!("member registration test must not allocate generations")
     }
 
     async fn persist_intent(
         &self,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
         _write: &IntentWrite,
     ) -> Result<IntentEffect, StoreError> {
         panic!("member registration test must not persist intent")
@@ -63,8 +67,8 @@ impl LifecycleDao for MemberStore {
 
     async fn commit_fact_and_clear_marker(
         &self,
-        _sandbox_id: &str,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
+        _task_id: &TaskId,
         _event: &LifecycleEvent,
     ) -> Result<(), StoreError> {
         panic!("member registration test must not commit lifecycle facts")
@@ -72,7 +76,7 @@ impl LifecycleDao for MemberStore {
 
     async fn clear_marker(
         &self,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
         _generation: OperationGeneration,
     ) -> Result<(), StoreError> {
         panic!("member registration test must not clear markers")
@@ -85,12 +89,12 @@ impl LifecycleDao for MemberStore {
         panic!("member registration test must not enumerate stopped storage")
     }
 
-    async fn mark_storage_reclaimed(&self, _task_id: &str) -> Result<(), StoreError> {
+    async fn mark_storage_reclaimed(&self, _sandbox_id: &SandboxId) -> Result<(), StoreError> {
         panic!("member registration test must not mark storage reclaimed")
     }
     async fn set_resource_override(
         &self,
-        _sandbox_id: &str,
+        _sandbox_id: &SandboxId,
         _resource_override: Option<&crate::sizing::ResourceOverride>,
     ) -> Result<(), StoreError> {
         panic!("member registration test must not record a resource override")

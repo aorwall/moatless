@@ -10,7 +10,7 @@ use uuid::Uuid;
 
 use moatless_core::change_feed::conversation::{record_activity_change, record_message_change};
 
-use super::dao::FrozenCopy;
+use super::dao::{ForkPair, FrozenCopy};
 use super::ids;
 use super::projector::{EventSource, Line, Projector};
 use super::replay_dao::{self, ReplayEvent, ReplayLine};
@@ -51,10 +51,10 @@ impl Projector {
     pub(crate) async fn inherit(
         &self,
         tx: &mut PgConnection,
-        fork_task_id: &str,
-        source_task_id: &str,
+        pair: &ForkPair,
         cut: Uuid,
     ) -> Result<(), sqlx::Error> {
+        let fork_task_id = pair.fork.as_str();
         let lines = replay_dao::lineage_lines(&mut *tx, cut).await?;
         let turn = lines
             .iter()
@@ -65,7 +65,7 @@ impl Projector {
         self.replay_all(&mut *tx, fork_task_id, &steps, &sessions)
             .await?;
         if let Some(turn) = turn {
-            replay_dao::close_cut_turn(&mut *tx, fork_task_id, source_task_id, turn).await?;
+            replay_dao::close_cut_turn(&mut *tx, pair, turn).await?;
         }
         Ok(())
     }
@@ -169,7 +169,13 @@ impl Projector {
                     ancestor,
                     turn,
                     cut_at,
-                } => copy_frozen(tx, task_id, ancestor, *turn, *cut_at).await?,
+                } => {
+                    let pair = ForkPair {
+                        source: ancestor.clone(),
+                        fork: task_id.to_string(),
+                    };
+                    copy_frozen(tx, &pair, *turn, *cut_at).await?;
+                }
             }
             rest = &rest[taken..];
         }
@@ -182,11 +188,11 @@ impl Projector {
 /// rebuild keeps them, copies none.
 async fn copy_frozen(
     tx: &mut PgConnection,
-    task_id: &str,
-    ancestor: &str,
+    pair: &ForkPair,
     turn: Option<i32>,
     cut_at: DateTime<Utc>,
 ) -> Result<(), sqlx::Error> {
+    let (ancestor, task_id) = (pair.source.as_str(), pair.fork.as_str());
     if super::dao::holds_frozen(&mut *tx, task_id).await? {
         return Ok(());
     }
@@ -222,7 +228,7 @@ async fn copy_frozen(
         .chain(replay_dao::orphan_frozen_usage(&mut *tx, ancestor).await?)
         .map(|from| (from, message_id(from)))
         .collect();
-    super::dao::copy_frozen(tx, task_id, ancestor, &messages, &activities, &usage).await
+    super::dao::copy_frozen(tx, pair, &messages, &activities, &usage).await
 }
 
 async fn load_sessions(

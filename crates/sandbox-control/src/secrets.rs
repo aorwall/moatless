@@ -285,7 +285,7 @@ pub async fn resolve_task_credential_targets(
     let Ok(Some(intent)) = sandboxes.intent(task_id).await else {
         return TaskCredentialTargets::default();
     };
-    let identity = match sandboxes.identity(&intent.sandbox_id).await {
+    let identity = match sandboxes.identity(intent.sandbox_id.as_str()).await {
         Ok(identity) => identity.unwrap_or_default(),
         Err(e) => {
             warn!(task_id, error = %e, "Failed to read the sandbox run-as identity");

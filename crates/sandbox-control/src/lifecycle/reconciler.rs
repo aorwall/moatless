@@ -23,6 +23,7 @@ use moatless_sandbox_runtime::fleet::{FleetObserver, RuntimeObservation};
 
 use super::attempt::AttemptBudget;
 use super::dao::LifecycleDao;
+use super::ids::TaskId;
 use super::orchestrator::{Lifecycle, WallClock};
 use super::reconcile::{ReconcileInput, decide};
 use moatless_ports::task::PendingWorkReader;
@@ -419,7 +420,7 @@ impl Reconciler {
         pending_at: Option<DateTime<Utc>>,
         now: DateTime<Utc>,
     ) {
-        let mut intent = match self.store.load(task_id).await {
+        let mut intent = match self.store.load(&TaskId::new(task_id)).await {
             Ok(Some(intent)) => intent,
             Ok(None) => return,
             Err(e) => {
@@ -481,7 +482,11 @@ impl Reconciler {
                 },
             );
             if ack.clears() {
-                if let Err(e) = self.store.clear_marker(task_id, marker.generation).await {
+                if let Err(e) = self
+                    .store
+                    .clear_marker(&intent.sandbox_id, marker.generation)
+                    .await
+                {
                     warn!(task_id, error = %e, "reconciler: failed to acknowledge converged marker");
                 }
                 return;
@@ -755,7 +760,7 @@ impl Reconciler {
         action: ReconcileAction,
         spent: SpentBudget,
     ) {
-        let marker = match self.store.load(task_id).await {
+        let marker = match self.store.load(&TaskId::new(task_id)).await {
             Ok(Some(intent)) => intent.marker,
             Ok(None) => None,
             Err(e) => {

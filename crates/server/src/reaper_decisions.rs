@@ -4,6 +4,7 @@
 use std::collections::HashMap;
 
 use chrono::{DateTime, Utc};
+use moatless_types::sandbox::AgentStatus;
 
 /// Outcome of evaluating a sandbox for the idle-stop branch.
 #[derive(Debug, PartialEq, Eq)]
@@ -25,13 +26,46 @@ pub(crate) fn is_terminal_agent_sub_type(sub_type: &str) -> bool {
     matches!(sub_type, "completed" | "stopped" | "error")
 }
 
+/// Read the status a sandbox reports. A value this build does not know reads
+/// as [`AgentStatus::Unknown`], which every decision below treats as live.
+pub(crate) fn agent_status_from_wire(wire: &str) -> AgentStatus {
+    match AgentStatus::try_from(wire) {
+        Ok(status) => status,
+        Err(_) => AgentStatus::Unknown,
+    }
+}
+
 /// Whether a live agent status means the turn it was running has ended.
 ///
-/// `waiting` does not: the run is parked mid-turn and resumes when the answer
-/// lands. The sandbox under it may still be reclaimed: see `reaper`'s
-/// `agent_holds_the_sandbox`.
-pub(crate) fn agent_turn_is_over(status: &str) -> bool {
-    matches!(status, "idle" | "stopped")
+/// `Waiting` does not: the run is parked mid-turn and resumes when the answer
+/// lands. The sandbox under it may still be reclaimed: see
+/// [`agent_holds_the_sandbox`].
+pub(crate) fn agent_turn_is_over(status: AgentStatus) -> bool {
+    match status {
+        AgentStatus::Idle => true,
+        AgentStatus::Running | AgentStatus::Waiting | AgentStatus::Unknown => false,
+    }
+}
+
+/// Whether a live agent status is one the sandbox must be kept alive for.
+///
+/// `Waiting` is not: the run is parked on a person and doing no work, so the
+/// ordinary idle TTL decides; answering it after a reclaim starts a fresh turn
+/// carrying the stored question.
+pub(crate) fn agent_holds_the_sandbox(status: AgentStatus) -> bool {
+    match status {
+        AgentStatus::Running | AgentStatus::Unknown => true,
+        AgentStatus::Waiting | AgentStatus::Idle => false,
+    }
+}
+
+/// Whether an agent that has emitted nothing for a while is a silent turn worth
+/// reporting. A parked or idle agent emits nothing by design.
+pub(crate) fn agent_may_be_silent(status: AgentStatus) -> bool {
+    match status {
+        AgentStatus::Running => true,
+        AgentStatus::Waiting | AgentStatus::Idle | AgentStatus::Unknown => false,
+    }
 }
 
 /// What a running sandbox's agent says about a turn left open past the floor.
@@ -47,7 +81,7 @@ pub(crate) enum OpenTurnCheck {
 
 /// Read a running sandbox's agent status (`None`: no client or a gRPC error)
 /// for the orphaned-turn pass.
-pub(crate) fn check_open_turn(status: Option<&str>) -> OpenTurnCheck {
+pub(crate) fn check_open_turn(status: Option<AgentStatus>) -> OpenTurnCheck {
     match status {
         None => OpenTurnCheck::Unresponsive,
         Some(status) if agent_turn_is_over(status) => OpenTurnCheck::Over,

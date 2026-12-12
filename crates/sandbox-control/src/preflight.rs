@@ -210,7 +210,7 @@ impl RealPreflight {
     /// The Sandbox's driver, `None` before its first, before its row exists,
     /// and when the row cannot be read: provisioning re-checks the row itself.
     async fn driver(&self, task: &Task) -> Option<String> {
-        let sandbox_id = task.sandbox_id.as_deref().unwrap_or(&task.task_id);
+        let sandbox_id = task.sandbox_id();
         match self.sandboxes.identity(sandbox_id).await {
             Ok(identity) => identity.and_then(|identity| identity.acting_user_id),
             Err(e) => {

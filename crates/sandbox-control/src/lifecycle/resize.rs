@@ -12,7 +12,7 @@ use moatless_sandbox_runtime::runtime::{InPlaceOutcome, RuntimeError, RuntimeOpe
 use moatless_types::sandbox::{SandboxDesiredState, SandboxEventPayload, SandboxStatus};
 use moatless_workspace_types::workspace::EffectiveCeiling;
 
-use super::{Lifecycle, LifecycleError, TaskIntent};
+use super::{Lifecycle, LifecycleError, SandboxId, TaskId, TaskIntent};
 use crate::sizing::{CeilingExceeded, ResizeView, ResourceOverride, SandboxSize, check_ceiling};
 
 /// A resize an agent asked for.
@@ -95,6 +95,7 @@ pub enum ResizeError {
 impl Lifecycle {
     /// The Sandbox's current size, its Workspace default and its ceiling.
     pub async fn resources(&self, task_id: &str) -> Result<SandboxResources, LifecycleError> {
+        let task_id = &TaskId::new(task_id);
         let intent = self.require_intent(task_id).await?;
         let view = self.resize_view(task_id, &intent.sandbox_id).await?;
         Ok(SandboxResources {
@@ -112,7 +113,7 @@ impl Lifecycle {
         request: ResizeRequest,
     ) -> Result<ResizeOutcome, ResizeError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("resize", task_id);
         tokio::spawn(async move { me.op_resize(id, request).await }.instrument(span))
             .await
@@ -126,8 +127,8 @@ impl Lifecycle {
 
     async fn resize_view(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
     ) -> Result<ResizeView, LifecycleError> {
         let plan = self.plan.as_ref().ok_or_else(|| LifecycleError::Runtime {
             task_id: task_id.to_string(),
@@ -143,8 +144,8 @@ impl Lifecycle {
 
     async fn store_override(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         resource_override: Option<&ResourceOverride>,
     ) -> Result<(), LifecycleError> {
         let Some(plan) = self.plan.as_ref() else {
@@ -165,7 +166,7 @@ impl Lifecycle {
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "resize"))]
     async fn op_resize(
         self,
-        task_id: String,
+        task_id: TaskId,
         request: ResizeRequest,
     ) -> Result<ResizeOutcome, ResizeError> {
         let kind = OperationKind::Redeploy;
@@ -217,7 +218,11 @@ impl Lifecycle {
             (ResizeMethod::NextStart, SandboxStatus::Stopped)
         } else if in_place {
             let ctx = RuntimeOperationContext::new(generation);
-            match self.runtime.resize_in_place(&intent.sandbox_id, ctx).await {
+            match self
+                .runtime
+                .resize_in_place(intent.sandbox_id.as_str(), ctx)
+                .await
+            {
                 Ok(InPlaceOutcome::Applied) => (ResizeMethod::InPlace, SandboxStatus::Ready),
                 // `Infeasible` speaks for this node only, so a rebuild may
                 // still place the pod on one that fits.
@@ -260,7 +265,11 @@ impl Lifecycle {
                     self.undo_in_place(&task_id, &intent, previous.as_ref(), Some(&next), ctx)
                         .await?;
                     moatless_sandbox_runtime::metrics::record_resize("in_place", "failed");
-                    return Err(LifecycleError::Runtime { task_id, source }.into());
+                    return Err(LifecycleError::Runtime {
+                        task_id: task_id.to_string(),
+                        source,
+                    }
+                    .into());
                 }
             }
         } else {
@@ -278,7 +287,7 @@ impl Lifecycle {
         };
         self.events
             .publish_payload(
-                &task_id,
+                task_id.as_str(),
                 &format!("sandbox:{task_id}:{generation}:resized"),
                 status,
                 &payload,
@@ -293,7 +302,7 @@ impl Lifecycle {
     /// [`ResizeError::ResizePending`]; with no `pending`, `previous` stays.
     async fn undo_in_place(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         intent: &TaskIntent,
         previous: Option<&ResourceOverride>,
         pending: Option<&ResourceOverride>,
@@ -303,7 +312,7 @@ impl Lifecycle {
         self.store_override(task_id, sandbox_id, previous).await?;
         // Any outcome but a refusal or an error means the pod spec asks for the
         // old size again, which is what the row now holds.
-        let refused = match self.runtime.resize_in_place(sandbox_id, ctx).await {
+        let refused = match self.runtime.resize_in_place(sandbox_id.as_str(), ctx).await {
             Ok(InPlaceOutcome::Unsupported) => "refused".to_string(),
             Ok(_) => return Ok(()),
             Err(error) => error.to_string(),
@@ -320,7 +329,7 @@ impl Lifecycle {
     /// describes the pod the reconciler converges to.
     async fn rebuild(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         intent: &TaskIntent,
     ) -> Result<SandboxStatus, ResizeError> {
         match self

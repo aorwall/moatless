@@ -281,7 +281,7 @@ pub async fn fall_back_to_other_agent(state: &FallbackPorts, event: &AgentEvent)
         return;
     }
     let run_as = ScopeContext::user(run_as);
-    let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id);
+    let sandbox_id = task.sandbox_id();
     let mut switched = None;
     for harness in targets {
         let profile = match state

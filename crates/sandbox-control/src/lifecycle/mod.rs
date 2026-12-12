@@ -22,6 +22,7 @@ pub mod watcher;
 
 pub mod error;
 pub(crate) mod events;
+pub(crate) mod ids;
 pub mod ingress;
 pub(crate) mod orchestrator;
 pub(crate) mod plan;
@@ -52,6 +53,7 @@ pub(crate) mod test_support;
 // `crate::compose` is the only assembler a caller outside names.
 
 pub use error::LifecycleError;
+pub use ids::{SandboxId, TaskId};
 pub use ingress::{SandboxIdentity, SandboxIngress};
 pub use orchestrator::{Lifecycle, OutstandingCommand, TaskIntent};
 pub use resize::{ResizeError, ResizeMethod, ResizeOutcome, ResizeRequest, SandboxResources};

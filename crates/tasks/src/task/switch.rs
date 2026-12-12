@@ -203,7 +203,7 @@ impl TaskSwitchService {
             return Err(TaskError::Conflict(FROZEN_SWITCH.to_string()));
         }
 
-        let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id);
+        let sandbox_id = task.sandbox_id();
         let sandbox_tmux = switch_dao::sandbox_tmux(&self.db, sandbox_id).await?;
         if profile.harness() == Harness::ClaudeCode
             && sandbox_tmux.is_some_and(|tmux| tmux != use_tmux_for(profile))

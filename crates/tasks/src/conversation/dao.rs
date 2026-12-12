@@ -499,6 +499,15 @@ pub(crate) async fn delete_projected(
     Ok(deleted)
 }
 
+/// A Task and the ancestor it inherits a conversation from, which every
+/// lineage write names together: as two `&str`s a swapped pair compiles and
+/// copies the fork's rows onto its source.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct ForkPair {
+    pub source: String,
+    pub fork: String,
+}
+
 /// A frozen row's copy into a fork: the row it copies, its id and position
 /// there, and for an activity the copied Message it is on.
 #[derive(Debug, Clone, Copy)]
@@ -509,13 +518,12 @@ pub(crate) struct FrozenCopy {
     pub message: Option<Uuid>,
 }
 
-/// Copies `source_task_id`'s frozen `messages` and `activities` into
-/// `fork_task_id`, still frozen, and the usage rows naming a Message in
-/// `usage` (`from`, `to`). A copy already there is kept.
+/// Copies the source's frozen `messages` and `activities` into the fork,
+/// still frozen, and the usage rows naming a Message in `usage` (`from`,
+/// `to`). A copy already there is kept.
 pub(crate) async fn copy_frozen(
     tx: &mut PgConnection,
-    fork_task_id: &str,
-    source_task_id: &str,
+    pair: &ForkPair,
     messages: &[FrozenCopy],
     activities: &[FrozenCopy],
     usage: &[(Uuid, Uuid)],
@@ -535,11 +543,11 @@ pub(crate) async fn copy_frozen(
              JOIN conversation_messages m ON m.uuid = c.from_id AND m.task_id = $5
            ON CONFLICT DO NOTHING"#,
     )
-    .bind(fork_task_id)
+    .bind(&pair.fork)
     .bind(column(messages, |c| c.from))
     .bind(column(messages, |c| c.to))
     .bind(positions(messages))
-    .bind(source_task_id)
+    .bind(&pair.source)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -554,12 +562,12 @@ pub(crate) async fn copy_frozen(
              JOIN conversation_activities a ON a.activity_id = c.from_id AND a.task_id = $6
            ON CONFLICT DO NOTHING"#,
     )
-    .bind(fork_task_id)
+    .bind(&pair.fork)
     .bind(column(activities, |c| c.from))
     .bind(column(activities, |c| c.to))
     .bind(positions(activities))
     .bind(activities.iter().map(|c| c.message).collect::<Vec<_>>())
-    .bind(source_task_id)
+    .bind(&pair.source)
     .execute(&mut *tx)
     .await?;
     sqlx::query(
@@ -572,10 +580,10 @@ pub(crate) async fn copy_frozen(
              JOIN conversation_usage u ON u.message_uuid = c.from_id AND u.task_id = $4
            ON CONFLICT DO NOTHING"#,
     )
-    .bind(fork_task_id)
+    .bind(&pair.fork)
     .bind(usage.iter().map(|(from, _)| *from).collect::<Vec<_>>())
     .bind(usage.iter().map(|(_, to)| *to).collect::<Vec<_>>())
-    .bind(source_task_id)
+    .bind(&pair.source)
     .execute(&mut *tx)
     .await?;
     Ok(())

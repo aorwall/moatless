@@ -391,7 +391,7 @@ impl SandboxAuthorizer {
 
         if ctx.can_write(&task.scoped_resource(), Some(task.visibility)) {
             Ok(TaskGrant {
-                sandbox_id: task.sandbox_id.unwrap_or_else(|| task_id.to_string()),
+                sandbox_id: task.sandbox_id().to_string(),
                 login: claims.login.clone(),
                 ctx,
                 token_generation: claims.generation,
@@ -427,7 +427,7 @@ impl SandboxAuthorizer {
             })?
             .ok_or_else(|| Status::permission_denied("Task is not a member of this sandbox"))?;
 
-        let task_sandbox_id = task.sandbox_id.as_deref().unwrap_or(&task.task_id);
+        let task_sandbox_id = task.sandbox_id();
         if task_sandbox_id != sandbox_id {
             warn!(
                 task_id,

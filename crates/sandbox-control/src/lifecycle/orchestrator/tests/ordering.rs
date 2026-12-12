@@ -49,7 +49,7 @@ async fn load_failure_is_intent_load_not_write() {
     struct FailingLoad;
     #[async_trait]
     impl LifecycleDao for FailingLoad {
-        async fn load(&self, _t: &str) -> Result<Option<TaskIntent>, StoreError> {
+        async fn load(&self, _task_id: &TaskId) -> Result<Option<TaskIntent>, StoreError> {
             Err(StoreError::new("conn reset"))
         }
         async fn reconcile_candidates(&self) -> Result<Vec<ReconcileCandidate>, StoreError> {
@@ -66,32 +66,35 @@ async fn load_failure_is_intent_load_not_write() {
         }
         async fn has_other_active_members(
             &self,
-            _sandbox_id: &str,
-            _task_id: &str,
+            _sandbox_id: &SandboxId,
+            _task_id: &TaskId,
         ) -> Result<bool, StoreError> {
             Ok(false)
         }
-        async fn allocate_generation(&self, _t: &str) -> Result<OperationGeneration, StoreError> {
+        async fn allocate_generation(
+            &self,
+            _sandbox_id: &SandboxId,
+        ) -> Result<OperationGeneration, StoreError> {
             Ok(OperationGeneration(1))
         }
         async fn persist_intent(
             &self,
-            _t: &str,
+            _sandbox_id: &SandboxId,
             _w: &IntentWrite,
         ) -> Result<IntentEffect, StoreError> {
             Ok(IntentEffect::Changed)
         }
         async fn commit_fact_and_clear_marker(
             &self,
-            _sandbox_id: &str,
-            _t: &str,
+            _sandbox_id: &SandboxId,
+            _task_id: &TaskId,
             _e: &LifecycleEvent,
         ) -> Result<(), StoreError> {
             Ok(())
         }
         async fn clear_marker(
             &self,
-            _t: &str,
+            _sandbox_id: &SandboxId,
             _generation: OperationGeneration,
         ) -> Result<(), StoreError> {
             Ok(())
@@ -102,12 +105,12 @@ async fn load_failure_is_intent_load_not_write() {
         ) -> Result<Vec<(String, DateTime<Utc>)>, StoreError> {
             Ok(vec![])
         }
-        async fn mark_storage_reclaimed(&self, _t: &str) -> Result<(), StoreError> {
+        async fn mark_storage_reclaimed(&self, _sandbox_id: &SandboxId) -> Result<(), StoreError> {
             Ok(())
         }
         async fn set_resource_override(
             &self,
-            _sandbox_id: &str,
+            _sandbox_id: &SandboxId,
             _resource_override: Option<&crate::sizing::ResourceOverride>,
         ) -> Result<(), StoreError> {
             Ok(())

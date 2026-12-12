@@ -86,7 +86,7 @@ impl InMemoryLifecycleDao {
 
 #[async_trait]
 impl LifecycleDao for InMemoryLifecycleDao {
-    async fn load(&self, _task_id: &str) -> Result<Option<TaskIntent>, StoreError> {
+    async fn load(&self, _task_id: &TaskId) -> Result<Option<TaskIntent>, StoreError> {
         Ok(self.intent.lock().expect("lock").clone())
     }
     async fn reconcile_candidates(&self) -> Result<Vec<ReconcileCandidate>, StoreError> {
@@ -100,12 +100,15 @@ impl LifecycleDao for InMemoryLifecycleDao {
     }
     async fn has_other_active_members(
         &self,
-        _sandbox_id: &str,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
+        _task_id: &TaskId,
     ) -> Result<bool, StoreError> {
         Ok(*self.other_active_members.lock().expect("lock"))
     }
-    async fn allocate_generation(&self, _task_id: &str) -> Result<OperationGeneration, StoreError> {
+    async fn allocate_generation(
+        &self,
+        _sandbox_id: &SandboxId,
+    ) -> Result<OperationGeneration, StoreError> {
         let mut g = self.next_gen.lock().expect("lock");
         let out = OperationGeneration(*g);
         *g += 1;
@@ -113,7 +116,7 @@ impl LifecycleDao for InMemoryLifecycleDao {
     }
     async fn persist_intent(
         &self,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
         write: &IntentWrite,
     ) -> Result<IntentEffect, StoreError> {
         if self.fail_persist {
@@ -133,7 +136,7 @@ impl LifecycleDao for InMemoryLifecycleDao {
         let status = slot.as_ref().map_or(TaskStatus::Open, |c| c.status);
         let sandbox_id = slot
             .as_ref()
-            .map_or_else(|| "t".to_string(), |c| c.sandbox_id.clone());
+            .map_or_else(|| SandboxId::new("t"), |c| c.sandbox_id.clone());
         let workspace_id = slot
             .as_ref()
             .map_or_else(|| "ws_repo-x".to_string(), |c| c.workspace_id.clone());
@@ -155,8 +158,8 @@ impl LifecycleDao for InMemoryLifecycleDao {
     }
     async fn commit_fact_and_clear_marker(
         &self,
-        _sandbox_id: &str,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
+        _task_id: &TaskId,
         event: &LifecycleEvent,
     ) -> Result<(), StoreError> {
         if self.fail_commit {
@@ -186,13 +189,13 @@ impl LifecycleDao for InMemoryLifecycleDao {
             .filter(|_| !*self.storage_reclaimed.lock().expect("lock"))
             .map_or_default(|i| vec![("t".to_string(), i.desired_state_updated_at)]))
     }
-    async fn mark_storage_reclaimed(&self, _task_id: &str) -> Result<(), StoreError> {
+    async fn mark_storage_reclaimed(&self, _sandbox_id: &SandboxId) -> Result<(), StoreError> {
         *self.storage_reclaimed.lock().expect("lock") = true;
         Ok(())
     }
     async fn set_resource_override(
         &self,
-        _sandbox_id: &str,
+        _sandbox_id: &SandboxId,
         resource_override: Option<&crate::sizing::ResourceOverride>,
     ) -> Result<(), StoreError> {
         if let Some(shape) = self.shape.lock().expect("lock").as_mut() {
@@ -236,7 +239,7 @@ impl LifecycleDao for InMemoryLifecycleDao {
     }
     async fn clear_marker(
         &self,
-        _task_id: &str,
+        _sandbox_id: &SandboxId,
         generation: OperationGeneration,
     ) -> Result<(), StoreError> {
         *self.marker_cleared.lock().expect("lock") = true;
@@ -570,7 +573,7 @@ pub(super) fn intent(
         visibility: Visibility::Private,
         owner_user_id: Some("user-1".to_string()),
         reporter_user_id: None,
-        sandbox_id: "t".to_string(),
+        sandbox_id: SandboxId::new("t"),
         workspace_id: "ws_repo-x".to_string(),
         headless: false,
         desired_state: desired,

@@ -6,7 +6,7 @@
 
 use async_trait::async_trait;
 
-use crate::lifecycle::ProvisionDeps;
+use crate::lifecycle::{ProvisionDeps, SandboxId, TaskId};
 use moatless_sandbox_runtime::client::SandboxConnector;
 use moatless_sandbox_runtime::error::SandboxError;
 use moatless_sandbox_runtime::live_status::LiveStatus;
@@ -23,8 +23,8 @@ pub trait StatusResolve: Send + Sync {
     /// Full sandbox status: the environment, its agent and its diagnostics.
     async fn resolve_sandbox_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
@@ -33,8 +33,8 @@ pub trait StatusResolve: Send + Sync {
     /// Only the Task's live status, omitting diagnostics.
     async fn resolve_live_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
@@ -48,13 +48,13 @@ pub trait StatusResolve: Send + Sync {
 pub async fn sandbox_id_for_task(
     plan: Option<&ProvisionDeps>,
     task_id: &str,
-) -> Result<String, SandboxError> {
+) -> Result<SandboxId, SandboxError> {
     match plan {
         Some(plan) => plan
             .sandbox_id_for_task(task_id)
             .await
             .map_err(SandboxError::Runtime),
-        None => Ok(task_id.to_string()),
+        None => Ok(SandboxId::new(task_id)),
     }
 }
 
@@ -69,7 +69,13 @@ pub async fn sandbox_status(
 ) -> Result<SandboxStatusFullResponse, SandboxError> {
     let sandbox_id = sandbox_id_for_task(plan, task_id).await?;
     Ok(resolver
-        .resolve_sandbox_status(task_id, &sandbox_id, task_status, desired_state, connector)
+        .resolve_sandbox_status(
+            &TaskId::new(task_id),
+            &sandbox_id,
+            task_status,
+            desired_state,
+            connector,
+        )
         .await)
 }
 
@@ -84,6 +90,12 @@ pub async fn live_status(
 ) -> Result<LiveStatus, SandboxError> {
     let sandbox_id = sandbox_id_for_task(plan, task_id).await?;
     Ok(resolver
-        .resolve_live_status(task_id, &sandbox_id, task_status, desired_state, connector)
+        .resolve_live_status(
+            &TaskId::new(task_id),
+            &sandbox_id,
+            task_status,
+            desired_state,
+            connector,
+        )
         .await)
 }

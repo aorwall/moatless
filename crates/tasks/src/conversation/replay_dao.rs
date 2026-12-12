@@ -6,6 +6,7 @@ use serde_json::Value;
 use sqlx::PgConnection;
 use uuid::Uuid;
 
+use super::dao::ForkPair;
 use crate::inbox::InboxItem;
 use crate::inbox::models::InboxRow;
 use crate::trajectory::models::TrajectorySession;
@@ -281,8 +282,7 @@ pub(crate) async fn conversation_tip(
 /// turn still owed.
 pub(crate) async fn close_cut_turn(
     tx: &mut PgConnection,
-    fork_task_id: &str,
-    source_task_id: &str,
+    pair: &ForkPair,
     turn_number: i32,
 ) -> Result<(), sqlx::Error> {
     sqlx::query(
@@ -297,8 +297,8 @@ pub(crate) async fn close_cut_turn(
              LEFT JOIN task_turns t ON t.task_id = $1 AND t.turn_number = $3
            ON CONFLICT DO NOTHING"#,
     )
-    .bind(source_task_id)
-    .bind(fork_task_id)
+    .bind(&pair.source)
+    .bind(&pair.fork)
     .bind(turn_number)
     .execute(tx)
     .await?;

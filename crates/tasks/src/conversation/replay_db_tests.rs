@@ -71,7 +71,13 @@ async fn fork(pool: &PgPool, source: &str, fork: &str, at_turn: i32, cut: Uuid) 
         .await
         .unwrap();
     PgMessageDao(pool.clone())
-        .inherit_conversation(fork, source, cut)
+        .inherit_conversation(
+            &crate::conversation::dao::ForkPair {
+                source: source.to_string(),
+                fork: fork.to_string(),
+            },
+            cut,
+        )
         .await
         .unwrap();
     PgTrajectoryDao(pool.clone())

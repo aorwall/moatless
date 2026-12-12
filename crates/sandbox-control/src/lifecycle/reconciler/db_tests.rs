@@ -9,8 +9,9 @@ use super::super::dao::{IntentWrite, PgLifecycleDao};
 use super::super::db::lock::PgLifecycleLock;
 use super::super::error::LifecycleError;
 use super::super::events::LifecycleEvent;
+use super::super::ids::SandboxId;
 use super::super::orchestrator::{AgentStopPort, LifecycleEventSink, SystemWallClock};
-use super::super::test_support::{seed_bare_task, seed_task_with as seed};
+use super::super::test_support::{seed_bare_task, seed_member, seed_task_with as seed};
 use moatless_sandbox_runtime::fleet::ObserveError;
 use moatless_sandbox_runtime::observation_events::EventFact;
 use moatless_sandbox_runtime::operation::{
@@ -793,7 +794,7 @@ async fn removes_when_desired_removed_and_still_live(pool: PgPool) {
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: moatless_types::sandbox::SandboxDesiredState::Removed,
                 stop_reason: Some(SandboxStopReason::Cleanup),
@@ -869,7 +870,7 @@ async fn replacement_generation_ready_acknowledges_edge_marker(pool: PgPool) {
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: SandboxDesiredState::Running,
                 stop_reason: None,
@@ -907,13 +908,66 @@ async fn replacement_generation_ready_acknowledges_edge_marker(pool: PgPool) {
     assert_eq!(runtime.calls(), (0, 0, 0));
 }
 
+/// The candidate names a Sandbox by its earliest Member, which need not be the
+/// founder whose id the Sandbox carries; the acknowledgement must still reach
+/// the Sandbox's row.
+#[sqlx::test]
+async fn a_member_candidate_acknowledges_its_sandboxs_marker(pool: PgPool) {
+    seed(&pool, "t1", "open", "running").await;
+    seed_member(&pool, "t2", "t1").await;
+    sqlx::query(
+        "UPDATE tasks SET created_at_db = created_at_db - interval '1 hour' WHERE task_id = 't2'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    PgLifecycleDao::new(pool.clone())
+        .persist_intent(
+            &SandboxId::new("t1"),
+            &IntentWrite {
+                desired_state: SandboxDesiredState::Running,
+                stop_reason: None,
+                retention: None,
+                marker: CorrelationMarker::new(
+                    OperationKind::Restart,
+                    OperationGeneration(7),
+                    Utc::now(),
+                ),
+            },
+        )
+        .await
+        .unwrap();
+    let runtime = Arc::new(RecordingRuntime::new());
+    let (rec, _sink) = build(
+        pool.clone(),
+        pool.clone(),
+        runtime.clone(),
+        observer_with_generation(
+            "t2",
+            SandboxObservedStatus::Ready,
+            Some(OperationGeneration(7)),
+        ),
+        Duration::ZERO,
+    );
+
+    rec.reconcile_once().await;
+
+    let marker: Option<String> =
+        sqlx::query_scalar("SELECT operation_kind FROM sandboxes WHERE sandbox_id = 't1'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(marker, None);
+    assert_eq!(runtime.calls(), (0, 0, 0));
+}
+
 #[sqlx::test]
 async fn fresh_edge_marker_retains_suppression_and_is_not_replayed(pool: PgPool) {
     seed(&pool, "t1", "open", "running").await;
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: SandboxDesiredState::Running,
                 stop_reason: None,
@@ -954,7 +1008,7 @@ async fn stale_edge_persists_error_before_clearing_marker(pool: PgPool) {
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: SandboxDesiredState::Running,
                 stop_reason: None,
@@ -1002,7 +1056,7 @@ async fn edge_between_suppression_and_abandonment_bounds_is_retained(pool: PgPoo
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: SandboxDesiredState::Running,
                 stop_reason: None,
@@ -1043,7 +1097,7 @@ async fn old_edge_with_matching_replacement_still_starting_is_retained(pool: PgP
     let store = PgLifecycleDao::new(pool.clone());
     store
         .persist_intent(
-            "t1",
+            &SandboxId::new("t1"),
             &IntentWrite {
                 desired_state: SandboxDesiredState::Running,
                 stop_reason: None,

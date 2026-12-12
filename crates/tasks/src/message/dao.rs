@@ -87,8 +87,7 @@ pub(crate) trait MessageDao: Send + Sync {
     /// in one transaction; see [`Projector::inherit`](crate::conversation::projector::Projector).
     async fn inherit_conversation(
         &self,
-        fork_task_id: &str,
-        source_task_id: &str,
+        pair: &crate::conversation::dao::ForkPair,
         cut: uuid::Uuid,
     ) -> Result<(), sqlx::Error>;
 
@@ -367,13 +366,12 @@ impl MessageDao for PgMessageDao {
 
     async fn inherit_conversation(
         &self,
-        fork_task_id: &str,
-        source_task_id: &str,
+        pair: &crate::conversation::dao::ForkPair,
         cut: uuid::Uuid,
     ) -> Result<(), sqlx::Error> {
         let mut tx = self.0.begin().await?;
         crate::conversation::projector::Projector
-            .inherit(&mut tx, fork_task_id, source_task_id, cut)
+            .inherit(&mut tx, pair, cut)
             .await?;
         tx.commit().await
     }

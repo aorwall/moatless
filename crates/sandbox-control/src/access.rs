@@ -142,7 +142,7 @@ mod authz_tests {
             visibility,
             owner_user_id: owner_user_id.map(|u| uid(u).to_string()),
             reporter_user_id: None,
-            sandbox_id: "task-1".to_string(),
+            sandbox_id: crate::lifecycle::SandboxId::new("task-1"),
             workspace_id: "ws-1".to_string(),
             headless: false,
             desired_state: SandboxDesiredState::Stopped,

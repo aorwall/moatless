@@ -9,6 +9,7 @@ use tracing::{debug, warn};
 use super::client::DockerClient;
 use super::naming::generate_container_name;
 use moatless_core::config::Config;
+use moatless_sandbox_control::lifecycle::{SandboxId, TaskId};
 use moatless_sandbox_control::status::StatusResolve;
 use moatless_sandbox_runtime::client::{AgentStatusSnapshot, SandboxConnector, fetch_agent_status};
 use moatless_sandbox_runtime::live_status::{LiveStatus, derive_live_status};
@@ -73,12 +74,13 @@ impl DockerStatusResolver {
 impl StatusResolve for DockerStatusResolver {
     async fn resolve_sandbox_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> SandboxStatusFullResponse {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let container_name = generate_container_name(sandbox_id);
         let (sandbox_status, resolver_error) = self.inspect_sandbox_status(&container_name).await;
         let current_sandbox_image = self.inspect_current_image(&container_name).await;
@@ -140,12 +142,13 @@ impl StatusResolve for DockerStatusResolver {
 
     async fn resolve_live_status(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         task_status: TaskStatus,
         desired_state: SandboxDesiredState,
         connector: &dyn SandboxConnector,
     ) -> LiveStatus {
+        let (task_id, sandbox_id) = (task_id.as_str(), sandbox_id.as_str());
         let container_name = generate_container_name(sandbox_id);
         let (sandbox_status, resolver_error) = self.inspect_sandbox_status(&container_name).await;
         // One gRPC call answers both halves. Taking only `status` here is what

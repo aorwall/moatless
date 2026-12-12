@@ -15,6 +15,7 @@ use moatless_sandbox_runtime::provisioning::ProvisionRequest;
 use moatless_workspace_ports::WorkspaceResolver;
 
 use super::dao::LifecycleDao;
+use super::ids::{SandboxId, TaskId};
 use super::orchestrator::TaskIntent;
 use moatless_sandbox_runtime::runtime::RuntimeError;
 use moatless_sandbox_runtime::runtime::map_sandbox_error;
@@ -66,10 +67,10 @@ impl ProvisionDeps {
 
     /// The Sandbox's size inputs: its Workspace's run config, its stored
     /// override, its ceiling and whether a PVC backs it.
-    pub async fn resize_view(&self, sandbox_id: &str) -> Result<ResizeView, RuntimeError> {
+    pub async fn resize_view(&self, sandbox_id: &SandboxId) -> Result<ResizeView, RuntimeError> {
         let shape = self
             .sandboxes
-            .sandbox_shape(sandbox_id)
+            .sandbox_shape(sandbox_id.as_str())
             .await
             .map_err(|e| RuntimeError::Infrastructure(format!("read sandbox shape: {e}")))?
             .ok_or_else(|| RuntimeError::Rejected(format!("sandbox {sandbox_id} not found")))?;
@@ -93,7 +94,7 @@ impl ProvisionDeps {
     /// [`LifecycleDao::set_resource_override`].
     pub async fn set_resource_override(
         &self,
-        sandbox_id: &str,
+        sandbox_id: &SandboxId,
         resource_override: Option<&ResourceOverride>,
     ) -> Result<(), RuntimeError> {
         self.sandboxes
@@ -102,7 +103,7 @@ impl ProvisionDeps {
             .map_err(|e| RuntimeError::Infrastructure(format!("record resource override: {e}")))
     }
 
-    pub async fn sandbox_id_for_task(&self, task_id: &str) -> Result<String, RuntimeError> {
+    pub async fn sandbox_id_for_task(&self, task_id: &str) -> Result<SandboxId, RuntimeError> {
         Ok(self.intent(task_id).await?.sandbox_id)
     }
 
@@ -126,7 +127,7 @@ impl ProvisionDeps {
     /// caller named something that is not a member of anything.
     async fn intent(&self, task_id: &str) -> Result<TaskIntent, RuntimeError> {
         self.sandboxes
-            .load(task_id)
+            .load(&TaskId::new(task_id))
             .await
             .map_err(|e| RuntimeError::Infrastructure(format!("read sandbox membership: {e}")))?
             .ok_or_else(|| RuntimeError::Rejected(format!("task {task_id} not found")))

@@ -180,7 +180,8 @@ enforce!(
     access_column_owner,
     admin_fence,
     token_owner,
-    route_coverage
+    route_coverage,
+    sandbox_id_fallback
 );
 
 #[test]

@@ -101,6 +101,7 @@ mod tests {
     use super::*;
     use chrono::TimeZone;
 
+    use crate::lifecycle::SandboxId;
     use moatless_types::sandbox::SandboxStopReason;
     use moatless_types::task::{TaskStatus, Visibility};
 
@@ -122,7 +123,7 @@ mod tests {
             visibility: Visibility::Private,
             owner_user_id: Some("user-1".to_string()),
             reporter_user_id: None,
-            sandbox_id: "t1".to_string(),
+            sandbox_id: SandboxId::new("t1"),
             workspace_id: "ws_repo-x".to_string(),
             headless: false,
             desired_state,

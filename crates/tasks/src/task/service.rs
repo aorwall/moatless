@@ -264,7 +264,7 @@ async fn other_sandbox_members(
     task: &Task,
     task_id: &str,
 ) -> Result<Vec<String>, TaskError> {
-    let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id).to_string();
+    let sandbox_id = task.sandbox_id().to_string();
     Ok(tasks
         .list_sandbox_members(&[sandbox_id])
         .await?

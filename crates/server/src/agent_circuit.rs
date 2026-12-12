@@ -159,7 +159,7 @@ impl LoopTurnAcceptor {
                 harness,
                 until,
             } => {
-                let sandbox_id = task.sandbox_id.as_deref().unwrap_or(task_id);
+                let sandbox_id = task.sandbox_id();
                 let profile = match self
                     .ports
                     .task_switch

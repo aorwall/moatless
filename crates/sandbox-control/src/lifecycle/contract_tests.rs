@@ -21,6 +21,7 @@ use super::dao::LifecycleDao;
 use super::dao::PgLifecycleDao;
 use super::db::lock::PgLifecycleLock;
 use super::events::LifecycleEvent;
+use super::ids::TaskId;
 use super::orchestrator::{AgentStopPort, LifecycleEventSink, OutstandingCommand, SystemWallClock};
 use super::test_support::{seed_member, seed_task_with as seed};
 use moatless_sandbox_runtime::observation_events::EventFact;
@@ -284,7 +285,7 @@ async fn start_persists_running_and_publishes_initializing(
     // The allocated generation reached the runtime context.
     assert_eq!(*h.runtime.last_generation.lock().unwrap(), Some(1));
     // A start that ends Starting leaves its marker for the watcher's convergence.
-    let loaded = h.store.load("t1").await.unwrap().unwrap();
+    let loaded = h.store.load(&TaskId::new("t1")).await.unwrap().unwrap();
     assert_eq!(loaded.marker.map(|m| m.kind), Some(OperationKind::Start));
 }
 
@@ -627,7 +628,7 @@ async fn remove_publishes_removing_then_removed_and_keeps_retention(
         .expect("remove ok");
     let facts = h.sink.facts.lock().unwrap().clone();
     assert_eq!(facts, vec![EventFact::Removing, EventFact::Removed]);
-    let loaded = h.store.load("t1").await.unwrap().unwrap();
+    let loaded = h.store.load(&TaskId::new("t1")).await.unwrap().unwrap();
     assert_eq!(loaded.retention, Some(ArchiveRetention::DeleteArchives));
     assert!(loaded.marker.is_none(), "completion clears the marker");
 }

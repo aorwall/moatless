@@ -42,6 +42,7 @@ pub mod reqwest_default;
 pub mod route_coverage;
 pub mod route_registration;
 pub mod row_stays_with_query;
+pub mod sandbox_id_fallback;
 pub mod session_line_parsing;
 pub mod single_implementation_trait;
 mod source_index;

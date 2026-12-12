@@ -6,6 +6,7 @@ use moatless_types::attribution::Attribution;
 use moatless_types::store::StoreError;
 
 use super::dao::LifecycleDao;
+use super::ids::TaskId;
 use super::orchestrator::{OutstandingCommand, TaskIntent};
 
 /// The identities a Sandbox row names, which `secrets::resolve_task_actor`
@@ -54,7 +55,7 @@ impl SandboxIngress {
 
     /// The Task's persisted lifecycle intent, absent when the Task has no row.
     pub async fn intent(&self, task_id: &str) -> Result<Option<TaskIntent>, StoreError> {
-        self.store.load(task_id).await
+        self.store.load(&TaskId::new(task_id)).await
     }
 
     /// The Workspace whose placements the Sandbox checks out, absent when the

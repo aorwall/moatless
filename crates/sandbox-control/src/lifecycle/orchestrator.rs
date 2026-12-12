@@ -28,6 +28,7 @@ use moatless_types::task::Visibility;
 use super::dao::{IntentWrite, LifecycleDao};
 use super::error::LifecycleError;
 use super::events::{self, EventContext, FailureDetail, LifecycleEvent};
+use super::ids::{SandboxId, TaskId};
 use moatless_sandbox_runtime::observation_events::EventFact;
 use moatless_sandbox_runtime::operation::{
     CorrelationMarker, IntentEffect, ObservedStatus, OperationGeneration, OperationKind,
@@ -48,7 +49,7 @@ pub struct TaskIntent {
     pub owner_user_id: Option<String>,
     /// The Task's Reporter, who reads and writes the Sandbox without owning it.
     pub reporter_user_id: Option<String>,
-    pub sandbox_id: String,
+    pub sandbox_id: SandboxId,
     pub workspace_id: String,
     /// Whether the Sandbox runs without a person watching it; see
     /// `SANDBOX_HEADLESS`.
@@ -312,7 +313,7 @@ impl Lifecycle {
         task_id: &str,
         observation: moatless_sandbox_runtime::classify::Observation,
     ) -> Result<moatless_sandbox_runtime::classify::ClassificationResult, LifecycleError> {
-        let intent = self.require_intent(task_id).await?;
+        let intent = self.require_intent(&TaskId::new(task_id)).await?;
         let suppression_active = intent.marker.is_some_and(|marker| {
             moatless_sandbox_runtime::marker::edge_suppression_active(
                 &marker,
@@ -347,7 +348,7 @@ impl Lifecycle {
 
     pub async fn start(&self, task_id: &str) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("start", task_id);
         Self::join(
             task_id.to_string(),
@@ -362,7 +363,7 @@ impl Lifecycle {
         reason: SandboxStopReason,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("stop", task_id);
         Self::join(
             task_id.to_string(),
@@ -373,7 +374,7 @@ impl Lifecycle {
 
     pub async fn restart(&self, task_id: &str) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("restart", task_id);
         Self::join(
             task_id.to_string(),
@@ -386,7 +387,7 @@ impl Lifecycle {
 
     pub async fn redeploy(&self, task_id: &str) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("redeploy", task_id);
         Self::join(
             task_id.to_string(),
@@ -403,7 +404,7 @@ impl Lifecycle {
         retention: ArchiveRetention,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("remove", task_id);
         Self::join(
             task_id.to_string(),
@@ -417,7 +418,7 @@ impl Lifecycle {
     /// `op_archive_storage` for the deletion proof it requires.
     pub async fn archive_storage(&self, task_id: &str) -> Result<LifecycleOutcome, LifecycleError> {
         let me = self.clone();
-        let id = task_id.to_string();
+        let id = TaskId::new(task_id);
         let span = Self::detached_span("archive_storage", task_id);
         Self::join(
             task_id.to_string(),
@@ -455,14 +456,17 @@ impl Lifecycle {
         &self,
         task_id: &str,
     ) -> Result<SandboxDesiredState, LifecycleError> {
-        Ok(self.require_intent(task_id).await?.desired_state)
+        Ok(self
+            .require_intent(&TaskId::new(task_id))
+            .await?
+            .desired_state)
     }
 
     /// The Task's Sandbox membership as one durable read: its access-control
     /// pair, its Task's status and visibility, and its desired state. The HTTP
     /// handlers authorize, guard, and observe off this single value.
     pub async fn intent(&self, task_id: &str) -> Result<TaskIntent, LifecycleError> {
-        self.require_intent(task_id).await
+        self.require_intent(&TaskId::new(task_id)).await
     }
 
     /// Await a detached transition. Dropping the caller future drops this join
@@ -484,7 +488,7 @@ impl Lifecycle {
     // ---- Detached bodies (own the lock guard for the transition) ----
 
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "start"))]
-    async fn op_start(self, task_id: String) -> Result<LifecycleOutcome, LifecycleError> {
+    async fn op_start(self, task_id: TaskId) -> Result<LifecycleOutcome, LifecycleError> {
         let intent = self.require_intent(&task_id).await?;
         let _guard = self
             .acquire(&intent.sandbox_id, OperationKind::Start)
@@ -497,7 +501,7 @@ impl Lifecycle {
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = ?kind))]
     async fn op_edge(
         self,
-        task_id: String,
+        task_id: TaskId,
         kind: OperationKind,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let intent = self.require_intent(&task_id).await?;
@@ -509,7 +513,7 @@ impl Lifecycle {
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "stop"))]
     async fn op_stop(
         self,
-        task_id: String,
+        task_id: TaskId,
         reason: SandboxStopReason,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let intent = self.require_intent(&task_id).await?;
@@ -523,7 +527,7 @@ impl Lifecycle {
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "remove"))]
     async fn op_remove(
         self,
-        task_id: String,
+        task_id: TaskId,
         retention: ArchiveRetention,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let intent = self.require_intent(&task_id).await?;
@@ -541,7 +545,7 @@ impl Lifecycle {
     /// owns proof instead: the volume is deleted only once the archive is
     /// known at least as new as the stop (or the runtime can write one).
     #[tracing::instrument(skip_all, fields(task_id = %task_id, op = "archive_storage"))]
-    async fn op_archive_storage(self, task_id: String) -> Result<LifecycleOutcome, LifecycleError> {
+    async fn op_archive_storage(self, task_id: TaskId) -> Result<LifecycleOutcome, LifecycleError> {
         // Held under `Stop`: this is a continuation of the stop that preceded
         // it, and reusing the kind keeps it mutually exclusive with every other
         // operation without adding a variant that the event, marker, classify
@@ -574,11 +578,14 @@ impl Lifecycle {
         // store), but skew only ever costs a needless rescue, never a wrongly
         // dropped volume.
         let stopped_at = intent.desired_state_updated_at;
-        let archived_at = match archive.archived_at(&task_id).await {
+        let archived_at = match archive.archived_at(task_id.as_str()).await {
             Ok(at) => at,
             Err(reason) => {
                 moatless_sandbox_runtime::metrics::record_storage_reclaim("blocked");
-                return Err(LifecycleError::ArchiveUnproven { task_id, reason });
+                return Err(LifecycleError::ArchiveUnproven {
+                    task_id: task_id.to_string(),
+                    reason,
+                });
             }
         };
 
@@ -593,11 +600,14 @@ impl Lifecycle {
                     %stopped_at,
                     "workspace archive is stale or absent, rescuing volume before reclaim"
                 );
-                match archive.presign_upload(&task_id).await {
+                match archive.presign_upload(task_id.as_str()).await {
                     Ok(url) => Some(url),
                     Err(reason) => {
                         moatless_sandbox_runtime::metrics::record_storage_reclaim("blocked");
-                        return Err(LifecycleError::ArchiveUnproven { task_id, reason });
+                        return Err(LifecycleError::ArchiveUnproven {
+                            task_id: task_id.to_string(),
+                            reason,
+                        });
                     }
                 }
             }
@@ -610,7 +620,7 @@ impl Lifecycle {
         let ctx = RuntimeOperationContext::new(self.allocate(&intent.sandbox_id).await?);
         match self
             .runtime
-            .reclaim_storage(&intent.sandbox_id, rescue_url.as_deref(), ctx)
+            .reclaim_storage(intent.sandbox_id.as_str(), rescue_url.as_deref(), ctx)
             .await
         {
             Ok(outcome) => {
@@ -640,7 +650,10 @@ impl Lifecycle {
                 // The runtime is strict about absence, so a failure here leaves
                 // the volume — the next cycle retries against the same intent.
                 moatless_sandbox_runtime::metrics::record_storage_reclaim("blocked");
-                Err(LifecycleError::Runtime { task_id, source })
+                Err(LifecycleError::Runtime {
+                    task_id: task_id.to_string(),
+                    source,
+                })
             }
         }
     }
@@ -668,12 +681,12 @@ impl Lifecycle {
 
     pub(super) async fn acquire(
         &self,
-        task_id: &str,
+        sandbox_id: &SandboxId,
         kind: OperationKind,
     ) -> Result<Box<dyn LockGuard>, LifecycleError> {
         let mut last_holder = kind;
         for _ in 0..self.lock_attempts {
-            match self.lock.try_acquire(task_id, kind).await {
+            match self.lock.try_acquire(sandbox_id.as_str(), kind).await {
                 Ok(guard) => return Ok(guard),
                 Err(holder) => last_holder = holder,
             }
@@ -681,7 +694,10 @@ impl Lifecycle {
         Err(LifecycleError::OperationInProgress { kind: last_holder })
     }
 
-    pub(super) async fn require_intent(&self, task_id: &str) -> Result<TaskIntent, LifecycleError> {
+    pub(super) async fn require_intent(
+        &self,
+        task_id: &TaskId,
+    ) -> Result<TaskIntent, LifecycleError> {
         self.store
             .load(task_id)
             .await
@@ -696,7 +712,7 @@ impl Lifecycle {
     /// for a Closed task; stop/remove stay permitted (close flows persist
     /// `Closed` before removing the sandbox).
     pub(super) fn guard_toward_running(
-        task_id: &str,
+        task_id: &TaskId,
         kind: OperationKind,
         intent: &TaskIntent,
     ) -> Result<(), LifecycleError> {
@@ -717,7 +733,6 @@ impl Lifecycle {
     /// allocate fresh (they deliberately supersede).
     async fn resolve_generation(
         &self,
-        task_id: &str,
         kind: OperationKind,
         intent: &TaskIntent,
         target: SandboxDesiredState,
@@ -729,45 +744,45 @@ impl Lifecycle {
         {
             return Ok((marker.generation, true));
         }
-        Ok((self.allocate(task_id).await?, false))
+        Ok((self.allocate(&intent.sandbox_id).await?, false))
     }
 
     pub(super) async fn allocate(
         &self,
-        task_id: &str,
+        sandbox_id: &SandboxId,
     ) -> Result<OperationGeneration, LifecycleError> {
-        self.store.allocate_generation(task_id).await.map_err(|e| {
-            LifecycleError::GenerationUnavailable {
-                task_id: task_id.to_string(),
+        self.store
+            .allocate_generation(sandbox_id)
+            .await
+            .map_err(|e| LifecycleError::GenerationUnavailable {
+                task_id: sandbox_id.to_string(),
                 reason: e.to_string(),
-            }
-        })
+            })
     }
 
     async fn persist(
         &self,
-        task_id: &str,
+        sandbox_id: &SandboxId,
         write: &IntentWrite,
     ) -> Result<IntentEffect, LifecycleError> {
         self.store
-            .persist_intent(task_id, write)
+            .persist_intent(sandbox_id, write)
             .await
             .map_err(|e| LifecycleError::IntentWrite {
-                task_id: task_id.to_string(),
+                task_id: sandbox_id.to_string(),
                 reason: e.to_string(),
             })
     }
 
     pub(super) async fn run_toward_running(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         kind: OperationKind,
         intent: &TaskIntent,
     ) -> Result<LifecycleOutcome, LifecycleError> {
         let target = SandboxDesiredState::Running;
-        let (generation, marker_was_incomplete) = self
-            .resolve_generation(&intent.sandbox_id, kind, intent, target)
-            .await?;
+        let (generation, marker_was_incomplete) =
+            self.resolve_generation(kind, intent, target).await?;
         let marker = CorrelationMarker::new(kind, generation, self.clock.now());
         let write = IntentWrite {
             desired_state: target,
@@ -782,9 +797,13 @@ impl Lifecycle {
 
         let ctx = RuntimeOperationContext::new(generation);
         let runtime_result = match kind {
-            OperationKind::Start => self.runtime.ensure_running(&intent.sandbox_id, ctx).await,
-            OperationKind::Restart => self.runtime.restart(&intent.sandbox_id, ctx).await,
-            OperationKind::Redeploy => self.runtime.redeploy(&intent.sandbox_id, ctx).await,
+            OperationKind::Start => {
+                self.runtime
+                    .ensure_running(intent.sandbox_id.as_str(), ctx)
+                    .await
+            }
+            OperationKind::Restart => self.runtime.restart(intent.sandbox_id.as_str(), ctx).await,
+            OperationKind::Redeploy => self.runtime.redeploy(intent.sandbox_id.as_str(), ctx).await,
             OperationKind::Stop | OperationKind::Remove => {
                 unreachable!("toward-running kinds only")
             }
@@ -807,7 +826,7 @@ impl Lifecycle {
 
     async fn run_stop(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         intent: &TaskIntent,
         reason: SandboxStopReason,
     ) -> Result<LifecycleOutcome, LifecycleError> {
@@ -824,7 +843,7 @@ impl Lifecycle {
 
         let target = SandboxDesiredState::Stopped;
         let (generation, marker_was_incomplete) = self
-            .resolve_generation(&intent.sandbox_id, OperationKind::Stop, intent, target)
+            .resolve_generation(OperationKind::Stop, intent, target)
             .await?;
         let marker = CorrelationMarker::new(OperationKind::Stop, generation, self.clock.now());
         let write = IntentWrite {
@@ -846,11 +865,11 @@ impl Lifecycle {
         // push the workspace to S3 while the sandbox can still read it: the
         // stop comes first so the tar is taken against a tree the agent is
         // no longer writing to.
-        self.agent_stop.stop_agent(task_id, reason).await;
-        self.sync_workspace_before_effect(task_id).await;
+        self.agent_stop.stop_agent(task_id.as_str(), reason).await;
+        self.sync_workspace_before_effect(task_id.as_str()).await;
 
         let ctx = RuntimeOperationContext::new(generation);
-        let runtime_result = self.runtime.stop(&intent.sandbox_id, ctx).await;
+        let runtime_result = self.runtime.stop(intent.sandbox_id.as_str(), ctx).await;
 
         self.finalize(
             task_id,
@@ -869,7 +888,7 @@ impl Lifecycle {
 
     async fn run_remove(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         intent: &TaskIntent,
         requested_retention: ArchiveRetention,
     ) -> Result<LifecycleOutcome, LifecycleError> {
@@ -883,14 +902,14 @@ impl Lifecycle {
             })?
         {
             self.agent_stop
-                .stop_agent(task_id, SandboxStopReason::Cleanup)
+                .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup)
                 .await;
             return Ok(Self::member_detach_noop(intent));
         }
 
         let target = SandboxDesiredState::Removed;
         let (generation, marker_was_incomplete) = self
-            .resolve_generation(&intent.sandbox_id, OperationKind::Remove, intent, target)
+            .resolve_generation(OperationKind::Remove, intent, target)
             .await?;
         // Recovery reuses the persisted retention; a fresh caller op uses the
         // supplied policy.
@@ -926,26 +945,26 @@ impl Lifecycle {
             marker_was_incomplete,
             stop_reason: None,
         };
-        for event in events::acceptance_events(task_id, &acc_ctx) {
-            self.events.publish(task_id, &event).await;
+        for event in events::acceptance_events(task_id.as_str(), &acc_ctx) {
+            self.events.publish(task_id.as_str(), &event).await;
         }
 
         // Graceful agent stop BEFORE the runtime effect (best-effort).
         self.agent_stop
-            .stop_agent(task_id, SandboxStopReason::Cleanup)
+            .stop_agent(task_id.as_str(), SandboxStopReason::Cleanup)
             .await;
 
         // Push the workspace only when the archives are being kept. A hard
         // delete is on its way to erasing the very object this would write, so
         // spending the stop budget on it buys nothing.
         if retention.retains() {
-            self.sync_workspace_before_effect(task_id).await;
+            self.sync_workspace_before_effect(task_id.as_str()).await;
         }
 
         let ctx = RuntimeOperationContext::new(generation);
         let runtime_result = self
             .runtime
-            .remove(&intent.sandbox_id, retention, ctx)
+            .remove(intent.sandbox_id.as_str(), retention, ctx)
             .await;
 
         self.finalize(
@@ -970,8 +989,8 @@ impl Lifecycle {
     /// already-converged target clears its marker synchronously instead.
     async fn finalize(
         &self,
-        task_id: &str,
-        sandbox_id: &str,
+        task_id: &TaskId,
+        sandbox_id: &SandboxId,
         run: OperationRun,
         runtime_result: Result<RuntimeOutcome, moatless_sandbox_runtime::runtime::RuntimeError>,
     ) -> Result<LifecycleOutcome, LifecycleError> {
@@ -985,8 +1004,8 @@ impl Lifecycle {
                 let failure = FailureDetail::new(run.kind, source.cause(), source.to_string());
                 self.events
                     .publish(
-                        task_id,
-                        &events::error_event(task_id, run.generation, failure),
+                        task_id.as_str(),
+                        &events::error_event(task_id.as_str(), run.generation, failure),
                     )
                     .await;
                 return Err(LifecycleError::Runtime {
@@ -1011,7 +1030,7 @@ impl Lifecycle {
             run.stop_reason,
         );
         let mut committed_completion = false;
-        for event in events::outcome_events(task_id, &ctx) {
+        for event in events::outcome_events(task_id.as_str(), &ctx) {
             if matches!(event.fact, EventFact::Stopped | EventFact::Removed) {
                 // Persist the completion fact and clear the marker
                 // atomically; propagate failure and don't publish the
@@ -1037,12 +1056,12 @@ impl Lifecycle {
                 }
                 committed_completion = true;
             }
-            self.events.publish(task_id, &event).await;
+            self.events.publish(task_id.as_str(), &event).await;
         }
         if !outcome.diagnostics.is_empty() {
             self.events
                 .publish_diagnostics(
-                    task_id,
+                    task_id.as_str(),
                     run.generation,
                     outcome.observed,
                     &outcome.diagnostics,
@@ -1083,14 +1102,17 @@ impl Lifecycle {
     /// and log-only instead.
     async fn publish_failure(
         &self,
-        task_id: &str,
+        task_id: &TaskId,
         kind: OperationKind,
         generation: OperationGeneration,
         error: LifecycleError,
     ) -> LifecycleError {
         let failure = FailureDetail::new(kind, error.cause(), error.to_string());
         self.events
-            .publish(task_id, &events::error_event(task_id, generation, failure))
+            .publish(
+                task_id.as_str(),
+                &events::error_event(task_id.as_str(), generation, failure),
+            )
             .await;
         error
     }
@@ -1119,7 +1141,11 @@ impl Lifecycle {
             .await;
     }
 
-    async fn clear_marker_best_effort(&self, sandbox_id: &str, generation: OperationGeneration) {
+    async fn clear_marker_best_effort(
+        &self,
+        sandbox_id: &SandboxId,
+        generation: OperationGeneration,
+    ) {
         // A no-op-generation marker owes no completion fact; if the clear fails
         // the reconciler's marker acknowledgement is the backstop.
         if let Err(e) = self.store.clear_marker(sandbox_id, generation).await {
@@ -1138,6 +1164,7 @@ impl Lifecycle {
         kind: OperationKind,
         generation: OperationGeneration,
     ) -> Result<(), LifecycleError> {
+        let task_id = &TaskId::new(task_id);
         let intent = self.require_intent(task_id).await?;
         let failure = FailureDetail::new(
             kind,
@@ -1147,7 +1174,7 @@ impl Lifecycle {
                 moatless_sandbox_runtime::marker::EDGE_ABANDON_AFTER.as_secs()
             ),
         );
-        let event = events::error_event(task_id, generation, failure);
+        let event = events::error_event(task_id.as_str(), generation, failure);
         self.store
             .commit_fact_and_clear_marker(&intent.sandbox_id, task_id, &event)
             .await
@@ -1155,7 +1182,7 @@ impl Lifecycle {
                 task_id: task_id.to_string(),
                 reason: e.to_string(),
             })?;
-        self.events.publish(task_id, &event).await;
+        self.events.publish(task_id.as_str(), &event).await;
         Ok(())
     }
 }

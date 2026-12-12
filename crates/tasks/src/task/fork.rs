@@ -21,6 +21,7 @@ use super::error::TaskError;
 use super::service::{self, CreateTaskIntent, CreateTaskPorts};
 use super::switch::TaskSwitchService;
 use super::title::TitleSeed;
+use crate::conversation::dao::ForkPair;
 use crate::message::dao::MessageDao;
 use crate::message::send::MessageSendService;
 use crate::tag::dao::TagDao;
@@ -276,7 +277,13 @@ impl TaskForkService {
         };
         Ok(self
             .messages
-            .inherit_conversation(fork_task_id, &plan.source_task_id, cut)
+            .inherit_conversation(
+                &ForkPair {
+                    source: plan.source_task_id.clone(),
+                    fork: fork_task_id.to_string(),
+                },
+                cut,
+            )
             .await?)
     }
 
@@ -467,8 +474,7 @@ impl TaskForkService {
             ),
             ForkProfile::Named(profile) => (profile, request.model),
             ForkProfile::Harness(harness) => {
-                let sandbox_id =
-                    same_sandbox.then(|| source.sandbox_id.as_deref().unwrap_or(source_task_id));
+                let sandbox_id = same_sandbox.then(|| source.sandbox_id());
                 let profile = ports
                     .switch
                     .profile_for(sandbox_id, harness)

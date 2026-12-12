@@ -79,7 +79,7 @@ impl SandboxDrivers {
         }
         let Some(change) = self
             .generations
-            .switch_driver(&intent.sandbox_id, user_id)
+            .switch_driver(intent.sandbox_id.as_str(), user_id)
             .await
             .map_err(unavailable)?
         else {
@@ -95,7 +95,12 @@ impl SandboxDrivers {
         );
         self.record(task_id, user_id, &change).await;
         Ok(self
-            .hand_over(task_id, &intent.sandbox_id, user_id, change.generation)
+            .hand_over(
+                task_id,
+                intent.sandbox_id.as_str(),
+                user_id,
+                change.generation,
+            )
             .await)
     }
 

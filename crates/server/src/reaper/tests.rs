@@ -3,8 +3,10 @@
 
 use super::*;
 use crate::reaper_decisions::{
-    PREVIEW_HOLD_CAP_HOURS, compute_reap_floor, is_terminal_agent_sub_type, silent_since,
+    PREVIEW_HOLD_CAP_HOURS, agent_holds_the_sandbox, agent_may_be_silent, agent_status_from_wire,
+    compute_reap_floor, is_terminal_agent_sub_type, silent_since,
 };
+use moatless_types::sandbox::AgentStatus;
 
 /// The reconcile event's shape. The id must be deterministic per `(task, turn)`
 /// so a cycle that repeats while the terminal event is still missing upserts
@@ -101,12 +103,40 @@ fn a_numberless_orphaned_turn_is_closed_at_once() {
 /// ordinary TTL. Everything the agent is actually running does.
 #[test]
 fn a_waiting_agent_does_not_hold_its_sandbox() {
-    assert!(!agent_holds_the_sandbox("waiting"));
-    assert!(!agent_holds_the_sandbox("idle"));
-    assert!(!agent_holds_the_sandbox("stopped"));
-    assert!(agent_holds_the_sandbox("running"));
-    // A status this build does not know is treated as live.
-    assert!(agent_holds_the_sandbox("from-a-newer-sandbox"));
+    assert!(agent_holds_the_sandbox(AgentStatus::Running));
+    assert!(!agent_holds_the_sandbox(AgentStatus::Waiting));
+    assert!(!agent_holds_the_sandbox(AgentStatus::Idle));
+}
+
+/// A status this build cannot read is treated as live.
+#[test]
+fn an_unknown_agent_holds_its_sandbox() {
+    assert!(agent_holds_the_sandbox(AgentStatus::Unknown));
+}
+
+/// The sandbox's own `stopped` spelling folds into `Idle`; a status from a
+/// newer sandbox reads as `Unknown` rather than failing the cycle.
+#[test]
+fn the_wire_status_reads_into_agent_status() {
+    assert_eq!(agent_status_from_wire("running"), AgentStatus::Running);
+    assert_eq!(agent_status_from_wire("waiting"), AgentStatus::Waiting);
+    assert_eq!(agent_status_from_wire("idle"), AgentStatus::Idle);
+    assert_eq!(agent_status_from_wire("stopped"), AgentStatus::Idle);
+    assert_eq!(agent_status_from_wire("unknown"), AgentStatus::Unknown);
+    assert_eq!(
+        agent_status_from_wire("from-a-newer-sandbox"),
+        AgentStatus::Unknown
+    );
+}
+
+/// Only `Running` can be a silent turn: a parked or finished agent emits
+/// nothing by design, and an unreadable one says nothing either way.
+#[test]
+fn only_a_running_agent_can_be_a_silent_turn() {
+    assert!(agent_may_be_silent(AgentStatus::Running));
+    assert!(!agent_may_be_silent(AgentStatus::Waiting));
+    assert!(!agent_may_be_silent(AgentStatus::Idle));
+    assert!(!agent_may_be_silent(AgentStatus::Unknown));
 }
 
 fn members(ids: &[&str]) -> Vec<String> {
@@ -201,7 +231,7 @@ fn the_largest_member_ttl_wins() {
 #[test]
 fn a_live_run_the_row_never_covered_opens_a_turn() {
     assert_eq!(
-        classify_live_run("running", Some("run-2"), Some("run-1")),
+        classify_live_run(AgentStatus::Running, Some("run-2"), Some("run-1")),
         LiveRunVerdict::OpenTurn("run-2")
     );
 }
@@ -211,7 +241,7 @@ fn a_live_run_the_row_never_covered_opens_a_turn() {
 #[test]
 fn a_waiting_run_still_opens_a_turn() {
     assert_eq!(
-        classify_live_run("waiting", Some("run-2"), Some("run-1")),
+        classify_live_run(AgentStatus::Waiting, Some("run-2"), Some("run-1")),
         LiveRunVerdict::OpenTurn("run-2")
     );
 }
@@ -219,7 +249,7 @@ fn a_waiting_run_still_opens_a_turn() {
 #[test]
 fn a_turn_row_from_before_run_attribution_yields_to_a_named_run() {
     assert_eq!(
-        classify_live_run("running", Some("run-2"), None),
+        classify_live_run(AgentStatus::Running, Some("run-2"), None),
         LiveRunVerdict::OpenTurn("run-2")
     );
 }
@@ -229,7 +259,7 @@ fn a_turn_row_from_before_run_attribution_yields_to_a_named_run() {
 #[test]
 fn the_same_run_on_both_sides_is_a_contradiction_not_a_repair() {
     assert_eq!(
-        classify_live_run("running", Some("run-1"), Some("run-1")),
+        classify_live_run(AgentStatus::Running, Some("run-1"), Some("run-1")),
         LiveRunVerdict::Contradiction
     );
 }
@@ -239,32 +269,30 @@ fn the_same_run_on_both_sides_is_a_contradiction_not_a_repair() {
 #[test]
 fn an_unattributable_heartbeat_never_opens_a_turn() {
     assert_eq!(
-        classify_live_run("running", None, Some("run-1")),
+        classify_live_run(AgentStatus::Running, None, Some("run-1")),
         LiveRunVerdict::Contradiction
     );
     assert_eq!(
-        classify_live_run("running", None, None),
+        classify_live_run(AgentStatus::Running, None, None),
         LiveRunVerdict::Contradiction
     );
 }
 
 #[test]
 fn a_finished_agent_is_left_alone_whatever_the_run_ids_say() {
-    for status in ["idle", "stopped"] {
-        assert_eq!(
-            classify_live_run(status, Some("run-2"), Some("run-1")),
-            LiveRunVerdict::Ignore,
-            "{status}"
-        );
-    }
+    assert_eq!(
+        classify_live_run(AgentStatus::Idle, Some("run-2"), Some("run-1")),
+        LiveRunVerdict::Ignore
+    );
 }
 
 #[test]
 fn a_waiting_agents_turn_is_not_over() {
-    assert!(!agent_turn_is_over("waiting"));
-    assert!(agent_turn_is_over("idle"));
-    assert!(agent_turn_is_over("stopped"));
-    assert!(!agent_turn_is_over("running"));
+    assert!(!agent_turn_is_over(AgentStatus::Running));
+    assert!(!agent_turn_is_over(AgentStatus::Waiting));
+    assert!(agent_turn_is_over(AgentStatus::Idle));
+    // A status this build cannot read never closes a turn.
+    assert!(!agent_turn_is_over(AgentStatus::Unknown));
 }
 
 /// Only a sandbox that does not answer counts toward
@@ -272,10 +300,22 @@ fn a_waiting_agents_turn_is_not_over() {
 #[test]
 fn an_open_turn_is_unresponsive_only_when_the_agent_does_not_answer() {
     assert_eq!(check_open_turn(None), OpenTurnCheck::Unresponsive);
-    assert_eq!(check_open_turn(Some("running")), OpenTurnCheck::Live);
-    assert_eq!(check_open_turn(Some("waiting")), OpenTurnCheck::Live);
-    assert_eq!(check_open_turn(Some("idle")), OpenTurnCheck::Over);
-    assert_eq!(check_open_turn(Some("stopped")), OpenTurnCheck::Over);
+    assert_eq!(
+        check_open_turn(Some(AgentStatus::Running)),
+        OpenTurnCheck::Live
+    );
+    assert_eq!(
+        check_open_turn(Some(AgentStatus::Waiting)),
+        OpenTurnCheck::Live
+    );
+    assert_eq!(
+        check_open_turn(Some(AgentStatus::Idle)),
+        OpenTurnCheck::Over
+    );
+    assert_eq!(
+        check_open_turn(Some(AgentStatus::Unknown)),
+        OpenTurnCheck::Live
+    );
 }
 
 fn ts(seconds_ago: i64) -> DateTime<Utc> {
