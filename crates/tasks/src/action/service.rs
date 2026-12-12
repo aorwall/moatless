@@ -277,8 +277,11 @@ impl Actions {
     }
 
     /// Answer a request as `viewer`, signed in as `login`. The first valid
-    /// answer wins. An approval starts the run in the background and returns
-    /// once it is recorded.
+    /// answer wins; an approval's run starts in the background.
+    ///
+    /// A member of `approvedBy.group` answers without reading the Task, which a
+    /// Loop's often hides from every responder but an admin; anyone else needs
+    /// to read it.
     pub async fn answer(
         self: &Arc<Self>,
         viewer: &ScopeContext,
@@ -298,21 +301,29 @@ impl Actions {
                 "Only a person can answer an Action request.".to_string(),
             ));
         }
-        self.tasks
-            .find_by_id(requester_task_id, viewer)
+        let row = dao::find_request(&self.db, request_id)
             .await?
-            .ok_or_else(|| ActionError::TaskNotFound(requester_task_id.to_string()))?;
-        let row = self.request_of(requester_task_id, request_id).await?;
+            .filter(|row| row.requester_task_id == requester_task_id);
+        let spec = row.as_ref().and_then(|row| self.catalog.get(&row.action));
+        let member = spec.is_some_and(|spec| self.catalog.may_approve(spec, login));
+        // A non-member who cannot read the Task learns nothing of its requests.
+        if !member {
+            self.tasks
+                .find_by_id(requester_task_id, viewer)
+                .await?
+                .ok_or_else(|| ActionError::TaskNotFound(requester_task_id.to_string()))?;
+        }
+        let row = row.ok_or_else(|| ActionError::RequestNotFound(request_id.to_string()))?;
         if row.status != "pending" {
             return Err(ActionError::AlreadyAnswered);
         }
-        let spec = self.catalog.get(&row.action).ok_or_else(|| {
+        let spec = spec.ok_or_else(|| {
             ActionError::Conflict(format!(
                 "`{}` is no longer an Action this deployment offers.",
                 row.action
             ))
         })?;
-        if !self.catalog.may_approve(spec, login) {
+        if !member {
             return Err(ActionError::Forbidden(format!(
                 "Only a member of `{}` may answer a `{}` request.",
                 spec.approved_by.group, spec.name
