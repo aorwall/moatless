@@ -1,0 +1,7 @@
+# fail: additional properties 'audience' not allowed
+accessPolicies:
+  policies:
+    member: {audience: {read: team}}
+auth:
+  users:
+    - {identity: "github|1", policy: member}

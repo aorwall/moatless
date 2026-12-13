@@ -1,62 +1,42 @@
 {
- "ceiling": {"budget": {"cpu": "4", "memory": "24Gi", "storage": "60Gi"}, "delegate": {"depth": 3}},
+ "ceiling": {"delegate": {"depth": 3}},
  "policies": {
   "member": {
-   "audience": {"read": "team", "drive": "owner"},
    "profiles": ["default-user"],
    "sourceControl": {"capabilities": ["push", "pullRequests"]},
    "secrets": ["task", "user", "team"],
-   "artifacts": {"visibility": "team"},
    "feedback": {"read": false},
-   "memory": ["task", "loop"],
-   "delegate": {"depth": 2, "children": 5},
-   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+   "delegate": {"depth": 2, "children": 5}
   },
   "admin": {
-   "audience": {"read": "team", "drive": "owner"},
    "profiles": ["default-user", "nonprod", "prod-observability"],
    "sourceControl": {"capabilities": ["push", "pullRequests"]},
    "secrets": ["task", "user", "team"],
-   "artifacts": {"visibility": "team"},
    "feedback": {"read": true},
-   "memory": ["task", "loop"],
-   "delegate": {"depth": 2, "children": 5},
-   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+   "delegate": {"depth": 2, "children": 5}
   },
   "reviewer": {
-   "audience": {"read": "team", "drive": "owner"},
    "profiles": ["unattended"],
    "sourceControl": {"capabilities": ["pullRequests", "approve"]},
    "secrets": ["task", "user", "team"],
-   "artifacts": {"visibility": "team"},
    "feedback": {"read": false},
-   "memory": ["task"],
-   "delegate": {"depth": 0},
-   "budget": {"turnMinutes": 120, "spendUsd": 50, "cpu": "4", "memory": "16Gi", "storage": "40Gi", "sandboxes": 3}
+   "delegate": {"depth": 0}
   },
   "unattended": {
-   "audience": {"read": "team", "drive": "owner"},
    "profiles": ["unattended"],
    "sourceControl": {"capabilities": ["push", "pullRequests"]},
    "secrets": ["task", "user", "team"],
-   "artifacts": {"visibility": "team"},
    "feedback": {"read": false},
-   "memory": ["task", "loop"],
-   "delegate": {"depth": 1, "children": 3},
-   "budget": {"turnMinutes": 60, "spendUsd": 20, "cpu": "2", "memory": "8Gi", "storage": "20Gi", "sandboxes": 2}
+   "delegate": {"depth": 1, "children": 3}
   },
   "observe": {
-   "audience": {"read": "team", "drive": "owner"},
    "profiles": ["prod-observability"],
    "sourceControl": {"capabilities": []},
    "secrets": [],
    "linear": ["OP"],
    "slack": ["alerts-major"],
-   "artifacts": {"visibility": "private"},
    "feedback": {"read": false},
-   "memory": ["task"],
-   "delegate": {"depth": 0},
-   "budget": {"turnMinutes": 60, "spendUsd": 10, "cpu": "2", "memory": "8Gi", "storage": "20Gi", "sandboxes": 1}
+   "delegate": {"depth": 0}
   }
  }
 }

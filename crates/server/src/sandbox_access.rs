@@ -80,14 +80,15 @@ impl SandboxAccesses {
         })
     }
 
-    /// `None` when no profile is sealed: every Sandbox then has open access,
-    /// which refuses only what `sandbox_listener` already refuses, so the gates
-    /// decide nothing.
-    pub(crate) fn gated(self: &Arc<Self>) -> Option<Arc<Self>> {
-        self.profiles
-            .zones()
-            .any(|(_, zone)| zone.sealed)
-            .then(|| self.clone())
+    /// `None` when no profile is sealed or lists `sourceControl` and
+    /// `policies_declared` is false: every Sandbox then has open access with
+    /// every proxy and capability, which refuses only what `sandbox_listener`
+    /// already refuses, so the gates decide nothing.
+    pub(crate) fn gated(self: &Arc<Self>, policies_declared: bool) -> Option<Arc<Self>> {
+        let narrowed = self.profiles.iter().any(|(_, profile)| {
+            profile.source_control.is_some() || profile.zone.as_ref().is_some_and(|z| z.sealed)
+        });
+        (policies_declared || narrowed).then(|| self.clone())
     }
 
     /// The access of a task in `workspace_id`.
@@ -102,47 +103,43 @@ impl SandboxAccesses {
     }
 
     /// The stored access of `sandbox_id`'s founding Task; `None` before it is
-    /// compiled, or when it cannot be read, which the caller then answers
-    /// from the Workspace's profile.
-    async fn stored(&self, sandbox_id: &str) -> Option<TaskAccess> {
+    /// compiled, which the caller then answers from the Workspace's profile.
+    /// A value that does not read, or a failed query, is an error: falling
+    /// back would run a Sealed Task on a wider profile's access.
+    async fn stored(&self, sandbox_id: &str) -> Result<Option<TaskAccess>, StoreError> {
         if let Some(access) = self.compiled.get(sandbox_id).await {
-            return Some(access);
+            return Ok(Some(access));
         }
         match self
             .stored
             .stored_compiling(sandbox_id, self.compiler.as_ref())
-            .await
+            .await?
         {
-            Ok(Stored::Compiled(access)) => {
+            Stored::Compiled(access) => {
                 self.compiled
                     .insert(sandbox_id.to_string(), (*access).clone())
                     .await;
-                Some(*access)
+                Ok(Some(*access))
             }
-            Ok(Stored::Uncompiled) => None,
-            Ok(Stored::Unreadable(error)) => {
-                warn!(%error, sandbox_id, "The sandbox's stored Task access does not read");
-                None
-            }
-            Err(error) => {
-                warn!(%error, sandbox_id, "Could not read the sandbox's stored Task access");
-                None
-            }
+            Stored::Uncompiled => Ok(None),
+            Stored::Unreadable(error) => Err(StoreError::new(format!(
+                "the sandbox's stored Task access does not read: {error}"
+            ))),
         }
     }
 
     /// Writes the decision-log line for `operation` by `scope`. Refuses
     /// nothing: the sealed lockdown is log-only for one release.
     pub(crate) async fn log(&self, gate: &'static str, scope: &SandboxScope, operation: Operation) {
-        let stored = self.stored(&scope.sandbox).await;
-        let access = match stored {
-            Some(access) => Ok(access),
-            None => self.of_workspace(&scope.workspace).await,
+        let access = match self.stored(&scope.sandbox).await {
+            Ok(Some(access)) => Ok(access),
+            Ok(None) => self.of_workspace(&scope.workspace).await,
+            Err(error) => Err(error),
         };
         let access = match access {
             Ok(access) => access,
             Err(error) => {
-                warn!(%error, gate, sandbox_id = %scope.sandbox, "Could not read the sandbox's Task access");
+                unread_access(gate, &scope.sandbox, operation, &error);
                 return;
             }
         };
@@ -170,7 +167,7 @@ impl SandboxAccesses {
         let access = match SandboxAccessReader::access(self, sandbox_id).await {
             Ok(access) => access,
             Err(error) => {
-                warn!(%error, gate, sandbox_id, "Could not read the sandbox's Task access");
+                unread_access(gate, sandbox_id, operation, &error);
                 return;
             }
         };
@@ -200,6 +197,26 @@ impl SandboxAccesses {
     }
 }
 
+/// The decision-log line for an operation whose access could not be read:
+/// a refusal, so it is in place when the lockdown enforces.
+fn unread_access(
+    gate: &'static str,
+    sandbox_id: &str,
+    operation: Operation,
+    error: &dyn std::fmt::Display,
+) {
+    warn!(
+        target: moatless_access::DECISION_LOG,
+        gate,
+        sandbox_id,
+        ?operation,
+        verdict = "refuse",
+        enforced = false,
+        %error,
+        "Task access decision: the sandbox's Task access could not be read"
+    );
+}
+
 /// Writes the decision-log line for `operation` at `place` by the Sandbox
 /// `sandbox_id`, whose access is `access`. Refuses nothing, like
 /// [`SandboxAccesses::log`]; `detail` names more of the place.
@@ -225,7 +242,7 @@ pub(crate) fn log_at(
 #[async_trait]
 impl SandboxAccessReader for SandboxAccesses {
     async fn access(&self, sandbox_id: &str) -> Result<TaskAccess, SandboxAccessError> {
-        if let Some(access) = self.stored(sandbox_id).await {
+        if let Some(access) = self.stored(sandbox_id).await? {
             return Ok(access);
         }
         let workspace_id = self.workspace(sandbox_id).await?;

@@ -1,7 +1,7 @@
-# fail: at '/accessPolicies/policies/member/audience': additional properties 'raed' not allowed
+# fail: at '/accessPolicies/policies/member/delegate': additional properties 'dpeth' not allowed
 accessPolicies:
   policies:
-    member: {audience: {raed: team}}
+    member: {delegate: {dpeth: 2}}
 auth:
   users:
     - {identity: "github|1", policy: member}

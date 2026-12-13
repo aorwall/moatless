@@ -8,22 +8,12 @@ use serde_json::Value as Json;
 /// One lever, named by the key path a policy sets it with.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum LeverKey {
-    AudienceRead,
-    AudienceDrive,
     Profiles,
     Capabilities,
     Secrets,
-    ArtifactVisibility,
     FeedbackRead,
-    Memory,
     DelegateDepth,
     DelegateChildren,
-    TurnMinutes,
-    SpendUsd,
-    Cpu,
-    MemoryBytes,
-    Storage,
-    Sandboxes,
     Linear,
     Slack,
     TrustedSenders,
@@ -31,7 +21,6 @@ pub enum LeverKey {
 }
 
 const FLAG: &[&str] = &["false", "true"];
-const SCOPES: &[&str] = &["task", "loop"];
 /// The credentials a `credentials` lever names a task may write.
 pub(crate) const BOT_PROVIDER_TOKENS: &str = "botProviderTokens";
 /// `secrets`' scopes, in the precedence a key is resolved by.
@@ -45,25 +34,12 @@ enum Kind {
     /// A set of names, closed to `Some` members; two settings meet at the
     /// intersection.
     Set(Option<&'static [&'static str]>),
-    /// A number in `Unit`; two settings meet at the smaller.
-    Limit(Unit),
+    /// A count; two settings meet at the smaller.
+    Limit,
     /// A set of names or `any`, or [`Value::Unset`] when no policy sets it:
     /// the only kind an unmentioning closed policy leaves open, since the
     /// task's profile decides it.
     Places,
-}
-
-/// What a [`Kind::Limit`] counts, and how a policy writes it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Unit {
-    Count,
-    Minutes,
-    /// `spendUsd`, kept in cents so a value compares exactly.
-    Cents,
-    /// `cpu`, a Kubernetes quantity such as `4` or `500m`.
-    Millicores,
-    /// `memory` and `storage`, a Kubernetes quantity such as `16Gi`.
-    Bytes,
 }
 
 struct Def {
@@ -77,23 +53,13 @@ const fn def(path: &'static str, kind: Kind) -> Def {
 
 /// Every lever, in the order `explain` lists them and [`Levers`] stores them,
 /// which is declaration order.
-const KEYS: [LeverKey; 20] = [
-    LeverKey::AudienceRead,
-    LeverKey::AudienceDrive,
+const KEYS: [LeverKey; 10] = [
     LeverKey::Profiles,
     LeverKey::Capabilities,
     LeverKey::Secrets,
-    LeverKey::ArtifactVisibility,
     LeverKey::FeedbackRead,
-    LeverKey::Memory,
     LeverKey::DelegateDepth,
     LeverKey::DelegateChildren,
-    LeverKey::TurnMinutes,
-    LeverKey::SpendUsd,
-    LeverKey::Cpu,
-    LeverKey::MemoryBytes,
-    LeverKey::Storage,
-    LeverKey::Sandboxes,
     LeverKey::Linear,
     LeverKey::Slack,
     LeverKey::TrustedSenders,
@@ -106,7 +72,7 @@ impl LeverKey {
         KEYS.into_iter()
     }
 
-    /// The key path a policy sets this lever with, such as `budget.cpu`.
+    /// The key path a policy sets this lever with, such as `delegate.depth`.
     pub fn path(self) -> &'static str {
         self.def().path
     }
@@ -123,10 +89,7 @@ impl LeverKey {
 
     /// `access_policies` in the chart's `values.schema.json` mirrors these.
     fn def(self) -> Def {
-        const OWNER_TEAM: Kind = Kind::Level(&["owner", "team"]);
         match self {
-            LeverKey::AudienceRead => def("audience.read", OWNER_TEAM),
-            LeverKey::AudienceDrive => def("audience.drive", OWNER_TEAM),
             LeverKey::Profiles => def("profiles", Kind::Set(None)),
             LeverKey::Capabilities => def(
                 "sourceControl.capabilities",
@@ -140,20 +103,9 @@ impl LeverKey {
                 ])),
             ),
             LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
-            LeverKey::ArtifactVisibility => def(
-                "artifacts.visibility",
-                Kind::Level(&["none", "private", "team"]),
-            ),
             LeverKey::FeedbackRead => def("feedback.read", Kind::Level(FLAG)),
-            LeverKey::Memory => def("memory", Kind::Set(Some(SCOPES))),
-            LeverKey::DelegateDepth => def("delegate.depth", Kind::Limit(Unit::Count)),
-            LeverKey::DelegateChildren => def("delegate.children", Kind::Limit(Unit::Count)),
-            LeverKey::TurnMinutes => def("budget.turnMinutes", Kind::Limit(Unit::Minutes)),
-            LeverKey::SpendUsd => def("budget.spendUsd", Kind::Limit(Unit::Cents)),
-            LeverKey::Cpu => def("budget.cpu", Kind::Limit(Unit::Millicores)),
-            LeverKey::MemoryBytes => def("budget.memory", Kind::Limit(Unit::Bytes)),
-            LeverKey::Storage => def("budget.storage", Kind::Limit(Unit::Bytes)),
-            LeverKey::Sandboxes => def("budget.sandboxes", Kind::Limit(Unit::Count)),
+            LeverKey::DelegateDepth => def("delegate.depth", Kind::Limit),
+            LeverKey::DelegateChildren => def("delegate.children", Kind::Limit),
             LeverKey::Linear => def("linear", Kind::Places),
             LeverKey::Slack => def("slack", Kind::Places),
             LeverKey::TrustedSenders => def("trustedSenders", Kind::Places),
@@ -210,7 +162,7 @@ impl Value {
         match key.kind() {
             Kind::Level(_) => Value::Level(0),
             Kind::Set(_) | Kind::Places => Value::Set(Names::Only(BTreeSet::new())),
-            Kind::Limit(_) => Value::Limit(Some(0)),
+            Kind::Limit => Value::Limit(Some(0)),
         }
     }
 
@@ -228,7 +180,7 @@ impl Value {
         match key.kind() {
             Kind::Level(names) => Value::Level(u8::try_from(names.len() - 1).unwrap_or(0)),
             Kind::Set(_) => Value::Set(Names::Any),
-            Kind::Limit(_) => Value::Limit(None),
+            Kind::Limit => Value::Limit(None),
             Kind::Places => Value::Unset,
         }
     }
@@ -288,7 +240,10 @@ impl Value {
                 }
                 Ok(Value::Set(Names::Only(names)))
             }
-            Kind::Limit(unit) => parse_limit(unit, json).map(|n| Value::Limit(Some(n))),
+            Kind::Limit => json
+                .as_u64()
+                .map(|n| Value::Limit(Some(n)))
+                .ok_or_else(|| "is not a non-negative number".to_string()),
         }
     }
 
@@ -311,7 +266,7 @@ impl Value {
             (Value::Set(Names::Any), _) => "any".to_string(),
             (Value::Set(Names::Only(names)), _) => list(names),
             (Value::Limit(None), _) => "unlimited".to_string(),
-            (Value::Limit(Some(n)), Kind::Limit(unit)) => show_limit(unit, *n),
+            (Value::Limit(Some(n)), Kind::Limit) => n.to_string(),
             _ => "?".to_string(),
         }
     }
@@ -325,79 +280,21 @@ impl Value {
     }
 }
 
-fn parse_limit(unit: Unit, json: &Json) -> Result<u64, String> {
-    let non_negative = "is not a non-negative number".to_string();
-    match (unit, json) {
-        (Unit::Cents, Json::Number(n)) => n
-            .as_f64()
-            .filter(|v| *v >= 0.0 && v.is_finite())
-            .map(|v| (v * 100.0).round())
-            .and_then(|v| format!("{v:.0}").parse().ok())
-            .ok_or(non_negative),
-        (Unit::Millicores | Unit::Bytes, Json::Number(n)) => n
-            .as_u64()
-            .and_then(|v| {
-                if unit == Unit::Millicores {
-                    v.checked_mul(1000)
-                } else {
-                    Some(v)
-                }
-            })
-            .ok_or(non_negative),
-        (Unit::Millicores | Unit::Bytes, Json::String(s)) => {
-            quantity(unit, s).ok_or_else(|| format!("`{s}` is not a quantity"))
-        }
-        (_, Json::Number(n)) => n.as_u64().ok_or(non_negative),
-        _ => Err(non_negative),
-    }
-}
-
-const BINARY: &[(&str, u64)] = &[
-    ("Ki", 1 << 10),
-    ("Mi", 1 << 20),
-    ("Gi", 1 << 30),
-    ("Ti", 1 << 40),
+/// Paths of levers removed unread, which a value stored before then still
+/// names. Read past rather than stripped by a migration: every stored access
+/// names them, and the backfill rewrites each one without them in pages.
+const UNREAD_PATHS: [&str; 10] = [
+    "audience.read",
+    "audience.drive",
+    "artifacts.visibility",
+    "memory",
+    "budget.turnMinutes",
+    "budget.spendUsd",
+    "budget.cpu",
+    "budget.memory",
+    "budget.storage",
+    "budget.sandboxes",
 ];
-
-/// A Kubernetes quantity in millicores or bytes. Only the suffixes a
-/// Workspace's `resources` uses: `m` for CPU, `Ki` to `Ti` and `k` to `T`.
-fn quantity(unit: Unit, raw: &str) -> Option<u64> {
-    let raw = raw.trim();
-    if unit == Unit::Millicores {
-        if let Some(milli) = raw.strip_suffix('m') {
-            return milli.parse().ok();
-        }
-        return raw.parse::<u64>().ok().and_then(|c| c.checked_mul(1000));
-    }
-    let decimal: &[(&str, u64)] = &[
-        ("k", 1_000),
-        ("M", 1_000_000),
-        ("G", 1_000_000_000),
-        ("T", 1_000_000_000_000),
-    ];
-    for (suffix, factor) in BINARY.iter().chain(decimal) {
-        if let Some(n) = raw.strip_suffix(suffix) {
-            return n.parse::<u64>().ok().and_then(|n| n.checked_mul(*factor));
-        }
-    }
-    raw.parse().ok()
-}
-
-fn show_limit(unit: Unit, n: u64) -> String {
-    match unit {
-        Unit::Count => n.to_string(),
-        Unit::Minutes => format!("{n} min"),
-        Unit::Cents if n.is_multiple_of(100) => format!("${}", n / 100),
-        Unit::Cents => format!("${}.{:02}", n / 100, n % 100),
-        Unit::Millicores if n.is_multiple_of(1000) => (n / 1000).to_string(),
-        Unit::Millicores => format!("{n}m"),
-        Unit::Bytes => BINARY
-            .iter()
-            .rev()
-            .find(|(_, f)| n >= *f && n.is_multiple_of(*f))
-            .map_or_else(|| n.to_string(), |(s, f)| format!("{}{s}", n / f)),
-    }
-}
 
 /// A setting for every lever.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -451,6 +348,9 @@ impl Levers {
         };
         let mut levers = Levers::narrowest();
         for (path, value) in map {
+            if UNREAD_PATHS.contains(&path.as_str()) {
+                continue;
+            }
             let key = LeverKey::at(path).ok_or_else(|| format!("`{path}` is not a lever"))?;
             let value = unstored(key, value).map_err(|e| format!("`{path}` {e}"))?;
             levers.set(key, value);
@@ -489,8 +389,8 @@ fn unstored(key: LeverKey, json: &Json) -> Result<Value, String> {
         (Kind::Set(_) | Kind::Places, Json::Array(items)) => {
             Ok(Value::Set(Names::Only(set(items)?)))
         }
-        (Kind::Limit(_), Json::Null) => Ok(Value::Limit(None)),
-        (Kind::Limit(_), Json::Number(n)) => n
+        (Kind::Limit, Json::Null) => Ok(Value::Limit(None)),
+        (Kind::Limit, Json::Number(n)) => n
             .as_u64()
             .map(|n| Value::Limit(Some(n)))
             .ok_or("is not a count".to_string()),
@@ -521,10 +421,10 @@ mod tests {
 
     #[test]
     fn a_level_meets_at_the_lower_and_a_set_at_the_intersection() {
-        let owner = parse(LeverKey::AudienceRead, json!("owner"));
-        let team = parse(LeverKey::AudienceRead, json!("team"));
-        assert_eq!(team.meet(&owner), owner);
-        assert_eq!(Value::widest(LeverKey::AudienceRead), team);
+        let off = parse(LeverKey::FeedbackRead, json!(false));
+        let on = parse(LeverKey::FeedbackRead, json!(true));
+        assert_eq!(on.meet(&off), off);
+        assert_eq!(Value::widest(LeverKey::FeedbackRead), on);
         let a = parse(LeverKey::Profiles, json!(["grafana", "auth"]));
         let b = parse(LeverKey::Profiles, json!(["grafana"]));
         assert_eq!(a.meet(&b), b);
@@ -533,28 +433,24 @@ mod tests {
 
     #[test]
     fn a_limit_meets_at_the_smaller_and_no_limit_is_the_widest() {
-        let a = parse(LeverKey::MemoryBytes, json!("16Gi"));
-        let b = parse(LeverKey::MemoryBytes, json!("24Gi"));
+        let a = parse(LeverKey::DelegateChildren, json!(2));
+        let b = parse(LeverKey::DelegateChildren, json!(5));
         assert_eq!(a.meet(&b), a);
-        assert_eq!(Value::widest(LeverKey::MemoryBytes).meet(&b), b);
-        assert_eq!(a.display(LeverKey::MemoryBytes), "16Gi");
-        let cpu = parse(LeverKey::Cpu, json!("500m"));
-        assert_eq!(cpu.meet(&parse(LeverKey::Cpu, json!("4"))), cpu);
-        assert_eq!(cpu.display(LeverKey::Cpu), "500m");
-        let spend = parse(LeverKey::SpendUsd, json!(12.5));
-        assert_eq!(spend.display(LeverKey::SpendUsd), "$12.50");
+        assert_eq!(Value::widest(LeverKey::DelegateChildren).meet(&b), b);
+        assert_eq!(a.display(LeverKey::DelegateChildren), "2");
+        assert_eq!(
+            Value::widest(LeverKey::DelegateChildren).display(LeverKey::DelegateChildren),
+            "unlimited"
+        );
     }
 
     /// Settings of every kind, to check the meet's laws on.
     fn samples(key: LeverKey) -> Vec<Value> {
         let raws: Vec<Json> = match key {
             LeverKey::Profiles => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
-            LeverKey::Memory => vec![json!([]), json!(["task"]), json!(["task", "loop"])],
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
-            LeverKey::AudienceRead => vec![json!("owner"), json!("team")],
             LeverKey::FeedbackRead => vec![json!(false), json!(true)],
             LeverKey::Credentials => vec![json!([]), json!(["botProviderTokens"])],
-            LeverKey::Cpu => vec![json!("500m"), json!("4")],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
             LeverKey::Linear | LeverKey::Slack | LeverKey::TrustedSenders => {
                 vec![json!([]), json!(["OP"]), json!(["OP", "SP"]), json!("any")]
@@ -633,27 +529,16 @@ mod tests {
     #[test]
     fn a_value_outside_a_levers_names_is_refused() {
         assert!(Value::parse(LeverKey::Secrets, &json!("plain")).is_err());
-        assert!(Value::parse(LeverKey::AudienceRead, &json!("driver")).is_err());
-        assert!(Value::parse(LeverKey::Memory, &json!(["team"])).is_err());
+        assert!(Value::parse(LeverKey::FeedbackRead, &json!("maybe")).is_err());
+        assert!(Value::parse(LeverKey::Credentials, &json!(["team"])).is_err());
         assert!(Value::parse(LeverKey::DelegateDepth, &json!(-1)).is_err());
-        assert!(Value::parse(LeverKey::Cpu, &json!("four")).is_err());
+        assert!(Value::parse(LeverKey::DelegateDepth, &json!("4")).is_err());
     }
 
     #[test]
     fn a_stored_secrets_word_does_not_read() {
         for word in ["none", "network"] {
             assert!(unstored(LeverKey::Secrets, &json!(word)).is_err(), "{word}");
-        }
-    }
-
-    #[test]
-    fn a_quantity_too_large_for_its_unit_is_refused_rather_than_wrapped() {
-        for (key, raw) in [
-            (LeverKey::MemoryBytes, json!("99999999999Ti")),
-            (LeverKey::Cpu, json!("18446744073709552")),
-            (LeverKey::Cpu, json!(18_446_744_073_709_552_u64)),
-        ] {
-            assert!(Value::parse(key, &raw).is_err(), "{raw}");
         }
     }
 
@@ -666,9 +551,12 @@ mod tests {
             LeverKey::Profiles,
             parse(LeverKey::Profiles, json!(["grafana"])),
         );
-        levers.set(LeverKey::Cpu, parse(LeverKey::Cpu, json!("500m")));
+        levers.set(
+            LeverKey::DelegateDepth,
+            parse(LeverKey::DelegateDepth, json!(3)),
+        );
         let stored = levers.to_stored();
-        assert_eq!(stored["budget.cpu"], json!(500));
+        assert_eq!(stored["delegate.depth"], json!(3));
         assert_eq!(stored["profiles"], json!(["grafana"]));
         assert_eq!(Levers::from_stored(&stored), Ok(levers));
         let narrowest = Levers::from_stored(&json!({})).expect("empty map");
@@ -681,5 +569,15 @@ mod tests {
         assert_eq!(refused, Err("`tasks.read` is not a lever".to_string()));
         let refused = Levers::from_stored(&json!({"services": ["grafana"]}));
         assert_eq!(refused, Err("`services` is not a lever".to_string()));
+    }
+
+    #[test]
+    fn a_stored_lever_removed_unread_is_read_past_and_no_policy_names_it() {
+        let mut stored = Levers::narrowest().to_stored();
+        for path in UNREAD_PATHS {
+            stored[path] = json!("team");
+            assert_eq!(LeverKey::at(path), None, "{path}");
+        }
+        assert_eq!(Levers::from_stored(&stored), Ok(Levers::narrowest()));
     }
 }

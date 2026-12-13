@@ -73,6 +73,47 @@ pub struct AccessPolicies {
     bots: Option<String>,
     loop_default: Option<String>,
     service_accounts: BTreeMap<String, ServiceAccount>,
+    config_hash: String,
+}
+
+/// Raise when `moatless_access::compile`, or how the host feeds it, changes
+/// what one config compiles to: every stored Task access then recompiles.
+const COMPILE_VERSION: u32 = 1;
+
+/// The env vars a Task's access compiles from, besides the database.
+const COMPILED_FROM: [&str; 6] = [
+    "ACCESS_POLICIES_JSON",
+    "SANDBOX_PROFILES",
+    "SANDBOX_ROLE_DEFAULTS",
+    "DECLARED_WORKSPACES_JSON",
+    "WORKSPACE_DEFAULTS_JSON",
+    "DECLARED_USERS_JSON",
+];
+
+/// A digest of [`COMPILED_FROM`]'s raw values as `env` reads them, and of
+/// [`COMPILE_VERSION`]: see [`AccessPolicies::config_hash`].
+pub fn config_hash(env: impl Fn(&str) -> Option<String>) -> String {
+    use sha2::{Digest, Sha256};
+    use std::fmt::Write as _;
+    let mut hasher = Sha256::new();
+    hasher.update(COMPILE_VERSION.to_be_bytes());
+    for key in COMPILED_FROM {
+        hasher.update(key.as_bytes());
+        match env(key) {
+            Some(value) => {
+                hasher.update([1]);
+                hasher.update(u64::try_from(value.len()).unwrap_or(u64::MAX).to_be_bytes());
+                hasher.update(value.as_bytes());
+            }
+            None => hasher.update([0]),
+        }
+    }
+    hasher.finalize()[..8]
+        .iter()
+        .fold(String::new(), |mut hex, byte| {
+            let _ = write!(hex, "{byte:02x}");
+            hex
+        })
 }
 
 /// A deployment that declares nothing: the role and default-Workspace
@@ -88,6 +129,7 @@ impl Default for AccessPolicies {
             bots: None,
             loop_default: None,
             service_accounts: BTreeMap::new(),
+            config_hash: config_hash(|_| None),
         }
     }
 }
@@ -164,6 +206,7 @@ impl AccessPolicies {
             bots,
             loop_default,
             service_accounts,
+            config_hash: config_hash(|_| None),
         };
         this.check_users(users)?;
         this.check_workspaces(workspaces)?;
@@ -300,6 +343,31 @@ impl AccessPolicies {
     /// True iff Helm declares `accessPolicies`.
     pub fn declared(&self) -> bool {
         self.declared
+    }
+
+    /// The [`config_hash`] of the env these policies were loaded beside; a
+    /// stored Task access under another one is compiled again.
+    pub fn config_hash(&self) -> &str {
+        &self.config_hash
+    }
+
+    /// These policies, loaded from an env whose [`config_hash`] is `hash`.
+    #[must_use]
+    pub fn with_config_hash(mut self, hash: String) -> Self {
+        self.config_hash = hash;
+        self
+    }
+
+    /// Why a `LOOP.md`'s `policy` is unusable: an account rule, as on
+    /// `auth.users`, then [`Self::check_placed`].
+    pub fn check_loop_policy(&self, name: &str, named_by: &str) -> Result<(), String> {
+        if self.declared && name.starts_with(COMPATIBILITY_PREFIX) {
+            return Err(format!(
+                "{named_by} names `{name}`, a generated policy only a deployment that \
+                 declares no accessPolicies takes"
+            ));
+        }
+        self.check_placed(name, named_by)
     }
 
     pub fn service_accounts(&self) -> &BTreeMap<String, ServiceAccount> {

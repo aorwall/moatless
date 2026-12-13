@@ -426,7 +426,7 @@ impl Ports {
             self.transcript.clone(),
         );
         let sandbox_access = accesses
-            .gated()
+            .gated(config.access_policies.declared())
             .map(|accesses| accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>);
         moatless_identity::auth::Authentication::build(
             config,

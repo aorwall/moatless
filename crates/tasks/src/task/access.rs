@@ -2,7 +2,8 @@
 //!
 //! `TaskCreationService::create` compiles it through [`AccessCompiler`],
 //! [`TaskAccesses::backfill`] again for each open Task at every backend
-//! start, and the gates read it back through [`TaskAccesses`].
+//! start, and the gates read it back through [`TaskAccesses`]. Each stored
+//! value carries the [`AccessCompiler::config_hash`] it was compiled under.
 
 use async_trait::async_trait;
 use moatless_access::TaskAccess;
@@ -19,7 +20,9 @@ pub struct AccessSubject {
     pub owner_user_id: Option<String>,
     pub run_as_user_id: Option<String>,
     pub loop_id: Option<String>,
-    /// The `created_by` parent, whose stored access this Task's meets.
+    /// The Task whose stored access this Task's meets: the one creation
+    /// stored in `tasks.access_parent_task_id`, else the first `created_by`
+    /// parent, else the fork source.
     pub parent_task_id: Option<String>,
     pub public: bool,
 }
@@ -48,6 +51,42 @@ pub enum AccessCompileError {
 #[async_trait]
 pub trait AccessCompiler: Send + Sync {
     async fn compile(&self, subject: &AccessSubject) -> Result<Compiled, AccessCompileError>;
+
+    /// A digest of the config every [`Self::compile`] reads: a stored access
+    /// under another digest is compiled again on its next read.
+    fn config_hash(&self) -> &str;
+}
+
+/// A new Task's compiled access, as `TaskDao::insert_task` stores it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NewAccess {
+    pub access: TaskAccess,
+    /// The [`AccessCompiler::config_hash`] it was compiled under.
+    pub config_hash: String,
+    /// [`AccessSubject::parent_task_id`] as creation named it.
+    pub parent_task_id: Option<String>,
+}
+
+/// The top-level key of the stored value naming its config hash;
+/// [`TaskAccess::from_stored`] reads past it.
+const CONFIG_HASH_KEY: &str = "configHash";
+
+/// `access` as `tasks.access` stores it, compiled under `config_hash`.
+pub(crate) fn stored_form(access: &TaskAccess, config_hash: &str) -> serde_json::Value {
+    let mut json = access.to_stored();
+    if let serde_json::Value::Object(map) = &mut json {
+        map.insert(CONFIG_HASH_KEY.to_string(), config_hash.into());
+    }
+    json
+}
+
+/// Whether `stored` reads and was compiled under `config_hash`.
+fn current(stored: &serde_json::Value, config_hash: &str) -> bool {
+    stored
+        .get(CONFIG_HASH_KEY)
+        .and_then(serde_json::Value::as_str)
+        == Some(config_hash)
+        && TaskAccess::from_stored(stored).is_ok()
 }
 
 /// What one [`TaskAccesses::backfill`] run wrote, counted in Tasks.
@@ -55,8 +94,8 @@ pub trait AccessCompiler: Send + Sync {
 pub struct Backfilled {
     /// Compiled where none was stored.
     pub stored: usize,
-    /// Compiled to a value other than the stored one, or one that did not
-    /// read.
+    /// Compiled to a value other than the stored one, one that did not read,
+    /// or one stored under another config hash.
     pub changed: usize,
     /// Open Tasks refused now, whose stored access was cleared to NULL.
     pub cleared: usize,
@@ -98,26 +137,26 @@ impl TaskAccesses {
         let stored = dao::of_task(&self.pool, task_id)
             .await
             .map_err(|e| StoreError::with_source("task access", e))?;
-        Ok(match stored {
-            None => Stored::Uncompiled,
-            Some(json) => match TaskAccess::from_stored(&json) {
-                Ok(access) => Stored::Compiled(Box::new(access)),
-                Err(e) => Stored::Unreadable(e),
-            },
-        })
+        Ok(read_stored(stored))
     }
 
-    /// [`Self::stored`], compiling a value that does not read again through
-    /// `compiler` first, as [`Self::backfill`] does: a Task an older replica
-    /// wrote after this one's backfill, during a rollout, reads on first use.
+    /// [`Self::stored`], first compiling again through `compiler` a value
+    /// that does not read or was stored under another config hash, as
+    /// [`Self::backfill`] does: a Task an older replica wrote during a
+    /// rollout, or one reopened since the last start, reads on first use.
     pub async fn stored_compiling(
         &self,
         task_id: &str,
         compiler: &dyn AccessCompiler,
     ) -> Result<Stored, StoreError> {
-        let stored = self.stored(task_id).await?;
-        if !matches!(stored, Stored::Unreadable(_)) {
-            return Ok(stored);
+        let stored = dao::of_task(&self.pool, task_id)
+            .await
+            .map_err(|e| StoreError::with_source("task access", e))?;
+        if stored
+            .as_ref()
+            .is_none_or(|json| current(json, compiler.config_hash()))
+        {
+            return Ok(read_stored(stored));
         }
         let subject = dao::subject(&self.pool, task_id)
             .await
@@ -138,7 +177,8 @@ impl TaskAccesses {
     }
 
     /// Compile every open Task's access again, and each closed one's that
-    /// is NULL or does not read; `None` when another replica holds the lock.
+    /// is NULL, does not read or was stored under another config hash;
+    /// `None` when another replica holds the lock.
     ///
     /// Open Tasks go first, each status oldest first so a parent compiles
     /// before its children; a closed one can still be a parent.
@@ -204,11 +244,11 @@ impl TaskAccesses {
             };
             after = Some((last.created_at.clone(), last.task_id.clone()));
             for row in rows {
-                let readable = row
+                let fresh = row
                     .access
                     .as_ref()
-                    .is_some_and(|json| TaskAccess::from_stored(json).is_ok());
-                if !(closed && readable) {
+                    .is_some_and(|json| current(json, compiler.config_hash()));
+                if !(closed && fresh) {
                     self.recompile(compiler, row, done).await?;
                 }
             }
@@ -231,14 +271,10 @@ impl TaskAccesses {
         let task_id = &subject.task_id;
         match compiler.compile(&subject).await {
             Ok(compiled) => {
-                let unchanged = current
-                    .as_ref()
-                    .and_then(|json| TaskAccess::from_stored(json).ok())
-                    .is_some_and(|stored| stored == compiled.access);
-                if unchanged {
+                let access = stored_form(&compiled.access, compiler.config_hash());
+                if current.as_ref() == Some(&access) {
                     return Ok(());
                 }
-                let access = compiled.access.to_stored();
                 if dao::replace_access(&self.pool, task_id, current.as_ref(), Some(&access))
                     .await
                     .map_err(store)?
@@ -302,6 +338,16 @@ pub enum Stored {
     Uncompiled,
     /// A value [`TaskAccess::from_stored`] refuses, with its reason.
     Unreadable(String),
+}
+
+fn read_stored(stored: Option<serde_json::Value>) -> Stored {
+    match stored {
+        None => Stored::Uncompiled,
+        Some(json) => match TaskAccess::from_stored(&json) {
+            Ok(access) => Stored::Compiled(Box::new(access)),
+            Err(e) => Stored::Unreadable(e),
+        },
+    }
 }
 
 /// The access a `tasks.access` read gives, as [`TaskAccesses::of_task`]

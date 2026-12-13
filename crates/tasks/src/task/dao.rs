@@ -66,7 +66,7 @@ pub(crate) trait TaskDao: Send + Sync {
         &self,
         row: &Task,
         placement: &SandboxPlacement,
-        access: Option<moatless_access::TaskAccess>,
+        access: Option<super::access::NewAccess>,
     ) -> Result<(), sqlx::Error>;
     /// Undo an `insert_task` whose creation then failed: removes the
     /// just-created Task and its rows, never the Sandbox row — it belongs to
@@ -383,7 +383,7 @@ impl TaskDao for PgTaskDao {
         &self,
         row: &Task,
         placement: &SandboxPlacement,
-        access: Option<moatless_access::TaskAccess>,
+        access: Option<super::access::NewAccess>,
     ) -> Result<(), sqlx::Error> {
         // The column is nullable for rows written before workspaces existed, so
         // the invariant is enforced here rather than by the schema.

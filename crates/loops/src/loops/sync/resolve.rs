@@ -83,12 +83,13 @@ fn declared_memory_preload(fm: &LoopFrontmatter) -> Result<Vec<String>, String> 
 }
 
 /// Why the policy a Loop declaration's `policy` gives is unusable: the
-/// deployment defines none by that name, or it mixes Sealed and Trusted
-/// profiles. The Loop still syncs with that name stored, so its Tasks are
-/// refused at compile rather than keep a policy it no longer names.
+/// deployment defines none by that name, it is a `compatibility:` one once
+/// `accessPolicies` is declared, or it mixes Sealed and Trusted profiles. The
+/// Loop still syncs with that name stored, so its Tasks are refused at
+/// compile rather than keep a policy it no longer names.
 pub(super) fn unusable_policy(fm: &LoopFrontmatter, policies: &AccessPolicies) -> Option<String> {
     let policy = fm.policy.as_ref()?;
-    policies.check_placed(policy, "LOOP.md `policy`").err()
+    policies.check_loop_policy(policy, "LOOP.md `policy`").err()
 }
 
 /// `in` is required exactly when `via` is not the Loop's `on`: the triggering

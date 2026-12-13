@@ -134,7 +134,7 @@ fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
     assert_eq!(profiles.value, "prod-observability");
     let read = rows
         .iter()
-        .find(|r| r.lever == "audience.read")
+        .find(|r| r.lever == "feedback.read")
         .expect("row");
     assert_eq!(read.source, "unset: unrestricted");
 }
@@ -142,7 +142,7 @@ fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
 #[test]
 fn declaring_access_policies_requires_every_user_to_name_one() {
     let values = values();
-    let access = json!({"policies": {"member": {"memory": ["task"]}}}).to_string();
+    let access = json!({"policies": {"member": {"secrets": ["task"]}}}).to_string();
     let err = load_with(&values, Some(&access)).expect_err("users name no policy");
     assert!(err.contains("names no policy"), "{err}");
 
@@ -215,7 +215,7 @@ fn a_policy_a_workspace_names_does_not_mix_sealed_and_trusted_profiles() {
 
 #[test]
 fn a_workspace_policy_is_a_name_and_never_an_inline_body() {
-    let workspaces = json!([{"key": "api", "repositories": [], "policy": {"memory": []}}]);
+    let workspaces = json!([{"key": "api", "repositories": [], "policy": {"secrets": []}}]);
     let err = crate::declared_workspaces::parse(Some(workspaces.to_string()), None)
         .expect_err("an inline body is refused")
         .to_string();
@@ -290,7 +290,7 @@ fn once_declared_an_account_takes_only_a_declared_policy_and_without_one_is_refu
         user.policy = Some("member".into());
     }
     let access = |extra: Json| {
-        let mut access = json!({"policies": {"member": {"memory": ["task"]}}});
+        let mut access = json!({"policies": {"member": {"secrets": ["task"]}}});
         if let (Json::Object(a), Json::Object(e)) = (&mut access, extra) {
             a.extend(e);
         }
@@ -450,9 +450,7 @@ fn a_mixing_loop_default_meets_a_task_in_its_workspaces_family() {
     declared["policies"]["unattended"]["slack"] = json!("any");
     declared["policies"]["unattended-prod"] = json!({
         "profiles": ["prod-observability"],
-        "memory": ["task", "loop"],
         "delegate": {"depth": 0},
-        "budget": {"turnMinutes": 30, "spendUsd": 10},
         "linear": ["INC", "OP", "SP"],
         "slack": ["agentops", "alerts-critical", "alerts-major", "alerts-minor", "infosec"],
     });

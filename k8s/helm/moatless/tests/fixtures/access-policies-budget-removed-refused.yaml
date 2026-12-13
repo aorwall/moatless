@@ -1,7 +1,7 @@
-# fail: /accessPolicies/policies/member/budget/cpu
+# fail: additional properties 'budget' not allowed
 accessPolicies:
   policies:
-    member: {budget: {cpu: 0.5}}
+    member: {budget: {cpu: "4"}}
 auth:
   users:
     - {identity: "github|1", policy: member}

@@ -574,9 +574,9 @@ workspaceDefaults: {}
 # Access policies: what a Task may do, lever by lever. A Task's access will be
 # the meet of the ceiling, its Workspace's policy, its owner's and run-as
 # user's, and its Loop's; nothing enforces it yet. `policies` maps a name
-# (lowercase letters, digits, `-`) to its levers under thirteen keys:
-# profiles, audience, sourceControl, secrets, linear, slack, trustedSenders,
-# artifacts, feedback, memory, credentials, delegate and budget.
+# (lowercase letters, digits, `-`) to its levers under nine keys:
+# profiles, sourceControl, secrets, linear, slack, trustedSenders, feedback,
+# credentials and delegate.
 # `credentials: [botProviderTokens]` is enforced: only a Task every policy of
 # which lists it may set a bot's provider token, and only for an admin owner.
 # Policies are flat, and a
@@ -615,7 +615,7 @@ workspaceDefaults: {}
 #   loopDefault: loop-ops
 #   bots: member
 #   policies:
-#     member: {profiles: [nonprod], audience: {read: team, drive: owner}}
+#     member: {profiles: [nonprod], delegate: {depth: 2, children: 5}}
 accessPolicies: {}
 
 # ServiceAccounts a profile's zone may call the API server as, each with the

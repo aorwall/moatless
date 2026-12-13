@@ -353,18 +353,14 @@ mod tests {
 
     #[test]
     fn an_unmentioned_lever_is_at_its_narrowest_and_names_no_policy() {
-        let policies = load(json!({"member": {"audience": {"read": "team"}}})).expect("loads");
+        let policies = load(json!({"member": {"feedback": {"read": true}}})).expect("loads");
         assert_eq!(
-            row(&policies, "member", "audience.read"),
-            ("team".into(), "member".into())
+            row(&policies, "member", "feedback.read"),
+            ("true".into(), "member".into())
         );
         assert_eq!(
-            row(&policies, "member", "audience.drive"),
-            ("owner".into(), "unset: narrowest".into())
-        );
-        assert_eq!(
-            row(&policies, "member", "budget.turnMinutes"),
-            ("0 min".into(), "unset: narrowest".into())
+            row(&policies, "member", "delegate.depth"),
+            ("0".into(), "unset: narrowest".into())
         );
     }
 
@@ -431,8 +427,8 @@ mod tests {
         let policies = Policies::new(Declared::default(), compat, known()).expect("loads");
         let name = format!("{COMPATIBILITY_PREFIX}workspace:obs");
         assert_eq!(
-            row(&policies, &name, "audience.read"),
-            ("team".into(), "unset: unrestricted".into())
+            row(&policies, &name, "feedback.read"),
+            ("true".into(), "unset: unrestricted".into())
         );
         assert_eq!(
             row(&policies, &name, "credentials"),
@@ -557,7 +553,7 @@ mod tests {
         let rows = policies.ceiling().rows();
         let depth = rows.iter().find(|r| r.lever == "delegate.depth");
         assert_eq!(depth.map(|r| r.value.as_str()), Some("3"));
-        let read = rows.iter().find(|r| r.lever == "audience.read");
-        assert_eq!(read.map(|r| r.value.as_str()), Some("team"));
+        let read = rows.iter().find(|r| r.lever == "feedback.read");
+        assert_eq!(read.map(|r| r.value.as_str()), Some("true"));
     }
 }

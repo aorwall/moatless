@@ -233,7 +233,7 @@ impl AppState {
             ports.task_reader.clone(),
             transcript.clone(),
         )
-        .gated();
+        .gated(config.access_policies.declared());
         let source_control_policy = Arc::new(crate::source_control_policy::WorkspacePolicy::new(
             config.github_proxy_policy_mode,
             config.github_proxy_policy_defaults.clone(),

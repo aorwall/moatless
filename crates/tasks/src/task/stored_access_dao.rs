@@ -1,24 +1,28 @@
 //! The SQL behind each Task's stored Task access, `tasks.access`.
 
-use moatless_access::TaskAccess;
 use moatless_types::task::{TaskRelationType, TaskStatus};
 use sqlx::PgPool;
 
-/// Writes `access` to the Task `task_id` unless it has one. Only creation and
-/// [`super::access::TaskAccesses::backfill`] write the column: a gate trusts
-/// it as compiled from the Task's sources, which another writer could widen.
-/// `access-column-owner` admits `insert_task`, inside the Task's own
-/// transaction, as its caller.
+use super::access::{NewAccess, stored_form};
+
+/// Writes `access` and its parent to the Task `task_id` unless it has an
+/// access. Only creation and the backfill write the column: a gate trusts it
+/// as compiled from the Task's sources, which another writer could widen.
+/// `access-column-owner` admits `insert_task`, in the Task's own transaction.
 pub(crate) async fn store_access(
     db: impl sqlx::PgExecutor<'_>,
     task_id: &str,
-    access: &TaskAccess,
+    access: &NewAccess,
 ) -> Result<(), sqlx::Error> {
-    sqlx::query("UPDATE tasks SET access = $2 WHERE task_id = $1 AND access IS NULL")
-        .bind(task_id)
-        .bind(access.to_stored())
-        .execute(db)
-        .await?;
+    sqlx::query(
+        "UPDATE tasks SET access = $2, access_parent_task_id = $3
+          WHERE task_id = $1 AND access IS NULL",
+    )
+    .bind(task_id)
+    .bind(stored_form(&access.access, &access.config_hash))
+    .bind(&access.parent_task_id)
+    .execute(db)
+    .await?;
     Ok(())
 }
 
@@ -36,8 +40,8 @@ pub(super) async fn of_task(
     Ok(stored.flatten())
 }
 
-/// A Task the backfill compiles, with its `created_by` parent and the
-/// access it stores now.
+/// A Task the backfill compiles, with its access parent and the access it
+/// stores now.
 #[derive(sqlx::FromRow)]
 pub(super) struct Subject {
     pub(super) task_id: String,
@@ -52,20 +56,29 @@ pub(super) struct Subject {
     pub(super) access: Option<serde_json::Value>,
 }
 
-/// A [`Subject`]'s columns over `tasks t`, each with its first `created_by`
-/// parent. Binds `$1` and `$2` through [`bind_subject`].
+/// A [`Subject`]'s columns over `tasks t`, each with its access parent: the
+/// stored one, else, on a row from before `0310`, its first `created_by`
+/// parent, its fork source, or the founding Task of the Sandbox it joined.
+/// Binds `$1` to `$3` through [`bind_subject`].
 const SUBJECT: &str = "SELECT t.task_id, t.created_at, t.workspace_id,
                 COALESCE(t.owner_user_id, t.created_by) AS owner,
-                t.run_as_user_id, t.loop_id, t.visibility, p.to_task_id AS parent,
+                t.run_as_user_id, t.loop_id, t.visibility,
+                COALESCE(t.access_parent_task_id, p.to_task_id, f.to_task_id,
+                         NULLIF(t.sandbox_id, t.task_id)) AS parent,
                 t.status = $1 AS closed, t.access
            FROM tasks t
            LEFT JOIN LATERAL (
                 SELECT r.to_task_id FROM task_relations r
                  WHERE r.from_task_id = t.task_id AND r.relation_type = $2
                  ORDER BY r.created_at LIMIT 1
-           ) p ON true";
+           ) p ON true
+           LEFT JOIN LATERAL (
+                SELECT r.to_task_id FROM task_relations r
+                 WHERE r.from_task_id = t.task_id AND r.relation_type = $3
+                 ORDER BY r.created_at LIMIT 1
+           ) f ON true";
 
-/// Binds [`SUBJECT`]'s `$1` and `$2`, which a statement built on it leaves
+/// Binds [`SUBJECT`]'s `$1` to `$3`, which a statement built on it leaves
 /// to this rather than numbering its own parameters from `$1`.
 fn bind_subject<O>(
     query: sqlx::query::QueryAs<'_, sqlx::Postgres, O, sqlx::postgres::PgArguments>,
@@ -73,6 +86,7 @@ fn bind_subject<O>(
     query
         .bind(TaskStatus::Closed.as_str())
         .bind(TaskRelationType::CreatedBy.as_str())
+        .bind(TaskRelationType::ForkedFrom.as_str())
 }
 
 /// Up to `limit` Tasks with a Workspace, closed or not as `closed` says,
@@ -86,10 +100,10 @@ pub(super) async fn subjects_after(
 ) -> Result<Vec<Subject>, sqlx::Error> {
     let sql = format!(
         "{SUBJECT}
-          WHERE t.workspace_id IS NOT NULL AND (t.status = $1) = $3
-            AND ($4::text IS NULL OR (t.created_at, t.task_id) > ($4, $5))
+          WHERE t.workspace_id IS NOT NULL AND (t.status = $1) = $4
+            AND ($5::text IS NULL OR (t.created_at, t.task_id) > ($5, $6))
           ORDER BY t.created_at ASC, t.task_id ASC
-          LIMIT $6"
+          LIMIT $7"
     );
     let (created_at, task_id) = after.cloned().unzip();
     bind_subject(sqlx::query_as(sqlx::AssertSqlSafe(sql)))
@@ -103,7 +117,7 @@ pub(super) async fn subjects_after(
 
 /// The Task `task_id`, if it has a Workspace.
 pub(super) async fn subject(pool: &PgPool, task_id: &str) -> Result<Option<Subject>, sqlx::Error> {
-    let sql = format!("{SUBJECT} WHERE t.task_id = $3 AND t.workspace_id IS NOT NULL");
+    let sql = format!("{SUBJECT} WHERE t.task_id = $4 AND t.workspace_id IS NOT NULL");
     bind_subject(sqlx::query_as(sqlx::AssertSqlSafe(sql)))
         .bind(task_id)
         .fetch_optional(pool)

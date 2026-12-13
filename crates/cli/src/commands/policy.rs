@@ -70,13 +70,13 @@ mod tests {
     #[test]
     fn each_lever_is_one_aligned_line_ending_in_its_source() {
         let resp = serde_json::json!({"name": "member", "levers": [
-            {"lever": "services", "value": "grafana", "source": "member"},
-            {"lever": "audience.read", "value": "owner", "source": "unset: narrowest"},
+            {"lever": "profiles", "value": "grafana", "source": "member"},
+            {"lever": "feedback.read", "value": "false", "source": "unset: narrowest"},
         ]});
         assert_eq!(
             render(&resp),
-            "services                     grafana  member\n\
-             audience.read                owner    unset: narrowest\n"
+            "profiles                     grafana  member\n\
+             feedback.read                false    unset: narrowest\n"
         );
     }
 

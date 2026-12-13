@@ -137,7 +137,7 @@ impl TaskCommands {
         &self,
         row: &Task,
         placement: &super::models::SandboxPlacement,
-        access: Option<moatless_access::TaskAccess>,
+        access: Option<super::access::NewAccess>,
     ) -> Result<(), sqlx::Error> {
         self.store.insert_task(row, placement, access).await
     }

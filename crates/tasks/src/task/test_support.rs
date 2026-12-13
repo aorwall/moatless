@@ -78,7 +78,11 @@ pub async fn seed_task(pool: &DbPool, row: &Task) -> Result<(), sqlx::Error> {
         .insert_task(
             row,
             &crate::task::models::SandboxPlacement::default(),
-            Some(moatless_access::TaskAccess::open()),
+            Some(crate::task::access::NewAccess {
+                access: moatless_access::TaskAccess::open(),
+                config_hash: "test".to_string(),
+                parent_task_id: None,
+            }),
         )
         .await
 }

@@ -425,10 +425,10 @@ mod tests {
         }
     }
 
-    fn with_memory(mut source: Source, scopes: &[&str]) -> Source {
+    fn with_secrets(mut source: Source, scopes: &[&str]) -> Source {
         source.levers.set(
-            LeverKey::Memory,
-            Value::parse(LeverKey::Memory, &json!(scopes)).expect("parses"),
+            LeverKey::Secrets,
+            Value::parse(LeverKey::Secrets, &json!(scopes)).expect("parses"),
         );
         source
     }
@@ -436,14 +436,14 @@ mod tests {
     #[test]
     fn every_lever_is_the_meet_of_the_sources() {
         let sources = [
-            with_memory(source("ceiling", None), &["task", "loop"]),
-            with_memory(source("member", None), &["loop"]),
+            with_secrets(source("ceiling", None), &["task", "user"]),
+            with_secrets(source("member", None), &["user"]),
             source("loop", None),
         ];
         let access = compile(&sources, Today::None, facts).expect("compiles");
         assert_eq!(
-            access.levers().get(LeverKey::Memory),
-            &Value::Set(Names::Only(["loop".to_string()].into()))
+            access.levers().get(LeverKey::Secrets),
+            &Value::Set(Names::Only(["user".to_string()].into()))
         );
         let none = compile(&[], Today::None, facts).expect("compiles");
         assert_eq!(none, TaskAccess::open());

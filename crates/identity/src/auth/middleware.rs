@@ -346,7 +346,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                         } else {
                             None
                         };
-                        if let Some((access, _refused)) = decide_sandbox_request(
+                        let (access, _refused) = decide_sandbox_request(
                             reader.as_ref(),
                             &verified.sandbox_id,
                             SandboxRequest {
@@ -356,15 +356,12 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
                                 body: body.as_deref(),
                             },
                         )
-                        .await
-                        {
-                            req.extensions_mut().insert(
-                                moatless_core::decision_log::SandboxCaller {
-                                    sandbox_id: verified.sandbox_id.clone(),
-                                    access: std::sync::Arc::new(access),
-                                },
-                            );
-                        }
+                        .await;
+                        req.extensions_mut()
+                            .insert(moatless_core::decision_log::SandboxCaller {
+                                sandbox_id: verified.sandbox_id.clone(),
+                                access: std::sync::Arc::new(access),
+                            });
                     }
                     if let Some(reader) = &state.sandbox_clearance {
                         let clearance =
@@ -491,14 +488,15 @@ struct SandboxRequest<'a> {
 }
 
 /// Writes the decision-log line for a sandbox-token request and returns
-/// whether the lockdown would refuse it; `None` when the access could not be
-/// read. The caller refuses nothing: the sealed lockdown is log-only for one
-/// release.
+/// the access it was decided under and whether the lockdown would refuse it.
+/// An access that could not be read is [`unresolved_access`], so a handler
+/// never takes the token for a person's. The caller refuses nothing: the
+/// sealed lockdown is log-only for one release.
 async fn decide_sandbox_request(
     reader: &dyn SandboxAccessReader,
     sandbox_id: &str,
     req: SandboxRequest<'_>,
-) -> Option<(moatless_access::TaskAccess, bool)> {
+) -> (moatless_access::TaskAccess, bool) {
     let SandboxRequest {
         method,
         path,
@@ -508,8 +506,19 @@ async fn decide_sandbox_request(
     let access = match reader.access(sandbox_id).await {
         Ok(access) => access,
         Err(error) => {
-            warn!(%error, sandbox_id, path, "Auth middleware: could not read the sandbox's Task access");
-            return None;
+            // A refusal, so it is in place when the lockdown enforces.
+            warn!(
+                target: DECISION_LOG,
+                gate = "rest",
+                sandbox_id,
+                method = %method,
+                path,
+                verdict = "refuse",
+                enforced = false,
+                %error,
+                "Task access decision: the sandbox's Task access could not be read"
+            );
+            return (unresolved_access(), true);
         }
     };
     let lookups = if access.is_sealed() {
@@ -558,7 +567,7 @@ async fn decide_sandbox_request(
             );
         }
         let sealed = access.is_sealed();
-        return Some((access, sealed));
+        return (access, sealed);
     };
     let drive_target = lookups
         .task
@@ -586,7 +595,17 @@ async fn decide_sandbox_request(
         verdict
     };
     let refused = verdict.is_err();
-    Some((access, refused))
+    (access, refused)
+}
+
+/// The access of a Sandbox whose own could not be read: Sealed on no profile
+/// any Sandbox runs on, reaching no proxy, so every gate reads it narrowest.
+fn unresolved_access() -> moatless_access::TaskAccess {
+    moatless_access::TaskAccess::of_profile(Some(moatless_access::Profile {
+        name: moatless_types::access_control::UNRESOLVED_PROFILE,
+        sealed: true,
+        source_control: Some(&[]),
+    }))
 }
 
 /// The class a task whose stored access is `access` has; a Sealed one with
@@ -983,12 +1002,7 @@ mod tests {
     }
 
     /// Whether the lockdown would refuse `method` on `path` from `sandbox_id`.
-    async fn refuses(
-        sandbox_id: &str,
-        method: &Method,
-        path: &str,
-        body: Option<&str>,
-    ) -> Option<bool> {
+    async fn refuses(sandbox_id: &str, method: &Method, path: &str, body: Option<&str>) -> bool {
         let (path, query) = path
             .split_once('?')
             .map_or((path, None), |(p, q)| (p, Some(q)));
@@ -1000,22 +1014,31 @@ mod tests {
         };
         decide_sandbox_request(&SealedSandboxes, sandbox_id, req)
             .await
-            .map(|(_, refused)| refused)
+            .1
     }
 
     #[tokio::test]
     async fn a_sealed_sandbox_is_refused_records_but_not_its_own_task() {
         let decide = |method, path| refuses("sb-1", method, path, None);
-        assert_eq!(decide(&Method::GET, "/api/v1/loops").await, Some(true));
-        assert_eq!(decide(&Method::GET, "/metrics").await, Some(true));
+        assert!(decide(&Method::GET, "/api/v1/loops").await);
+        assert!(decide(&Method::GET, "/metrics").await);
+        assert!(!decide(&Method::GET, "/api/v1/tasks/sb-1").await);
+        let (unread, refused) = decide_sandbox_request(
+            &SealedSandboxes,
+            "sb-2",
+            SandboxRequest {
+                method: &Method::GET,
+                path: "/api/v1/users",
+                query: None,
+                body: None,
+            },
+        )
+        .await;
+        assert!(refused, "an access that does not read is refused");
         assert_eq!(
-            decide(&Method::GET, "/api/v1/tasks/sb-1").await,
-            Some(false)
-        );
-        assert!(
-            refuses("sb-2", &Method::GET, "/api/v1/users", None)
-                .await
-                .is_none()
+            unread.sealed_profile(),
+            Some(moatless_types::access_control::UNRESOLVED_PROFILE),
+            "and its caller is Sealed, never taken for a person"
         );
     }
 
@@ -1027,39 +1050,21 @@ mod tests {
             "/api/v1/users/alice/provider-ids",
             "/api/v1/users/by-id/00000000-0000-4000-8000-000000000000/provider-ids",
         ] {
-            assert_eq!(decide(&Method::GET, path).await, Some(false), "{path}");
+            assert!(!decide(&Method::GET, path).await, "{path}");
         }
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/users/alice/dm").await,
-            Some(true)
-        );
-        assert_eq!(
-            decide(&Method::PUT, "/api/v1/users/alice/password").await,
-            Some(true)
-        );
+        assert!(decide(&Method::POST, "/api/v1/users/alice/dm").await);
+        assert!(decide(&Method::PUT, "/api/v1/users/alice/password").await);
     }
 
     #[tokio::test]
     async fn a_sealed_sandbox_reads_past_its_members_and_answers_only_their_messages() {
         let decide = |method, path| refuses("sb-1", method, path, None);
-        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t1").await, Some(false));
-        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(false));
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/tasks/t9/cancel").await,
-            Some(true)
-        );
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/messages/m-own/reply").await,
-            Some(false)
-        );
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/messages/m-other/reply").await,
-            Some(true)
-        );
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/messages/gone/reactions").await,
-            Some(true)
-        );
+        assert!(!decide(&Method::GET, "/api/v1/tasks/t1").await);
+        assert!(!decide(&Method::GET, "/api/v1/tasks/t9").await);
+        assert!(decide(&Method::POST, "/api/v1/tasks/t9/cancel").await);
+        assert!(!decide(&Method::POST, "/api/v1/messages/m-own/reply").await);
+        assert!(decide(&Method::POST, "/api/v1/messages/m-other/reply").await);
+        assert!(decide(&Method::POST, "/api/v1/messages/gone/reactions").await);
     }
 
     #[tokio::test]
@@ -1068,35 +1073,25 @@ mod tests {
             let path = format!("/api/v1/tasks/{task}/cancel");
             async move { refuses("sb-1", &Method::POST, &path, None).await }
         };
-        assert_eq!(cancel("t-same").await, Some(false));
-        assert_eq!(cancel("t-trusted").await, Some(true));
-        assert_eq!(
-            cancel("t-other").await,
-            Some(true),
-            "sealed on another profile"
-        );
-        assert_eq!(cancel("t-gone").await, Some(true), "an unread access");
+        assert!(!cancel("t-same").await);
+        assert!(cancel("t-trusted").await);
+        assert!(cancel("t-other").await, "sealed on another profile");
+        assert!(cancel("t-gone").await, "an unread access");
     }
 
     #[tokio::test]
     async fn an_open_sandbox_reads_no_message_or_member_to_decide() {
         let decide = |method, path| refuses("sb-open", method, path, None);
-        assert_eq!(decide(&Method::GET, "/api/v1/tasks/t9").await, Some(false));
-        assert_eq!(
-            decide(&Method::POST, "/api/v1/messages/m-unread/reply").await,
-            Some(false)
-        );
+        assert!(!decide(&Method::GET, "/api/v1/tasks/t9").await);
+        assert!(!decide(&Method::POST, "/api/v1/messages/m-unread/reply").await);
     }
 
     #[tokio::test]
     async fn a_sealed_memory_write_is_decided_at_the_scope_its_body_names() {
         let path = "/api/v1/tasks/sb-1/memory/entry";
         let write = |body| refuses("sb-1", &Method::PUT, path, Some(body));
-        assert_eq!(write(r#"{"key":"k","scope":"task"}"#).await, Some(false));
-        assert_eq!(
-            write(r#"{"key":"k","scope":"workspace"}"#).await,
-            Some(true)
-        );
+        assert!(!write(r#"{"key":"k","scope":"task"}"#).await);
+        assert!(write(r#"{"key":"k","scope":"workspace"}"#).await);
     }
 
     #[tokio::test]

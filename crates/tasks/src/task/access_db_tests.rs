@@ -6,10 +6,29 @@ use async_trait::async_trait;
 use moatless_access::{Profile, TaskAccess};
 use sqlx::PgPool;
 
-use super::{AccessCompileError, AccessCompiler, AccessSubject, Compiled, TaskAccesses};
+use super::{
+    AccessCompileError, AccessCompiler, AccessSubject, Compiled, NewAccess, TaskAccesses,
+    stored_form,
+};
 use crate::task::relations::TaskRelation;
 use crate::task::test_support::{seed_bare_task, seed_relation};
 use moatless_types::task::TaskRelationType;
+
+/// The config hash every test compiler but [`Recording`] reports.
+const HASH: &str = "h1";
+
+/// `access` as a compile under [`HASH`] stores it.
+fn hashed(access: &TaskAccess) -> serde_json::Value {
+    stored_form(access, HASH)
+}
+
+fn new_access(access: TaskAccess, parent: Option<&str>) -> NewAccess {
+    NewAccess {
+        access,
+        config_hash: HASH.to_string(),
+        parent_task_id: parent.map(str::to_string),
+    }
+}
 
 fn sealed() -> TaskAccess {
     TaskAccess::of_profile(Some(Profile {
@@ -19,11 +38,22 @@ fn sealed() -> TaskAccess {
     }))
 }
 
-/// Compiles every Task to [`sealed`], refusing `refused`, and records each
-/// subject it was asked about.
+/// Compiles every Task to [`sealed`] under `hash`, refusing `refused`, and
+/// records each subject it was asked about.
 struct Recording {
     refused: &'static str,
+    hash: &'static str,
     seen: Mutex<Vec<AccessSubject>>,
+}
+
+impl Recording {
+    fn new(refused: &'static str) -> Self {
+        Self {
+            refused,
+            hash: HASH,
+            seen: Mutex::new(Vec::new()),
+        }
+    }
 }
 
 #[async_trait]
@@ -37,6 +67,10 @@ impl AccessCompiler for Recording {
             access: sealed(),
             today: None,
         })
+    }
+
+    fn config_hash(&self) -> &str {
+        self.hash
     }
 }
 
@@ -55,6 +89,10 @@ impl AccessCompiler for Refusing {
             access: sealed(),
             today: None,
         })
+    }
+
+    fn config_hash(&self) -> &str {
+        HASH
     }
 }
 
@@ -96,10 +134,7 @@ async fn the_backfill_compiles_each_task_once_closed_or_not_and_leaves_a_refused
     );
 
     let accesses = TaskAccesses::new(pool.clone());
-    let compiler = Recording {
-        refused: "refused",
-        seen: Mutex::new(Vec::new()),
-    };
+    let compiler = Recording::new("refused");
     let done = accesses
         .backfill(&compiler)
         .await
@@ -120,7 +155,7 @@ async fn the_backfill_compiles_each_task_once_closed_or_not_and_leaves_a_refused
     );
 
     for task_id in ["parent", "child", "closed"] {
-        assert_eq!(stored(&pool, task_id).await, Some(sealed().to_stored()));
+        assert_eq!(stored(&pool, task_id).await, Some(hashed(&sealed())));
     }
     assert_eq!(stored(&pool, "refused").await, None);
 
@@ -149,13 +184,17 @@ async fn the_backfill_compiles_each_task_once_closed_or_not_and_leaves_a_refused
 #[sqlx::test]
 async fn a_stored_access_is_never_overwritten(pool: PgPool) {
     seed_bare_task(&pool, "task", "open").await;
-    super::super::stored_access_dao::store_access(&pool, "task", &sealed())
+    super::super::stored_access_dao::store_access(&pool, "task", &new_access(sealed(), None))
         .await
         .expect("first write");
-    super::super::stored_access_dao::store_access(&pool, "task", &TaskAccess::open())
-        .await
-        .expect("second write is a no-op");
-    assert_eq!(stored(&pool, "task").await, Some(sealed().to_stored()));
+    super::super::stored_access_dao::store_access(
+        &pool,
+        "task",
+        &new_access(TaskAccess::open(), None),
+    )
+    .await
+    .expect("second write is a no-op");
+    assert_eq!(stored(&pool, "task").await, Some(hashed(&sealed())));
 }
 
 /// A closed Task's stored access that no longer reads, as one naming a
@@ -173,7 +212,7 @@ async fn the_backfill_recompiles_a_stored_access_that_no_longer_reads(pool: PgPo
         ("stale", &unreadable),
         ("refused", &unreadable),
         ("open-refused", &unreadable),
-        ("readable", &TaskAccess::open().to_stored()),
+        ("readable", &hashed(&TaskAccess::open())),
     ] {
         sqlx::query("UPDATE tasks SET access = $2 WHERE task_id = $1")
             .bind(task_id)
@@ -194,12 +233,12 @@ async fn the_backfill_recompiles_a_stored_access_that_no_longer_reads(pool: PgPo
         .expect("backfill")
         .expect("no other replica holds the lock");
     assert_eq!((done.changed, done.stored, done.cleared), (1, 0, 1));
-    assert_eq!(stored(&pool, "stale").await, Some(sealed().to_stored()));
+    assert_eq!(stored(&pool, "stale").await, Some(hashed(&sealed())));
     assert_eq!(stored(&pool, "refused").await, Some(unreadable));
     assert_eq!(stored(&pool, "open-refused").await, None);
     assert_eq!(
         stored(&pool, "readable").await,
-        Some(TaskAccess::open().to_stored())
+        Some(hashed(&TaskAccess::open()))
     );
 }
 
@@ -216,16 +255,13 @@ async fn a_read_compiles_a_stored_access_that_no_longer_reads(pool: PgPool) {
         .await
         .expect("store");
     let accesses = TaskAccesses::new(pool.clone());
-    let compiler = Recording {
-        refused: "",
-        seen: Mutex::new(Vec::new()),
-    };
+    let compiler = Recording::new("");
     let read = accesses
         .stored_compiling("late", &compiler)
         .await
         .expect("reads");
     assert_eq!(read, super::Stored::Compiled(Box::new(sealed())));
-    assert_eq!(stored(&pool, "late").await, Some(sealed().to_stored()));
+    assert_eq!(stored(&pool, "late").await, Some(hashed(&sealed())));
     let again = accesses
         .stored_compiling("late", &compiler)
         .await
@@ -320,7 +356,7 @@ async fn the_migration_rewrites_a_stored_secrets_word_as_its_scopes(pool: PgPool
 #[sqlx::test]
 async fn a_sandbox_reads_its_founding_tasks_access_whoever_joined_it_earlier(pool: PgPool) {
     seed_bare_task(&pool, "founder", "open").await;
-    super::super::stored_access_dao::store_access(&pool, "founder", &sealed())
+    super::super::stored_access_dao::store_access(&pool, "founder", &new_access(sealed(), None))
         .await
         .expect("store");
     sqlx::query(
@@ -352,10 +388,7 @@ async fn a_backfill_another_replica_is_running_is_skipped(pool: PgPool) {
         .await
         .expect("lock");
     assert!(locked);
-    let compiler = Recording {
-        refused: "",
-        seen: Mutex::new(Vec::new()),
-    };
+    let compiler = Recording::new("");
     let accesses = TaskAccesses::new(pool.clone());
     assert_eq!(accesses.backfill(&compiler).await.expect("runs"), None);
     assert_eq!(stored(&pool, "task").await, None);
@@ -367,10 +400,7 @@ async fn the_backfill_reads_in_batches_and_compiles_past_the_first(pool: PgPool)
     for i in 0..total {
         seed_bare_task(&pool, &format!("task-{i:04}"), "open").await;
     }
-    let compiler = Recording {
-        refused: "task-0000",
-        seen: Mutex::new(Vec::new()),
-    };
+    let compiler = Recording::new("task-0000");
     let done = TaskAccesses::new(pool.clone())
         .backfill(&compiler)
         .await
@@ -407,6 +437,10 @@ impl AccessCompiler for NeedsParent {
             access: sealed(),
             today: None,
         })
+    }
+
+    fn config_hash(&self) -> &str {
+        HASH
     }
 }
 
@@ -445,10 +479,7 @@ async fn open_tasks_compile_before_closed_ones_and_a_child_of_a_closed_parent_st
         ["open-child", "closed-parent", "open-child"],
         "open first, then closed, then a retry of what waited on a closed parent"
     );
-    assert_eq!(
-        stored(&pool, "open-child").await,
-        Some(sealed().to_stored())
-    );
+    assert_eq!(stored(&pool, "open-child").await, Some(hashed(&sealed())));
 }
 
 #[sqlx::test]
@@ -486,7 +517,7 @@ async fn an_ancestry_switching_between_open_and_closed_compiles_in_one_run(pool:
         .expect("no other replica holds the lock");
 
     assert_eq!((done.stored, done.refused), (4, 0));
-    assert_eq!(stored(&pool, "d").await, Some(sealed().to_stored()));
+    assert_eq!(stored(&pool, "d").await, Some(hashed(&sealed())));
 }
 
 fn on_profile(name: &'static str) -> TaskAccess {
@@ -537,6 +568,10 @@ impl AccessCompiler for Configured {
             access: on_profile(profile),
             today: None,
         })
+    }
+
+    fn config_hash(&self) -> &str {
+        HASH
     }
 }
 
@@ -591,7 +626,7 @@ async fn each_start_recompiles_every_open_task_and_leaves_closed_ones(pool: PgPo
         .expect("backfill")
         .expect("locked");
 
-    let b = Some(on_profile("b").to_stored());
+    let b = Some(hashed(&on_profile("b")));
     assert_eq!(stored(&pool, "open").await, b);
     assert_eq!(stored(&pool, "parent").await, b);
     assert_eq!(
@@ -601,7 +636,7 @@ async fn each_start_recompiles_every_open_task_and_leaves_closed_ones(pool: PgPo
     );
     assert_eq!(
         stored(&pool, "closed").await,
-        Some(on_profile("a").to_stored())
+        Some(hashed(&on_profile("a")))
     );
     assert_eq!(stored(&pool, "refused").await, None);
     assert_eq!(
@@ -619,4 +654,113 @@ async fn each_start_recompiles_every_open_task_and_leaves_closed_ones(pool: PgPo
         (0, 0, 0, 1),
         "an unchanged value is not written"
     );
+}
+
+/// A value stored under another config hash compiles again on its next read
+/// and, closed, at the next backfill; one stored under today's does not.
+#[sqlx::test]
+async fn a_stored_access_under_another_config_hash_compiles_again(pool: PgPool) {
+    seed_bare_task(&pool, "reopened", "open").await;
+    seed_bare_task(&pool, "closed", "closed").await;
+    for task_id in ["reopened", "closed"] {
+        sqlx::query("UPDATE tasks SET access = $2 WHERE task_id = $1")
+            .bind(task_id)
+            .bind(stored_form(&TaskAccess::open(), "before"))
+            .execute(&pool)
+            .await
+            .expect("store");
+    }
+    let accesses = TaskAccesses::new(pool.clone());
+    let compiler = Recording::new("");
+
+    let read = accesses
+        .stored_compiling("reopened", &compiler)
+        .await
+        .expect("reads");
+    assert_eq!(read, super::Stored::Compiled(Box::new(sealed())));
+    assert_eq!(stored(&pool, "reopened").await, Some(hashed(&sealed())));
+    accesses
+        .stored_compiling("reopened", &compiler)
+        .await
+        .expect("reads");
+    assert_eq!(
+        compiler.seen.lock().expect("lock").len(),
+        1,
+        "compiled once"
+    );
+
+    let done = accesses
+        .backfill(&compiler)
+        .await
+        .expect("backfill")
+        .expect("locked");
+    assert_eq!(done.changed, 1, "the closed one; the open one is current");
+    assert_eq!(stored(&pool, "closed").await, Some(hashed(&sealed())));
+}
+
+/// The backfill compiles a Task against the parent creation stored, else
+/// its `created_by` parent, else its fork source, else its Sandbox's founder.
+#[sqlx::test]
+async fn the_backfill_meets_the_stored_parent_else_an_edge(pool: PgPool) {
+    for task_id in [
+        "source",
+        "fork",
+        "founder",
+        "member",
+        "gone-parent",
+        "old-member",
+    ] {
+        seed_bare_task(&pool, task_id, "open").await;
+    }
+    sqlx::query("UPDATE tasks SET sandbox_id = 'founder' WHERE task_id = 'old-member'")
+        .execute(&pool)
+        .await
+        .expect("a Member stored before the column");
+    seed_relation(
+        &pool,
+        &TaskRelation::new(
+            "fork",
+            "source",
+            TaskRelationType::ForkedFrom,
+            serde_json::json!({}),
+        ),
+    )
+    .await
+    .expect("relation");
+    super::super::stored_access_dao::store_access(
+        &pool,
+        "member",
+        &new_access(sealed(), Some("founder")),
+    )
+    .await
+    .expect("store");
+    super::super::stored_access_dao::store_access(
+        &pool,
+        "gone-parent",
+        &new_access(sealed(), Some("deleted")),
+    )
+    .await
+    .expect("store");
+
+    let compiler = Recording::new("");
+    TaskAccesses::new(pool.clone())
+        .backfill(&compiler)
+        .await
+        .expect("backfill")
+        .expect("locked");
+    let seen = compiler.seen.lock().expect("lock").clone();
+    let parent = |task_id: &str| {
+        seen.iter()
+            .find(|s| s.task_id == task_id)
+            .and_then(|s| s.parent_task_id.clone())
+    };
+    assert_eq!(parent("fork").as_deref(), Some("source"));
+    assert_eq!(parent("member").as_deref(), Some("founder"));
+    assert_eq!(
+        parent("gone-parent").as_deref(),
+        Some("deleted"),
+        "a deleted parent is still named, so its compile refuses"
+    );
+    assert_eq!(parent("old-member").as_deref(), Some("founder"));
+    assert_eq!(parent("founder"), None, "a founder is not its own parent");
 }

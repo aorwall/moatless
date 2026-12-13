@@ -144,6 +144,10 @@ impl AccessCompiler for PolicyCompiler {
             .map_err(|e| refuse(&format!("task {}", subject.task_id), e.to_string()))?;
         Ok(Compiled { access, today })
     }
+
+    fn config_hash(&self) -> &str {
+        self.policies().config_hash()
+    }
 }
 
 /// The access term of `parent`, whose `tasks.access` is `stored`. A parent
@@ -202,8 +206,9 @@ pub(crate) async fn backfill(compiler: PolicyCompiler) {
 }
 
 /// The term a Loop's Task meets: the LOOP.md's `stored` policy, which must
-/// not mix isolation, else `accessPolicies.loopDefault` cut to `family`, the
-/// Workspace's, so the decision log shows a single-family Loop policy.
+/// pass [`AccessPolicies::check_loop_policy`], else
+/// `accessPolicies.loopDefault` cut to `family`, the Workspace's, so the
+/// decision log shows a single-family Loop policy.
 fn loop_source(
     policies: &AccessPolicies,
     loop_id: &str,
@@ -213,7 +218,7 @@ fn loop_source(
     if let Some(policy) = stored {
         let named_by = format!("loop {loop_id}");
         policies
-            .check_placed(&policy, &named_by)
+            .check_loop_policy(&policy, &named_by)
             .map_err(|reason| refuse(&named_by, reason))?;
         let resolved = policies
             .policies()
@@ -330,5 +335,19 @@ mod tests {
         );
         let none = source(&policies(None), None).expect("compiles");
         assert!(none.is_none());
+    }
+
+    #[test]
+    fn a_loops_own_policy_is_never_a_generated_one_once_policies_are_declared() {
+        let refused = loop_source(
+            &policies(None),
+            "l1",
+            Some("compatibility:role:user".into()),
+            Isolation::Trusted,
+        );
+        assert!(
+            matches!(&refused, Err(AccessCompileError::Refused(m)) if m.contains("generated policy")),
+            "{refused:?}"
+        );
     }
 }

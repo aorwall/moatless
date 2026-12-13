@@ -14582,7 +14582,7 @@
         "properties": {
           "lever": {
             "type": "string",
-            "description": "The lever's path, as Helm writes it: `audience.read`, `budget.cpu`."
+            "description": "The lever's path, as Helm writes it: `profiles`, `delegate.depth`."
           },
           "source": {
             "type": "string",

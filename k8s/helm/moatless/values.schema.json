@@ -189,19 +189,11 @@
       }
     },
     "accessPolicy": {
-      "description": "One Access policy's twelve keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
+      "description": "One Access policy's nine keys, mirroring `LeverKey::def` in crates/access/src/lever.rs; the backend checks each lever again.",
       "type": "object",
       "additionalProperties": false,
       "properties": {
         "profiles": { "type": "array", "items": { "type": "string" } },
-        "audience": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "read": { "enum": ["owner", "team"] },
-            "drive": { "enum": ["owner", "team"] }
-          }
-        },
         "sourceControl": {
           "type": "object",
           "additionalProperties": false,
@@ -229,17 +221,11 @@
           "description": "Moatless logins whose linked writers a Task reads as instructions rather than `<untrusted>` data, or `any`. A Task trusts only the logins every policy it meets lists. Left out: every linked writer on a Trusted profile, none on a Sealed one.",
           "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
         },
-        "artifacts": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": { "visibility": { "enum": ["none", "private", "team"] } }
-        },
         "feedback": {
           "type": "object",
           "additionalProperties": false,
           "properties": { "read": { "type": "boolean" } }
         },
-        "memory": { "type": "array", "items": { "enum": ["task", "loop"] } },
         "credentials": {
           "description": "Credentials a Task may write. `botProviderTokens`: a bot user's provider token, which the admin routes still require an admin for. Left out: none.",
           "type": "array",
@@ -252,27 +238,8 @@
             "depth": { "type": "integer", "minimum": 0 },
             "children": { "type": "integer", "minimum": 0 }
           }
-        },
-        "budget": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "turnMinutes": { "type": "integer", "minimum": 0 },
-            "spendUsd": { "type": "number", "minimum": 0 },
-            "cpu": { "$ref": "#/definitions/policyQuantity" },
-            "memory": { "$ref": "#/definitions/policyQuantity" },
-            "storage": { "$ref": "#/definitions/policyQuantity" },
-            "sandboxes": { "type": "integer", "minimum": 0 }
-          }
         }
       }
-    },
-    "policyQuantity": {
-      "description": "A whole number or a Kubernetes quantity: `500m` for CPU, `16Gi` or `16G` for bytes.",
-      "oneOf": [
-        { "type": "integer", "minimum": 0 },
-        { "type": "string", "pattern": "^[0-9]+(m|k|M|G|T|Ki|Mi|Gi|Ti)?$" }
-      ]
     },
     "names": {
       "type": "array",

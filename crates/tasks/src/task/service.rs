@@ -484,9 +484,10 @@ async fn access_parent(
 }
 
 /// The `created_by` edge a create request records: the parent it names, else
-/// for a sandbox caller that is not forking, its Sandbox's founding Task (a
-/// joined Member's raw create lands there too: the token names no other). A
-/// sandbox's task with no edge would start a fresh tree, past `delegate.depth`.
+/// for a sandbox caller its access parent: its Sandbox's founding Task (a
+/// joined Member's raw create lands there too: the token names no other), or
+/// the Task it forks. A sandbox's task with no edge would start a fresh tree,
+/// past `delegate.depth` and `delegate.children`.
 fn created_by(
     named: Option<&str>,
     sandbox_creates: bool,
@@ -540,7 +541,14 @@ pub async fn normalize(
             .as_deref()
             .or(named_access_parent.as_deref()),
     )
-    .await?;
+    .await?
+    // A Member meets the Task that founded the Sandbox it joins, whose id
+    // the Sandbox carries, rather than run wider than the Sandbox does.
+    .or_else(|| {
+        req.sandbox
+            .as_ref()
+            .map(|(sandbox_id, _)| sandbox_id.clone())
+    });
     let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req.workspace).await?;
     workspaces
         .describe(scope_ctx, &workspace_id)
@@ -648,7 +656,7 @@ pub async fn normalize(
         skills: req.skills.clone(),
         parent: created_by(
             req.parent_task_id.as_deref(),
-            caller_sandbox.is_some() && named_access_parent.is_none(),
+            caller_sandbox.is_some(),
             access_parent.as_deref(),
         ),
         access_parent,
@@ -964,16 +972,21 @@ mod tests {
     }
 
     #[test]
-    fn a_sandbox_caller_that_names_no_parent_records_its_own_task_but_a_fork_does_not() {
+    fn a_sandbox_caller_records_its_access_parent_and_a_person_records_only_what_it_names() {
         let edge = |named, sandbox_creates, own| {
             created_by(named, sandbox_creates, own).map(|p| p.parent_task_id)
         };
         assert_eq!(edge(Some("p1"), true, Some("p1")), Some("p1".into()));
         assert_eq!(edge(None, true, Some("sbx-1")), Some("sbx-1".into()));
         assert_eq!(
+            edge(None, true, Some("source")),
+            Some("source".into()),
+            "a sandbox's fork counts against `delegate`"
+        );
+        assert_eq!(
             edge(None, false, Some("source")),
             None,
-            "a fork or a person"
+            "a person's fork or Member"
         );
         assert_eq!(edge(None, false, None), None);
     }

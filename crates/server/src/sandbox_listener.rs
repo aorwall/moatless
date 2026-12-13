@@ -37,20 +37,8 @@ pub(crate) fn main_port(router: Router, callers: Arc<SandboxCallers>) -> Router 
 
 async fn gate(State(callers): State<Arc<SandboxCallers>>, req: Request, next: Next) -> Response {
     let sandbox_id = match sandbox_of(&callers, req.headers()).await {
-        Ok(Some(sandbox_id)) => Some(sandbox_id),
-        Ok(None) => None,
-        // Not a 401: git would run its credential helper again and fail, and
-        // the proxies behind this gate answer a store outage as retryable.
-        Err(error) => {
-            warn!(%error, path = req.uri().path(), "Sandbox listener: could not verify a task token");
-            return (
-                StatusCode::SERVICE_UNAVAILABLE,
-                Json(ErrorBody {
-                    error: "Could not verify the task token; retry".to_string(),
-                }),
-            )
-                .into_response();
-        }
+        Ok(sandbox_id) => sandbox_id,
+        Err(error) => return unverified(&error, req.uri().path()),
     };
     let Some(sandbox_id) = sandbox_id else {
         warn!(
@@ -81,10 +69,10 @@ async fn main_port_gate(
     req: Request,
     next: Next,
 ) -> Response {
-    // On a store outage the auth middleware answers 401, so passing is
-    // fail-closed.
-    let Ok(Some(sandbox_id)) = sandbox_of(&callers, req.headers()).await else {
-        return next.run(req).await;
+    let sandbox_id = match sandbox_of(&callers, req.headers()).await {
+        Ok(Some(sandbox_id)) => sandbox_id,
+        Ok(None) => return next.run(req).await,
+        Err(error) => return unverified(&error, req.uri().path()),
     };
     match refused_route(
         &sandbox_id,
@@ -95,6 +83,21 @@ async fn main_port_gate(
         Some(refusal) => refusal,
         None => next.run(req).await,
     }
+}
+
+/// The answer when a token could not be checked for a task token. Not a
+/// 401: git would run its credential helper again and fail, and the proxies
+/// behind the gate answer a store outage as retryable. Not a pass either: a
+/// task token would reach a route the table refuses it.
+fn unverified(error: &CallerError, path: &str) -> Response {
+    warn!(%error, path, "Sandbox listener: could not verify a task token");
+    (
+        StatusCode::SERVICE_UNAVAILABLE,
+        Json(ErrorBody {
+            error: "Could not verify the task token; retry".to_string(),
+        }),
+    )
+        .into_response()
 }
 
 /// The refusal for `sandbox_id`'s task token on `method` `path`, or `None`
@@ -326,8 +329,10 @@ mod tests {
         }
     }
 
+    /// On either port: the main port's other gates would not refuse a task
+    /// token the route table refuses.
     #[tokio::test]
-    async fn a_store_outage_is_retryable_rather_than_a_challenge() {
+    async fn a_store_outage_is_retryable_rather_than_a_challenge_or_a_pass() {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .connect_lazy("postgres://unused@127.0.0.1:1/unused")
             .expect("lazy pool");
@@ -336,14 +341,16 @@ mod tests {
             Arc::new(Broken),
             Some("secret".into()),
         ));
-        let app = router(
-            Router::new().route("/{*rest}", any(|| async { "ok" })),
-            callers,
-        );
         let token = token();
-        let response = status(&app, Method::GET, "/git/r1/info/refs", Some(&token)).await;
-        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-        assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
+        for serve in [router, main_port] {
+            let app = serve(
+                Router::new().route("/{*rest}", any(|| async { "ok" })),
+                callers.clone(),
+            );
+            let response = status(&app, Method::POST, "/api/v1/auth/api-keys", Some(&token)).await;
+            assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+            assert!(!response.headers().contains_key(header::WWW_AUTHENTICATE));
+        }
     }
 
     #[tokio::test]

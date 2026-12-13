@@ -739,7 +739,7 @@ pub fn operation(method: &Method, path: &str, facts: &Facts<'_>) -> Option<Opera
         Task => on_task(Target::Own),
         Op(operation) => operation,
         Memory => Operation::Memory {
-            scope: memory_scope(named_in_query(facts.query)),
+            scope: query_scope(facts.query),
             write,
         },
         MemoryBody => Operation::Memory {
@@ -809,11 +809,24 @@ fn task_of<'a>(template: &str, segments: &[&'a str]) -> Option<&'a str> {
     segments.get(at).copied()
 }
 
-fn named_in_query(query: Option<&str>) -> Option<&str> {
-    query
-        .into_iter()
-        .flat_map(|q| q.split('&'))
-        .find_map(|pair| pair.strip_prefix("scope="))
+/// The scope a memory read's query names, decoded as the handler's `Query`
+/// decodes it, so `sc%6Fpe=global` is `Global`. Two `scope` keys, or a query
+/// that does not decode, read as the widest.
+fn query_scope(query: Option<&str>) -> MemoryScope {
+    let Some(query) = query else {
+        return memory_scope(None);
+    };
+    let Ok(pairs) = serde_urlencoded::from_str::<Vec<(String, String)>>(query) else {
+        return MemoryScope::Global;
+    };
+    let mut named = pairs
+        .iter()
+        .filter(|(key, _)| key == "scope")
+        .map(|(_, value)| value.as_str());
+    match (named.next(), named.next()) {
+        (one, None) => memory_scope(one),
+        _ => MemoryScope::Global,
+    }
 }
 
 /// The scope a memory write's JSON body names. A body that does not parse
@@ -847,6 +860,20 @@ fn memory_scope(named: Option<&str>) -> MemoryScope {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_memory_query_scope_reads_as_the_handler_decodes_it() {
+        assert_eq!(query_scope(Some("sc%6Fpe=global")), MemoryScope::Global);
+        assert_eq!(query_scope(Some("scope=%67lobal")), MemoryScope::Global);
+        assert_eq!(query_scope(Some("scope=task")), MemoryScope::Task);
+        assert_eq!(
+            query_scope(Some("scope=task&scope=global")),
+            MemoryScope::Global,
+            "two scope keys"
+        );
+        assert_eq!(query_scope(Some("limit=5")), MemoryScope::Loop);
+        assert_eq!(query_scope(None), MemoryScope::Loop);
+    }
 
     const OWN: &str = "sb-1";
     /// A Member task of `OWN`'s Sandbox, other than its founding task.

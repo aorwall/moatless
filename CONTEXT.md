@@ -882,9 +882,9 @@ _Avoid_: permission, capability
 **Access policy**:
 A named setting for levers, declared in Helm under `accessPolicies.policies`.
 A lever a declared policy leaves out is at its narrowest, so a policy lists
-everything it allows under thirteen keys: `profiles`, `audience`,
-`sourceControl`, `secrets`, `linear`, `slack`, `trustedSenders`,
-`artifacts`, `feedback`, `memory`, `credentials`, `delegate` and `budget`. Policies are flat: none extends another. A
+everything it allows under nine keys: `profiles`, `sourceControl`,
+`secrets`, `linear`, `slack`, `trustedSenders`, `feedback`, `credentials`
+and `delegate`. Policies are flat: none extends another. A
 Workspace, a user (`auth.users[].policy`) and a Loop each name one, a GitHub
 App bot whose entry names none takes `accessPolicies.bots`, and the deployment
 `ceiling` narrows only the levers it names. `secrets` lists whose stored
@@ -932,7 +932,7 @@ profiles in the Workspace's isolation family.
 
 **Audience**:
 The task's side of who may read or drive it: for each right, `owner` or
-`team`. Its policy's `audience` lever caps it.
+`team`.
 _Avoid_: visibility (the stored field the audience is read from today)
 
 **Clearance**:

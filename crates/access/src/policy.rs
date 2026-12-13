@@ -15,7 +15,7 @@ pub struct PolicyBody {
 
 impl PolicyBody {
     /// Parse a policy body: lever keys, each either at the top level
-    /// (`profiles`) or under its group (`budget: {cpu}`).
+    /// (`profiles`) or under its group (`delegate: {depth}`).
     pub fn parse(json: &Json) -> Result<PolicyBody, PolicyError> {
         let Json::Object(entries) = json else {
             return Err(PolicyError::NotABody);
@@ -156,12 +156,12 @@ mod tests {
     #[test]
     fn a_lever_is_set_at_the_top_level_or_under_its_group() {
         let body = PolicyBody::parse(&json!({
-            "audience": {"read": "team"},
+            "delegate": {"depth": 2},
             "sourceControl": {"capabilities": ["push"]},
         }))
         .expect("parses");
-        assert!(body.lever(LeverKey::AudienceRead).is_some());
-        assert!(body.lever(LeverKey::AudienceDrive).is_none());
+        assert!(body.lever(LeverKey::DelegateDepth).is_some());
+        assert!(body.lever(LeverKey::DelegateChildren).is_none());
         assert!(body.lever(LeverKey::Capabilities).is_some());
     }
 
@@ -169,17 +169,34 @@ mod tests {
     fn an_unknown_lever_fails_with_its_path() {
         let top = PolicyBody::parse(&json!({"default": "open"}));
         assert_eq!(top, Err(PolicyError::UnknownLever("default".into())));
-        let inner = PolicyBody::parse(&json!({"budget": {"outwardWrites": 200}}));
+        let inner = PolicyBody::parse(&json!({"delegate": {"outwardWrites": 200}}));
         assert_eq!(
             inner,
-            Err(PolicyError::UnknownLever("budget.outwardWrites".into()))
+            Err(PolicyError::UnknownLever("delegate.outwardWrites".into()))
         );
+        for removed in [
+            json!({"audience": {"read": "team"}}),
+            json!({"artifacts": {"visibility": "team"}}),
+            json!({"memory": ["task"]}),
+            json!({"budget": {"cpu": "4"}}),
+        ] {
+            assert!(
+                matches!(
+                    PolicyBody::parse(&removed),
+                    Err(PolicyError::UnknownLever(_))
+                ),
+                "{removed}"
+            );
+        }
     }
 
     #[test]
     fn a_dotted_key_is_not_a_lever() {
-        let body = PolicyBody::parse(&json!({"audience.read": "team"}));
-        assert_eq!(body, Err(PolicyError::UnknownLever("audience.read".into())));
+        let body = PolicyBody::parse(&json!({"delegate.depth": 2}));
+        assert_eq!(
+            body,
+            Err(PolicyError::UnknownLever("delegate.depth".into()))
+        );
     }
 
     #[test]

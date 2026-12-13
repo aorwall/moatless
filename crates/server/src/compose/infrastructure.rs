@@ -319,7 +319,7 @@ pub fn grpc_service(
         tasks.clone(),
         users.clone(),
     )
-    .with_access(accesses.gated())
+    .with_access(accesses.gated(config.access_policies.declared()))
     .with_clearance(accesses);
 
     BackendSandboxServiceImpl {

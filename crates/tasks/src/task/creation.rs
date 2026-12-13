@@ -17,7 +17,7 @@ use moatless_types::task::{TaskRelationType, TaskSubType};
 
 use crate::message::error::MessageError;
 use crate::tag::dao::TagDao;
-use crate::task::access::{AccessCompileError, AccessCompiler, AccessSubject, Compiled};
+use crate::task::access::{AccessCompileError, AccessCompiler, AccessSubject, Compiled, NewAccess};
 use crate::task::dao::TaskDao;
 use crate::task::error::TaskError;
 use crate::task::fork::TaskForkDao;
@@ -448,6 +448,11 @@ impl TaskCreationService {
             })?;
         self.check_delegation(&task_id, &req, &compiled.access)
             .await?;
+        let stored = NewAccess {
+            access: compiled.access.clone(),
+            config_hash: self.access.config_hash().to_string(),
+            parent_task_id: req.access_parent.clone(),
+        };
 
         // Preflight. On failure persist the row as `Error` and publish a
         // sandbox error event (the `start_task` pattern) so the task surfaces as
@@ -456,7 +461,7 @@ impl TaskCreationService {
             tracing::warn!(task_id = %task_id, error = %e, "Task creation preflight failed");
             row.status = TaskStatus::Error;
             self.tasks
-                .insert_task(&row, &req.sandbox_placement, Some(compiled.access.clone()))
+                .insert_task(&row, &req.sandbox_placement, Some(stored))
                 .await?;
             self.publish_sandbox_error(&task_id, &e.user_message, &e.detail, PREFLIGHT_FAILED)
                 .await;
@@ -466,7 +471,7 @@ impl TaskCreationService {
         }
 
         self.tasks
-            .insert_task(&row, &req.sandbox_placement, Some(compiled.access.clone()))
+            .insert_task(&row, &req.sandbox_placement, Some(stored))
             .await?;
         log_profile_change(&task_id, &compiled);
         // `insert_task` writes the Sandbox row for a request that named none,
@@ -489,14 +494,6 @@ impl TaskCreationService {
             && let Err(e) = self.tags.add_task_tags(&task_id, &req.tag_ids).await
         {
             tracing::warn!(task_id = %task_id, error = %e, "Failed to assign tags to task");
-        }
-
-        // Relations (best-effort; helpers swallow-and-log).
-        if let Some(parent) = &req.parent {
-            record_created_by(self.relations.as_ref(), &task_id, parent).await;
-        }
-        if let Some(related) = &req.related_to {
-            record_related_to(self.relations.as_ref(), &task_id, related).await;
         }
 
         // The fork's edge and its anchors, which are not best-effort: a fork
@@ -523,6 +520,15 @@ impl TaskCreationService {
                     })
                     .await?;
             }
+        }
+        // Relations (best-effort; helpers swallow-and-log). After the fork's
+        // edge: the listing and `find_parent` take a Task's first parent edge,
+        // and a sandbox's fork also has a `created_by` one.
+        if let Some(parent) = &req.parent {
+            record_created_by(self.relations.as_ref(), &task_id, parent).await;
+        }
+        if let Some(related) = &req.related_to {
+            record_related_to(self.relations.as_ref(), &task_id, related).await;
         }
         if req.forked_from.is_none() {
             self.continue_parent_session(&task_id, &req, join_checkout_mode)
@@ -659,10 +665,11 @@ impl TaskCreationService {
     /// chat is shown inside its source, so it joins none. Best-effort: the Task
     /// exists either way.
     async fn group_with_parent(&self, row: &Task, req: &NewTaskRequest) {
-        let parent = match (&req.parent, &req.forked_from) {
-            (Some(parent), _) => &parent.parent_task_id,
-            (None, Some(fork)) if !fork.side_chat => &fork.source_task_id,
-            _ => return,
+        let parent = match (&req.forked_from, &req.parent) {
+            (Some(fork), _) if fork.side_chat => return,
+            (Some(fork), _) => &fork.source_task_id,
+            (None, Some(parent)) => &parent.parent_task_id,
+            (None, None) => return,
         };
         // Only the creator follows a new Task, and a Loop's creator does not.
         let Some(user_id) = row.created_by.as_deref().filter(|_| row.loop_id.is_none()) else {

@@ -986,7 +986,8 @@ impl Config {
             &config.declared_workspaces,
             &config.sandbox.profiles,
         )
-        .map_err(ConfigError::Invalid)?;
+        .map_err(ConfigError::Invalid)?
+        .with_config_hash(crate::access_policies::config_hash(env_opt));
 
         config.validate()?;
         Ok(config)

@@ -182,14 +182,21 @@ fn service_with(
 
 /// A compiler that gives every Task open access on today's profile.
 fn open_access() -> Arc<dyn AccessCompiler> {
-    let mut access = MockAccessCompiler::new();
-    access.expect_compile().returning(|_| {
+    compiling(moatless_access::TaskAccess::open())
+}
+
+/// A compiler that gives every Task `access` on today's profile, under the
+/// config hash `h1`.
+fn compiling(access: moatless_access::TaskAccess) -> Arc<dyn AccessCompiler> {
+    let mut compiler = MockAccessCompiler::new();
+    compiler.expect_config_hash().return_const("h1".to_string());
+    compiler.expect_compile().returning(move |_| {
         Ok(Compiled {
-            access: moatless_access::TaskAccess::open(),
+            access: access.clone(),
             today: None,
         })
     });
-    Arc::new(access)
+    Arc::new(compiler)
 }
 
 /// A declared Workspace `id` with nothing set.
@@ -1238,7 +1245,13 @@ async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
     let expected = sealed.clone();
     tasks
         .expect_insert_task()
-        .withf(move |_, _, access| *access == Some(expected.clone()))
+        .withf(move |_, _, stored| {
+            stored.as_ref().is_some_and(|stored| {
+                stored.access == expected
+                    && stored.config_hash == "h1"
+                    && stored.parent_task_id.as_deref() == Some("parent-1")
+            })
+        })
         .times(1)
         .returning(|_, _, _| Ok(()));
     let mut starter = MockStarter::new();
@@ -1255,6 +1268,7 @@ async fn the_access_compiled_from_the_tasks_people_and_parent_is_stored() {
         Arc::new(RecordingPublisher::new()),
     );
     let mut access = MockAccessCompiler::new();
+    access.expect_config_hash().return_const("h1".to_string());
     access
         .expect_compile()
         .withf(|s| {
@@ -1415,14 +1429,7 @@ fn delegating_service(
         preflight_ok(),
         Arc::new(RecordingPublisher::new()),
     );
-    let mut compiler = MockAccessCompiler::new();
-    compiler.expect_compile().returning(move |_| {
-        Ok(Compiled {
-            access: access.clone(),
-            today: None,
-        })
-    });
-    svc.access = Arc::new(compiler);
+    svc.access = compiling(access);
     svc
 }
 
@@ -1514,14 +1521,7 @@ async fn a_root_task_reads_no_tree() {
         preflight_ok(),
         Arc::new(RecordingPublisher::new()),
     );
-    let mut compiler = MockAccessCompiler::new();
-    compiler.expect_compile().returning(|_| {
-        Ok(Compiled {
-            access: delegating(0, 0),
-            today: None,
-        })
-    });
-    svc.access = Arc::new(compiler);
+    svc.access = compiling(delegating(0, 0));
     svc.create(sample_request(), empty_payload, no_message)
         .await
         .expect("a Task with no parent edge");
