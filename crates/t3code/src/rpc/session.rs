@@ -61,10 +61,10 @@ pub(crate) const SEARCH_THREADS_LIMIT: i64 = 50;
 
 /// The shortest query worth running against every Message body.
 ///
-/// A one-character search matches most of the corpus and tells the person
-/// nothing, costing a full scan to say so; below this the answer is empty
-/// without a query.
-pub(crate) const SEARCH_THREADS_MIN_QUERY: usize = 2;
+/// The trigram indexes the search reads serve no term shorter
+/// than three characters, so a shorter one would scan every readable Message;
+/// below this the answer is empty without a query.
+pub(crate) const SEARCH_THREADS_MIN_QUERY: usize = 3;
 
 /// The most `cwd`s one connection keeps skill listings for.
 ///

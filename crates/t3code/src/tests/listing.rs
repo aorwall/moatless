@@ -73,8 +73,8 @@ async fn a_listing_row_asked_for_without_a_thread_id_is_a_failure() {
     assert_eq!(output.frames[0]["exit"]["_tag"], "Failure");
 }
 
-/// One character matches most of the corpus and says nothing, and it costs a
-/// scan of every Message body to say so.
+/// A term under three characters has no trigram, so no index serves it and it
+/// would cost a scan of every Message body.
 #[tokio::test]
 async fn a_thread_search_too_short_to_mean_anything_never_reaches_the_database() {
     let mut connection = connection();
@@ -82,7 +82,7 @@ async fn a_thread_search_too_short_to_mean_anything_never_reaches_the_database()
     // panics if this reaches it — which is the assertion.
     let output = connection
         .exchange(
-            &request("1", "orchestration.searchThreads", json!({ "query": "a" })),
+            &request("1", "orchestration.searchThreads", json!({ "query": "ab" })),
             &state(),
             &viewer(),
         )
