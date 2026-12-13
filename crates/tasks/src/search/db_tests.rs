@@ -204,3 +204,111 @@ async fn a_limited_search_is_a_prefix_of_the_full_ranking(pool: PgPool) {
         );
     }
 }
+
+/// A term matching more Messages than the index pass rechecks, readable or
+/// not, is answered by the Task-by-Task walk, and so is one too short to have
+/// a trigram.
+#[sqlx::test]
+async fn terms_the_index_pass_hands_off_are_answered_by_the_walk(pool: PgPool) {
+    seed_repo(&pool).await;
+    seed_owned(&pool, "common", USER_1).await;
+    sqlx::query(
+        "INSERT INTO conversation_messages
+             (uuid, task_id, position, author, kind, text, frozen, legacy)
+         SELECT gen_random_uuid(), 'common', n, 'agent', 'text', 'everywhere ' || n, true, '{}'
+         FROM generate_series(1, 1001) n",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed more hits than the cap");
+    // Common only where the viewer cannot read: the cap counts these too.
+    seed_owned(&pool, "theirs", USER_2).await;
+    sqlx::query(
+        "INSERT INTO conversation_messages
+             (uuid, task_id, position, author, kind, text, frozen, legacy)
+         SELECT gen_random_uuid(), 'theirs', n, 'agent', 'text', 'hidden term ' || n, true, '{}'
+         FROM generate_series(1, 1001) n",
+    )
+    .execute(&pool)
+    .await
+    .expect("seed unreadable hits past the cap");
+    seed_agent_message(&pool, "common", 1002, "the hidden term once").await;
+    seed_owned(&pool, "short", USER_1).await;
+    seed_inbox_message(&pool, "short", 1, "user", "qz marks it").await;
+
+    let search = TaskSearch::new(pool.clone());
+    let viewer = ScopeContext::user(USER_1.to_string());
+
+    let common = search.search(&viewer, "everywhere", 10).await.unwrap();
+    assert_eq!(common.len(), 1);
+    assert_eq!(common[0].task_id, "common");
+    // Every row shares one `created_at`, so which one answers is a tie.
+    assert!(common[0].matched_text.starts_with("everywhere "));
+
+    let hidden = search.search(&viewer, "hidden term", 10).await.unwrap();
+    assert_eq!(hidden.len(), 1);
+    assert_eq!(hidden[0].matched_text, "the hidden term once");
+
+    let short = search.search(&viewer, "qz", 10).await.unwrap();
+    assert_eq!(short.len(), 1);
+    assert_eq!(short[0].task_id, "short");
+    assert!(short[0].from_user);
+}
+
+/// At realistic volume each source of the index pass reads its trigram index:
+/// its predicate implies the partial index's `WHERE`.
+#[sqlx::test]
+async fn the_index_pass_reads_both_trigram_indexes(pool: PgPool) {
+    seed_repo(&pool).await;
+    seed_owned(&pool, "busy", USER_1).await;
+    // A few thousand rows leave the planner preferring a scan to any index.
+    sqlx::query(
+        "INSERT INTO task_inbox (id, task_id, text, origin, sent_by, status, delivered_at)
+         SELECT md5(n::text)::uuid, 'busy', md5('inbox ' || n), 'user', $1, 'delivered', now()
+         FROM generate_series(1, 20000) n",
+    )
+    .bind(USER_1)
+    .execute(&pool)
+    .await
+    .expect("seed inbox items");
+    for statement in [
+        "INSERT INTO conversation_messages (uuid, task_id, position, author, kind, inbox_id)
+         SELECT gen_random_uuid(), 'busy', n, 'user', 'text', md5(n::text)::uuid
+         FROM generate_series(1, 20000) n",
+        "INSERT INTO conversation_messages
+             (uuid, task_id, position, author, kind, text, frozen, legacy)
+         SELECT gen_random_uuid(), 'busy', 20000 + n, 'agent', 'text', md5('agent ' || n), true, '{}'
+         FROM generate_series(1, 20000) n",
+    ] {
+        sqlx::query(statement)
+            .execute(&pool)
+            .await
+            .expect("seed messages");
+    }
+    sqlx::query("ANALYZE task_inbox, conversation_messages")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let viewer = ScopeContext::user(USER_1.to_string());
+    let plan: Vec<String> = sqlx::query_scalar(sqlx::AssertSqlSafe(format!(
+        "EXPLAIN {}",
+        super::dao::indexed_hits_sql()
+    )))
+    .bind(viewer.is_admin)
+    .bind(&viewer.user_id)
+    .bind(viewer.clearance.enforced_reach())
+    .bind(viewer.clearance.enforced_isolation())
+    .bind("%needle%")
+    .bind(1001_i64)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let plan = plan.join("\n");
+    for index in [
+        "conversation_messages_text_trgm_idx",
+        "task_inbox_text_trgm_idx",
+    ] {
+        assert!(plan.contains(index), "{index} unused:\n{plan}");
+    }
+}
