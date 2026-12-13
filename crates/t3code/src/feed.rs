@@ -2,7 +2,7 @@
 //!
 //! The client discards anything at or below the position it already holds, so
 //! a cursor is handed back only in the numbering that allocated it. Removals
-//! come from what the viewer previously held, never an empty re-read, which
+//! come from what the viewer held or follows, never an empty re-read, which
 //! would disclose who left; two events needed at one position are sent as a
 //! snapshot instead.
 
@@ -38,10 +38,7 @@ pub struct ShellFeed {
 
 impl ShellFeed {
     /// Start from the position a snapshot was read at, in that database,
-    /// holding nothing.
-    ///
-    /// The removable set stays empty deliberately: a fresh read would miss rows
-    /// that left while the client was away.
+    /// holding nothing until [`Self::holding`] seeds it.
     pub fn resuming_from(identity: EnvironmentIdentity, position: i64) -> Self {
         Self {
             identity,
@@ -51,8 +48,9 @@ impl ShellFeed {
         }
     }
 
-    /// Seed the Tasks the client holds and the projects it can group them under
-    /// from the listing it was sent.
+    /// Seed the Tasks this feed may take back and the projects the client can
+    /// group under: the listing sent on a rebuild, the viewer's follows on a
+    /// resume. A removal naming an id the client lacks is a no-op there.
     pub fn holding(mut self, threads: Vec<String>, projects: Vec<String>) -> Self {
         self.threads = threads.into_iter().collect();
         self.grouped = projects.into_iter().collect();
@@ -224,10 +222,10 @@ impl ShellFeed {
                     }
                 }
                 // Unfollowed, no longer readable, or gone. From what this
-                // client holds, never from the empty re-read. A conversation
+                // feed holds, never from the empty re-read. A conversation
                 // that was archived is not here — it comes back present,
-                // carrying `archivedAt`, because a resumed feed holds nothing
-                // and would drop the removal.
+                // carrying `archivedAt`, so the client moves it into its
+                // archive; a removal would clear it from there too.
                 (None, _) => {
                     if self.threads.contains(id) {
                         items.push(projection::thread_removed_v2(id, position));

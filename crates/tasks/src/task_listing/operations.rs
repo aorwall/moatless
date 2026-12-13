@@ -142,6 +142,12 @@ impl TaskListing {
         .await
     }
 
+    /// The ids of every Task the viewer follows, at any status and whether or
+    /// not they may still read it: ids the viewer already knows.
+    pub async fn followed_ids(&self, viewer: &ScopeContext) -> Result<Vec<String>, sqlx::Error> {
+        listed_dao::followed_ids(&self.pool, &viewer.user_id).await
+    }
+
     /// One Task the viewer may read, followed or not, at [`READABLE_STATUSES`].
     pub async fn readable_by_id(
         &self,

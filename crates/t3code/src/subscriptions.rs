@@ -97,10 +97,14 @@ pub async fn shell_subscription(
     };
     match resume {
         listing::Resume::From(cursor) => {
-            // Positioned, holding nothing it may take back, and grouping by the
-            // projects this viewer can read. See `resume_grouping`.
+            // Holding every Task the viewer follows now: ids they already know,
+            // so an unfollow or lost read reaches the client as a removal. A row
+            // that left while the client was away is still missed; see
+            // `docs/deferred-changes.md`. Grouping: see `resume_grouping`.
             let grouping = resume_grouping(workspaces, viewer).await?;
-            let mut feed = ShellFeed::resuming_from(head.identity, cursor).grouping_by(grouping);
+            let followed = conversations.followed_ids(viewer).await?;
+            let mut feed =
+                ShellFeed::resuming_from(head.identity, cursor).holding(followed, grouping);
             let values = feed.poll(reads, model_defaults, viewer).await?;
             debug!(
                 user_id = %viewer.user_id,

@@ -964,6 +964,9 @@ fn stub_conversations() -> MockConversationDao {
     conversations
         .expect_listing_changes_after()
         .returning(|_, _| Ok(Vec::new()));
+    conversations
+        .expect_followed_ids()
+        .returning(|_| Ok(Vec::new()));
     // The stub holds no conversations, so every one asked for is one that
     // is gone: nothing has ever changed and nothing is named. What a
     // conversation that exists projects to is asserted in `projection.rs`.

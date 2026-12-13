@@ -1,7 +1,8 @@
 //! What survives the merge of 05 and 06.
 //!
 //! The opening snapshot answers both which Tasks are held and which projects
-//! can group them. A resumed feed reconstructs only the grouping half.
+//! can group them. A resumed feed reconstructs the grouping, and holds what the
+//! viewer follows in place of what it was sent.
 
 use super::contract::{
     THREAD_REMOVED_REQUIRED, assert_decodable_snapshot_item, assert_decodable_update, assert_keys,
@@ -30,7 +31,8 @@ use sqlx::PgPool;
 // =========================================================================
 //
 // The opening snapshot answers both which Tasks are held and which projects can
-// group them. A resumed feed reconstructs only the grouping half.
+// group them. A resumed feed reconstructs the grouping, and holds what the
+// viewer follows in place of what it was sent.
 
 /// A client that reconnects, catches up on nothing, and then watches one
 /// conversation change as a row, not a listing.
@@ -173,10 +175,35 @@ async fn a_resumed_client_gaining_an_unreadable_project_still_gets_the_listing_w
     assert!(held.projects.contains(&"ws-other".to_string()));
 }
 
+/// Unfollowing a thread reaches a resumed client, which is every client, as
+/// its removal.
+///
+/// Catches `shell_subscription` seeding a resumed feed with nothing held: the
+/// unfollow recorded a change, the re-read came back absent, and with no held
+/// id to take back the row stayed in the sidebar offering Unfollow again.
+#[sqlx::test]
+async fn an_unfollow_after_a_resume_takes_the_row_back(pool: PgPool) {
+    seed_live_project(&pool).await;
+    seed_task(&pool, "t-live", "user-1", Some("ws-live")).await;
+    follow(&pool, "user-1", "t-live").await;
+    let viewer = viewer("user-1");
+
+    let held = head(&pool).await.position;
+    let (values, mut feed) = reconnect(&pool, &viewer, Some(held)).await;
+    assert!(values.is_empty(), "the premise failed: {values:#?}");
+
+    unfollow(&pool, "user-1", "t-live").await;
+
+    let items = delivered(&pool, &mut feed, &viewer).await;
+    assert_eq!(items.len(), 1, "expected one removal, got {items:#?}");
+    assert_keys(&items[0], "thread.removed", THREAD_REMOVED_REQUIRED, &[]);
+    assert_eq!(items[0]["threadId"], "t-live");
+}
+
 /// Criterion 4: a removal after a resume names only ids that client was sent,
 /// exactly as on a fresh subscription.
 ///
-/// A resumed feed's removable set starts empty and grows only by delivery, so
+/// A resumed feed holds only the viewer's own follows and what it delivers, so
 /// ids never sent stay unmentioned no matter how they leave, while a delivered
 /// one comes back named alone.
 #[sqlx::test]

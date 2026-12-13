@@ -129,6 +129,17 @@ pub(crate) async fn list_by_ids(
     read(pool, viewer, reach, statuses, Some(task_ids), None, None).await
 }
 
+/// Every Task id `user_id` has a follow row for, at any status and whether or
+/// not it is still readable: a key lookup, so it takes no permit.
+pub(crate) async fn followed_ids(pool: &DbPool, user_id: &str) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar!(
+        "SELECT task_id FROM task_follows WHERE user_id = $1",
+        user_id
+    )
+    .fetch_all(pool)
+    .await
+}
+
 /// The one listing query at a set of statuses, optionally narrowed to a set
 /// of Tasks or a browse filter, and read a `page` at a time.
 ///

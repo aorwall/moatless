@@ -95,6 +95,11 @@ pub trait ConversationDao: Send + Sync {
         task_ids: &[String],
     ) -> Result<Vec<Conversation>, sqlx::Error>;
 
+    /// The ids of every Task the viewer follows, at any status and whether or
+    /// not they may still read it. Never another person's follow, so naming
+    /// one discloses nothing.
+    async fn followed_ids(&self, viewer: &ScopeContext) -> Result<Vec<String>, sqlx::Error>;
+
     /// One conversation this viewer may **read**, whether or not they follow
     /// it.
     ///
@@ -305,6 +310,10 @@ impl ConversationDao for PgConversationDao {
         task_ids: &[String],
     ) -> Result<Vec<Conversation>, sqlx::Error> {
         self.listing.followed_by_ids(viewer, task_ids).await
+    }
+
+    async fn followed_ids(&self, viewer: &ScopeContext) -> Result<Vec<String>, sqlx::Error> {
+        self.listing.followed_ids(viewer).await
     }
 
     async fn readable_by_id(

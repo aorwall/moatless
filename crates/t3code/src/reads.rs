@@ -148,6 +148,10 @@ mod refusal {
             self.0.list_followed_closed(viewer, before).await
         }
 
+        async fn followed_ids(&self, viewer: &ScopeContext) -> Result<Vec<String>, sqlx::Error> {
+            self.0.followed_ids(viewer).await
+        }
+
         async fn list_browsable(
             &self,
             viewer: &ScopeContext,
