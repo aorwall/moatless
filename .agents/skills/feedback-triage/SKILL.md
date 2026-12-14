@@ -13,9 +13,8 @@ presses Notify the agent to have the decisions acted on before the next run.
 A Moatless admin's approvals are grouped into proposed fix tasks, one
 repository each, with its small fixes together; once an admin confirms the
 groups, each becomes one task in the owning repository's workspace. When
-that task's PR merges, the page lists its items to close, and an admin runs
-the listed `moat feedback status` commands: the run itself never sets a
-status.
+that task's PR merges, or an admin rejects a cluster, the run closes its
+open items with `moat feedback status`.
 
 Older open feedback is left alone. Items stay open after their week passes,
 and no run reads them again: what matters is what agents hit now, and a cause
@@ -112,12 +111,12 @@ jq '.members // []' "clusters/$slug.json" | <skill>/scripts/members.sh add "$slu
 `deferred`. Steps 2 and 3 set it; step 6 sets it back to `proposed` when a
 closed cause comes back.
 
-The run reads the whole inbox through the `feedback.read` lever, not through
+The run reads the whole inbox and sets status through the `feedback.handle` lever, not through
 an admin role: the Loop's `feedback-triage` policy grants it, and so must the
 policies of the Loop's owner, its run-as user and its Workspace, since the
 lever is a meet. Do not check `moat whoami`: the run-as bot is not an admin
 and needs not be. A `403` from `moat feedback list` means the meet left
-`feedback.read` out: stop and report it, naming the four policies to check
+`feedback.handle` out: stop and report it, naming the four policies to check
 with `moat policy explain <name>`, rather than publishing a partial inbox.
 
 ## 2. Act on decisions
@@ -443,6 +442,6 @@ ranked clusters with their owners and `why`, and how many clusters to close.
 - Each admin decision since the last run was acted on once: an approval
   needing a fix is held in a proposed group, a task is created only for a
   group an admin confirmed, at most one per cluster, and every open member
-  of a closed cluster is staged in a `closes/<slug>` record on the newest
-  page, with a note that names the cluster and its evidence.
-- The run called no `moat feedback status`.
+  of a closed cluster was closed with `moat feedback status`, with a note
+  that names the cluster and its evidence, or staged in a `closes/<slug>`
+  record on the newest page when that was refused.

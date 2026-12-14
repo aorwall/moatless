@@ -362,14 +362,14 @@ mod tests {
 
     #[test]
     fn only_a_policy_grants_a_lever_open_access_holds_widest() {
-        assert!(!TaskAccess::open().policy_grants(LeverKey::FeedbackRead));
+        assert!(!TaskAccess::open().policy_grants(LeverKey::FeedbackHandle));
         let mut compiled = TaskAccess::open();
         compiled.from_policy = true;
-        assert!(compiled.policy_grants(LeverKey::FeedbackRead));
+        assert!(compiled.policy_grants(LeverKey::FeedbackHandle));
         let mut stored = compiled.to_stored();
         stored.as_object_mut().expect("object").remove("fromPolicy");
         let read = TaskAccess::from_stored(&stored).expect("reads");
-        assert!(!read.policy_grants(LeverKey::FeedbackRead));
+        assert!(!read.policy_grants(LeverKey::FeedbackHandle));
     }
 
     #[test]

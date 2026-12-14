@@ -116,7 +116,7 @@ pub async fn list_task_feedback(
     Path(task_id): Path<String>,
 ) -> Result<Json<ListFeedbackResponse>, FeedbackError> {
     let scope = auth.scope_context();
-    if clearance::refuses(&scope, Right::FeedbackRead, &task_id) {
+    if clearance::refuses(&scope, Right::FeedbackHandle, &task_id) {
         return Err(FeedbackError::Forbidden(task_id));
     }
     let _task = tasks
@@ -163,7 +163,7 @@ pub async fn list_all_feedback(
     let offset = query.offset.unwrap_or(0).max(0);
 
     let scope = auth.scope_context();
-    if clearance::refuses(&scope, Right::FeedbackRead, "feedback") {
+    if clearance::refuses(&scope, Right::FeedbackHandle, "feedback") {
         return Err(FeedbackError::Forbidden("feedback".to_string()));
     }
     let filter = FeedbackFilter {

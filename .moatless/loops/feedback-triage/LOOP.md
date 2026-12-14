@@ -18,7 +18,7 @@ schedule:
   timezone: UTC
   message: "Act on saved triage decisions, then cluster the last seven days of open feedback and publish today's approval page."
 # active and the run-as user come from the deployment's Helm `loops` list. The
-# run reads the whole inbox through `feedback.read`, a meet: the owner's, the
+# run reads and closes the inbox through `feedback.handle`, a meet: the owner's, the
 # run-as user's and the Workspace's policies must grant it with this Loop's.
 # The run-as user need not be an admin.
 ---

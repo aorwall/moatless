@@ -211,8 +211,8 @@ async fn a_persons_write_takes_its_scopes_isolation_and_no_writer(pool: PgPool) 
         sandbox_id: "sbx".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     }));

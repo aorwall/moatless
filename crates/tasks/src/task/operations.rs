@@ -593,8 +593,8 @@ mod tests {
             sandbox_id: "child".to_string(),
             isolation,
             reach: Some(Arc::from(vec!["child".to_string()])),
-            feedback_read: false,
-            reads_all_feedback: false,
+            feedback_handle: false,
+            handles_all_feedback: false,
             enforced: true,
             trusted_senders: Default::default(),
         }))

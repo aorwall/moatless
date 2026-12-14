@@ -2,7 +2,7 @@
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -13,7 +13,7 @@ credentials                  none                                     unset: nar
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -24,7 +24,7 @@ credentials                  none                                     unset: nar
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -35,7 +35,7 @@ credentials                  none                                     unset: nar
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -46,7 +46,7 @@ credentials                  none                                     unset: nar
 profiles                     nonprod                                  compatibility:workspace:nonprod-ops
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -57,7 +57,7 @@ credentials                  none                                     unset: nar
 profiles                     prod-observability                       compatibility:workspace:prod-logs
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -68,7 +68,7 @@ credentials                  none                                     unset: nar
 profiles                     any                                      unset: unrestricted
 sourceControl.capabilities   any                                      unset: unrestricted
 secrets                      any                                      unset: unrestricted
-feedback.read                true                                     unset: unrestricted
+feedback.handle              true                                     unset: unrestricted
 delegate.depth               unlimited                                unset: unrestricted
 delegate.children            unlimited                                unset: unrestricted
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile

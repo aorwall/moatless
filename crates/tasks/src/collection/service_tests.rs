@@ -397,8 +397,8 @@ async fn an_enforced_sandbox_neither_deletes_nor_saves_over_a_record_it_may_not_
         sandbox_id: "sbx".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(Arc::from(vec!["task-1".to_string()])),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     }));

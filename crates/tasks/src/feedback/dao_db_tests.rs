@@ -389,11 +389,11 @@ async fn list_hides_feedback_on_tasks_the_caller_cannot_read(pool: PgPool) {
     assert_eq!(total, 0);
 }
 
-/// `feedback.read` lets a non-admin's Sandbox read feedback on tasks its owner
+/// `feedback.handle` lets a non-admin's Sandbox read feedback on tasks its owner
 /// cannot read, as a triage Loop run as a bot does; without it the audience
 /// still hides them.
 #[sqlx::test]
-async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPool) {
+async fn feedback_handle_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPool) {
     seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
     let dao = PgFeedbackDao(pool);
     dao.insert(&Feedback {
@@ -403,13 +403,13 @@ async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPoo
     .await
     .unwrap();
 
-    let bot = |reads_all_feedback| FeedbackFilter {
+    let bot = |handles_all_feedback| FeedbackFilter {
         scope: user_scope("bot").with_clearance(Clearance::Sandbox(SandboxClearance {
             sandbox_id: "sbx-bot".to_string(),
             isolation: Isolation::Trusted,
             reach: Some(std::sync::Arc::from(vec!["task-bot".to_string()])),
-            feedback_read: true,
-            reads_all_feedback,
+            feedback_handle: true,
+            handles_all_feedback,
             enforced: true,
             trusted_senders: Default::default(),
         })),
@@ -423,7 +423,7 @@ async fn feedback_read_lists_feedback_on_tasks_the_owner_cannot_read(pool: PgPoo
     assert_eq!(total, 0);
 }
 
-/// Open access holds `feedback.read` at its widest without any policy
+/// Open access holds `feedback.handle` at its widest without any policy
 /// granting it, so a Sandbox under it still lists only its audience.
 #[sqlx::test]
 async fn open_access_lists_only_the_owners_feedback(pool: PgPool) {
@@ -445,8 +445,8 @@ async fn open_access_lists_only_the_owners_feedback(pool: PgPool) {
     let Clearance::Sandbox(sandbox) = &clearance else {
         unreachable!("of_sandbox returns a Sandbox clearance")
     };
-    assert!(sandbox.feedback_read);
-    assert!(!clearance.reads_all_feedback());
+    assert!(sandbox.feedback_handle);
+    assert!(!clearance.handles_all_feedback());
 
     let (items, total) = dao
         .list(&FeedbackFilter {
@@ -534,8 +534,8 @@ fn sandbox(isolation: Isolation) -> ScopeContext {
         sandbox_id: "sbx-a".to_string(),
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-a".to_string()])),
-        feedback_read: true,
-        reads_all_feedback: false,
+        feedback_handle: true,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     }))
@@ -617,8 +617,8 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
         sandbox_id: "sbx-parent".to_string(),
         isolation: prod(),
         reach: Some(std::sync::Arc::from(vec!["task-parent".to_string()])),
-        feedback_read: true,
-        reads_all_feedback: false,
+        feedback_handle: true,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     }));
@@ -637,8 +637,8 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
                 "task-child".to_string(),
                 "task-parent".to_string(),
             ])),
-            feedback_read: true,
-            reads_all_feedback: false,
+            feedback_handle: true,
+            handles_all_feedback: false,
             enforced: true,
             trusted_senders: Default::default(),
         }))
@@ -658,4 +658,63 @@ async fn a_trusted_child_reads_no_row_its_sealed_parent_wrote(pool: PgPool) {
     };
     assert!(listed(child(Isolation::Trusted)).await.is_empty());
     assert_eq!(listed(child(prod())).await, ["fb-parent"]);
+}
+
+/// `feedback.handle` also lets the triage bot close feedback on a task its
+/// owner cannot read; without a policy granting it, the task read refuses.
+#[sqlx::test]
+async fn feedback_handle_sets_status_on_tasks_the_owner_cannot_read(pool: PgPool) {
+    use crate::feedback::operations::FeedbackNotes;
+    use crate::feedback::schemas::UpdateFeedbackStatusRequest;
+    use crate::task::dao::PgTaskDao;
+    use crate::task::operations::TaskCommands;
+    use moatless_types::feedback::FeedbackStatus;
+    use std::sync::Arc;
+
+    seed_task(&pool, "task-x", "repo-a", KEEP_FIXTURE_WORKSPACE).await;
+    let dao = Arc::new(PgFeedbackDao(pool.clone()));
+    dao.insert(&Feedback {
+        label: StoredLabel::of(&Isolation::Trusted, None),
+        ..sample("fb-a", "task-x", "task")
+    })
+    .await
+    .unwrap();
+    let tasks = TaskCommands::new(Arc::new(PgTaskDao::new(pool)));
+    let notes = FeedbackNotes::new(dao);
+    let bot = |handles_all_feedback| {
+        user_scope("bot").with_clearance(Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "sbx-bot".to_string(),
+            isolation: Isolation::Trusted,
+            reach: Some(std::sync::Arc::from(vec!["task-bot".to_string()])),
+            feedback_handle: true,
+            handles_all_feedback,
+            enforced: true,
+            trusted_senders: Default::default(),
+        }))
+    };
+    let fixed = || UpdateFeedbackStatusRequest {
+        status: FeedbackStatus::Fixed,
+        note: Some("Fixed by #1".to_string()),
+    };
+
+    let refused = crate::feedback::service::set_feedback_status(
+        &tasks,
+        &notes,
+        &bot(false),
+        "fb-a".into(),
+        fixed(),
+    )
+    .await;
+    assert!(refused.is_err());
+    let row = crate::feedback::service::set_feedback_status(
+        &tasks,
+        &notes,
+        &bot(true),
+        "fb-a".into(),
+        fixed(),
+    )
+    .await
+    .expect("a granted bot sets status");
+    assert_eq!(row.status, "fixed");
+    assert_eq!(row.status_updated_by.as_deref(), Some("bot"));
 }

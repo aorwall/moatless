@@ -340,17 +340,17 @@ mod tests {
     #[test]
     fn a_widest_lever_is_a_grant_only_when_a_policy_compiled_it() {
         let granted = compile(&[source("member", None)], Today::None, facts).expect("compiles");
-        assert!(granted.policy_grants(LeverKey::FeedbackRead));
+        assert!(granted.policy_grants(LeverKey::FeedbackHandle));
         let ceiling = Source {
             policy: false,
             ..source("ceiling", None)
         };
         let open = compile(&[ceiling], Today::None, facts).expect("compiles");
-        assert!(!open.policy_grants(LeverKey::FeedbackRead));
+        assert!(!open.policy_grants(LeverKey::FeedbackHandle));
         assert!(
             !compile(&[], Today::None, facts)
                 .expect("compiles")
-                .policy_grants(LeverKey::FeedbackRead)
+                .policy_grants(LeverKey::FeedbackHandle)
         );
     }
 

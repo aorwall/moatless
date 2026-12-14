@@ -118,7 +118,7 @@ mod tests {
         let Json(found) = explain("compatibility:role:user")
             .await
             .expect("the role policy is always defined");
-        let read = found.levers.iter().find(|l| l.lever == "feedback.read");
+        let read = found.levers.iter().find(|l| l.lever == "feedback.handle");
         assert_eq!(read.map(|l| l.source.as_str()), Some("unset: unrestricted"));
 
         let missing = explain("member").await;

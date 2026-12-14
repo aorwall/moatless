@@ -47,18 +47,27 @@ jq --slurpfile open open-ids.json '[.[] | select(. as $id | $open[0] | index($id
 
 ### Stage the closes
 
-The run never sets an item's status. `moat feedback status` is a person's
-call: no Sandbox holds the right (`feedback.status` in the data gate), so it
-is refused once access enforces. Stage the close on the newest page in
-`triage:runs` instead (on a scheduled run, the one it publishes), as one
-`closes/<slug>` record, and put the evidence in the note:
+Close every open member yourself, with the evidence in the note:
 
 ```bash
-jq -n --arg s fixed --arg n "feedback-triage $slug, approved by $login on $page_slug: $brief" \
-  --slurpfile ids open-members.json '{status: $s, note: $n, ids: $ids[0]}' > close.json
-#   rejected: --arg s not_relevant --arg n "feedback-triage $slug, rejected by $login: $note"
+note="feedback-triage $slug, approved by $login on $page_slug: $brief"
+#   rejected: status not_relevant, note "feedback-triage $slug, rejected by $login: $note"
+jq -r '.[]' open-members.json | while read -r id; do
+  moat feedback status "$id" --status fixed --note "$note" || echo "$id" >> refused.txt
+done
+```
+
+`feedback.handle` grants this (see `SKILL.md` step 1). Only when an item is
+refused, stage the ids in `refused.txt` instead, on the newest page in
+`triage:runs` (on a scheduled run, the one it publishes), as one
+`closes/<slug>` record:
+
+```bash
+jq -R . refused.txt | jq -s . > refused.json
+jq -n --arg s fixed --arg n "$note" \
+  --slurpfile ids refused.json '{status: $s, note: $n, ids: $ids[0]}' > close.json
 moat artifact data save "$page" "closes/$slug" "$(jq -c . close.json)" --task "$page_task"
-<skill>/scripts/staged.sh set "$slug" < open-members.json
+<skill>/scripts/staged.sh set "$slug" < refused.json
 ```
 
 The page lists every staged id as a `moat feedback status` command with a
@@ -68,9 +77,10 @@ Copy button, and a Moatless admin runs them with their own CLI. Store
 their own set, never the full member set: an item that joins the cluster
 later, such as a recurrence, is not closed with the earlier fix.
 
-Every run, before it publishes, restages each cluster entry that carries
-`closes` on the new page, with the ids `staged.sh read` prints that
-`scripts/open-ids.sh` still lists as open, writes that smaller set back with
+Every run, before it publishes, takes each cluster entry that carries
+`closes`, retries `moat feedback status` with its `closes` status and note on
+the ids `staged.sh read` prints that `scripts/open-ids.sh` still lists as
+open, restages on the new page the ids still refused, writes that smaller set back with
 `staged.sh set`, and drops `closes` from the entry when none are left. A
 reopen in step 6 leaves `closes` alone: the earlier fix still closes what it
 staged. Name the number of staged items in the reply.
@@ -172,8 +182,8 @@ approver `note`, every sample comment in full, every id `members.sh read`
 prints, and these rules:
 confirm each cause on `main` first, and leave out one that is gone; open one
 PR with a `Feedback-triage: <slug>` line per cluster in its body, which step 3
-finds it by; and leave `moat feedback status` alone: the triage Loop stages
-the closes and a person applies them.
+finds it by; and leave `moat feedback status` alone: the triage Loop closes
+the items once the PR merges.
 
 ## Step 3: follow up on fix tasks
 

@@ -736,8 +736,8 @@ mod tests {
                 sandbox_id: "sb-1".to_string(),
                 isolation,
                 reach: None,
-                feedback_read: false,
-                reads_all_feedback: false,
+                feedback_handle: false,
+                handles_all_feedback: false,
                 enforced: false,
                 trusted_senders: trusted
                     .map(|logins| logins.iter().map(|l| (*l).to_string()).collect()),
