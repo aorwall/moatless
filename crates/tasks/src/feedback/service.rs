@@ -137,7 +137,7 @@ pub async fn set_feedback_status(
         )));
     }
 
-    if moatless_core::clearance::refuses(scope, Right::FeedbackStatus, &feedback_id) {
+    if moatless_core::clearance::refuses(scope, Right::FeedbackHandle, &feedback_id) {
         return Err(FeedbackError::Forbidden(feedback_id));
     }
     let row = feedback
@@ -145,12 +145,19 @@ pub async fn set_feedback_status(
         .await?
         .ok_or_else(|| FeedbackError::FeedbackNotFound(feedback_id.clone()))?;
 
-    // Access control reads the note's task: `feedback` carries no scope columns
-    // of its own, so a row is writable exactly when its task is readable.
-    tasks
-        .find_by_id(&row.task_id, scope)
-        .await?
-        .ok_or_else(|| FeedbackError::FeedbackNotFound(feedback_id.clone()))?;
+    // `feedback` carries no scope columns of its own, so a row is writable
+    // exactly when its task is readable, or, past the audience, when
+    // `handles_all_feedback` and the row's label admit it, as the list does.
+    if scope.clearance.handles_all_feedback() {
+        if !moatless_core::clearance::admits(scope, "feedback", &row.feedback_id, row.label.get()) {
+            return Err(FeedbackError::FeedbackNotFound(feedback_id));
+        }
+    } else {
+        tasks
+            .find_by_id(&row.task_id, scope)
+            .await?
+            .ok_or_else(|| FeedbackError::FeedbackNotFound(feedback_id.clone()))?;
+    }
 
     let updated = feedback
         .update_status(

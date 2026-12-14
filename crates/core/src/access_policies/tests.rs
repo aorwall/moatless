@@ -134,7 +134,7 @@ fn a_workspace_takes_its_compatibility_policy_which_names_only_its_profile() {
     assert_eq!(profiles.value, "prod-observability");
     let read = rows
         .iter()
-        .find(|r| r.lever == "feedback.read")
+        .find(|r| r.lever == "feedback.handle")
         .expect("row");
     assert_eq!(read.source, "unset: unrestricted");
 }
@@ -245,7 +245,7 @@ fn example_policies_load_flat_each_the_source_of_every_lever_it_sets() {
     );
     let feedback = rows
         .iter()
-        .find(|r| r.lever == "feedback.read")
+        .find(|r| r.lever == "feedback.handle")
         .expect("row");
     assert_eq!(feedback.value, "true");
 }

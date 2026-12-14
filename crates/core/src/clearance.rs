@@ -37,15 +37,15 @@ pub fn of_sandbox(
         sandbox_id: sandbox_id.to_string(),
         isolation: access.map_or(Isolation::Unknown, isolation_of),
         reach: members.map(Arc::from),
-        feedback_read: access.is_some_and(|access| {
+        feedback_handle: access.is_some_and(|access| {
             access
                 .levers()
-                .get(LeverKey::FeedbackRead)
-                .level_name(LeverKey::FeedbackRead)
+                .get(LeverKey::FeedbackHandle)
+                .level_name(LeverKey::FeedbackHandle)
                 == Some("true")
         }),
-        reads_all_feedback: access
-            .is_some_and(|access| access.policy_grants(LeverKey::FeedbackRead)),
+        handles_all_feedback: access
+            .is_some_and(|access| access.policy_grants(LeverKey::FeedbackHandle)),
         enforced: ENFORCED,
         trusted_senders: match access.map(TaskAccess::trusted_senders) {
             Some(Names::Any) => None,
@@ -295,17 +295,14 @@ pub fn reads_a_bound_task(
 /// A right the data gate checks beside a Sandbox's reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Right {
-    /// Listing feedback, which `feedback.read` grants.
-    FeedbackRead,
-    /// Setting feedback status, which no Sandbox holds: triage is a person's.
-    FeedbackStatus,
+    /// Listing feedback and setting its status, which `feedback.handle` grants.
+    FeedbackHandle,
 }
 
 impl Right {
     fn lever(self) -> &'static str {
         match self {
-            Self::FeedbackRead => "feedback.read",
-            Self::FeedbackStatus => "feedback.status",
+            Self::FeedbackHandle => "feedback.handle",
         }
     }
 }
@@ -317,8 +314,7 @@ pub fn refuses(ctx: &ScopeContext, right: Right, target: &str) -> bool {
         return false;
     };
     let granted = match right {
-        Right::FeedbackRead => sandbox.feedback_read,
-        Right::FeedbackStatus => false,
+        Right::FeedbackHandle => sandbox.feedback_handle,
     };
     if granted {
         return false;
@@ -370,8 +366,8 @@ mod tests {
             sandbox_id: "sbx".to_string(),
             isolation,
             reach: Some(Arc::from(vec!["own".to_string()])),
-            feedback_read: false,
-            reads_all_feedback: false,
+            feedback_handle: false,
+            handles_all_feedback: false,
             enforced,
             trusted_senders: Default::default(),
         }))
@@ -506,15 +502,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_sandbox_reaches_its_tree_and_feedback_read_grants_the_right() {
+    async fn a_sandbox_reaches_its_tree_and_feedback_handle_grants_the_right() {
         let (narrow, tree) = levered(serde_json::json!({})).await;
         assert!(tree, "the reach always holds the descendants");
         assert!(
-            !narrow.feedback_read,
-            "a missing feedback.read reads as false"
+            !narrow.feedback_handle,
+            "a missing feedback.handle reads as false"
         );
-        let (wide, _) = levered(serde_json::json!({"feedback.read": "true"})).await;
-        assert!(wide.feedback_read);
+        let (wide, _) = levered(serde_json::json!({"feedback.handle": "true"})).await;
+        assert!(wide.feedback_handle);
     }
 
     #[test]
@@ -604,15 +600,19 @@ mod tests {
     }
 
     #[test]
-    fn no_sandbox_sets_feedback_status_and_only_a_granted_one_lists_feedback() {
+    fn only_a_sandbox_granted_feedback_handle_handles_feedback() {
         let person = ScopeContext::user("someone");
-        assert!(!refuses(&person, Right::FeedbackStatus, "fb"));
+        assert!(!refuses(&person, Right::FeedbackHandle, "fb"));
         let ctx = sandbox(Isolation::Trusted, true);
-        assert!(refuses(&ctx, Right::FeedbackStatus, "fb"));
-        assert!(refuses(&ctx, Right::FeedbackRead, "inbox"));
+        assert!(refuses(&ctx, Right::FeedbackHandle, "fb"));
+        let mut granted = sandbox(Isolation::Trusted, true);
+        if let Clearance::Sandbox(s) = &mut granted.clearance {
+            s.feedback_handle = true;
+        }
+        assert!(!refuses(&granted, Right::FeedbackHandle, "fb"));
         assert!(!refuses(
             &sandbox(Isolation::Trusted, false),
-            Right::FeedbackStatus,
+            Right::FeedbackHandle,
             "fb"
         ));
     }

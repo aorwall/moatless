@@ -37,8 +37,8 @@ fn sandbox_reaching(reach: &[&str], enforced: bool) -> ScopeContext {
             profile: "prod".to_string(),
         },
         reach: Some(reach.iter().map(|t| (*t).to_string()).collect()),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced,
         trusted_senders: Default::default(),
     }))
@@ -239,8 +239,8 @@ fn isolated_sandbox(isolation: Isolation) -> ScopeContext {
         sandbox_id: "task-own".to_string(),
         isolation,
         reach: Some(std::sync::Arc::from(vec!["task-own".to_string()])),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     }))

@@ -222,9 +222,10 @@
           "oneOf": [{ "const": "any" }, { "type": "array", "items": { "$ref": "#/definitions/nonBlank" } }]
         },
         "feedback": {
+          "description": "`handle: true` lets a Task list every Task's feedback and set its status. Left out: neither.",
           "type": "object",
           "additionalProperties": false,
-          "properties": { "read": { "type": "boolean" } }
+          "properties": { "handle": { "type": "boolean" } }
         },
         "credentials": {
           "description": "Credentials a Task may write. `botProviderTokens`: a bot user's provider token, which the admin routes still require an admin for. Left out: none.",

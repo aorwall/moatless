@@ -11,7 +11,7 @@ pub enum LeverKey {
     Profiles,
     Capabilities,
     Secrets,
-    FeedbackRead,
+    FeedbackHandle,
     DelegateDepth,
     DelegateChildren,
     Linear,
@@ -57,7 +57,7 @@ const KEYS: [LeverKey; 10] = [
     LeverKey::Profiles,
     LeverKey::Capabilities,
     LeverKey::Secrets,
-    LeverKey::FeedbackRead,
+    LeverKey::FeedbackHandle,
     LeverKey::DelegateDepth,
     LeverKey::DelegateChildren,
     LeverKey::Linear,
@@ -103,7 +103,7 @@ impl LeverKey {
                 ])),
             ),
             LeverKey::Secrets => def("secrets", Kind::Set(Some(SECRET_SCOPES))),
-            LeverKey::FeedbackRead => def("feedback.read", Kind::Level(FLAG)),
+            LeverKey::FeedbackHandle => def("feedback.handle", Kind::Level(FLAG)),
             LeverKey::DelegateDepth => def("delegate.depth", Kind::Limit),
             LeverKey::DelegateChildren => def("delegate.children", Kind::Limit),
             LeverKey::Linear => def("linear", Kind::Places),
@@ -421,10 +421,10 @@ mod tests {
 
     #[test]
     fn a_level_meets_at_the_lower_and_a_set_at_the_intersection() {
-        let off = parse(LeverKey::FeedbackRead, json!(false));
-        let on = parse(LeverKey::FeedbackRead, json!(true));
+        let off = parse(LeverKey::FeedbackHandle, json!(false));
+        let on = parse(LeverKey::FeedbackHandle, json!(true));
         assert_eq!(on.meet(&off), off);
-        assert_eq!(Value::widest(LeverKey::FeedbackRead), on);
+        assert_eq!(Value::widest(LeverKey::FeedbackHandle), on);
         let a = parse(LeverKey::Profiles, json!(["grafana", "auth"]));
         let b = parse(LeverKey::Profiles, json!(["grafana"]));
         assert_eq!(a.meet(&b), b);
@@ -449,7 +449,7 @@ mod tests {
         let raws: Vec<Json> = match key {
             LeverKey::Profiles => vec![json!([]), json!(["grafana"]), json!(["grafana", "auth"])],
             LeverKey::Secrets => vec![json!(["task"]), json!(["user", "team"])],
-            LeverKey::FeedbackRead => vec![json!(false), json!(true)],
+            LeverKey::FeedbackHandle => vec![json!(false), json!(true)],
             LeverKey::Credentials => vec![json!([]), json!(["botProviderTokens"])],
             LeverKey::DelegateDepth => vec![json!(0), json!(3)],
             LeverKey::Linear | LeverKey::Slack | LeverKey::TrustedSenders => {
@@ -518,18 +518,18 @@ mod tests {
 
     #[test]
     fn reading_feedback_is_off_unless_a_policy_turns_it_on() {
-        let on = parse(LeverKey::FeedbackRead, json!(true));
+        let on = parse(LeverKey::FeedbackHandle, json!(true));
         assert_eq!(
-            Value::narrowest(LeverKey::FeedbackRead).meet(&on),
-            Value::narrowest(LeverKey::FeedbackRead)
+            Value::narrowest(LeverKey::FeedbackHandle).meet(&on),
+            Value::narrowest(LeverKey::FeedbackHandle)
         );
-        assert_eq!(on.display(LeverKey::FeedbackRead), "true");
+        assert_eq!(on.display(LeverKey::FeedbackHandle), "true");
     }
 
     #[test]
     fn a_value_outside_a_levers_names_is_refused() {
         assert!(Value::parse(LeverKey::Secrets, &json!("plain")).is_err());
-        assert!(Value::parse(LeverKey::FeedbackRead, &json!("maybe")).is_err());
+        assert!(Value::parse(LeverKey::FeedbackHandle, &json!("maybe")).is_err());
         assert!(Value::parse(LeverKey::Credentials, &json!(["team"])).is_err());
         assert!(Value::parse(LeverKey::DelegateDepth, &json!(-1)).is_err());
         assert!(Value::parse(LeverKey::DelegateDepth, &json!("4")).is_err());

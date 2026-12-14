@@ -353,9 +353,9 @@ mod tests {
 
     #[test]
     fn an_unmentioned_lever_is_at_its_narrowest_and_names_no_policy() {
-        let policies = load(json!({"member": {"feedback": {"read": true}}})).expect("loads");
+        let policies = load(json!({"member": {"feedback": {"handle": true}}})).expect("loads");
         assert_eq!(
-            row(&policies, "member", "feedback.read"),
+            row(&policies, "member", "feedback.handle"),
             ("true".into(), "member".into())
         );
         assert_eq!(
@@ -427,7 +427,7 @@ mod tests {
         let policies = Policies::new(Declared::default(), compat, known()).expect("loads");
         let name = format!("{COMPATIBILITY_PREFIX}workspace:obs");
         assert_eq!(
-            row(&policies, &name, "feedback.read"),
+            row(&policies, &name, "feedback.handle"),
             ("true".into(), "unset: unrestricted".into())
         );
         assert_eq!(
@@ -553,7 +553,7 @@ mod tests {
         let rows = policies.ceiling().rows();
         let depth = rows.iter().find(|r| r.lever == "delegate.depth");
         assert_eq!(depth.map(|r| r.value.as_str()), Some("3"));
-        let read = rows.iter().find(|r| r.lever == "feedback.read");
+        let read = rows.iter().find(|r| r.lever == "feedback.handle");
         assert_eq!(read.map(|r| r.value.as_str()), Some("true"));
     }
 }

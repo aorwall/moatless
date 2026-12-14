@@ -557,8 +557,8 @@ async fn a_hidden_entry_takes_no_slot_before_the_limit(pool: PgPool) {
         sandbox_id: "task-1".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(std::sync::Arc::from(vec!["task-1".to_string()])),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced: true,
         trusted_senders: Default::default(),
     });
@@ -604,8 +604,8 @@ async fn a_sealed_row_is_read_from_its_profile_whoever_wrote_it(pool: PgPool) {
             sandbox_id: "run-2".to_string(),
             isolation,
             reach: Some(std::sync::Arc::from(vec!["run-2".to_string()])),
-            feedback_read: false,
-            reads_all_feedback: false,
+            feedback_handle: false,
+            handles_all_feedback: false,
             enforced: true,
             trusted_senders: Default::default(),
         })

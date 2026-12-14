@@ -139,11 +139,11 @@ pub struct SandboxClearance {
     /// past its isolation too. `None` when they could not be read: it then
     /// writes no Task, and logs one `reach_unavailable` line.
     pub reach: Option<std::sync::Arc<[String]>>,
-    /// Whether its access grants `feedback.read`.
-    pub feedback_read: bool,
-    /// Whether a policy granted `feedback.read`, rather than open access
-    /// holding it: only then does a feedback list read past the audience.
-    pub reads_all_feedback: bool,
+    /// Whether its access grants `feedback.handle`.
+    pub feedback_handle: bool,
+    /// Whether a policy granted `feedback.handle`, rather than open access
+    /// holding it: only then does it list or set status past the audience.
+    pub handles_all_feedback: bool,
     /// False while the data gate only logs what it would hide.
     pub enforced: bool,
     /// The logins whose linked writers it reads unwrapped, its access's
@@ -234,11 +234,11 @@ impl Clearance {
         Some(serde_json::json!({ "profile": sandbox.isolation.profile() }))
     }
 
-    /// Whether a list of feedback reads past the audience, as an admin's does:
-    /// see [`SandboxClearance::reads_all_feedback`]. Its isolation still
+    /// Whether it lists and sets feedback past the audience, as an admin does:
+    /// see [`SandboxClearance::handles_all_feedback`]. Its isolation still
     /// filters the rows.
-    pub fn reads_all_feedback(&self) -> bool {
-        matches!(self, Self::Sandbox(sandbox) if sandbox.reads_all_feedback)
+    pub fn handles_all_feedback(&self) -> bool {
+        matches!(self, Self::Sandbox(sandbox) if sandbox.handles_all_feedback)
     }
 
     /// The profile of a Sealed Sandbox, whose Sealed records it reads.
@@ -520,8 +520,8 @@ mod tests {
                 profile: "p".to_string(),
             },
             reach: Some(std::sync::Arc::from(vec!["own".to_string()])),
-            feedback_read: false,
-            reads_all_feedback: false,
+            feedback_handle: false,
+            handles_all_feedback: false,
             enforced,
             trusted_senders: Default::default(),
         })
@@ -566,16 +566,16 @@ mod tests {
     }
 
     #[test]
-    fn only_a_sandbox_a_policy_granted_feedback_read_reads_all_feedback() {
-        assert!(!Clearance::Unnarrowed.reads_all_feedback());
-        assert!(!sandbox(true).reads_all_feedback());
+    fn only_a_sandbox_a_policy_granted_feedback_handle_handles_all_feedback() {
+        assert!(!Clearance::Unnarrowed.handles_all_feedback());
+        assert!(!sandbox(true).handles_all_feedback());
         let Clearance::Sandbox(mut granted) = sandbox(false) else {
             unreachable!()
         };
-        granted.feedback_read = true;
-        assert!(!Clearance::Sandbox(granted.clone()).reads_all_feedback());
-        granted.reads_all_feedback = true;
-        assert!(Clearance::Sandbox(granted).reads_all_feedback());
+        granted.feedback_handle = true;
+        assert!(!Clearance::Sandbox(granted.clone()).handles_all_feedback());
+        granted.handles_all_feedback = true;
+        assert!(Clearance::Sandbox(granted).handles_all_feedback());
     }
 
     #[test]

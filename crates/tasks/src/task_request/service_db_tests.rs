@@ -87,8 +87,8 @@ fn sandbox_of(owner: &str) -> ScopeContext {
         sandbox_id: "sbx-1".to_string(),
         isolation: Isolation::Trusted,
         reach: Some(vec!["req-1".to_string()].into()),
-        feedback_read: false,
-        reads_all_feedback: false,
+        feedback_handle: false,
+        handles_all_feedback: false,
         enforced: false,
         trusted_senders: Default::default(),
     }))

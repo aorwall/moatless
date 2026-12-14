@@ -2,7 +2,7 @@
 profiles                     default-user, nonprod, prod-observability admin
 sourceControl.capabilities   pullRequests, push                       admin
 secrets                      task, team, user                         admin
-feedback.read                true                                     admin
+feedback.handle              true                                     admin
 delegate.depth               2                                        admin
 delegate.children            5                                        admin
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -13,7 +13,7 @@ credentials                  none                                     unset: nar
 profiles                     default-user                             member
 sourceControl.capabilities   pullRequests, push                       member
 secrets                      task, team, user                         member
-feedback.read                false                                    member
+feedback.handle              false                                    member
 delegate.depth               2                                        member
 delegate.children            5                                        member
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -24,7 +24,7 @@ credentials                  none                                     unset: nar
 profiles                     prod-observability                       observe
 sourceControl.capabilities   none                                     observe
 secrets                      none                                     observe
-feedback.read                false                                    observe
+feedback.handle              false                                    observe
 delegate.depth               0                                        observe
 delegate.children            0                                        unset: narrowest
 linear                       OP                                       observe
@@ -35,7 +35,7 @@ credentials                  none                                     unset: nar
 profiles                     unattended                               reviewer
 sourceControl.capabilities   approve, pullRequests                    reviewer
 secrets                      task, team, user                         reviewer
-feedback.read                false                                    reviewer
+feedback.handle              false                                    reviewer
 delegate.depth               0                                        reviewer
 delegate.children            0                                        unset: narrowest
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
@@ -46,7 +46,7 @@ credentials                  none                                     unset: nar
 profiles                     unattended                               unattended
 sourceControl.capabilities   pullRequests, push                       unattended
 secrets                      task, team, user                         unattended
-feedback.read                false                                    unattended
+feedback.handle              false                                    unattended
 delegate.depth               1                                        unattended
 delegate.children            3                                        unattended
 linear                       any on a Trusted profile, none on a Sealed one unset: by profile
