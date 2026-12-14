@@ -70,9 +70,31 @@ pub(super) fn zone_env(zone: &EgressZone) -> Vec<EnvVar> {
     env
 }
 
+/// The `dind` sidecar's zone env and mounts: the proxy, plus the trust bundle
+/// as `SSL_CERT_FILE`, which `dockerd`'s Go TLS reads in place of the system
+/// store. Without the bundle every registry pull through the gateway fails
+/// with `x509: certificate signed by unknown authority`.
+pub(super) fn zone_dind_env_and_mounts(zone: &EgressZone) -> (Vec<EnvVar>, Vec<VolumeMount>) {
+    let mut env = zone_proxy_env(zone);
+    let mut mounts = Vec::new();
+    if zone.ca_config_map.is_some() {
+        env.push(env_var(
+            "SSL_CERT_FILE",
+            &format!("{ZONE_TRUST_DIR}/ca-bundle.crt"),
+        ));
+        mounts.push(VolumeMount {
+            name: "zone-trust".to_string(),
+            mount_path: ZONE_TRUST_DIR.to_string(),
+            read_only: Some(true),
+            ..Default::default()
+        });
+    }
+    (env, mounts)
+}
+
 /// The forward-proxy env, for the sandbox and the `dind` sidecar alike; empty
 /// without [`EgressZone::proxy_url`].
-pub(super) fn zone_proxy_env(zone: &EgressZone) -> Vec<EnvVar> {
+fn zone_proxy_env(zone: &EgressZone) -> Vec<EnvVar> {
     let Some(proxy_url) = &zone.proxy_url else {
         return Vec::new();
     };

@@ -6,7 +6,7 @@ use moatless_core::egress_zones::EgressZone;
 use super::env::{env_var, redact_url_userinfo};
 use super::placement::{resolve_sandbox_image, resolve_sandbox_size};
 use super::security::{app_security_context, dind_security_context};
-use super::zone::{merge_java_zone_options, zone_env, zone_for, zone_proxy_env};
+use super::zone::{merge_java_zone_options, zone_dind_env_and_mounts, zone_env, zone_for};
 use super::*;
 
 /// Whether this repo opted into Docker access (the `dind` sidecar).
@@ -50,7 +50,7 @@ exec "$@""#;
 /// containers reach it, plus the default socket; layers persist on the
 /// `docker-storage` volume. The agent container keeps `app_security_context`.
 ///
-/// In a zone with a forward proxy, `dockerd` pulls through it too.
+/// In a zone, `dockerd` pulls through its forward proxy and trusts its CA.
 pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -> Container {
     let resources = ResourceRequirements {
         limits: Some(BTreeMap::from([
@@ -75,6 +75,7 @@ pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -
         ])),
         ..Default::default()
     };
+    let (env, zone_mounts) = zone.map_or_default(zone_dind_env_and_mounts);
 
     Container {
         name: "dind".to_string(),
@@ -98,21 +99,26 @@ pub(super) fn build_dind_container(config: &Config, zone: Option<&EgressZone>) -
             // still copies it whatever the driver: see `DIND_START`.
             "--feature=containerd-snapshotter=false".to_string(),
         ]),
-        env: Some(zone.map_or_default(zone_proxy_env)),
+        env: Some(env),
         security_context: Some(dind_security_context()),
-        volume_mounts: Some(vec![
-            VolumeMount {
-                name: "docker-storage".to_string(),
-                mount_path: "/var/lib/docker".to_string(),
-                ..Default::default()
-            },
-            VolumeMount {
-                name: "dind-runtime".to_string(),
-                mount_path: DIND_RUNTIME_DIR.to_string(),
-                read_only: Some(true),
-                ..Default::default()
-            },
-        ]),
+        volume_mounts: Some(
+            vec![
+                VolumeMount {
+                    name: "docker-storage".to_string(),
+                    mount_path: "/var/lib/docker".to_string(),
+                    ..Default::default()
+                },
+                VolumeMount {
+                    name: "dind-runtime".to_string(),
+                    mount_path: DIND_RUNTIME_DIR.to_string(),
+                    read_only: Some(true),
+                    ..Default::default()
+                },
+            ]
+            .into_iter()
+            .chain(zone_mounts)
+            .collect(),
+        ),
         // An exec probe: the kubelet's TCP probe dials the pod IP, where
         // `dockerd` does not listen.
         readiness_probe: Some(Probe {

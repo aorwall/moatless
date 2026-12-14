@@ -425,6 +425,39 @@ fn a_zone_dind_sidecar_uses_the_zone_proxy() {
     );
 }
 
+/// `dockerd` trusts the zone CA through the bundle the init container builds,
+/// so a registry pull through the gateway verifies.
+#[test]
+fn a_zone_dind_sidecar_trusts_the_zone_ca() {
+    let mut plan = smoke_plan();
+    plan.repo_config.docker_access = Some(true);
+    let pod = build_pod(&zone_config(false, None), "task-1", &plan, None, None).unwrap();
+    let dind = pod
+        .spec
+        .as_ref()
+        .unwrap()
+        .containers
+        .iter()
+        .find(|c| c.name == "dind")
+        .unwrap();
+    assert_eq!(
+        dind.env
+            .iter()
+            .flatten()
+            .find(|e| e.name == "SSL_CERT_FILE")
+            .and_then(|e| e.value.as_deref()),
+        Some("/etc/moatless/zone-trust/ca-bundle.crt")
+    );
+    let mount = dind
+        .volume_mounts
+        .iter()
+        .flatten()
+        .find(|m| m.name == "zone-trust")
+        .unwrap();
+    assert_eq!(mount.mount_path, "/etc/moatless/zone-trust");
+    assert_eq!(mount.read_only, Some(true));
+}
+
 /// A sealed zone refuses the `dind` sidecar; an ordinary zone keeps it.
 #[test]
 fn a_sealed_zone_refuses_docker_access() {
