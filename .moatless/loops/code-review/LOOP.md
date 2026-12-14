@@ -4,7 +4,7 @@ name: Full-Repo Code Review
 policy: review
 workspace: moatless-global
 agentProfile: claude-code
-model: opus
+model: sonnet
 closeAfterSettledDays: 1
 skills: [pr-review]
 # sourceMatcher defaults to this repo's owner/repo; the org's
