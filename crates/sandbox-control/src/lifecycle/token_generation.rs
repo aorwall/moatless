@@ -20,6 +20,8 @@ pub struct DriverChange {
     pub generation: i64,
     /// The person the Sandbox acted for before: its driver, else its owner.
     pub previous_user_id: Option<String>,
+    /// The person it acts for now, whom its tokens are minted for.
+    pub user_id: Option<String>,
 }
 
 /// How long a read generation is reused. This bounds revocation latency: a
@@ -77,20 +79,21 @@ impl TokenGenerationStore {
         Ok(generation)
     }
 
-    /// Make `user_id` the Sandbox's driver, revoking every token minted for
-    /// the previous one. `None` when it already acts for `user_id`.
+    /// Make `user_id` the Sandbox's driver, or its owner again when `None`,
+    /// revoking every token minted for the previous one. `None` when it
+    /// already acts for that person.
     ///
-    /// Mint the driver's token at the returned generation.
+    /// Mint the returned user's token at the returned generation.
     pub async fn switch_driver(
         &self,
         sandbox_id: &str,
-        user_id: &str,
+        user_id: Option<&str>,
     ) -> Result<Option<DriverChange>, StoreError> {
         let change = self.store.switch_driver(sandbox_id, user_id).await?;
         if let Some(change) = &change {
             let state = TokenState {
                 generation: change.generation,
-                user_id: Some(user_id.to_string()),
+                user_id: change.user_id.clone(),
             };
             self.remember(sandbox_id, Some(state)).await;
         }
@@ -184,7 +187,7 @@ mod db_tests {
         let checking = TokenGenerationStore::new(dao);
         assert_eq!(checking.current("t1").await.unwrap(), Some(0));
 
-        switching.switch_driver("t1", "user-2").await.unwrap();
+        switching.switch_driver("t1", Some("user-2")).await.unwrap();
 
         check_generation(&checking, "t1", 1).await.unwrap();
         assert_eq!(
@@ -205,16 +208,23 @@ mod db_tests {
             Some("user-1")
         );
         assert_eq!(
-            generations.switch_driver("t1", "user-1").await.unwrap(),
+            generations
+                .switch_driver("t1", Some("user-1"))
+                .await
+                .unwrap(),
             None
         );
 
-        let change = generations.switch_driver("t1", "user-2").await.unwrap();
+        let change = generations
+            .switch_driver("t1", Some("user-2"))
+            .await
+            .unwrap();
         assert_eq!(
             change,
             Some(DriverChange {
                 generation: 1,
                 previous_user_id: Some("user-1".to_string()),
+                user_id: Some("user-2".to_string()),
             })
         );
         assert_eq!(generations.current("t1").await.unwrap(), Some(1));
@@ -223,7 +233,10 @@ mod db_tests {
             Some("user-2")
         );
         assert_eq!(
-            generations.switch_driver("t1", "user-2").await.unwrap(),
+            generations
+                .switch_driver("t1", Some("user-2"))
+                .await
+                .unwrap(),
             None
         );
 
@@ -235,7 +248,7 @@ mod db_tests {
         );
         assert_eq!(
             fresh
-                .switch_driver("t1", "user-1")
+                .switch_driver("t1", Some("user-1"))
                 .await
                 .unwrap()
                 .map(|c| c.generation),
@@ -243,10 +256,37 @@ mod db_tests {
         );
         assert_eq!(
             fresh
-                .switch_driver("no-such-sandbox", "user-1")
+                .switch_driver("no-such-sandbox", Some("user-1"))
                 .await
                 .unwrap(),
             None
         );
+    }
+
+    #[sqlx::test]
+    async fn clearing_the_driver_hands_the_sandbox_back_to_its_owner(pool: sqlx::PgPool) {
+        seed_task(&pool, "t1").await;
+        let generations = TokenGenerationStore::new(Arc::new(PgLifecycleDao::new(pool)));
+        assert_eq!(generations.switch_driver("t1", None).await.unwrap(), None);
+        generations
+            .switch_driver("t1", Some("user-2"))
+            .await
+            .unwrap();
+
+        let change = generations.switch_driver("t1", None).await.unwrap();
+
+        assert_eq!(
+            change,
+            Some(DriverChange {
+                generation: 2,
+                previous_user_id: Some("user-2".to_string()),
+                user_id: Some("user-1".to_string()),
+            })
+        );
+        assert_eq!(
+            generations.token_user("t1").await.unwrap().as_deref(),
+            Some("user-1")
+        );
+        assert_eq!(generations.switch_driver("t1", None).await.unwrap(), None);
     }
 }

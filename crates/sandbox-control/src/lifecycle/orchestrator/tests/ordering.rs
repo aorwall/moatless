@@ -141,7 +141,7 @@ async fn load_failure_is_intent_load_not_write() {
         async fn switch_driver(
             &self,
             _s: &str,
-            _u: &str,
+            _u: Option<&str>,
         ) -> Result<Option<crate::lifecycle::DriverChange>, StoreError> {
             Ok(None)
         }

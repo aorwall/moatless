@@ -130,7 +130,7 @@ impl LifecycleDao for MemberStore {
     async fn switch_driver(
         &self,
         _sandbox_id: &str,
-        _user_id: &str,
+        _user_id: Option<&str>,
     ) -> Result<Option<crate::lifecycle::DriverChange>, StoreError> {
         panic!("member registration test must not switch the driver")
     }

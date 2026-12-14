@@ -145,3 +145,54 @@ async fn an_error_without_an_intact_session_still_starts_fresh(pool: PgPool) {
 async fn an_intact_marker_for_another_session_does_not_allow_resume(pool: PgPool) {
     follow_up_after_rejection(pool, Some("unrelated-session")).await;
 }
+
+/// `provider-task` with its own Sandbox row, driven by `visitor`, and opened
+/// by a Loop when `from_loop`.
+async fn driven_task(pool: &PgPool, from_loop: bool) {
+    let mut task = tasks::make_task_row("provider-task", "owner");
+    task.visibility = moatless_types::task::Visibility::Public;
+    if from_loop {
+        sqlx::query(
+            "INSERT INTO loops (id, name, kind, scope, created_by) \
+             VALUES ('loop-1', 'Nightly sweep', 'schedule', 'global', 'system')",
+        )
+        .execute(pool)
+        .await
+        .unwrap();
+        task.loop_id = Some("loop-1".to_string());
+    }
+    tasks::seed_task(pool, &task).await.expect("task");
+    sqlx::query(
+        "INSERT INTO sandboxes (sandbox_id, workspace_id, owner_user_id, run_as_user_id,
+             agent_profile, driver_user_id)
+         VALUES ('provider-task', 'ws-1', 'owner', 'owner', 'claude-code', 'visitor')
+         ON CONFLICT (sandbox_id) DO UPDATE SET driver_user_id = 'visitor'",
+    )
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn driver_after_autonomous_turn(pool: &PgPool) -> Option<String> {
+    queue(pool, "the scheduler's next prompt").await;
+    assert_eq!(pending(&service(pool)).await.deliveries.len(), 1);
+    sqlx::query_scalar("SELECT driver_user_id FROM sandboxes WHERE sandbox_id = 'provider-task'")
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_loop_tasks_autonomous_turn_hands_the_sandbox_back_to_its_owner(pool: PgPool) {
+    driven_task(&pool, true).await;
+    assert_eq!(driver_after_autonomous_turn(&pool).await, None);
+}
+
+#[sqlx::test]
+async fn a_person_task_keeps_its_driver_through_an_autonomous_turn(pool: PgPool) {
+    driven_task(&pool, false).await;
+    assert_eq!(
+        driver_after_autonomous_turn(&pool).await.as_deref(),
+        Some("visitor")
+    );
+}

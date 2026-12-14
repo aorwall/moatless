@@ -49,6 +49,16 @@ async fn drive_turn(
     }
 }
 
+/// Hand a Loop task's Sandbox back to its owner for a turn no person started,
+/// so a person who wrote to it earlier drives only their own turns rather than
+/// lending their credentials to the Loop's autonomous ones.
+async fn release_turn(drivers: &SandboxDrivers, task_id: &str) -> Result<Option<String>, Status> {
+    drivers.release(task_id).await.map_err(|error| {
+        warn!(task_id, %error, "Failed to hand the sandbox back to its owner");
+        Status::unavailable("Failed to hand the sandbox back to its owner")
+    })
+}
+
 /// Whether the turn's driver wants the agent's prediction of their next
 /// message. A turn no person drives (a Loop, an adapter, a child task) never
 /// does: nobody sits at its composer.
@@ -328,10 +338,20 @@ pub(super) async fn get_pending_messages(
         .first()
         .and_then(|delivery| turn_driver(&pending, &delivery.message_uuids));
     if !req.hold_queued
-        && let (Some(driver), Some(handlers)) = (driver, service.handlers.as_ref())
-        && let Some(token) = drive_turn(handlers.drivers.as_ref(), &req.task_id, driver).await?
+        && !deliveries.is_empty()
+        && let Some(handlers) = service.handlers.as_ref()
     {
-        user_auth_token = token;
+        let drivers = handlers.drivers.as_ref();
+        let handed = match driver {
+            Some(driver) => drive_turn(drivers, &req.task_id, driver).await?,
+            None if task.as_ref().is_some_and(|task| task.loop_id.is_some()) => {
+                release_turn(drivers, &req.task_id).await?
+            }
+            None => None,
+        };
+        if let Some(token) = handed {
+            user_auth_token = token;
+        }
     }
     if let (Some((memories, _)), Some(delivery)) = (preload_memories, deliveries.first()) {
         let staged = memory_read.read_at.filter(|_| delivery.memory_current);

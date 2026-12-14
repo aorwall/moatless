@@ -229,13 +229,13 @@ pub trait LifecycleDao: Send + Sync {
         sandbox_id: &str,
     ) -> Result<Option<(i64, Option<String>)>, StoreError>;
 
-    /// Make `user_id` the Sandbox's driver and advance its generation in one
-    /// statement. `None` when the Sandbox already acts for `user_id` or has
-    /// no row.
+    /// Make `user_id` the Sandbox's driver, or clear it back to the owner
+    /// when `None`, and advance its generation in one statement. `None` when
+    /// the Sandbox already acts for that person or has no row.
     async fn switch_driver(
         &self,
         sandbox_id: &str,
-        user_id: &str,
+        user_id: Option<&str>,
     ) -> Result<Option<DriverChange>, StoreError>;
 }
 
@@ -898,14 +898,14 @@ impl LifecycleDao for PgLifecycleDao {
     async fn switch_driver(
         &self,
         sandbox_id: &str,
-        user_id: &str,
+        user_id: Option<&str>,
     ) -> Result<Option<DriverChange>, StoreError> {
         // `FOR UPDATE` serializes two switches: the later one re-reads the
         // row the earlier committed, so a repeat of the same driver is no
         // change and bumps nothing.
         sqlx::query_as(
             r#"WITH previous AS (
-                   SELECT sandbox_id,
+                   SELECT sandbox_id, owner_user_id,
                           COALESCE(driver_user_id, owner_user_id) AS previous_user_id
                      FROM sandboxes
                     WHERE sandbox_id = $1
@@ -917,8 +917,9 @@ impl LifecycleDao for PgLifecycleDao {
                       updated_at = NOW()
                  FROM previous p
                 WHERE s.sandbox_id = p.sandbox_id
-                  AND p.previous_user_id IS DISTINCT FROM $2
-            RETURNING s.token_generation AS generation, p.previous_user_id"#,
+                  AND p.previous_user_id IS DISTINCT FROM COALESCE($2::text, p.owner_user_id)
+            RETURNING s.token_generation AS generation, p.previous_user_id,
+                      COALESCE(s.driver_user_id, s.owner_user_id) AS user_id"#,
         )
         .bind(sandbox_id)
         .bind(user_id)
