@@ -114,7 +114,9 @@ pub async fn create_feedback(
     Ok(row)
 }
 
-/// Set feedback status when its task is readable.
+/// Set feedback status when its task is readable or, under
+/// `Clearance::handles_all_feedback`, when the row's label admits the caller,
+/// as `PgFeedbackDao::list` reads.
 pub async fn set_feedback_status(
     tasks: &TaskCommands,
     feedback: &FeedbackNotes,
@@ -145,9 +147,6 @@ pub async fn set_feedback_status(
         .await?
         .ok_or_else(|| FeedbackError::FeedbackNotFound(feedback_id.clone()))?;
 
-    // `feedback` carries no scope columns of its own, so a row is writable
-    // exactly when its task is readable, or, past the audience, when
-    // `handles_all_feedback` and the row's label admit it, as the list does.
     if scope.clearance.handles_all_feedback() {
         if !moatless_core::clearance::admits(scope, "feedback", &row.feedback_id, row.label.get()) {
             return Err(FeedbackError::FeedbackNotFound(feedback_id));

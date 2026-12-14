@@ -296,6 +296,11 @@ const UNREAD_PATHS: [&str; 10] = [
     "budget.sandboxes",
 ];
 
+/// Paths of renamed levers, old to new, which a value stored before the
+/// rename still names: read as the new lever, so a stored grant survives
+/// until the backfill rewrites the row.
+const RENAMED_PATHS: [(&str, &str); 1] = [("feedback.read", "feedback.handle")];
+
 /// A setting for every lever.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Levers([Value; KEYS.len()]);
@@ -351,6 +356,10 @@ impl Levers {
             if UNREAD_PATHS.contains(&path.as_str()) {
                 continue;
             }
+            let path = RENAMED_PATHS
+                .iter()
+                .find(|(old, _)| old == path)
+                .map_or(path.as_str(), |(_, new)| new);
             let key = LeverKey::at(path).ok_or_else(|| format!("`{path}` is not a lever"))?;
             let value = unstored(key, value).map_err(|e| format!("`{path}` {e}"))?;
             levers.set(key, value);
@@ -579,5 +588,19 @@ mod tests {
             assert_eq!(LeverKey::at(path), None, "{path}");
         }
         assert_eq!(Levers::from_stored(&stored), Ok(Levers::narrowest()));
+    }
+
+    #[test]
+    fn a_stored_lever_under_its_old_path_reads_as_the_renamed_one() {
+        for (old, new) in RENAMED_PATHS {
+            assert_eq!(LeverKey::at(old), None, "{old}");
+            let key = LeverKey::at(new).expect(new);
+            let mut widest = Levers::narrowest();
+            widest.set(key, Value::widest(key));
+            let mut stored = widest.to_stored();
+            let value = stored.as_object_mut().expect("map").remove(new).expect(new);
+            stored[old] = value;
+            assert_eq!(Levers::from_stored(&stored), Ok(widest), "{old}");
+        }
     }
 }
