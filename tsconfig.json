@@ -23,8 +23,7 @@
 		"exactOptionalPropertyTypes": true,
 		"noImplicitOverride": true,
 		"noPropertyAccessFromIndexSignature": true,
-		"noUncheckedIndexedAccess": true,
-		"baseUrl": "./"
+		"noUncheckedIndexedAccess": true
 	},
 	"include": ["packages/**/*"],
 	"exclude": ["node_modules", "dist"]
