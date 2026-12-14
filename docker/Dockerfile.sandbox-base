@@ -404,14 +404,15 @@ RUN --mount=type=tmpfs,target=/root/.npm curl -fsSL https://vite.plus | VP_VERSI
 # /opt/playwright-packages, never through `npx`: `playwright install` deletes any
 # build whose `.links` entry no longer loads, and an npx cache path under /root
 # is unreadable to moatless, so a repo's own first install wiped the bake.
-# The floor — the newest build the image offers, full chromium and shell.
+# The floor — the build the image offers with full chromium as well as the shell.
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_VERSION=1.65.1
-# Older builds a consumer in `docker/playwright-consumers.json` still resolves,
-# headless shell only. Renovate's `Playwright` group moves consumers a week
-# after this image, so a bump keeps the previous floor here until they follow.
-# CI's `playwright-pins` job fails on a missing build and warns on an unused one.
-ARG PLAYWRIGHT_COMPAT_VERSIONS="1.65.0"
+# Other builds a consumer in `docker/playwright-consumers.json` resolves,
+# headless shell only: an older one not moved off yet, or a newer patch taken
+# before the floor. Renovate moves consumers a week after this image, so a bump
+# keeps the previous floor here. CI's `playwright-pins` job fails on a missing
+# build and warns on an unused one.
+ARG PLAYWRIGHT_COMPAT_VERSIONS="1.65.0 1.65.2"
 # Drives `playwright-cli`; `1.62.0` added the `cli` subcommand it calls.
 # renovate: datasource=npm depName=playwright
 ARG PLAYWRIGHT_CLI_VERSION=1.65.1
