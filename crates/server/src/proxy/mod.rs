@@ -7,4 +7,5 @@
 pub(crate) mod caller;
 pub(crate) mod forward;
 pub(crate) mod grants;
+pub(crate) mod placement;
 pub(crate) mod policy_gate;

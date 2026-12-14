@@ -279,6 +279,7 @@ impl AppState {
                 source_control_policy.clone(),
                 config.http.git_proxy,
             )
+            .with_forgejo_instances(forgejo_instances.clone())
             .with_own_events(own_events.clone())
             .with_access(sandbox_accesses.clone()),
         );

@@ -9,7 +9,7 @@ use moatless_ports::source_control::{
     BranchList, DirectoryEntry, DriverFactory, OrganizationListing, OrganizationRepository,
     ProviderCredentials, SourceControl, SourceControlDriver, SourceControlError,
 };
-use moatless_source_control::rest::{Rest, http_client};
+use moatless_source_control::rest::{Redirects, Rest, http_client};
 use moatless_types::access_control::Actor;
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::{
@@ -78,13 +78,16 @@ impl DriverFactory for GitlabDriverFactory {
         if host != GITLAB_HOST {
             return Err(unsupported("a host other than gitlab.com"));
         }
-        let client =
-            http_client(self.timeouts, moatless_core::USER_AGENT, None).map_err(|source| {
-                SourceControlError::Transport {
-                    label: "GitLab",
-                    source: Box::new(source),
-                }
-            })?;
+        let client = http_client(
+            self.timeouts,
+            moatless_core::USER_AGENT,
+            None,
+            Redirects::Follow,
+        )
+        .map_err(|source| SourceControlError::Transport {
+            label: "GitLab",
+            source: Box::new(source),
+        })?;
         Ok(SourceControlDriver {
             definition: self.definition.clone(),
             host: host.to_string(),

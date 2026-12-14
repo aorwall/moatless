@@ -54,6 +54,7 @@ impl ForgejoOAuth {
                 timeouts,
                 moatless_core::USER_AGENT,
                 ca_bundle_pem,
+                moatless_source_control::rest::Redirects::WithinOrigin,
             )?,
         })
     }

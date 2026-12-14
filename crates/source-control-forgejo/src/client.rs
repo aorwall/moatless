@@ -3,7 +3,9 @@
 
 use moatless_core::git_provider::GitProviderError;
 use moatless_ports::source_control::SourceControlError;
-use moatless_source_control::rest::{MAX_ERROR_BODY_BYTES, Rest, http_client, read_body_prefix};
+use moatless_source_control::rest::{
+    MAX_ERROR_BODY_BYTES, Redirects, Rest, http_client, read_body_prefix,
+};
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::SourceControlRepo;
 use reqwest::StatusCode;
@@ -78,7 +80,12 @@ impl ForgejoClient {
         timeouts: HttpTimeouts,
         ca_bundle_pem: Option<&str>,
     ) -> Result<Self, reqwest::Error> {
-        let client = http_client(timeouts, moatless_core::USER_AGENT, ca_bundle_pem)?;
+        let client = http_client(
+            timeouts,
+            moatless_core::USER_AGENT,
+            ca_bundle_pem,
+            Redirects::WithinOrigin,
+        )?;
         Ok(Self {
             host: host.to_string(),
             // Forgejo sends no rate-limit headers, so a 429 is retried blind.

@@ -4,6 +4,7 @@ use std::sync::Arc;
 
 use moatless_access::{Operation, SourceControlProxy};
 use moatless_core::proxy_rules::NormalPath;
+use moatless_identity::forgejo::ForgejoInstances;
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::identity::{GitHostTokenError, GitHostTokenIssuer};
 use moatless_ports::source_control::SourceControlDriver;
@@ -53,6 +54,8 @@ pub struct ForgejoProxy {
     pub(crate) own_events: Option<Arc<OwnEvents>>,
     /// Where each request's Task access decision is logged; `None` logs none.
     access: Option<Arc<crate::sandbox_access::SandboxAccesses>>,
+    /// The instances an admin declared; `None` declares none.
+    forgejo_instances: Option<Arc<ForgejoInstances>>,
 }
 
 /// Idle, not total: an archive download streams for as long as it is big.
@@ -93,7 +96,15 @@ impl ForgejoProxy {
             http: http_client(timeouts),
             own_events: None,
             access: None,
+            forgejo_instances: None,
         }
+    }
+
+    /// Admit a write to each instance `instances` declares; see
+    /// [`Self::admit`].
+    pub(crate) fn with_forgejo_instances(mut self, instances: Arc<ForgejoInstances>) -> Self {
+        self.forgejo_instances = Some(instances);
+        self
     }
 
     /// Log each request's Task access decision through `access`.
@@ -167,8 +178,44 @@ impl ForgejoProxy {
         .await
     }
 
+    /// Refuse a write to a `host` that is neither a declared instance, nor
+    /// placed by the Workspace, nor one `actor` holds a credential for, with
+    /// the answer a read to it gets. Called before [`Self::driver`], whose
+    /// build probes the host: an unadmitted one would let a pod make the
+    /// backend reach an origin of its choosing.
+    pub(crate) async fn admit(
+        &self,
+        scope: &SandboxScope,
+        actor: &Actor,
+        host: &str,
+    ) -> Result<(), ForgejoProxyError> {
+        let declared = self
+            .forgejo_instances
+            .as_ref()
+            .is_some_and(|instances| instances.declared(host));
+        if declared {
+            return Ok(());
+        }
+        let placed = crate::proxy::placement::host_placed(
+            &self.workspaces,
+            &scope.workspace,
+            SourceControlProviderKind::Forgejo,
+            host,
+        )
+        .await
+        .map_err(|error| {
+            warn!(%error, workspace_id = %scope.workspace, "Failed to read the workspace placements");
+            ForgejoProxyError::Upstream("Failed to read the workspace".to_string())
+        })?;
+        if placed {
+            return Ok(());
+        }
+        self.token(actor, host).await.map(drop)
+    }
+
     /// `host`'s driver, whose facets every write passes. A host whose driver
-    /// cannot be built takes no write.
+    /// cannot be built takes no write; why is logged, not answered, since the
+    /// error quotes what the host said.
     pub(crate) async fn driver(
         &self,
         host: &str,
@@ -178,7 +225,7 @@ impl ForgejoProxy {
             .await
             .map_err(|error| {
                 warn!(%error, host, "No Forgejo driver for a proxied write");
-                ForgejoProxyError::Upstream(format!("Forgejo at {host} is unavailable: {error}"))
+                ForgejoProxyError::Upstream(format!("Forgejo at {host} is unavailable"))
             })
     }
 

@@ -5,7 +5,7 @@ use moatless_ports::source_control::{
     WatchFingerprint,
 };
 use moatless_source_control::pulls::{WireComment, WirePullRequest, edit_body};
-use moatless_source_control::rest::{Method, Rest, http_client};
+use moatless_source_control::rest::{Method, Redirects, Rest, http_client};
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::SourceControlRepo;
 use serde_json::json;
@@ -21,7 +21,7 @@ pub struct GithubPullRequests {
 impl GithubPullRequests {
     /// Writes through `api_base`, which has no trailing slash.
     pub fn new(timeouts: HttpTimeouts, api_base: &str) -> Result<Self, reqwest::Error> {
-        let client = http_client(timeouts, moatless_core::USER_AGENT, None)?;
+        let client = http_client(timeouts, moatless_core::USER_AGENT, None, Redirects::Follow)?;
         Ok(Self {
             rest: Rest::new(client, "GitHub", "Bearer"),
             api_base: api_base.to_string(),

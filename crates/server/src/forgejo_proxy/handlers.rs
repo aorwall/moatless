@@ -104,6 +104,9 @@ pub(super) async fn forward(
             Err(refused) => *refused,
         };
     }
+    if let Err(e) = proxy.admit(scope, &actor, host).await {
+        return e.into_response();
+    }
     let driver = match proxy.driver(host).await {
         Ok(driver) => driver,
         Err(e) => return e.into_response(),

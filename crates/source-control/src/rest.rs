@@ -6,7 +6,7 @@ use std::time::Duration;
 use moatless_ports::source_control::SourceControlError;
 use moatless_types::http::HttpTimeouts;
 pub use reqwest::Method;
-use reqwest::{Client, Response, StatusCode, header};
+use reqwest::{Client, Response, StatusCode, header, redirect};
 use serde::Serialize;
 use serde::de::DeserializeOwned;
 use tracing::warn;
@@ -25,6 +25,17 @@ const THROTTLE_RETRIES: u32 = 3;
 /// answer must not hold a request open for minutes.
 const MAX_THROTTLE_WAIT: Duration = Duration::from_secs(10);
 
+/// Which redirects a [`http_client`] follows.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Redirects {
+    /// Any, as reqwest does by default: for a host the configuration names,
+    /// such as GitHub, whose archive answers with a redirect to `codeload`.
+    Follow,
+    /// Only within the origin that sent it; see [`within_origin`]. For a host
+    /// a user or a sandbox names.
+    WithinOrigin,
+}
+
 /// An HTTP client for one host, trusting `ca_bundle_pem`'s certificates on top
 /// of the platform's when given.
 ///
@@ -38,10 +49,16 @@ pub fn http_client(
     timeouts: HttpTimeouts,
     user_agent: &str,
     ca_bundle_pem: Option<&str>,
+    redirects: Redirects,
 ) -> Result<Client, reqwest::Error> {
+    let policy = match redirects {
+        Redirects::Follow => redirect::Policy::default(),
+        Redirects::WithinOrigin => redirect::Policy::custom(within_origin),
+    };
     let mut builder = Client::builder()
         .connect_timeout(timeouts.connect)
         .timeout(timeouts.total)
+        .redirect(policy)
         .user_agent(user_agent);
     if let Some(pem) = ca_bundle_pem {
         for certificate in reqwest::Certificate::from_pem_bundle(pem.as_bytes())? {
@@ -49,6 +66,23 @@ pub fn http_client(
         }
     }
     builder.build()
+}
+
+/// As many hops as reqwest's default policy follows.
+const MAX_REDIRECTS: usize = 10;
+
+/// Follows a redirect within the origin that sent it; one to another origin is
+/// the answer, so a host cannot point the backend elsewhere.
+fn within_origin(attempt: redirect::Attempt<'_>) -> redirect::Action {
+    let previous = attempt.previous();
+    let stays = previous
+        .last()
+        .is_some_and(|from| from.origin() == attempt.url().origin());
+    if stays && previous.len() <= MAX_REDIRECTS {
+        attempt.follow()
+    } else {
+        attempt.stop()
+    }
 }
 
 /// A provider's REST API, addressed by full URL.
@@ -489,7 +523,7 @@ mod tests {
             total: Duration::from_secs(5),
         };
         Rest::new(
-            http_client(timeouts, "test", None).unwrap(),
+            http_client(timeouts, "test", None, Redirects::WithinOrigin).unwrap(),
             "Forgejo",
             "token",
         )
@@ -700,6 +734,81 @@ mod tests {
             err,
             SourceControlError::Unauthorized { status: 403, .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn a_redirect_to_another_origin_is_the_answer() {
+        let reached = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&reached);
+        let internal = serve(Router::new().route(
+            "/internal",
+            get(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { (StatusCode::INTERNAL_SERVER_ERROR, "internal-body").into_response() }
+            }),
+        ))
+        .await;
+        let location = format!("{internal}/internal");
+        let host = serve(Router::new().route(
+            "/api/v1/version",
+            get(move || {
+                let location = location.clone();
+                async move { (StatusCode::FOUND, [("location", location)]).into_response() }
+            }),
+        ))
+        .await;
+
+        let result = rest()
+            .get_json::<serde_json::Value>(
+                &format!("{host}/api/v1/version"),
+                "application/json",
+                None,
+            )
+            .await;
+
+        match result {
+            Err(SourceControlError::Status { status, body, .. }) => {
+                assert_eq!(status, 302, "{body}");
+                assert!(!body.contains("internal-body"), "{body}");
+            }
+            other => panic!("expected the host's own 302, got {other:?}"),
+        }
+        assert_eq!(reached.load(Ordering::SeqCst), 0);
+    }
+
+    #[tokio::test]
+    async fn a_redirect_within_the_origin_is_followed() {
+        let host = serve(
+            Router::new()
+                .route(
+                    "/api/v1/repos/old/name",
+                    get(|| async {
+                        (
+                            StatusCode::MOVED_PERMANENTLY,
+                            [("location", "/api/v1/repos/new/name")],
+                        )
+                            .into_response()
+                    }),
+                )
+                .route(
+                    "/api/v1/repos/new/name",
+                    get(|| async { axum::Json(serde_json::json!({ "name": "name" })) }),
+                ),
+        )
+        .await;
+
+        let moved = rest()
+            .get_json::<serde_json::Value>(
+                &format!("{host}/api/v1/repos/old/name"),
+                "application/json",
+                None,
+            )
+            .await;
+
+        match moved {
+            Ok(Some(moved)) => assert_eq!(moved["name"], "name"),
+            other => panic!("expected the moved repository, got {other:?}"),
+        }
     }
 
     #[test]

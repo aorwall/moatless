@@ -182,6 +182,9 @@ pub struct GitProxy {
 
 /// Idle, not total: a pack streams for as long as the repository is big.
 ///
+/// Redirects are returned rather than followed, so a host answers only for
+/// itself: a followed one reaches an origin of the host's choosing.
+///
 /// Panics when the TLS backend cannot be loaded, as `reqwest::Client::new`
 /// does.
 #[expect(
@@ -193,6 +196,7 @@ fn http_client(timeouts: HttpStreamTimeouts) -> reqwest::Client {
     reqwest::Client::builder()
         .connect_timeout(timeouts.connect)
         .read_timeout(timeouts.idle)
+        .redirect(reqwest::redirect::Policy::none())
         .user_agent(moatless_core::USER_AGENT)
         .build()
         .expect("the TLS backend initialises")
@@ -821,25 +825,18 @@ fn path_segment_ok(segment: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
-/// Whether `workspace_id` places a repository on `repo`'s provider and host.
+/// [`crate::proxy::placement::host_placed`] for `repo`'s provider and host.
 async fn host_placed(
     workspaces: &Arc<dyn WorkspaceResolver>,
     workspace_id: &str,
     repo: &SourceControlRepo,
 ) -> Result<bool, GitProxyError> {
-    let placements = workspaces
-        .placements(&WorkspaceId::new(workspace_id))
+    crate::proxy::placement::host_placed(workspaces, workspace_id, repo.provider(), repo.host())
         .await
         .map_err(|e| {
             warn!(error = %e, workspace_id, "Failed to read the workspace placements");
             GitProxyError::Upstream("Failed to read the workspace".to_string())
-        })?;
-    Ok(placements
-        .iter()
-        .filter_map(|p| git_host_repo(p.repository.as_ref()?))
-        .any(|placed| {
-            placed.provider() == repo.provider() && placed.host().eq_ignore_ascii_case(repo.host())
-        }))
+        })
 }
 
 /// The App's or instance bot's token when `push` goes to `repo`, per its

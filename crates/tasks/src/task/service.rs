@@ -483,6 +483,47 @@ async fn access_parent(
     }
 }
 
+/// Whether the caller may join the Sandbox `sandbox_id` with a Task on
+/// `workspace_id`: the Workspace of the Task that founded the Sandbox, whose
+/// id the Sandbox carries. A sandbox caller joins its own Sandbox alone, which
+/// its verified token names. A person must write the founding Task; one they
+/// may not write is reported as one that is not there.
+async fn joined_sandbox(
+    tasks: &TaskCommands,
+    scope_ctx: &ScopeContext,
+    caller_sandbox: Option<&str>,
+    sandbox_id: &str,
+    workspace_id: &WorkspaceId,
+) -> Result<(), TaskError> {
+    let not_found = || TaskError::NotFound(format!("sandbox {sandbox_id}"));
+    let founder = match caller_sandbox {
+        Some(own) if own != sandbox_id => {
+            return Err(TaskError::Forbidden(format!(
+                "a sandbox may join only its own Sandbox, not {sandbox_id}"
+            )));
+        }
+        Some(_) => {
+            #[expect(
+                clippy::disallowed_methods,
+                reason = "compares the Workspace of the caller's own Sandbox; nothing is returned"
+            )]
+            let system = ScopeContext::system();
+            tasks.find_by_id(sandbox_id, &system).await?
+        }
+        None => tasks
+            .find_by_id(sandbox_id, scope_ctx)
+            .await?
+            .filter(|task| scope_ctx.can_write(&task.scoped_resource(), Some(task.visibility))),
+    }
+    .ok_or_else(not_found)?;
+    if founder.workspace_id.as_deref() != Some(workspace_id.as_str()) {
+        return Err(TaskError::BadRequest(format!(
+            "sandbox {sandbox_id} runs another Workspace than {workspace_id}"
+        )));
+    }
+    Ok(())
+}
+
 /// The `created_by` edge a create request records: the parent it names, else
 /// for a sandbox caller its access parent: its Sandbox's founding Task (a
 /// joined Member's raw create lands there too: the token names no other), or
@@ -550,6 +591,16 @@ pub async fn normalize(
             .map(|(sandbox_id, _)| sandbox_id.clone())
     });
     let workspace_id = resolve_workspace_id(tasks, scope_ctx, &req.workspace).await?;
+    if let Some((sandbox_id, _)) = &req.sandbox {
+        joined_sandbox(
+            tasks,
+            scope_ctx,
+            caller_sandbox.as_deref(),
+            sandbox_id,
+            &workspace_id,
+        )
+        .await?;
+    }
     workspaces
         .describe(scope_ctx, &workspace_id)
         .await?
@@ -969,6 +1020,81 @@ mod tests {
         let person = access_parent(&other, None, Some("anything")).await;
         assert_eq!(person.expect("a person names any"), Some("anything".into()));
         assert_eq!(access_parent(&other, None, None).await.expect("none"), None);
+    }
+
+    /// Commands whose one Task is `founder`.
+    fn founded_by(founder: Task) -> TaskCommands {
+        let mut store = crate::task::dao::MockTaskDao::new();
+        store
+            .expect_find_by_id()
+            .returning(move |id, _| Ok((id == founder.task_id).then(|| founder.clone())));
+        TaskCommands::new(Arc::new(store))
+    }
+
+    #[tokio::test]
+    async fn a_person_joins_only_a_sandbox_whose_founding_task_they_write() {
+        let workspace = WorkspaceId::new(crate::task::test_support::FIXTURE_WORKSPACE);
+        let founder = crate::task::test_support::make_task_row("sbx-alice", "alice");
+        let tasks = founded_by(founder.clone());
+        let join = |user: &'static str, sandbox: &'static str| {
+            let (tasks, workspace) = (&tasks, &workspace);
+            async move { joined_sandbox(tasks, &ctx(user, false), None, sandbox, workspace).await }
+        };
+
+        join("alice", "sbx-alice").await.expect("its owner joins");
+        let refused = join("bob", "sbx-alice").await;
+        assert!(
+            matches!(refused, Err(TaskError::NotFound(_))),
+            "{refused:?}"
+        );
+        let missing = join("alice", "sbx-none").await;
+        assert!(
+            matches!(missing, Err(TaskError::NotFound(_))),
+            "{missing:?}"
+        );
+
+        let elsewhere = WorkspaceId::new("ws-other");
+        let refused =
+            joined_sandbox(&tasks, &ctx("alice", false), None, "sbx-alice", &elsewhere).await;
+        assert!(
+            matches!(refused, Err(TaskError::BadRequest(_))),
+            "{refused:?}"
+        );
+
+        let public = founded_by(Task {
+            visibility: Visibility::Public,
+            ..founder
+        });
+        joined_sandbox(&public, &ctx("bob", false), None, "sbx-alice", &workspace)
+            .await
+            .expect("a public Task's writer joins");
+    }
+
+    #[tokio::test]
+    async fn a_sandbox_caller_joins_its_own_sandbox_on_its_workspace_and_no_other() {
+        let workspace = WorkspaceId::new(crate::task::test_support::FIXTURE_WORKSPACE);
+        // Owned by another user than the token's: the token is the authority.
+        let tasks = founded_by(crate::task::test_support::make_task_row("sbx-1", "alice"));
+        let bob = ctx("bob", false);
+
+        joined_sandbox(&tasks, &bob, Some("sbx-1"), "sbx-1", &workspace)
+            .await
+            .expect("its own Sandbox");
+        let elsewhere = WorkspaceId::new("ws-other");
+        let refused = joined_sandbox(&tasks, &bob, Some("sbx-1"), "sbx-1", &elsewhere).await;
+        assert!(
+            matches!(refused, Err(TaskError::BadRequest(_))),
+            "{refused:?}"
+        );
+
+        let mut unread = crate::task::dao::MockTaskDao::new();
+        unread.expect_find_by_id().never();
+        let unread = TaskCommands::new(Arc::new(unread));
+        let refused = joined_sandbox(&unread, &bob, Some("sbx-1"), "sbx-alice", &workspace).await;
+        assert!(
+            matches!(refused, Err(TaskError::Forbidden(_))),
+            "{refused:?}"
+        );
     }
 
     #[test]

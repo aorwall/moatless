@@ -6,7 +6,7 @@ use moatless_ports::source_control::{
     BranchList, DirectoryEntry, DirectoryEntryKind, OrganizationListing, OrganizationRepository,
     SourceControl, SourceControlError,
 };
-use moatless_source_control::rest::{Rest, http_client};
+use moatless_source_control::rest::{Redirects, Rest, http_client};
 use moatless_types::http::HttpTimeouts;
 use moatless_types::source_control::SourceControlRepo;
 use serde::Deserialize;
@@ -88,7 +88,7 @@ impl GithubSourceControl {
         archive_timeout: Duration,
         api_base: &str,
     ) -> Result<Self, reqwest::Error> {
-        let client = http_client(timeouts, moatless_core::USER_AGENT, None)?;
+        let client = http_client(timeouts, moatless_core::USER_AGENT, None, Redirects::Follow)?;
         Ok(Self {
             rest: Rest::new(client, "GitHub", "Bearer"),
             timeouts,
@@ -400,6 +400,47 @@ pub(crate) fn access_error(e: GitProviderError) -> SourceControlError {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Serves `router` on a loopback port and returns its `http` origin.
+    async fn serve(router: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router).await });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn an_archive_follows_its_redirect_to_another_origin() {
+        let codeload = serve(axum::Router::new().route(
+            "/o/r/legacy.tar.gz/main",
+            axum::routing::get(|| async { "tarball" }),
+        ))
+        .await;
+        let location = format!("{codeload}/o/r/legacy.tar.gz/main");
+        let api = serve(axum::Router::new().route(
+            "/repos/o/r/tarball/main",
+            axum::routing::get(move || {
+                let location = location.clone();
+                async move { (axum::http::StatusCode::FOUND, [("location", location)]) }
+            }),
+        ))
+        .await;
+        let timeouts = HttpTimeouts {
+            connect: Duration::from_secs(5),
+            total: Duration::from_secs(5),
+        };
+        let Ok(github) = GithubSourceControl::new(timeouts, Duration::from_secs(5), &api) else {
+            panic!("the client builds");
+        };
+        let repo = SourceControlRepo::github("o", "r");
+
+        let archive = github.archive(&repo, "main", Some("t"), 1024).await;
+
+        match archive {
+            Ok(Some(bytes)) => assert_eq!(bytes, b"tarball"),
+            other => panic!("expected the redirected archive, got {other:?}"),
+        }
+    }
 
     #[test]
     fn symlink_object_deserialises_target() {

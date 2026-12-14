@@ -803,6 +803,72 @@ mod tests {
         .expect("the watch read the branch the failed push named");
     }
 
+    /// Serves `app` on a loopback port and returns its `http` origin.
+    async fn serve_loopback(app: axum::Router) -> String {
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        format!("http://{addr}")
+    }
+
+    #[tokio::test]
+    async fn a_redirect_from_the_host_is_returned_unfollowed() {
+        let reached = Arc::new(AtomicBool::new(false));
+        let was_reached = Arc::clone(&reached);
+        let elsewhere = serve_loopback(axum::Router::new().route(
+            "/secret",
+            get(move || {
+                was_reached.store(true, Ordering::SeqCst);
+                async { "internal-body" }
+            }),
+        ))
+        .await;
+        let location = format!("{elsewhere}/secret");
+        let host = serve_loopback(axum::Router::new().route(
+            "/o/r.git/info/refs",
+            get(move || {
+                let location = location.clone();
+                async move { (StatusCode::SEE_OTHER, [(header::LOCATION, location)]) }
+            }),
+        ))
+        .await;
+        let upstream = Upstream {
+            base_url: format!("{host}/o/r.git"),
+            credential: Credential::Token("t".to_string()),
+            username: "x-access-token",
+            host: "git.example.com".to_string(),
+            path: "o/r".to_string(),
+            run_as_user_id: "user-1".to_string(),
+            workspace_id: "ws_1".to_string(),
+            sandbox_id: "sandbox-1".to_string(),
+            task_id: None,
+        };
+        let request = Forwarded {
+            label: "git.example.com/o/r".to_string(),
+            service: GitService::UploadPack,
+            commands: None,
+            watch: None,
+        };
+
+        let response = forward(
+            &crate::git_proxy::service::tests::proxy(1),
+            upstream,
+            request,
+            reqwest::Method::GET,
+            format!("{host}/o/r.git/info/refs?service=git-upload-pack"),
+            &HeaderMap::new(),
+            Body::empty(),
+        )
+        .await;
+
+        assert_eq!(response.status(), StatusCode::SEE_OTHER);
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+            .await
+            .unwrap();
+        assert!(!String::from_utf8_lossy(&body).contains("internal-body"));
+        assert!(!reached.load(Ordering::SeqCst), "the redirect was followed");
+    }
+
     #[test]
     fn a_basic_header_yields_its_password_whatever_the_username() {
         let mut headers = HeaderMap::new();

@@ -1,5 +1,6 @@
 //! The proxy against a fake Forgejo that records what reached it.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
@@ -569,6 +570,111 @@ async fn a_write_forgejo_refuses_the_bot_is_resent_as_the_run_as_identity() {
     assert_eq!(headers[header::AUTHORIZATION], "token forgejo_pat");
     // `ada` is not the run-as identity, so its own write credits her too.
     assert!(body.contains("Driven by [@ada]"), "{body}");
+}
+
+/// Counts each build and fails it as a host answering 500 to the probe.
+struct Failing {
+    definition: Definition,
+    builds: Arc<AtomicUsize>,
+}
+
+#[async_trait]
+impl DriverFactory for Failing {
+    fn definition(&self) -> &Definition {
+        &self.definition
+    }
+
+    async fn build(&self, _host: &str) -> Result<SourceControlDriver, SourceControlError> {
+        self.builds.fetch_add(1, Ordering::SeqCst);
+        Err(SourceControlError::Status {
+            label: "Forgejo",
+            status: 500,
+            body: "internal-body".to_string(),
+        })
+    }
+}
+
+/// A proxy whose every driver build fails, and how many it tried.
+fn proxy_failing_builds(base: &str) -> (ForgejoProxy, Arc<AtomicUsize>) {
+    let builds = Arc::new(AtomicUsize::new(0));
+    let drivers = Arc::new(SourceControlDrivers::new([Arc::new(Failing {
+        definition: moatless_source_control_forgejo::definition(),
+        builds: Arc::clone(&builds),
+    })
+        as Arc<dyn DriverFactory>]));
+    let pool = sqlx::postgres::PgPoolOptions::new()
+        .acquire_timeout(std::time::Duration::from_millis(100))
+        .connect_lazy("postgres://unused@127.0.0.1:1/unused")
+        .unwrap();
+    let proxy = ForgejoProxy::new(
+        Arc::new(SandboxCallers::new(
+            moatless_sandbox_control::compose::sandbox_graph(pool).sandbox_ingress(),
+            Arc::new(StaticTokenGenerations::one("sandbox-1", 1, "user-1")),
+            Some("forgejo-proxy-test-secret".into()),
+        )),
+        workspaces(),
+        issuer(),
+        drivers,
+        crate::source_control_policy::test_support::policy(
+            ProxyPolicyMode::Enforce,
+            workspaces(),
+            None,
+        ),
+        moatless_core::config::HttpConfig::default().git_proxy,
+    )
+    .with_base(base);
+    (proxy, builds)
+}
+
+#[tokio::test]
+async fn a_write_to_an_unadmitted_host_is_refused_before_any_driver_is_built() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let (proxy, builds) = proxy_failing_builds(&base);
+
+    let response = send(
+        &proxy,
+        "git.other.example",
+        Method::POST,
+        "/api/v1/repos/o/r/issues",
+        HeaderMap::new(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert!(
+        message(response)
+            .await
+            .contains("Connect Forgejo at git.other.example")
+    );
+    assert_eq!(builds.load(Ordering::SeqCst), 0);
+    assert!(seen.lock().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn a_failed_driver_build_answers_without_what_the_host_said() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let (proxy, builds) = proxy_failing_builds(&base);
+
+    let response = send(
+        &proxy,
+        HOST,
+        Method::POST,
+        "/api/v1/repos/o/r/issues",
+        HeaderMap::new(),
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    let message = message(response).await;
+    assert!(
+        message.contains(&format!("Forgejo at {HOST} is unavailable")),
+        "{message}"
+    );
+    assert!(!message.contains("internal-body"), "{message}");
+    assert_eq!(builds.load(Ordering::SeqCst), 1);
+    assert!(seen.lock().unwrap().is_empty());
 }
 
 #[test]
