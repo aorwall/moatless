@@ -2,7 +2,7 @@
 
 use sqlx::PgPool;
 
-use crate::task::switch_dao::write_profile;
+use crate::task::switch_dao::{first_platform_switch, write_profile};
 use crate::task::test_support::{make_task_row, seed_task};
 use crate::task_event::models::InsertTaskEvent;
 use moatless_types::agent::AgentProfile;
@@ -109,4 +109,58 @@ async fn a_fallback_switch_projects_its_reason_into_the_conversation(pool: PgPoo
     .await
     .expect("read the events");
     assert_eq!(events, 1);
+}
+
+fn switch_event(task_id: &str, from: &str, to: &str, chosen: bool) -> InsertTaskEvent {
+    InsertTaskEvent {
+        payload: serde_json::json!({
+            "summary": format!("Switched from {from} to {to}"),
+            "from": from,
+            "fromModel": serde_json::Value::Null,
+            "to": to,
+            "chosen": chosen,
+        }),
+        ..switch_note(task_id, "")
+    }
+}
+
+async fn record(pool: &PgPool, event: &InsertTaskEvent) {
+    let mut conn = pool.acquire().await.expect("connection");
+    crate::task_event::dao::insert_in(&mut conn, event)
+        .await
+        .expect("insert the switch");
+}
+
+async fn home(pool: &PgPool, task_id: &str) -> Option<String> {
+    first_platform_switch(pool, task_id)
+        .await
+        .expect("read the switches")
+        .and_then(|payload| payload["from"].as_str().map(str::to_string))
+}
+
+/// A Task's home is where the platform first moved it from, since a person
+/// last chose its agent: a later platform switch, such as the move back, does
+/// not move home, and a person's choice resets it.
+#[sqlx::test]
+async fn home_is_the_agent_the_platforms_first_switch_left(pool: PgPool) {
+    seed_a_task(&pool, "task-1").await;
+    assert_eq!(home(&pool, "task-1").await, None);
+
+    record(
+        &pool,
+        &switch_event("task-1", "codex", "claude-code", false),
+    )
+    .await;
+    record(
+        &pool,
+        &switch_event("task-1", "claude-code", "codex", false),
+    )
+    .await;
+    assert_eq!(home(&pool, "task-1").await.as_deref(), Some("codex"));
+
+    record(&pool, &switch_event("task-1", "codex", "pi", true)).await;
+    assert_eq!(home(&pool, "task-1").await, None);
+
+    record(&pool, &switch_event("task-1", "pi", "claude-code", false)).await;
+    assert_eq!(home(&pool, "task-1").await.as_deref(), Some("pi"));
 }

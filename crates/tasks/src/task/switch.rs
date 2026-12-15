@@ -44,6 +44,19 @@ pub struct SwitchNote<'a> {
     pub turn_number: Option<i32>,
 }
 
+/// The agent a Task ran before the platform first moved it, since a person
+/// last chose its agent or since it was created ([`TaskSwitchService::home`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Home {
+    pub profile: AgentProfile,
+    /// The model it ran there: `None` for the profile's default, or for a
+    /// switch recorded before the event carried the model.
+    pub model: Option<String>,
+    /// Whether the event recorded the model, so a `None` above is known to be
+    /// the profile's default.
+    pub model_known: bool,
+}
+
 /// The result of a switch request that was not refused.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SwitchOutcome {
@@ -75,6 +88,32 @@ impl TaskSwitchService {
             messages,
             trajectories,
         }
+    }
+
+    /// Where `task_id` returns once the platform's reason to move it is gone:
+    /// the profile its first platform switch left, since a person last chose
+    /// one. `None` when the platform has not moved it: the Task runs the agent
+    /// it was given, by its creator, its Loop's per-event choice or a person.
+    pub async fn home(&self, task_id: &str) -> Result<Option<Home>, TaskError> {
+        let Some(payload) = switch_dao::first_platform_switch(&self.db, task_id).await? else {
+            return Ok(None);
+        };
+        let Some(profile) = payload
+            .get("from")
+            .and_then(serde_json::Value::as_str)
+            .and_then(AgentProfile::parse)
+        else {
+            tracing::warn!(task_id, %payload, "Agent switch event names no known profile");
+            return Ok(None);
+        };
+        let from_model = payload.get("fromModel");
+        Ok(Some(Home {
+            profile,
+            model: from_model
+                .and_then(serde_json::Value::as_str)
+                .map(str::to_string),
+            model_known: from_model.is_some(),
+        }))
     }
 
     /// The profile a Task switching to `harness` runs: the first catalog entry
@@ -227,6 +266,7 @@ impl TaskSwitchService {
         let event = switch_event(
             task_id,
             task.agent_profile,
+            task.model.as_deref(),
             profile,
             note.unwrap_or(&chosen),
             note.is_none(),
@@ -249,6 +289,7 @@ impl TaskSwitchService {
 fn switch_event(
     task_id: &str,
     from: AgentProfile,
+    from_model: Option<&str>,
     to: AgentProfile,
     note: &SwitchNote<'_>,
     chosen: bool,
@@ -262,7 +303,8 @@ fn switch_event(
         agent_profile: Some(to.as_str().to_string()),
         turn_number: note.turn_number,
         payload: serde_json::json!({
-            "summary": note.summary, "from": from, "to": to, "chosen": chosen
+            "summary": note.summary, "from": from, "fromModel": from_model, "to": to,
+            "chosen": chosen
         }),
         timestamp: chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
     }

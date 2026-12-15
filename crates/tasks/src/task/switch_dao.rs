@@ -49,6 +49,27 @@ pub(crate) async fn write_profile(
     tx.commit().await
 }
 
+/// The payload of `task_id`'s first `agent_switched` event since a person last
+/// chose its agent, or since it was created: the platform's first move off the
+/// agent the Task was given. `None` when the platform has not moved it since.
+pub(crate) async fn first_platform_switch(
+    pool: &DbPool,
+    task_id: &str,
+) -> Result<Option<serde_json::Value>, sqlx::Error> {
+    sqlx::query_scalar(
+        "SELECT payload FROM task_events \
+          WHERE task_id = $1 AND sub_type = 'agent_switched' \
+            AND id > COALESCE(( \
+                SELECT MAX(id) FROM task_events \
+                 WHERE task_id = $1 AND sub_type = 'agent_switched' \
+                   AND payload->>'chosen' = 'true'), 0) \
+          ORDER BY id LIMIT 1",
+    )
+    .bind(task_id)
+    .fetch_optional(pool)
+    .await
+}
+
 #[cfg(all(test, feature = "db-tests"))]
 #[path = "switch_dao_db_tests.rs"]
 mod switch_dao_db_tests;
