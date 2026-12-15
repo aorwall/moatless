@@ -3,7 +3,8 @@
 //! `moat pr` in a Forgejo checkout: the pull request opens through the
 //! driver's `pull_requests` facet and binds to the task under the host's
 //! instance connection, and a write passes the Workspace's policy and goes out
-//! as the instance bot crediting the driver.
+//! as the instance bot crediting the driver. A bind on the generic Binding
+//! route reads the pull request through the same driver first.
 
 use crate::common;
 
@@ -118,10 +119,22 @@ impl PullRequests for OpensSeven {
     async fn get(
         &self,
         _: &SourceControlRepo,
-        _: u64,
-        _: Option<&str>,
+        number: u64,
+        token: Option<&str>,
     ) -> Result<Option<PullRequest>, SourceControlError> {
-        unreachable!("only create is called")
+        assert_eq!(token, Some("user-token"));
+        // Forgejo answers a pull request its reader cannot see as absent.
+        Ok((number == 7).then(|| PullRequest {
+            number: 7,
+            title: "Fix it".into(),
+            body: None,
+            state: PullRequestState::Open,
+            draft: false,
+            html_url: format!("https://{HOST}/acme/api/pulls/7"),
+            head_ref: "fix".into(),
+            base_ref: "main".into(),
+            author: Some("ada".into()),
+        }))
     }
     async fn list_by_head(
         &self,
@@ -425,4 +438,52 @@ async fn a_forgejo_pull_request_opened_for_a_task_is_bound_to_it(pool: PgPool) {
         format!("https://{HOST}/acme/api/pulls/7")
     );
     assert_eq!(row.get::<String, _>("connection_id"), "fj");
+}
+
+/// The read the generic Binding route makes first, as `AppState` wires it.
+async fn check_bind(pool: PgPool, pull_request_key: &str) -> Result<(), AdapterError> {
+    use moatless_loops::bindings::creation::PullRequestReadCheck;
+    let mut state = common::test_app_state(pool);
+    state.source_control = FakeForgejo::drivers(false).0;
+    let check = <Arc<dyn PullRequestReadCheck> as axum::extract::FromRef<_>>::from_ref(&state);
+    let pull_request =
+        moatless_types::pull_request_key::parse_pull_request_key(pull_request_key).unwrap();
+    check
+        .check(&ScopeContext::user("user-1"), "t-fj", &pull_request)
+        .await
+}
+
+#[sqlx::test]
+async fn a_bind_on_a_forgejo_pull_request_its_caller_reads_passes(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+
+    check_bind(pool, &format!("forgejo:{HOST}/acme/api#7"))
+        .await
+        .unwrap();
+}
+
+#[sqlx::test]
+async fn a_bind_on_a_forgejo_pull_request_the_host_does_not_answer_is_refused(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+
+    let checked = check_bind(pool, &format!("forgejo:{HOST}/acme/private#8")).await;
+
+    assert!(
+        matches!(
+            checked,
+            Err(AdapterError::Shared(SharedAdapterError::NotFound(_)))
+        ),
+        "{checked:?}"
+    );
+}
+
+/// No driver serves GitHub here, so a GitHub key is refused rather than
+/// skipped.
+#[sqlx::test]
+async fn a_bind_on_a_host_with_no_pull_request_driver_is_refused(pool: PgPool) {
+    seed(&pool, "ws-fj").await;
+
+    let checked = check_bind(pool, "github:github.com/acme/private#7").await;
+
+    assert!(checked.is_err(), "{checked:?}");
 }

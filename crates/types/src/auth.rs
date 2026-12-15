@@ -254,8 +254,8 @@ impl fmt::Debug for GitHubAppConfig {
 ///
 /// Grants are list-specific — [`AuthConfig::csrf_trusted_origins`] admits a
 /// cookie write, the T3 WebSocket list a socket. `*.<domain>` admits any
-/// same-scheme host under it, for sandbox previews with unknown hostnames;
-/// the wildcard never spans scheme or port.
+/// same-scheme host under it and never spans scheme or port. The T3 WebSocket
+/// check admits [`Self::Exact`] entries only.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AllowedOrigin {
     Exact(String),

@@ -77,7 +77,7 @@ The `/ws` socket takes either of two credentials:
 | Session cookie | Sign in | The page's `Origin` must be on the allowlist. |
 | WebSocket ticket | `POST /api/auth/websocket-ticket` with an authenticated request | Skipped. The ticket is valid for 60 seconds. |
 
-The allowlist is `T3_UI_RPC_ALLOWED_ORIGINS`. Each entry is matched exactly, or as `*.<domain>` for a deployment that serves each sandbox on its own host. On Kubernetes the origin the T3 UI is served on is always included, and `t3.extraAllowedOrigins` adds more.
+The allowlist is `T3_UI_RPC_ALLOWED_ORIGINS`. Each entry is matched exactly. A `*.<domain>` entry admits no cookie socket, and the backend logs a warning for it at startup: a sandbox preview host serves agent-authored pages. A client served from a preview host connects with a WebSocket ticket. On Kubernetes the origin the T3 UI is served on is always included, and `t3.extraAllowedOrigins` adds more.
 ## Deploying and versions
 
 The client is a static app built from the fork and served by nginx. The Helm chart deploys it when `t3.enabled` is true, which is its default in `k8s/helm/moatless/values.yaml`. Enabling it also switches on the backend's T3 router and allowlists the T3 origin. `t3.host` adds a second host name.

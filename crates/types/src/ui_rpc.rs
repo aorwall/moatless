@@ -53,7 +53,8 @@ pub enum UiRpcAuthMethod {
 pub struct T3UiRpcConfig {
     /// `T3_UI_RPC_ENABLED`.
     pub enabled: bool,
-    /// `T3_UI_RPC_ALLOWED_ORIGINS`; none when unset.
+    /// `T3_UI_RPC_ALLOWED_ORIGINS`; none when unset. Only an exact entry
+    /// admits a cookie socket.
     pub allowed_origins: Vec<AllowedOrigin>,
     /// `T3_CLIENT_OTLP_TRACES_ENDPOINT`, an OTLP/HTTP traces URL such as
     /// `http://otel-collector:4318/v1/traces`.

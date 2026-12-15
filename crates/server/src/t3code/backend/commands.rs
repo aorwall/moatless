@@ -1145,17 +1145,33 @@ impl ThreadCommandSink for AppStateCommands {
         reference: ThreadPullRequestRef,
     ) -> Result<(), CommandRefusal> {
         let (owner, repo) = github_owner_repo(&reference)?;
-        let Some(connector) = self
-            .0
-            .adapter_installations
-            .as_ref()
-            .map(|installations| installations.github_connector())
-        else {
+        let Some(installations) = self.0.adapter_installations.as_ref() else {
             return Err(CommandRefusal::Failed {
                 message: "GitHub is not configured on this server.".to_string(),
             });
         };
-        connector
+        moatless_adapter_github_pr::pull_request_lookup::read_pull_request_as_task_actor(
+            &installations.github_pr(),
+            self.0.task_reader.as_ref(),
+            viewer,
+            &reference.task_id,
+            (
+                owner,
+                repo,
+                u64::try_from(reference.number).map_err(|_| CommandRefusal::Failed {
+                    message: "That pull request number is not valid.".to_string(),
+                })?,
+            ),
+        )
+        .await
+        .map_err(|error| {
+            tracing::warn!(%error, task_id = %reference.task_id, "T3 pull request link refused: read failed");
+            CommandRefusal::Failed {
+                message: "That pull request could not be read.".to_string(),
+            }
+        })?;
+        installations
+            .github_connector()
             .connect_github_binding(
                 &reference.repository,
                 &reference.task_id,

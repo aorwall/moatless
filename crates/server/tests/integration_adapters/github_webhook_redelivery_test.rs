@@ -1591,3 +1591,6 @@ async fn replaying_the_pre_admission_writes_lands_on_the_same_value(pool: PgPool
         "a `commented` review is skipped, not persisted over the verdict"
     );
 }
+
+#[path = "t3_pull_request_link_test.rs"]
+mod t3_pull_request_link;

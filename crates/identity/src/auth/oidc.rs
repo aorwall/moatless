@@ -30,6 +30,8 @@ use super::error::AuthError;
 use super::users::User;
 
 const TRANSACTION_TTL_MINUTES: i64 = 5;
+/// How long the `oidc_state` cookie lives: as long as the transaction it binds.
+pub(crate) const TRANSACTION_TTL_SECS: i64 = TRANSACTION_TTL_MINUTES * 60;
 const GOOGLE_ISSUER: &str = "https://accounts.google.com";
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -93,6 +95,15 @@ pub struct OidcAuthentication {
     pub cli_callback_port: Option<i32>,
 }
 
+/// A started login: where to send the browser, and the `state` its callback
+/// must carry.
+pub struct OidcStart {
+    pub url: String,
+    /// The raw `state`. The start response sets it as the `oidc_state` cookie,
+    /// and the callback refuses a `state` that does not match that cookie.
+    pub state: String,
+}
+
 /// Concrete OIDC protocol and account-policy boundary.
 pub struct OidcService {
     config: OidcConfig,
@@ -150,7 +161,7 @@ impl OidcService {
         &self,
         redirect_after_login: Option<String>,
         cli_callback_port: Option<i32>,
-    ) -> Result<String, AuthError> {
+    ) -> Result<OidcStart, AuthError> {
         let redirect_after_login = validate_return_to(redirect_after_login)?;
         let client = OidcClient::from_provider_metadata(
             self.metadata().await?,
@@ -192,7 +203,10 @@ impl OidcService {
         )
         .await?;
 
-        Ok(url.to_string())
+        Ok(OidcStart {
+            url: url.to_string(),
+            state: state.into_secret(),
+        })
     }
 
     /// Consume and verify a callback, then resolve it to the internal user.
@@ -374,11 +388,17 @@ fn hash_secret(secret: &str) -> Vec<u8> {
     Sha256::digest(secret.as_bytes()).to_vec()
 }
 
+/// A `return_to` is a UI path. An `/api/` path would send a fresh session
+/// straight into a backend flow, such as GitHub connect, that the person never
+/// started.
 fn validate_return_to(return_to: Option<String>) -> Result<Option<String>, AuthError> {
     match return_to {
         Some(path) if !path.starts_with('/') || path.starts_with("//") => Err(
             AuthError::BadRequest("return_to must be an internal relative path".into()),
         ),
+        Some(path) if path == "/api" || path.starts_with("/api/") => Err(AuthError::BadRequest(
+            "return_to must not be an API path".into(),
+        )),
         value => Ok(value),
     }
 }
@@ -394,6 +414,16 @@ mod tests {
         assert_eq!(
             validate_return_to(Some("/settings/security".into())).unwrap(),
             Some("/settings/security".into())
+        );
+    }
+
+    #[test]
+    fn return_to_rejects_an_api_path() {
+        assert!(validate_return_to(Some("/api/v1/auth/github-app/connect".into())).is_err());
+        assert!(validate_return_to(Some("/api".into())).is_err());
+        assert_eq!(
+            validate_return_to(Some("/apiary".into())).unwrap(),
+            Some("/apiary".into())
         );
     }
 
@@ -418,3 +448,7 @@ mod tests {
         assert!(is_google_issuer("https://accounts.google.com/"));
     }
 }
+
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "oidc_tests.rs"]
+mod db_tests;

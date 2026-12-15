@@ -9,11 +9,12 @@ use crate::auth::cookie;
 use crate::auth::error::AuthError;
 use crate::auth::forgejo_connect;
 use crate::auth::github_connect;
+use crate::auth::oidc::OidcService;
 use crate::auth::schemas::OAuthCallbackQuery;
 use crate::auth::sessions as session;
 use crate::auth::state::AuthState;
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use moatless_types::auth::AuthProvider;
 use tracing::warn;
@@ -193,8 +194,32 @@ pub(in crate::auth) async fn oidc_start_handler(
             .record_failure("oidc_start", source)
             .await?;
     }
-    let url = oidc.start(query.return_to, query.port).await?;
-    Ok(Redirect::to(&url).into_response())
+    start_oidc_login(&state, oidc, query.return_to, query.port).await
+}
+
+/// Start an OIDC login and bind it to this browser with the `oidc_state`
+/// cookie, which [`oidc_callback_handler`] requires.
+pub(in crate::auth) async fn start_oidc_login(
+    state: &AuthState,
+    oidc: &OidcService,
+    return_to: Option<String>,
+    cli_callback_port: Option<i32>,
+) -> Result<Response, AuthError> {
+    let started = oidc.start(return_to, cli_callback_port).await?;
+    let mut response = Redirect::to(&started.url).into_response();
+    let cookie = cookie::build_oidc_state_cookie(&state.config, &started.state);
+    response.headers_mut().append(
+        header::SET_COOKIE,
+        HeaderValue::from_str(&cookie)
+            .map_err(|_| AuthError::Internal("OIDC state cookie is not a header value".into()))?,
+    );
+    Ok(response)
+}
+
+/// Whether the callback's `state` is the one this browser was given at start.
+fn callback_from_start_browser(headers: &HeaderMap, query_state: Option<&str>) -> bool {
+    let stored = cookie::get_cookie_value(headers, cookie::OIDC_STATE_COOKIE_NAME);
+    matches!((stored.as_deref(), query_state), (Some(stored), Some(qs)) if stored == qs)
 }
 
 pub(in crate::auth) async fn oidc_callback_handler(
@@ -208,6 +233,13 @@ pub(in crate::auth) async fn oidc_callback_handler(
         .as_ref()
         .filter(|oidc| oidc.provider_id() == provider)
         .ok_or_else(|| AuthError::NotFound("OIDC provider is not configured".into()))?;
+    // Before `finish`, which consumes the transaction: a callback URL handed
+    // to another browser must not log that browser in as the starter.
+    if !callback_from_start_browser(&headers, query.state.as_deref()) {
+        warn!("OIDC state cookie missing or mismatched — possible login CSRF");
+        return Err(AuthError::InvalidState);
+    }
+    let clear_state = cookie::build_clear_oidc_state_cookie(&state.config);
     let source = request_source(&headers);
     if let Some(source) = source
         && state
@@ -250,7 +282,7 @@ pub(in crate::auth) async fn oidc_callback_handler(
         let key = urlencoding::encode(&key.key);
         let login = urlencoding::encode(&result.user.login);
         let location = format!("http://127.0.0.1:{port}/callback?key={key}&login={login}");
-        return Ok(Redirect::to(&location).into_response());
+        return Ok(([(header::SET_COOKIE, clear_state)], Redirect::to(&location)).into_response());
     }
 
     revoke_present_session(&state, &headers).await?;
@@ -264,7 +296,11 @@ pub(in crate::auth) async fn oidc_callback_handler(
     )
     .await?;
 
-    let headers = issued_session_headers(&state, &issued);
+    let mut headers = issued_session_headers(&state, &issued);
+    // reason: a missed clear leaves a cookie that expires with the transaction.
+    if let Ok(value) = clear_state.parse() {
+        headers.append(header::SET_COOKIE, value);
+    }
     let path = result
         .redirect_after_login
         .unwrap_or_else(|| "/".to_string());
@@ -274,4 +310,43 @@ pub(in crate::auth) async fn oidc_callback_handler(
         path
     );
     Ok((StatusCode::FOUND, headers, [("Location", location)]).into_response())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn with_cookie(value: &str) -> HeaderMap {
+        let mut headers = HeaderMap::new();
+        headers.insert(header::COOKIE, HeaderValue::from_str(value).unwrap());
+        headers
+    }
+
+    #[test]
+    fn a_callback_without_the_state_cookie_is_refused() {
+        assert!(!callback_from_start_browser(
+            &HeaderMap::new(),
+            Some("state-1")
+        ));
+        assert!(!callback_from_start_browser(
+            &with_cookie("moatless_session=x"),
+            Some("state-1")
+        ));
+    }
+
+    #[test]
+    fn a_callback_with_another_browsers_state_is_refused() {
+        let headers = with_cookie("oidc_state=state-victim");
+        assert!(!callback_from_start_browser(
+            &headers,
+            Some("state-attacker")
+        ));
+        assert!(!callback_from_start_browser(&headers, None));
+    }
+
+    #[test]
+    fn a_callback_from_the_start_browser_passes() {
+        let headers = with_cookie("moatless_session=x; oidc_state=state-1");
+        assert!(callback_from_start_browser(&headers, Some("state-1")));
+    }
 }

@@ -17,6 +17,7 @@ use moatless_api_schemas::pull_requests::{
 };
 use moatless_core::decision_log::SandboxCaller;
 use moatless_loops::adapters::access::ensure_task_access_with;
+use moatless_loops::bindings::creation::PullRequestReadCheck;
 use moatless_loops::bindings::footer::task_comment_footer;
 use moatless_loops::bindings::operations::Bindings;
 use moatless_loops::loops::firing::listen::Connector;
@@ -159,16 +160,7 @@ impl PullRequestService {
     ) -> Result<PullRequestResponse, AdapterError> {
         let target = self.target(ctx, repository_id, task_id).await?;
         self.log_read(caller, &target, number).await;
-        let found = target
-            .pulls
-            .get(&target.repo, number, Some(&target.token))
-            .await
-            .map_err(source_control_error)?
-            .ok_or_else(|| {
-                AdapterError::from(SharedAdapterError::NotFound(format!(
-                    "pull request #{number}"
-                )))
-            })?;
+        let found = read(&target, number).await?;
         Ok(response(&target, found))
     }
 
@@ -325,6 +317,17 @@ impl PullRequestService {
             .remote
             .and_then(|remote| remote.host_repo)
             .ok_or_else(|| bad_request("the repository has no source control remote"))?;
+        self.target_on(ctx, repo, task_id).await
+    }
+
+    /// [`Self::target`] for a repository named by its host coordinates rather
+    /// than a registered id.
+    async fn target_on(
+        &self,
+        ctx: &ScopeContext,
+        repo: SourceControlRepo,
+        task_id: Option<&str>,
+    ) -> Result<Target, AdapterError> {
         let driver = self
             .drivers
             .for_repo(&repo)
@@ -562,6 +565,37 @@ impl PullRequestService {
                 .into()
             })
     }
+}
+
+/// Reads as [`PullRequestService::view`] does; a host with no pull request
+/// driver refuses.
+#[async_trait::async_trait]
+impl PullRequestReadCheck for PullRequestService {
+    async fn check(
+        &self,
+        ctx: &ScopeContext,
+        task_id: &str,
+        pull_request: &PullRequestRef,
+    ) -> Result<(), AdapterError> {
+        let target = self
+            .target_on(ctx, pull_request.source_control_repo(), Some(task_id))
+            .await?;
+        read(&target, pull_request.number).await.map(|_| ())
+    }
+}
+
+/// The pull request `number` on `target`, `NotFound` when the host has none.
+async fn read(target: &Target, number: u64) -> Result<PullRequest, AdapterError> {
+    target
+        .pulls
+        .get(&target.repo, number, Some(&target.token))
+        .await
+        .map_err(source_control_error)?
+        .ok_or_else(|| {
+            AdapterError::from(SharedAdapterError::NotFound(format!(
+                "pull request #{number}"
+            )))
+        })
 }
 
 /// The task's run-as on behalf of `caller`, else `caller`; never a workspace

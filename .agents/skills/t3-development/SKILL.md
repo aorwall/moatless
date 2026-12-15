@@ -44,6 +44,11 @@ environment and browser authentication before using localhost. For a deployed
 backend, discover the configured allowed origins instead of assuming localhost
 is permitted. Secure cookies require an appropriate HTTPS origin.
 
+A cookie socket needs an exact allow-list entry; a `*.` entry admits none. A
+client served from a sandbox preview URL cannot use the session cookie: pair it
+for a bearer token and connect with a WebSocket ticket
+(`POST /api/auth/websocket-ticket`).
+
 The [browser checker](references/browser-check.mjs) requires all of the following:
 
 - Vite already running on 5733 with its proxy pointing at the selected backend.

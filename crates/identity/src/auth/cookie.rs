@@ -127,6 +127,31 @@ pub fn build_clear_oauth_state_cookie(config: &Config) -> String {
         .to_string()
 }
 
+/// The cookie that binds an OIDC callback to the browser that started it.
+pub const OIDC_STATE_COOKIE_NAME: &str = "oidc_state";
+
+/// Build a Set-Cookie header value for the OIDC state cookie. Lives as long as
+/// the login transaction.
+pub fn build_oidc_state_cookie(config: &Config, state: &str) -> String {
+    build_cookie(
+        config,
+        OIDC_STATE_COOKIE_NAME,
+        state,
+        Duration::seconds(crate::auth::oidc::TRANSACTION_TTL_SECS),
+    )
+    .http_only(true)
+    .build()
+    .to_string()
+}
+
+/// Build a Set-Cookie header value that clears the OIDC state cookie.
+pub fn build_clear_oidc_state_cookie(config: &Config) -> String {
+    build_cookie(config, OIDC_STATE_COOKIE_NAME, "", Duration::ZERO)
+        .http_only(true)
+        .build()
+        .to_string()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

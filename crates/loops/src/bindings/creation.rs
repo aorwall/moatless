@@ -11,13 +11,38 @@ use moatless_api_schemas::bindings::CreateTaskBindingRequest;
 use moatless_ports::task::TaskReader;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::{AdapterKind, TaskBinding};
+use moatless_types::pull_request_key::{PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key};
+use moatless_types::source_control::PullRequestRef;
 
-/// Create a binding after authorizing its Task, connection, and optional Loop.
+/// The read a pull request bind makes first: a bound Task receives the pull
+/// request's comments, so the caller must be able to read them.
+#[async_trait::async_trait]
+pub trait PullRequestReadCheck: Send + Sync {
+    /// Read `pull_request` as the identity a write for `task_id` acts as. An
+    /// error refuses the bind and reaches the caller unchanged.
+    async fn check(
+        &self,
+        ctx: &ScopeContext,
+        task_id: &str,
+        pull_request: &PullRequestRef,
+    ) -> Result<(), AdapterError>;
+}
+
+/// Create a binding after authorizing its Task, connection, optional Loop and,
+/// for a pull request on any provider, the subject itself.
+///
+/// A Slack or Linear subject gets no subject check: neither has a per-user
+/// read to make (see `docs/deferred-changes.md`).
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is a separate authority the route checks"
+)]
 pub(crate) async fn create_task_binding(
     tasks: &dyn TaskReader,
     task_bindings: &Bindings,
     adapter_connections: &AdapterConnections,
     loops: &Loops,
+    pull_requests: &dyn PullRequestReadCheck,
     ctx: &ScopeContext,
     task_id: &str,
     req: CreateTaskBindingRequest,
@@ -62,6 +87,14 @@ pub(crate) async fn create_task_binding(
             ))
             .into());
         }
+    }
+    if req.subject_kind == PULL_REQUEST_SUBJECT_KIND {
+        let pull_request = parse_pull_request_key(&req.subject_key).ok_or_else(|| {
+            SharedAdapterError::BadRequest(format!("{} is not a pull request key", req.subject_key))
+        })?;
+        pull_requests
+            .check(ctx, &task.task_id, &pull_request)
+            .await?;
     }
     let now = Utc::now();
     let row = TaskBinding {

@@ -86,6 +86,21 @@ pub(crate) fn environment_id(identity: &EnvironmentIdentity) -> String {
 }
 
 impl UiRpcConfig {
+    /// Log each `*.` entry, which [`crate::handlers::origin_allowed`] never
+    /// admits. Startup continues: a deployment that still lists one keeps its
+    /// exact entries and ticket sockets.
+    pub(crate) fn warn_wildcard_origins(&self) {
+        for origin in &self.allowed_origins {
+            if let AllowedOrigin::Subdomain { prefix, suffix } = origin {
+                tracing::warn!(
+                    origin = %format!("{prefix}*{suffix}"),
+                    "T3_UI_RPC_ALLOWED_ORIGINS wildcard admits no cookie WebSocket; \
+                     list exact origins, or connect with a WebSocket ticket"
+                );
+            }
+        }
+    }
+
     pub(crate) fn validate(&self) -> Result<(), UiRpcConfigError> {
         if self.allowed_origins.is_empty() {
             return Err(UiRpcConfigError::Invalid(

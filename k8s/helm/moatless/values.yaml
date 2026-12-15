@@ -77,8 +77,9 @@ t3:
   # -- Additional browser origins allowed to open the backend WebSocket. The
   # origin the T3 UI is served on is always included. Add entries only for
   # clients served from another host — a desktop or mobile build against this
-  # deployment, say. Each is matched exactly, or as `*.<domain>` for one level
-  # of subdomain. This admits a socket and nothing more: an origin that must
+  # deployment, say. Each is matched exactly; a `*.<domain>` entry admits no
+  # cookie socket, so a client served from a sandbox preview host connects with
+  # a WebSocket ticket. This admits a socket and nothing more: an origin that must
   # also write goes in `auth.csrfTrustedOrigins`, exactly and by name.
   extraAllowedOrigins: []
   # -- Resources for the T3 SPA pod
@@ -704,9 +705,9 @@ auth:
   # -- Extra browser origins allowed to make cookie-authenticated writes past
   # the CSRF check, beyond `auth.frontendUrl`. The derived T3 origin is added
   # automatically when `t3.enabled`, so serving T3 needs nothing here.
-  # `t3.extraAllowedOrigins` is deliberately NOT inherited: it may carry
-  # wildcard sandbox-preview origins, which serve agent-authored code and must
-  # not be able to write with a visitor's session. Name origins exactly.
+  # `t3.extraAllowedOrigins` is deliberately NOT inherited: an origin that may
+  # open a socket is not thereby trusted to write with a visitor's session.
+  # Name origins exactly.
   csrfTrustedOrigins: []
   # -- Session max age in seconds (default: 604800 = 7 days)
   sessionMaxAge: ""

@@ -514,6 +514,11 @@ pub(crate) fn origin_checked(method: Option<Extension<UiRpcAuthMethod>>) -> bool
     !matches!(method, Some(Extension(UiRpcAuthMethod::WebSocketTicket)))
 }
 
+/// Whether a cookie upgrade's `Origin` is an exact entry of the allow-list.
+///
+/// A `*.` entry admits nothing here: it covers sandbox preview hosts, which
+/// serve agent-authored pages that would open a socket as their visitor. A
+/// client on such a host connects with a WebSocket ticket instead.
 pub(crate) fn origin_allowed(headers: &HeaderMap, allowed_origins: &[AllowedOrigin]) -> bool {
     headers
         .get(header::ORIGIN)
@@ -521,7 +526,7 @@ pub(crate) fn origin_allowed(headers: &HeaderMap, allowed_origins: &[AllowedOrig
         .is_some_and(|origin| {
             allowed_origins
                 .iter()
-                .any(|allowed| allowed.matches(origin))
+                .any(|allowed| matches!(allowed, AllowedOrigin::Exact(exact) if exact == origin))
         })
 }
 

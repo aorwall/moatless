@@ -529,3 +529,388 @@ async fn a_refused_firing_tells_its_thread_once(pool: PgPool) {
         )]
     );
 }
+
+const UNREAD_PULL_REQUEST: &str = "github:github.com/acme/private#7";
+
+/// A [`crate::bindings::creation::PullRequestReadCheck`] that answers every read with `readable`, and
+/// counts the reads it was asked for.
+struct FixedRead {
+    readable: bool,
+    reads: std::sync::Mutex<Vec<moatless_types::source_control::PullRequestRef>>,
+}
+
+impl FixedRead {
+    fn new(readable: bool) -> Self {
+        Self {
+            readable,
+            reads: std::sync::Mutex::new(Vec::new()),
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::bindings::creation::PullRequestReadCheck for FixedRead {
+    async fn check(
+        &self,
+        _ctx: &moatless_types::access_control::ScopeContext,
+        _task_id: &str,
+        pull_request: &moatless_types::source_control::PullRequestRef,
+    ) -> Result<(), AdapterError> {
+        self.reads.lock().unwrap().push(pull_request.clone());
+        if self.readable {
+            Ok(())
+        } else {
+            Err(
+                moatless_adapter_model::error::SharedAdapterError::NotFound("pull request".into())
+                    .into(),
+            )
+        }
+    }
+}
+
+/// `bob` reads `task-b` only.
+fn bob_reads_task_b() -> Arc<MockTaskReader> {
+    let mut tasks = MockTaskReader::new();
+    tasks.expect_describe().returning(|task_id, ctx| {
+        Ok(
+            (task_id == "task-b" && ctx.user_id == "bob").then(|| TaskDescriptor {
+                task_id: task_id.to_string(),
+                status: TaskStatus::Open,
+                name: None,
+                owner_user_id: Some("bob".to_string()),
+                workspace_id: None,
+                created_by: Some("bob".to_string()),
+                reporter_user_id: None,
+                run_as_user_id: None,
+                loop_id: None,
+                ttl_minutes: 0,
+            }),
+        )
+    });
+    Arc::new(tasks)
+}
+
+fn declared_one(
+    key: &str,
+    provider: moatless_core::declared_connections::DeclaredProvider,
+) -> moatless_core::declared_connections::DeclaredConnections {
+    use moatless_core::declared_connections::{DeclaredConnection, DeclaredConnections};
+    DeclaredConnections {
+        entries: vec![DeclaredConnection {
+            key: key.into(),
+            run_as: None,
+            provider,
+        }],
+    }
+}
+
+fn github_acme() -> moatless_core::declared_connections::DeclaredProvider {
+    moatless_core::declared_connections::DeclaredProvider::Github(
+        moatless_core::declared_connections::GithubConnection {
+            host: "github.com".into(),
+            organizations: vec!["acme".into()],
+            webhook_secret: None,
+        },
+    )
+}
+
+fn binding_request(
+    adapter_kind: AdapterKind,
+    connection_id: &str,
+    subject_kind: &str,
+    subject_key: &str,
+) -> moatless_api_schemas::bindings::CreateTaskBindingRequest {
+    moatless_api_schemas::bindings::CreateTaskBindingRequest {
+        adapter_kind,
+        connection_id: connection_id.into(),
+        loop_id: None,
+        subject_kind: subject_kind.into(),
+        subject_key: subject_key.into(),
+        destination_config: None,
+        metadata: None,
+        origin: None,
+        close_task_on_close: false,
+    }
+}
+
+/// A pull request the caller cannot read gets no row, so its events never reach
+/// the caller's Task.
+#[sqlx::test]
+async fn an_api_binding_on_an_unread_pull_request_is_refused(pool: PgPool) {
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one("pc_github", github_acme()),
+    );
+    let administration = connections.administration();
+    let bob = moatless_types::access_control::ScopeContext::user("bob");
+    let connection = administration.for_auth(&bob, "pc_github").await.unwrap();
+    let tasks = bob_reads_task_b();
+
+    let turns = Arc::new(std::sync::Mutex::new(Vec::<(String, String)>::new()));
+    let recorded = turns.clone();
+    let mut message_send = MockMessageAcceptor::new();
+    message_send.expect_accept().returning(move |turn| {
+        recorded.lock().unwrap().push((turn.task_id, turn.text));
+        Ok(())
+    });
+
+    let graph = crate::compose::loop_graph(pool);
+    let routing = graph.routing(crate::compose::RoutingInputs {
+        adapter_connections: connections.routing(),
+        own_events: Arc::new(crate::bindings::own_events::OwnEvents::new(
+            Arc::new(MockTranscriptAppend::new()),
+            None,
+        )),
+        tasks: tasks.clone(),
+        task_creation: Arc::new(MockTaskOpener::new()),
+        message_send: Arc::new(message_send),
+        sandbox_waker: Arc::new(AcceptingWaker),
+        adapters: None,
+        message_buffer: MessageBufferConfig::default(),
+        adapter_task_visibility: moatless_types::task::Visibility::Public,
+    });
+
+    graph
+        .bindings()
+        .bind(
+            &connection,
+            None,
+            "task-a",
+            "github",
+            KIND,
+            UNREAD_PULL_REQUEST,
+            serde_json::json!({}),
+            super::ORIGIN_CONNECTED_THREAD,
+            None,
+            &Default::default(),
+        )
+        .await
+        .unwrap();
+
+    let reads = FixedRead::new(false);
+    crate::bindings::creation::create_task_binding(
+        tasks.as_ref(),
+        &graph.bindings(),
+        &administration,
+        &graph.loops(),
+        &reads,
+        &bob,
+        "task-b",
+        binding_request(AdapterKind::Github, "pc_github", KIND, UNREAD_PULL_REQUEST),
+    )
+    .await
+    .expect_err("the route refuses a pull request its caller cannot read");
+    assert_eq!(reads.reads.lock().unwrap().len(), 1);
+
+    let rows = graph
+        .bindings()
+        .for_subject("github", KIND, UNREAD_PULL_REQUEST)
+        .await
+        .unwrap();
+    let bound: Vec<&str> = rows.iter().map(|row| row.task_id.as_str()).collect();
+    assert_eq!(bound, ["task-a"]);
+
+    // A zero window, so `fan_out` delivers rather than buffers for a minute.
+    let delivery_only = SubscriptionMatch {
+        message_buffer_seconds: Some(0),
+        ..moatless_adapter_model::loops::delivery_only_subscription(
+            &connection,
+            AdapterKind::Github,
+            "acme/private",
+        )
+    };
+    let event = InboundMessage {
+        adapter_kind: AdapterKind::PullRequest,
+        source_id: "acme/private".into(),
+        user_id: "mallory".into(),
+        ..message("secret review")
+    };
+    routing
+        .fan_out(
+            &connection,
+            &delivery_only,
+            &event,
+            super::Fanout {
+                adapter_label: "pull_request",
+                binding_provider: "github",
+                subject_kind: KIND,
+                subject_key: UNREAD_PULL_REQUEST,
+                bindings: rows,
+                made_by: None,
+                new_task_binding_id: None,
+            },
+        )
+        .await
+        .unwrap();
+
+    let turns = turns.lock().unwrap();
+    assert!(
+        !turns.iter().any(|(task_id, _)| task_id == "task-b"),
+        "{turns:?}"
+    );
+}
+
+/// The port answers for the pull request the key names, and a readable one is
+/// bound.
+#[sqlx::test]
+async fn an_api_binding_on_a_readable_pull_request_is_written(pool: PgPool) {
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one("pc_github", github_acme()),
+    );
+    let administration = connections.administration();
+    let bob = moatless_types::access_control::ScopeContext::user("bob");
+    let tasks = bob_reads_task_b();
+    let graph = crate::compose::loop_graph(pool);
+
+    let reads = FixedRead::new(true);
+    let saved = crate::bindings::creation::create_task_binding(
+        tasks.as_ref(),
+        &graph.bindings(),
+        &administration,
+        &graph.loops(),
+        &reads,
+        &bob,
+        "task-b",
+        binding_request(AdapterKind::Github, "pc_github", KIND, UNREAD_PULL_REQUEST),
+    )
+    .await
+    .expect("a readable pull request binds");
+
+    assert_eq!(saved.task_id, "task-b");
+    let reads = reads.reads.lock().unwrap();
+    assert_eq!(
+        reads
+            .iter()
+            .map(|pr| (pr.owner.as_str(), pr.repo.as_str(), pr.number))
+            .collect::<Vec<_>>(),
+        [("acme", "private", 7)]
+    );
+}
+
+/// A key that names no pull request is a bad request, not a skipped check.
+#[sqlx::test]
+async fn an_api_binding_on_an_unparseable_pull_request_key_is_a_bad_request(pool: PgPool) {
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one("pc_github", github_acme()),
+    );
+    let graph = crate::compose::loop_graph(pool);
+    let reads = FixedRead::new(true);
+
+    let error = crate::bindings::creation::create_task_binding(
+        bob_reads_task_b().as_ref(),
+        &graph.bindings(),
+        &connections.administration(),
+        &graph.loops(),
+        &reads,
+        &moatless_types::access_control::ScopeContext::user("bob"),
+        "task-b",
+        binding_request(AdapterKind::Github, "pc_github", KIND, "not-a-pull-request"),
+    )
+    .await
+    .expect_err("an unparseable key is refused");
+
+    assert!(
+        matches!(
+            error,
+            AdapterError::Shared(moatless_adapter_model::error::SharedAdapterError::BadRequest(_))
+        ),
+        "{error:?}"
+    );
+    assert!(reads.reads.lock().unwrap().is_empty());
+}
+
+/// A Slack subject has no per-user read, so the route asks the port nothing.
+#[sqlx::test]
+async fn an_api_binding_on_a_slack_subject_skips_the_pull_request_read(pool: PgPool) {
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one(
+            "pc_slack",
+            moatless_core::declared_connections::DeclaredProvider::Slack(
+                moatless_core::declared_connections::SlackConnection {
+                    workspace: "T0001".into(),
+                    bot_token: "xoxb-test".into(),
+                    signing_secret: "secret".into(),
+                },
+            ),
+        ),
+    );
+    let graph = crate::compose::loop_graph(pool);
+    let reads = FixedRead::new(false);
+
+    crate::bindings::creation::create_task_binding(
+        bob_reads_task_b().as_ref(),
+        &graph.bindings(),
+        &connections.administration(),
+        &graph.loops(),
+        &reads,
+        &moatless_types::access_control::ScopeContext::user("bob"),
+        "task-b",
+        binding_request(
+            AdapterKind::Slack,
+            "pc_slack",
+            "thread",
+            "C0001:1700000000.000100",
+        ),
+    )
+    .await
+    .expect("a Slack subject binds with no subject check");
+
+    assert!(reads.reads.lock().unwrap().is_empty());
+}
+
+/// A Forgejo login is per user and host, so a Forgejo pull request is checked
+/// like a GitHub one.
+#[sqlx::test]
+async fn an_api_binding_on_a_forgejo_pull_request_asks_the_read_port(pool: PgPool) {
+    const FORGEJO_PULL_REQUEST: &str = "forgejo:git.example.com/acme/private#7";
+    let connections = moatless_adapter_model::compose::adapter_connections(
+        pool.clone(),
+        &declared_one(
+            "pc_forgejo",
+            moatless_core::declared_connections::DeclaredProvider::Forgejo(
+                moatless_core::declared_connections::ForgejoConnection {
+                    host: "git.example.com".into(),
+                    oauth: None,
+                    bot: None,
+                    webhook_secret: "secret".into(),
+                    organizations: vec!["acme".into()],
+                    ca_bundle_pem: None,
+                    webhook_base_url: None,
+                },
+            ),
+        ),
+    );
+    let graph = crate::compose::loop_graph(pool);
+    let reads = FixedRead::new(false);
+
+    crate::bindings::creation::create_task_binding(
+        bob_reads_task_b().as_ref(),
+        &graph.bindings(),
+        &connections.administration(),
+        &graph.loops(),
+        &reads,
+        &moatless_types::access_control::ScopeContext::user("bob"),
+        "task-b",
+        binding_request(
+            AdapterKind::Forgejo,
+            "pc_forgejo",
+            KIND,
+            FORGEJO_PULL_REQUEST,
+        ),
+    )
+    .await
+    .expect_err("an unread Forgejo pull request is refused");
+
+    assert_eq!(reads.reads.lock().unwrap().len(), 1);
+    assert!(
+        graph
+            .bindings()
+            .for_subject("forgejo", KIND, FORGEJO_PULL_REQUEST)
+            .await
+            .unwrap()
+            .is_empty()
+    );
+}

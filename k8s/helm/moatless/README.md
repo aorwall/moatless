@@ -336,12 +336,15 @@ The REST API's CSRF check keeps its own list. A cookie-authenticated PATCH/POST
 is refused unless its `Origin` is `auth.frontendUrl`, the derived T3 origin
 (added whenever `t3.enabled`), or an entry in `auth.csrfTrustedOrigins`.
 
-`t3.extraAllowedOrigins` is **not** inherited by that check, and the two lists
-are separate for a reason: this one may carry a wildcard such as
-`https://*.preview.example.com` so sandbox previews can open a socket, and
-a preview serves agent-authored code. Trusting it for writes would let a
-preview page spend a visitor's session under any `auth.cookieDomain` covering
-both. Add a REST origin to `auth.csrfTrustedOrigins`, exactly and by name.
+`t3.extraAllowedOrigins` is **not** inherited by that check: an origin that
+may open a socket is not thereby trusted to write. Add a REST origin to
+`auth.csrfTrustedOrigins`, exactly and by name.
+
+A cookie socket needs an exact origin. A wildcard entry such as
+`https://*.preview.example.com` admits no cookie socket, and the backend logs a
+warning for it at startup: a preview host serves agent-authored code, which
+would otherwise open a socket as its visitor. A client served from a preview
+host connects with a WebSocket ticket (`POST /api/auth/websocket-ticket`).
 
 ### CLIProxyAPI hub
 

@@ -877,6 +877,14 @@ impl axum::extract::FromRef<AppState>
 }
 
 impl axum::extract::FromRef<AppState>
+    for Arc<dyn moatless_loops::bindings::creation::PullRequestReadCheck>
+{
+    fn from_ref(state: &AppState) -> Self {
+        Arc::new(crate::pull_requests::PullRequestService::from_ref(state))
+    }
+}
+
+impl axum::extract::FromRef<AppState>
     for Option<Arc<moatless_adapter_github_pr::adapter::GithubPrAdapter>>
 {
     fn from_ref(state: &AppState) -> Self {

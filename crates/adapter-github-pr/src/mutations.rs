@@ -25,8 +25,7 @@ use moatless_types::loops::SubscriptionMatch;
 use super::adapter::GithubPrAdapter;
 use super::api::MAX_COMMENT_LENGTH;
 use super::auth::{
-    RepoWriter, resolve_pull_request_openers, resolve_task_github_api, resolve_task_github_writer,
-    task_write_actor,
+    RepoWriter, resolve_pull_request_openers, resolve_task_github_writer, task_write_actor,
 };
 use super::external_id;
 use super::reply_keys;
@@ -408,12 +407,14 @@ pub(crate) async fn bind_pr(
     req: GithubBindPrRequest,
 ) -> Result<GithubBindPrResponse, AdapterError> {
     let adapter = require_provider(github_pr_provider)?;
-    let (actor, _) = task_actor(tasks.as_ref(), &ctx, Some(&req.task_id)).await?;
-    let api = resolve_task_github_api(&adapter, &actor, &owner, &repo).await?;
-    let pr = api.get_pr(&owner, &repo, number).await?;
-    let html_url = pr
-        .html_url
-        .unwrap_or_else(|| format!("https://github.com/{owner}/{repo}/pull/{number}"));
+    let html_url = super::pull_request_lookup::read_pull_request_as_task_actor(
+        &adapter,
+        tasks.as_ref(),
+        &ctx,
+        &req.task_id,
+        (&owner, &repo, number),
+    )
+    .await?;
 
     let binding_id = bind_task_to_pr(
         connector.as_deref(),
@@ -525,7 +526,7 @@ async fn note_external_event(
 ///
 /// Same `NotFound`-on-denied rule the routes always had; a route naming no Task
 /// authorizes nothing and acts as the caller.
-async fn task_actor(
+pub(crate) async fn task_actor(
     tasks: &dyn TaskReader,
     ctx: &moatless_types::access_control::ScopeContext,
     task_id: Option<&str>,

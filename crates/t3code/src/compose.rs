@@ -105,6 +105,7 @@ pub async fn mount(
         attachment_uploads: session_jwt_secret.is_some(),
         usage_limit_sources: usage_limit_sources.configured(),
     };
+    config.warn_wildcard_origins();
     config.validate()?;
     crate::rpc::metrics::describe();
     let client_traces = observability::ClientTraceForwarder::configured(

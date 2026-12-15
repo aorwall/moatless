@@ -13,6 +13,31 @@ fn origin_check_is_exact_and_requires_origin() {
     assert!(!origin_allowed(&headers, &allowed));
 }
 
+const PREVIEW: &str = "https://8d38cf39--5733.preview.moatless.xyz";
+
+fn with_origin(origin: &str) -> HeaderMap {
+    let mut headers = HeaderMap::new();
+    headers.insert(header::ORIGIN, origin.parse().unwrap());
+    headers
+}
+
+/// A preview host serves agent-authored pages; a cookie socket from one would
+/// act as its visitor.
+#[test]
+fn a_wildcard_entry_admits_no_cookie_upgrade() {
+    let allowed = vec![AllowedOrigin::parse("https://*.preview.moatless.xyz")];
+    assert!(!origin_allowed(&with_origin(PREVIEW), &allowed));
+}
+
+#[test]
+fn an_exact_entry_for_the_preview_host_admits_it() {
+    let allowed = vec![
+        AllowedOrigin::parse("https://*.preview.moatless.xyz"),
+        AllowedOrigin::parse(PREVIEW),
+    ];
+    assert!(origin_allowed(&with_origin(PREVIEW), &allowed));
+}
+
 #[test]
 fn enabled_configuration_requires_an_origin() {
     let config = UiRpcConfig {

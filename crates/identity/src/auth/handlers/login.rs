@@ -103,8 +103,8 @@ pub(in crate::auth) async fn cli_login_handler(
             .oidc
             .as_ref()
             .ok_or_else(|| AuthError::Config("OIDC provider not configured".into()))?;
-        let url = oidc.start(None, Some(i32::from(query.port))).await?;
-        return Ok(Redirect::to(&url).into_response());
+        return super::provider::start_oidc_login(&state, oidc, None, Some(i32::from(query.port)))
+            .await;
     }
 
     let provider = state

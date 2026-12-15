@@ -45,11 +45,16 @@ pub async fn list_task_bindings(
     request_body = CreateTaskBindingRequest,
     responses((status = 200, description = "Task binding created", body = TaskBindingResponse))
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "an axum handler's width is its extractor list"
+)]
 pub async fn create_task_binding(
     State(tasks): State<Arc<dyn TaskReader>>,
     State(task_bindings): State<Arc<Bindings>>,
     State(adapter_connections): State<Arc<AdapterConnections>>,
     State(loops): State<Arc<Loops>>,
+    State(pull_requests): State<Arc<dyn super::creation::PullRequestReadCheck>>,
     auth: AuthUser,
     Path(task_id): Path<String>,
     Json(req): Json<CreateTaskBindingRequest>,
@@ -59,6 +64,7 @@ pub async fn create_task_binding(
         task_bindings.as_ref(),
         adapter_connections.as_ref(),
         loops.as_ref(),
+        pull_requests.as_ref(),
         &auth.scope_context(),
         &task_id,
         req,

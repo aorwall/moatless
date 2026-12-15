@@ -1,8 +1,10 @@
 //! Resolve provider pull requests independently of HTTP.
 use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
-use super::auth::resolve_github_api;
+use super::auth::{resolve_github_api, resolve_task_github_api};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
+use moatless_ports::task::TaskReader;
+use moatless_types::access_control::ScopeContext;
 use moatless_types::pull_request_conversation::{
     FileChangeType, FileContentsPair, PullRequestFileStat, PullRequestOverview,
     PullRequestPatchPage,
@@ -40,6 +42,24 @@ pub async fn resolve_reference_for_dialog(
     let api = resolve_github_api(adapter, user_id, &owner, &repo).await?;
     let pr = api.get_pr_recent(&owner, &repo, number).await?;
     Ok(Some(to_dialog_pull_request(&pr, &owner, &repo)))
+}
+
+/// Read a pull request as the identity a write for `task_id` acts as; answer its URL.
+///
+/// A bind calls this first: a bound Task receives the pull request's comments.
+pub async fn read_pull_request_as_task_actor(
+    adapter: &GithubPrAdapter,
+    tasks: &dyn TaskReader,
+    ctx: &ScopeContext,
+    task_id: &str,
+    (owner, repo, number): (&str, &str, u64),
+) -> Result<String, AdapterError> {
+    let (actor, _) = super::mutations::task_actor(tasks, ctx, Some(task_id)).await?;
+    let api = resolve_task_github_api(adapter, &actor, owner, repo).await?;
+    let pr = api.get_pr(owner, repo, number).await?;
+    Ok(pr
+        .html_url
+        .unwrap_or_else(|| format!("https://github.com/{owner}/{repo}/pull/{number}")))
 }
 
 /// The open pull request whose head branch is `head`, for binding a Task
