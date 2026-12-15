@@ -292,6 +292,76 @@ pub fn reads_a_bound_task(
     !sandbox.enforced
 }
 
+/// Whether `ctx` reads the workspace (files and logs) of a Task in the
+/// Sandbox `sandbox_id`, Sealed on `sealed_profile` (`None` when Trusted).
+///
+/// A Sandbox reads its own, and another only as [`RecordGate::admits`] reads
+/// a row. Refuses whatever [`ENFORCED`] says, deliberately rather than only
+/// logging: the files are the Sealed content itself, not a row about it.
+pub fn reads_workspace(ctx: &ScopeContext, sandbox_id: &str, sealed_profile: Option<&str>) -> bool {
+    let Clearance::Sandbox(sandbox) = &ctx.clearance else {
+        return true;
+    };
+    let label = RecordLabel {
+        writer_task_id: None,
+        sealed_profile,
+    };
+    if sandbox.sandbox_id == sandbox_id || reads(&sandbox.isolation, label) {
+        return true;
+    }
+    tracing::warn!(
+        target: DECISION_LOG,
+        gate = "data",
+        sandbox_id = %sandbox.sandbox_id,
+        isolation = sandbox.isolation.class(),
+        record = "workspace",
+        record_id = %sandbox_id,
+        verdict = "refuse",
+        enforced = true,
+        lever = "TaskReads",
+        "Task access decision: clearance does not cover the Sealed workspace"
+    );
+    false
+}
+
+/// Whether `ctx` writes into the workspace of the Sandbox `sandbox_id`.
+///
+/// It writes its own, else one Sealed on `sealed_profile` whose isolation
+/// [`reads_isolation`] what the caller writes. Refuses whatever [`ENFORCED`]
+/// says, as [`reads_workspace`] does.
+pub fn writes_workspace(
+    ctx: &ScopeContext,
+    sandbox_id: &str,
+    sealed_profile: Option<&str>,
+) -> bool {
+    let Clearance::Sandbox(sandbox) = &ctx.clearance else {
+        return true;
+    };
+    let target = match sealed_profile {
+        None => Isolation::Trusted,
+        Some(UNRESOLVED_PROFILE) => Isolation::Unknown,
+        Some(profile) => Isolation::Sealed {
+            profile: profile.to_string(),
+        },
+    };
+    if sandbox.sandbox_id == sandbox_id || reads_isolation(&target, &sandbox.isolation) {
+        return true;
+    }
+    tracing::warn!(
+        target: DECISION_LOG,
+        gate = "data",
+        sandbox_id = %sandbox.sandbox_id,
+        isolation = sandbox.isolation.class(),
+        record = "workspace",
+        record_id = %sandbox_id,
+        verdict = "refuse",
+        enforced = true,
+        lever = "TaskWrites",
+        "Task access decision: the workspace's Task does not read what the Sandbox writes"
+    );
+    false
+}
+
 /// A right the data gate checks beside a Sandbox's reads.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Right {
@@ -511,6 +581,43 @@ mod tests {
         );
         let (wide, _) = levered(serde_json::json!({"feedback.handle": "true"})).await;
         assert!(wide.feedback_handle);
+    }
+
+    #[test]
+    fn a_sealed_workspace_is_refused_past_its_profile_even_while_the_gate_logs() {
+        let trusted = sandbox(Isolation::Trusted, false);
+        assert!(!reads_workspace(&trusted, "other", Some("p")));
+        assert!(reads_workspace(&trusted, "other", None));
+        assert!(reads_workspace(&trusted, "sbx", Some("p")), "its own");
+        let on_p = sandbox(sealed("p"), false);
+        assert!(reads_workspace(&on_p, "other", Some("p")));
+        assert!(!reads_workspace(&on_p, "other", Some("q")));
+        assert!(!reads_workspace(&on_p, "other", Some(UNRESOLVED_PROFILE)));
+        let unknown = sandbox(Isolation::Unknown, false);
+        assert!(!reads_workspace(&unknown, "other", Some("p")));
+        let person = ScopeContext::user("person");
+        assert!(reads_workspace(&person, "other", Some("p")));
+    }
+
+    #[test]
+    fn a_sealed_sandbox_writes_into_no_workspace_off_its_profile() {
+        let on_p = sandbox(sealed("p"), false);
+        assert!(!writes_workspace(&on_p, "other", None), "a Trusted one");
+        assert!(!writes_workspace(&on_p, "other", Some("q")));
+        assert!(writes_workspace(&on_p, "other", Some("p")));
+        assert!(writes_workspace(&on_p, "sbx", None), "its own");
+        let trusted = sandbox(Isolation::Trusted, false);
+        assert!(writes_workspace(&trusted, "other", Some("p")));
+        assert!(writes_workspace(&trusted, "other", None));
+        assert!(writes_workspace(
+            &trusted,
+            "other",
+            Some(UNRESOLVED_PROFILE)
+        ));
+        let unknown = sandbox(Isolation::Unknown, false);
+        assert!(!writes_workspace(&unknown, "other", None));
+        let person = ScopeContext::user("person");
+        assert!(writes_workspace(&person, "other", None));
     }
 
     #[test]

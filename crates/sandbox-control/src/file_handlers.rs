@@ -9,7 +9,7 @@ use axum::http::StatusCode;
 use serde::Deserialize;
 use utoipa::IntoParams;
 
-use super::access::{authorize_task_read, authorize_task_write};
+use super::access::{authorize_workspace_read, authorize_workspace_write};
 use super::routes::SandboxApiState;
 use base64::Engine;
 use moatless_core::http_auth::OptionalScope;
@@ -75,7 +75,7 @@ pub async fn file_tree_handler(
     Path(task_id): Path<String>,
     Query(query): Query<FileTreeQuery>,
 ) -> Result<Json<FileTreeResponse>, SandboxError> {
-    authorize_task_read(&state, &scope, &task_id).await?;
+    authorize_workspace_read(&state, &scope, &task_id).await?;
     let root_path = query.path.as_deref().unwrap_or(".");
     let recursive = query.recursive.unwrap_or(false);
     let client = match open_copy(&state, &task_id).await? {
@@ -117,7 +117,7 @@ pub async fn read_file_handler(
     Path(task_id): Path<String>,
     Query(query): Query<ReadFileQuery>,
 ) -> Result<Json<FileContentResponse>, SandboxError> {
-    authorize_task_read(&state, &scope, &task_id).await?;
+    authorize_workspace_read(&state, &scope, &task_id).await?;
     let include_changes = query.changes.unwrap_or(false);
     let client = match open_copy(&state, &task_id).await? {
         WorkspaceCopy::Live(client) => client,
@@ -157,7 +157,7 @@ pub async fn write_file_handler(
     Path(task_id): Path<String>,
     Json(req): Json<WriteFileRequestBody>,
 ) -> Result<StatusCode, SandboxError> {
-    authorize_task_write(&state, &scope, &task_id).await?;
+    authorize_workspace_write(&state, &scope, &task_id).await?;
     let client = state.connector.sandbox_client(&task_id).await?;
     client
         .write_file_for_task(Some(&task_id), &req.path, &req.content)
@@ -187,7 +187,7 @@ pub async fn list_files_handler(
     Path(task_id): Path<String>,
     Query(query): Query<ListFilesQuery>,
 ) -> Result<Json<ListFilesResponse>, SandboxError> {
-    authorize_task_read(&state, &scope, &task_id).await?;
+    authorize_workspace_read(&state, &scope, &task_id).await?;
     let path = query.path.as_deref().unwrap_or(".");
     let recursive = query.recursive.unwrap_or(false);
     let client = match open_copy(&state, &task_id).await? {
@@ -229,7 +229,7 @@ pub async fn search_by_name_handler(
     Path(task_id): Path<String>,
     Json(req): Json<SearchByNameRequest>,
 ) -> Result<Json<SearchByNameResponse>, SandboxError> {
-    authorize_task_read(&state, &scope, &task_id).await?;
+    authorize_workspace_read(&state, &scope, &task_id).await?;
     let client = match open_copy(&state, &task_id).await? {
         WorkspaceCopy::Live(client) => client,
         WorkspaceCopy::Stored {

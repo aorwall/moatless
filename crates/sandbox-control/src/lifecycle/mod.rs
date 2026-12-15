@@ -41,6 +41,8 @@ pub(crate) mod workspace_sync;
 
 #[cfg(all(test, feature = "db-tests"))]
 mod contract_tests;
+#[cfg(all(test, feature = "db-tests"))]
+mod dao_seal_db_tests;
 
 #[cfg(all(test, feature = "db-tests"))]
 pub(crate) mod test_support;

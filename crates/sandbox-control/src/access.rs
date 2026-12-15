@@ -4,6 +4,7 @@ use super::{
     lifecycle::{Lifecycle, TaskIntent},
     state::SandboxApiState,
 };
+use moatless_core::clearance::{reads_workspace, writes_workspace};
 use moatless_sandbox_runtime::error::SandboxError;
 use moatless_types::{access_control::ScopeContext, task::Visibility};
 
@@ -33,6 +34,31 @@ pub(super) async fn authorize_task_write(
 ) -> Result<TaskIntent, SandboxError> {
     let intent = authorize_task_read(state, scope, task_id).await?;
     ensure_can_write(scope, &intent, task_id)?;
+    Ok(intent)
+}
+
+/// Like [`authorize_task_read`], for a read of the Task's workspace: its
+/// files or logs. A Sandbox caller also needs [`reads_workspace`].
+pub(super) async fn authorize_workspace_read(
+    state: &SandboxApiState,
+    scope: &Option<ScopeContext>,
+    task_id: &str,
+) -> Result<TaskIntent, SandboxError> {
+    let intent = authorize_task_read(state, scope, task_id).await?;
+    ensure_reads_seal(scope, &intent, task_id)?;
+    Ok(intent)
+}
+
+/// Like [`authorize_task_write`], for a write into the Task's workspace. A
+/// Sandbox caller also needs [`writes_workspace`]: the Task must read what it
+/// writes.
+pub(super) async fn authorize_workspace_write(
+    state: &SandboxApiState,
+    scope: &Option<ScopeContext>,
+    task_id: &str,
+) -> Result<TaskIntent, SandboxError> {
+    let intent = authorize_task_write(state, scope, task_id).await?;
+    ensure_writes_seal(scope, &intent, task_id)?;
     Ok(intent)
 }
 
@@ -67,6 +93,47 @@ fn ensure_can_read(
         return Ok(());
     }
     Err(SandboxError::NotFound(format!("task {task_id}")))
+}
+
+/// A Sandbox caller's clearance over the Task's Seal. Refuses as `NotFound`,
+/// as [`ensure_can_read`] does.
+fn ensure_reads_seal(
+    scope: &Option<ScopeContext>,
+    intent: &TaskIntent,
+    task_id: &str,
+) -> Result<(), SandboxError> {
+    let ctx = scope
+        .as_ref()
+        .ok_or_else(|| SandboxError::Forbidden("authentication required".into()))?;
+    if reads_workspace(
+        ctx,
+        intent.sandbox_id.as_str(),
+        intent.sealed_profile.as_deref(),
+    ) {
+        return Ok(());
+    }
+    Err(SandboxError::NotFound(format!("task {task_id}")))
+}
+
+/// The Task's Seal over what a Sandbox caller writes into it.
+fn ensure_writes_seal(
+    scope: &Option<ScopeContext>,
+    intent: &TaskIntent,
+    task_id: &str,
+) -> Result<(), SandboxError> {
+    let ctx = scope
+        .as_ref()
+        .ok_or_else(|| SandboxError::Forbidden("authentication required".into()))?;
+    if writes_workspace(
+        ctx,
+        intent.sandbox_id.as_str(),
+        intent.sealed_profile.as_deref(),
+    ) {
+        return Ok(());
+    }
+    Err(SandboxError::Forbidden(format!(
+        "task {task_id} does not read what this Sandbox writes"
+    )))
 }
 
 /// Write access to a Sandbox: ownership, or the public visibility its Task
@@ -142,6 +209,7 @@ mod authz_tests {
             visibility,
             owner_user_id: owner_user_id.map(|u| uid(u).to_string()),
             reporter_user_id: None,
+            sealed_profile: None,
             sandbox_id: crate::lifecycle::SandboxId::new("task-1"),
             workspace_id: "ws-1".to_string(),
             headless: false,
@@ -196,6 +264,41 @@ mod authz_tests {
             ensure_is_owner(&reporter, &reported, "task-1"),
             Err(SandboxError::Forbidden(_))
         ));
+    }
+
+    /// `owner`'s Trusted Sandbox `sbx-trusted`, its data gate only logging.
+    fn trusted_sandbox(owner: &str) -> ScopeContext {
+        use moatless_types::access_control::{Clearance, Isolation, SandboxClearance};
+        ctx(owner, false).with_clearance(Clearance::Sandbox(SandboxClearance {
+            sandbox_id: "sbx-trusted".to_string(),
+            isolation: Isolation::Trusted,
+            reach: None,
+            feedback_handle: false,
+            handles_all_feedback: false,
+            enforced: false,
+            trusted_senders: None,
+        }))
+    }
+
+    #[test]
+    fn a_trusted_sandbox_reads_no_sealed_tasks_workspace() {
+        let mut sealed = private(Some("owner"));
+        sealed.sealed_profile = Some("prod".to_string());
+        let caller = Some(trusted_sandbox("owner"));
+        assert!(ensure_can_read(&caller, &sealed, "task-1").is_ok());
+        assert!(matches!(
+            ensure_reads_seal(&caller, &sealed, "task-1"),
+            Err(SandboxError::NotFound(_))
+        ));
+        assert!(ensure_reads_seal(&caller, &private(Some("owner")), "task-1").is_ok());
+        assert!(
+            ensure_reads_seal(&Some(ctx("owner", false)), &sealed, "task-1").is_ok(),
+            "a person is not narrowed by a Seal"
+        );
+        assert!(
+            ensure_writes_seal(&caller, &sealed, "task-1").is_ok(),
+            "a Sealed Task reads what a Trusted one writes"
+        );
     }
 
     #[test]

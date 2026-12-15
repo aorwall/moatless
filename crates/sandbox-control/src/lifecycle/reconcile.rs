@@ -123,6 +123,7 @@ mod tests {
             visibility: Visibility::Private,
             owner_user_id: Some("user-1".to_string()),
             reporter_user_id: None,
+            sealed_profile: None,
             sandbox_id: SandboxId::new("t1"),
             workspace_id: "ws_repo-x".to_string(),
             headless: false,

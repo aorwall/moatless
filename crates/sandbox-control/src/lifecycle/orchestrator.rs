@@ -49,6 +49,9 @@ pub struct TaskIntent {
     pub owner_user_id: Option<String>,
     /// The Task's Reporter, who reads and writes the Sandbox without owning it.
     pub reporter_user_id: Option<String>,
+    /// The profile the Task's access is Sealed on, `""` when unresolved;
+    /// `None` when Trusted or its access is unset.
+    pub sealed_profile: Option<String>,
     pub sandbox_id: SandboxId,
     pub workspace_id: String,
     /// Whether the Sandbox runs without a person watching it; see

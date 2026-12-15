@@ -338,6 +338,7 @@ impl LifecycleDao for PgLifecycleDao {
             String,
             Option<String>,
             Option<String>,
+            Option<String>,
             String,
             String,
             Option<bool>,
@@ -354,6 +355,8 @@ impl LifecycleDao for PgLifecycleDao {
                 t.visibility,
                 s.owner_user_id,
                 t.reporter_user_id,
+                CASE WHEN jsonb_typeof(t.access->'sealed') = 'object'
+                     THEN COALESCE(t.access->>'profile', '') END AS sealed_profile,
                 COALESCE(t.sandbox_id, t.task_id) AS sandbox_id,
                 COALESCE(t.workspace_id, 'ws_' || t.repository_id) AS workspace_id,
                 s.headless,
@@ -379,6 +382,7 @@ impl LifecycleDao for PgLifecycleDao {
                 visibility,
                 owner_user_id,
                 reporter_user_id,
+                sealed_profile,
                 sandbox_id,
                 workspace_id,
                 headless,
@@ -397,6 +401,7 @@ impl LifecycleDao for PgLifecycleDao {
                     // reachable by an admin and nobody else.
                     owner_user_id,
                     reporter_user_id,
+                    sealed_profile,
                     sandbox_id: SandboxId::new(sandbox_id),
                     workspace_id,
                     headless: headless.unwrap_or(false),

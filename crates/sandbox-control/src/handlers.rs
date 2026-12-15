@@ -21,7 +21,8 @@ use moatless_types::sandbox::ArchiveRetention;
 use crate::workspace_repository::GrantError;
 
 use super::access::{
-    authorize_task_owner, authorize_task_read, authorize_task_write, require_lifecycle,
+    authorize_task_owner, authorize_task_read, authorize_task_write, authorize_workspace_read,
+    require_lifecycle,
 };
 use super::state::SandboxApiState;
 use moatless_core::http_auth::OptionalScope;
@@ -429,7 +430,7 @@ pub async fn sandbox_logs_handler(
     Path(task_id): Path<String>,
     Query(query): Query<LogsQuery>,
 ) -> Result<Sse<impl Stream<Item = Result<Event, SandboxError>>>, SandboxError> {
-    authorize_task_read(&state, &scope, &task_id).await?;
+    authorize_workspace_read(&state, &scope, &task_id).await?;
     let lines = state
         .observer
         .sandbox_logs(
