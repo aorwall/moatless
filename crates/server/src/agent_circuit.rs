@@ -2,9 +2,17 @@
 //!
 //! [`fall_back_to_other_agent`](crate::event_handler::agent_fallback) records
 //! a cooldown when a harness refuses a turn. Every Loop delivery passes
-//! through [`LoopTurnAcceptor`], which moves the Task onto the fallback while
-//! the Loop's agent cools down and back once it no longer does, so a firing
-//! never spends a turn on an agent already known to refuse it.
+//! through [`LoopTurnAcceptor`], which moves the Task off its harness while
+//! that harness cools down, and back to its home once the home serves again,
+//! so a firing never spends a turn on an agent already known to refuse it.
+//!
+//! A Task's home is the agent it was given: by its Loop, by the Loop's choice
+//! for this event (the review gate names an agent per head), or by a person's
+//! switch. Only a platform switch moves a Task away from home, and the Task's
+//! own switch events record where it left ([`TaskSwitchService::home`]), so
+//! the Loop's agent never decides where a Task returns.
+//!
+//! [`TaskSwitchService::home`]: moatless_tasks::task::switch::TaskSwitchService::home
 
 use async_trait::async_trait;
 use chrono::{DateTime, SecondsFormat, Utc};
@@ -29,49 +37,41 @@ pub(crate) enum Route {
         harness: Harness,
         until: DateTime<Utc>,
     },
-    /// Back onto the Loop's own agent, whose cooldown has ended.
+    /// Back onto the Task's home, whose cooldown has ended.
     Back,
 }
 
-/// What decides a [`Route`], read from the Task, its Loop and the cooldowns.
+/// What decides a [`Route`], read from the Task, its switch events and the
+/// cooldowns.
 #[derive(Debug)]
 pub(crate) struct RouteFacts<'a> {
-    pub loop_harness: Harness,
     pub task_harness: Harness,
-    /// Until when the Loop's harness cools down for the run-as user.
-    pub loop_cooling_until: Option<DateTime<Utc>>,
-    /// `AGENT_FALLBACK_ORDER`'s targets for the Loop's harness, in order.
-    pub targets: &'a [Harness],
-    /// Until when the Task's own harness cools down, when it is neither the
-    /// Loop's nor one of `targets`, such as a review's per-head agent.
+    /// The harness a platform switch moved the Task off; `None` while the Task
+    /// runs the agent it was given.
+    pub home: Option<Harness>,
+    /// Until when `home` cools down for the run-as user.
+    pub home_cooling_until: Option<DateTime<Utc>>,
+    /// Until when the Task's own harness cools down for the run-as user.
     pub task_cooling_until: Option<DateTime<Utc>>,
     /// `AGENT_FALLBACK_ORDER`'s targets for the Task's harness, in order.
     pub task_targets: &'a [Harness],
-    /// Which of `targets` and `task_targets` cool down for the run-as user.
+    /// Which of `task_targets` cool down for the run-as user.
     pub cooling: &'a [Harness],
 }
 
-/// A Task on a harness that is neither the Loop's nor one of its fallbacks
-/// stays there while that harness serves, rather than undoing a person's
-/// switch or a per-head agent; while it cools down, the Task moves onto its own
-/// fallback. A person's switch onto a fallback is undone once the Loop's agent
-/// serves: no row tells it apart from the platform's.
+/// A Task away from home returns once its home serves, and otherwise stays
+/// where the platform put it. A Task at home stays while its harness serves
+/// and moves to that harness's first serving fallback while it cools down.
 pub(crate) fn route(facts: &RouteFacts<'_>) -> Route {
-    let elsewhere =
-        facts.task_harness != facts.loop_harness && !facts.targets.contains(&facts.task_harness);
-    if elsewhere {
-        return match facts.task_cooling_until {
+    match facts.home {
+        Some(home) if home != facts.task_harness => match facts.home_cooling_until {
+            Some(_) => Route::Stay,
+            None => Route::Back,
+        },
+        _ => match facts.task_cooling_until {
             Some(until) => around(facts.task_harness, facts.task_targets, facts.cooling, until),
             None => Route::Stay,
-        };
-    }
-    match facts.loop_cooling_until {
-        Some(until) if facts.task_harness == facts.loop_harness => {
-            around(facts.loop_harness, facts.targets, facts.cooling, until)
-        }
-        Some(_) => Route::Stay,
-        None if facts.task_harness != facts.loop_harness => Route::Back,
-        None => Route::Stay,
+        },
     }
 }
 
@@ -128,37 +128,44 @@ impl LoopTurnAcceptor {
         let Some(user) = run_as_user(&task) else {
             return;
         };
-        let loop_harness = choice.agent_profile.harness();
+        let home = match self.ports.task_switch.home(task_id).await {
+            Ok(home) => home,
+            Err(error) => {
+                tracing::warn!(task_id, %error, "Agent circuit could not read the task's switches");
+                return;
+            }
+        };
         let task_harness = task.agent_profile.harness();
-        let targets = self.ports.order.targets(loop_harness);
         let task_targets = self.ports.order.targets(task_harness);
-        if targets.is_empty() && task_targets.is_empty() {
-            return;
-        }
         let mut cooling = Vec::new();
-        for &target in targets.iter().chain(task_targets) {
-            if !cooling.contains(&target)
-                && cooling_until(&self.ports, &user, target).await.is_some()
-            {
+        for &target in task_targets {
+            if cooling_until(&self.ports, &user, target).await.is_some() {
                 cooling.push(target);
             }
         }
+        let home_harness = home.as_ref().map(|home| home.profile.harness());
+        let home_cooling_until = match home_harness {
+            Some(harness) => cooling_until(&self.ports, &user, harness).await,
+            None => None,
+        };
         let facts = RouteFacts {
-            loop_harness,
             task_harness,
-            loop_cooling_until: cooling_until(&self.ports, &user, loop_harness).await,
-            targets,
+            home: home_harness,
+            home_cooling_until,
             task_cooling_until: cooling_until(&self.ports, &user, task_harness).await,
             task_targets,
             cooling: &cooling,
         };
-        let (profile, model, summary) = match route(&facts) {
-            Route::Stay => return,
-            Route::Around {
-                from,
-                harness,
-                until,
-            } => {
+        let (profile, model, summary) = match (route(&facts), home) {
+            (Route::Stay, _) => return,
+            (
+                Route::Around {
+                    from,
+                    harness,
+                    until,
+                },
+                _,
+            ) => {
                 let sandbox_id = task.sandbox_id();
                 let profile = match self
                     .ports
@@ -185,14 +192,23 @@ impl LoopTurnAcceptor {
                     summary,
                 )
             }
-            Route::Back => (
-                choice.agent_profile,
-                choice.model.clone(),
-                format!(
+            (Route::Back, Some(home)) => {
+                // A switch recorded before its event carried the model: the
+                // Loop's model when home is the Loop's agent, else the default.
+                let model = if home.model_known {
+                    home.model
+                } else if home.profile == choice.agent_profile {
+                    choice.model.clone()
+                } else {
+                    None
+                };
+                let summary = format!(
                     "Switched back to {}: its cooldown ended",
-                    label(loop_harness)
-                ),
-            ),
+                    label(home.profile.harness())
+                );
+                (home.profile, model, summary)
+            }
+            (Route::Back, None) => return,
         };
         let note = SwitchNote {
             summary: &summary,
@@ -233,22 +249,38 @@ mod tests {
 
     const ACP_TARGETS: &[Harness] = &[Harness::ClaudeCode, Harness::Codex];
 
-    fn facts(task_harness: Harness, loop_cooling: bool, cooling: &[Harness]) -> RouteFacts<'_> {
+    fn later() -> DateTime<Utc> {
+        Utc::now() + Duration::hours(1)
+    }
+
+    /// A Task on `task_harness` that the platform has not moved.
+    fn at_home(task_harness: Harness, cooling: bool) -> RouteFacts<'static> {
         RouteFacts {
-            loop_harness: Harness::Acp,
             task_harness,
-            loop_cooling_until: loop_cooling.then(|| Utc::now() + Duration::hours(1)),
-            targets: ACP_TARGETS,
+            home: None,
+            home_cooling_until: None,
+            task_cooling_until: cooling.then(later),
+            task_targets: ACP_TARGETS,
+            cooling: &[],
+        }
+    }
+
+    /// A Task the platform moved from `home` onto `task_harness`.
+    fn moved(home: Harness, task_harness: Harness, home_cooling: bool) -> RouteFacts<'static> {
+        RouteFacts {
+            task_harness,
+            home: Some(home),
+            home_cooling_until: home_cooling.then(later),
             task_cooling_until: None,
             task_targets: &[],
-            cooling,
+            cooling: &[],
         }
     }
 
     #[test]
     fn a_turn_for_a_cooling_agent_goes_to_its_first_serving_fallback() {
-        let first = facts(Harness::Acp, true, &[]);
-        let until = first.loop_cooling_until.expect("cooling");
+        let first = at_home(Harness::Acp, true);
+        let until = first.task_cooling_until.expect("cooling");
         assert_eq!(
             route(&first),
             Route::Around {
@@ -261,54 +293,67 @@ mod tests {
 
         let claude_cooling = [Harness::ClaudeCode];
         let second = RouteFacts {
-            loop_cooling_until: Some(until),
-            ..facts(Harness::Acp, true, &claude_cooling)
+            cooling: &claude_cooling,
+            ..at_home(Harness::Acp, true)
         };
-        assert_eq!(
+        assert!(matches!(
             route(&second),
             Route::Around {
                 from: Harness::Acp,
                 harness: Harness::Codex,
-                until
+                ..
             }
+        ));
+    }
+
+    #[test]
+    fn every_fallback_cooling_leaves_the_task_where_it_is() {
+        let facts = RouteFacts {
+            cooling: ACP_TARGETS,
+            ..at_home(Harness::Acp, true)
+        };
+        assert_eq!(route(&facts), Route::Stay);
+    }
+
+    #[test]
+    fn a_task_the_platform_moved_returns_once_its_home_serves() {
+        for task_harness in ACP_TARGETS {
+            assert_eq!(
+                route(&moved(Harness::Acp, *task_harness, false)),
+                Route::Back
+            );
+            assert_eq!(
+                route(&moved(Harness::Acp, *task_harness, true)),
+                Route::Stay
+            );
+        }
+    }
+
+    #[test]
+    fn a_task_back_at_home_stays_while_it_serves() {
+        assert_eq!(route(&at_home(Harness::Acp, false)), Route::Stay);
+        assert_eq!(
+            route(&moved(Harness::Acp, Harness::Acp, false)),
+            Route::Stay
         );
     }
 
+    /// The review gate's case: a Claude Code Loop whose Task starts on Codex,
+    /// picked per head. Codex is Claude Code's fallback, which the circuit
+    /// once read as a cooldown switch and undid on the first turn.
     #[test]
-    fn every_agent_cooling_leaves_the_task_where_it_is() {
-        for task_harness in [Harness::Acp, Harness::ClaudeCode] {
-            let facts = facts(task_harness, true, ACP_TARGETS);
-            assert_eq!(route(&facts), Route::Stay, "{task_harness}");
-        }
+    fn a_task_given_its_loops_fallback_agent_stays_there() {
+        let facts = RouteFacts {
+            task_targets: &[Harness::ClaudeCode],
+            ..at_home(Harness::Codex, false)
+        };
+        assert_eq!(route(&facts), Route::Stay);
     }
 
-    #[test]
-    fn a_task_on_a_fallback_returns_once_the_cooldown_ends() {
-        for task_harness in ACP_TARGETS {
-            assert_eq!(route(&facts(*task_harness, false, &[])), Route::Back);
-            assert_eq!(route(&facts(*task_harness, true, &[])), Route::Stay);
-        }
-    }
-
-    #[test]
-    fn a_task_on_its_loops_agent_stays_while_it_serves() {
-        assert_eq!(route(&facts(Harness::Acp, false, &[])), Route::Stay);
-    }
-
-    /// The review gate's case: a Claude Code Loop whose Task starts on
-    /// Antigravity, picked per head, while Antigravity cools down.
     #[test]
     fn a_task_started_on_another_cooling_agent_goes_to_that_agents_fallback() {
-        let until = Utc::now() + Duration::hours(1);
-        let facts = RouteFacts {
-            loop_harness: Harness::ClaudeCode,
-            task_harness: Harness::Acp,
-            loop_cooling_until: None,
-            targets: &[Harness::Codex],
-            task_cooling_until: Some(until),
-            task_targets: ACP_TARGETS,
-            cooling: &[],
-        };
+        let facts = at_home(Harness::Acp, true);
+        let until = facts.task_cooling_until.expect("cooling");
         assert_eq!(
             route(&facts),
             Route::Around {
@@ -317,17 +362,16 @@ mod tests {
                 until
             }
         );
-        let serving = RouteFacts {
-            task_cooling_until: None,
-            ..facts
-        };
-        assert_eq!(route(&serving), Route::Stay);
     }
 
     #[test]
-    fn a_task_a_person_moved_elsewhere_is_left_alone() {
-        for cooling in [true, false] {
-            assert_eq!(route(&facts(Harness::Pi, cooling, &[])), Route::Stay);
+    fn a_task_a_person_moved_is_left_alone() {
+        for task_harness in [Harness::Pi, Harness::Codex, Harness::ClaudeCode] {
+            let facts = RouteFacts {
+                task_targets: &[],
+                ..at_home(task_harness, false)
+            };
+            assert_eq!(route(&facts), Route::Stay, "{task_harness}");
         }
     }
 }
