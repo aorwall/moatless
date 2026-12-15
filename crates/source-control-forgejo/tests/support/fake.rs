@@ -109,7 +109,19 @@ pub async fn start(version: Version) -> FakeForgejo {
         )
         .route(
             "/api/v1/repos/{owner}/{repo}/issues/{number}/comments",
-            post(comment),
+            get(no_rows).post(comment),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/issues/{number}/reactions",
+            get(no_reactions),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/pulls/{number}/reviews",
+            get(no_rows),
+        )
+        .route(
+            "/api/v1/repos/{owner}/{repo}/pulls/{number}/commits",
+            get(no_rows),
         )
         .route(
             "/api/v1/repos/{owner}/{repo}/contents/{*path}",
@@ -592,6 +604,23 @@ async fn edit_pull(
         pr["base"]["ref"] = base.clone();
     }
     (StatusCode::CREATED, axum::Json(pr.clone())).into_response()
+}
+
+/// An opened pull request's comments, reviews or commits: none yet.
+async fn no_rows(
+    headers: HeaderMap,
+    Path((owner, repo, _)): Path<(String, String, usize)>,
+) -> Response {
+    gate(&headers, &owner, &repo).unwrap_or_else(|| axum::Json(json!([])).into_response())
+}
+
+/// Forgejo answers `null`, not `[]`, for an issue nobody reacted to: its
+/// handler serialises a nil Go slice.
+async fn no_reactions(
+    headers: HeaderMap,
+    Path((owner, repo, _)): Path<(String, String, usize)>,
+) -> Response {
+    gate(&headers, &owner, &repo).unwrap_or_else(|| axum::Json(Value::Null).into_response())
 }
 
 async fn comment(

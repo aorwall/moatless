@@ -279,11 +279,13 @@ impl ForgejoPullRequestReviews {
         viewer: &str,
         token: &str,
     ) -> Result<Vec<PullRequestReaction>, SourceControlError> {
+        // `Option`: Forgejo answers `null` for a subject nobody reacted to.
         let rows: Vec<WireReaction> = self
             .client
             .rest()
-            .get_json(url, JSON, Some(token))
+            .get_json::<Option<Vec<WireReaction>>>(url, JSON, Some(token))
             .await?
+            .flatten()
             .unwrap_or_default();
         Ok(reactions(&rows, viewer))
     }
@@ -662,9 +664,15 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
             self.pages::<WireCommit>(&commits_url, token, "commits"),
             self.viewer(token),
         )?;
+        // A failed read leaves the pull request without reactions, as
+        // `with_reactions` does for a remark, rather than failing the page.
         let pr_reactions = self
             .reactions(&format!("{api}/issues/{number}/reactions"), &viewer, token)
-            .await?;
+            .await
+            .unwrap_or_else(|error| {
+                tracing::warn!(%error, number, "Forgejo reaction read failed");
+                Vec::new()
+            });
         let inline_urls: Vec<String> = reviews
             .iter()
             .filter(|review| review.comments_count > 0 && review.state != "PENDING")

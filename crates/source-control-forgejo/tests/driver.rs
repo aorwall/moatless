@@ -729,6 +729,17 @@ async fn an_author_naming_no_account_lists_nothing() {
 }
 
 #[tokio::test]
+async fn a_pull_request_nobody_reacted_to_reads_its_activity() {
+    let (_fake, client, repo) = fake_with_pulls(1).await;
+    let activity = ForgejoPullRequestReviews::new(client)
+        .activity(&repo, 1, fake::TOKEN)
+        .await
+        .unwrap();
+    assert!(activity.reactions.is_empty());
+    assert!(activity.remarks.is_empty());
+}
+
+#[tokio::test]
 async fn a_merge_whose_branch_deletion_fails_still_merged() {
     let (_fake, client, repo) = fake_with_pulls(1).await;
     let reviews = ForgejoPullRequestReviews::new(client.clone());
