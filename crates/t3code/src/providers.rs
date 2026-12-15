@@ -198,6 +198,7 @@ fn effort_label(level: &str) -> &str {
         "xhigh" => "Extra High",
         "max" => "Max",
         "ultra" => "Ultra",
+        "persistent" => "Persistent",
         other => other,
     }
 }
@@ -566,6 +567,7 @@ mod tests {
         assert_eq!(
             names(&list[1]),
             vec![
+                "GPT-6.3 Astra",
                 "GPT-6.2 Sol",
                 "GPT-6.2 Astra",
                 "GPT-6.1 Terra",
@@ -601,6 +603,7 @@ mod tests {
         assert_eq!(
             slugs(&list[1]),
             vec![
+                "gpt-6.3-astra",
                 "gpt-6.2-sol",
                 "gpt-6.2-astra",
                 "gpt-6.1-terra",
@@ -763,6 +766,18 @@ mod tests {
         assert_eq!(
             level_ids(effort_descriptor(&list[1], "gpt-5.6-sol")),
             vec!["low", "medium", "high", "xhigh", "max", "ultra"]
+        );
+        assert_eq!(
+            level_ids(effort_descriptor(&list[1], "gpt-6.3-astra")),
+            vec![
+                "low",
+                "medium",
+                "high",
+                "xhigh",
+                "max",
+                "ultra",
+                "persistent"
+            ]
         );
         assert_eq!(
             level_ids(effort_descriptor(&list[1], "gpt-5.6-luna")),

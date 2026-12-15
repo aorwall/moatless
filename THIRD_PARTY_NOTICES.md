@@ -18,7 +18,7 @@ fails CI when they disagree.
 ### Claude Code
 
 <!-- renovate: datasource=npm depName=@anthropic-ai/claude-code -->
-`@anthropic-ai/claude-code` 2.1.336
+`@anthropic-ai/claude-code` 2.1.346
 
 Proprietary. The package's `LICENSE.md` reads:
 
@@ -31,7 +31,7 @@ cloud-provider credentials.
 ### OpenAI Codex
 
 <!-- renovate: datasource=npm depName=@openai/codex -->
-`@openai/codex` 0.174.0
+`@openai/codex` 0.177.4
 
 Apache License 2.0, https://github.com/openai/codex. Its `NOTICE` reads:
 
@@ -47,7 +47,7 @@ Copyright (c) 2023-2025 The Ratatui Developers
 ### Pi coding agent
 
 <!-- renovate: datasource=npm depName=@earendil-works/pi-coding-agent -->
-`@earendil-works/pi-coding-agent` 1.8.0
+`@earendil-works/pi-coding-agent` 1.10.0
 
 MIT License, Copyright (c) 2026 Earendil Inc., https://github.com/earendil-works/pi.
 

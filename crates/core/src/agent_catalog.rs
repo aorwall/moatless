@@ -145,6 +145,7 @@ pub const CODEX: AgentProfileEntry = AgentProfileEntry {
     // the OpenAI proxy a pod is configured for.
     models: &[
         DEFAULT_MODEL,
+        codex_model(CodexModel::Gpt63Astra),
         codex_model(CodexModel::Gpt62Sol),
         codex_model(CodexModel::Gpt62Astra),
         codex_model(CodexModel::Gpt61Terra),

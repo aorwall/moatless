@@ -87,6 +87,7 @@ impl ClaudeModel {
 /// `model/list` returns it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum CodexModel {
+    Gpt63Astra,
     Gpt62Sol,
     Gpt62Astra,
     Gpt61Terra,
@@ -104,10 +105,20 @@ pub enum CodexModel {
 const CODEX_BASE_EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh"];
 const CODEX_MAX_EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 const CODEX_ULTRA_EFFORT_LEVELS: &[&str] = &["low", "medium", "high", "xhigh", "max", "ultra"];
+const CODEX_PERSISTENT_EFFORT_LEVELS: &[&str] = &[
+    "low",
+    "medium",
+    "high",
+    "xhigh",
+    "max",
+    "ultra",
+    "persistent",
+];
 
 impl CodexModel {
     /// Every Codex model, in catalog order.
-    pub const ALL: [Self; 11] = [
+    pub const ALL: [Self; 12] = [
+        Self::Gpt63Astra,
         Self::Gpt62Sol,
         Self::Gpt62Astra,
         Self::Gpt61Terra,
@@ -124,6 +135,7 @@ impl CodexModel {
     /// The model id, the same in the catalog, on the wire and to the CLI.
     pub const fn id(self) -> &'static str {
         match self {
+            Self::Gpt63Astra => "gpt-6.3-astra",
             Self::Gpt62Sol => "gpt-6.2-sol",
             Self::Gpt62Astra => "gpt-6.2-astra",
             Self::Gpt61Sol => "gpt-6.1-sol",
@@ -140,6 +152,7 @@ impl CodexModel {
 
     pub const fn label(self) -> &'static str {
         match self {
+            Self::Gpt63Astra => "GPT-6.3 Astra",
             Self::Gpt62Sol => "GPT-6.2 Sol",
             Self::Gpt62Astra => "GPT-6.2 Astra",
             Self::Gpt61Sol => "GPT-6.1 Sol",
@@ -158,6 +171,7 @@ impl CodexModel {
     /// whole turn on a level its model rejects rather than falling back.
     pub const fn effort_levels(self) -> &'static [&'static str] {
         match self {
+            Self::Gpt63Astra => CODEX_PERSISTENT_EFFORT_LEVELS,
             Self::Gpt62Sol
             | Self::Gpt62Astra
             | Self::Gpt61Sol
@@ -171,11 +185,12 @@ impl CodexModel {
         }
     }
 
-    /// The GPT-6.2, GPT-6.1, GPT-6 and GPT-5.6 families at their short-context
+    /// The GPT-6.3, GPT-6.2, GPT-6.1, GPT-6 and GPT-5.6 families at their short-context
     /// (<272K input) rates, which apply throughout.
     pub const fn price(self) -> ModelPrice {
         match self {
             // Cached reads at a twentieth of input rather than `tiered`'s tenth.
+            Self::Gpt63Astra => ModelPrice::new(8.0, 10.0, 0.4, 40.0),
             Self::Gpt62Sol => ModelPrice::new(2.0, 2.5, 0.1, 10.0),
             Self::Gpt62Astra => ModelPrice::new(8.0, 10.0, 0.4, 40.0),
             Self::Gpt61Sol => ModelPrice::new(2.0, 2.5, 0.1, 10.0),
@@ -380,5 +395,11 @@ mod tests {
     fn an_unlisted_codex_model_accepts_only_the_base_levels() {
         assert_eq!(codex_effort_levels("gpt-6-nova"), CODEX_BASE_EFFORT_LEVELS);
         assert!(codex_effort_levels("gpt-6-astra").contains(&"ultra"));
+    }
+
+    #[test]
+    fn only_gpt_6_3_astra_accepts_persistent() {
+        assert!(codex_effort_levels("gpt-6.3-astra").contains(&"persistent"));
+        assert!(!codex_effort_levels("gpt-6.2-astra").contains(&"persistent"));
     }
 }
