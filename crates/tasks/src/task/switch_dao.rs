@@ -58,14 +58,15 @@ pub(crate) async fn first_platform_switch(
 ) -> Result<Option<serde_json::Value>, sqlx::Error> {
     sqlx::query_scalar(
         "SELECT payload FROM task_events \
-          WHERE task_id = $1 AND sub_type = 'agent_switched' \
+          WHERE task_id = $1 AND sub_type = $2 \
             AND id > COALESCE(( \
                 SELECT MAX(id) FROM task_events \
-                 WHERE task_id = $1 AND sub_type = 'agent_switched' \
+                 WHERE task_id = $1 AND sub_type = $2 \
                    AND payload->>'chosen' = 'true'), 0) \
           ORDER BY id LIMIT 1",
     )
     .bind(task_id)
+    .bind(moatless_types::task::TaskSubType::AgentSwitched.as_str())
     .fetch_optional(pool)
     .await
 }
