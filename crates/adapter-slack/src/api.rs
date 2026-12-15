@@ -791,6 +791,13 @@ impl SlackApi {
                     SharedAdapterError::BadRequest(format!("Slack: invalid reaction name `{name}`"))
                         .into()
                 }
+                // A burst of reaction calls trips Slack's per-method quota; as
+                // `AdapterApi` it renders a 502 logged at ERROR.
+                "ratelimited" => SharedAdapterError::RateLimited {
+                    detail: format!("{method}: {err}"),
+                    retry_at: None,
+                }
+                .into(),
                 _ => SharedAdapterError::AdapterApi(format!("{method}: {err}")).into(),
             });
         }

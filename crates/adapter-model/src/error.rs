@@ -310,6 +310,9 @@ impl IntoResponse for AdapterError {
                 | SharedAdapterError::Unauthorized(_)
                 | SharedAdapterError::ProviderUnreachable { .. }
                 | SharedAdapterError::ProviderResponseInvalid { .. } => {
+                    // The request log carries only the status; this names the
+                    // provider's own error code behind the 502.
+                    tracing::warn!(error = %inner, "Provider rejected an adapter call");
                     (StatusCode::BAD_GATEWAY, inner.to_string())
                 }
                 SharedAdapterError::MultipleTargets { targets } => {
@@ -337,7 +340,13 @@ impl IntoResponse for AdapterError {
                     (StatusCode::SERVICE_UNAVAILABLE, inner.to_string())
                 }
                 SharedAdapterError::RateLimited { .. } => {
-                    (StatusCode::SERVICE_UNAVAILABLE, inner.to_string())
+                    tracing::warn!(error = %inner, "Provider refused an adapter call for quota");
+                    let mut response =
+                        error_response(StatusCode::SERVICE_UNAVAILABLE, inner.to_string());
+                    response
+                        .extensions_mut()
+                        .insert(moatless_types::http::RelayedUpstreamFailure);
+                    return response;
                 }
                 SharedAdapterError::Internal(msg) => {
                     tracing::error!(error = %msg, "Internal error in adapter handler");
@@ -611,6 +620,30 @@ mod tests {
         assert_eq!(
             body,
             r#"{"error":"Task has multiple reply targets; pick one explicitly","targets":[{"kind":"binding","id":"binding-1","label":"issue ENG-1","flagHint":"--binding binding-1"}],"hint":"Use --binding <binding_id> to pick one."}"#
+        );
+    }
+
+    /// A provider's quota refusal is relayed, not our fault: the 503 carries
+    /// `RelayedUpstreamFailure` so request tracing logs it at WARN.
+    #[tokio::test]
+    async fn a_rate_limit_renders_a_relayed_503() {
+        let err: AdapterError = SharedAdapterError::RateLimited {
+            detail: "reactions.remove: ratelimited".into(),
+            retry_at: None,
+        }
+        .into();
+        let response = err.into_response();
+        assert!(
+            response
+                .extensions()
+                .get::<moatless_types::http::RelayedUpstreamFailure>()
+                .is_some()
+        );
+        let (status, body) = response_snapshot(response).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(
+            body,
+            r#"{"error":"Adapter API rate limited: reactions.remove: ratelimited"}"#
         );
     }
 }

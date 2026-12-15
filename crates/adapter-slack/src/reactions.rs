@@ -58,6 +58,7 @@ impl AdapterReactions for SlackAdapter {
 mod tests {
     use moatless_adapter_model::binding::BindingContext;
     use moatless_adapter_model::capabilities::AdapterReactions;
+    use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
     use moatless_adapter_model::test_support::ProviderStub;
 
     use super::normalize_emoji;
@@ -138,6 +139,28 @@ mod tests {
                 "name": "eyes",
                 "timestamp": "1700000000.000100",
             })
+        );
+    }
+
+    /// Slack's `ratelimited` is a quota refusal, not a provider fault: it must
+    /// not surface as the `AdapterApi` 502 that request tracing logs at ERROR.
+    #[tokio::test]
+    async fn a_rate_limited_removal_is_rate_limited_not_a_provider_fault() {
+        let stub =
+            ProviderStub::start(|_| serde_json::json!({"ok": false, "error": "ratelimited"})).await;
+        let adapter = adapter(&stub);
+
+        let err = adapter
+            .remove_reaction(&binding(), "caller", "slack:ts:1700000000.000100", "eyes")
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(
+                err,
+                AdapterError::Shared(SharedAdapterError::RateLimited { .. })
+            ),
+            "got {err:?}"
         );
     }
 
