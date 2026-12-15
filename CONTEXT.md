@@ -989,7 +989,8 @@ for them: its credentials resolve for the driver unless a Workspace or Task run-
 is pinned, in which case the driver is the person it acts on behalf of, and its
 task tokens are minted for them alone, so a new driver revokes the previous one's.
 A Task's, the scheduler's or a Loop's prompt changes no driver, and nor does running
-a Script: it runs with the current driver's credentials.
+a Script: it runs with the current driver's credentials. The exception is a Task a
+Loop opened: a turn no person started hands its Sandbox back to the owner.
 _Avoid_: actor (the identity credentials resolve for, which a run-as can make
 someone else), sender
 

@@ -77,9 +77,28 @@ impl SandboxDrivers {
                 "{user_id} cannot write task {task_id}, so cannot drive its sandbox"
             )));
         }
+        self.switch(task_id, intent.sandbox_id.as_str(), Some(user_id))
+            .await
+    }
+
+    /// Hand `task_id`'s Sandbox back to its owner, as [`Self::drive`] hands it
+    /// to a writer, and return the owner's token when this switched it.
+    pub async fn release(&self, task_id: &str) -> Result<Option<String>, DriveError> {
+        let Some(intent) = self.sandboxes.intent(task_id).await.map_err(unavailable)? else {
+            return Ok(None);
+        };
+        self.switch(task_id, intent.sandbox_id.as_str(), None).await
+    }
+
+    async fn switch(
+        &self,
+        task_id: &str,
+        sandbox_id: &str,
+        user_id: Option<&str>,
+    ) -> Result<Option<String>, DriveError> {
         let Some(change) = self
             .generations
-            .switch_driver(intent.sandbox_id.as_str(), user_id)
+            .switch_driver(sandbox_id, user_id)
             .await
             .map_err(unavailable)?
         else {
@@ -87,20 +106,18 @@ impl SandboxDrivers {
         };
         info!(
             task_id,
-            sandbox_id = %intent.sandbox_id,
-            driver = user_id,
+            sandbox_id,
+            driver = ?change.user_id,
             previous = ?change.previous_user_id,
             generation = change.generation,
             "Sandbox driver changed"
         );
         self.record(task_id, user_id, &change).await;
+        let Some(acting) = change.user_id.as_deref() else {
+            return Ok(None);
+        };
         Ok(self
-            .hand_over(
-                task_id,
-                intent.sandbox_id.as_str(),
-                user_id,
-                change.generation,
-            )
+            .hand_over(task_id, sandbox_id, acting, change.generation)
             .await)
     }
 
@@ -159,7 +176,8 @@ impl SandboxDrivers {
         }
     }
 
-    async fn record(&self, task_id: &str, user_id: &str, change: &DriverChange) {
+    /// `driverUserId` is null when the Sandbox went back to its owner.
+    async fn record(&self, task_id: &str, user_id: Option<&str>, change: &DriverChange) {
         let event = InsertTaskEvent {
             event_id: uuid::Uuid::new_v4().to_string(),
             task_id: task_id.to_string(),
@@ -353,5 +371,32 @@ mod db_tests {
         let claims = jwt::verify_user_auth_token(&token, &SECRET.into()).unwrap();
         assert_eq!((claims.user_id.as_str(), claims.generation), ("visitor", 1));
         assert_eq!(pushes.0.lock().unwrap().len(), 3, "the push is retried");
+    }
+
+    /// A Loop task's autonomous turn after a visitor's: the owner's token
+    /// comes back and the visitor's is refused.
+    #[sqlx::test]
+    async fn releasing_hands_the_sandbox_back_to_its_owner(pool: PgPool) {
+        seed(&pool, "public").await;
+        let pushes = Arc::new(RecordedPushes::default());
+        let drivers = drivers(&pool, pushes.clone());
+        assert_eq!(drivers.release("t1").await.unwrap(), None);
+        drivers.drive("t1", "visitor").await.unwrap();
+
+        let token = drivers
+            .release("t1")
+            .await
+            .unwrap()
+            .expect("the owner's token");
+
+        let claims = jwt::verify_user_auth_token(&token, &SECRET.into()).unwrap();
+        assert_eq!((claims.user_id.as_str(), claims.generation), ("owner", 2));
+        let generations = drivers.generations.as_ref();
+        assert!(matches!(
+            jwt::check_generation(generations, "t1", 1).await,
+            Err(jwt::GenerationError::Stale { .. })
+        ));
+        assert_eq!(drivers.release("t1").await.unwrap(), None);
+        assert_eq!(pushes.0.lock().unwrap().len(), 2);
     }
 }
