@@ -500,6 +500,8 @@ when that repo's default branch moves or an admin runs `moat repos sync-config`.
 Whether a Loop is active, and the user it runs as, come from the deployment's Helm
 `loops` list, read at run time and never stored; no API or CLI writes a Loop.
 Only bots run Loops: an entry naming a person is refused.
+A Task keeps the Loop's prompt, `skills`, model and `memory.preload` from when
+it was opened, so a `LOOP.md` change reaches only Tasks opened after it.
 A Loop fires on a Schedule or a Subscription and drives one or more
 Tasks. Manual one-off Tasks are created directly and are not part of a Loop.
 _Avoid_: trigger (as a noun / umbrella) — a Loop is *triggered*, but the thing is
@@ -663,6 +665,10 @@ the repo's own skill roots, the harness's home skills dir or an installed Plugin
 and pastes it as `Activated <root>/<name>:` plus its body into that turn. A Skill
 a Skill Set marks `frontload` is pasted into each fresh session unasked
 (`crates/sandbox/src/agent/skills.rs`).
+A running sandbox fetches its plugins again at a turn's start, at most every
+five minutes, re-copies each Repository skill the checkout changed into the home
+skill dirs, and tells each session which skills changed
+(`crates/sandbox/src/agent/skill_refresh.rs`).
 
 _Known debt_: the wire variant for a repository skill is `SkillSource::Workspace`,
 named before Repository and Workspace were separated. It means Repository. Rename

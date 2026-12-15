@@ -205,6 +205,7 @@ mod tests {
             credential_dispatcher,
             workspace_sync: Default::default(),
             writer_admission: Default::default(),
+            skill_refresh: Default::default(),
             supervisor_health: Default::default(),
             terminals,
         }

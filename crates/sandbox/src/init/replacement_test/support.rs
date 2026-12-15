@@ -71,6 +71,7 @@ fn build_state(
         backend_client: backend,
         workspace_sync: Default::default(),
         writer_admission: Default::default(),
+        skill_refresh: Default::default(),
         init_phase: Arc::new(RwLock::new(phase)),
         setup_gate,
         workspace_origin: Default::default(),

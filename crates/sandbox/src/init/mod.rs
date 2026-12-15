@@ -27,3 +27,4 @@ pub use error::InitError;
 pub(crate) use initialization::initialize;
 pub use models::InitPhase;
 pub use setup_gate::SetupGate;
+pub(crate) use workspace::fetch_plugins;
