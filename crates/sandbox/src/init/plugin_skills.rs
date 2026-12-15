@@ -42,7 +42,7 @@ struct PluginMarketplaceEntry {
 /// plugin manifests and marketplace files.
 ///
 /// Non-fatal; blocking, recursive — via [`super::run_init_blocking`].
-pub(super) fn stage_plugin_skills_for_codex(plugins_root: &Path) -> usize {
+pub(crate) fn stage_plugin_skills_for_codex(plugins_root: &Path) -> usize {
     stage_plugin_skills_with_roots(plugins_root, Path::new(CODEX_SKILLS_DIR))
 }
 

@@ -104,6 +104,7 @@ pub(crate) async fn compose_runtime(config: &Config) -> (SandboxState, Superviso
         .with_shell(&config.shell),
         workspace_sync,
         writer_admission: Default::default(),
+        skill_refresh: Default::default(),
     };
 
     let context = super::compose_task_context(

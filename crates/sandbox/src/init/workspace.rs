@@ -18,27 +18,32 @@ use crate::config::Config;
 /// the plugins [`Config::removed_plugins`] names.
 ///
 /// Non-fatal per plugin: one the backend cannot serve keeps the restored copy,
-/// pruned like a fresh one. Returns the plugins that are current.
-pub async fn fetch_plugins(config: &Config, backend: &dyn BackendClient) -> Vec<String> {
+/// pruned like a fresh one.
+pub async fn fetch_plugins(config: &Config, backend: &dyn BackendClient) -> FetchedPlugins {
+    let mut fetched = FetchedPlugins::default();
     let base_dir = config.plugins_dir();
     restore_interrupted_installs(&base_dir);
     remove_deselected_plugins(&base_dir, &config.plugins, &config.removed_plugins).await;
     if config.plugins.is_empty() {
-        return Vec::new();
+        return fetched;
     }
 
     if let Err(e) = fs::create_dir_all(&base_dir).await {
         warn!(error = %e, "Failed to create plugins directory");
-        return Vec::new();
+        return fetched;
     }
 
-    let mut fetched = Vec::new();
     for plugin in &config.plugins {
         let name = &plugin.name;
         let dest = base_dir.join(name);
 
         match fetch_plugin(config, backend, &base_dir, plugin).await {
-            Ok(()) => fetched.push(dest.to_string_lossy().into_owned()),
+            Ok(downloaded) => {
+                fetched.current.push(dest.to_string_lossy().into_owned());
+                if downloaded {
+                    fetched.downloaded.push(name.clone());
+                }
+            }
             Err(e) if dest.exists() => warn!(
                 name = %name,
                 error = %e,
@@ -57,6 +62,16 @@ pub async fn fetch_plugins(config: &Config, backend: &dyn BackendClient) -> Vec<
     }
 
     fetched
+}
+
+/// What one [`fetch_plugins`] pass left on disk.
+#[derive(Debug, Default)]
+pub struct FetchedPlugins {
+    /// The paths of the plugins that are current.
+    pub current: Vec<String>,
+    /// The names of the plugins this pass unpacked a new archive for, rather
+    /// than finding them unchanged.
+    pub downloaded: Vec<String>,
 }
 
 /// What an installed plugin was fetched at, kept beside it as `.{name}.json`.
@@ -89,18 +104,21 @@ async fn known_version(base_dir: &Path, plugin: &PluginDelivery) -> Option<Strin
         .then_some(installed.version)
 }
 
+/// Bring one plugin to the backend's version; `Ok(true)` when it unpacked a
+/// new archive.
 async fn fetch_plugin(
     config: &Config,
     backend: &dyn BackendClient,
     base_dir: &Path,
     plugin: &PluginDelivery,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     let name = &plugin.name;
     let known = known_version(base_dir, plugin).await;
     let fetched = backend
         .fetch_plugin(&config.task_id, name, known.as_deref())
         .await
         .map_err(|e| format!("{}: {}", e.code(), e.message()))?;
+    let downloaded = matches!(fetched, PluginFetch::Archive { .. });
     let version = match fetched {
         PluginFetch::Unchanged => {
             info!(name = %name, version = ?known, "Plugin unchanged since it was fetched");
@@ -132,7 +150,7 @@ async fn fetch_plugin(
     if let Err(e) = written {
         warn!(name = %name, error = %e, "Failed to record the plugin's version; the next start downloads it again");
     }
-    Ok(())
+    Ok(downloaded)
 }
 
 /// Unpack a `FetchPlugin` archive to `base_dir/name`, replacing what is there
@@ -354,7 +372,7 @@ mod tests {
         std::fs::create_dir_all(plugins_dir.join(".agentops.partial/skills")).unwrap();
         let backend = crate::state::test_support::NoopBackend::default();
 
-        assert!(fetch_plugins(&config, &backend).await.is_empty());
+        assert!(fetch_plugins(&config, &backend).await.current.is_empty());
         assert!(plugins_dir.join("agentops/skills/review").is_dir());
         assert!(!plugins_dir.join("agentops/skills/lint").exists());
         assert!(!plugins_dir.join(".agentops.partial").exists());
@@ -408,7 +426,7 @@ mod tests {
         std::fs::create_dir_all(plugins_dir.join(".agentops.previous/skills/review")).unwrap();
         let backend = crate::state::test_support::NoopBackend::default();
 
-        assert!(fetch_plugins(&config, &backend).await.is_empty());
+        assert!(fetch_plugins(&config, &backend).await.current.is_empty());
 
         assert!(plugins_dir.join("agentops/skills/review").is_dir());
         assert!(!plugins_dir.join(".agentops.previous").exists());
@@ -523,10 +541,12 @@ mod tests {
             known: Default::default(),
         };
 
-        fetch_plugins(&config, &backend).await;
+        let first = fetch_plugins(&config, &backend).await;
         let fetched = fetch_plugins(&config, &backend).await;
 
-        assert_eq!(fetched.len(), 1);
+        assert_eq!(first.downloaded, ["agentops"]);
+        assert_eq!(fetched.current.len(), 1);
+        assert!(fetched.downloaded.is_empty());
         assert_eq!(
             *backend.known.lock().unwrap(),
             [None, Some("sha-1".to_string())]

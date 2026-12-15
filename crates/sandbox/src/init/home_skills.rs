@@ -7,7 +7,8 @@
 //! installs, without overwriting existing entries of the same name. The copies
 //! live outside `workspace_dir`/`repo_dir` and regenerate every init.
 
-use std::path::Path;
+use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 use tracing::{debug, warn};
 
@@ -33,10 +34,7 @@ pub(crate) fn install_repo_skills_to_home(
     }
 
     let mut copied = 0usize;
-    for dst in [
-        claude_config_dir.join("skills"),
-        codex_home_dir.join("skills"),
-    ] {
+    for dst in home_skill_dirs(claude_config_dir, codex_home_dir) {
         // Roots are walked in precedence order per destination, and
         // `copy_repo_skills` skips names already present — so a skill exposed
         // under both roots (typically a `.claude/skills/foo` symlink into
@@ -93,6 +91,59 @@ fn copy_repo_skills(repo_skills: &Path, dst_skills: &Path) -> usize {
         }
     }
     copied
+}
+
+/// Each repo skill by name, from the first of [`REPO_SKILL_ROOTS`] holding
+/// it, the precedence [`install_repo_skills_to_home`] copies in.
+pub(crate) fn repo_skill_sources(repo_dir: &Path) -> BTreeMap<String, PathBuf> {
+    let mut sources = BTreeMap::new();
+    for root in REPO_SKILL_ROOTS {
+        let Ok(entries) = std::fs::read_dir(repo_dir.join(root)) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            if let Some(name) = path.file_name().and_then(|n| n.to_str()) {
+                sources.entry(name.to_string()).or_insert(path);
+            }
+        }
+    }
+    sources
+}
+
+/// The home skill dirs [`install_repo_skills_to_home`] copies into.
+pub(crate) fn home_skill_dirs(claude_config_dir: &Path, codex_home_dir: &Path) -> [PathBuf; 2] {
+    [
+        claude_config_dir.join("skills"),
+        codex_home_dir.join("skills"),
+    ]
+}
+
+/// Replace the home copies of skill `name` with `src`, in every home skill dir.
+pub(crate) fn replace_home_skill(src: &Path, name: &str, homes: &[PathBuf]) -> std::io::Result<()> {
+    for home in homes {
+        let dst = home.join(name);
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            std::fs::remove_dir_all(&dst)?;
+        }
+        std::fs::create_dir_all(&dst)?;
+        copy_dir_contents(src, &dst)?;
+    }
+    Ok(())
+}
+
+/// Remove the home copies of skill `name` from every home skill dir.
+pub(crate) fn remove_home_skill(name: &str, homes: &[PathBuf]) -> std::io::Result<()> {
+    for home in homes {
+        let dst = home.join(name);
+        if std::fs::symlink_metadata(&dst).is_ok() {
+            std::fs::remove_dir_all(&dst)?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]

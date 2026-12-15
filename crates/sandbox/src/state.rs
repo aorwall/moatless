@@ -8,6 +8,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
 use crate::agent::heartbeat::Heartbeat;
+use crate::agent::skill_refresh::SkillRefresh;
 use crate::backend_client::BackendClient;
 use crate::config::Config;
 use crate::credentials::Dispatcher;
@@ -90,6 +91,9 @@ pub struct SandboxState {
     /// Admission for every workspace writer this pod can start, closed once by
     /// [`crate::shutdown::perform_shutdown_for_state`].
     pub writer_admission: Arc<WriterAdmission>,
+    /// When the pod's plugins were last fetched; see
+    /// [`crate::agent::skill_refresh::refresh_if_due`].
+    pub skill_refresh: Arc<SkillRefresh>,
 }
 
 impl SandboxState {
@@ -293,6 +297,7 @@ pub(crate) mod test_support {
             terminals: TerminalManager::new("/tmp/workspace".to_string()),
             workspace_sync: Default::default(),
             writer_admission: Default::default(),
+            skill_refresh: Default::default(),
         }
     }
 }

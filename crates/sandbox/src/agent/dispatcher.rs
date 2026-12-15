@@ -278,6 +278,10 @@ async fn dispatch_pending_messages_for_context(
         return;
     }
 
+    // Before the skills below are read from disk and the held notes are taken,
+    // so both see this turn's refresh.
+    crate::agent::skill_refresh::refresh_if_due(&state, &context).await;
+
     // A standing skill leads every fresh session. A resumed one gets only the
     // skills this delivery names, which the backend limits to the turn's own.
     // Applied after the gate above, so a standing skill cannot open a turn.

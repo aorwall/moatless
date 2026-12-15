@@ -318,11 +318,12 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
     // picked too, so a restored plugin the owner deselected is removed. The
     // event keeps its `PluginsCloned` reason, which clients match on.
     let fetched = workspace::fetch_plugins(&state.config, state.backend_client.as_ref()).await;
-    if !fetched.is_empty() {
+    state.skill_refresh.checked_now().await;
+    if !fetched.current.is_empty() {
         publish_sandbox_event(
             state,
             "PluginsCloned",
-            &format!("Fetched {} plugin(s)", fetched.len()),
+            &format!("Fetched {} plugin(s)", fetched.current.len()),
             false,
         );
     }
@@ -359,6 +360,16 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
                 "Installed repo skills into home skill dirs"
             );
         }
+        state
+            .skill_refresh
+            .record_repo_skills(
+                PathBuf::from(&state.config.repo_dir),
+                home_skills::home_skill_dirs(
+                    Path::new(&state.config.claude_config_dir),
+                    Path::new(&state.config.codex_home_dir),
+                ),
+            )
+            .await;
     }
 
     // 9. Restore CLI session state from S3: Claude transcripts into
