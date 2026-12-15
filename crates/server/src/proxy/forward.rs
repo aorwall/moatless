@@ -4,6 +4,7 @@ use axum::body::{Body, Bytes};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use futures::StreamExt;
+use moatless_types::http::RelayedUpstreamFailure;
 use tracing::warn;
 
 /// Whether a header crosses a proxy. Hop-by-hop headers describe one
@@ -68,6 +69,10 @@ pub fn stream_back(response: reqwest::Response, proxy: &'static str) -> Response
 
 /// An upstream answer the proxy already read whole, sent back as
 /// [`stream_back`] would have.
+///
+/// A 5xx is marked [`RelayedUpstreamFailure`]: it is the upstream's failure,
+/// such as GitHub's own GraphQL timeout, and logging it at ERROR fires the
+/// error-burst alert.
 pub fn respond(
     status: reqwest::StatusCode,
     headers: &reqwest::header::HeaderMap,
@@ -85,6 +90,9 @@ pub fn respond(
         {
             out = out.header(name.clone(), value);
         }
+    }
+    if status.is_server_error() {
+        out = out.extension(RelayedUpstreamFailure);
     }
     out.body(body).unwrap_or_else(|error| {
         warn!(%error, proxy, "Failed to build a proxied response");

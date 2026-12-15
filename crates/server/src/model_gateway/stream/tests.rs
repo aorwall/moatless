@@ -5,6 +5,7 @@ use std::time::{Duration, Instant};
 use axum::Router;
 use axum::http::StatusCode;
 use axum::routing::post;
+use moatless_types::http::RelayedUpstreamFailure;
 
 use super::*;
 

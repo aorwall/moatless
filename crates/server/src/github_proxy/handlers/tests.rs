@@ -1211,3 +1211,38 @@ async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token(
         "the App only reads the node; the write is the identity's"
     );
 }
+
+/// The error bursts from 2026-12-11/12: GitHub answered a slow GraphQL query
+/// 502 after its own ten-second limit, and request tracing logged GitHub's
+/// failure as this backend's.
+#[tokio::test]
+async fn a_graphql_5xx_from_github_is_relayed_as_the_upstreams_failure() {
+    let base = serve(Router::new().route(
+        "/graphql",
+        any(|| async {
+            (
+                StatusCode::BAD_GATEWAY,
+                axum::Json(serde_json::json!({ "message": "timed out" })),
+            )
+        }),
+    ))
+    .await;
+    let live: LiveToken = Arc::new(Mutex::new("ghs_first".to_string()));
+    let proxy = proxy(workspaces(github_repository()), issuer(&live), &base);
+
+    let response = send(
+        &proxy,
+        Method::POST,
+        "/graphql",
+        r#"{"query":"{ viewer { login } }"}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::BAD_GATEWAY);
+    assert!(
+        response
+            .extensions()
+            .get::<moatless_types::http::RelayedUpstreamFailure>()
+            .is_some()
+    );
+}
