@@ -38,6 +38,7 @@ use crate::task::creation::TaskCreationService;
 use crate::task::dao::PgTaskDao;
 use crate::task::fork::{TaskForkService, TaskForks};
 use crate::task::fork_dao::{PgTaskForkDao, TaskForkDao};
+use crate::task::loop_failures::LoopFailures;
 use crate::task::operations::TaskCommands;
 use crate::task::presenter::TaskPresenter;
 use crate::task::relations::TaskRelations;
@@ -362,6 +363,7 @@ impl TaskGraph {
                 self.tasks.clone(),
             )),
             harness_cooldowns: Arc::new(HarnessCooldowns::new(self.db.clone())),
+            loop_failures: Arc::new(LoopFailures::new(self.db.clone())),
             slash_commands: Arc::new(SlashCommandReports::new(self.db.clone())),
             task_switch: Arc::new(TaskSwitchService::new(
                 self.db.clone(),
@@ -423,5 +425,6 @@ pub struct TaskOperations {
     pub task_rewind: Arc<TaskRewindService>,
     pub task_switch: Arc<TaskSwitchService>,
     pub harness_cooldowns: Arc<HarnessCooldowns>,
+    pub loop_failures: Arc<LoopFailures>,
     pub slash_commands: Arc<SlashCommandReports>,
 }

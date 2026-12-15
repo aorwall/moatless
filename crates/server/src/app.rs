@@ -573,6 +573,18 @@ pub async fn run() -> Result<(), Box<dyn std::error::Error>> {
         event_handler::spawn_change_pruner(app_state.db.clone(), cancel.clone()),
     );
 
+    // Optional: stalled gauges hold the `LoopTaskFailing` alert at its last
+    // state, which is worse than nothing only for the alert itself.
+    supervisor.supervise(
+        "loop-failure-gauges",
+        Criticality::Optional,
+        crate::loop_failures::spawn_gauges(
+            app_state.loop_failures.clone(),
+            app_state.loops.clone(),
+            cancel.clone(),
+        ),
+    );
+
     // Optional for the same reason as task retention below.
     supervisor.supervise(
         "memory-sweep",

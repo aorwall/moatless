@@ -46,6 +46,11 @@ impl Loops {
         self.store.agent_choice(loop_id).await
     }
 
+    /// See [`LoopDao::name`].
+    pub async fn name(&self, loop_id: &str) -> Result<Option<String>, sqlx::Error> {
+        self.store.name(loop_id).await
+    }
+
     /// See [`LoopDao::policy`].
     pub async fn policy(&self, loop_id: &str) -> Result<Option<String>, sqlx::Error> {
         self.store.policy(loop_id).await

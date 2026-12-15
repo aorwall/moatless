@@ -21,15 +21,16 @@ const STRANDED_AFTER_MINUTES: i64 = 10;
 /// refusing the delivery is woken and logged on this cadence, not each cycle.
 const REWAKE_SPACING_MINUTES: i64 = 15;
 
-/// Wake every Task whose inbox is stranded, once per [`REWAKE_SPACING_MINUTES`],
-/// and log and count each wake. `rewoken` is the pass's memory across cycles,
-/// pruned to the Tasks still stranded.
+/// Wake every stranded Task, at most once per [`REWAKE_SPACING_MINUTES`].
+///
+/// `rewoken` is the pass's memory across cycles, pruned to the Tasks still
+/// stranded. Returns each Task woken with its oldest message's wait, in minutes.
 pub async fn rewake_stranded_inboxes(
     messages: &Messages,
     waker: &dyn SandboxWaker,
     rewoken: &Mutex<HashMap<String, DateTime<Utc>>>,
     now: DateTime<Utc>,
-) {
+) -> Vec<(String, i64)> {
     let stranded = match messages
         .stranded_inboxes(now - Duration::minutes(STRANDED_AFTER_MINUTES))
         .await
@@ -37,7 +38,7 @@ pub async fn rewake_stranded_inboxes(
         Ok(stranded) => stranded,
         Err(e) => {
             warn!(error = %e, "stranded-inbox: failed to list stranded inboxes");
-            return;
+            return Vec::new();
         }
     };
 
@@ -60,6 +61,7 @@ pub async fn rewake_stranded_inboxes(
             .collect()
     };
 
+    let mut woken = Vec::with_capacity(due.len());
     for (task_id, oldest_pending_at) in due {
         let waiting_minutes = now.signed_duration_since(oldest_pending_at).num_minutes();
         warn!(
@@ -72,5 +74,7 @@ pub async fn rewake_stranded_inboxes(
         if let Err(e) = waker.wake(&task_id).await {
             warn!(task_id = %task_id, error = %e, "stranded-inbox: re-wake failed");
         }
+        woken.push((task_id, waiting_minutes));
     }
+    woken
 }

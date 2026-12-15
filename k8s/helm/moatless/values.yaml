@@ -1840,3 +1840,14 @@ monitoring:
     # auth failures).
     alerting:
       enabled: false
+      # -- `LoopTaskFailing`: a Loop Task whose agent has failed this many
+      # turns in a row, or whose messages wait with no turn to take them.
+      # It fires once per Task and resolves on the Task's next completed turn.
+      loopTaskFailing:
+        # -- Consecutive failures that fire the alert.
+        failures: 3
+        # -- Extra labels on the alert, for an Alertmanager route to match:
+        # route it to the channel that should hear it, e.g. `channel: agentops`.
+        # Give that route a `repeat_interval` longer than a streak lasts, or
+        # Alertmanager posts the firing alert again each interval.
+        labels: {}

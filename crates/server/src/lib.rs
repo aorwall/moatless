@@ -28,6 +28,7 @@ pub mod forgejo_proxy;
 pub mod git_proxy;
 pub mod github_proxy;
 mod http_trace;
+pub mod loop_failures;
 pub mod model_gateway;
 mod proxy;
 pub mod pull_requests;

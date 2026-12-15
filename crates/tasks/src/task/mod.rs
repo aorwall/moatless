@@ -11,6 +11,8 @@ pub mod fork;
 pub mod group;
 pub(crate) mod group_dao;
 pub mod handlers;
+pub mod loop_failures;
+pub(crate) mod loop_failures_dao;
 mod merge_back;
 pub(crate) mod merge_back_dao;
 pub mod models;

@@ -217,6 +217,8 @@ impl EventDispatcher {
             }
             EventKey::TaskTurn(TaskTurnSubType::Completed) => {
                 // External notification is handled by the agent via `moat reply`.
+                crate::loop_failures::turn_completed(&self.state.loop_failures, &event.task_id)
+                    .await;
             }
             EventKey::Agent(AgentSubType::SessionInit) => {
                 agent_handlers::handle_agent_session_init(&self.state, event).await;
@@ -240,6 +242,15 @@ impl EventDispatcher {
             }
             EventKey::TaskTurn(TaskTurnSubType::Error) => {
                 // External notification is handled by the agent via `moat reply`.
+                // Counted here rather than on `agent.error`: `sandbox.error`
+                // and the reaper's orphaned-turn close end a turn this way too.
+                let error = event.payload.get("error").and_then(|v| v.as_str());
+                crate::loop_failures::turn_failed(
+                    &self.state.loop_failures,
+                    &event.task_id,
+                    error.unwrap_or("Unknown agent error"),
+                )
+                .await;
             }
             // Resume failed (stale session id) and the agent fell back to a
             // fresh session — persist an inline conversation notice so the

@@ -68,6 +68,7 @@ pub(crate) fn task_reaper(
         app_state.config.clone(),
         app_state.into(),
         k8s,
+        app_state.loop_failures.clone(),
     );
     Some(reaper)
 }

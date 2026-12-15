@@ -559,6 +559,13 @@ _Avoid_: review request, gate event
 A single occurrence that starts one cycle of a Loop. "Trigger" is only the verb
 for this — an event *triggers* the Loop; there is no "trigger" noun.
 
+**Loop failure streak**:
+A Loop Task's failures since its last completed turn, in `loop_task_failures`.
+A failure is a turn ending in error, or a stranded-inbox re-wake: a message
+nothing ran a turn for. Exported as gauges for the chart's `LoopTaskFailing`
+alert (`crates/server/src/loop_failures.rs`).
+_Avoid_: circuit breaker (the sandbox's own refusal after failed sends)
+
 **Routing mode**:
 A Loop's fan-out strategy: `Ongoing` (one long-lived Task the Loop keeps feeding)
 or per-subject (a fresh Task per external subject, each tied by a Binding).

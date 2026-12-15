@@ -1,0 +1,18 @@
+# The bundled alerts carry LoopTaskFailing, its threshold, routing labels and
+# a link to the Task.
+# expect: alert: LoopTaskFailing
+# expect: expr: max by (loop, task_id) (moatless_loop_task_failures) >= 4
+# expect: channel: agentops
+# expect: task_url: "https://moatless.example.com/tasks/{{ $labels.task_id }}"
+# expect: label "error"
+auth:
+  frontendUrl: https://moatless.example.com/
+monitoring:
+  prometheus:
+    enabled: true
+    alerting:
+      enabled: true
+      loopTaskFailing:
+        failures: 4
+        labels:
+          channel: agentops

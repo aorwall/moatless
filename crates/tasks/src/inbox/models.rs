@@ -193,6 +193,18 @@ pub enum InboxStatus {
     Rewound,
 }
 
+impl InboxStatus {
+    /// The `task_inbox.status` value.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Pending => "pending",
+            Self::Delivered => "delivered",
+            Self::Cancelled => "cancelled",
+            Self::Rewound => "rewound",
+        }
+    }
+}
+
 /// A stored item.
 #[derive(Debug, Clone)]
 pub struct InboxItem {

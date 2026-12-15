@@ -28,6 +28,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("file_metadata", "moatless-core"),
     ("inbound_message_buffer", "moatless-loops"),
     ("loop_configs", "moatless-loops"),
+    ("loop_task_failures", "moatless-tasks"),
     ("loops", "moatless-loops"),
     ("memory_entries", "moatless-tasks"),
     ("memory_events", "moatless-tasks"),

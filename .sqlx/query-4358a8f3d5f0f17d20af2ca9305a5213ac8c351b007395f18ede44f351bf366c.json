@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO loop_task_failures\n               (task_id, failures, last_error, first_failed_at, last_failed_at)\n           SELECT task_id, 1, $2, $3, $3 FROM tasks\n            WHERE task_id = $1 AND loop_id IS NOT NULL AND status <> $4\n           ON CONFLICT (task_id) DO UPDATE\n              SET failures = loop_task_failures.failures + 1,\n                  last_error = EXCLUDED.last_error,\n                  last_failed_at = EXCLUDED.last_failed_at",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "Timestamptz",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "4358a8f3d5f0f17d20af2ca9305a5213ac8c351b007395f18ede44f351bf366c"
+}

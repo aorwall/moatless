@@ -906,6 +906,13 @@ impl LoopDao {
         .map(|row| row.map(LoopAgentChoice::from))
     }
 
+    /// `loop_id`'s name, deleted or not. Unscoped: the platform reads it.
+    pub async fn name(&self, loop_id: &str) -> Result<Option<String>, sqlx::Error> {
+        sqlx::query_scalar!("SELECT name FROM loops WHERE id = $1", loop_id)
+            .fetch_optional(&self.db)
+            .await
+    }
+
     /// Whether `loop_id` is live and was synced from `repository_id`'s
     /// `LOOP.md` directory `source_key`.
     pub async fn is_synced_from(

@@ -34,6 +34,7 @@ use moatless_loops::bindings::operations::Bindings;
 use moatless_ports::sandbox::SandboxLifecycle;
 use moatless_tasks::agent_event::AgentEvent;
 use moatless_tasks::message::operations::Messages;
+use moatless_tasks::task::loop_failures::LoopFailures;
 use moatless_tasks::task::models::SandboxDesiredState;
 use moatless_tasks::task::models::SandboxStopReason;
 use moatless_tasks::task::models::TaskPatch;
@@ -115,6 +116,8 @@ pub struct TaskReaper {
     k8s: moatless_sandbox_k8s::client::K8sClient,
     /// When [`crate::reaper_stranded::rewake_stranded_inboxes`] last woke each Task.
     stranded_rewoken: std::sync::Mutex<HashMap<String, DateTime<Utc>>>,
+    /// Counts each re-wake of a Loop Task as a failure of its agent.
+    loop_failures: Arc<LoopFailures>,
 }
 
 impl TaskReaper {
@@ -137,6 +140,7 @@ impl TaskReaper {
         config: Arc<Config>,
         agent_error: AgentErrorPorts,
         k8s: moatless_sandbox_k8s::client::K8sClient,
+        loop_failures: Arc<LoopFailures>,
     ) -> Self {
         Self {
             connector,
@@ -152,6 +156,7 @@ impl TaskReaper {
             agent_error,
             k8s,
             stranded_rewoken: std::sync::Mutex::new(HashMap::new()),
+            loop_failures,
         }
     }
 
@@ -345,13 +350,17 @@ impl TaskReaper {
             Err(e) => warn!(error = %e, "reconcile: failed to list superseded open turns"),
         }
 
-        crate::reaper_stranded::rewake_stranded_inboxes(
+        let rewoken = crate::reaper_stranded::rewake_stranded_inboxes(
             &self.messages,
             self.agent_error.sandbox_waker.as_ref(),
             &self.stranded_rewoken,
             Utc::now(),
         )
         .await;
+        for (task_id, waiting_minutes) in rewoken {
+            crate::loop_failures::inbox_stranded(&self.loop_failures, &task_id, waiting_minutes)
+                .await;
+        }
 
         // Orphan-GC deletes only taskless resources. Desired Removed convergence
         // for existing Tasks belongs to the Sandbox reconciler.

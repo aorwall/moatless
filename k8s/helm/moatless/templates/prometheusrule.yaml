@@ -23,4 +23,27 @@ spec:
               5m. The workspace OAuth token was likely revoked or invalidated
               server-side and the reactive refresh could not recover it.
               Re-install the integration: `moat adapters install --adapter linear`.
+    - name: moatless.loops
+      rules:
+        {{- $loopTaskFailing := .Values.monitoring.prometheus.alerting.loopTaskFailing }}
+        - alert: LoopTaskFailing
+          # `max`: every backend replica exports the same streaks.
+          expr: max by (loop, task_id) (moatless_loop_task_failures) >= {{ $loopTaskFailing.failures | int }}
+          # Rides out a rollout's scrape gap, which would otherwise resolve
+          # the alert and fire it again.
+          keep_firing_for: 5m
+          labels:
+            severity: warning
+            {{- with $loopTaskFailing.labels }}
+            {{- toYaml . | nindent 12 }}
+            {{- end }}
+          annotations:
+            summary: "Loop {{`{{ $labels.loop }}`}}: task {{`{{ $labels.task_id }}`}} has failed {{`{{ $value }}`}} turns in a row"
+            description: >-
+              {{`{{ with printf "max(moatless_loop_task_unhandled_messages{task_id=%q})" $labels.task_id | query }}{{ . | first | value }}{{ else }}Unknown{{ end }}`}}
+              messages wait unhandled. Last error:
+              {{`{{ with printf "max by (error) (moatless_loop_task_last_error_info{task_id=%q} > 0)" $labels.task_id | query }}{{ . | first | label "error" }}{{ else }}unknown{{ end }}`}}
+            {{- with .Values.auth.frontendUrl }}
+            task_url: "{{ trimSuffix "/" . }}/tasks/{{`{{ $labels.task_id }}`}}"
+            {{- end }}
 {{- end }}

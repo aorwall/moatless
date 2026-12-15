@@ -1,0 +1,5 @@
+# No PrometheusRule unless alerting is on.
+# reject: LoopTaskFailing
+monitoring:
+  prometheus:
+    enabled: true
