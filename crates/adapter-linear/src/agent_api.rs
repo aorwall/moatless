@@ -754,20 +754,33 @@ impl LinearAgentApi {
         require_mutation_success(&value, "/data/issueAddLabel", "issueAddLabel")
     }
 
-    /// Non-destructive label remove.
+    /// Non-destructive label remove. Idempotent: a label the issue does not
+    /// carry is already removed, so Linear's "not on issue" rejection is `Ok`.
     pub async fn issue_remove_label(
         &self,
         issue_id: &str,
         label_id: &str,
     ) -> Result<(), AdapterError> {
         let value = self
-            .graphql(serde_json::json!({
-                "query": "mutation($id: String!, $labelId: String!) { \
-                    issueRemoveLabel(id: $id, labelId: $labelId) { success } \
-                }",
-                "variables": { "id": issue_id, "labelId": label_id }
-            }))
+            .graphql_tolerating(
+                serde_json::json!({
+                    "query": "mutation($id: String!, $labelId: String!) { \
+                        issueRemoveLabel(id: $id, labelId: $labelId) { success } \
+                    }",
+                    "variables": { "id": issue_id, "labelId": label_id }
+                }),
+                is_label_not_on_issue,
+            )
             .await?;
+
+        if is_label_not_on_issue(&value) {
+            info!(
+                issue = %issue_id,
+                label = %label_id,
+                "Linear issueRemoveLabel: label not on issue; treating as success"
+            );
+            return Ok(());
+        }
         require_mutation_success(&value, "/data/issueRemoveLabel", "issueRemoveLabel")
     }
 
@@ -1194,6 +1207,28 @@ fn is_attachment_already_linked_error(error: &serde_json::Value) -> bool {
     code == Some("INPUT_ERROR") && path_matches && msg.contains("already been linked")
 }
 
+/// Whether every one of a response's `errors` is Linear's `issueRemoveLabel`
+/// "Label not on issue" rejection. Requiring all of them keeps a second,
+/// genuine error in the same answer from being swallowed.
+fn is_label_not_on_issue(value: &serde_json::Value) -> bool {
+    value
+        .get("errors")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|errors| !errors.is_empty() && errors.iter().all(is_label_not_on_issue_error))
+}
+
+fn is_label_not_on_issue_error(error: &serde_json::Value) -> bool {
+    let code = error
+        .pointer("/extensions/code")
+        .and_then(serde_json::Value::as_str);
+    let path_matches = error
+        .get("path")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|p| p.iter().any(|s| s.as_str() == Some("issueRemoveLabel")));
+    let message = error.get("message").and_then(serde_json::Value::as_str);
+    code == Some("INPUT_ERROR") && path_matches && message == Some("Label not on issue")
+}
+
 /// Verify a mutation returned `success: true` and propagate a clean error
 /// otherwise. `op_name` is used in the error message; `pointer` is the
 /// JSON-pointer prefix to the mutation result (e.g. `/data/issueCreate`).
@@ -1367,6 +1402,27 @@ mod tests {
             "path": ["attachmentLinkURL"],
         });
         assert!(!is_attachment_already_linked_error(&err));
+    }
+
+    #[test]
+    fn label_not_on_issue_needs_every_error_to_match() {
+        let absent = serde_json::json!({
+            "extensions": { "code": "INPUT_ERROR", "userError": true },
+            "message": "Label not on issue",
+            "path": ["issueRemoveLabel"],
+        });
+        let other = serde_json::json!({
+            "extensions": { "code": "INPUT_ERROR", "userError": true },
+            "message": "Argument Validation Error",
+            "path": ["issueRemoveLabel"],
+        });
+        assert!(is_label_not_on_issue(
+            &serde_json::json!({ "errors": [absent.clone()] })
+        ));
+        assert!(!is_label_not_on_issue(
+            &serde_json::json!({ "errors": [absent, other] })
+        ));
+        assert!(!is_label_not_on_issue(&serde_json::json!({ "errors": [] })));
     }
 
     #[test]

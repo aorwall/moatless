@@ -23,6 +23,9 @@ const VIEWER: &str = r#"{"data":{"viewer":{"id":"user-1"}}}"#;
 /// Captured from `attachmentLinkURL` for a URL another issue already holds.
 const ALREADY_LINKED: &str = r#"{"data":null,"errors":[{"message":"Input error","path":["attachmentLinkURL"],"extensions":{"code":"INPUT_ERROR","userError":true,"userPresentableMessage":"This URL has already been linked with OP-3."}}]}"#;
 
+/// Captured from `issueRemoveLabel` for a label the issue does not carry.
+const LABEL_NOT_ON_ISSUE: &str = r#"{"data":null,"errors":[{"extensions":{"code":"INPUT_ERROR","statusCode":400,"type":"invalid input","userError":true,"userPresentableMessage":"Label e1e581bf-cfa8-4e33-a509-8dc55cbf6f6e is not on issue 93743d56-f2d2-40d9-afa3-2260bad0fdf7 and cannot be removed."},"locations":[{"column":45,"line":1}],"message":"Label not on issue","path":["issueRemoveLabel"]}]}"#;
+
 /// A stored app token: `access_token` as given, with a refresh token and no
 /// expiry, so only a 401 triggers a refresh.
 struct StoredToken(&'static str);
@@ -203,6 +206,35 @@ async fn an_already_linked_attachment_records_success() {
 
     result.expect("already linked is success");
     assert_eq!(outcomes, once("success"));
+}
+
+/// Removing a label the issue lacks leaves the state the caller asked for.
+#[tokio::test]
+async fn removing_an_absent_label_records_success() {
+    let api = api_at(
+        stub_provider(StatusCode::OK, LABEL_NOT_ON_ISSUE).await,
+        "lin_test",
+    );
+    let (result, outcomes) = api_outcomes(api.issue_remove_label("issue-1", "label-1")).await;
+
+    result.expect("an absent label is already removed");
+    assert_eq!(outcomes, once("success"));
+}
+
+/// Only the remove is idempotent: a missing issue is still the caller's error.
+#[tokio::test]
+async fn removing_a_label_from_a_missing_issue_records_client_error() {
+    let api = api_at(
+        stub_provider(StatusCode::OK, ISSUE_NOT_FOUND).await,
+        "lin_test",
+    );
+    let (result, outcomes) = api_outcomes(api.issue_remove_label("issue-1", "label-1")).await;
+
+    assert!(matches!(
+        result,
+        Err(AdapterError::Shared(SharedAdapterError::NotFound(_)))
+    ));
+    assert_eq!(outcomes, once("client_error"));
 }
 
 /// Linear that rejects `lin_stale` and accepts the token a refresh returns.
