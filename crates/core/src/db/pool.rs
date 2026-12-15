@@ -24,8 +24,8 @@ const READINESS_FAILURES: &str = "moatless_database_readiness_failures_total";
 pub enum PoolKind {
     Main,
     Lock,
-    /// [`create_probe_pool`]'s: its one connection is kept open, so a probe
-    /// never pays for connecting.
+    /// [`create_probe_pool`]'s: its one connection is kept open once the first
+    /// probe opens it; a lazy pool never opens `min_connections` on its own.
     Probe,
 }
 

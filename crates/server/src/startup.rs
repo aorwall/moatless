@@ -382,40 +382,41 @@ pub fn readiness_router(
 
                 if let Some(pools) = database {
                     db::record_pool_metrics(&pools.main);
-                    match tokio::time::timeout(
+                    let probe = pools.probe.clone();
+                    // Spawned deliberately: a `timeout` around the probe itself
+                    // drops an in-flight connect at 500ms, so a new replica whose
+                    // connect is slower than that never opens its probe connection.
+                    let round_trip = tokio::spawn(async move { db::probe(&probe).await });
+                    let failure = match tokio::time::timeout(
                         std::time::Duration::from_millis(500),
-                        db::probe(&pools.probe),
+                        round_trip,
                     )
                     .await
                     {
-                        Ok(Ok(_)) => {}
+                        Ok(Ok(Ok(_))) => None,
+                        Ok(Ok(Err(error))) => {
+                            tracing::warn!(error = %error, "Readiness probe: database unavailable");
+                            Some("query")
+                        }
                         Ok(Err(error)) => {
-                            db::record_readiness_failure("query");
-                            tracing::warn!(
-                                error = %error,
-                                "Readiness probe: database unavailable"
-                            );
-                            return (
-                                StatusCode::SERVICE_UNAVAILABLE,
-                                axum::Json(serde_json::json!({
-                                    "status": "unavailable",
-                                    "component": "database"
-                                })),
-                            )
-                                .into_response();
+                            tracing::warn!(error = %error, "Readiness probe: probe task failed");
+                            Some("query")
                         }
                         Err(_) => {
-                            db::record_readiness_failure("timeout");
                             tracing::warn!("Readiness probe: database did not answer within 500ms");
-                            return (
-                                StatusCode::SERVICE_UNAVAILABLE,
-                                axum::Json(serde_json::json!({
-                                    "status": "unavailable",
-                                    "component": "database"
-                                })),
-                            )
-                                .into_response();
+                            Some("timeout")
                         }
+                    };
+                    if let Some(reason) = failure {
+                        db::record_readiness_failure(reason);
+                        return (
+                            StatusCode::SERVICE_UNAVAILABLE,
+                            axum::Json(serde_json::json!({
+                                "status": "unavailable",
+                                "component": "database"
+                            })),
+                        )
+                            .into_response();
                     }
                 }
 

@@ -325,6 +325,50 @@ async fn a_database_pool_that_cannot_serve_queries_flips_readiness() {
     assert_eq!(body["component"], "database");
 }
 
+/// A probe connection slower than the 500ms budget still lands: the next
+/// `/ready` waits on the same connect rather than opening a fresh one, so a
+/// new replica's probe is not cancelled forever while its CPU is starved.
+#[tokio::test]
+async fn a_slow_probe_connect_is_not_cancelled_by_the_readiness_budget() {
+    let health = Supervisor::new(CancellationToken::new()).health();
+    // Accepts and never answers the startup packet: a connect that outlives
+    // every probe budget.
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
+        .await
+        .expect("bind stalling database");
+    let port = listener.local_addr().expect("listener address").port();
+    let accepted = Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let counter = Arc::clone(&accepted);
+    tokio::spawn(async move {
+        let mut held = Vec::new();
+        while let Ok((socket, _)) = listener.accept().await {
+            counter.fetch_add(1, Ordering::SeqCst);
+            held.push(socket);
+        }
+    });
+    let main = PgPoolOptions::new()
+        .connect_lazy(&format!(
+            "postgres://readiness:readiness@127.0.0.1:{port}/readiness?sslmode=disable"
+        ))
+        .expect("synthetic pool");
+    let pools = ReadinessPools {
+        probe: moatless_core::db::create_probe_pool(&main),
+        main,
+    };
+
+    for _ in 0..2 {
+        let (status, body) =
+            ready_response_with_database(Some(pools.clone()), Arc::clone(&health)).await;
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE, "{body}");
+    }
+
+    assert_eq!(
+        accepted.load(Ordering::SeqCst),
+        1,
+        "the second probe must wait on the first connect, not restart it"
+    );
+}
+
 /// Request work holding every main-pool connection is slow requests, not an
 /// unready replica: the probe answers from its own connection.
 #[cfg(feature = "db-tests")]
