@@ -18,6 +18,10 @@ const TEAM_IP: &str = "10.0.1.10";
 const TERMINATING_IP: &str = "10.0.1.11";
 /// A pod on the `open` profile, a shared-gateway zone that allows any host.
 const OPEN_IP: &str = "10.0.1.12";
+/// A terminating pod on the sealed `smoke` profile.
+const TERMINATING_SEALED_IP: &str = "10.0.1.13";
+/// The workspace bucket, which `smoke` reaches as a route.
+const BUCKET: &str = "workspaces.s3.eu-north-1.amazonaws.com";
 
 struct Pods;
 
@@ -67,6 +71,12 @@ impl SandboxPods for Pods {
                 network_profile: Some("open".into()),
                 terminating: false,
             }),
+            TERMINATING_SEALED_IP => Some(SandboxPod {
+                uid: ip.to_string(),
+                sandbox_id: "task-8".into(),
+                network_profile: Some("smoke".into()),
+                terminating: true,
+            }),
             _ => None,
         })
     }
@@ -109,7 +119,8 @@ fn zones() -> SandboxProfiles {
     };
     let profiles = format!(
         r#"{{"smoke":{{"serviceAccount":"s","zone":{{"gateway":"smoke","gatewayHost":"smoke-gateway",
-            "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com"],
+            "clusterIp":"172.20.200.10","hostAliases":["api.example.com","other.example.com",
+              "workspaces.s3.eu-north-1.amazonaws.com"],
             "caConfigMap":"ca","sealed":true,"routeSecrets":[
               {{"host":"api.example.com","key":"EDSO_LIVE_API_KEY","secretRef":{{"name":"net","key":"LIVE"}}}},
               {{"host":"api.example.com","key":"EDSO_TEST_API_KEY","secretRef":{{"name":"net","key":"TEST"}},
@@ -1025,6 +1036,30 @@ async fn a_terminating_pod_reaches_only_the_workspace_bucket() {
     assert_eq!(status, 403);
     assert!(message.contains("terminating"), "{message}");
     denied(authz.check(&sni(TERMINATING_IP, "pypi.org")).await);
+}
+
+/// A sealed zone reaches the bucket as a route, so the shutdown flush's
+/// `PUT` arrives terminated rather than as a tunnel.
+#[tokio::test]
+async fn a_terminating_pod_reaches_the_workspace_bucket_through_its_route() {
+    let authz = authz(Some("smoke")).with_storage_host(Some(BUCKET.into()));
+    let put = ZoneRequest {
+        method: "PUT".into(),
+        ..request(
+            TERMINATING_SEALED_IP,
+            BUCKET,
+            "/workspaces/task-8/workspace.tar",
+        )
+    };
+    assert!(allowed(authz.check(&put).await));
+
+    let (status, message) = denied(
+        authz
+            .check(&request(TERMINATING_SEALED_IP, "api.example.com", "/"))
+            .await,
+    );
+    assert_eq!(status, 403);
+    assert!(message.contains("terminating"), "{message}");
 }
 
 /// A route's `methods` would not hold on a tunnel or a pass-through to its host.

@@ -369,10 +369,11 @@ impl EgressAuthz {
         }
 
         let host = host_only(&request.host);
-        // The tunnel the shutdown flush needs and nothing more, deliberately:
+        // The bucket the shutdown flush needs and nothing more, deliberately:
         // the pod may have released its IP, and the bucket admits no request
-        // without the credentials only the sandbox holds.
-        if pod.terminating && !(request.forwarded() && self.is_storage_host(host)) {
+        // without the credentials only the sandbox holds. A sealed zone reaches
+        // it as a route, not a tunnel; the route checks below still apply.
+        if pod.terminating && !self.is_storage_host(host) {
             return Err(Refusal::Terminating {
                 host: host.to_string(),
             });
