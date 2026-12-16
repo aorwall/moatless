@@ -600,6 +600,74 @@ async fn success_without_the_requested_branch_is_not_retryable() {
     assert!(!failure_is_retryable(&repo, None, probe()).await);
 }
 
+/// The incident shape: a child task created with `--branch` naming the branch
+/// its prompt tells it to start. The service answers for the repo, so the
+/// branch is started rather than the sandbox stopped for good.
+#[tokio::test]
+async fn a_branch_the_service_does_not_list_is_one_to_start() {
+    let port = serve_response("200 OK", ADVERTISEMENT).await;
+    let mut repo = repo_at(port);
+    assert_eq!(missing_branch(&repo, None, probe()).await, None);
+
+    repo.branch = Some("main".to_string());
+    assert_eq!(missing_branch(&repo, None, probe()).await, None);
+
+    repo.branch = Some("refactor/eval-clickhouse".to_string());
+    assert_eq!(
+        missing_branch(&repo, None, probe()).await,
+        Some("refactor/eval-clickhouse")
+    );
+}
+
+/// A login page or an error says nothing about the branch, so the failure
+/// stays the repo's own.
+#[tokio::test]
+async fn an_unread_advertisement_names_no_branch_to_start() {
+    for (status, body) in [("200 OK", "<html>Sign in</html>"), ("404 Not Found", "")] {
+        let port = serve_response(status, body).await;
+        let mut repo = repo_at(port);
+        repo.branch = Some("feature".to_string());
+        assert_eq!(missing_branch(&repo, None, probe()).await, None);
+    }
+    let mut repo = repo_at(DEAD_PORT);
+    repo.branch = Some("feature".to_string());
+    assert_eq!(missing_branch(&repo, None, probe()).await, None);
+}
+
+#[tokio::test]
+async fn a_started_branch_sits_on_the_default_branch_with_no_upstream() {
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    init_local_source_repo(&source);
+    let clone = tmp.path().join("clone");
+    run_git_sync(
+        tmp.path(),
+        &["clone", "-q", &source.display().to_string(), "clone"],
+    );
+
+    start_branch(&clone.display().to_string(), "refactor/new")
+        .await
+        .unwrap();
+
+    let read = |args: &[&str]| {
+        let out = std::process::Command::new("git")
+            .current_dir(&clone)
+            .args(args)
+            .output()
+            .expect("git command runs");
+        (
+            out.status.success(),
+            String::from_utf8_lossy(&out.stdout).trim().to_string(),
+        )
+    };
+    assert_eq!(read(&["branch", "--show-current"]).1, "refactor/new");
+    assert_eq!(
+        read(&["rev-parse", "HEAD"]),
+        read(&["rev-parse", "origin/main"])
+    );
+    assert!(!read(&["rev-parse", "--abbrev-ref", "@{upstream}"]).0);
+}
+
 #[test]
 fn advertisement_names_branches_and_tags_only() {
     let advertisement = RepoAdvertisement {
