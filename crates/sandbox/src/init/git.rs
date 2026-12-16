@@ -401,14 +401,19 @@ async fn clone_with_retry(
     let started = Instant::now();
     let mut delay = Duration::from_secs(2);
     let mut attempts = 0u32;
+    let mut target = std::borrow::Cow::Borrowed(repo);
+    let mut new_branch: Option<&str> = None;
     loop {
         attempts += 1;
-        let attempt = if checkout_incomplete(dest).await {
+        let mut attempt = if checkout_incomplete(dest).await {
             info!(mount = %repo.mount_name, "Finishing the checkout of an earlier clone");
             finish_checkout(dest, source).await
         } else {
-            clone_checkout(repo, dest, source).await
+            clone_checkout(&target, dest, source).await
         };
+        if let (Ok(()), Some(branch)) = (&attempt, new_branch) {
+            attempt = start_branch(dest, branch).await;
+        }
         let error = match attempt {
             Ok(()) => {
                 info!(
@@ -423,7 +428,24 @@ async fn clone_with_retry(
         };
         let message = format!("{} ({}): {error}", repo.mount_name, repo.clone_url);
 
-        if !failure_is_retryable(repo, source.token, probe).await {
+        if !failure_is_retryable(&target, source.token, probe).await {
+            if let Some(branch) = missing_branch(repo, source.token, probe)
+                .await
+                .filter(|_| new_branch.is_none())
+            {
+                warn!(
+                    mount = %repo.mount_name,
+                    branch,
+                    "Requested branch is not on the remote; starting it from the default branch"
+                );
+                new_branch = Some(branch);
+                target = std::borrow::Cow::Owned(RepoCheckout {
+                    branch: None,
+                    ..repo.clone()
+                });
+                clean_workspace_dir(dest).await;
+                continue;
+            }
             return Err(CloneFailure {
                 message,
                 retryable: false,
@@ -564,6 +586,33 @@ async fn failure_is_retryable(
         }
     }
     !host_reachable(&repo.clone_url, probe).await
+}
+
+/// The branch `repo` asks for when the service answers for the repo but lists
+/// no such branch or tag, as for a branch the task is meant to start.
+///
+/// `None` when the service could not be read: an unread advertisement proves
+/// nothing, so the clone failure stays permanent rather than forking a fresh
+/// branch off a repo that may be the wrong one.
+async fn missing_branch<'r>(
+    repo: &'r RepoCheckout,
+    token: Option<&str>,
+    probe: HttpTimeouts,
+) -> Option<&'r str> {
+    let branch = repo.branch.as_deref().filter(|b| !b.is_empty())?;
+    let advertisement = repo_advertisement(repo, token, probe).await?;
+    (advertisement.status.is_success()
+        && advertisement.is_upload_pack()
+        && !advertisement.names_ref(branch))
+    .then_some(branch)
+}
+
+/// Create and check out `branch` at the clone's `HEAD`, the remote's default
+/// branch. It gets no upstream: the agent's first push sets one.
+async fn start_branch(dest: &str, branch: &str) -> Result<(), String> {
+    run_command("git", &["-C", dest, "checkout", "--quiet", "-b", branch])
+        .await
+        .map_err(|e| format!("starting branch {branch} failed: {e}"))
 }
 
 /// What `GET <repo>/info/refs?service=git-upload-pack` answered.
