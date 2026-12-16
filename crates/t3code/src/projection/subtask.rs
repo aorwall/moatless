@@ -31,9 +31,11 @@ pub(crate) fn subtask(conversation: &Conversation, relation: TaskRelationType) -
             _ => "createdBy",
         },
         "status": subtask_status(conversation),
-        // Both are the agent parked on a person's answer, and a subtask's row
-        // says so rather than reporting the run as still working.
-        "awaitingInput": conversation.pending_question || conversation.pending_plan,
+        // Each waits on a person's answer, and a subtask's row says so
+        // rather than reporting the run as still working.
+        "awaitingInput": conversation.pending_question
+            || conversation.pending_plan
+            || conversation.pending_approval_at.is_some(),
         "agentProfile": conversation.agent_profile.as_str(),
         "branch": conversation
             .branch

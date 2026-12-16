@@ -168,3 +168,71 @@ async fn a_closed_requester_ends_the_link(pool: PgPool) {
         .unwrap();
     assert!(is_closed_or_settled(&pool, "req-1").await.unwrap());
 }
+
+async fn pending_approval_at(pool: &PgPool, task_id: &str) -> Option<DateTime<Utc>> {
+    let owner = moatless_types::access_control::ScopeContext::user("user-1".to_string());
+    crate::task_listing::TaskListing::new(pool.clone())
+        .readable_by_id(&owner, task_id)
+        .await
+        .unwrap()
+        .expect("readable")
+        .pending_approval_at
+}
+
+async fn listing_changes(pool: &PgPool, task_id: &str) -> i64 {
+    sqlx::query_scalar("SELECT count(*) FROM task_listing_changes WHERE task_id = $1")
+        .bind(task_id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+/// A request waits on its requester's row and a held answer on its Task's
+/// row, each until a person answers it, and each step moves the row.
+#[sqlx::test]
+async fn a_request_and_a_held_answer_wait_on_their_rows_until_answered(pool: PgPool) {
+    seed(&pool).await;
+    assert_eq!(pending_approval_at(&pool, "req-1").await, None);
+
+    let before = listing_changes(&pool, "req-1").await;
+    let row = requested(&pool).await;
+    assert!(pending_approval_at(&pool, "req-1").await.is_some());
+    assert!(listing_changes(&pool, "req-1").await > before);
+
+    assert!(claim(&pool, row.request_id).await.unwrap());
+    assert!(
+        pending_approval_at(&pool, "req-1").await.is_some(),
+        "a claim is not an answer"
+    );
+    let before = listing_changes(&pool, "req-1").await;
+    assert!(
+        record_answer(&pool, &row, &approved(), "approver", "ada", 8)
+            .await
+            .unwrap()
+    );
+    assert_eq!(pending_approval_at(&pool, "req-1").await, None);
+    assert!(listing_changes(&pool, "req-1").await > before);
+
+    let answer = held(&row, 1);
+    assert!(
+        hold(&pool, &answer, "prod-1", "It timed out.")
+            .await
+            .unwrap()
+    );
+    assert!(pending_approval_at(&pool, "prod-1").await.is_some());
+    let held_row = find_held(&pool, Uuid::parse_str(&answer.answer_id).unwrap())
+        .await
+        .unwrap()
+        .unwrap();
+    let before = listing_changes(&pool, "prod-1").await;
+    let released = AnswerReleased {
+        answer_id: answer.answer_id.clone(),
+        outcome: AnswerReleaseOutcome::Released,
+        decided_by: "approver".to_string(),
+        decided_by_login: "ada".to_string(),
+        link_ended: false,
+    };
+    assert!(decide(&pool, &held_row, &released).await.unwrap());
+    assert_eq!(pending_approval_at(&pool, "prod-1").await, None);
+    assert!(listing_changes(&pool, "prod-1").await > before);
+}

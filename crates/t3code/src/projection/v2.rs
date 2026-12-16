@@ -321,10 +321,22 @@ pub(crate) fn thread_shell_v2(
     Value::Object(row)
 }
 
-/// The shell's summary of a question the agent is waiting on, which the
-/// sidebar shows as Input. The client reads only `kind`; the listing has no
-/// transcript, so `id` names the thread rather than the question.
+/// The shell's summary of what waits on a person, which the sidebar shows as
+/// Pending Approval or Input. The client reads only `kind` and `userOnly`; the
+/// listing has no transcript, so `id` names the thread rather than the request.
 fn pending_runtime_request(conversation: &Conversation) -> Value {
+    // Before the question: the client ranks an approval above input too.
+    if let Some(at) = conversation.pending_approval_at {
+        // `userOnly`: no coordinating agent may answer these cards, and they
+        // outlive the turn that raised them.
+        return json!({
+            "id": format!("{}:pending-approval", conversation.task_id),
+            "kind": "permission",
+            "createdAt": instant(at),
+            "blocking": false,
+            "userOnly": true
+        });
+    }
     if !conversation.pending_question {
         return Value::Null;
     }

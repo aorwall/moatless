@@ -95,6 +95,9 @@ pub struct ListedTask {
     pub pending_question: bool,
     /// An `ExitPlanMode` plan proposed by the agent that nothing has answered.
     pub pending_plan: bool,
+    /// When the newest task request, held answer or Action request on this
+    /// Task that waits for a person was raised; `None` when none waits.
+    pub pending_approval_at: Option<DateTime<Utc>>,
     /// `agent_properties.runtimeMode` as stored. Read the mode a turn runs in
     /// through [`ListedTask::runtime_mode`].
     pub runtime_mode_raw: Option<String>,

@@ -112,7 +112,14 @@ impl Projector {
         {
             return Ok(());
         }
-        self.project_event(tx, &event.task_id, &event.into()).await
+        self.project_event(tx, &event.task_id, &event.into())
+            .await?;
+        if raises_or_answers_a_card(&event.sub_type) {
+            // The row's `pending_approval_at` moved. Last, as `record_change`
+            // requires: every caller commits right after this returns.
+            moatless_core::change_feed::listing::record_change(tx, &event.task_id).await?;
+        }
+        Ok(())
     }
 
     /// Settles the interactive call `tool_use_id` with `answer`, which the
@@ -903,6 +910,21 @@ fn answer_of(item: &InboxItem) -> Option<(ToolOutcome, ActivityRow)> {
     };
     let resolved = user_input_resolved(&item.task_id, &item.id.to_string(), tool_use_id, &answer);
     Some((outcome, resolved))
+}
+
+/// A task event that raises or answers a card the listing reports as
+/// `pending_approval_at`. `action_finished` is neither: the run started on
+/// the answer.
+fn raises_or_answers_a_card(sub_type: &str) -> bool {
+    matches!(
+        sub_type,
+        "task_requested"
+            | "task_request_answered"
+            | "answer_held"
+            | "answer_released"
+            | "action_requested"
+            | "action_answered"
+    )
 }
 
 /// Whether [`Projector::project_event`] reads events of this type.

@@ -832,6 +832,7 @@ pub(super) fn conversation(agent_profile: AgentProfile) -> Conversation {
         requested_model: None,
         pending_question: false,
         pending_plan: false,
+        pending_approval_at: None,
         runtime_mode_raw: None,
         parent_task_id: None,
         parent_relation: None,

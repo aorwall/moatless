@@ -19,6 +19,7 @@ use moatless_types::task::{TaskRelationType, TaskStatus, TaskTurnSubType, TurnSt
 
 use super::listed::{ListedTask, ListingCursor};
 use super::operations::{ListingError, ListingFilter, status_list};
+use crate::task_request::dao::{HeldStatus, TaskRequestStatus};
 
 pub(crate) const FULL_LISTING_CONCURRENCY: usize = 1;
 const FULL_LISTING_STATEMENT_TIMEOUT: &str = "5s";
@@ -256,6 +257,9 @@ pub(super) fn statement(
     let parent_join = listed_parent_join();
     let children_join = listed_children_join();
     let pull_request_segment = moatless_source_control_github::definition().pull_request_segment;
+    let request_pending = TaskRequestStatus::Pending.as_str();
+    let request_approving = TaskRequestStatus::Approving.as_str();
+    let held = HeldStatus::Held.as_str();
     let question_tool = follower + 1;
     let plan_tool = follower + 2;
     // Every clause below allocates the next position in turn, and the binds
@@ -390,6 +394,7 @@ pub(super) fn statement(
                    model.requested_model,
                    COALESCE(pending.question, false) AS pending_question,
                    COALESCE(pending.plan, false)     AS pending_plan,
+                   approval.pending_approval_at,
                    t.agent_properties ->> 'runtimeMode' AS runtime_mode_raw,
                    t.settled_override,
                    t.settled_at,
@@ -549,6 +554,31 @@ pub(super) fn statement(
                            LIMIT 1
                          )
                ) pending ON TRUE
+               -- The cards `v2_task_requests` draws, read off their own tables
+               -- rather than the activities: each status column already says
+               -- whether a person has answered, and each is indexed by Task.
+               -- `approving` is a claim an approval has not recorded yet. Every
+               -- move off an Action request's `pending` sets `answered_at`.
+               LEFT JOIN LATERAL (
+                   SELECT max(waiting.at) AS pending_approval_at
+                   FROM (
+                       SELECT r.created_at AS at
+                       FROM task_requests r
+                       WHERE r.requester_task_id = t.task_id
+                         AND r.status IN ('{request_pending}', '{request_approving}')
+                       UNION ALL
+                       SELECT h.created_at
+                       FROM held_answers h
+                       WHERE h.target_task_id = t.task_id
+                         AND h.status = '{held}'
+                       UNION ALL
+                       SELECT a.created_at
+                       FROM action_requests a
+                       WHERE a.requester_task_id = t.task_id
+                         AND a.answered_at IS NULL
+                         AND a.expires_at > now()
+                   ) waiting
+               ) approval ON TRUE
                -- The pull requests the thread row links to, read from the
                -- Task's pull request bindings rather than from its branch: the
                -- agent commits on whatever branch it cut, and `tasks.branch`

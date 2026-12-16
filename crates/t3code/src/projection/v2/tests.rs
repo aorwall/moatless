@@ -41,6 +41,7 @@ fn conversation(task_id: &str) -> Conversation {
         requested_model: None,
         pending_question: false,
         pending_plan: false,
+        pending_approval_at: None,
         runtime_mode_raw: None,
         parent_task_id: None,
         parent_relation: None,
@@ -703,6 +704,17 @@ fn a_pending_question_is_a_user_input_request_on_the_shell() {
     );
     assert_eq!(shell["pendingRuntimeRequest"]["kind"], json!("user_input"));
     assert_eq!(shell["pendingRuntimeRequest"]["blocking"], json!(true));
+}
+
+#[test]
+fn a_card_waiting_on_a_person_is_a_user_only_approval_on_the_shell() {
+    let mut conversation = conversation("task-1");
+    conversation.pending_question = true;
+    conversation.pending_approval_at = Some(Utc::now());
+    let request = &shell(&conversation)["pendingRuntimeRequest"];
+    assert_eq!(request["kind"], json!("permission"));
+    assert_eq!(request["userOnly"], json!(true));
+    assert_eq!(request["blocking"], json!(false));
 }
 
 fn shell(conversation: &Conversation) -> Value {
