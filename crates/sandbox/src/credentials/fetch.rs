@@ -382,7 +382,6 @@ pub async fn persist_agent_credentials(config: &Config, mode: PersistMode) {
             }
         }
     }
-    write_onboarding_flag(&config.claude_config_dir).await;
 }
 
 /// Point the pod's global git identity at the one `credentials` name, so a
@@ -461,32 +460,6 @@ async fn purge_exposed_user_tokens(config: &Config) {
                 warn!(error = %e, path = %path.display(), "Failed to remove exposed user auth token");
             }
         }
-    }
-}
-
-/// Seed Claude's user config so the interactive TUI (tmux transport) skips
-/// first-run onboarding.
-///
-/// Must write `$CLAUDE_CONFIG_DIR/.claude.json`, not `$HOME/.claude.json`.
-/// Seeds both `hasCompletedOnboarding` and a default `theme`.
-async fn write_onboarding_flag(claude_config_dir: &str) {
-    let flag_path = format!("{claude_config_dir}/.claude.json");
-    if fs::metadata(&flag_path).await.is_ok() {
-        return; // Claude already wrote its config — don't clobber it.
-    }
-
-    if let Err(e) = fs::create_dir_all(claude_config_dir).await {
-        warn!(error = %e, "Failed to create Claude config dir for onboarding flag");
-        return;
-    }
-
-    if let Err(e) = fs::write(
-        &flag_path,
-        r#"{"hasCompletedOnboarding":true,"theme":"dark"}"#,
-    )
-    .await
-    {
-        warn!(error = %e, "Failed to write onboarding flag");
     }
 }
 
@@ -724,7 +697,6 @@ mod tests {
 
         persist_agent_credentials(&config, PersistMode::Initial).await;
         assert!(logins.iter().all(|login| !login.exists()));
-        assert!(tmp.path().join("home/.claude/.claude.json").exists());
     }
 
     #[test]

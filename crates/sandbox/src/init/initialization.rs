@@ -227,6 +227,10 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
         crate::agent::co_author::co_author(&credentials),
     )
     .await;
+    let mut trusted_dirs = state.config.repo_dirs();
+    trusted_dirs.push(state.config.workspace_dir.clone());
+    claude_code_settings::seed_claude_user_config(&state.config.claude_config_dir, &trusted_dirs)
+        .await;
 
     // 3. Configure git authentication (non-fatal). Writes a config file in
     //    milliseconds, so only the failure is worth saying anything about.
