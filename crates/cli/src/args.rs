@@ -62,6 +62,10 @@ pub(super) enum SharedCommands {
     },
     /// Linear issue and comment operations via the workspace OAuth token
     Linear {
+        /// Print each `<untrusted>`-wrapped text field as its bare text, as a
+        /// table or `jq -r` needs. The text is still written by Linear users.
+        #[arg(long, global = true)]
+        unwrap: bool,
         #[command(subcommand)]
         action: Box<commands::linear::LinearAction>,
     },

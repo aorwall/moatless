@@ -12,12 +12,43 @@ use moatless_api_schemas::linear::{
     LinearIssueListParams, LinearIssueRelateRequest, LinearIssueUpdateRequest,
     LinearLabelMutationRequest, LinearLabelOp, LinearRelationType,
 };
+use moatless_types::untrusted;
 use serde_json::Value;
 
 use crate::client::MoatClient;
 use crate::commands::input::read_text_or_stdin;
 use crate::config::Config;
 use crate::output;
+
+/// How a `moat linear` command prints its response.
+#[derive(Clone, Copy)]
+struct Out {
+    json: bool,
+    /// `--unwrap`: each `<untrusted>`-wrapped string printed as its body.
+    unwrap: bool,
+}
+
+impl Out {
+    fn text(self, value: &Value) -> Value {
+        let mut value = value.clone();
+        if self.unwrap {
+            untrusted::unwrap_all(&mut value);
+        }
+        value
+    }
+
+    fn print(self, resp: &impl output::ServerJson) {
+        output::print_json_typed(&self.text(resp.server_json()));
+    }
+
+    fn emit(self, resp: &impl output::ServerJson, human: impl FnOnce()) {
+        if self.json {
+            self.print(resp);
+        } else {
+            human();
+        }
+    }
+}
 
 #[derive(Subcommand)]
 pub enum LinearAction {
@@ -305,9 +336,11 @@ pub async fn run(
     cfg: &Config,
     action: LinearAction,
     json: bool,
+    unwrap: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
+    let out = Out { json, unwrap };
     match action {
-        LinearAction::Issue { action } => run_issue(client, cfg, *action, json).await,
+        LinearAction::Issue { action } => run_issue(client, cfg, *action, out).await,
         LinearAction::Lookup {
             kind,
             name,
@@ -320,7 +353,7 @@ pub async fn run(
                 &name,
                 team.as_deref(),
                 connection.as_deref(),
-                json,
+                out,
             )
             .await
         }
@@ -328,7 +361,7 @@ pub async fn run(
             query,
             vars,
             connection,
-        } => run_graphql(client, query, &vars, connection.as_deref(), json).await,
+        } => run_graphql(client, query, &vars, connection.as_deref(), out).await,
     }
 }
 
@@ -336,7 +369,7 @@ async fn run_issue(
     client: &MoatClient,
     cfg: &Config,
     action: IssueAction,
-    json: bool,
+    out: Out,
 ) -> Result<(), Box<dyn std::error::Error>> {
     match action {
         IssueAction::Get { id, connection } => {
@@ -344,7 +377,7 @@ async fn run_issue(
                 .api()
                 .linear_get_issue(&id, connection.as_deref())
                 .await?;
-            output::emit(json, &resp, || print_issue(&resp.data));
+            out.emit(&resp, || print_issue(&out.text(&resp.data)));
             Ok(())
         }
         IssueAction::Create {
@@ -393,7 +426,7 @@ async fn run_issue(
                 .api()
                 .linear_create_issue(&req, connection.as_deref())
                 .await?;
-            output::emit(json, &resp, || {
+            out.emit(&resp, || {
                 println!("Created {}", issue_ref(&resp.data));
                 if let Some(bid) = &resp.binding_id {
                     println!("Bound to task via: {bid}");
@@ -438,7 +471,7 @@ async fn run_issue(
                 .api()
                 .linear_update_issue(&id, &req, connection.as_deref())
                 .await?;
-            output::emit(json, &resp, || {
+            out.emit(&resp, || {
                 println!(
                     "Updated {} ({}) {}",
                     str_at(&resp.data, "/identifier"),
@@ -455,7 +488,7 @@ async fn run_issue(
         } => {
             // Only the confirmation line reads the previous state, and a failed
             // read must not stop a move that would land.
-            let before = if json {
+            let before = if out.json {
                 None
             } else {
                 client
@@ -473,16 +506,18 @@ async fn run_issue(
                 .api()
                 .linear_update_issue(&id, &req, connection.as_deref())
                 .await?;
-            if json {
-                output::print_json(&resp);
+            if out.json {
+                out.print(&resp);
             } else {
                 println!(
                     "{}: {} -> {}",
                     str_at(&resp.data, "/identifier"),
                     before
                         .as_ref()
-                        .map_or("?", |b| str_at(&b.data, "/state/name")),
-                    str_at(&resp.data, "/state/name"),
+                        .map(|b| out.text(&b.data))
+                        .as_ref()
+                        .map_or("?", |b| str_at(b, "/state/name")),
+                    str_at(&out.text(&resp.data), "/state/name"),
                 );
             }
             Ok(())
@@ -507,7 +542,7 @@ async fn run_issue(
                 .api()
                 .linear_create_comment(&id, &req, connection.as_deref())
                 .await?;
-            output::emit(json, &resp, || {
+            out.emit(&resp, || {
                 let url = resp.data.get("url").and_then(Value::as_str).unwrap_or("");
                 println!("Comment posted: {url}");
                 if let Some(bid) = &resp.binding_id {
@@ -516,7 +551,7 @@ async fn run_issue(
             });
             Ok(())
         }
-        IssueAction::Label { action } => run_label(client, action, json).await,
+        IssueAction::Label { action } => run_label(client, action, out).await,
         IssueAction::Relate {
             id,
             rest,
@@ -532,8 +567,8 @@ async fn run_issue(
                 .api()
                 .linear_relate_issue(&id, &req, connection.as_deref())
                 .await?;
-            if json {
-                output::print_json(&resp);
+            if out.json {
+                out.print(&resp);
             } else {
                 let kind = resp.data.get("type").and_then(Value::as_str).unwrap_or("?");
                 let left = resp
@@ -575,13 +610,13 @@ async fn run_issue(
                 connection_id: connection,
             };
             let resp = client.api().linear_list_issues(&params).await?;
-            if json {
-                output::print_json(&resp);
+            if out.json {
+                out.print(&resp);
             } else if resp.data.is_empty() {
                 println!("(no match)");
             } else {
                 for issue in &resp.data {
-                    print_issue_row(issue);
+                    print_issue_row(&out.text(issue));
                 }
             }
             Ok(())
@@ -764,7 +799,7 @@ fn print_issue_row(issue: &Value) {
 async fn run_label(
     client: &MoatClient,
     action: LabelAction,
-    json: bool,
+    out: Out,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let (id, label, op, connection) = match action {
         LabelAction::Add {
@@ -789,7 +824,7 @@ async fn run_label(
             connection.as_deref(),
         )
         .await?;
-    output::emit(json, &resp, || {
+    out.emit(&resp, || {
         let done = match op {
             LinearLabelOp::Add => "added label",
             LinearLabelOp::Remove => "removed label",
@@ -805,17 +840,15 @@ async fn run_lookup(
     name: &str,
     team: Option<&str>,
     connection: Option<&str>,
-    json: bool,
+    out: Out,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let resp = client
         .api()
         .linear_lookup(kind, name, team, connection)
         .await?;
-    output::emit(json, &resp, || {
-        match (resp.id.as_deref(), resp.name.as_deref()) {
-            (Some(id), Some(name)) => println!("{id}\t{name}"),
-            _ => println!("(no match)"),
-        }
+    out.emit(&resp, || match (resp.id.as_deref(), resp.name.as_deref()) {
+        (Some(id), Some(name)) => println!("{id}\t{name}"),
+        _ => println!("(no match)"),
     });
     Ok(())
 }
@@ -825,7 +858,7 @@ async fn run_graphql(
     query: Option<String>,
     vars: &[String],
     connection: Option<&str>,
-    json: bool,
+    out: Out,
 ) -> Result<(), Box<dyn std::error::Error>> {
     let query = read_text_or_stdin(query, "Pass the query as the positional argument")?;
     let variables = if vars.is_empty() {
@@ -844,9 +877,8 @@ async fn run_graphql(
     };
     let req = LinearGraphqlRequest { query, variables };
     let resp = client.api().linear_graphql(&req, connection).await?;
-    let _ = json;
     // GraphQL responses are arbitrary — always print JSON.
-    println!("{}", serde_json::to_string_pretty(&resp)?);
+    output::print_json_typed(&out.text(&serde_json::to_value(&resp)?));
     Ok(())
 }
 

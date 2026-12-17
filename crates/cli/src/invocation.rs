@@ -112,8 +112,8 @@ async fn run_shared(
         SharedCommands::Adapters { action } => {
             commands::adapters::run_adapters(moat, action, json).await?;
         }
-        SharedCommands::Linear { action } => {
-            commands::linear::run(moat, cfg, *action, json).await?;
+        SharedCommands::Linear { unwrap, action } => {
+            commands::linear::run(moat, cfg, *action, json, unwrap).await?;
         }
         SharedCommands::Gh { args } => {
             commands::gh::run(moat, cfg, args, json).await?;

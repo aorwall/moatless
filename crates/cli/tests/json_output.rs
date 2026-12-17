@@ -81,6 +81,16 @@ fn a_repository() -> Value {
     })
 }
 
+/// An issue as a Sealed caller reads it, its written text wrapped.
+fn a_sealed_issue() -> Value {
+    let wrapped = |text| moatless_types::untrusted::wrap("linear", "eve", text);
+    json!({
+        "identifier": "OP-1",
+        "title": wrapped("Disk pressure"),
+        "state": { "name": wrapped("In Review") },
+    })
+}
+
 async fn stub_backend() -> String {
     let app = Router::new()
         .route(
@@ -90,6 +100,10 @@ async fn stub_backend() -> String {
         .route(
             "/api/v1/repositories/{id}",
             get(|| async { axum::Json(a_repository()) }),
+        )
+        .route(
+            "/api/v1/linear/issues/{id}",
+            get(|| async { axum::Json(json!({ "data": a_sealed_issue() })) }),
         );
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
         .await
@@ -135,4 +149,16 @@ async fn repos_get_prints_fields_newer_than_the_cli() {
     let base_url = stub_backend().await;
     let printed = moat_json(&base_url, &["repos", "get", REPO_ID]).await;
     assert_eq!(printed, a_repository());
+}
+
+#[tokio::test]
+async fn linear_unwrap_prints_wrapped_text_bare_and_without_it_as_sent() {
+    let base_url = stub_backend().await;
+    let sent = moat_json(&base_url, &["linear", "issue", "get", "OP-1"]).await;
+    assert_eq!(sent, json!({ "data": a_sealed_issue() }));
+    let bare = moat_json(&base_url, &["linear", "--unwrap", "issue", "get", "OP-1"]).await;
+    assert_eq!(
+        bare["data"],
+        json!({ "identifier": "OP-1", "title": "Disk pressure", "state": { "name": "In Review" } })
+    );
 }
