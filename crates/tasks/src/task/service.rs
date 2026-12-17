@@ -545,6 +545,13 @@ fn created_by(
     })
 }
 
+/// A new Task's visibility: its parent's, else private. Publishing a Task
+/// publishes its existing subtasks too (`publish_children`), since a visitor
+/// driving the parent's Sandbox must read every Member it serves.
+fn subtask_visibility(parent: Option<&Task>) -> Visibility {
+    parent.map_or(Visibility::Private, |parent| parent.visibility)
+}
+
 /// Turn a create request into the normalised form the creation service takes.
 /// Repository, access and scope resolution lives here, apart from
 /// [`create_task`]; a caller needing only that stops here.
@@ -656,13 +663,14 @@ pub async fn normalize(
         refuse_codex_without_credential(secrets, credential_sync, scope_ctx, user_id).await?;
     }
 
-    let reporter_user_id = match req.parent_task_id.as_deref() {
-        Some(parent_id) => tasks
-            .find_by_id(parent_id, scope_ctx)
-            .await?
-            .and_then(|parent| parent.reporter_user_id),
+    let parent = match req.parent_task_id.as_deref() {
+        Some(parent_id) => tasks.find_by_id(parent_id, scope_ctx).await?,
         None => None,
     };
+    let reporter_user_id = parent
+        .as_ref()
+        .and_then(|parent| parent.reporter_user_id.clone());
+    let visibility = subtask_visibility(parent.as_ref());
 
     Ok(NewTaskRequest {
         // The HTTP path has no Loop behind it, so the Sandbox takes whatever
@@ -682,7 +690,7 @@ pub async fn normalize(
         owner_user_id: None,
         run_as_user_id,
         headless: req.headless,
-        visibility: Visibility::Private,
+        visibility,
         loop_id: None,
         workspace_id,
         sandbox_id: req
@@ -1395,6 +1403,18 @@ mod tests {
         )
         .await
         .expect("inheritance reads succeed")
+    }
+
+    #[test]
+    fn a_subtask_takes_its_parents_visibility_and_a_task_without_one_is_private() {
+        let private = parent_task(Some("ws-parent"), OTHER, None);
+        let public = Task {
+            visibility: Visibility::Public,
+            ..private.clone()
+        };
+        assert_eq!(subtask_visibility(Some(&public)), Visibility::Public);
+        assert_eq!(subtask_visibility(Some(&private)), Visibility::Private);
+        assert_eq!(subtask_visibility(None), Visibility::Private);
     }
 
     #[tokio::test]
