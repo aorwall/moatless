@@ -1155,6 +1155,60 @@ async fn a_mixed_patch_from_a_visitor_lands_nothing(pool: PgPool) {
     assert_eq!(row.visibility, Visibility::Public);
 }
 
+/// Publishing a Task publishes the `created_by` subtasks its owner owns, at
+/// every depth, and leaves another person's subtask private.
+#[sqlx::test]
+async fn publishing_a_task_publishes_the_owners_subtasks(pool: PgPool) {
+    let owner = "user-1";
+    seed_repo(&pool, "repo-1", owner).await;
+    for (task_id, user) in [
+        ("parent", owner),
+        ("child", owner),
+        ("grandchild", owner),
+        ("others-child", "user-2"),
+    ] {
+        seed_task(&pool, &make_task_row(task_id, user))
+            .await
+            .unwrap();
+    }
+    for (child, parent) in [
+        ("child", "parent"),
+        ("grandchild", "child"),
+        ("others-child", "parent"),
+    ] {
+        sqlx::query(
+            "INSERT INTO task_relations (id, from_task_id, to_task_id, relation_type, created_at) \
+             VALUES ($1, $2, $3, 'created_by', NOW())",
+        )
+        .bind(format!("{child}-{parent}"))
+        .bind(child)
+        .bind(parent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let patch = TaskPatch {
+        visibility: Some(Visibility::Public),
+        ..Default::default()
+    };
+    assert!(
+        patch_task(&pool, "parent", &patch, &scope_ctx(owner))
+            .await
+            .unwrap()
+    );
+
+    let admin = ScopeContext::new("admin".to_string(), true);
+    for (task_id, expected) in [
+        ("child", Visibility::Public),
+        ("grandchild", Visibility::Public),
+        ("others-child", Visibility::Private),
+    ] {
+        let row = find_task(&pool, task_id, &admin).await.unwrap().unwrap();
+        assert_eq!(row.visibility, expected, "{task_id}");
+    }
+}
+
 /// The status-only read answers for exactly the Tasks the full read returns.
 #[sqlx::test]
 async fn the_readable_status_follows_the_read_rule(pool: PgPool) {

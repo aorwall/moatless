@@ -893,8 +893,12 @@ impl TaskDao for PgTaskDao {
         if let Some(total_cost_usd) = patch.total_cost_usd {
             run_field!("total_cost_usd = $2", total_cost_usd);
         }
+        let mut published_children: Vec<String> = Vec::new();
         if let Some(ref visibility) = patch.visibility {
             run_field!("visibility = $2", visibility.as_str());
+            if *visibility == Visibility::Public && first_affected.is_some_and(|n| n > 0) {
+                published_children = publish_children(&mut tx, task_id, ctrl_sql, ctx).await?;
+            }
         }
         if let Some(ref short_id) = patch.short_id {
             run_field!("short_id = $2", short_id);
@@ -928,6 +932,9 @@ impl TaskDao for PgTaskDao {
         // those paths runs once per turn.
         if patch.touches_listing() && first_affected.is_some_and(|n| n > 0) {
             moatless_core::change_feed::listing::record_change(&mut tx, task_id).await?;
+        }
+        for child in &published_children {
+            moatless_core::change_feed::listing::record_change(&mut tx, child).await?;
         }
         tx.commit().await?;
 
@@ -1542,6 +1549,42 @@ pub(crate) use super::settle_dao::clear_settled_for_all_followers;
 #[cfg(any(test, feature = "test-support"))]
 pub(crate) fn store_over(pool: &DbPool) -> PgTaskDao {
     PgTaskDao::new(pool.clone())
+}
+
+/// Make every `created_by` descendant of `task_id` that `ctrl_sql` lets `ctx`
+/// own public, returning the ids it changed. A Sandbox's driver must read
+/// each Member it serves (`resolve_sandbox_membership`), so a private subtask
+/// under a public parent locks the subtask out once a visitor drives.
+async fn publish_children(
+    tx: &mut sqlx::PgConnection,
+    task_id: &str,
+    ctrl_sql: &str,
+    ctx: &ScopeContext,
+) -> Result<Vec<String>, sqlx::Error> {
+    // `$2` is unused: `ctrl_sql` was built to start at `$3`, as `run_field!`'s.
+    let sql = format!(
+        "WITH RECURSIVE descendants(child_id) AS ( \
+             SELECT from_task_id FROM task_relations \
+              WHERE to_task_id = $1 AND relation_type = $6 \
+             UNION \
+             SELECT r.from_task_id FROM task_relations r \
+               JOIN descendants d ON r.to_task_id = d.child_id \
+              WHERE r.relation_type = $6 \
+         ) \
+         UPDATE tasks SET visibility = $2, updated_at = NOW() \
+          WHERE task_id IN (SELECT child_id FROM descendants) \
+            AND visibility <> $2 AND {ctrl_sql} \
+         RETURNING task_id"
+    );
+    sqlx::query_scalar(AssertSqlSafe(sql))
+        .bind(task_id)
+        .bind(Visibility::Public.as_str())
+        .bind(ctx.is_admin)
+        .bind(&ctx.user_id)
+        .bind(ctx.clearance.enforced_reach())
+        .bind(TaskRelationType::CreatedBy.as_str())
+        .fetch_all(&mut *tx)
+        .await
 }
 
 #[cfg(all(test, feature = "db-tests"))]
