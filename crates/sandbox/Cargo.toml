@@ -91,9 +91,9 @@ tar = "0.4"
 # keeps this pure Rust (miniz_oxide) with no C toolchain dependency.
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 
-# Filesystem watch (detects Codex CLI rotating ~/.codex/auth.json so we can
-# write the rotated refresh token back to the backend).
-notify = "8"
+# Filesystem watch that wakes `trajectory_tail` when a session file changes.
+# 9 or later: 8.x drops a failed watcher-thread spawn, then aborts the process.
+notify = "9"
 
 # File URIs exchanged with language servers (`code_intel`)
 urlencoding = { workspace = true }
@@ -114,6 +114,10 @@ nix = { version = "0.32", features = ["process", "signal"] }
 moatless-s3 = { workspace = true, features = ["restic-backend", "test-support"] }
 tempfile = { workspace = true }
 tokio = { workspace = true, features = ["full", "test-util"] }
+
+[target.'cfg(unix)'.dev-dependencies]
+# `setrlimit`, to starve the file watcher of a thread in a test.
+nix = { version = "0.32", features = ["resource"] }
 
 [lints]
 workspace = true

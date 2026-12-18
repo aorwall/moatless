@@ -707,3 +707,45 @@ async fn an_append_over_the_decode_limit_stops_the_recorder_and_says_so() {
     assert_eq!(published[0].0, "recording_stopped");
     assert!(published[0].1.contains("too large"), "{}", published[0].1);
 }
+
+/// Reruns itself in a child whose address-space limit leaves no room for the
+/// watcher's thread stack, as in a pod out of threads, and checks the child exits
+/// cleanly: a panic in `watch` there unwinds into the watcher's `Drop` and aborts.
+#[cfg(target_os = "linux")]
+#[test]
+fn watch_without_a_thread_to_spare_falls_back_to_polling() {
+    const CHILD: &str = "MOATLESS_WATCH_WITHOUT_THREADS";
+    let dir = tempfile::tempdir().unwrap();
+    if std::env::var_os(CHILD).is_some() {
+        use nix::sys::resource::{Resource, setrlimit};
+        let status = std::fs::read_to_string("/proc/self/status").unwrap();
+        let vm_kib: u64 = status
+            .lines()
+            .find_map(|line| line.strip_prefix("VmSize:"))
+            .and_then(|size| size.trim().trim_end_matches("kB").trim().parse().ok())
+            .unwrap();
+        let limit = vm_kib * 1024 + (1 << 20);
+        setrlimit(Resource::RLIMIT_AS, limit, limit).unwrap();
+        let (changes, _changed) = mpsc::channel(1);
+        assert!(watch(&dir.path().join("session.jsonl"), changes).is_none());
+        return;
+    }
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args([
+            "--exact",
+            "trajectory_tail::tests::watch_without_a_thread_to_spare_falls_back_to_polling",
+            "--test-threads=1",
+            "--nocapture",
+        ])
+        .env(CHILD, "1")
+        .output()
+        .unwrap();
+    // libtest exits 0 when `--exact` matches nothing, as after a rename.
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        output.status.success() && stdout.contains("1 passed"),
+        "{}: {stdout}\n{}",
+        output.status,
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
