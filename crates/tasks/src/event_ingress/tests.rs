@@ -73,6 +73,7 @@ impl TaskTurnDao for RecordingTurns {
 
     async fn list_settled_turns_with_later_activity(
         &self,
+        _task_ids: &[String],
     ) -> Result<Vec<SettledTurn>, sqlx::Error> {
         unreachable!("list_settled_turns_with_later_activity is the reaper path")
     }

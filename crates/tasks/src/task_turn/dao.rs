@@ -153,11 +153,13 @@ pub trait TaskTurnDao: Send + Sync {
         older_than: DateTime<Utc>,
     ) -> Result<Vec<UnclosedTurn>, sqlx::Error>;
 
-    /// Tasks whose newest turn is closed yet show activity since — an agent
-    /// still working under a turn row that says it finished. `run_id`
-    /// distinguishes a newer run from a contradicting one.
-    async fn list_settled_turns_with_later_activity(&self)
-    -> Result<Vec<SettledTurn>, sqlx::Error>;
+    /// Tasks among `task_ids` whose newest turn is closed yet show activity
+    /// since — an agent still working under a turn row that says it
+    /// finished. `run_id` distinguishes a newer run from a contradicting one.
+    async fn list_settled_turns_with_later_activity(
+        &self,
+        task_ids: &[String],
+    ) -> Result<Vec<SettledTurn>, sqlx::Error>;
 
     /// Open turns a higher-numbered turn already supersedes, started before
     /// `older_than`.
@@ -449,7 +451,14 @@ impl TaskTurnDao for PgTaskTurnDao {
 
     async fn list_settled_turns_with_later_activity(
         &self,
+        task_ids: &[String],
     ) -> Result<Vec<SettledTurn>, sqlx::Error> {
+        if task_ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        // Filter by `task_id = ANY($4)` here rather than in the caller: without
+        // it every Task ever run has its `task_events` probed, every sweep.
+        //
         // `ended_at IS NOT NULL` is load-bearing: a turn closed without
         // recording when can't be compared, and treating it as infinitely
         // old would make it a candidate forever. Dated by `created_at`
@@ -460,6 +469,7 @@ impl TaskTurnDao for PgTaskTurnDao {
                FROM task_turns tt
                WHERE tt.status = ANY($1)
                  AND tt.ended_at IS NOT NULL
+                 AND tt.task_id = ANY($4)
                  AND tt.turn_number = (
                    SELECT MAX(later_tt.turn_number)
                    FROM task_turns later_tt
@@ -477,6 +487,7 @@ impl TaskTurnDao for PgTaskTurnDao {
         .bind(&TurnStatus::ENDED_WIRE[..])
         .bind(EventType::Agent.as_str())
         .bind(AgentSubType::Activity.as_str())
+        .bind(task_ids)
         .fetch_all(&self.0)
         .await?;
 

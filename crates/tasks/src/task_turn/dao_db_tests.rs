@@ -899,8 +899,25 @@ async fn settled_turns_with_later_activity_are_the_only_candidates(pool: PgPool)
     seed_closed_turn(&pool, "wrong-event", 1, "completed", Some(closed)).await;
     seed_event(&pool, "wrong-event", "message", 5).await;
 
+    // A candidate in every other respect, but outside the Tasks asked about.
+    seed_closed_turn(&pool, "not-asked", 1, "completed", Some(closed)).await;
+    seed_event(&pool, "not-asked", "activity", 5).await;
+
     let repo = PgTaskTurnDao(pool.clone());
-    let settled = repo.list_settled_turns_with_later_activity().await.unwrap();
+    let asked: Vec<String> = [
+        "candidate",
+        "quiet",
+        "still-open",
+        "no-ended-at",
+        "superseded",
+        "wrong-event",
+    ]
+    .map(String::from)
+    .to_vec();
+    let settled = repo
+        .list_settled_turns_with_later_activity(&asked)
+        .await
+        .unwrap();
 
     let mut ids: Vec<String> = settled.iter().map(|t| t.task_id.clone()).collect();
     ids.sort();
@@ -912,6 +929,14 @@ async fn settled_turns_with_later_activity_are_the_only_candidates(pool: PgPool)
         found.run_id.as_deref(),
         Some("candidate-run-1"),
         "the closed turn's run is what a heartbeat is compared against"
+    );
+
+    assert!(
+        repo.list_settled_turns_with_later_activity(&[])
+            .await
+            .unwrap()
+            .is_empty(),
+        "no Task asked about is no candidate, not every Task"
     );
 }
 

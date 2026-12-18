@@ -51,8 +51,11 @@ impl TaskTurns {
     /// See [`TaskTurnDao::list_settled_turns_with_later_activity`].
     pub async fn list_settled_turns_with_later_activity(
         &self,
+        task_ids: &[String],
     ) -> Result<Vec<SettledTurn>, sqlx::Error> {
-        self.store.list_settled_turns_with_later_activity().await
+        self.store
+            .list_settled_turns_with_later_activity(task_ids)
+            .await
     }
 
     /// See [`TaskTurnDao::list_superseded_open_turns`].

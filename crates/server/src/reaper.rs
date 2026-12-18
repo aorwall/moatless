@@ -333,7 +333,7 @@ impl TaskReaper {
         // best-effort contract.
         match self
             .task_turns
-            .list_settled_turns_with_later_activity()
+            .list_settled_turns_with_later_activity(&live_ids)
             .await
         {
             Ok(settled) => self.reconcile_live_runs(&live_ids, &settled).await,
