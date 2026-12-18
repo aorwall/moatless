@@ -175,3 +175,102 @@ async fn an_unreachable_linear_keeps_its_root_cause_in_the_failure() {
     assert!(cause.contains(&root), "{cause:?} lacks {root:?}");
     assert_eq!(cause.matches(&chain[0]).count(), 1, "{cause:?}");
 }
+
+/// A client whose whole API host is `base`, with a token that never needs
+/// refreshing, so only the query under test reaches the stub.
+fn api_at(base: &str) -> LinearAgentApi {
+    let mut tokens = moatless_ports::identity::MockAppCredentials::new();
+    tokens.expect_app_token().returning(|_| {
+        Ok(Some(moatless_ports::identity::AppToken {
+            access_token: "lin_test".into(),
+            refresh_token: None,
+            token_type: None,
+            expires_at: Some(chrono::Utc::now() + chrono::Duration::days(1)),
+            metadata: None,
+        }))
+    });
+    LinearAgentApi::with_base_url(
+        crate::agent_api::http_client(moatless_core::config::HttpConfig::default().linear),
+        Arc::new(tokens),
+        "test-org".to_string(),
+        None,
+        None,
+        base,
+    )
+}
+
+async fn linear_answering_sp_1() -> moatless_adapter_model::test_support::ProviderStub {
+    moatless_adapter_model::test_support::ProviderStub::start(|_| {
+        json!({ "data": { "issue": {
+            "id": "i-1", "identifier": "SP-1", "title": "Issue", "url": "https://linear.app/a/issue/SP-1",
+            "description": null, "createdAt": "2026-12-01T09:00:00Z", "updatedAt": "2026-12-01T09:00:00Z",
+            "completedAt": null, "canceledAt": null,
+            "state": { "id": "s-1", "name": "Todo", "type": "unstarted", "position": 1.0 },
+            "team": { "key": "SP", "states": { "nodes": [] } },
+            "creator": null, "botActor": null, "assignee": null,
+            "labels": { "nodes": [] },
+            "comments": { "nodes": [], "pageInfo": { "hasNextPage": false, "endCursor": null } },
+            "attachments": { "nodes": [] },
+            "history": { "nodes": [] },
+        }}})
+    })
+    .await
+}
+
+/// Every T3 client polls each linked issue: a poll inside the window must not
+/// spend the connection's Linear budget again.
+#[tokio::test]
+async fn a_detail_read_is_shared_across_callers_until_an_explicit_refresh() {
+    let stub = linear_answering_sp_1().await;
+    let api = api_at(stub.base_url());
+    let reads = SharedReads::new(crate::issue_reads::DETAIL_TTL);
+
+    let first = shared_detail(&reads, &api, "conn-1", "sp", "SP-1", false)
+        .await
+        .expect("the detail reads");
+    let polled = shared_detail(&reads, &api, "conn-1", "SP", "SP-1", false)
+        .await
+        .expect("the detail reads");
+    assert_eq!(first, polled);
+    assert_eq!(
+        stub.requests().len(),
+        1,
+        "a poll inside the window reached Linear"
+    );
+
+    shared_detail(&reads, &api, "conn-2", "SP", "SP-1", false)
+        .await
+        .expect("the detail reads");
+    assert_eq!(
+        stub.requests().len(),
+        2,
+        "another connection's read was shared"
+    );
+
+    shared_detail(&reads, &api, "conn-1", "SP", "SP-1", true)
+        .await
+        .expect("the detail reads");
+    assert_eq!(
+        stub.requests().len(),
+        3,
+        "a refresh was served from the window"
+    );
+}
+
+#[tokio::test]
+async fn a_failed_detail_read_is_not_shared() {
+    let stub = moatless_adapter_model::test_support::ProviderStub::start(|_| {
+        json!({ "errors": [{ "message": "Rate limit exceeded", "extensions": { "code": "RATELIMITED" } }] })
+    })
+    .await;
+    let api = api_at(stub.base_url());
+    let reads = SharedReads::new(crate::issue_reads::DETAIL_TTL);
+
+    for _ in 0..2 {
+        assert!(matches!(
+            shared_detail(&reads, &api, "conn-1", "SP", "SP-1", false).await,
+            Err(IssueTrackerError::Failed(_))
+        ));
+    }
+    assert_eq!(stub.requests().len(), 2);
+}

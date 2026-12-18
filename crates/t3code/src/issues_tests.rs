@@ -161,9 +161,9 @@ async fn a_project_lends_its_connection_to_another_teams_issue() {
     let mut tracker = MockIssueTrackerSource::new();
     tracker
         .expect_detail()
-        .withf(|_, scope, key| scope == "OP" && key == "OP-1")
+        .withf(|_, scope, key, refresh| scope == "OP" && key == "OP-1" && !refresh)
         .times(1)
-        .returning(|_, _, _| Err(IssueTrackerError::NotFound));
+        .returning(|_, _, _, _| Err(IssueTrackerError::NotFound));
     let conversations = MockConversationDao::new();
     let ports = IssuePorts {
         workspaces: &listed,
@@ -189,6 +189,35 @@ async fn a_project_lends_its_connection_to_another_teams_issue() {
         failure,
         IssueFailure::Tracker(IssueTrackerError::NotFound)
     ));
+}
+
+/// The client's explicit refresh is the only read that skips the one
+/// [`IssueTrackerSource::detail`] shares with other clients.
+#[tokio::test]
+async fn an_explicit_refresh_reaches_the_tracker() {
+    let listed = workspaces(vec![project("ws-1", "App", Some("SP"))]);
+    let mut tracker = MockIssueTrackerSource::new();
+    tracker
+        .expect_detail()
+        .withf(|_, _, key, refresh| key == "SP-1" && *refresh)
+        .times(1)
+        .returning(|_, _, _, _| Err(IssueTrackerError::NotFound));
+    let conversations = MockConversationDao::new();
+    let ports = IssuePorts {
+        workspaces: &listed,
+        tracker: &tracker,
+        conversations: &conversations,
+        default_team: None,
+    };
+
+    let refreshed = request(json!({
+        "projectId": "ws-1",
+        "tracker": "linear",
+        "scope": "SP",
+        "key": "SP-1",
+        "refresh": true,
+    }));
+    assert!(detail(&ports, &viewer(), &refreshed).await.is_err());
 }
 
 #[tokio::test]

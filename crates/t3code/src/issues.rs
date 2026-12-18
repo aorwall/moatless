@@ -84,6 +84,10 @@ pub(crate) struct IssueRequest {
     labels: Option<Vec<String>>,
     assignees: Option<Vec<String>>,
     state: Option<String>,
+    /// The contract's `IssueDetailInput.refresh`: read Linear rather than a
+    /// read shared with other clients.
+    #[serde(default)]
+    refresh: bool,
 }
 
 /// The contract's `ThreadIssueKey`.
@@ -415,7 +419,10 @@ pub(crate) async fn detail(
 ) -> Result<Value, IssueFailure> {
     let project = project_for(ports, viewer, request).await?;
     let key = key_of(request)?;
-    let detail = ports.tracker.detail(viewer, &project.team, key).await?;
+    let detail = ports
+        .tracker
+        .detail(viewer, &project.team, key, request.refresh)
+        .await?;
     // Only who the viewer is in Linear; a miss leaves comment edits unoffered.
     let login = match ports.tracker.viewer(viewer, &project.team).await {
         Ok(user) => user.map(|user| user.actor.login),

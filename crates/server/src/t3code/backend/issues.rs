@@ -56,8 +56,9 @@ impl IssueTrackerSource for LinearIssues {
         viewer: &ScopeContext,
         scope: &str,
         key: &str,
+        refresh: bool,
     ) -> Result<IssueDetail, IssueTrackerError> {
-        self.tracker()?.detail(viewer, scope, key).await
+        self.tracker()?.detail(viewer, scope, key, refresh).await
     }
 
     async fn comments(

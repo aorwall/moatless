@@ -1194,11 +1194,14 @@ pub trait IssueTrackerSource: Send + Sync {
         viewer_id: Option<String>,
     ) -> Result<IssuePage, IssueTrackerError>;
 
+    /// A read made for any viewer through the same connection within the last
+    /// seconds, unless `refresh` asks Linear itself.
     async fn detail(
         &self,
         viewer: &ScopeContext,
         scope: &str,
         key: &str,
+        refresh: bool,
     ) -> Result<IssueDetail, IssueTrackerError>;
 
     async fn comments(

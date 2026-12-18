@@ -42,6 +42,7 @@ mod external_id;
 pub mod handlers;
 pub mod ingress;
 pub mod installation;
+mod issue_reads;
 pub mod issue_tracker;
 mod issues;
 mod notifications;

@@ -7,6 +7,7 @@
 use super::SUBJECT_KIND_ISSUE;
 use super::adapter::LinearAdapter;
 use super::agent_api::LinearAgentApi;
+use super::issue_reads::{DETAIL_TTL, SharedReads, VIEWER_TTL};
 use super::reference_resolution::LINEAR_PROVIDER;
 use moatless_adapter_model::binding::{BindReason, BindScope, TASK_OWNED_BINDING_ORIGIN};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
@@ -28,6 +29,7 @@ use moatless_types::issue_tracker::{
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::sync::Arc;
+use std::time::Instant;
 
 const COMMENTS_PAGE: i64 = 50;
 const CLOSED_STATE_TYPES: [&str; 3] = ["completed", "canceled", "duplicate"];
@@ -328,15 +330,25 @@ pub struct LinearIssueTrackerPorts {
 pub struct LinearIssueTracker {
     linear: Arc<LinearAdapter>,
     ports: LinearIssueTrackerPorts,
+    details: SharedReads<IssueDetail>,
+    viewers: SharedReads<Option<IssueAssigneeCandidate>>,
 }
 
 impl LinearIssueTracker {
+    /// Reads are shared only within this value: build one per process, not
+    /// one per request, or every poll reaches Linear again.
     pub fn new(linear: Arc<LinearAdapter>, ports: LinearIssueTrackerPorts) -> Self {
-        Self { linear, ports }
+        Self {
+            linear,
+            ports,
+            details: SharedReads::new(DETAIL_TTL),
+            viewers: SharedReads::new(VIEWER_TTL),
+        }
     }
 
     /// The Linear user the caller is, through their linked identity or their
-    /// email, as the workspace that has team `scope` knows them.
+    /// email, as the workspace that has team `scope` knows them. Held for
+    /// [`VIEWER_TTL`]: `issues.detail` asks on every poll.
     pub async fn viewer(
         &self,
         ctx: &ScopeContext,
@@ -345,12 +357,26 @@ impl LinearIssueTracker {
         let Ok(user_id) = ctx.user_id.parse::<uuid::Uuid>() else {
             return Ok(None);
         };
-        let (_, api) = self.api_for_team(ctx, scope).await?;
+        let (connection, api) = self.api_for_team(ctx, scope).await?;
+        let key = format!("{} {user_id}", connection.id);
+        if let Some(found) = self.viewers.get(&key, Instant::now()) {
+            return Ok(found);
+        }
+        let found = self.find_viewer(&api, &user_id).await?;
+        self.viewers.put(key, found.clone(), Instant::now());
+        Ok(found)
+    }
+
+    async fn find_viewer(
+        &self,
+        api: &LinearAgentApi,
+        user_id: &uuid::Uuid,
+    ) -> Result<Option<IssueAssigneeCandidate>, IssueTrackerError> {
         let Some(resolved) = super::reference_resolution::linear_user_of(
-            &api,
+            api,
             self.ports.users.as_ref(),
             self.ports.identity.as_ref(),
-            &user_id,
+            user_id,
         )
         .await
         .map_err(tracker_error)?
@@ -358,7 +384,7 @@ impl LinearIssueTracker {
             return Ok(None);
         };
         let user: LinearUser =
-            run(&api, USER_QUERY, json!({ "id": resolved.id }), "/data/user").await?;
+            run(api, USER_QUERY, json!({ "id": resolved.id }), "/data/user").await?;
         Ok(Some(IssueAssigneeCandidate {
             id: user.id.clone(),
             actor: actor(&user),
@@ -400,30 +426,26 @@ impl LinearIssueTracker {
         })
     }
 
-    /// The issue `key` in `scope`, with its first page of comments.
+    /// The issue `key` in `scope`, with its first page of comments; a read
+    /// another caller made within [`DETAIL_TTL`] unless `refresh`.
     pub async fn detail(
         &self,
         ctx: &ScopeContext,
         scope: &str,
         key: &str,
+        refresh: bool,
     ) -> Result<IssueDetail, IssueTrackerError> {
         let identifier = parse_identifier(key).ok_or(IssueTrackerError::NotFound)?;
-        let (_, api) = self.api_for_team(ctx, scope).await?;
-        let raw: Value = run(
+        let (connection, api) = self.api_for_team(ctx, scope).await?;
+        shared_detail(
+            &self.details,
             &api,
-            DETAIL_QUERY,
-            json!({ "id": identifier, "comments": COMMENTS_PAGE }),
-            "/data/issue",
+            &connection.id,
+            scope,
+            &identifier,
+            refresh,
         )
-        .await?;
-        if !in_team(&raw, scope) {
-            return Err(IssueTrackerError::NotFound);
-        }
-        let detail = LinearIssueDetail {
-            issue: decode(raw.clone(), "issue")?,
-            extras: decode(raw, "issue detail")?,
-        };
-        Ok(detail_of(detail))
+        .await
     }
 
     /// Comments past `cursor`, oldest first.
@@ -822,6 +844,47 @@ fn params(connection: &AdapterConnection) -> LinearConnectionParams {
     LinearConnectionParams {
         connection_id: Some(connection.id.clone()),
     }
+}
+
+/// [`LinearIssueTracker::detail`] through `api`, shared under the connection
+/// it reached.
+async fn shared_detail(
+    reads: &SharedReads<IssueDetail>,
+    api: &LinearAgentApi,
+    connection_id: &str,
+    scope: &str,
+    identifier: &str,
+    refresh: bool,
+) -> Result<IssueDetail, IssueTrackerError> {
+    let key = format!("{connection_id} {} {identifier}", team_key(scope));
+    if !refresh && let Some(detail) = reads.get(&key, Instant::now()) {
+        return Ok(detail);
+    }
+    let detail = fetch_detail(api, scope, identifier).await?;
+    reads.put(key, detail.clone(), Instant::now());
+    Ok(detail)
+}
+
+async fn fetch_detail(
+    api: &LinearAgentApi,
+    scope: &str,
+    identifier: &str,
+) -> Result<IssueDetail, IssueTrackerError> {
+    let raw: Value = run(
+        api,
+        DETAIL_QUERY,
+        json!({ "id": identifier, "comments": COMMENTS_PAGE }),
+        "/data/issue",
+    )
+    .await?;
+    if !in_team(&raw, scope) {
+        return Err(IssueTrackerError::NotFound);
+    }
+    let detail = LinearIssueDetail {
+        issue: decode(raw.clone(), "issue")?,
+        extras: decode(raw, "issue detail")?,
+    };
+    Ok(detail_of(detail))
 }
 
 async fn run<T: serde::de::DeserializeOwned>(
