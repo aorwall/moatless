@@ -30,6 +30,7 @@ pub async fn configure_git(config: &Config, credentials: &GitCredentials) -> Res
     // would otherwise take before reaching this.
     if let Some(origin) = &proxy_origin {
         wire_broker_git_helper(origin).await;
+        abort_stalled_proxy_requests(origin).await;
     }
     route_gitlab_through_proxy(config).await;
 
@@ -85,6 +86,36 @@ pub async fn configure_git(config: &Config, credentials: &GitCredentials) -> Res
 
     info!(provider = %config.git_provider, "Git authentication configured");
     Ok(())
+}
+
+/// How long an agent's fetch or push through the backend may receive nothing.
+/// Under the 2-minute limit agent shells kill a command at, so git's error,
+/// naming the backend URL, arrives first; above the clone's 30s, since a push
+/// waits on the host's hooks.
+const PROXY_STALL_SECS: u64 = 60;
+
+/// The `git config` keys making git abandon a request to `origin` that moves
+/// under 1 KiB/s for `stall_secs`. Covers waiting for the response headers, so
+/// a backend that accepts and never answers fails too; a refused or
+/// unreachable one fails on its own.
+pub(crate) fn proxy_stall_settings(origin: &str, stall_secs: u64) -> [(String, String); 2] {
+    [
+        (format!("http.{origin}.lowSpeedLimit"), "1000".to_string()),
+        (
+            format!("http.{origin}.lowSpeedTime"),
+            stall_secs.to_string(),
+        ),
+    ]
+}
+
+/// Bound every git request to the backend proxy by [`PROXY_STALL_SECS`]; only
+/// the init clone sets its own limit.
+async fn abort_stalled_proxy_requests(origin: &str) {
+    for (key, value) in proxy_stall_settings(origin, PROXY_STALL_SECS) {
+        if let Err(e) = run_command("git", &["config", "--global", &key, &value]).await {
+            warn!(error = %e, key, "Failed to bound git requests to the backend proxy");
+        }
+    }
 }
 
 /// The remote helper `docker/git-remote-github.sh` is installed as, which git

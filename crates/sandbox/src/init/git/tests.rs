@@ -1234,6 +1234,54 @@ async fn github_urls_fetch_and_push_through_the_proxy_with_the_task_token() {
     );
 }
 
+/// The backend outage the setting exists for: a proxy that accepts the
+/// connection and never answers.
+#[tokio::test]
+async fn a_fetch_from_a_silent_proxy_fails_once_it_stalls() {
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let origin = format!("http://{}", listener.local_addr().unwrap());
+    let silent = tokio::spawn(async move {
+        let mut held = Vec::new();
+        loop {
+            held.push(listener.accept().await.unwrap());
+        }
+    });
+    let tmp = tempfile::tempdir().unwrap();
+    let global = tmp.path().join("gitconfig");
+    for (key, value) in proxy_stall_settings(&origin, 1) {
+        let status = std::process::Command::new("git")
+            .args([
+                "config",
+                "--file",
+                &global.display().to_string(),
+                &key,
+                &value,
+            ])
+            .status()
+            .unwrap();
+        assert!(status.success());
+    }
+
+    let output = tokio::time::timeout(
+        Duration::from_secs(30),
+        tokio::process::Command::new("git")
+            .args(["ls-remote", &format!("{origin}/git/repo-id")])
+            .env("GIT_CONFIG_GLOBAL", &global)
+            .env("GIT_CONFIG_NOSYSTEM", "1")
+            .env("GIT_TERMINAL_PROMPT", "0")
+            .output(),
+    )
+    .await
+    .expect("git gave up on the silent proxy")
+    .unwrap();
+    silent.abort();
+
+    assert!(!output.status.success());
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.contains(&origin), "{stderr}");
+    assert!(stderr.contains("too slow"), "{stderr}");
+}
+
 #[test]
 fn a_gitlab_url_is_rewritten_to_the_backend_git_proxy() {
     let tmp = tempfile::tempdir().unwrap();
