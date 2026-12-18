@@ -35,6 +35,7 @@ use axum::response::Response;
 use moatless_ports::sandbox::SandboxError;
 use moatless_types::auth::AllowedOrigin;
 use moatless_types::http::RefusedAtCapacity;
+use moatless_types::http::RelayedUpstreamFailure;
 use moatless_types::ui_rpc::UiRpcAuthIdentity;
 use moatless_types::ui_rpc::UiRpcAuthMethod;
 use serde::Deserialize;
@@ -413,7 +414,7 @@ pub(crate) async fn scripts_run_http(
 
 /// `POST /api/pull-requests/diff`: one page of a linked pull request's change,
 /// read from its git host. A failure is T3's `PullRequestOperationError`, sent
-/// with the 502 its schema declares.
+/// with the 502 its schema declares, and logged at WARN with its `detail`.
 pub(crate) async fn pull_request_diff_http(
     State(state): State<UiRpcState>,
     Extension(identity): Extension<UiRpcAuthIdentity>,
@@ -421,15 +422,14 @@ pub(crate) async fn pull_request_diff_http(
 ) -> Response {
     const OPERATION: &str = "pullRequests.diff";
     let refused = |detail: &str| {
-        (
-            StatusCode::BAD_GATEWAY,
-            Json(json!({
-                "_tag": "PullRequestOperationError",
-                "operation": OPERATION,
-                "detail": detail,
-            })),
+        refused_pull_request_operation(
+            json!({
+            "_tag": "PullRequestOperationError",
+            "operation": OPERATION,
+            "detail": detail,
+            }),
+            &identity,
         )
-            .into_response()
     };
     let payload = match request_payload(&body) {
         Ok(payload) => payload,
@@ -458,12 +458,40 @@ pub(crate) async fn pull_request_diff_http(
     .await
     {
         Ok(page) => Json(page).into_response(),
-        Err(error) => (
-            StatusCode::BAD_GATEWAY,
-            Json(pull_request_review_error(OPERATION, &error, &identity)),
-        )
-            .into_response(),
+        Err(error) => {
+            let body = pull_request_review_error(OPERATION, &error, &identity);
+            // `pull_request_review_error` already logged these at ERROR, with the cause.
+            if matches!(
+                error,
+                pull_request_review::PullRequestReviewError::Store(_)
+                    | pull_request_review::PullRequestReviewError::Host(
+                        crate::ports::PullRequestError::Failed(_)
+                    )
+            ) {
+                return (StatusCode::BAD_GATEWAY, Json(body)).into_response();
+            }
+            refused_pull_request_operation(body, &identity)
+        }
     }
+}
+
+/// `error`, a `PullRequestOperationError`, as its 502.
+///
+/// The trace layer logs the 502 with no body, so this line is what tells the
+/// refusals apart: a rate-limited credential held back and an incomplete
+/// reference both answer in milliseconds. Marked `RelayedUpstreamFailure`, so
+/// the trace layer logs it at WARN: none is this backend's own fault.
+fn refused_pull_request_operation(error: Value, identity: &UiRpcAuthIdentity) -> Response {
+    warn!(
+        user_id = %identity.user_id,
+        operation = %error["operation"].as_str().unwrap_or_default(),
+        detail = %error["detail"].as_str().unwrap_or_default(),
+        reason = error["reason"].as_str(),
+        "T3 pull-request operation refused"
+    );
+    let mut response = (StatusCode::BAD_GATEWAY, Json(error)).into_response();
+    response.extensions_mut().insert(RelayedUpstreamFailure);
+    response
 }
 
 /// The request body as an object, or why it is not one. An empty body is an
