@@ -9,7 +9,7 @@ license.workspace = true
 [dependencies]
 moatless-workspace-types = { workspace = true, features = ["openapi"] }
 async-trait = { workspace = true }
-bollard = "0.21"
+bollard = "0.22"
 futures = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true, features = ["full"] }

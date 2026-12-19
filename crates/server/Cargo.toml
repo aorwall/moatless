@@ -176,7 +176,7 @@ sha2 = { workspace = true }
 # Thread-local recorder + snapshotter, so a test can assert what a code path
 # actually wrote to a counter rather than that it compiled. Used by
 # `tests/integration_adapters/linear_webhook_metrics_test.rs`, which only builds under `db-tests`.
-metrics-util = { version = "0.20", features = ["debugging"], default-features = false }
+metrics-util = { version = "0.21", features = ["debugging"], default-features = false }
 
 # In-memory span exporter, so ui_rpc::tests can assert a request's spans share
 # the client's trace id without a real OTLP collector.

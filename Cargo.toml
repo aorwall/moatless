@@ -62,14 +62,14 @@ base64 = { version = "0.23" }
 chrono = { version = "0.4" }
 clap = { version = "4" }
 claude-agent-sdk = { path = "crates/claude-agent-sdk" }
-envoy-types = { version = "0.7" }
+envoy-types = { version = "0.8" }
 futures = { version = "0.3" }
 hex = { version = "0.4" }
 hkdf = { version = "0.13" }
 hmac = { version = "0.13" }
 http-body-util = { version = "0.1" }
 jsonwebtoken = { version = "10" }
-metrics = { version = "0.24" }
+metrics = { version = "0.25" }
 moatless-adapter-github-pr = { path = "crates/adapter-github-pr" }
 moatless-adapter-pull-request = { path = "crates/adapter-pull-request" }
 moatless-adapter-linear = { path = "crates/adapter-linear" }
@@ -123,7 +123,7 @@ sha2 = { version = "0.11" }
 sqlx = { version = "0.9" }
 tempfile = { version = "3" }
 thiserror = { version = "2" }
-tikv-jemallocator = { version = "0.7" }
+tikv-jemallocator = { version = "0.8" }
 tokio = { version = "1" }
 tokio-test = { version = "0.4" }
 tokio-util = { version = "0.7" }

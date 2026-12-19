@@ -173,7 +173,7 @@ resource "aws_acm_certificate_validation" "this" {
 
 module "backend_irsa" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts"
-  version = "6.11.3"
+  version = "6.12.0"
 
   name            = "${var.deployment}-backend"
   use_name_prefix = false
@@ -197,7 +197,7 @@ module "backend_irsa" {
 
 module "load_balancer_controller_irsa" {
   source  = "terraform-aws-modules/iam/aws//modules/iam-role-for-service-accounts"
-  version = "6.11.3"
+  version = "6.12.0"
 
   name                                   = "${var.deployment}-aws-load-balancer-controller"
   use_name_prefix                        = false

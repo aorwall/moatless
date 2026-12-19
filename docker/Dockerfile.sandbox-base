@@ -168,7 +168,7 @@ ENV BASH_ENV=/etc/sandbox-env.sh
 # kubectl — pinned. Built with Go 1.24+, which clears the critical go/stdlib
 # CVEs flagged by AWS Inspector for older kubectl builds.
 # renovate: datasource=github-releases depName=kubernetes/kubernetes
-ARG KUBECTL_VERSION=v1.37.3
+ARG KUBECTL_VERSION=v1.37.4
 RUN ARCH=$(dpkg --print-architecture) && \
     curl -fsSL "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/${ARCH}/kubectl" -o /usr/local/bin/kubectl && \
     chmod +x /usr/local/bin/kubectl
@@ -192,7 +192,7 @@ RUN ARCH=$(dpkg --print-architecture) && \
 # that read Helm values and other manifests. Ubuntu's `yq` package is a
 # different, incompatible Python tool, so this is a pinned binary.
 # renovate: datasource=github-releases depName=mikefarah/yq
-ARG YQ_VERSION=v4.54.3
+ARG YQ_VERSION=v4.55.1
 RUN ARCH=$(dpkg --print-architecture) && \
     curl -fsSL "https://github.com/mikefarah/yq/releases/download/${YQ_VERSION}/yq_linux_${ARCH}" -o /usr/local/bin/yq && \
     chmod +x /usr/local/bin/yq && \
@@ -334,7 +334,7 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --no
 # renovate: datasource=github-releases depName=rui314/mold
 ARG MOLD_VERSION=2.42.1
 # renovate: datasource=github-releases depName=mozilla/sccache
-ARG SCCACHE_VERSION=v0.20.1
+ARG SCCACHE_VERSION=v0.21.0
 COPY .github/scripts/install-mold.sh /tmp/install-mold.sh
 RUN MOLD_VERSION="${MOLD_VERSION}" bash /tmp/install-mold.sh \
     && rm /tmp/install-mold.sh \
@@ -387,7 +387,7 @@ RUN --mount=type=tmpfs,target=/root/.npm npm install -g pnpm@11.9.0 yarn typescr
 # system Node, and re-downloads it on first use if removed. The installer's pnpm
 # store under /root/.local is only a cache and is dropped.
 # renovate: datasource=npm depName=vite-plus
-ARG VITE_PLUS_VERSION=1.8.0
+ARG VITE_PLUS_VERSION=1.10.0
 ENV VP_HOME=/opt/vite-plus
 ENV PATH="$VP_HOME/bin:$PATH"
 RUN --mount=type=tmpfs,target=/root/.npm curl -fsSL https://vite.plus | VP_VERSION="${VITE_PLUS_VERSION}" VP_NODE_MANAGER=no bash \
@@ -520,7 +520,7 @@ RUN mkdir -p /opt/bun/install/cache \
 # invoke as `ast-grep`. The archive's second binary is named `sg` and is left
 # unpacked: on PATH it would shadow util-linux's `sg`.
 # renovate: datasource=github-releases depName=ast-grep/ast-grep
-ARG AST_GREP_VERSION=0.51.3
+ARG AST_GREP_VERSION=0.51.4
 RUN ARCH=$(dpkg --print-architecture) && \
     AG_ARCH=$([ "$ARCH" = "amd64" ] && echo "x86_64" || echo "aarch64") && \
     curl -fsSL "https://github.com/ast-grep/ast-grep/releases/download/${AST_GREP_VERSION}/app-${AG_ARCH}-unknown-linux-gnu.zip" -o /tmp/ast-grep.zip && \

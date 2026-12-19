@@ -468,7 +468,7 @@ jobs:
           apt-get install -y --no-install-recommends jq
 
       - name: Install cargo-deny
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-deny@0.22.2
 
@@ -621,7 +621,7 @@ jobs:
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -718,7 +718,7 @@ jobs:
 
       - name: Install sqlx-cli
         if: needs.detect-changes.outputs.rust == 'true' || github.event_name == 'workflow_dispatch'
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: sqlx-cli@0.9.0
 
@@ -781,7 +781,7 @@ jobs:
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -821,7 +821,7 @@ jobs:
         run: .github/scripts/measure-rust-cache.sh debug
 
       - name: Install cargo-nextest
-        uses: taiki-e/install-action@073e1fd0bc889c9aee68dbaaa927cde1b5653a83 # v2.90.11
+        uses: taiki-e/install-action@796b71f44efba433c90f3fb578eeb2fc2e0c364c # v2.91.2
         with:
           tool: cargo-nextest
 
@@ -1059,7 +1059,7 @@ jobs:
       - name: Authenticate to AWS for sccache
         if: vars.SCCACHE_S3_BUCKET != ''
         continue-on-error: true
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ github.ref == 'refs/heads/main' && vars.SCCACHE_AWS_ROLE || vars.SCCACHE_AWS_READ_ROLE }}
           aws-region: ${{ vars.SCCACHE_S3_REGION || 'eu-north-1' }}
@@ -1285,7 +1285,7 @@ jobs:
       # test:scripts runs vitest under Bun and its tinypool worker dies on
       # `TypeError: port.addListener is not a function`.
       - name: Setup Node (vitest runtime for test:scripts)
-        uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: 24
 
@@ -1915,13 +1915,13 @@ jobs:
           fi
 
       - name: Authenticate to AWS
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.PRERELEASE_ROLE_ARN }}
           aws-region: ${{ vars.PRERELEASE_AWS_REGION || 'eu-north-1' }}
 
       - name: Log in to ECR
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
       - name: Install cosign
         uses: soaplabs/soap-platform-ci/actions/setup-cosign@main
@@ -2099,13 +2099,13 @@ jobs:
           fi
 
       - name: Authenticate to AWS
-        uses: aws-actions/configure-aws-credentials@45666896f5d8e0f10ae255413f3a4cdd03bdc8f5 # v6.3.1
+        uses: aws-actions/configure-aws-credentials@789683517d297d8e6dae7a179e3ab5483a61a739 # v6.3.3
         with:
           role-to-assume: ${{ vars.PRERELEASE_ROLE_ARN }}
           aws-region: ${{ vars.PRERELEASE_AWS_REGION || 'eu-north-1' }}
 
       - name: Log in to ECR
-        uses: aws-actions/amazon-ecr-login@7290e214a610b32bc0eef81748948b6d466a8783 # v2.2.0
+        uses: aws-actions/amazon-ecr-login@4e2d8e39d7a39068ab482ed3757ebcfbe06f5e47 # v2.2.1
 
       - name: Install cosign
         uses: soaplabs/soap-platform-ci/actions/setup-cosign@main
