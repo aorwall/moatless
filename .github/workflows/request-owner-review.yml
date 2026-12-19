@@ -1,0 +1,30 @@
+name: Request owner review
+
+# A bot's PR otherwise has no reviewer, so it never reaches the owner's review
+# queue or Linear. moatless-soap[bot] opens PRs for a person's task, who reviews.
+# pull_request_target so a Dependabot PR gets a write token too; it checks out nothing.
+on:
+  pull_request_target:
+    types: [opened, reopened, ready_for_review]
+
+permissions:
+  contents: read
+
+jobs:
+  request:
+    if: >-
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.user.login != 'moatless-soap[bot]' &&
+      !github.event.pull_request.draft
+    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    timeout-minutes: 5
+    permissions:
+      pull-requests: write
+    steps:
+      - name: Request review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          PR: ${{ github.event.pull_request.number }}
+          OWNER: aorwall
+        run: gh api -X POST "repos/${REPO}/pulls/${PR}/requested_reviewers" -f "reviewers[]=${OWNER}" --jq '[.requested_reviewers[].login] | join(", ")'
