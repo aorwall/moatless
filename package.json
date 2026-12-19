@@ -53,7 +53,7 @@
   "devDependencies": {
     "@biomejs/biome": "2.6.9",
     "@commitlint/cli": "^21.0.2",
-    "@commitlint/config-conventional": "^19.8.1",
+    "@commitlint/config-conventional": "^21.0.0",
     "@playwright/test": "^1.66.0",
     "@types/node": "^26.0.0",
     "@types/ws": "^8.18.1",
