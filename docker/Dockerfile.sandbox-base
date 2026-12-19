@@ -21,7 +21,7 @@ ARG TASK_VERSION=v3.52.0
 
 # Build go-task from source instead of copying the upstream release binary so
 # dependency CVE patches can be applied during the build.
-FROM golang:1.26.7-bookworm AS task-builder
+FROM golang:1.26.8-bookworm AS task-builder
 ARG TASK_VERSION
 ENV CGO_ENABLED=0
 RUN git clone --depth 1 --branch ${TASK_VERSION} https://github.com/go-task/task.git /src && \

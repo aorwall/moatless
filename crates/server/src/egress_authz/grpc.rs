@@ -269,47 +269,42 @@ mod tests {
 
     use super::*;
 
+    // envoy-types 0.8 marks its messages #[non_exhaustive], so a test builds
+    // each one from Default and sets fields.
+    fn socket(ip: &str, port: Option<u32>) -> Address {
+        let mut socket = SocketAddress::default();
+        socket.address = ip.to_string();
+        socket.port_specifier = port.map(PortSpecifier::PortValue);
+        let mut address = Address::default();
+        address.address = Some(address::Address::SocketAddress(socket));
+        address
+    }
+
     fn peer(ip: &str, port: u32) -> Peer {
-        Peer {
-            address: Some(Address {
-                address: Some(address::Address::SocketAddress(SocketAddress {
-                    address: ip.to_string(),
-                    port_specifier: Some(PortSpecifier::PortValue(port)),
-                    ..Default::default()
-                })),
-            }),
-            ..Default::default()
-        }
+        let mut peer = Peer::default();
+        peer.address = Some(socket(ip, Some(port)));
+        peer
     }
 
     /// An HTTP check carrying `extension` (`(name, value)`) when given.
     fn check(ip: &str, extension: Option<(&str, &str)>) -> CheckRequest {
-        CheckRequest {
-            attributes: Some(AttributeContext {
-                source: Some(Peer {
-                    address: Some(Address {
-                        address: Some(address::Address::SocketAddress(SocketAddress {
-                            address: ip.to_string(),
-                            ..Default::default()
-                        })),
-                    }),
-                    ..Default::default()
-                }),
-                request: Some(AttrRequest {
-                    http: Some(HttpRequest {
-                        method: "POST".to_string(),
-                        host: "api.example.com:443".to_string(),
-                        path: "/v1/cases?x=1".to_string(),
-                        body: "{}".to_string(),
-                        ..Default::default()
-                    }),
-                    ..Default::default()
-                }),
-                context_extensions: extension
-                    .map_or_default(|(k, v)| [(k.to_string(), v.to_string())].into()),
-                ..Default::default()
-            }),
-        }
+        let mut source = Peer::default();
+        source.address = Some(socket(ip, None));
+        let mut http = HttpRequest::default();
+        http.method = "POST".to_string();
+        http.host = "api.example.com:443".to_string();
+        http.path = "/v1/cases?x=1".to_string();
+        http.body = "{}".to_string();
+        let mut request = AttrRequest::default();
+        request.http = Some(http);
+        let mut attributes = AttributeContext::default();
+        attributes.source = Some(source);
+        attributes.request = Some(request);
+        attributes.context_extensions =
+            extension.map_or_default(|(k, v)| [(k.to_string(), v.to_string())].into());
+        let mut check = CheckRequest::default();
+        check.attributes = Some(attributes);
+        check
     }
 
     #[test]
@@ -394,9 +389,9 @@ mod tests {
         let mut tls = check("10.0.1.5", None);
         let attributes = tls.attributes.as_mut().unwrap();
         attributes.request = None;
-        attributes.tls_session = Some(TlsSession {
-            sni: "PyPI.org".to_string(),
-        });
+        let mut session = TlsSession::default();
+        session.sni = "PyPI.org".to_string();
+        attributes.tls_session = Some(session);
         attributes.destination = Some(peer("172.20.0.51", 443));
         let request = zone_request(&tls, "g".into()).unwrap();
         assert_eq!(request.host, "pypi.org");
