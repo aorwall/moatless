@@ -404,6 +404,7 @@ fn list_error_message(error: &IssueTrackerError) -> String {
             "No Linear connection reaches this project's team.".to_string()
         }
         IssueTrackerError::Refused(message) => message.clone(),
+        IssueTrackerError::RateLimited { .. } => IssueTrackerError::RATE_LIMITED.to_string(),
         IssueTrackerError::Failed(cause) => {
             tracing::warn!(%cause, "Linear issue listing failed");
             "Linear could not be read.".to_string()
@@ -831,6 +832,13 @@ pub(crate) fn failure_json(operation: &str, failure: &IssueFailure) -> Value {
         }
         IssueFailure::Tracker(IssueTrackerError::Refused(message)) => {
             operation_error(message, None)
+        }
+        IssueFailure::Tracker(IssueTrackerError::RateLimited { retry_at }) => {
+            let mut value = operation_error(IssueTrackerError::RATE_LIMITED, Some("rate-limited"));
+            if let Some(retry_at) = retry_at {
+                value["retryAt"] = json!(retry_at.timestamp_millis());
+            }
+            value
         }
         IssueFailure::Tracker(IssueTrackerError::Failed(cause)) => {
             tracing::warn!(%cause, operation, "Linear issue call failed");

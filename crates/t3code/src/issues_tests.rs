@@ -371,3 +371,15 @@ async fn a_project_declaring_no_team_reads_the_deployment_default() {
         ]
     );
 }
+
+#[test]
+fn a_spent_linear_budget_answers_as_rate_limited_with_its_reset() {
+    let retry_at = chrono::DateTime::from_timestamp_millis(1_766_150_000_000);
+    let failure = IssueFailure::Tracker(IssueTrackerError::RateLimited { retry_at });
+
+    let answer = failure_json("issues.detail", &failure);
+
+    assert_eq!(answer["_tag"], "IssueOperationError");
+    assert_eq!(answer["reason"], "rate-limited");
+    assert_eq!(answer["retryAt"], 1_766_150_000_000_i64);
+}

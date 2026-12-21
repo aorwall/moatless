@@ -194,6 +194,17 @@ pub enum IssueTrackerError {
     Refused(String),
     /// This deployment's own failure, logged rather than shown.
     Failed(String),
+    /// The tracker's budget for this deployment's credential is spent until
+    /// `retry_at`, when it named one.
+    RateLimited {
+        retry_at: Option<chrono::DateTime<chrono::Utc>>,
+    },
+}
+
+impl IssueTrackerError {
+    /// What a person reads for [`Self::RateLimited`].
+    pub const RATE_LIMITED: &'static str =
+        "Linear's rate limit for this server is spent; try again shortly.";
 }
 
 /// One of a tracker's containers a connection reaches: a Linear team.

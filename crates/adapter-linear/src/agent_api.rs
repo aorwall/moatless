@@ -14,6 +14,7 @@ use reqwest::Client;
 use serde::Deserialize;
 use tracing::{info, warn};
 
+use crate::rate_hold;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::metrics::{ApiCallOutcome, record_api_call};
 use std::sync::Arc;
@@ -301,7 +302,8 @@ impl LinearAgentApi {
         }
     }
 
-    /// Send one GraphQL request and record its outcome.
+    /// Send one GraphQL request and record its outcome, or refuse it unsent
+    /// while [`crate::rate_hold`] holds this credential.
     ///
     /// Records after the `errors` array is classified: an HTTP 200 can carry a
     /// rejection, and a `tolerated` one is a success.
@@ -311,6 +313,14 @@ impl LinearAgentApi {
         body: serde_json::Value,
         tolerated: fn(&serde_json::Value) -> bool,
     ) -> Result<serde_json::Value, AdapterError> {
+        let credential = self.credential();
+        if let Some(until) = rate_hold::held_until(&credential, Utc::now()) {
+            return Err(SharedAdapterError::RateLimited {
+                detail: format!("Linear's rate limit for this credential is held until {until}"),
+                retry_at: Some(until),
+            }
+            .into());
+        }
         let result = self
             .post_graphql(access_token, body)
             .await
@@ -325,7 +335,20 @@ impl LinearAgentApi {
             Err(err) => ApiCallOutcome::of_error(err),
         };
         record_api_call(PROVIDER, outcome);
+        if let Err(AdapterError::Shared(SharedAdapterError::RateLimited {
+            retry_at: Some(until),
+            ..
+        })) = &result
+        {
+            rate_hold::hold(&credential, *until);
+        }
         result
+    }
+
+    /// What Linear's budgets are counted against: one app's token in one
+    /// organization, at one API host.
+    fn credential(&self) -> String {
+        format!("{} {}", self.graphql_url, self.org_id)
     }
 
     /// POST one GraphQL request and decode its body, leaving any `errors`
@@ -347,10 +370,15 @@ impl LinearAgentApi {
             .map_err(|e| SharedAdapterError::provider_unreachable("Linear request", e))?;
 
         let status = resp.status();
+        let headers = resp.headers().clone();
         let text = resp
             .text()
             .await
             .map_err(|e| SharedAdapterError::provider_unreachable("Linear response read", e))?;
+
+        if let Some(refusal) = rate_refusal(status, &headers, &text) {
+            return Err(refusal.into());
+        }
 
         if status == reqwest::StatusCode::UNAUTHORIZED {
             warn!(status = %status, body = %text, "Linear GraphQL 401 unauthorized");
@@ -1114,6 +1142,26 @@ fn check_graphql_errors(value: &serde_json::Value) -> Result<(), AdapterError> {
     Err(classify_graphql_errors(errors, false).into())
 }
 
+/// Linear's refusal of a call for its rate budget, at any status, ending at
+/// the reset [`rate_hold::reset_of`] reads.
+fn rate_refusal(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    text: &str,
+) -> Option<SharedAdapterError> {
+    let body = serde_json::from_str::<serde_json::Value>(text).ok()?;
+    let errors = body.get("errors")?.as_array()?;
+    if !rate_hold::is_rate_limited(errors) {
+        return None;
+    }
+    let retry_at = rate_hold::reset_of(headers, errors, Utc::now());
+    warn!(%status, body = %text, %retry_at, "Linear GraphQL rate limited");
+    Some(SharedAdapterError::RateLimited {
+        detail: format!("Linear API returned {status}: {text}"),
+        retry_at: Some(retry_at),
+    })
+}
+
 /// Classify a non-success answer other than a 401. Only a 400 can be the
 /// caller's fault.
 fn http_rejection(status: reqwest::StatusCode, text: &str) -> SharedAdapterError {
@@ -1133,8 +1181,8 @@ fn http_rejection(status: reqwest::StatusCode, text: &str) -> SharedAdapterError
 
 /// Classify a non-empty `errors` array by what Linear said about it.
 ///
-/// A caller error is `NotFound` or `BadRequest`; anything else stays
-/// `AdapterApi`. `RATELIMITED` stays `AdapterApi` whatever else it carries,
+/// A caller error is `NotFound` or `BadRequest`; anything else, including a
+/// `RATELIMITED` that [`rate_refusal`] missed, stays `AdapterApi`,
 /// deliberately: the delivery retry policy reads the other two as permanent.
 /// `http_400` marks every error as the caller's.
 fn classify_graphql_errors(errors: &[serde_json::Value], http_400: bool) -> SharedAdapterError {
@@ -1155,9 +1203,7 @@ fn classify_graphql_errors(errors: &[serde_json::Value], http_400: bool) -> Shar
         .join("; ");
     let message = format!("Linear: {message}");
 
-    let rate_limited = errors
-        .iter()
-        .any(|error| str_at(error, "/extensions/code").as_deref() == Some("RATELIMITED"));
+    let rate_limited = rate_hold::is_rate_limited(errors);
     let caller_error = |error: &serde_json::Value| {
         http_400
             || error.pointer("/extensions/userError") == Some(&serde_json::Value::Bool(true))
@@ -1448,3 +1494,6 @@ mod error_source_tests;
 
 #[cfg(test)]
 mod api_metrics_tests;
+
+#[cfg(test)]
+mod rate_hold_tests;

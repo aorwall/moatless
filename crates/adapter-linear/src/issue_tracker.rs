@@ -7,7 +7,7 @@
 use super::SUBJECT_KIND_ISSUE;
 use super::adapter::LinearAdapter;
 use super::agent_api::LinearAgentApi;
-use super::issue_reads::{DETAIL_TTL, SharedReads, VIEWER_TTL};
+use super::issue_reads::{DETAIL_TTL, STALE_LIMIT, SharedReads, VIEWER_TTL};
 use super::reference_resolution::LINEAR_PROVIDER;
 use moatless_adapter_model::binding::{BindReason, BindScope, TASK_OWNED_BINDING_ORIGIN};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
@@ -31,7 +31,10 @@ use serde_json::{Value, json};
 use std::sync::Arc;
 use std::time::Instant;
 
-const COMMENTS_PAGE: i64 = 50;
+/// A page of comments, and with [`DETAIL_QUERY`]'s other `first:` sizes what
+/// one detail read costs: Linear multiplies a connection's fields by its
+/// `first`, and 100 history entries alone made a read cost 1,422 points.
+const COMMENTS_PAGE: i64 = 25;
 const CLOSED_STATE_TYPES: [&str; 3] = ["completed", "canceled", "duplicate"];
 /// The order Linear lists a workflow in; within a type, `position` decides.
 const STATE_TYPE_ORDER: [&str; 7] = [
@@ -66,7 +69,7 @@ const FRAGMENTS: [(&str, &str); 7] = [
         "fragment I on Issue {
   id identifier title url description createdAt updatedAt completedAt canceledAt
   state { ...S } team { key } creator { ...U } botActor { ...B } assignee { ...U }
-  labels { nodes { ...L } }
+  labels(first: 20) { nodes { ...L } }
 }",
     ),
     ("P", "fragment P on PageInfo { hasNextPage endCursor }"),
@@ -83,10 +86,10 @@ const DETAIL_QUERY: &str = "
 query($id: String!, $comments: Int!) {
   issue(id: $id) {
     ...I
-    team { states(first: 100) { nodes { ...S } } }
+    team { states(first: 50) { nodes { ...S } } }
     comments(first: $comments, orderBy: createdAt) { nodes { ...C } pageInfo { ...P } }
-    attachments(first: 50) { nodes { url title metadata } }
-    history(first: 100, orderBy: createdAt) {
+    attachments(first: 20) { nodes { url title metadata } }
+    history(first: 25, orderBy: createdAt) {
       nodes {
         id createdAt actor { ...U } botActor { ...B }
         fromState { ...S } toState { ...S }
@@ -847,7 +850,8 @@ fn params(connection: &AdapterConnection) -> LinearConnectionParams {
 }
 
 /// [`LinearIssueTracker::detail`] through `api`, shared under the connection
-/// it reached.
+/// it reached, and served up to [`STALE_LIMIT`] old while Linear refuses for
+/// its budget.
 async fn shared_detail(
     reads: &SharedReads<IssueDetail>,
     api: &LinearAgentApi,
@@ -860,9 +864,17 @@ async fn shared_detail(
     if !refresh && let Some(detail) = reads.get(&key, Instant::now()) {
         return Ok(detail);
     }
-    let detail = fetch_detail(api, scope, identifier).await?;
-    reads.put(key, detail.clone(), Instant::now());
-    Ok(detail)
+    match fetch_detail(api, scope, identifier).await {
+        Ok(detail) => {
+            reads.put(key, detail.clone(), Instant::now());
+            Ok(detail)
+        }
+        // A refresh follows the caller's own write, so an old read would hide it.
+        Err(IssueTrackerError::RateLimited { retry_at }) if !refresh => reads
+            .get_within(&key, STALE_LIMIT, Instant::now())
+            .ok_or(IssueTrackerError::RateLimited { retry_at }),
+        Err(error) => Err(error),
+    }
 }
 
 async fn fetch_detail(
@@ -1018,6 +1030,9 @@ fn tracker_error(error: AdapterError) -> IssueTrackerError {
         }
         AdapterError::Shared(SharedAdapterError::BadRequest(message)) => {
             IssueTrackerError::Refused(message)
+        }
+        AdapterError::Shared(SharedAdapterError::RateLimited { retry_at, .. }) => {
+            IssueTrackerError::RateLimited { retry_at }
         }
         other => IssueTrackerError::Failed(with_causes(&other)),
     }

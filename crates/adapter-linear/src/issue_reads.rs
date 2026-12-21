@@ -6,8 +6,13 @@ use std::collections::HashMap;
 use std::sync::{Mutex, PoisonError};
 use std::time::{Duration, Instant};
 
-/// As long as T3's own `IssueService` shares an issue detail.
-pub(crate) const DETAIL_TTL: Duration = Duration::from_secs(30);
+/// Twice T3's own `IssueService` window: each replica reads every polled issue
+/// once per window, and each read costs a few hundred of the connection's
+/// 2,000,000 complexity points an hour.
+pub(crate) const DETAIL_TTL: Duration = Duration::from_secs(60);
+/// The oldest read served while Linear refuses for its budget: one budget
+/// window.
+pub(crate) const STALE_LIMIT: Duration = Duration::from_hours(1);
 /// Who a person is in Linear changes far less often than an issue does.
 pub(crate) const VIEWER_TTL: Duration = Duration::from_mins(5);
 /// Entries held before the oldest is dropped.
@@ -33,9 +38,14 @@ impl<V: Clone> SharedReads<V> {
 
     /// The read stored under `key`, when it is younger than the TTL at `now`.
     pub(crate) fn get(&self, key: &str, now: Instant) -> Option<V> {
+        self.get_within(key, self.ttl, now)
+    }
+
+    /// The read stored under `key`, when it is younger than `age` at `now`.
+    pub(crate) fn get_within(&self, key: &str, age: Duration, now: Instant) -> Option<V> {
         let entries = self.entries.lock().unwrap_or_else(PoisonError::into_inner);
         let (made, value) = entries.get(key)?;
-        (now.saturating_duration_since(*made) < self.ttl).then(|| value.clone())
+        (now.saturating_duration_since(*made) < age).then(|| value.clone())
     }
 
     /// Store `value`, read at `now`, under `key`.

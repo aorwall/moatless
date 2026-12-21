@@ -187,12 +187,16 @@ async fn a_bare_400_renders_400_with_its_body() {
 }
 
 /// A delivery that hits a `BadRequest` or `NotFound` goes terminal, and a rate
-/// limit clears on its own.
+/// limit is deferred to its reset.
 #[tokio::test]
-async fn a_rate_limit_stays_502_whatever_else_it_carries() {
+async fn a_rate_limit_is_a_relayed_503_whatever_else_it_carries() {
     for status in [StatusCode::OK, StatusCode::BAD_REQUEST] {
         let (rendered_status, body) = rendered(status, RATE_LIMITED).await;
-        assert_eq!(rendered_status, StatusCode::BAD_GATEWAY, "{status}: {body}");
+        assert_eq!(
+            rendered_status,
+            StatusCode::SERVICE_UNAVAILABLE,
+            "{status}: {body}"
+        );
     }
 }
 

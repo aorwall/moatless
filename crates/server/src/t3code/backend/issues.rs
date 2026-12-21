@@ -178,6 +178,12 @@ fn link_refusal(
         IssueTrackerError::Refused(message) => CommandRefusal::Rejected {
             message: message.clone(),
         },
+        IssueTrackerError::RateLimited { .. } => CommandRefusal::Failed {
+            message: format!(
+                "{} The issue was not {verb}.",
+                IssueTrackerError::RATE_LIMITED
+            ),
+        },
         IssueTrackerError::Unauthenticated | IssueTrackerError::Failed(_) => {
             tracing::warn!(?error, task_id = %reference.task_id, key = %reference.key, "T3 issue link failed");
             CommandRefusal::Failed {

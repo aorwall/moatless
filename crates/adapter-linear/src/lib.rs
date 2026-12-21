@@ -46,6 +46,7 @@ mod issue_reads;
 pub mod issue_tracker;
 mod issues;
 mod notifications;
+mod rate_hold;
 mod sessions;
 mod signature;
 mod status;

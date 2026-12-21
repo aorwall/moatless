@@ -260,7 +260,7 @@ async fn a_detail_read_is_shared_across_callers_until_an_explicit_refresh() {
 #[tokio::test]
 async fn a_failed_detail_read_is_not_shared() {
     let stub = moatless_adapter_model::test_support::ProviderStub::start(|_| {
-        json!({ "errors": [{ "message": "Rate limit exceeded", "extensions": { "code": "RATELIMITED" } }] })
+        json!({ "errors": [{ "message": "Internal server error", "extensions": { "code": "INTERNAL_SERVER_ERROR", "statusCode": 500 } }] })
     })
     .await;
     let api = api_at(stub.base_url());
@@ -273,4 +273,72 @@ async fn a_failed_detail_read_is_not_shared() {
         ));
     }
     assert_eq!(stub.requests().len(), 2);
+}
+
+/// While Linear's budget is spent, a panel already showing the issue keeps
+/// its last read rather than an error.
+#[tokio::test]
+async fn a_spent_budget_serves_the_last_detail_read_or_says_when_to_retry() {
+    let answering = linear_answering_sp_1().await;
+    let spent = moatless_adapter_model::test_support::ProviderStub::start(|_| {
+        json!({ "errors": [{ "message": "Rate limit exceeded", "extensions": { "code": "RATELIMITED" } }] })
+    })
+    .await;
+    let expired = SharedReads::new(std::time::Duration::ZERO);
+    let read = shared_detail(
+        &expired,
+        &api_at(answering.base_url()),
+        "conn-1",
+        "SP",
+        "SP-1",
+        false,
+    )
+    .await
+    .expect("the detail reads");
+
+    let held = shared_detail(
+        &expired,
+        &api_at(spent.base_url()),
+        "conn-1",
+        "SP",
+        "SP-1",
+        false,
+    )
+    .await
+    .expect("the last read is served while Linear refuses");
+    assert_eq!(held, read);
+
+    let unread = shared_detail(
+        &expired,
+        &api_at(spent.base_url()),
+        "conn-1",
+        "SP",
+        "SP-2",
+        false,
+    )
+    .await;
+    let Err(IssueTrackerError::RateLimited { retry_at }) = unread else {
+        panic!("an issue never read answers as rate limited, got {unread:?}");
+    };
+    assert!(retry_at.is_some_and(|at| at > chrono::Utc::now()));
+}
+
+/// Linear charges each connection's fields `first` times over, so these sizes
+/// are the cost of the read every T3 client polls. 350 cost 1,422 points.
+#[test]
+fn a_detail_read_asks_for_at_most_140_rows_across_its_connections() {
+    let document = with_fragments(DETAIL_QUERY);
+    let literal: i64 = document
+        .match_indices("first: ")
+        .filter_map(|(at, _)| {
+            let rest = &document[at + 7..];
+            let end = rest.find(|c: char| !c.is_ascii_digit())?;
+            rest[..end].parse::<i64>().ok()
+        })
+        .sum();
+    assert_eq!(document.matches("first: $comments").count(), 1);
+    assert!(
+        literal + COMMENTS_PAGE <= 140,
+        "{literal} + {COMMENTS_PAGE}"
+    );
 }
