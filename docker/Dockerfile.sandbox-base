@@ -406,7 +406,7 @@ RUN --mount=type=tmpfs,target=/root/.npm curl -fsSL https://vite.plus | VP_VERSI
 # is unreadable to moatless, so a repo's own first install wiped the bake.
 # The floor — the build the image offers with full chromium as well as the shell.
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_VERSION=1.66.0
+ARG PLAYWRIGHT_VERSION=1.66.1
 # Other builds a consumer in `docker/playwright-consumers.json` resolves,
 # headless shell only: an older one not moved off yet, or a newer patch taken
 # before the floor. Renovate moves consumers a week after this image, so a bump
@@ -415,7 +415,7 @@ ARG PLAYWRIGHT_VERSION=1.66.0
 ARG PLAYWRIGHT_COMPAT_VERSIONS="1.65.0 1.65.2"
 # Drives `playwright-cli`; `1.62.0` added the `cli` subcommand it calls.
 # renovate: datasource=npm depName=playwright
-ARG PLAYWRIGHT_CLI_VERSION=1.66.0
+ARG PLAYWRIGHT_CLI_VERSION=1.66.1
 ENV PLAYWRIGHT_BROWSERS_PATH=/opt/playwright-browsers
 RUN --mount=type=tmpfs,target=/root/.npm apt-get update \
     && apt-get install -y --no-install-recommends xvfb dbus \
