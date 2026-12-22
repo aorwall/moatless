@@ -56,6 +56,7 @@ pub(in crate::auth) async fn password_login_handler(
         (status = 200, description = "Password changed", body = MessageResponse),
         (status = 400, description = "Password too short", body = ErrorBody),
         (status = 401, description = "Not authenticated or wrong current password", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
         (status = 404, description = "Password auth not enabled", body = ErrorBody),
     )
 )]
