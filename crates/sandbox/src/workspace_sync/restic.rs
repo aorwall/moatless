@@ -14,16 +14,15 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use moatless_s3::{ResticS3Backend, S3Credentials, S3Storage};
-use rustic_core::repofile::{SnapshotFile, SnapshotId, StringList};
+use rustic_core::repofile::{Node, SnapshotFile, SnapshotId, StringList};
 use rustic_core::{
-    BackupOptions, Credentials as RepoCredentials, ForgetGroups, Grouped, KeepOptions,
+    BackupOptions, Credentials as RepoCredentials, ForgetGroups, Grouped, IndexedFull, KeepOptions,
     LocalDestination, LsOptions, PathList, PruneOptions, Repository, RepositoryBackends,
-    RepositoryOptions, RestoreOptions, SnapshotGroupCriterion, SnapshotOptions,
+    RepositoryOptions, RestoreOptions, RusticResult, SnapshotGroupCriterion, SnapshotOptions,
 };
 use sandbox_proto::{RESTIC_CACHE_DIR, SNAPSHOT_ROOT};
 use tracing::{debug, info, warn};
 
-use super::file_set;
 use super::notices::report_skipped_unreadable_snapshot;
 use super::phases::Phases;
 use super::sync::{
@@ -31,6 +30,7 @@ use super::sync::{
     fingerprint_now, is_feature_disabled,
 };
 use super::volume::{primary_repo_is_usable, set_aside_damaged_checkout};
+use super::{file_set, fork_git};
 use crate::backend_client::BackendClient;
 use crate::config::Config;
 use crate::state::SandboxState;
@@ -678,12 +678,14 @@ fn restore_own_or_source(
                 // The source's tag certifies the parent task's shutdown, never
                 // this one's: a fork whose first pod died mid-turn restores the
                 // parent tree, and its own interrupted work is simply absent.
-                Ok(
-                    restore(source, workspace_dir, unreadable)?.map(|restored| Restored {
-                        final_flush: false,
-                        ..restored
-                    }),
-                )
+                let restored = restore(source, workspace_dir, unreadable)?;
+                fork_git::neutralise_source_git(workspace_dir).map_err(|e| {
+                    format!("the source's git config could not be neutralised: {e}")
+                })?;
+                Ok(restored.map(|restored| Restored {
+                    final_flush: false,
+                    ..restored
+                }))
             }
             None => Ok(None),
         },
@@ -793,19 +795,57 @@ fn restore_from(
     let streamer = repo
         .ls(&node, &LsOptions::default())
         .map_err(|e| format!("snapshot tree is unwalkable: {e}"))?;
-    let restore_opts = RestoreOptions::default();
-    let plan = repo
-        .prepare_restore(&restore_opts, streamer.clone(), &destination, false)
-        .map_err(|e| format!("restore could not be planned: {e}"))?;
-    let bytes = plan.restore_size;
-    repo.restore(plan, &restore_opts, streamer, &destination)
-        .map_err(|e| format!("restore failed: {e}"))?;
+    let bytes = restore_nodes(&repo, streamer, &destination)?;
     Ok(Some(Restored {
         bytes,
         skipped_unreadable,
         taken_at,
         final_flush,
     }))
+}
+
+/// Refuse a tree no directory walk could have stored: a path listed twice, or
+/// one beneath something that is not a directory.
+///
+/// `rustic_core` makes links in stream order and sets modes by path, checking
+/// neither, so either shape writes through a link the tree itself made. A fork
+/// restores a repository its source Task holds the password and keys to.
+fn check_nodes(nodes: impl Iterator<Item = RusticResult<(PathBuf, Node)>>) -> Result<(), String> {
+    let mut seen = HashSet::new();
+    let mut dirs = HashSet::from([PathBuf::new()]);
+    for node in nodes {
+        let (path, node) = node.map_err(|e| format!("snapshot tree is unwalkable: {e}"))?;
+        let parent_is_dir = path.parent().is_some_and(|parent| dirs.contains(parent));
+        if !parent_is_dir || !seen.insert(path.clone()) {
+            return Err(format!(
+                "snapshot tree is malformed at `{}`",
+                path.display()
+            ));
+        }
+        if node.is_dir() {
+            dirs.insert(path);
+        }
+    }
+    Ok(())
+}
+
+/// Write `nodes` under `destination`, returning the bytes restored.
+///
+/// Refuses a tree [`check_nodes`] does, before anything is written.
+fn restore_nodes<S: IndexedFull>(
+    repo: &Repository<S>,
+    nodes: impl Iterator<Item = RusticResult<(PathBuf, Node)>> + Clone,
+    destination: &LocalDestination,
+) -> Result<u64, String> {
+    check_nodes(nodes.clone())?;
+    let options = RestoreOptions::default();
+    let plan = repo
+        .prepare_restore(&options, nodes.clone(), destination, false)
+        .map_err(|e| format!("restore could not be planned: {e}"))?;
+    let bytes = plan.restore_size;
+    repo.restore(plan, &options, nodes, destination)
+        .map_err(|e| format!("restore failed: {e}"))?;
+    Ok(bytes)
 }
 
 /// When a snapshot started, as UTC — its age, not a bound on what reached it.

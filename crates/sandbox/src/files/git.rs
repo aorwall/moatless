@@ -5,8 +5,9 @@
 
 use std::collections::{HashMap, HashSet};
 
-use tokio::process::Command;
 use tracing::warn;
+
+use crate::git_command;
 
 /// Size limits matching the original TypeScript implementation.
 const MAX_FILE_LINES: i64 = 10_000;
@@ -100,20 +101,19 @@ pub(super) async fn run_git_capture(
     args: &[&str],
     timeout_secs: u64,
 ) -> Result<GitOutput, GitError> {
-    let result = tokio::time::timeout(
-        std::time::Duration::from_secs(timeout_secs),
-        Command::new("git")
+    let run = async {
+        git_command::for_checkout(workspace_dir)
+            .await?
             .args(args)
-            .current_dir(workspace_dir)
-            .env("GIT_TERMINAL_PROMPT", "0")
             // A held or kill-orphaned `index.lock` fails the agent's `git commit`.
             // Porcelain `git diff` ignores this and rewrites a stat-dirty index,
             // so diff the working tree with `diff-index`/`diff-files` instead.
             .env("GIT_OPTIONAL_LOCKS", "0")
             .kill_on_drop(true)
-            .output(),
-    )
-    .await;
+            .output()
+            .await
+    };
+    let result = tokio::time::timeout(std::time::Duration::from_secs(timeout_secs), run).await;
 
     match result {
         Ok(Ok(output)) => Ok(GitOutput {
@@ -293,7 +293,12 @@ async fn get_best_compare_reference(workspace_dir: &str) -> CompareRef {
 async fn get_git_status(
     workspace_dir: &str,
 ) -> Result<(Vec<String>, Vec<String>, Vec<String>), GitError> {
-    let output = run_git(workspace_dir, &["status", "--porcelain"], 5).await?;
+    let output = run_git(
+        workspace_dir,
+        &["status", "--porcelain", "--ignore-submodules=dirty"],
+        5,
+    )
+    .await?;
     let mut staged = Vec::new();
     let mut modified = Vec::new();
     let mut untracked = Vec::new();
@@ -326,7 +331,13 @@ async fn get_git_status(
 async fn get_numstat(workspace_dir: &str, compare_base: &str) -> HashMap<String, (i32, i32, bool)> {
     let output = run_git_quiet(
         workspace_dir,
-        &["diff-index", "-M", "--numstat", compare_base],
+        &[
+            "diff-index",
+            "-M",
+            "--numstat",
+            "--ignore-submodules=dirty",
+            compare_base,
+        ],
         10,
     )
     .await;
@@ -360,7 +371,15 @@ async fn get_diff_string(workspace_dir: &str) -> (String, String) {
 
     let diff_output = run_git_quiet(
         workspace_dir,
-        &["diff-index", "-M", "--patch", &compare_base],
+        &[
+            "diff-index",
+            "-M",
+            "--patch",
+            "--no-ext-diff",
+            "--no-textconv",
+            "--ignore-submodules=dirty",
+            &compare_base,
+        ],
         30,
     )
     .await;
@@ -599,6 +618,7 @@ pub async fn get_file_change_info(workspace_dir: &str, file_path: &str) -> FileC
             "diff-index",
             "-M",
             "--numstat",
+            "--ignore-submodules=dirty",
             compare_base,
             "--",
             file_path,
@@ -627,6 +647,7 @@ pub async fn get_file_change_info(workspace_dir: &str, file_path: &str) -> FileC
             "diff-index",
             "-M",
             "--name-status",
+            "--ignore-submodules=dirty",
             compare_base,
             "--",
             file_path,
@@ -660,6 +681,7 @@ pub async fn get_file_change_info(workspace_dir: &str, file_path: &str) -> FileC
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::process::Command;
 
     #[test]
     fn extract_filename_from_diff_header() {

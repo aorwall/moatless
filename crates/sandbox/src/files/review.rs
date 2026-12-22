@@ -46,8 +46,8 @@ const UNTRACKED_DIFF_CONCURRENCY: usize = 8;
 /// Arguments every patch here is produced with, by `subcommand`: `diff-index`
 /// for the working tree (see `git::run_git_capture`), else `diff`.
 ///
-/// `--no-color`/`--no-ext-diff`/`--no-textconv` keep repo config from rewriting
-/// the patch; `core.quotepath=false` keeps non-ASCII paths readable.
+/// `core.quotepath=false` keeps non-ASCII paths readable; the `--no-*` and
+/// submodule flags keep repo config out of the patch (`crate::git_command`).
 fn patch_args(subcommand: &'static str) -> Vec<&'static str> {
     vec![
         "-c",
@@ -57,6 +57,8 @@ fn patch_args(subcommand: &'static str) -> Vec<&'static str> {
         "--no-color",
         "--no-ext-diff",
         "--no-textconv",
+        "--ignore-submodules=dirty",
+        "--submodule=short",
         "--no-renames",
         "--minimal",
     ]
@@ -385,7 +387,12 @@ pub async fn primary_repo_dir(workspace_dir: &str, checkout: Option<&str>) -> St
 pub async fn status(workspace_dir: &str, repo_dir: &str) -> RepoStatus {
     let porcelain = match capture(
         repo_dir,
-        &["status", "--porcelain=2", "--branch"],
+        &[
+            "status",
+            "--porcelain=2",
+            "--branch",
+            "--ignore-submodules=dirty",
+        ],
         METADATA_TIMEOUT_SECS,
     )
     .await
@@ -490,9 +497,13 @@ async fn other_repo_working_tree(
 /// `--numstat` counts no untracked file — a repository holding only new files
 /// would otherwise read as clean.
 async fn has_uncommitted_changes(repo_dir: &str) -> bool {
-    capture(repo_dir, &["status", "--porcelain"], METADATA_TIMEOUT_SECS)
-        .await
-        .is_ok_and(|output| output.succeeded() && !output.stdout.trim().is_empty())
+    capture(
+        repo_dir,
+        &["status", "--porcelain", "--ignore-submodules=dirty"],
+        METADATA_TIMEOUT_SECS,
+    )
+    .await
+    .is_ok_and(|output| output.succeeded() && !output.stdout.trim().is_empty())
 }
 
 /// `+2 -3` as the pair a client counts with.
@@ -525,6 +536,7 @@ async fn working_tree_files(workspace_dir: &str, repo_dir: &str) -> Vec<WorkingT
             "diff-index",
             "-M",
             "--numstat",
+            "--ignore-submodules=dirty",
             "HEAD",
         ],
         METADATA_TIMEOUT_SECS,
@@ -535,13 +547,21 @@ async fn working_tree_files(workspace_dir: &str, repo_dir: &str) -> Vec<WorkingT
         Ok(output) if output.succeeded() => accumulate_numstat(&output.stdout, &mut totals),
         _ => {
             for args in [
-                ["-c", "core.quotepath=false", "diff-files", "--numstat"].as_slice(),
+                [
+                    "-c",
+                    "core.quotepath=false",
+                    "diff-files",
+                    "--numstat",
+                    "--ignore-submodules=dirty",
+                ]
+                .as_slice(),
                 [
                     "-c",
                     "core.quotepath=false",
                     "diff",
                     "--cached",
                     "--numstat",
+                    "--ignore-submodules=dirty",
                 ]
                 .as_slice(),
             ] {

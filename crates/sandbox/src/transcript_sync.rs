@@ -246,30 +246,49 @@ async fn has_entries(dir: &Path) -> bool {
 }
 
 /// Untar `bytes` into the appropriate CLI dirs on a blocking thread.
+///
 /// Prefix-routed archives route by top-level dir; flat archives restore into
-/// the Claude dir.
+/// the Claude dir. Restores only files and directories: [`build_tar`] stores
+/// what a link points at, so a link entry was put there by hand, and the
+/// harness would later write through it.
 async fn extract_tar(bytes: Vec<u8>, dirs: Vec<ArchivedDir>) -> std::io::Result<()> {
     tokio::task::spawn_blocking(move || {
-        if !has_combined_archive_prefixes(&bytes, &dirs)? {
-            let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
-            return archive.unpack(&dirs[0].1);
-        }
-
+        let flat = !has_combined_archive_prefixes(&bytes, &dirs)?;
+        let mut skipped = 0_usize;
         let mut archive = tar::Archive::new(std::io::Cursor::new(bytes));
         for entry in archive.entries()? {
             let mut entry = entry?;
             let path = entry.path()?.into_owned();
-            let target = dirs.iter().find_map(|(prefix, dir)| {
-                path.strip_prefix(prefix)
-                    .ok()
-                    .and_then(|rel| safe_join(dir, rel))
-            });
-            if let Some(target) = target {
-                if let Some(parent) = target.parent() {
-                    std::fs::create_dir_all(parent)?;
-                }
-                entry.unpack(target)?;
+            let routed = if flat {
+                Some((&dirs[0].1, path.as_path()))
+            } else {
+                dirs.iter()
+                    .find_map(|(prefix, dir)| Some((dir, path.strip_prefix(prefix).ok()?)))
+            };
+            let Some((dir, target)) =
+                routed.and_then(|(dir, rel)| Some((dir, safe_join(dir, rel)?)))
+            else {
+                continue;
+            };
+            let kind = entry.header().entry_type();
+            if !(kind.is_file() || kind.is_dir() || kind.is_gnu_sparse()) {
+                skipped += 1;
+                continue;
             }
+            if let Some(parent) = target.parent() {
+                std::fs::create_dir_all(parent)?;
+                if !parent.canonicalize()?.starts_with(dir.canonicalize()?) {
+                    skipped += 1;
+                    continue;
+                }
+            }
+            entry.unpack(target)?;
+        }
+        if skipped > 0 {
+            warn!(
+                skipped,
+                "Skipped session-state entries that were links or led through one"
+            );
         }
         Ok(())
     })
@@ -316,6 +335,78 @@ mod tests {
             (PI_SESSIONS_ARCHIVE_PREFIX, pi),
             (MINI_SWE_SESSIONS_ARCHIVE_PREFIX, mini_swe),
         ]
+    }
+
+    // A fork restores its source Task's archive, so the entries are another
+    // Task's to choose: a symlink entry, then a file beneath it.
+    #[tokio::test]
+    async fn an_archived_symlink_does_not_carry_a_later_entry_out_of_the_dir() {
+        let tmp = tempfile::tempdir().unwrap();
+        let outside = tmp.path().join("outside");
+        std::fs::create_dir_all(&outside).unwrap();
+        let claude = tmp.path().join("claude");
+        std::fs::create_dir_all(&claude).unwrap();
+
+        let mut builder = tar::Builder::new(Vec::new());
+        let mut link = tar::Header::new_gnu();
+        link.set_entry_type(tar::EntryType::Symlink);
+        link.set_size(0);
+        builder
+            .append_link(&mut link, "claude/x", &outside)
+            .unwrap();
+        let mut file = tar::Header::new_gnu();
+        file.set_size(5);
+        file.set_mode(0o644);
+        builder
+            .append_data(&mut file, "claude/x/planted", &b"hello"[..])
+            .unwrap();
+        let archive = builder.into_inner().unwrap();
+
+        // reason: refusing the archive is as good as skipping the entry.
+        let _ = extract_tar(
+            archive,
+            dirs(
+                claude,
+                tmp.path().join("codex"),
+                tmp.path().join("pi"),
+                tmp.path().join("mini-swe"),
+            ),
+        )
+        .await;
+
+        assert!(!outside.join("planted").exists());
+    }
+
+    /// The harness appends to its session file, so a restored link would have it
+    /// write wherever the source Task pointed.
+    #[tokio::test]
+    async fn an_archived_link_is_not_restored_from_either_layout() {
+        for name in ["claude/session.jsonl", "session.jsonl"] {
+            let tmp = tempfile::tempdir().unwrap();
+            let claude = tmp.path().join("claude");
+            std::fs::create_dir_all(&claude).unwrap();
+            let mut builder = tar::Builder::new(Vec::new());
+            for kind in [tar::EntryType::Symlink, tar::EntryType::Link] {
+                let mut link = tar::Header::new_gnu();
+                link.set_entry_type(kind);
+                link.set_size(0);
+                builder.append_link(&mut link, name, "/etc/passwd").unwrap();
+            }
+
+            extract_tar(
+                builder.into_inner().unwrap(),
+                dirs(
+                    claude.clone(),
+                    tmp.path().join("codex"),
+                    tmp.path().join("pi"),
+                    tmp.path().join("mini-swe"),
+                ),
+            )
+            .await
+            .unwrap();
+
+            assert!(claude.join("session.jsonl").symlink_metadata().is_err());
+        }
     }
 
     #[tokio::test]

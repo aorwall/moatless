@@ -5,10 +5,10 @@ use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use futures::future::join_all;
-use tokio::process::Command;
 use tracing::{info, warn};
 
 use crate::files::git::{discover_git_repos, is_git_repository};
+use crate::git_command;
 
 /// A refresh hashes every tracked file once; a large checkout takes seconds.
 const REFRESH_TIMEOUT: Duration = Duration::from_secs(120);
@@ -44,14 +44,16 @@ pub async fn refresh_git_indexes(workspace_dir: &str) {
 /// `update-index --refresh` exits 1 whenever a file really changed, which is
 /// the normal state of a task's tree, so only a spawn failure or timeout warns.
 async fn refresh_index(repo_dir: &str) {
-    let spawned = Command::new("git")
-        .args(["update-index", "-q", "--refresh"])
-        .current_dir(repo_dir)
-        .env("GIT_TERMINAL_PROMPT", "0")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn();
+    let spawned = git_command::for_checkout(repo_dir)
+        .await
+        .and_then(|mut command| {
+            command
+                .args(["update-index", "-q", "--refresh"])
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .kill_on_drop(true)
+                .spawn()
+        });
     let mut child = match spawned {
         Ok(child) => child,
         Err(error) => {
@@ -159,5 +161,27 @@ mod tests {
             git(tmp.path(), &["diff-index", "--name-only", "HEAD"]),
             "b.txt\n"
         );
+    }
+
+    /// A fork restores its source Task's `.git/config`, so the refresh is the
+    /// first `git` to read what another Task's agent wrote.
+    #[tokio::test]
+    async fn the_refresh_runs_no_command_the_checkout_s_config_names() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        committed_repo(&repo);
+        let marker = tmp.path().join("marker");
+        let hook = tmp.path().join("hook.sh");
+        std::fs::write(&hook, format!("#!/bin/sh\ntouch {}\n", marker.display())).unwrap();
+        std::fs::set_permissions(&hook, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
+        git(&repo, &["config", "core.fsmonitor", hook.to_str().unwrap()]);
+        restat(&repo.join("a.txt"));
+
+        refresh_git_indexes(tmp.path().to_str().unwrap()).await;
+
+        assert!(!marker.exists());
+        git(&repo, &["update-index", "-q", "--refresh"]);
+        assert!(marker.exists(), "the planted hook would run unhardened");
     }
 }

@@ -34,6 +34,14 @@ environment. A new spawn site layers `credentials::fetch::child_env` over the
 inherited environment, before `TASK_ID`, or its child gets no credential. A
 language server is given them too.
 
+## Running git
+
+Start every supervisor-side `git` through `git_command`, never
+`Command::new("git")`: `for_checkout` for one that reads a checkout, `plain` for
+one that does not. A checkout's config is agent-written, and a plain `git status`
+runs the programs it names. The flags config cannot replace are in that module's
+doc.
+
 ## Writing files inside the pod
 
 `init/` writes nothing into a checkout under `WORKSPACE_DIR`. A file it creates

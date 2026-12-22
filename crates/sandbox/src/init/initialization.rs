@@ -118,6 +118,41 @@ async fn clear_ready_sentinel(path: &str) {
     }
 }
 
+/// Clone every configured repository not already checked out, and publish how
+/// it went.
+async fn clone_checkouts(
+    state: &SandboxState,
+    git_credentials: &git::GitCredentials,
+) -> Result<git::CloneSummary, InitError> {
+    match git::clone_repositories(&state.config, git_credentials).await {
+        Ok(summary) => {
+            if !summary.cloned.is_empty() {
+                publish_sandbox_event(
+                    state,
+                    "RepositoryCloned",
+                    &describe_clone(&state.config, &summary),
+                    false,
+                );
+            }
+            Ok(summary)
+        }
+        Err(e) => {
+            let retryable = e.retryable;
+            let msg = format!("Failed to clone repository: {e}");
+            publish_sandbox_event(state, "RepositoryCloneFailed", &msg, true);
+            // The clone already retried for as long as the failure looked
+            // like the network's or the service's. Still failing that way
+            // means exit 1, so the restart is the outer retry; anything else
+            // is a config error the pod cannot grow out of.
+            Err(if retryable {
+                InitError::Transient(msg)
+            } else {
+                InitError::Permanent(msg)
+            })
+        }
+    }
+}
+
 /// Human-readable summary of a clone pass, used as the `RepositoryCloned` event
 /// message. Names each mount so a multi-repo workspace reports what it got
 /// rather than a bare count.
@@ -285,33 +320,8 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
             *state.init_phase.write().await = InitPhase::CloningRepository;
         }
 
-        match git::clone_repositories(&state.config, &git_credentials).await {
-            Ok(summary) => {
-                workspace_recloned = summary.primary_recloned && !restored_full_repo;
-                if !summary.cloned.is_empty() {
-                    publish_sandbox_event(
-                        state,
-                        "RepositoryCloned",
-                        &describe_clone(&state.config, &summary),
-                        false,
-                    );
-                }
-            }
-            Err(e) => {
-                let retryable = e.retryable;
-                let msg = format!("Failed to clone repository: {e}");
-                publish_sandbox_event(state, "RepositoryCloneFailed", &msg, true);
-                // The clone already retried for as long as the failure looked
-                // like the network's or the service's. Still failing that way
-                // means exit 1, so the restart is the outer retry; anything else
-                // is a config error the pod cannot grow out of.
-                return Err(if retryable {
-                    InitError::Transient(msg)
-                } else {
-                    InitError::Permanent(msg)
-                });
-            }
-        }
+        let summary = clone_checkouts(state, &git_credentials).await?;
+        workspace_recloned = summary.primary_recloned && !restored_full_repo;
     }
 
     // After the restore and the clone, so it reaches both a snapshot's
@@ -389,7 +399,11 @@ async fn run_core_init(state: &SandboxState) -> Result<WorkspaceOrigin, InitErro
     //     pre-existing durable volume (the archive there is *older* — an
     //     overlay would revert work never captured in a snapshot).
     if state.config.workspace_sync_enabled && !restore_decision.skips_overlay() {
-        workspace_sync::download_on_start(state).await;
+        let kept = workspace_sync::download_on_start(state).await;
+        if !kept && !state.config.repos.is_empty() {
+            clone_checkouts(state, &git_credentials).await?;
+            git::scrub_remote_credentials(&state.config).await;
+        }
     }
     workspace_sync::refresh_git_indexes(&state.config.workspace_dir).await;
 

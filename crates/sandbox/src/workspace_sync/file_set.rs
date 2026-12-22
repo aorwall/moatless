@@ -7,6 +7,7 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::git_command;
 pub(super) use crate::init::git::clone_fetch_incomplete;
 
 /// What a sync stores under a workspace, and the directories its walk may skip.
@@ -93,13 +94,8 @@ fn collect_repo(set: &mut FileSet, repo_dir: &Path) {
 /// The paths `git ls-files <args>` prints, relative to `repo_dir`; none when git
 /// fails.
 fn git_ls_files(repo_dir: &Path, args: &[&str]) -> Vec<String> {
-    let Ok(output) = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
-        .arg("ls-files")
-        .args(args)
-        .arg("-z")
-        .output()
+    let Ok(output) = git_command::for_checkout_blocking(repo_dir)
+        .and_then(|mut command| command.arg("ls-files").args(args).arg("-z").output())
     else {
         return Vec::new();
     };

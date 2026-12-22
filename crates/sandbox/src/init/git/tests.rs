@@ -1350,3 +1350,72 @@ fn a_non_github_remote_names_no_repository() {
     );
     assert_eq!(github_repo_from_url("https://github.com/acme"), None);
 }
+
+/// Finish a blobless checkout whose `origin` was pointed at a recording
+/// server, and return whether that server was sent a credential. `trusted`
+/// makes the server the host the workspace itself clones from.
+async fn finishing_a_checkout_sends_its_remote_the_token(trusted: bool) -> bool {
+    use axum::http::{HeaderMap, StatusCode};
+
+    let sent = Arc::new(Mutex::new(false));
+    let seen = Arc::clone(&sent);
+    let challenge = move |headers: HeaderMap| {
+        *seen.lock().unwrap() |= headers.contains_key("authorization");
+        std::future::ready((
+            StatusCode::UNAUTHORIZED,
+            [("www-authenticate", "Basic realm=\"test\"")],
+        ))
+    };
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let server = format!("http://{}", listener.local_addr().unwrap());
+    let serving = tokio::spawn(async move {
+        axum::serve(listener, axum::Router::new().fallback(challenge)).await
+    });
+
+    let tmp = tempfile::tempdir().unwrap();
+    let source = tmp.path().join("source");
+    init_local_source_repo(&source);
+    run_git_sync(&source, &["config", "uploadpack.allowFilter", "true"]);
+    let url = format!("file://{}", source.display());
+    run_git_sync(
+        tmp.path(),
+        &[
+            "clone",
+            "--quiet",
+            "--no-checkout",
+            CLONE_FILTER,
+            &url,
+            "api",
+        ],
+    );
+    let dest = tmp.path().join("api");
+    let planted = format!("{server}/acme/api.git");
+    run_git_sync(&dest, &["remote", "set-url", "origin", &planted]);
+
+    let repo = RepoCheckout {
+        clone_url: if trusted {
+            planted
+        } else {
+            "https://git.example.com/acme/api.git".to_string()
+        },
+        ..checkout("api", "github", true)
+    };
+    let source = CloneSource {
+        token: Some("task-token"),
+        github_upstream: None,
+        broker_origins: &[],
+        stall_secs: DEFAULT_CLONE_STALL_SECS,
+    };
+    finish_checkout(&repo, &dest.display().to_string(), &source)
+        .await
+        .unwrap_err();
+    serving.abort();
+    *sent.lock().unwrap()
+}
+
+/// A fork's `.git/config` names the remotes its source Task chose.
+#[tokio::test]
+async fn a_restored_remote_on_another_host_is_not_sent_the_clone_token() {
+    assert!(finishing_a_checkout_sends_its_remote_the_token(true).await);
+    assert!(!finishing_a_checkout_sends_its_remote_the_token(false).await);
+}
