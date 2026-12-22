@@ -214,6 +214,58 @@ async fn record_turn(pool: &PgPool, turn: i32, status: &str, error: Option<&str>
     }
 }
 
+/// A running command names the Turn it started in, whatever Turn came after;
+/// one that finished is left out.
+#[sqlx::test]
+async fn a_running_command_names_the_turn_it_started_in(pool: PgPool) {
+    seed_owned_task(&pool).await;
+    for (turn, started_ms) in [(1, 1_000_i64), (2, 5_000)] {
+        record_turn(&pool, turn, "completed", None).await;
+        sqlx::query(
+            "UPDATE task_turns SET started_at = to_timestamp($3::bigint / 1000.0)
+             WHERE task_id = $1 AND turn_number = $2",
+        )
+        .bind(TASK)
+        .bind(turn)
+        .bind(started_ms)
+        .execute(&pool)
+        .await
+        .expect("date the turn");
+    }
+    let command = |id: &str, started_ms: i64, state: &str| {
+        serde_json::json!({
+            "id": id, "command": id, "label": id,
+            "startedAtUnixMs": started_ms, "state": state, "exitCode": null
+        })
+    };
+    sqlx::query("INSERT INTO sandbox_unreported_commands (task_id, commands) VALUES ($1, $2)")
+        .bind(TASK)
+        .bind(serde_json::json!([
+            command("second", 5_000, "queued"),
+            command("first", 4_999, "running"),
+            command("early", 999, "running"),
+            command("done", 2_000, "exited"),
+        ]))
+        .execute(&pool)
+        .await
+        .expect("mirror the commands");
+
+    let row = listing_over(&pool)
+        .readable_by_id(&ScopeContext::user(USER_1.to_string()), TASK)
+        .await
+        .unwrap()
+        .expect("readable");
+    let named: Vec<(&str, Option<i32>)> = row
+        .mirrored_commands
+        .iter()
+        .map(|command| (command.label.as_str(), command.turn_number))
+        .collect();
+    assert_eq!(
+        named,
+        [("early", None), ("first", Some(1)), ("second", Some(2))]
+    );
+}
+
 /// A Turn's error stays the conversation's until the next Turn starts.
 #[sqlx::test]
 async fn the_newest_turns_error_is_read_until_another_turn_starts(pool: PgPool) {

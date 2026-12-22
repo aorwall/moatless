@@ -269,17 +269,20 @@ pub(super) fn pending_background_tasks(conversation: &Conversation) -> Value {
     }
     let count = usize::try_from(conversation.running_commands).unwrap_or(0);
     let commands = (0..count).map(|index| {
-        let label = conversation
-            .running_command_labels
-            .get(index)
-            .map(|label| label.trim())
+        let mirrored = conversation.mirrored_commands.get(index);
+        let label = mirrored
+            .map(|command| command.label.trim())
             .filter(|label| !label.is_empty())
             .unwrap_or("Background command");
-        json!({
+        let mut task = json!({
             "taskId": format!("{}:command:{}", conversation.task_id, index + 1),
             "description": label,
             "kind": "background_task"
-        })
+        });
+        if let Some(turn) = mirrored.and_then(|command| command.turn_number) {
+            task["runId"] = json!(turn_id(&conversation.task_id, turn));
+        }
+        task
     });
     Value::Array(commands.collect())
 }

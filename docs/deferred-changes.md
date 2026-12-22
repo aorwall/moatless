@@ -1003,6 +1003,12 @@ of its own.
 | `sandboxes.running_commands` is no longer written or read | `crates/core/migrations/0256_task_running_commands.sql` — each Member's count lives in `task_running_commands`, and `sandbox_to_stop_when_done` sums it. The column stays so a replica still on the old code can write it during the rollout | Once no deployed backend predates `0256`. Drop the column in a migration |
 | A co-Member's row is not told when its Sandbox's intent moves | `crates/sandbox-control/src/lifecycle/dao.rs::persist_intent` records a change only for the owning Task and for Members whose running count it clears; another Member's sidebar row shows the old Sandbox state until its own next change | When someone sees a child thread in a shared Sandbox show a stale running or stopped state. Record a change for every Task whose `sandbox_id` is the Sandbox, ahead of the listing allocation |
 
+## File reads in T3
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A `~/` link in a T3 thread does not open | `crates/t3code/src/rpc/config.rs::server_config` omits `homeDirectory`, so the client leaves the path unresolved. `crates/sandbox/src/files/path.rs::validate_path` refuses a path outside the workspace, and `crates/t3code/src/checkout.rs::rooted_match` can answer one with a workspace file it ends on (`~/README.md` with a root `README.md`). The home is `/home/moatless` in the Docker and Kubernetes images, and one per Task under `SANDBOX_PROVIDER=local` | When a person asks to open home files from a thread and approves wider file access: `$HOME` also holds credentials, so it needs an allow-list. Then send `homeDirectory`, except under the local provider |
+
 ## Scripts and settle in T3
 
 | Deferred | Anchor | Entry condition |

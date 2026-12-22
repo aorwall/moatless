@@ -66,10 +66,10 @@ pub struct ListedTask {
     /// `moat cmd` commands this Task is running, as its pod last reported.
     /// `0` for a Task that never reported any.
     pub running_commands: i32,
-    /// The labels of those commands, oldest first. Mirrored by a separate
-    /// write, so it can briefly hold fewer than `running_commands`.
+    /// Those commands, oldest first. Mirrored by a separate write, so it can
+    /// briefly hold fewer than `running_commands`.
     #[sqlx(json)]
-    pub running_command_labels: Vec<String>,
+    pub mirrored_commands: Vec<MirroredCommand>,
     /// See `listed_dao::listed_children_join`.
     pub child_count: i64,
 
@@ -202,6 +202,16 @@ impl ListedTask {
             }
         }
     }
+}
+
+/// One running `moat cmd` command, as the listing query aggregates it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct MirroredCommand {
+    pub label: String,
+    /// The newest turn that had begun when the command started. `None` when
+    /// none had.
+    pub turn_number: Option<i32>,
 }
 
 /// One Linear issue bound to a Task, as the listing query aggregates it.

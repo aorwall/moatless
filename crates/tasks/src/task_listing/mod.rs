@@ -24,7 +24,8 @@ mod older_settled_db_tests;
 mod pressure_db_tests;
 
 pub use listed::{
-    ListedAgent, ListedIssue, ListedPullRequest, ListedTask, ListingCursor, PressuredSandbox,
+    ListedAgent, ListedIssue, ListedPullRequest, ListedTask, ListingCursor, MirroredCommand,
+    PressuredSandbox,
 };
 pub use older_settled::{OlderSettled, OlderSettledCount, OlderSettledQuery};
 pub use operations::{

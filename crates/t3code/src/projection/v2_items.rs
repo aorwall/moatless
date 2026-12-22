@@ -51,15 +51,21 @@ pub(super) fn tool_item(
         })
     } else {
         match t3_item_type(tool) {
-            "command_execution" => json!({
-                "type": "command_execution",
-                "input": text(input, &["command", "cmd"])
-                    .map_or_else(|| input.to_string(), str::to_string),
-                "output": output,
-                "outputIndicatesFailure": activity.is_error,
-                "exitCode": command_exit_code(activity)
-            }),
-            "file_change" => file_change(input).unwrap_or_else(|| dynamic_tool(activity)),
+            "command_execution" => {
+                let mut fields = json!({
+                    "type": "command_execution",
+                    "input": text(input, &["command", "cmd"])
+                        .map_or_else(|| input.to_string(), str::to_string),
+                    "output": output,
+                    "outputIndicatesFailure": activity.is_error,
+                    "exitCode": command_exit_code(activity)
+                });
+                if let Some(description) = text(input, &["description"]) {
+                    fields["description"] = json!(description);
+                }
+                fields
+            }
+            "file_change" => file_change(activity).unwrap_or_else(|| dynamic_tool(activity)),
             "collab_agent_tool_call" => json!({
                 "type": "subagent",
                 "title": text(input, &["description"]),
@@ -219,7 +225,8 @@ fn plan_steps(activity: &Activity) -> Vec<Value> {
 
 /// A file edit, from Claude's `file_path` inputs or Codex's `changes` list;
 /// `None` when the call names no file.
-fn file_change(input: &Value) -> Option<Value> {
+fn file_change(activity: &Activity) -> Option<Value> {
+    let input = activity.tool_input();
     if let Some(changes) = input.get("changes").and_then(Value::as_array) {
         let details: Vec<Value> = changes
             .iter()
@@ -257,7 +264,33 @@ fn file_change(input: &Value) -> Option<Value> {
     {
         fields.insert("newStr".into(), json!(new));
     }
+    if let Some(operation) = claude_file_operation(activity) {
+        fields.insert("operation".into(), json!(operation));
+    }
     Some(Value::Object(fields))
+}
+
+/// Whether a Claude file tool created its file or edited it; `None` where the
+/// call does not tell. An Edit with an empty `old_string` may do either, and
+/// only a Write's result text says which it did.
+fn claude_file_operation(activity: &Activity) -> Option<&'static str> {
+    let input = activity.tool_input();
+    match activity.summary.as_str() {
+        "Edit" => (!input.get("old_string")?.as_str()?.is_empty()).then_some("edit"),
+        "NotebookEdit" => Some("edit"),
+        "Write" => {
+            let result = result_text(activity.result()?)?;
+            let path = input.get("file_path")?.as_str()?;
+            if result.starts_with("File created successfully") {
+                Some("create")
+            } else if result.starts_with(&format!("The file {path} has been updated")) {
+                Some("edit")
+            } else {
+                None
+            }
+        }
+        _ => None,
+    }
 }
 
 /// An `ArtifactShown` row as the `html_render` tool item T3 draws as the page
