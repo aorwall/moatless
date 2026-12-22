@@ -33,6 +33,11 @@ pub(super) fn attempt_id(run_id: &str) -> String {
     format!("{run_id}:attempt")
 }
 
+/// The run an [`attempt_id`] names.
+pub(super) fn run_of_attempt(attempt_id: &str) -> Option<&str> {
+    attempt_id.strip_suffix(":attempt")
+}
+
 fn provider_turn_id(run_id: &str) -> String {
     format!("{run_id}:provider-turn")
 }

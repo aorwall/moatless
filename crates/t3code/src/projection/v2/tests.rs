@@ -759,7 +759,7 @@ fn a_settled_or_unrun_shell_has_no_activity_start() {
 }
 
 #[test]
-fn thread_projection_prepends_the_fork_item_and_renumbers_the_rest() {
+fn thread_projection_prepends_the_fork_item_below_every_other_ordinal() {
     let conversation = open_turn(conversation("task-1"), 1, "completed");
     let transcript = Transcript {
         messages: vec![message("msg-1", Some(1), "hello", MessageType::User)],
