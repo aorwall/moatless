@@ -562,8 +562,9 @@ for this — an event *triggers* the Loop; there is no "trigger" noun.
 **Loop failure streak**:
 A Loop Task's failures since its last completed turn, in `loop_task_failures`.
 A failure is a turn ending in error, or a stranded-inbox re-wake: a message
-nothing ran a turn for. Exported as gauges for the chart's `LoopTaskFailing`
-alert (`crates/server/src/loop_failures.rs`).
+nothing ran a turn for, or a turn a stop cut off that nothing resumed. Exported
+as gauges for the chart's `LoopTaskFailing` alert
+(`crates/server/src/loop_failures.rs`).
 _Avoid_: circuit breaker (the sandbox's own refusal after failed sends)
 
 **Routing mode**:

@@ -78,9 +78,9 @@ impl Messages {
         Ok(PendingView::of(&items))
     }
 
-    /// The open Tasks holding a pending item older than `cutoff` that nothing
-    /// is set to deliver, each with its oldest pending item's `created_at`.
-    /// `inbox::dao::stranded` names what it leaves out.
+    /// The open Tasks waiting since before `cutoff` on a message or an
+    /// interrupted turn that nothing is set to run, each with when its wait
+    /// began. `inbox::dao::stranded` names what it leaves out.
     pub async fn stranded_inboxes(
         &self,
         cutoff: DateTime<Utc>,

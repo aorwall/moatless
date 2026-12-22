@@ -37,10 +37,10 @@ pub async fn turn_failed(failures: &LoopFailures, task_id: &str, error: &str) {
 }
 
 /// The stranded-inbox pass re-woke `task_id`: a message has waited
-/// `waiting_minutes` with no turn to take it, as when the agent cannot start.
+/// `waiting_minutes` with no turn running for it, as when the agent cannot start.
 pub async fn inbox_stranded(failures: &LoopFailures, task_id: &str, waiting_minutes: i64) {
     let error =
-        format!("A message has waited {waiting_minutes} minutes and no turn started to take it");
+        format!("A message has waited {waiting_minutes} minutes and no turn is running for it");
     record_failure(failures, task_id, &error).await;
 }
 

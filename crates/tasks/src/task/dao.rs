@@ -1307,8 +1307,8 @@ impl TaskDao for PgTaskDao {
         // Three busy axes, read in one statement so none opens between
         // checks: any Member's running commands (idle reaper defers), an
         // `active` turn (redelivered completion racing a newer run), and a
-        // user message past the last turn's `ended_at` (owed, not yet opened —
-        // see `moatless_types::running::turn_is_owed`).
+        // message owed a turn. A `pending` one is owed whatever its age: one
+        // queued behind the finished turn predates that turn's `ended_at`.
         sqlx::query_scalar(
             r#"
             SELECT s.sandbox_id
@@ -1333,20 +1333,18 @@ impl TaskDao for PgTaskDao {
                     SELECT 1
                     FROM task_inbox m
                     WHERE m.task_id = t.task_id
-                      AND m.status IN ('pending', 'delivered')
                       AND (
-                            NOT EXISTS (
-                                  SELECT 1
-                                  FROM task_turns tt
-                                  WHERE tt.task_id = t.task_id
-                            )
-                            OR m.created_at > (
+                            m.status = 'pending'
+                            OR (m.status = 'delivered' AND NOT EXISTS (
+                                  SELECT 1 FROM task_turns tt WHERE tt.task_id = t.task_id
+                            ))
+                            OR (m.status = 'delivered' AND m.created_at > (
                                   SELECT tt.ended_at
                                   FROM task_turns tt
                                   WHERE tt.task_id = t.task_id
                                   ORDER BY tt.turn_number DESC
                                   LIMIT 1
-                            )
+                            ))
                       )
               )
               AND NOT EXISTS (

@@ -256,6 +256,19 @@ async fn seed_turn(
     .expect("seed turn");
 }
 
+/// A message a turn has taken.
+async fn seed_delivered_message(pool: &PgPool, task_id: &str, created_at: DateTime<Utc>) {
+    seed_user_message(pool, task_id, created_at).await;
+    sqlx::query(
+        "UPDATE task_inbox SET status = 'delivered', delivered_at = created_at WHERE task_id = $1",
+    )
+    .bind(task_id)
+    .execute(pool)
+    .await
+    .expect("deliver message");
+}
+
+/// A message still `pending`.
 async fn seed_user_message(pool: &PgPool, task_id: &str, created_at: DateTime<Utc>) {
     sqlx::query(
         r#"INSERT INTO task_inbox (id, task_id, text, origin, sent_by, created_at)
@@ -273,7 +286,7 @@ async fn seed_user_message(pool: &PgPool, task_id: &str, created_at: DateTime<Ut
 #[sqlx::test]
 async fn a_settled_stop_when_done_sandbox_is_offered(pool: PgPool) {
     seed_stop_when_done(&pool, "t1").await;
-    seed_user_message(&pool, "t1", ago(120)).await;
+    seed_delivered_message(&pool, "t1", ago(120)).await;
     seed_turn(&pool, "t1", 1, "completed", Some(ago(60))).await;
 
     let sandbox = store_over(&pool)
@@ -314,6 +327,35 @@ async fn a_message_newer_than_the_last_turn_keeps_the_sandbox(pool: PgPool) {
     assert_eq!(sandbox, None);
 }
 
+/// Regression: a message sent while `/compact` ran predates that turn's end, so
+/// the sandbox was stopped as the message's own turn started.
+#[sqlx::test]
+async fn a_message_queued_behind_the_finished_turn_keeps_the_sandbox(pool: PgPool) {
+    seed_stop_when_done(&pool, "t1").await;
+    seed_user_message(&pool, "t1", ago(60)).await;
+    seed_turn(&pool, "t1", 1, "completed", Some(ago(10))).await;
+
+    let sandbox = store_over(&pool)
+        .sandbox_to_stop_when_done("t1")
+        .await
+        .unwrap();
+    assert_eq!(sandbox, None);
+}
+
+/// A message the Sandbox took whose turn has not opened yet is still owed.
+#[sqlx::test]
+async fn a_delivered_message_newer_than_the_last_turn_keeps_the_sandbox(pool: PgPool) {
+    seed_stop_when_done(&pool, "t1").await;
+    seed_turn(&pool, "t1", 1, "completed", Some(ago(60))).await;
+    seed_delivered_message(&pool, "t1", ago(10)).await;
+
+    let sandbox = store_over(&pool)
+        .sandbox_to_stop_when_done("t1")
+        .await
+        .unwrap();
+    assert_eq!(sandbox, None);
+}
+
 /// A terminal turn that never recorded an end is settled, not owed — the same
 /// reading `turn_is_owed` gives it. Treating it as owed would leave the Sandbox
 /// to the idle TTL every time, which is what `stop_when_done` exists to skip.
@@ -321,7 +363,7 @@ async fn a_message_newer_than_the_last_turn_keeps_the_sandbox(pool: PgPool) {
 async fn a_terminal_turn_with_no_recorded_end_is_settled(pool: PgPool) {
     seed_stop_when_done(&pool, "t1").await;
     seed_turn(&pool, "t1", 1, "completed", None).await;
-    seed_user_message(&pool, "t1", ago(10)).await;
+    seed_delivered_message(&pool, "t1", ago(10)).await;
 
     let sandbox = store_over(&pool)
         .sandbox_to_stop_when_done("t1")

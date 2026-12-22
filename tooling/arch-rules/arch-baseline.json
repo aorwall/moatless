@@ -122,7 +122,6 @@
   "status-literal-owner::moatless_tasks::inbox::dao::reorder_queued compares status to a literal x1",
   "status-literal-owner::moatless_tasks::inbox::dao::rewrite_pending compares status to a literal x1",
   "status-literal-owner::moatless_tasks::inbox::dao::steer compares status to a literal x1",
-  "status-literal-owner::moatless_tasks::inbox::dao::stranded compares desired_state to a literal x2",
   "status-literal-owner::moatless_tasks::inbox::dao::stranded compares status to a literal x1",
   "status-literal-owner::moatless_tasks::memory::dao::impl MemoryDao for PgMemoryDao::sweep compares scope_kind to a literal x1",
   "status-literal-owner::moatless_tasks::memory::dao::impl MemoryDao for PgMemoryDao::sweep compares status to a literal x2",

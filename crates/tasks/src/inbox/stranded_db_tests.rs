@@ -1,4 +1,4 @@
-//! Database tests for `dao::stranded`: which waiting items the reaper re-wakes.
+//! Database tests for `dao::stranded`: which waiting Tasks the reaper re-wakes.
 
 use chrono::{Duration, Utc};
 use sqlx::PgPool;
@@ -92,6 +92,72 @@ async fn a_deliberate_stop_or_an_errored_task_is_left_waiting(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
+
+    assert!(stranded_ids(&pool).await.is_empty());
+}
+
+/// Seed an open Task whose stopped Sandbox cut its only turn off `minutes_ago`.
+async fn seed_cut_off(pool: &PgPool, task_id: &str, stop_reason: &str, minutes_ago: i32) {
+    seed_bare_task(pool, task_id, "open").await;
+    set_sandbox(pool, task_id, "stopped", Some(stop_reason)).await;
+    sqlx::query(
+        "UPDATE sandboxes SET desired_state_updated_at = NOW() - make_interval(mins => $2, secs => 3) \
+         WHERE sandbox_id = $1",
+    )
+    .bind(task_id)
+    .bind(minutes_ago)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status, interrupted_at) \
+         VALUES ($1, 1, 'interrupted', NOW() - make_interval(mins => $2))",
+    )
+    .bind(task_id)
+    .bind(minutes_ago)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// Regression: a turn that started as its Sandbox was being stopped stayed
+/// `interrupted` until a person wrote again.
+#[sqlx::test]
+async fn a_turn_a_system_or_idle_stop_cut_off_is_stranded(pool: PgPool) {
+    seed_cut_off(&pool, "t-system", "system", 30).await;
+    seed_cut_off(&pool, "t-reaped", "idle_reaper", 20).await;
+
+    assert_eq!(stranded_ids(&pool).await, ["t-system", "t-reaped"]);
+}
+
+#[sqlx::test]
+async fn a_cut_off_turn_nothing_should_resume_is_not_stranded(pool: PgPool) {
+    seed_cut_off(&pool, "t-user", "user", 30).await;
+    seed_cut_off(&pool, "t-fresh", "system", 2).await;
+    seed_cut_off(&pool, "t-ancient", "system", 3 * 24 * 60).await;
+
+    seed_cut_off(&pool, "t-closed", "system", 30).await;
+    sqlx::query("UPDATE tasks SET status = 'closed' WHERE task_id = 't-closed'")
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    seed_cut_off(&pool, "t-superseded", "system", 30).await;
+    sqlx::query(
+        "INSERT INTO task_turns (task_id, turn_number, status) VALUES ('t-superseded', 2, 'completed')",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // The pod that was to recover this one came and went.
+    seed_cut_off(&pool, "t-stopped-again", "idle_reaper", 30).await;
+    sqlx::query(
+        "UPDATE sandboxes SET desired_state_updated_at = NOW() WHERE sandbox_id = 't-stopped-again'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
 
     assert!(stranded_ids(&pool).await.is_empty());
 }

@@ -1,5 +1,5 @@
 //! The reaper's stranded-inbox pass: re-wake an open Task holding a message that
-//! nothing is set to deliver.
+//! nothing is set to deliver, or a turn a stop cut off that nothing will resume.
 //!
 //! The Sandbox reconciler re-notifies a pending wake only while the message
 //! supersedes the Sandbox's intent, so one a later idle stop overtook waits
@@ -13,7 +13,7 @@ use moatless_ports::sandbox::SandboxWaker;
 use moatless_tasks::message::operations::Messages;
 use tracing::warn;
 
-/// How long a pending message may wait with no turn open before it counts as
+/// How long a pending message or a cut-off turn may wait before it counts as
 /// stranded. Above a cold start's provision and restore time.
 const STRANDED_AFTER_MINUTES: i64 = 10;
 
@@ -24,7 +24,7 @@ const REWAKE_SPACING_MINUTES: i64 = 15;
 /// Wake every stranded Task, at most once per [`REWAKE_SPACING_MINUTES`].
 ///
 /// `rewoken` is the pass's memory across cycles, pruned to the Tasks still
-/// stranded. Returns each Task woken with its oldest message's wait, in minutes.
+/// stranded. Returns each Task woken with its wait, in minutes.
 pub async fn rewake_stranded_inboxes(
     messages: &Messages,
     waker: &dyn SandboxWaker,
@@ -62,13 +62,13 @@ pub async fn rewake_stranded_inboxes(
     };
 
     let mut woken = Vec::with_capacity(due.len());
-    for (task_id, oldest_pending_at) in due {
-        let waiting_minutes = now.signed_duration_since(oldest_pending_at).num_minutes();
+    for (task_id, waiting_since) in due {
+        let waiting_minutes = now.signed_duration_since(waiting_since).num_minutes();
         warn!(
             task_id = %task_id,
-            oldest_pending_at = %oldest_pending_at,
+            waiting_since = %waiting_since,
             waiting_minutes,
-            "stranded-inbox: a pending message has had no turn; re-waking the task"
+            "stranded-inbox: a message has had no turn, or its turn was cut off; re-waking the task"
         );
         metrics::counter!("inbox_stranded_rewakes_total").increment(1);
         if let Err(e) = waker.wake(&task_id).await {
