@@ -3,7 +3,7 @@
 //! The source's agent wrote them, and the fork's own agent runs plain `git`
 //! there, which [`crate::git_command`] does not cover. So nothing that can
 //! name a program is carried over: config is cut to [`is_inert`] keys rather
-//! than cleared of known-bad ones, and hooks are removed.
+//! than cleared of known-bad ones, and hooks and stopped rebases are removed.
 
 use std::io::{self, Write as _};
 use std::path::Path;
@@ -25,12 +25,12 @@ pub(super) fn names_fork_source(urls: &GetWorkspaceSyncUrlsResponse) -> bool {
     object(&urls.get_url) != object(&urls.put_url)
 }
 
-/// Run [`neutralise_source_git`] over a tree just extracted from the
-/// fork source's archive. Empties the workspace and returns `false` when it
-/// fails, so nothing runs on what the source left.
-pub(super) async fn neutralise_restored_source(state: &SandboxState, workspace_dir: &Path) -> bool {
-    let dir = workspace_dir.to_path_buf();
-    let neutralised = tokio::task::spawn_blocking(move || neutralise_source_git(&dir))
+/// Run [`neutralise_source_git`] over `dir`, where the fork source's archive was
+/// just extracted. Empties `dir` and returns `false` when it fails, so nothing
+/// runs on what the source left.
+pub(super) async fn neutralise_restored_source(state: &SandboxState, dir: &Path) -> bool {
+    let root = dir.to_path_buf();
+    let neutralised = tokio::task::spawn_blocking(move || neutralise_source_git(&root))
         .await
         .map_err(io::Error::other)
         .flatten();
@@ -38,7 +38,7 @@ pub(super) async fn neutralise_restored_source(state: &SandboxState, workspace_d
         return true;
     };
     error!(task_id = %state.config.task_id, %error, "Could not neutralise the fork source's git config; dropping the restored tree");
-    clear_dir_contents(workspace_dir).await;
+    clear_dir_contents(dir).await;
     publish_workspace_event(
         state,
         "workspace_source_dropped",
@@ -47,13 +47,13 @@ pub(super) async fn neutralise_restored_source(state: &SandboxState, workspace_d
     false
 }
 
-/// Neutralise every git directory under `workspace_dir`. Blocks on `std::fs`
+/// Neutralise every git directory under `dir`. Blocks on `std::fs`
 /// and `git`.
 ///
 /// An error leaves some of them as the source wrote them, so the caller must
 /// drop the restored tree.
-pub(super) fn neutralise_source_git(workspace_dir: &Path) -> io::Result<()> {
-    let root = workspace_dir.canonicalize()?;
+pub(super) fn neutralise_source_git(dir: &Path) -> io::Result<()> {
+    let root = dir.canonicalize()?;
     let mut neutralised = 0_usize;
     let mut pending = vec![root.clone()];
     while let Some(dir) = pending.pop() {
@@ -61,7 +61,11 @@ pub(super) fn neutralise_source_git(workspace_dir: &Path) -> io::Result<()> {
             for name in ["config", "config.worktree"] {
                 rewrite_config(&root, &dir, name)?;
             }
-            remove(&dir.join("hooks"))?;
+            // `--continue` runs a stopped rebase's `exec` lines, and either
+            // one's merge strategy as a program.
+            for name in ["hooks", "rebase-merge", "sequencer"] {
+                remove(&dir.join(name))?;
+            }
             neutralised += 1;
         }
         // Into a git directory too: a submodule's is in `.git/modules`, and a
@@ -307,6 +311,33 @@ mod tests {
                 "remote.origin.url=https://example.com/\"a\\b\".git",
             ]
         );
+    }
+
+    /// `--continue` runs a todo's `exec` lines, and a strategy `x/y` as the
+    /// program `git-merge-x/y` in the checkout.
+    #[test]
+    fn a_stopped_rebase_or_cherry_pick_does_not_carry_its_commands_over() {
+        let tmp = tempfile::tempdir().unwrap();
+        let repo = tmp.path().join("repo");
+        init(&repo);
+        let git_dir = repo.join(".git");
+        std::fs::create_dir(git_dir.join("rebase-merge")).unwrap();
+        std::fs::write(
+            git_dir.join("rebase-merge/git-rebase-todo"),
+            "exec planted\n",
+        )
+        .unwrap();
+        std::fs::create_dir(git_dir.join("sequencer")).unwrap();
+        std::fs::write(
+            git_dir.join("sequencer/opts"),
+            "[options]\n\tstrategy = x/y\n",
+        )
+        .unwrap();
+
+        neutralise_source_git(tmp.path()).unwrap();
+
+        assert!(!git_dir.join("rebase-merge").exists());
+        assert!(!git_dir.join("sequencer").exists());
     }
 
     /// A submodule's git directory, a linked worktree's and one a `.git` file

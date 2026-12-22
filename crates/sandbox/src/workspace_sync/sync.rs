@@ -611,7 +611,13 @@ pub async fn restore_on_start(state: &SandboxState) -> RestoreDecision {
         }
         Err(e) => {
             warn!(task_id = %task_id, error = %e, "Failed to extract repo snapshot (non-fatal); clearing partial state and cloning");
-            clear_dir_contents(&repo_dir).await;
+            // A source's sibling checkouts were not neutralised either.
+            clear_dir_contents(if from_source {
+                &workspace_dir
+            } else {
+                &repo_dir
+            })
+            .await;
             state
                 .backend_client
                 .report_workspace_sync(
@@ -628,12 +634,12 @@ pub async fn restore_on_start(state: &SandboxState) -> RestoreDecision {
     }
 }
 
-/// Download the stored workspace archive and overlay it onto the fresh clone.
+/// Extract the stored archive over the fresh clone in `repo_dir`, after
+/// [`restore_on_start`] declined it and before Ready. Non-fatal.
 ///
-/// Reached only when [`restore_on_start`] declined. Runs after the clone and
-/// before Ready, extracting the tar *over* it — repo-relative onto `repo_dir`,
-/// existing files overwritten, new ones added. Non-fatal.
-pub async fn download_on_start(state: &SandboxState) {
+/// Returns `false` when `repo_dir` had to be emptied, clone included, so the
+/// caller must clone again.
+pub async fn download_on_start(state: &SandboxState) -> bool {
     let task_id = &state.config.task_id;
     let repo_dir = PathBuf::from(&state.config.repo_dir);
 
@@ -641,11 +647,11 @@ pub async fn download_on_start(state: &SandboxState) {
         Ok(u) => u,
         Err(e) if is_feature_disabled(&e) => {
             debug!(task_id = %task_id, "Workspace sync unavailable (backend S3 not configured); skipping restore");
-            return;
+            return true;
         }
         Err(e) => {
             warn!(task_id = %task_id, error = %e, "Failed to mint workspace sync URLs (non-fatal)");
-            return;
+            return true;
         }
     };
 
@@ -654,14 +660,14 @@ pub async fn download_on_start(state: &SandboxState) {
         Ok(client) => client,
         Err(e) => {
             warn!(task_id = %task_id, error = %e, "Workspace overlay client build failed (non-fatal)");
-            return;
+            return true;
         }
     };
     let bytes = match http_get(&client, &urls.get_url).await {
         Ok(Some(b)) => b,
         Ok(None) => {
             debug!(task_id = %task_id, "No stored workspace to restore");
-            return;
+            return true;
         }
         Err(e) => {
             warn!(task_id = %task_id, error = %e, "Workspace download failed (non-fatal)");
@@ -676,7 +682,7 @@ pub async fn download_on_start(state: &SandboxState) {
                     Some(&e.to_string()),
                 )
                 .await;
-            return;
+            return true;
         }
     };
 
@@ -691,9 +697,8 @@ pub async fn download_on_start(state: &SandboxState) {
             Some(e.to_string())
         }
     };
-    if fork_git::names_fork_source(&urls) {
-        fork_git::neutralise_restored_source(state, Path::new(&state.config.workspace_dir)).await;
-    }
+    let kept = !fork_git::names_fork_source(&urls)
+        || fork_git::neutralise_restored_source(state, &repo_dir).await;
     // This overlay lands after init already swept, and an older tar is exactly
     // where a stored lock comes from.
     sweep_git_locks(repo_dir).await;
@@ -708,6 +713,7 @@ pub async fn download_on_start(state: &SandboxState) {
             error.as_deref(),
         )
         .await;
+    kept
 }
 
 /// Store everything under `workspace_dir` in each enabled format, unless
