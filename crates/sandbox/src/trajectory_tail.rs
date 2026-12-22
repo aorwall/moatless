@@ -667,18 +667,22 @@ impl LiveSessions {
     }
 }
 
-/// Signals `changes` on any change under the session file's directory,
+/// Signals `changes` on any write under the session file's directory,
 /// which holds Claude's subagent files too. `None` leaves the poll alone.
 fn watch(path: &Path, changes: mpsc::Sender<()>) -> Option<notify::RecommendedWatcher> {
     use notify::Watcher as _;
     let dir = path.parent()?;
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let on_event = move |event: notify::Result<notify::Event>| {
         if event.is_ok() {
             let _ = changes.try_send(());
         }
-    })
-    .map_err(|error| debug!(%error, "No file watch; polling only"))
-    .ok()?;
+    };
+    // `CORE` rather than the default mask, which reports opens: a flush opens
+    // the file, so each one would wake the next and an idle session never sleeps.
+    let config = notify::Config::default().with_event_kinds(notify::EventKindMask::CORE);
+    let mut watcher = notify::RecommendedWatcher::new(on_event, config)
+        .map_err(|error| debug!(%error, "No file watch; polling only"))
+        .ok()?;
     watcher
         .watch(dir, notify::RecursiveMode::Recursive)
         .map_err(|error| debug!(%error, dir = %dir.display(), "No file watch; polling only"))

@@ -708,6 +708,54 @@ async fn an_append_over_the_decode_limit_stops_the_recorder_and_says_so() {
     assert!(published[0].1.contains("too large"), "{}", published[0].1);
 }
 
+/// Watches a fresh session, applies `touch` to its file, and waits up to `wait`
+/// for a signal.
+async fn signals(touch: impl FnOnce(&Path), wait: Duration) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let path = session_file(dir.path(), dir.path());
+    std::fs::write(&path, "{\"n\":0}\n").unwrap();
+    subagent_file(&path, "a1", "toolu_1", &["{\"n\":0}".to_string()]);
+    let (changes, mut changed) = mpsc::channel(1);
+    let _watcher = watch(&path, changes).expect("a watch");
+    touch(&path);
+    matches!(
+        tokio::time::timeout(wait, changed.recv()).await,
+        Ok(Some(()))
+    )
+}
+
+#[tokio::test]
+async fn a_read_of_the_session_signals_nothing() {
+    let read = |path: &Path| {
+        std::fs::read(path).unwrap();
+        assert_eq!(ClaudeSessionFormat.subagents(path).len(), 1);
+    };
+    // reason: only a wait shows that no signal comes; a slow host cannot fail it.
+    assert!(!signals(read, Duration::from_millis(500)).await);
+}
+
+#[tokio::test]
+async fn a_write_under_the_session_signals() {
+    const WAIT: Duration = Duration::from_secs(10);
+    let append = |path: &Path| {
+        let mut file = std::fs::OpenOptions::new().append(true).open(path).unwrap();
+        file.write_all(b"{\"n\":1}\n").unwrap();
+    };
+    let subagent = |path: &Path| path.with_extension("").join("subagents/agent-a1.jsonl");
+
+    assert!(signals(append, WAIT).await, "an append");
+    assert!(
+        signals(|path| append(&subagent(path)), WAIT).await,
+        "an append to a subagent's file"
+    );
+    let create = |path: &Path| {
+        std::fs::File::create(subagent(path).with_file_name("agent-a2.jsonl")).unwrap();
+    };
+    assert!(signals(create, WAIT).await, "a new subagent file");
+    let rename = |path: &Path| std::fs::rename(subagent(path), path).unwrap();
+    assert!(signals(rename, WAIT).await, "a rename over the session");
+}
+
 /// Reruns itself in a child whose address-space limit leaves no room for the
 /// watcher's thread stack, as in a pod out of threads, and checks the child exits
 /// cleanly: a panic in `watch` there unwinds into the watcher's `Drop` and aborts.
