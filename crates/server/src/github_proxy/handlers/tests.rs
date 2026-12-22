@@ -1277,6 +1277,25 @@ async fn a_schema_read_without_a_github_identity_is_sent_as_the_app() {
     );
 }
 
+#[tokio::test]
+async fn a_schema_read_that_does_not_reach_github_is_an_upstream_failure() {
+    let proxy = proxy(
+        workspaces(forgejo_repository()),
+        forgejo_primary_issuer(),
+        "http://127.0.0.1:1",
+    );
+
+    let read = send(
+        &proxy,
+        Method::POST,
+        "/graphql",
+        r#"{"query":"{ __typename }"}"#,
+    )
+    .await;
+
+    assert_eq!(read.status(), StatusCode::BAD_GATEWAY);
+}
+
 /// The error bursts from 2026-12-11/12: GitHub answered a slow GraphQL query
 /// 502 after its own ten-second limit, and request tracing logged GitHub's
 /// failure as this backend's.

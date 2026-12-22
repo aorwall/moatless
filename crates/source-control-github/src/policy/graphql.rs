@@ -60,6 +60,7 @@ const SUBJECT_FIELDS: &[&str] = &[
     "subjectId",
     "pullRequestId",
     "pullRequestReviewId",
+    "pullRequestReviewCommentId",
     "pullRequestReviewThreadId",
     "threadId",
     "issueId",
@@ -459,6 +460,11 @@ mod tests {
         assert_eq!(
             subject(generic, json!({ "input": { "id": "IC", "body": "x" } })),
             Some("IC".to_string())
+        );
+        let review_comment = "mutation($id: ID!) { updatePullRequestReviewComment(input: {pullRequestReviewCommentId: $id, body: \"x\"}) { clientMutationId } }";
+        assert_eq!(
+            subject(review_comment, json!({ "id": "PRRC" })),
+            Some("PRRC".to_string())
         );
     }
 

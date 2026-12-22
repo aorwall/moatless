@@ -161,9 +161,16 @@ pub(super) async fn forward(
             Ok(token) => token,
             Err(e) => {
                 if let (GitHubProxyError::NoGitHubIdentity(_), Some(document)) = (&e, schema_read)
-                    && let Some(response) = proxy.read_schema(document.into()).await
+                    && let Some(answer) = proxy.read_schema(document.into()).await
                 {
-                    return relay(response, false).await;
+                    return match answer {
+                        Ok(response) => relay(response, false).await,
+                        Err(error) => {
+                            warn!(%error, "A GitHub schema read did not reach GitHub");
+                            GitHubProxyError::Upstream("GitHub is unreachable".to_string())
+                                .into_response()
+                        }
+                    };
                 }
                 return e.into_response();
             }
