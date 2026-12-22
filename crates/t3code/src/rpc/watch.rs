@@ -206,6 +206,7 @@ pub(crate) fn thread_move_items(
     debug!(?reason, "Answered a T3 UI thread move with a snapshot");
     let shape = SnapshotShape {
         bounded: false,
+        history_gap: false,
         compactions,
     };
     let (item, now_held) = thread_snapshot_item(detail, shape);

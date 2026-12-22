@@ -469,6 +469,7 @@ async fn held_at_head(
     reads: &T3Reads,
     detail: &ThreadDetailV2,
     bounded: bool,
+    history_gap: bool,
 ) -> Option<ThreadBaseline> {
     let conversations = reads.conversations();
     let projection = &detail.snapshot["projection"];
@@ -479,7 +480,7 @@ async fn held_at_head(
     let mut held = ThreadBaseline::of(projection);
     if bounded {
         let mut window = projection.clone();
-        bound_projection(&mut window, 0);
+        bound_projection(&mut window, 0, history_gap);
         held.bounded_to(&window);
     }
     Some(held.unverified(projection))
@@ -528,10 +529,17 @@ impl ProtocolSession {
             compact_ids: payload.accept_compact_ids,
         };
         let held = if current {
-            held_at_head(&state.reads, &detail, payload.accept_bounded_snapshot).await
+            held_at_head(
+                &state.reads,
+                &detail,
+                payload.accept_bounded_snapshot,
+                payload.accept_history_gap,
+            )
+            .await
         } else {
             let shape = SnapshotShape {
                 bounded: payload.accept_bounded_snapshot,
+                history_gap: payload.accept_history_gap,
                 compactions,
             };
             let (item, held) = watch::thread_snapshot_item(&mut detail, shape);

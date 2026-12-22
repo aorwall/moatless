@@ -39,6 +39,8 @@ pub(crate) struct OrchestrationV2SubscribeThreadInput {
     #[serde(default)]
     pub(crate) accept_bounded_snapshot: bool,
     #[serde(default)]
+    pub(crate) accept_history_gap: bool,
+    #[serde(default)]
     pub(crate) accept_compact_turn_items: bool,
     #[serde(default)]
     pub(crate) accept_deduped_bodies: bool,
