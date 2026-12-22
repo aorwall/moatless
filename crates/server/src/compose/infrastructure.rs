@@ -277,7 +277,6 @@ pub fn grpc_service(
             task_relations: p.task_relations.clone(),
             memories: p.memories.clone(),
             task_forks: p.task_forks.clone(),
-            secrets: p.secrets.clone(),
             sandboxes: p.sandbox_graph.sandbox_ingress(),
             provision: p.sandbox_graph.provision_deps(
                 p.workspace_resolver.clone(),

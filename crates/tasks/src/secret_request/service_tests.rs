@@ -236,6 +236,10 @@ fn neither_the_notice_nor_the_answers_debug_carries_the_value() {
         user.contains("alice saved the secret `KEY` to the user secrets"),
         "{user}"
     );
+    assert!(
+        user.contains("`moat secret run KEY -- <command>`"),
+        "{user}"
+    );
     let debug = format!(
         "{:?}",
         Answer::Save {

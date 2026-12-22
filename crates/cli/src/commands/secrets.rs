@@ -63,7 +63,7 @@ pub enum SecretAction {
     /// Ask a person for a secret in this task's thread. They type it into a
     /// card the agent cannot read; the task is messaged once it is saved or
     /// declined. Use instead of asking for a secret in chat or on a page.
-    /// A task secret never enters the environment: use it with `moat secret run`
+    /// No secret enters the environment: use it with `moat secret run`
     Request {
         /// Secret key (must match ^[A-Z_][A-Z0-9_]*$)
         key: String,
@@ -98,13 +98,14 @@ pub enum SecretAction {
         task: Option<String>,
     },
 
-    /// Run a command with this task's secrets in its environment only, then
-    /// exit with its status. Each use is recorded and may delete the secret
-    /// (see `request --lifetime`). The values are masked as `***` in its
+    /// Run a command with secrets in its environment only, then exit with its
+    /// status. A key is this task's secret, else the user's stored one, else a
+    /// global one. Each use is recorded and may delete a task secret (see
+    /// `request --lifetime`). The values are masked as `***` in its
     /// output, but an encoded, transformed or partial value is not caught:
     /// never print one
     Run {
-        /// Task secret keys to pass, before `--`
+        /// Secret keys to pass, before `--`
         #[arg(required = true, value_name = "KEY")]
         keys: Vec<String>,
 
@@ -187,7 +188,7 @@ pub enum SecretAction {
 }
 
 /// `task_id` is the sandbox's own Task, the default for `request --task`,
-/// and the Task whose secrets `run` and a scope-less `list` reach.
+/// and the Task `run` and a scope-less `list` start from.
 pub async fn run(
     client: &MoatClient,
     action: SecretAction,

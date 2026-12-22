@@ -287,6 +287,14 @@ impl AppState {
         let task_secret_access = Arc::new(crate::task_secret_use::TaskSecretAccess::new(
             sandbox_callers.clone(),
             task_secrets.clone(),
+            crate::stored_secret_use::StoredSecretAccess::new(
+                secrets.clone(),
+                workspace_resolver.clone(),
+                config.sandbox.profiles.clone(),
+                sandbox_accesses.clone().map(|accesses| {
+                    accesses as Arc<dyn moatless_core::http_auth::SandboxAccessReader>
+                }),
+            ),
             task_turns.clone(),
         ));
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(

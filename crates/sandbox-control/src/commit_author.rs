@@ -189,7 +189,6 @@ mod tests {
             attribution,
             primary_repository: primary
                 .map(|(credentials, repo)| PrimaryRepository { repo, credentials }),
-            secrets: None,
             git_host_tokens: None,
             users: Some(users),
             workspace_env_vars: HashMap::new(),

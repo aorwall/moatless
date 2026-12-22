@@ -42,8 +42,7 @@ pub enum Operation {
     Memory { scope: MemoryScope, write: bool },
     /// Reading or writing a record no task owns.
     Deployment { area: Area, write: bool },
-    /// Reading a stored secret of `scope` for the task: `moat secret run`'s
-    /// task secrets, or the user and team secrets its Sandbox's env carries.
+    /// Reading a stored secret of `scope` for one `moat secret run`.
     Secret(SecretScope),
     /// Minting or reading a credential, a session or an identity: API keys,
     /// tokens, passwords, provider credentials and UI-RPC tickets.

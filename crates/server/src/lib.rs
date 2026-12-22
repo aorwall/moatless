@@ -47,6 +47,7 @@ pub(crate) mod source_control_policy;
 pub mod sse;
 pub mod startup;
 pub mod state;
+pub mod stored_secret_use;
 pub mod supervisor;
 pub mod t3code;
 mod task_access;

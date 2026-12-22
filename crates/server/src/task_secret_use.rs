@@ -1,6 +1,8 @@
-//! `GET /api/v1/tasks/{task_id}/secrets` and `POST …/secrets/use`: a Task's
-//! own sandbox lists its task secrets and fetches their values for one
-//! `moat secret run`. Only that Task's sandbox token is accepted.
+//! `GET /api/v1/tasks/{task_id}/secrets` and `POST …/secrets/use`.
+//!
+//! A Task's own sandbox lists its task secrets, and fetches the values of
+//! those and of stored ones for one `moat secret run`. Only that Task's
+//! sandbox token is accepted.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -20,6 +22,7 @@ use utoipa::OpenApi;
 use utoipa_axum::{router::OpenApiRouter, routes};
 
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
+use crate::stored_secret_use::StoredSecretAccess;
 
 #[derive(Debug, Clone, Deserialize, utoipa::ToSchema)]
 #[serde(rename_all = "camelCase")]
@@ -37,12 +40,13 @@ pub struct UseTaskSecretsResponse {
 /// The most keys one `moat secret run` may name.
 const MAX_KEYS: usize = 32;
 
-type Refusal = (StatusCode, String);
+pub(crate) type Refusal = (StatusCode, String);
 
-/// Answers a Task's own sandbox about its task secrets.
+/// Answers a Task's own sandbox about the secrets it may use.
 pub struct TaskSecretAccess {
     callers: Arc<SandboxCallers>,
     secrets: Arc<TaskSecrets>,
+    stored: StoredSecretAccess,
     turns: Arc<TaskTurns>,
 }
 
@@ -50,11 +54,13 @@ impl TaskSecretAccess {
     pub(crate) fn new(
         callers: Arc<SandboxCallers>,
         secrets: Arc<TaskSecrets>,
+        stored: StoredSecretAccess,
         turns: Arc<TaskTurns>,
     ) -> Self {
         Self {
             callers,
             secrets,
+            stored,
             turns,
         }
     }
@@ -84,6 +90,7 @@ impl TaskSecretAccess {
         self.secrets.list(task_id).await.map_err(refusal)
     }
 
+    /// The values of `keys`, a task secret before a stored one.
     async fn take(
         &self,
         token: Option<&str>,
@@ -97,6 +104,14 @@ impl TaskSecretAccess {
             ));
         }
         let scope = self.caller(token, task_id).await?;
+        let on_task = self.secrets.list(task_id).await.map_err(refusal)?;
+        let (task_keys, stored_keys) = split_by_task(keys, &on_task);
+        // Before the take, which deletes a `once` secret: a key found nowhere
+        // must not cost the Task that secret.
+        let mut values = self.stored.read(&scope, &stored_keys).await?;
+        if task_keys.is_empty() && !stored_keys.is_empty() {
+            return Ok(UseTaskSecretsResponse { values });
+        }
         let turn = self.turns.in_flight_turn(task_id).await.map_err(|e| {
             warn!(error = %e, task_id, "Failed to read the Turn in flight");
             (
@@ -104,15 +119,21 @@ impl TaskSecretAccess {
                 "Failed to read the task's turn".to_string(),
             )
         })?;
-        let values = self
-            .secrets
-            .take(task_id, &scope.user, keys, turn)
-            .await
-            .map_err(refusal)?;
-        Ok(UseTaskSecretsResponse {
-            values: values.into_iter().collect(),
-        })
+        values.extend(
+            self.secrets
+                .take(task_id, &scope.user, &task_keys, turn)
+                .await
+                .map_err(refusal)?,
+        );
+        Ok(UseTaskSecretsResponse { values })
     }
+}
+
+/// `keys` as those `on_task` holds, and the rest.
+fn split_by_task(keys: &[String], on_task: &[TaskSecretMetadata]) -> (Vec<String>, Vec<String>) {
+    keys.iter()
+        .cloned()
+        .partition(|key| on_task.iter().any(|secret| secret.key == *key))
 }
 
 /// Refuses a sandbox whose token names another Task than `task_id`.
@@ -171,8 +192,11 @@ pub async fn list_task_secrets(
     }
 }
 
-/// The values of `keys` for one `moat secret run`, recording the use and
-/// deleting what it spends. Only the Task's own sandbox token can call it.
+/// The values of `keys` for one `moat secret run`.
+///
+/// Each is this task's secret, else its user's, else a global one. Records the
+/// use and deletes a task secret it spends. Only the Task's own sandbox token
+/// can call it.
 #[utoipa::path(
     post,
     path = "/api/v1/tasks/{task_id}/secrets/use",
@@ -182,8 +206,8 @@ pub async fn list_task_secrets(
     responses(
         (status = 200, description = "The values, by key", body = UseTaskSecretsResponse),
         (status = 401, description = "Not a sandbox token", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Another task's sandbox", body = moatless_api_schemas::error::ErrorBody),
-        (status = 404, description = "A key is not a secret of this task", body = moatless_api_schemas::error::ErrorBody)
+        (status = 403, description = "Another task's sandbox, or a stored secret no sandbox may read", body = moatless_api_schemas::error::ErrorBody),
+        (status = 404, description = "A key is neither on this task nor stored", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
 pub async fn use_task_secrets(
@@ -246,6 +270,12 @@ mod tests {
                 Some("secret".into()),
             )),
             moatless_identity::compose::task_secrets(pool.clone(), None),
+            StoredSecretAccess::new(
+                Arc::new(moatless_ports::identity::MockSecretResolver::new()),
+                Arc::new(moatless_workspace_ports::MockWorkspaceResolver::new()),
+                moatless_core::sandbox_profiles::SandboxProfiles::default(),
+                None,
+            ),
             moatless_tasks::compose::task_graph(pool).task_turns(),
         )
     }
@@ -257,6 +287,22 @@ mod tests {
             let (status, _) = own_task(&other, "task-b").unwrap_err();
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
+    }
+
+    #[test]
+    fn a_task_secret_answers_before_a_stored_one_of_its_name() {
+        let on_task = [TaskSecretMetadata {
+            key: "BOTH".to_string(),
+            lifetime: moatless_types::secret::SecretLifetime::Once,
+            uses: 0,
+            first_used_turn: None,
+            updated_at: String::new(),
+        }];
+        let keys = ["BOTH".to_string(), "STORED".to_string()];
+        assert_eq!(
+            split_by_task(&keys, &on_task),
+            (vec!["BOTH".to_string()], vec!["STORED".to_string()])
+        );
     }
 
     #[tokio::test]

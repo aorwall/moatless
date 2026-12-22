@@ -108,10 +108,17 @@ closes. `run` passes it to one command and masks it as `***` in its output
 (an encoded or partial copy is not caught). In a sandbox, `list` with no
 `--scope` shows the task's secrets.
 
+A user or global secret is not in the environment either. `run` reads one by
+name when the task has no secret of that name, the user's before the global
+one; `list --scope user` and `--scope global` show the names. `run` refuses a
+name the backend holds (a GitHub, GitLab or Forgejo token, a model key), a
+route secret's name, and a name that controls how a process starts.
+
 ```bash
 moat secret request GITHUB_PAT -r "<why>" --lifetime once
 moat secret run GITHUB_PAT -- ./publish.sh
 moat secret list
+moat secret list --scope user
 ```
 
 A network secret is a route secret: a person declares it on an egress zone's
@@ -134,8 +141,9 @@ refuses a GitHub token or Anthropic key under any key but its own
 When you tell someone where to store a credential, advise a route secret, which
 the agent never sees. For a value a route secret cannot carry (a key sent in
 the URL or body, a host with no zone route, a database password, an SSH key),
-advise a task secret when it is one-off, else a user or global secret, which a
-sealed zone's pods never get and any other pod's agent can read.
+advise a task secret when it is one-off, else a user or global secret, which
+any agent of that user, or of everyone, can read with `moat secret run` except
+in a sealed zone.
 
 A Forgejo instance's bot user writes for Tasks, crediting their driver, and
 reads its pull request events. Helm's `connections` declares the bot, its

@@ -56,12 +56,12 @@ pub(super) fn refuse_kind_change_out_of_internal(
     Ok(())
 }
 
-/// Refuses a value under a key that no sandbox is given: a person who saved
-/// one would be told it was stored and never see it arrive.
+/// Refuses a value under a name `moat secret run` never reads from the stored
+/// secrets: a person who saved one could not use it.
 pub(super) fn refuse_undelivered_key(key: &str) -> Result<(), SecretError> {
     if is_process_control_key(key) {
         return Err(SecretError::BadRequest(format!(
-            "{key} controls how a process starts, so it never reaches a sandbox as a secret; \
+            "{key} controls how a process starts, so no sandbox can read it as a secret; \
              set it in the workspace's envVars or in the command that needs it"
         )));
     }

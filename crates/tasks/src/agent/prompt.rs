@@ -258,7 +258,12 @@ command alone. Never print, echo, log or commit the value; the output is masked
 only where the value appears as-is. It is deleted after use, by its
 `--lifetime`: `once`, `turn` (the default, when the turn that first uses it
 ends) or `task`, and always when the task settles or closes. Ask again when it
-is gone. `moat secret list` shows this task's secrets.";
+is gone. `moat secret list` shows this task's secrets.
+
+The user's stored secrets and the global ones are not in your environment
+either. `moat secret list --scope user` and `--scope global` show their names,
+and `moat secret run` passes one the same way when this task has no secret of
+that name.";
 
 /// Names `moat artifact publish` and when to use it; sent only when the
 /// backend has object storage to keep Artifacts in.

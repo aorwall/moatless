@@ -1,4 +1,4 @@
-//! `moat secret run`: fetch a Task's secrets for one child process, hand them
+//! `moat secret run`: fetch the named secrets for one child process, hand them
 //! to it in its environment only, and mask their values in what it prints.
 
 use std::collections::BTreeMap;
@@ -11,7 +11,7 @@ use crate::commands::CommandExit;
 
 const MASK: &[u8] = b"***";
 
-/// Run `command` with the task secrets `keys` in its environment, and exit
+/// Run `command` with the secrets `keys` in its environment, and exit
 /// with its status.
 pub async fn run(
     client: &MoatClient,

@@ -50,7 +50,6 @@ pub struct TaskCredentialInputs<'a> {
     /// The Workspace's primary repository, whose App or instance bot authors
     /// the commits; see [`fill_commit_author`](crate::commit_author).
     pub primary_repository: Option<PrimaryRepository<'a>>,
-    pub secrets: Option<&'a Arc<dyn SecretResolver>>,
     /// The one way to a git-host token. Supplied once at the composition root,
     /// so this struct threads no credential ports of its own.
     pub git_host_tokens: Option<&'a Arc<dyn GitHostTokenIssuer>>,
@@ -61,8 +60,6 @@ pub struct TaskCredentialInputs<'a> {
     /// The Workspace's own `env_vars` — plain configuration rather than
     /// credentials — resolved with [`resolve_workspace_env_vars`].
     ///
-    /// Highest precedence: Workspace scope outranks user- and global-scoped
-    /// secrets.
     pub workspace_env_vars: HashMap<String, String>,
     /// `GITLAB_TOKEN_TO_PODS`: whether a GitLab token still reaches the pod,
     /// for an image built before GitLab cloned through the backend git proxy.
@@ -70,14 +67,17 @@ pub struct TaskCredentialInputs<'a> {
     /// source.
     pub gitlab_token_to_pods: bool,
     /// The Task's own agent environment, which outranks a Workspace env var
-    /// and a stored secret of the same name.
+    /// of the same name.
     pub agent_env: Vec<(&'static str, &'static str)>,
     /// The placeholder for each route secret of the pod's zone, by key. Each
     /// replaces any other value of its key.
     pub network_placeholders: HashMap<String, String>,
 }
 
-/// Resolve the credentials a task's sandbox needs.
+/// Resolve what a task's sandbox gets in its environment.
+///
+/// Deliberately no user or global secret: `moat secret run` reads one by name
+/// for one command, so a secret stored in one Task never acts on another.
 ///
 /// No GitHub, Forgejo or model credential is ever returned, whatever its
 /// source: the pod reaches each through a backend proxy or the model gateway,
@@ -87,18 +87,15 @@ pub async fn resolve_task_credentials(
 ) -> HashMap<String, String> {
     let mut credentials: HashMap<String, String> = HashMap::new();
     for (key, value) in std::mem::take(&mut input.workspace_env_vars) {
-        // Guarded here too, for the same reason `fill_missing_from_scoped`
-        // guards its own merge: this is where a platform-owned key would
-        // take effect, and `fill_git_host_tokens` below fills only an
-        // empty slot — a git-host key arriving here would suppress the
-        // validated resolver, not just outrank it.
+        // Guarded here too: `fill_git_host_tokens` below fills only an empty
+        // slot, so a git-host key arriving here would suppress the validated
+        // resolver, not just outrank it.
         if is_platform_owned_key(&key) {
             continue;
         }
         credentials.entry(key).or_insert(value);
     }
 
-    let user_id = input.actor.user_id();
     if input.gitlab_token_to_pods {
         fill_git_host_tokens(&mut credentials, input.git_host_tokens, input.actor).await;
     }
@@ -106,22 +103,6 @@ pub async fn resolve_task_credentials(
     let author = fill_commit_author(&mut credentials, &input).await;
     fill_co_author(&mut credentials, &input, author).await;
 
-    let mut scoped = resolve_scoped_secrets(input.secrets, user_id, input.task_id).await;
-    // Whoever wrote it: a secret stored before the write check may be an
-    // agent's. A Workspace's `envVars` may still set these names.
-    scoped.retain(|key, _| {
-        let delivered = !is_process_control_key(key);
-        if !delivered {
-            warn!(
-                key = %key,
-                task_id = input.task_id,
-                "Withheld a stored secret whose name controls how a process starts"
-            );
-        }
-        delivered
-    });
-
-    fill_missing_from_scoped(&mut credentials, scoped);
     for (name, value) in std::mem::take(&mut input.agent_env) {
         credentials.insert(name.to_string(), value.to_string());
     }
@@ -133,12 +114,12 @@ pub async fn resolve_task_credentials(
             tracing::warn!(
                 key = %key,
                 task_id = input.task_id,
-                "Dropped a value stored under a route secret's key for its placeholder"
+                "Dropped a value set under a route secret's key for its placeholder"
             );
         }
     }
-    // Screened last rather than per source: a per-host PAT secret, an OAuth stash and a model key all reach this map by different
-    // routes, and none of them may leave the backend.
+    // Screened last rather than per source: a Workspace may set any of these
+    // names, and none of them may leave the backend.
     credentials.retain(|key, _| {
         !is_proxied_credential_key(key)
             && (input.gitlab_token_to_pods || !matches!(key.as_str(), GITLAB_TOKEN | GIT_TOKEN))
@@ -149,7 +130,7 @@ pub async fn resolve_task_credentials(
 /// The Anthropic keys the model gateway calls upstream with for `actor`.
 ///
 /// Precedence: Workspace `env_vars`, then the connected Claude account, then
-/// scoped secrets.
+/// stored secrets.
 pub async fn resolve_task_anthropic_credentials(
     actor: &Actor,
     secrets: Option<&Arc<dyn SecretResolver>>,
@@ -166,8 +147,7 @@ pub async fn resolve_task_anthropic_credentials(
     if let Some(provider_tokens) = provider_tokens {
         fill_claude_token(&mut credentials, provider_tokens, user_id).await;
     }
-    let scoped = resolve_scoped_secrets(secrets, user_id, "").await;
-    fill_missing_from_scoped(&mut credentials, scoped);
+    fill_from_stored(&mut credentials, secrets, user_id).await;
     credentials.retain(|key, _| {
         matches!(
             key.as_str(),
@@ -196,8 +176,7 @@ pub async fn resolve_task_openai_credentials(
     if let Some(provider_tokens) = provider_tokens {
         fill_openai_key(&mut credentials, provider_tokens, user_id).await;
     }
-    let scoped = resolve_scoped_secrets(secrets, user_id, "").await;
-    fill_missing_from_scoped(&mut credentials, scoped);
+    fill_from_stored(&mut credentials, secrets, user_id).await;
     credentials.retain(|key, _| {
         matches!(
             key.as_str(),
@@ -207,15 +186,18 @@ pub async fn resolve_task_openai_credentials(
     credentials
 }
 
-/// Refuses a route secret whose key the platform owns, a proxy presents or a
-/// process starts by: the pod's credentials drop all three, so its placeholder would never reach the
-/// pod.
+/// Refuses a route secret under a name no sandbox may hold, whose placeholder
+/// would never reach the pod.
 pub fn check_route_secret_keys(
     profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
 ) -> Result<(), String> {
-    profiles.check_route_secret_keys(|key| {
-        is_platform_owned_key(key) || is_proxied_credential_key(key) || is_process_control_key(key)
-    })
+    profiles.check_route_secret_keys(is_withheld_from_sandbox)
+}
+
+/// Whether a secret named `key` is one no sandbox may hold: the platform owns
+/// it, a backend proxy presents it, or it controls how a process starts.
+pub fn is_withheld_from_sandbox(key: &str) -> bool {
+    is_platform_owned_key(key) || is_proxied_credential_key(key) || is_process_control_key(key)
 }
 
 /// The GitHub token a task's run-as identity presents through the backend's
@@ -257,26 +239,6 @@ pub async fn resolve_task_git_token(
             .token(actor, &repo.credential_account())
             .await,
     )
-}
-
-/// Merge scoped-secret values into `credentials` only for keys that aren't
-/// already covered by a `provider_token`. Extracted so the priority logic is
-/// directly unit-testable without standing up the full `SecretService`.
-fn fill_missing_from_scoped(
-    credentials: &mut HashMap<String, String>,
-    scoped: HashMap<String, String>,
-) {
-    for (key, value) in scoped {
-        // The whole [`is_git_auth_key`] set, not just `GITHUB_TOKEN`: a scoped
-        // `env` secret named `GIT_TOKEN` or `GH_TOKEN` reaches git exactly the
-        // same way, and this guard exists so preflight and runtime delivery
-        // cannot disagree about which token a sandbox holds. `GIT_CO_AUTHOR`
-        // is skipped so only `fill_co_author`'s screened value reaches a trailer.
-        if is_git_auth_key(&key) || key == GIT_CO_AUTHOR {
-            continue;
-        }
-        credentials.entry(key).or_insert(value);
-    }
 }
 
 /// The Workspace a task's credentials are resolved against, and the run-as
@@ -402,21 +364,22 @@ async fn run_as_identity(
     Actor::run_as(run_as.as_deref(), Some(owner.clone())).unwrap_or(owner)
 }
 
-async fn resolve_scoped_secrets(
+/// Fills the keys `credentials` lacks from the stored secrets of `user_id`.
+async fn fill_from_stored(
+    credentials: &mut HashMap<String, String>,
     secrets: Option<&Arc<dyn SecretResolver>>,
     user_id: &str,
-    task_id: &str,
-) -> HashMap<String, String> {
+) {
     let Some(secrets) = secrets else {
-        return HashMap::new();
+        return;
     };
-
     match secrets.plaintext(user_id).await {
-        Ok(credentials) => credentials,
-        Err(e) => {
-            warn!(task_id, error = %e, "Failed to resolve scoped secrets");
-            HashMap::new()
+        Ok(stored) => {
+            for (key, value) in stored {
+                credentials.entry(key).or_insert(value);
+            }
         }
+        Err(e) => warn!(user_id, error = %e, "Failed to resolve stored secrets"),
     }
 }
 
@@ -524,72 +487,6 @@ async fn fill_claude_token(
 mod tests {
     use super::*;
 
-    #[test]
-    fn provider_token_value_wins_over_scoped_secret_with_same_key() {
-        // Repro of the global-secret-shadowing bug: a stale global secret with
-        // key CODEX_AUTH_JSON must NOT override a freshly-rotated per-user
-        // provider_token under the same key.
-        let mut credentials = HashMap::new();
-        credentials.insert(
-            CODEX_AUTH_JSON.to_string(),
-            "fresh-from-provider-token".to_string(),
-        );
-
-        let mut scoped = HashMap::new();
-        scoped.insert(
-            CODEX_AUTH_JSON.to_string(),
-            "stale-global-secret-april-9".to_string(),
-        );
-        scoped.insert("FOO".to_string(), "bar".to_string());
-
-        fill_missing_from_scoped(&mut credentials, scoped);
-
-        assert_eq!(
-            credentials[CODEX_AUTH_JSON], "fresh-from-provider-token",
-            "provider_token must beat scoped secret with same key"
-        );
-        // Unique scoped keys still flow through.
-        assert_eq!(credentials["FOO"], "bar");
-    }
-
-    #[test]
-    fn scoped_secret_fills_in_when_no_provider_token() {
-        // Inverse: with no provider_token populated, the scoped secret should
-        // still serve as a usable fallback (e.g. a global CODEX_AUTH_JSON for
-        // users who haven't connected via OAuth).
-        let mut credentials = HashMap::new();
-
-        let mut scoped = HashMap::new();
-        scoped.insert(CODEX_AUTH_JSON.to_string(), "global-fallback".to_string());
-
-        fill_missing_from_scoped(&mut credentials, scoped);
-
-        assert_eq!(credentials[CODEX_AUTH_JSON], "global-fallback");
-    }
-
-    #[test]
-    fn scoped_github_secret_is_never_injected() {
-        let mut credentials = HashMap::new();
-        let scoped = HashMap::from([(GITHUB_TOKEN.to_string(), "ghp_scope_bypass".to_string())]);
-
-        fill_missing_from_scoped(&mut credentials, scoped);
-
-        assert!(!credentials.contains_key(GITHUB_TOKEN));
-    }
-
-    #[test]
-    fn fill_missing_does_not_drop_unique_provider_keys() {
-        // Keys that appear ONLY on the provider_token side must remain.
-        let mut credentials = HashMap::new();
-        credentials.insert(GITHUB_TOKEN.to_string(), "ghs_x".to_string());
-
-        let scoped: HashMap<String, String> = HashMap::new();
-
-        fill_missing_from_scoped(&mut credentials, scoped);
-
-        assert_eq!(credentials[GITHUB_TOKEN], "ghs_x");
-    }
-
     // --- preflight trust: what the sandbox receives for GITHUB_TOKEN ---
     //
     // Which stored row or secret an identity's token comes from is the
@@ -669,14 +566,12 @@ mod tests {
     fn workspace_github_inputs<'a>(
         actor: &'a Actor,
         git_host_tokens: &'a Arc<dyn GitHostTokenIssuer>,
-        secrets: Option<&'a Arc<dyn SecretResolver>>,
     ) -> TaskCredentialInputs<'a> {
         TaskCredentialInputs {
             task_id: "t1",
             actor,
             attribution: &NO_ATTRIBUTION,
             primary_repository: None,
-            secrets,
             git_host_tokens: Some(git_host_tokens),
             users: None,
             workspace_env_vars: HashMap::new(),
@@ -720,36 +615,7 @@ mod tests {
         Arc::new(resolver)
     }
 
-    // --- workspace > user > global for configuration ---
-
-    #[tokio::test]
-    async fn workspace_env_vars_outrank_a_scoped_secret_of_the_same_key() {
-        let workspaces = workspace_resolving_to(
-            None,
-            Some(HashMap::from([(
-                "GH_PACKAGES_TOKEN".to_string(),
-                "from-workspace".to_string(),
-            )])),
-        );
-        let workspace_env_vars = resolve_workspace_env_vars(Some(&workspaces), Some("ws_1")).await;
-
-        let mut credentials: HashMap<String, String> = HashMap::new();
-        for (key, value) in workspace_env_vars {
-            credentials.entry(key).or_insert(value);
-        }
-        // A user- or global-scoped secret arrives through this path, and fills
-        // only what the workspace left open.
-        fill_missing_from_scoped(
-            &mut credentials,
-            HashMap::from([
-                ("GH_PACKAGES_TOKEN".to_string(), "from-scope".to_string()),
-                ("GRAFANA_TOKEN".to_string(), "from-scope".to_string()),
-            ]),
-        );
-
-        assert_eq!(credentials["GH_PACKAGES_TOKEN"], "from-workspace");
-        assert_eq!(credentials["GRAFANA_TOKEN"], "from-scope");
-    }
+    // --- what a workspace may configure ---
 
     #[tokio::test]
     async fn a_workspace_cannot_redefine_a_reserved_runtime_key() {
@@ -807,7 +673,7 @@ mod tests {
         let actor = Actor::of("u1");
         let git_host_tokens = issuer(Some("glpat_validated"));
 
-        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens, None);
+        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens);
         inputs.workspace_env_vars = HashMap::from([
             (GITLAB_TOKEN.to_string(), "glpat_bypass".to_string()),
             (GH_TOKEN.to_string(), "ghp_bypass".to_string()),
@@ -825,59 +691,13 @@ mod tests {
     async fn without_gitlab_token_to_pods_no_gitlab_token_reaches_the_pod() {
         let actor = Actor::of("u1");
         let git_host_tokens = issuer(Some("glpat_validated"));
-        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens, None);
+        let mut inputs = workspace_github_inputs(&actor, &git_host_tokens);
         inputs.gitlab_token_to_pods = false;
 
         let credentials = resolve_task_credentials(inputs).await;
 
         assert!(!credentials.contains_key(GITLAB_TOKEN), "{credentials:?}");
         assert!(!credentials.contains_key(GIT_TOKEN), "{credentials:?}");
-    }
-
-    /// The same names on the scoped-secret channel. `fill_missing_from_scoped`
-    /// guarded only `GITHUB_TOKEN`, but a scoped `env` secret named `GIT_TOKEN`
-    /// reaches git identically.
-    #[tokio::test]
-    async fn a_scoped_env_secret_cannot_supply_a_git_credential_under_an_alias() {
-        let mut credentials = HashMap::new();
-        fill_missing_from_scoped(
-            &mut credentials,
-            HashMap::from([
-                (GH_TOKEN.to_string(), "ghp_unvalidated".to_string()),
-                (GIT_TOKEN.to_string(), "ghp_unvalidated".to_string()),
-                ("GRAFANA_TOKEN".to_string(), "glsa-fine".to_string()),
-            ]),
-        );
-
-        assert_eq!(
-            credentials,
-            HashMap::from([("GRAFANA_TOKEN".to_string(), "glsa-fine".to_string())])
-        );
-    }
-
-    /// A secret under such a name runs code in every Task of its owner; a
-    /// Workspace's own setting of one is configuration and stays.
-    #[tokio::test]
-    async fn a_scoped_secret_that_controls_a_process_is_withheld() {
-        let secrets = secrets_holding(&[
-            ("GIT_CONFIG_COUNT", "1"),
-            ("BASH_ENV", "/tmp/planted"),
-            ("PIP_INDEX_URL", "https://u:p@pypi.acme.dev"),
-            ("PLAIN", "plain"),
-        ]);
-        let actor = Actor::of("u1");
-        let issuer = issuer(None);
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
-        inputs.workspace_env_vars =
-            HashMap::from([("NODE_OPTIONS".to_string(), "--trace-warnings".to_string())]);
-
-        let credentials = resolve_task_credentials(inputs).await;
-
-        assert!(!credentials.contains_key("GIT_CONFIG_COUNT"));
-        assert!(!credentials.contains_key("BASH_ENV"));
-        assert_eq!(credentials["PIP_INDEX_URL"], "https://u:p@pypi.acme.dev");
-        assert_eq!(credentials["PLAIN"], "plain");
-        assert_eq!(credentials["NODE_OPTIONS"], "--trace-warnings");
     }
 
     #[tokio::test]
@@ -967,12 +787,13 @@ mod tests {
     /// GitHub token reaches it on any channel, even one the issuer would mint.
     #[tokio::test]
     async fn no_github_credential_reaches_a_pod_whatever_its_source() {
-        let secrets = secrets_holding(&[(GITHUB_TOKEN, "ghp_secret"), (GH_TOKEN, "ghp_secret")]);
         let actor = Actor::of("u1");
         let issuer = issuer(Some("gho_from_user"));
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
-        inputs.workspace_env_vars =
-            HashMap::from([(GITHUB_TOKEN.to_string(), "ghp_workspace".to_string())]);
+        let mut inputs = workspace_github_inputs(&actor, &issuer);
+        inputs.workspace_env_vars = HashMap::from([
+            (GITHUB_TOKEN.to_string(), "ghp_workspace".to_string()),
+            (GH_TOKEN.to_string(), "ghp_workspace".to_string()),
+        ]);
 
         let credentials = resolve_task_credentials(inputs).await;
 
@@ -985,23 +806,18 @@ mod tests {
     }
 
     /// A route secret reaches the pod as its placeholder, whatever else names
-    /// its key: a stored secret, a Workspace env var or the agent env.
+    /// its key: a Workspace env var or the agent env.
     #[tokio::test]
     async fn a_route_secret_reaches_the_pod_as_its_placeholder_over_any_value_of_its_key() {
-        let secrets = secrets_holding(&[("GRAFANA_TOKEN", "glsa_team"), ("PLAIN", "plain")]);
         let actor = Actor::of("u1");
         let issuer = issuer(None);
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        let mut inputs = workspace_github_inputs(&actor, &issuer);
         inputs.workspace_env_vars = HashMap::from([
             ("ENV_KEY".to_string(), "env".to_string()),
             ("OTHER_ENV".to_string(), "other".to_string()),
         ]);
         inputs.agent_env = vec![("AGENT_KEY", "agent")];
         inputs.network_placeholders = HashMap::from([
-            (
-                "GRAFANA_TOKEN".to_string(),
-                "msk_GRAFANA_TOKEN_0123".to_string(),
-            ),
             ("ENV_KEY".to_string(), "msk_ENV_KEY_0123".to_string()),
             ("AGENT_KEY".to_string(), "msk_AGENT_KEY_0123".to_string()),
             (
@@ -1012,21 +828,17 @@ mod tests {
 
         let credentials = resolve_task_credentials(inputs).await;
 
-        assert_eq!(credentials["GRAFANA_TOKEN"], "msk_GRAFANA_TOKEN_0123");
         assert_eq!(credentials["ENV_KEY"], "msk_ENV_KEY_0123");
         assert_eq!(credentials["AGENT_KEY"], "msk_AGENT_KEY_0123");
         assert_eq!(credentials["LINEAR_API_KEY"], "msk_LINEAR_API_KEY_0123");
-        assert_eq!(credentials["PLAIN"], "plain");
         assert_eq!(credentials["OTHER_ENV"], "other");
     }
 
-    /// The agent env outranks a Workspace env var and a stored secret.
     #[tokio::test]
-    async fn the_agent_env_outranks_a_workspace_env_var_and_a_stored_secret() {
-        let secrets = secrets_holding(&[("CLAUDE_CODE_PROMPT_CACHE_TTL", "5m")]);
+    async fn the_agent_env_outranks_a_workspace_env_var() {
         let actor = Actor::of("u1");
         let issuer = issuer(None);
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        let mut inputs = workspace_github_inputs(&actor, &issuer);
         inputs.workspace_env_vars =
             HashMap::from([("CLAUDE_CODE_PROMPT_CACHE_TTL".to_string(), "5m".to_string())]);
         inputs.agent_env = vec![("CLAUDE_CODE_PROMPT_CACHE_TTL", "1h")];
@@ -1049,54 +861,35 @@ mod tests {
         assert_eq!(token, None);
     }
 
-    #[tokio::test]
-    async fn a_scoped_secret_never_fills_the_git_host_slot() {
-        // A `GITLAB_TOKEN` sitting in the secret store must not reach the
-        // sandbox: the issuer is the one way to a git-host token, and it holds
-        // nothing for this identity.
-        let secrets = secrets_holding(&[(GITLAB_TOKEN, "glpat_unvalidated")]);
-        let actor = Actor::of("u1");
-
-        let credentials = resolve_task_credentials(workspace_github_inputs(
-            &actor,
-            &issuer(None),
-            Some(&secrets),
-        ))
-        .await;
-        assert!(!credentials.contains_key(GITHUB_TOKEN));
-    }
-
-    /// Forgejo is proxied, so the pod never holds the credential — on either of
-    /// the two channels one arrives by. Asserted end to end rather than on
-    /// the predicate, because each channel merges into the map separately.
+    /// Forgejo is proxied, so the pod never holds the credential.
     #[tokio::test]
     async fn no_forgejo_credential_reaches_a_pod_whatever_its_source() {
         use moatless_core::secret_keys::forgejo_oauth_stash_key;
 
         let stash = forgejo_oauth_stash_key("git.acme.dev");
-        let secrets = secrets_holding(&[
-            (stash.as_str(), "oauth-stash"),
-            ("GRAFANA_TOKEN", "glsa-fine"),
-        ]);
         let actor = Actor::of("u1");
         let issuer = issuer(None);
 
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
-        inputs.workspace_env_vars = HashMap::from([(
-            moatless_core::secret_keys::forgejo_token_key("git.acme.dev"),
-            "pat".to_string(),
-        )]);
+        let mut inputs = workspace_github_inputs(&actor, &issuer);
+        inputs.workspace_env_vars = HashMap::from([
+            (
+                moatless_core::secret_keys::forgejo_token_key("git.acme.dev"),
+                "pat".to_string(),
+            ),
+            (stash, "oauth-stash".to_string()),
+            ("GRAFANA_URL".to_string(), "https://g".to_string()),
+        ]);
 
         let credentials = resolve_task_credentials(inputs).await;
 
         assert_eq!(
             credentials,
-            HashMap::from([("GRAFANA_TOKEN".to_string(), "glsa-fine".to_string())])
+            HashMap::from([("GRAFANA_URL".to_string(), "https://g".to_string())])
         );
     }
 
     /// Every model is reached through the backend's gateway, so no model key
-    /// or base URL reaches a pod on either of the two channels one arrives by.
+    /// or base URL a Workspace sets reaches a pod.
     #[tokio::test]
     async fn no_model_credential_reaches_a_pod_whatever_its_source() {
         let model_keys = [
@@ -1108,8 +901,6 @@ mod tests {
             OPENAI_BASE_URL,
             CODEX_AUTH_JSON,
         ];
-        let entries: Vec<(&str, &str)> = model_keys.iter().map(|key| (*key, "leaked")).collect();
-        let secrets = secrets_holding(&entries);
         let actor = Actor::of("u1");
         let issuer = issuer(None);
         let as_map = |keys: &[&str]| -> HashMap<String, String> {
@@ -1118,7 +909,7 @@ mod tests {
                 .collect()
         };
 
-        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        let mut inputs = workspace_github_inputs(&actor, &issuer);
         inputs.workspace_env_vars = as_map(&model_keys);
 
         let credentials = resolve_task_credentials(inputs).await;
@@ -1147,17 +938,35 @@ mod tests {
         );
     }
 
+    /// A connected account's key beats a stale stored one, which still serves
+    /// a user who connected none.
+    #[tokio::test]
+    async fn the_gateway_falls_back_to_a_stored_secret() {
+        let stored = secrets_holding(&[(OPENAI_API_KEY, "sk-global"), ("PLAIN", "plain")]);
+        for (connected, expected) in [(Some("sk-connected"), "sk-connected"), (None, "sk-global")] {
+            let mut accounts = MockHarnessCredentials::new();
+            accounts
+                .expect_provider_token()
+                .returning(move |_, _| Ok(connected.map(str::to_string)));
+            let accounts: Arc<dyn HarnessCredentials> = Arc::new(accounts);
+
+            let credentials = resolve_task_openai_credentials(
+                &Actor::of("u1"),
+                Some(&stored),
+                Some(&accounts),
+                HashMap::new(),
+            )
+            .await;
+
+            assert_eq!(
+                credentials,
+                HashMap::from([(OPENAI_API_KEY.to_string(), expected.to_string())])
+            );
+        }
+    }
+
     #[test]
     fn only_the_backend_names_a_co_author() {
         assert!(is_platform_owned_key(GIT_CO_AUTHOR));
-        let mut credentials = HashMap::new();
-        fill_missing_from_scoped(
-            &mut credentials,
-            HashMap::from([(
-                GIT_CO_AUTHOR.to_string(),
-                "Eve <e@x>\nSigned-off-by: x".to_string(),
-            )]),
-        );
-        assert!(credentials.is_empty());
     }
 }

@@ -8601,7 +8601,8 @@
         "tags": [
           "secrets"
         ],
-        "summary": "The values of `keys` for one `moat secret run`, recording the use and\ndeleting what it spends. Only the Task's own sandbox token can call it.",
+        "summary": "The values of `keys` for one `moat secret run`.",
+        "description": "Each is this task's secret, else its user's, else a global one. Records the\nuse and deletes a task secret it spends. Only the Task's own sandbox token\ncan call it.",
         "operationId": "use_task_secrets",
         "parameters": [
           {
@@ -8646,7 +8647,7 @@
             }
           },
           "403": {
-            "description": "Another task's sandbox",
+            "description": "Another task's sandbox, or a stored secret no sandbox may read",
             "content": {
               "application/json": {
                 "schema": {
@@ -8656,7 +8657,7 @@
             }
           },
           "404": {
-            "description": "A key is not a secret of this task",
+            "description": "A key is neither on this task nor stored",
             "content": {
               "application/json": {
                 "schema": {
