@@ -11,6 +11,11 @@
  */
 export interface GithubCreatePrRequest {
   /**
+     * GitHub logins to assign, instead of the person the backend assigns when
+     * this is empty.
+     */
+  assignees?: string[];
+  /**
      * Base branch. Defaults to the repository's default branch when omitted.
      * @nullable
      */

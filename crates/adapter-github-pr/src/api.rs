@@ -543,21 +543,38 @@ impl GithubPrApi {
         })
     }
 
-    /// Add `login` to an issue's or pull request's assignees.
-    pub(super) async fn add_assignee(
+    /// Add `logins` to an issue's or pull request's assignees, and answer
+    /// everyone it is then assigned to. GitHub drops a login it cannot assign
+    /// without an error, so the answer is what tells whether one landed.
+    pub(super) async fn add_assignees(
         &self,
         owner: &str,
         repo: &str,
         number: u64,
-        login: &str,
-    ) -> Result<(), AdapterError> {
-        self.rest_write(
-            "GitHub add_assignee",
-            reqwest::Method::POST,
-            &format!("repos/{owner}/{repo}/issues/{number}/assignees"),
-            Some(serde_json::json!({ "assignees": [login] })),
-        )
-        .await
+        logins: &[String],
+    ) -> Result<Vec<String>, AdapterError> {
+        const OPERATION: &str = "GitHub add_assignees";
+        #[derive(serde::Deserialize)]
+        struct Issue {
+            assignees: Vec<Assignee>,
+        }
+        #[derive(serde::Deserialize)]
+        struct Assignee {
+            login: String,
+        }
+        let issue: Issue = self
+            .rest_send(
+                OPERATION,
+                reqwest::Method::POST,
+                &format!("repos/{owner}/{repo}/issues/{number}/assignees"),
+                Some(serde_json::json!({ "assignees": logins })),
+                false,
+            )
+            .await?
+            .json()
+            .await
+            .map_err(|e| SharedAdapterError::provider_response_invalid(OPERATION, e))?;
+        Ok(issue.assignees.into_iter().map(|a| a.login).collect())
     }
 
     /// Request `login`'s review on a pull request. GitHub refuses the pull
@@ -587,7 +604,9 @@ impl GithubPrApi {
         path: &str,
         body: Option<serde_json::Value>,
     ) -> Result<(), AdapterError> {
-        self.rest_send(operation, method, path, body, false).await
+        self.rest_send(operation, method, path, body, false)
+            .await
+            .map(drop)
     }
 
     /// DELETE `path`, where a 404 means it was already gone.
@@ -598,6 +617,7 @@ impl GithubPrApi {
     ) -> Result<(), AdapterError> {
         self.rest_send(operation, reqwest::Method::DELETE, path, None, true)
             .await
+            .map(drop)
     }
 
     async fn rest_send(
@@ -607,7 +627,7 @@ impl GithubPrApi {
         path: &str,
         body: Option<serde_json::Value>,
         absent_ok: bool,
-    ) -> Result<(), AdapterError> {
+    ) -> Result<reqwest::Response, AdapterError> {
         let url = format!("{}/{path}", self.base_url);
         let request = self.request(method, &url);
         let request = match body {
@@ -617,7 +637,7 @@ impl GithubPrApi {
         let resp = self.send(request, operation).await?;
         let status = resp.status();
         if status.is_success() || (absent_ok && status == reqwest::StatusCode::NOT_FOUND) {
-            return Ok(());
+            return Ok(resp);
         }
         let headers = resp.headers().clone();
         let text = resp.text().await.unwrap_or_default();

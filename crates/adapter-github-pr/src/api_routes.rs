@@ -4,6 +4,7 @@ use super::adapter::GithubPrAdapter;
 use axum::extract::{Path, State};
 use axum::{Extension, Json};
 use moatless_adapter_model::error::AdapterError;
+use moatless_adapter_model::registry::Adapters;
 use moatless_api_schemas::github::{
     GithubBindPrRequest, GithubBindPrResponse, GithubCommentRequest, GithubCommentResponse,
     GithubCreatePrRequest, GithubCreatePrResponse, GithubExternalEventRequest,
@@ -33,9 +34,14 @@ use std::sync::Arc;
         (status = 502, description = "GitHub API error / no usable GitHub token", body = moatless_api_schemas::error::ErrorBody),
     )
 )]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is an axum extractor the mutation needs"
+)]
 pub async fn create_pr(
     State(connector): State<Option<Arc<moatless_loops::loops::firing::listen::Connector>>>,
     State(github_pr_provider): State<Option<Arc<GithubPrAdapter>>>,
+    State(adapters): State<Option<Arc<Adapters>>>,
     State(tasks): State<Arc<dyn TaskReader>>,
     State(own_events): State<Arc<OwnEvents>>,
     auth: AuthUser,
@@ -45,6 +51,7 @@ pub async fn create_pr(
     super::mutations::create_pr(
         connector,
         github_pr_provider,
+        adapters,
         tasks,
         own_events,
         auth.scope_context(),

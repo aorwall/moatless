@@ -194,9 +194,10 @@ async fn create(
     args: PrCreateArgs,
     json: bool,
 ) -> Result<(), Box<dyn std::error::Error>> {
-    if !args.labels.is_empty() || !args.reviewers.is_empty() {
+    if !args.labels.is_empty() || !args.reviewers.is_empty() || !args.assignees.is_empty() {
         return Err(format!(
-            "`--label` and `--reviewer` are GitHub-only; {} pull requests take neither yet",
+            "`--label`, `--reviewer` and `--assignee` are GitHub-only; {} pull requests take none \
+             of them yet",
             forge.provider
         )
         .into());

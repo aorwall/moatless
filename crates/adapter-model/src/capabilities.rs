@@ -319,6 +319,12 @@ pub trait AdapterBindingStatus: Send + Sync {
     ) -> Option<ExternalStatus> {
         None
     }
+
+    /// The provider's own id for the person the bound subject is assigned to.
+    /// `None` when nobody is, or when the read failed, which is logged.
+    async fn fetch_binding_assignee(&self, _binding: &TaskBinding) -> Option<String> {
+        None
+    }
 }
 
 /// One Task Room to open, everything resolved but the Adapter's own calls.

@@ -49,6 +49,15 @@ pub(crate) fn status_from_issue(issue: &serde_json::Value) -> ExternalStatus {
     linear_external_status(state_name, state_type, title, url)
 }
 
+/// The Linear user id an issue payload is assigned to.
+pub(crate) fn assignee_from_issue(issue: &serde_json::Value) -> Option<String> {
+    issue
+        .pointer("/assignee/id")
+        .and_then(serde_json::Value::as_str)
+        .filter(|id| !id.is_empty())
+        .map(str::to_string)
+}
+
 /// The issue a binding points at, plus the workspace whose token can read it.
 pub(crate) fn binding_subject(binding: &TaskBinding) -> Option<(&str, &str)> {
     let issue_id = binding
@@ -154,6 +163,16 @@ mod tests {
         let s = status_from_issue(&issue);
         assert_eq!(s.status.as_deref(), Some("Done"));
         assert_eq!(s.state_kind.as_deref(), Some("completed"));
+    }
+
+    #[test]
+    fn an_unassigned_issue_names_nobody() {
+        let issue = serde_json::json!({ "assignee": { "id": "u-martin", "name": "Martin" } });
+        assert_eq!(assignee_from_issue(&issue).as_deref(), Some("u-martin"));
+        assert_eq!(
+            assignee_from_issue(&serde_json::json!({ "assignee": null })),
+            None
+        );
     }
 
     #[test]

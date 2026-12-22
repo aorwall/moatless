@@ -24,6 +24,7 @@ pub mod check_run_trigger;
 pub mod delivery;
 mod destination;
 pub mod handlers;
+mod handover;
 mod ingress;
 mod merge_conflict;
 mod merged;

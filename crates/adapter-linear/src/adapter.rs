@@ -267,6 +267,68 @@ impl LinearAdapter {
         Ok(LinearCredentials::from(app).api_for_org(self.http, self.app_tokens.clone(), org_id))
     }
 
+    /// The issue `binding` points at, read live. `None` when it names no issue
+    /// or the read failed, which is logged.
+    async fn fetch_bound_issue(&self, binding: &TaskBinding) -> Option<serde_json::Value> {
+        let (issue_id, org_id) = status::binding_subject(binding)?;
+
+        let Some(connections) = self.adapter_connections.as_ref() else {
+            warn!(
+                binding_id = %binding.id,
+                "Linear issue read skipped: adapter has no connection port"
+            );
+            return None;
+        };
+        let row = connections.by_id_trusted(&binding.connection_id).await;
+        let transport_config = match row {
+            Ok(Some(connection)) => connection.transport_config,
+            Ok(None) => {
+                warn!(
+                    binding_id = %binding.id,
+                    connection_id = %binding.connection_id,
+                    "Linear issue read skipped: connection is gone"
+                );
+                return None;
+            }
+            Err(e) => {
+                warn!(
+                    binding_id = %binding.id,
+                    connection_id = %binding.connection_id,
+                    error = %e,
+                    "Linear issue read skipped: connection lookup failed"
+                );
+                return None;
+            }
+        };
+
+        let api = match self
+            .agent_api_for_transport(org_id, &transport_config)
+            .await
+        {
+            Ok(api) => api,
+            Err(e) => {
+                warn!(
+                    binding_id = %binding.id,
+                    error = %e,
+                    "Failed to resolve Linear app config to read a bound issue"
+                );
+                return None;
+            }
+        };
+
+        match api.get_issue(issue_id).await {
+            Ok(issue) => Some(issue),
+            Err(e) => {
+                warn!(
+                    binding_id = %binding.id,
+                    error = %e,
+                    "Failed to fetch a bound Linear issue"
+                );
+                None
+            }
+        }
+    }
+
     /// Exposed accessor for the dispatcher in `handlers.rs`.
     pub(crate) fn global_webhook_secret_for_dispatch(&self) -> Option<&str> {
         self.global_webhook_secret.as_deref()
@@ -603,63 +665,13 @@ impl AdapterBindingStatus for LinearAdapter {
         binding: &TaskBinding,
         _acting_user: &str,
     ) -> Option<ExternalStatus> {
-        let (issue_id, org_id) = status::binding_subject(binding)?;
+        let issue = self.fetch_bound_issue(binding).await?;
+        Some(status::status_from_issue(&issue))
+    }
 
-        let Some(connections) = self.adapter_connections.as_ref() else {
-            warn!(
-                binding_id = %binding.id,
-                "Linear binding status skipped: adapter has no connection port"
-            );
-            return None;
-        };
-        let row = connections.by_id_trusted(&binding.connection_id).await;
-        let transport_config = match row {
-            Ok(Some(connection)) => connection.transport_config,
-            Ok(None) => {
-                warn!(
-                    binding_id = %binding.id,
-                    connection_id = %binding.connection_id,
-                    "Linear binding status skipped: connection is gone"
-                );
-                return None;
-            }
-            Err(e) => {
-                warn!(
-                    binding_id = %binding.id,
-                    connection_id = %binding.connection_id,
-                    error = %e,
-                    "Linear binding status skipped: connection lookup failed"
-                );
-                return None;
-            }
-        };
-
-        let api = match self
-            .agent_api_for_transport(org_id, &transport_config)
-            .await
-        {
-            Ok(api) => api,
-            Err(e) => {
-                warn!(
-                    binding_id = %binding.id,
-                    error = %e,
-                    "Failed to resolve Linear app config for status refresh"
-                );
-                return None;
-            }
-        };
-
-        match api.get_issue(issue_id).await {
-            Ok(issue) => Some(status::status_from_issue(&issue)),
-            Err(e) => {
-                warn!(
-                    binding_id = %binding.id,
-                    error = %e,
-                    "Failed to fetch live Linear issue status"
-                );
-                None
-            }
-        }
+    async fn fetch_binding_assignee(&self, binding: &TaskBinding) -> Option<String> {
+        let issue = self.fetch_bound_issue(binding).await?;
+        status::assignee_from_issue(&issue)
     }
 }
 

@@ -33,6 +33,10 @@ pub struct GithubCreatePrRequest {
     /// `task_id`; the task stays open while another of its PRs is open.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub close_task_on_close: bool,
+    /// GitHub logins to assign, instead of the person the backend assigns when
+    /// this is empty.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignees: Vec<String>,
 }
 
 /// Response for PR creation.
@@ -57,6 +61,11 @@ pub struct GithubCreatePrResponse {
     /// whose notices reach the bound task. Empty when nothing was bound.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub notified_events: Vec<String>,
+    /// The logins GitHub lists as assigned once this call assigned someone;
+    /// empty when it assigned nobody. GitHub drops a login it cannot assign
+    /// without an error, so a requested one may be absent.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub assignees: Vec<String>,
 }
 
 /// `POST /api/v1/github/repos/{owner}/{repo}/issues/{number}/comments` — post a

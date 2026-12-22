@@ -14,6 +14,7 @@ use tracing::{info, warn};
 use moatless_adapter_model::binding::{BindReason, BindScope};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_adapter_model::footer::FOOTER_MARKER;
+use moatless_adapter_model::registry::Adapters;
 use moatless_loops::adapters::access::{ensure_task_access_only, ensure_task_access_with};
 use moatless_loops::bindings::own_events::OwnEvents;
 use moatless_ports::task::{ExternalEvent, TaskDescriptor, TaskReader};
@@ -28,6 +29,7 @@ use super::auth::{
     RepoWriter, resolve_pull_request_openers, resolve_task_github_writer, task_write_actor,
 };
 use super::external_id;
+use super::handover::{Handover, ticket_assignee};
 use super::reply_keys;
 use super::subject::PullRequestSubject;
 use super::text::{credit_driver, credit_pull_request, truncate_on_char_boundary};
@@ -44,11 +46,12 @@ fn require_provider(
 
 #[expect(
     clippy::too_many_arguments,
-    reason = "the authorized mutation receives separate provider, binding, own-event, task, and caller dependencies"
+    reason = "the authorized mutation receives separate provider, registry, binding, own-event, task, and caller dependencies"
 )]
 pub(crate) async fn create_pr(
     connector: Option<Arc<moatless_loops::loops::firing::listen::Connector>>,
     github_pr_provider: Option<Arc<GithubPrAdapter>>,
+    adapters: Option<Arc<Adapters>>,
     tasks: Arc<dyn TaskReader>,
     own_events: Arc<OwnEvents>,
     ctx: moatless_types::access_control::ScopeContext,
@@ -100,10 +103,6 @@ pub(crate) async fn create_pr(
         }
         (created, _) => (created?, opener),
     };
-    if let (Some(driver), false) = (opener.credit(), created.opened_existing) {
-        hand_to_driver(&opener.api, &owner, &repo, created.number, driver).await;
-    }
-
     let (binding_id, notified_events) = if let Some(task_id) = req.task_id.as_deref() {
         let bound = connect_pr_binding(
             connector.as_deref(),
@@ -137,6 +136,25 @@ pub(crate) async fn create_pr(
         (None, Vec::new())
     };
 
+    // After the Binding: this reads Linear and writes to GitHub, and a caller
+    // that stops waiting would otherwise leave the pull request unbound.
+    let handover = Handover {
+        api: &opener.api,
+        owner: &owner,
+        repo: &repo,
+        number: created.number,
+    };
+    let assignees = if created.opened_existing {
+        handover.assign(&req.assignees).await
+    } else if let Some(driver) = opener.credit() {
+        handover.to_driver(driver, &req.assignees).await
+    } else if created.by_bot && req.assignees.is_empty() {
+        let ticket = ticket_assignee(&adapter, adapters.as_deref(), req.task_id.as_deref()).await;
+        handover.assign(ticket.as_slice()).await
+    } else {
+        handover.assign(&req.assignees).await
+    };
+
     Ok(GithubCreatePrResponse {
         number: created.number,
         html_url: created.html_url,
@@ -145,6 +163,7 @@ pub(crate) async fn create_pr(
         binding_id,
         opened_existing: created.opened_existing,
         notified_events,
+        assignees,
     })
 }
 
@@ -214,6 +233,9 @@ struct CreatedPr {
     title: String,
     state: String,
     opened_existing: bool,
+    /// GitHub shows a bot as its author. Always `false` for one that was
+    /// already open, whose author is not read.
+    by_bot: bool,
 }
 
 impl CreatedPr {
@@ -239,6 +261,7 @@ impl CreatedPr {
                 .unwrap_or("open")
                 .to_string(),
             opened_existing: false,
+            by_bot: pr.pointer("/user/type").and_then(Value::as_str) == Some("Bot"),
         })
     }
 
@@ -253,6 +276,7 @@ impl CreatedPr {
             title: pr.title.clone(),
             state: pr.state.clone(),
             opened_existing: true,
+            by_bot: false,
         }
     }
 }
@@ -569,28 +593,6 @@ fn with_requester(body: &str, requester: Option<&str>) -> String {
     }
 }
 
-/// Assign `driver` to the pull request the App opened for them and request
-/// their review, so GitHub itself shows whose it is. Best effort, each on its
-/// own: the pull request already exists, and the body credits the driver.
-async fn hand_to_driver(
-    api: &super::api::GithubPrApi,
-    owner: &str,
-    repo: &str,
-    number: u64,
-    driver: &str,
-) {
-    let (assigned, review) = tokio::join!(
-        api.add_assignee(owner, repo, number, driver),
-        api.request_review(owner, repo, number, driver),
-    );
-    if let Err(e) = assigned {
-        warn!(owner, repo, number, driver, error = %e, "Failed to assign the driver to the pull request");
-    }
-    if let Err(e) = review {
-        warn!(owner, repo, number, driver, error = %e, "Failed to request the driver's review");
-    }
-}
-
 /// Build the task URL for the PR-body footer. Returns `None` when no task is
 /// bound or the frontend URL isn't configured.
 fn task_footer_url(frontend_url: &str, task_id: Option<&str>) -> Option<String> {
@@ -706,47 +708,17 @@ async fn connect_pr_binding(
 mod tests {
     use super::*;
 
-    #[tokio::test]
-    async fn the_driver_is_assigned_and_asked_to_review() {
-        use super::super::test_support::{StubResponse, start_github_api_stub};
-        use axum::http::{Method, StatusCode};
-
-        let stub = start_github_api_stub(|method, path, uri| match (method, path) {
-            (Method::POST, "/repos/acme/repo/issues/7/assignees")
-            | (Method::POST, "/repos/acme/repo/pulls/7/requested_reviewers") => {
-                StubResponse::json(StatusCode::CREATED, serde_json::json!({}))
-            }
-            _ => StubResponse::not_found(uri),
-        })
-        .await;
-        let api = super::super::api::GithubPrApi::new(
-            super::super::api::http_client(moatless_core::config::HttpConfig::default().github),
-            "ghs_app",
-            stub.base_url(),
-        );
-
-        hand_to_driver(&api, "acme", "repo", 7, "ada").await;
-
-        let mut bodies: Vec<(String, serde_json::Value)> = stub
-            .recorded_requests()
-            .await
-            .into_iter()
-            .map(|r| (r.uri, serde_json::from_str(&r.body).unwrap()))
-            .collect();
-        bodies.sort_by(|a, b| a.0.cmp(&b.0));
-        assert_eq!(
-            bodies,
-            vec![
-                (
-                    "/repos/acme/repo/issues/7/assignees".to_string(),
-                    serde_json::json!({"assignees": ["ada"]})
-                ),
-                (
-                    "/repos/acme/repo/pulls/7/requested_reviewers".to_string(),
-                    serde_json::json!({"reviewers": ["ada"]})
-                ),
-            ]
-        );
+    #[test]
+    fn only_a_bot_authored_pull_request_is_a_bots() {
+        for (user, by_bot) in [
+            (json!({"login": "soap-agentops[bot]", "type": "Bot"}), true),
+            (json!({"login": "ada", "type": "User"}), false),
+            (Value::Null, false),
+        ] {
+            let created =
+                CreatedPr::from_created(&json!({"number": 7, "user": user}), "t").unwrap();
+            assert_eq!(created.by_bot, by_bot, "{user}");
+        }
     }
 
     /// The driver's token spent on bulk reads must not stop the App opening

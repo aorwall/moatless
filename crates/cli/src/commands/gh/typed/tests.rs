@@ -270,7 +270,7 @@ fn other_subcommands_fall_through() {
 /// An unknown flag refuses the call, so the flags `gh pr create` users reach
 /// for stay on the typed path.
 #[test]
-fn pr_create_takes_labels_and_reviewers_on_the_typed_path() {
+fn pr_create_takes_labels_reviewers_and_assignees_on_the_typed_path() {
     let parsed = parse_typed(&argv(&[
         "pr",
         "create",
@@ -286,10 +286,15 @@ fn pr_create_takes_labels_and_reviewers_on_the_typed_path() {
         "alice,org/team",
         "-r",
         "bob",
+        "--assignee",
+        "carol,dave",
+        "-a",
+        "erin",
     ]));
     let Some(TypedInvocation::PrCreate(a)) = parsed else {
         panic!("expected typed pr create, got {parsed:?}");
     };
     assert_eq!(a.labels, argv(&["one", "two"]));
     assert_eq!(a.reviewers, argv(&["alice", "org/team", "bob"]));
+    assert_eq!(a.assignees, argv(&["carol", "dave", "erin"]));
 }

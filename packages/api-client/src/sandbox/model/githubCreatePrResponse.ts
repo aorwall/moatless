@@ -11,6 +11,12 @@
  */
 export interface GithubCreatePrResponse {
   /**
+     * The logins GitHub lists as assigned once this call assigned someone;
+     * empty when it assigned nobody. GitHub drops a login it cannot assign
+     * without an error, so a requested one may be absent.
+     */
+  assignees?: string[];
+  /**
      * Set only when the request included a `task_id` and the binding upsert
      * succeeded.
      * @nullable

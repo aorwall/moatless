@@ -52,6 +52,11 @@ pub(super) struct PrCreateArgs {
     /// opened, since the create endpoint takes none.
     #[arg(long = "reviewer", short = 'r', value_delimiter = ',')]
     pub(super) reviewers: Vec<String>,
+    /// GitHub login to assign (repeatable or comma-separated). Without it, a
+    /// PR a bot opens is assigned to the person behind the task, else to the
+    /// assignee of its Linear issue.
+    #[arg(long = "assignee", short = 'a', value_delimiter = ',')]
+    pub(super) assignees: Vec<String>,
     /// `owner/repo` (or a GitHub URL). Inferred from `git remote get-url
     /// origin` when omitted.
     #[arg(long = "repo", short = 'R')]
@@ -256,12 +261,14 @@ pub(super) async fn run_pr_create(
         draft: if args.draft { Some(true) } else { None },
         task_id,
         close_task_on_close: args.close_task_on_close,
+        assignees: args.assignees,
     };
     let resp = client
         .api()
         .github_create_pr(&target.owner, &target.repo, &req)
         .await
         .map_err(|e| target.failed("", e))?;
+    pr_followups::check_assignees(resp.number, &req.assignees, &resp.assignees, &resp.html_url)?;
     if !args.labels.is_empty() {
         pr_followups::apply_labels(
             cfg.github_token_set,
@@ -289,6 +296,9 @@ pub(super) async fn run_pr_create(
             "PR created"
         };
         println!("{verb}: {}", resp.html_url);
+        if !resp.assignees.is_empty() {
+            println!("Assigned to: {}", resp.assignees.join(", "));
+        }
         if let Some(bid) = &resp.binding_id {
             println!("Bound to task via: {bid}");
         }

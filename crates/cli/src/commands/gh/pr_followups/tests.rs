@@ -90,3 +90,17 @@ fn a_reviewer_that_was_not_requested_leaves_the_pr_url_in_the_error() {
         "{message}"
     );
 }
+
+#[test]
+fn an_assignee_github_dropped_is_named_with_the_pr_url() {
+    let url = "https://github.com/o/r/pull/7";
+    let requested = argv(&["aorwall", "octocat"]);
+    assert!(check_assignees(7, &requested, &argv(&["AOrwall", "octocat"]), url).is_ok());
+
+    let message = check_assignees(7, &requested, &argv(&["AOrwall"]), url)
+        .expect_err("a dropped login fails the command")
+        .to_string();
+    assert!(message.contains(url), "{message}");
+    assert!(message.contains("`octocat`"), "{message}");
+    assert!(!message.contains("`aorwall`"), "{message}");
+}

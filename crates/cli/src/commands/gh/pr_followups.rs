@@ -1,6 +1,7 @@
 //! What `moat gh pr create` puts on a pull request after opening it: the
 //! create endpoint takes no labels and no reviewers, so each goes on in a
-//! second `gh api` call whose answer is checked for what actually landed.
+//! second `gh api` call whose answer is checked for what actually landed. The
+//! backend sets the assignees, so those are only checked.
 
 use super::process::gh_command_output;
 use super::token::github_token_for_gh;
@@ -154,6 +155,26 @@ fn reviewer_failure(html_url: &str, number: u64, reviewers: &[String], cause: &s
          GitHub refuses the PR's own author and anyone without access to the repository.",
         named(reviewers)
     )
+}
+
+/// Fail naming the `requested` assignees GitHub does not list in `assigned`.
+pub(super) fn check_assignees(
+    number: u64,
+    requested: &[String],
+    assigned: &[String],
+    html_url: &str,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let assigned: Vec<String> = assigned.iter().map(|a| a.to_ascii_lowercase()).collect();
+    match missing(requested, &assigned) {
+        missing if missing.is_empty() => Ok(()),
+        missing => Err(format!(
+            "PR opened and bound at {html_url}, but it was not assigned to {}. Assign it with \
+             `moat gh pr edit {number} --add-assignee <login>`; GitHub takes only a login \
+             with access to the repository.",
+            named(&missing)
+        )
+        .into()),
+    }
 }
 
 fn missing(requested: &[String], applied: &[String]) -> Vec<String> {

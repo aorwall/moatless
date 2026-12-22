@@ -214,6 +214,11 @@ impl GithubPrAuth {
         pull_request_credits(self.git_host_tokens.as_ref(), attribution).await
     }
 
+    /// Per [`github_login`].
+    pub(super) async fn github_login(&self, user_id: &str) -> Option<String> {
+        github_login(self.git_host_tokens.as_ref(), user_id).await
+    }
+
     /// A client that writes to `repo` as the App `actor` signed in through,
     /// else as `actor`, per [`GitHostTokenIssuer::github_app_write`]; `true`
     /// when it is the App.
@@ -396,25 +401,29 @@ pub(super) async fn resolve_task_github_writer(
         .await
 }
 
+/// The login `user_id` signed in to GitHub with as themselves. `None` when they
+/// have not, as for a bot, or when the read failed, which is logged.
+async fn github_login(tokens: &dyn GitHostTokenIssuer, user_id: &str) -> Option<String> {
+    let only = Attribution {
+        owner: Some(user_id.to_string()),
+        ..Attribution::default()
+    };
+    match tokens.credited_github_login(&only).await {
+        Ok(credited) => credited.map(|(_, login)| login),
+        Err(error) => {
+            warn!(%error, user_id, "Failed to read a person's GitHub login");
+            None
+        }
+    }
+}
+
 /// The GitHub logins of whom [`Attribution::pull_request_credits`] names; a
 /// person who has not signed in to GitHub as themselves is left out.
 pub async fn pull_request_credits(
     tokens: &dyn GitHostTokenIssuer,
     attribution: &Attribution,
 ) -> PullRequestCredits {
-    let login = async |person: Option<&str>| {
-        let only = Attribution {
-            owner: Some(person?.to_string()),
-            ..Attribution::default()
-        };
-        match tokens.credited_github_login(&only).await {
-            Ok(credited) => credited.map(|(_, login)| login),
-            Err(error) => {
-                warn!(%error, "Failed to read whom a pull request credits");
-                None
-            }
-        }
-    };
+    let login = async |person: Option<&str>| github_login(tokens, person?).await;
     let (reporter, driver) = attribution.pull_request_credits();
     PullRequestCredits {
         reporter: login(reporter).await,
