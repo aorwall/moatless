@@ -737,4 +737,36 @@ mod against_git {
                 <= WORKING_TREE_PATCH_MAX_BYTES + TRUNCATION_MARKER.len()
         );
     }
+
+    /// `status` and `diff` run `git` inside a nested repository, under config
+    /// the outer checkout's overrides never see.
+    #[tokio::test]
+    async fn a_nested_repository_s_filter_does_not_run() {
+        let workspace = workspace();
+        let repo = workspace.path().join("repo");
+        let nested = repo.join("nested");
+        std::fs::create_dir(&nested).expect("the nested dir");
+        git(&nested, &["init", "--initial-branch=main", "-q"]);
+        std::fs::write(nested.join("a.txt"), "a\n").expect("a nested file");
+        std::fs::write(nested.join(".gitattributes"), "*.txt filter=x\n").expect("attributes");
+        git(&nested, &["add", "-A"]);
+        git(&nested, &["commit", "-qm", "init"]);
+        git(&repo, &["add", "nested"]);
+        git(&repo, &["commit", "-qm", "nest"]);
+        let marker = workspace.path().join("marker");
+        let clean = format!("touch {}; cat", marker.display());
+        git(&nested, &["config", "filter.x.clean", &clean]);
+        // Same length and a new mtime, so git has to hash it.
+        std::fs::write(nested.join("a.txt"), "b\n").expect("a nested edit");
+
+        let root = workspace.path().display().to_string();
+        let dir = repo.display().to_string();
+        let _ = status(&root, &dir).await;
+        let _ = diff_preview(&root, None, false).await;
+        let _ = git::get_git_diff_detailed(&root).await;
+        assert!(!marker.exists());
+
+        git(&repo, &["status", "--porcelain"]);
+        assert!(marker.exists(), "the filter runs without the flag");
+    }
 }

@@ -18,6 +18,7 @@ use tracing::{info, warn};
 
 use crate::config::Config;
 use crate::credentials::broker::BROKER_HELPER_PATH;
+use crate::git_command;
 
 /// Configure git authentication: the broker-backed credential helper for the
 /// backend's git proxy, every github.com URL routed through that proxy, and
@@ -49,12 +50,20 @@ pub async fn configure_git(config: &Config, credentials: &GitCredentials) -> Res
                 if user_name.is_none()
                     && let Some(ref n) = name
                 {
-                    run_command("git", &["config", "--global", "user.name", n]).await?;
+                    run_git(
+                        &mut git_command::plain().into(),
+                        &["config", "--global", "user.name", n],
+                    )
+                    .await?;
                 }
                 if user_email.is_none()
                     && let Some(ref e) = email
                 {
-                    run_command("git", &["config", "--global", "user.email", e]).await?;
+                    run_git(
+                        &mut git_command::plain().into(),
+                        &["config", "--global", "user.email", e],
+                    )
+                    .await?;
                 }
             }
             Err(e) => {
@@ -64,21 +73,29 @@ pub async fn configure_git(config: &Config, credentials: &GitCredentials) -> Res
     }
 
     if let Some(ref name) = user_name {
-        run_command("git", &["config", "--global", "user.name", name]).await?;
+        run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", "user.name", name],
+        )
+        .await?;
     }
     if let Some(ref email) = user_email {
-        run_command("git", &["config", "--global", "user.email", email]).await?;
+        run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", "user.email", email],
+        )
+        .await?;
     }
 
     // For non-GitHub providers, set a fallback user if nothing was configured.
     if !is_github && user_name.is_none() && user_email.is_none() {
-        let _ = run_command(
-            "git",
+        let _ = run_git(
+            &mut git_command::plain().into(),
             &["config", "--global", "user.name", "Moatless Agent"],
         )
         .await;
-        let _ = run_command(
-            "git",
+        let _ = run_git(
+            &mut git_command::plain().into(),
             &["config", "--global", "user.email", "agent@moatless.ai"],
         )
         .await;
@@ -112,7 +129,12 @@ pub(crate) fn proxy_stall_settings(origin: &str, stall_secs: u64) -> [(String, S
 /// the init clone sets its own limit.
 async fn abort_stalled_proxy_requests(origin: &str) {
     for (key, value) in proxy_stall_settings(origin, PROXY_STALL_SECS) {
-        if let Err(e) = run_command("git", &["config", "--global", &key, &value]).await {
+        if let Err(e) = run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", &key, &value],
+        )
+        .await
+        {
             warn!(error = %e, key, "Failed to bound git requests to the backend proxy");
         }
     }
@@ -151,15 +173,18 @@ pub async fn route_github_through_proxy(config: &Config) -> Result<(), String> {
         return Ok(());
     };
     for (key, value) in &settings {
-        run_command("git", &["config", "--global", key, value])
-            .await
-            .map_err(|e| format!("Failed to map {key} to the git proxy: {e}"))?;
+        run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", key, value],
+        )
+        .await
+        .map_err(|e| format!("Failed to map {key} to the git proxy: {e}"))?;
     }
     let rewrite = format!("url.{GITHUB_HELPER_BASE}.insteadOf");
     // An earlier image rewrote SSH to plain HTTPS; git applies one rewrite, so
     // that one would win over this for `git@github.com:` and skip the proxy.
-    let _ = run_command(
-        "git",
+    let _ = run_git(
+        &mut git_command::plain().into(),
         &[
             "config",
             "--global",
@@ -168,16 +193,23 @@ pub async fn route_github_through_proxy(config: &Config) -> Result<(), String> {
         ],
     )
     .await;
-    let _ = run_command("git", &["config", "--global", "--unset-all", &rewrite]).await;
+    let _ = run_git(
+        &mut git_command::plain().into(),
+        &["config", "--global", "--unset-all", &rewrite],
+    )
+    .await;
     for base in ["https://github.com/", "git@github.com:"] {
-        run_command("git", &["config", "--global", "--add", &rewrite, base])
-            .await
-            .map_err(|e| format!("Failed to route {base} through the git proxy: {e}"))?;
+        run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", "--add", &rewrite, base],
+        )
+        .await
+        .map_err(|e| format!("Failed to route {base} through the git proxy: {e}"))?;
     }
     // A submodule fetch runs with `GIT_PROTOCOL_FROM_USER=0`, which refuses an
     // unknown scheme unless it is allowed outright.
-    let _ = run_command(
-        "git",
+    let _ = run_git(
+        &mut git_command::plain().into(),
         &["config", "--global", "protocol.git+https.allow", "always"],
     )
     .await;
@@ -266,9 +298,18 @@ async fn route_gitlab_through_proxy(config: &Config) {
     let Some((rewrite, bases)) = gitlab_proxy_rewrite(config) else {
         return;
     };
-    let _ = run_command("git", &["config", "--global", "--unset-all", &rewrite]).await;
+    let _ = run_git(
+        &mut git_command::plain().into(),
+        &["config", "--global", "--unset-all", &rewrite],
+    )
+    .await;
     for base in &bases {
-        if let Err(e) = run_command("git", &["config", "--global", "--add", &rewrite, base]).await {
+        if let Err(e) = run_git(
+            &mut git_command::plain().into(),
+            &["config", "--global", "--add", &rewrite, base],
+        )
+        .await
+        {
             warn!(error = %e, base, "Failed to route GitLab URLs through the git proxy");
         }
     }
@@ -407,6 +448,23 @@ struct CloneSource<'a> {
     stall_secs: u64,
 }
 
+impl CloneSource<'_> {
+    /// [`Self::token`] for `repo`'s own host. `None` for a URL with no HTTP
+    /// origin, which asks for no credential.
+    fn clone_token(&self, repo: &RepoCheckout) -> Option<CloneToken> {
+        Some(CloneToken {
+            origin: super::git_remotes::url_origin(&repo.clone_url)?,
+            secret: self.token?.to_string(),
+        })
+    }
+}
+
+/// A token, and the only `scheme://host[:port]` it may be sent to.
+struct CloneToken {
+    origin: String,
+    secret: String,
+}
+
 /// Wall-clock ceiling on clone retries, shared by every repo in one pass.
 ///
 /// The deliberate loser of three startup budgets (credential fetch, workspace
@@ -438,7 +496,7 @@ async fn clone_with_retry(
         attempts += 1;
         let mut attempt = if checkout_incomplete(dest).await {
             info!(mount = %repo.mount_name, "Finishing the checkout of an earlier clone");
-            finish_checkout(dest, source).await
+            finish_checkout(&target, dest, source).await
         } else {
             clone_checkout(&target, dest, source).await
         };
@@ -522,15 +580,11 @@ async fn checkout_incomplete(dest: &str) -> bool {
     if !git_dir.is_dir() || git_dir.join("index").exists() {
         return false;
     }
-    Command::new("git")
-        .args([
-            "-C",
-            dest,
-            "rev-parse",
-            "--verify",
-            "--quiet",
-            "HEAD^{commit}",
-        ])
+    let Ok(mut command) = git_command::for_checkout(dest).await else {
+        return false;
+    };
+    command
+        .args(["rev-parse", "--verify", "--quiet", "HEAD^{commit}"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
         .status()
@@ -578,13 +632,18 @@ fn holds_a_file(dir: &Path) -> bool {
 
 /// Write the index and working tree of a [`checkout_incomplete`] clone,
 /// fetching the blobs it lacks from its promisor remote.
-async fn finish_checkout(dest: &str, source: &CloneSource<'_>) -> Result<(), String> {
+async fn finish_checkout(
+    repo: &RepoCheckout,
+    dest: &str,
+    source: &CloneSource<'_>,
+) -> Result<(), String> {
     // A checkout killed by the startup probe leaves its lock, failing every
     // reset with "File exists"; nothing else runs git in `dest` during init.
     let _ = tokio::fs::remove_file(Path::new(dest).join(".git/index.lock")).await;
     run_clone(
-        &["-C", dest, "reset", "--hard", "--quiet", "HEAD"],
-        source.token,
+        checkout_git(dest).await?,
+        &["reset", "--hard", "--quiet", "HEAD"],
+        source.clone_token(repo).as_ref(),
         source.stall_secs,
     )
     .await
@@ -641,9 +700,12 @@ async fn missing_branch<'r>(
 /// Create and check out `branch` at the clone's `HEAD`, the remote's default
 /// branch. It gets no upstream: the agent's first push sets one.
 async fn start_branch(dest: &str, branch: &str) -> Result<(), String> {
-    run_command("git", &["-C", dest, "checkout", "--quiet", "-b", branch])
-        .await
-        .map_err(|e| format!("starting branch {branch} failed: {e}"))
+    run_git(
+        &mut checkout_git(dest).await?,
+        &["checkout", "--quiet", "-b", branch],
+    )
+    .await
+    .map_err(|e| format!("starting branch {branch} failed: {e}"))
 }
 
 /// What `GET <repo>/info/refs?service=git-upload-pack` answered.
@@ -821,7 +883,14 @@ async fn clone_checkout(
             git_args.insert(1, setting);
             git_args.insert(1, "--config");
         }
-        return match run_clone(&git_args, token, source.stall_secs).await {
+        return match run_clone(
+            git_command::plain().into(),
+            &git_args,
+            source.clone_token(repo).as_ref(),
+            source.stall_secs,
+        )
+        .await
+        {
             Ok(()) => {
                 info!("Repository cloned successfully through the credential broker");
                 Ok(())
@@ -836,7 +905,14 @@ async fn clone_checkout(
     if let Some(token) = token {
         let auth_url = inject_token_into_url(clone_url, token);
         let git_args = git_clone_args(&auth_url, dest, branch);
-        match run_clone(&git_args, None, source.stall_secs).await {
+        match run_clone(
+            git_command::plain().into(),
+            &git_args,
+            None,
+            source.stall_secs,
+        )
+        .await
+        {
             Ok(()) => {
                 info!("Repository cloned successfully with token auth");
                 return Ok(());
@@ -854,7 +930,14 @@ async fn clone_checkout(
 
     // Last resort: plain git clone (works for public repos)
     let git_args = git_clone_args(clone_url, dest, branch);
-    match run_clone(&git_args, None, source.stall_secs).await {
+    match run_clone(
+        git_command::plain().into(),
+        &git_args,
+        None,
+        source.stall_secs,
+    )
+    .await
+    {
         Ok(()) => {
             info!("Repository cloned successfully (plain git clone)");
             Ok(())
@@ -1017,8 +1100,8 @@ async fn wire_broker_git_helper(origin: &str) {
 
     let helper_value = format!("!{BROKER_HELPER_PATH}");
     let key = format!("credential.{origin}.helper");
-    if let Err(e) = run_command(
-        "git",
+    if let Err(e) = run_git(
+        &mut git_command::plain().into(),
         &["config", "--global", "--replace-all", &key, &helper_value],
     )
     .await
@@ -1039,21 +1122,30 @@ const CLONE_TOKEN_ENV: &str = "MOATLESS_CLONE_TOKEN";
 /// A helper answering with the token in [`CLONE_TOKEN_ENV`]. `-c` puts it after
 /// the configured helpers, so it answers only when the broker does not, and
 /// nothing writes it into the checkout's config.
-const CLONE_TOKEN_HELPER: &str = "credential.helper=!f() { test \"$1\" = get || exit 0; \
+///
+/// Set for [`CloneToken::origin`] alone: [`finish_checkout`] fetches from the
+/// remote a restored `.git/config` names, which may be any host.
+const CLONE_TOKEN_HELPER: &str = "helper=!f() { test \"$1\" = get || exit 0; \
      echo username=x-access-token; echo \"password=$MOATLESS_CLONE_TOKEN\"; }; f";
 
-/// Run `git <git_args>`, offering `token` to git only for this process, and
+/// Run `command <git_args>`, offering `token` to git only for this process, and
 /// failing once an HTTP transfer moves under 1 KiB/s for `stall_secs`.
-async fn run_clone(git_args: &[&str], token: Option<&str>, stall_secs: u64) -> Result<(), String> {
-    let mut command = Command::new("git");
+async fn run_clone(
+    mut command: Command,
+    git_args: &[&str],
+    token: Option<&CloneToken>,
+    stall_secs: u64,
+) -> Result<(), String> {
     command
-        .env("GIT_TERMINAL_PROMPT", "0")
         .env("GIT_HTTP_LOW_SPEED_LIMIT", "1000")
         .env("GIT_HTTP_LOW_SPEED_TIME", stall_secs.to_string());
     if let Some(token) = token {
         command
-            .args(["-c", CLONE_TOKEN_HELPER])
-            .env(CLONE_TOKEN_ENV, token);
+            .args([
+                "-c",
+                &format!("credential.{}.{CLONE_TOKEN_HELPER}", token.origin),
+            ])
+            .env(CLONE_TOKEN_ENV, &token.secret);
     }
     let output = command
         .args(git_args)
@@ -1066,17 +1158,24 @@ async fn run_clone(git_args: &[&str], token: Option<&str>, stall_secs: u64) -> R
     Ok(())
 }
 
-/// Run a command and return an error if it fails.
-pub(crate) async fn run_command(program: &str, args: &[&str]) -> Result<(), String> {
-    let output = Command::new(program)
+/// A `git` for the checkout at `dest`; see [`git_command`].
+async fn checkout_git(dest: &str) -> Result<Command, String> {
+    git_command::for_checkout(dest)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// Run `git` with `args` and return an error if it fails.
+async fn run_git(git: &mut Command, args: &[&str]) -> Result<(), String> {
+    let output = git
         .args(args)
         .output()
         .await
-        .map_err(|e| format!("Failed to run {program}: {e}"))?;
+        .map_err(|e| format!("Failed to run git: {e}"))?;
 
     if !output.status.success() {
         let stderr = String::from_utf8_lossy(&output.stderr);
-        return Err(format!("{program} failed: {stderr}"));
+        return Err(format!("git failed: {stderr}"));
     }
 
     Ok(())

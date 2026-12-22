@@ -1,6 +1,7 @@
 //! Workspace durability shared by startup, Turn completion and shutdown.
 
 mod file_set;
+mod fork_git;
 mod git_index;
 mod notices;
 mod phases;

@@ -11,9 +11,12 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::process::Output;
 
 use tokio::process::Command;
 use tracing::{info, warn};
+
+use crate::git_command;
 
 /// How deep under the workspace to look for checkouts: deep enough for an
 /// isolated Member checkout at `.moatless/members/<task>/<repo>`.
@@ -234,14 +237,15 @@ fn report(ok: bool, scope: &ConfigScope, key: &str) {
 
 /// Every remote URL and URL rewrite in `scope`, as `(key, value)`.
 async fn list_entries(scope: &ConfigScope) -> Vec<(String, String)> {
-    let output = git_config(scope)
-        .args([
+    let output = git_config(
+        scope,
+        &[
             "-z",
             "--get-regexp",
             r"^(remote\..*\.(url|pushurl)|url\..*\.(insteadof|pushinsteadof))$",
-        ])
-        .output()
-        .await;
+        ],
+    )
+    .await;
     // Exit 1 is "no entry matched".
     let Some(output) = output.ok().filter(|output| output.status.success()) else {
         return Vec::new();
@@ -258,20 +262,17 @@ async fn list_entries(scope: &ConfigScope) -> Vec<(String, String)> {
 /// Run `git config <args>` in `scope`. Logs nothing itself: git's stderr can
 /// echo a key that holds a credential.
 async fn run_git(scope: &ConfigScope, args: &[&str]) -> bool {
-    git_config(scope)
-        .args(args)
-        .output()
+    git_config(scope, args)
         .await
         .is_ok_and(|output| output.status.success())
 }
 
-fn git_config(scope: &ConfigScope) -> Command {
-    let mut command = Command::new("git");
-    match scope {
-        ConfigScope::Global => command.args(["config", "--global"]),
-        ConfigScope::Local(dir) => command.arg("-C").arg(dir).args(["config", "--local"]),
+async fn git_config(scope: &ConfigScope, args: &[&str]) -> std::io::Result<Output> {
+    let (mut command, level) = match scope {
+        ConfigScope::Global => (Command::from(git_command::plain()), "--global"),
+        ConfigScope::Local(dir) => (git_command::for_checkout(dir).await?, "--local"),
     };
-    command
+    command.args(["config", level]).args(args).output().await
 }
 
 #[cfg(test)]

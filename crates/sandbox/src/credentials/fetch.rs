@@ -19,6 +19,7 @@ use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::config::Config;
+use crate::git_command;
 use crate::init::git::{GIT_TOKEN, GitCredentials};
 use crate::state::SandboxState;
 
@@ -393,7 +394,7 @@ pub(crate) async fn apply_git_identity(credentials: &HashMap<String, String>) {
         let Some(value) = credentials.get(key).filter(|value| !value.is_empty()) else {
             continue;
         };
-        let status = tokio::process::Command::new("git")
+        let status = tokio::process::Command::from(git_command::plain())
             .args(["config", "--global", setting, value])
             .status()
             .await;

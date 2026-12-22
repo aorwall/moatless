@@ -25,10 +25,11 @@ use tracing::{debug, error, info, warn};
 use super::notices::publish_workspace_event;
 use super::phases::Phases;
 use super::volume::volume_is_usable;
-use super::{file_set, restic};
+use super::{file_set, fork_git, restic};
 use crate::agent::types::AgentStatus;
 use crate::backend_client::BackendClient;
 use crate::config::Config;
+use crate::git_command;
 use crate::init::InitPhase;
 use crate::state::SandboxState;
 
@@ -571,6 +572,7 @@ pub async fn restore_on_start(state: &SandboxState) -> RestoreDecision {
     };
 
     let size = bytes.len() as u64;
+    let from_source = fork_git::names_fork_source(&urls);
     match extract_workspace(
         bytes,
         workspace_dir.clone(),
@@ -581,6 +583,9 @@ pub async fn restore_on_start(state: &SandboxState) -> RestoreDecision {
     .await
     {
         Ok(true) => {
+            if from_source && !fork_git::neutralise_restored_source(state, &workspace_dir).await {
+                return RestoreDecision::CloneOnly;
+            }
             info!(task_id = %task_id, bytes = size, dir = %workspace_dir.display(), "Restored repos from S3 (skipping clone)");
             state
                 .backend_client
@@ -686,6 +691,9 @@ pub async fn download_on_start(state: &SandboxState) {
             Some(e.to_string())
         }
     };
+    if fork_git::names_fork_source(&urls) {
+        fork_git::neutralise_restored_source(state, Path::new(&state.config.workspace_dir)).await;
+    }
     // This overlay lands after init already swept, and an older tar is exactly
     // where a stored lock comes from.
     sweep_git_locks(repo_dir).await;
@@ -1186,12 +1194,11 @@ fn append_repo<W: std::io::Write>(
     repo_dir: &Path,
     prefix: &str,
 ) -> bool {
-    let output = match std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
-        .args(["ls-files", "-c", "-o", "--exclude-standard", "-z"])
-        .output()
-    {
+    let output = match git_command::for_checkout_blocking(repo_dir).and_then(|mut command| {
+        command
+            .args(["ls-files", "-c", "-o", "--exclude-standard", "-z"])
+            .output()
+    }) {
         Ok(o) if o.status.success() => o,
         _ => return false,
     };
@@ -1396,12 +1403,11 @@ fn fingerprint_tree(entries: &mut Vec<(String, u64, u128)>, root: &Path, dir: &P
 ///
 /// Contributes `(len, mtime)` for each file and symlink instead of its bytes.
 fn fingerprint_repo(entries: &mut Vec<(String, u64, u128)>, repo_dir: &Path, prefix: &str) {
-    if let Ok(output) = std::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
-        .args(["ls-files", "-c", "-o", "--exclude-standard", "-z"])
-        .output()
-        && output.status.success()
+    if let Ok(output) = git_command::for_checkout_blocking(repo_dir).and_then(|mut command| {
+        command
+            .args(["ls-files", "-c", "-o", "--exclude-standard", "-z"])
+            .output()
+    }) && output.status.success()
     {
         for rel in output.stdout.split(|b| *b == 0) {
             if rel.is_empty() {

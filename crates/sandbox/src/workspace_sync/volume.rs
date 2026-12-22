@@ -8,6 +8,7 @@ use tracing::{error, warn};
 
 use super::notices::publish_workspace_event;
 use crate::config::Config;
+use crate::git_command;
 use crate::state::SandboxState;
 
 /// Whether the local volume already holds the tree the task works in: a usable
@@ -36,9 +37,10 @@ pub(crate) async fn primary_repo_is_usable(repo_dir: &Path) -> bool {
     if !repo_dir.join(".git").exists() {
         return false;
     }
-    tokio::process::Command::new("git")
-        .arg("-C")
-        .arg(repo_dir)
+    let Ok(mut command) = git_command::for_checkout(repo_dir).await else {
+        return false;
+    };
+    command
         .args(["rev-parse", "HEAD"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null())
@@ -108,11 +110,11 @@ fn checkout_is_readable(repo_dir: &Path) -> bool {
     if !repo_dir.join(".git").exists() {
         return false;
     }
-    let mut command = std::process::Command::new("git");
+    let Ok(mut command) = git_command::for_checkout_blocking(repo_dir) else {
+        return false;
+    };
     command
-        .arg("-C")
-        .arg(repo_dir)
-        .args(["status", "--porcelain"])
+        .args(["status", "--porcelain", "--ignore-submodules=dirty"])
         .stdout(std::process::Stdio::null())
         .stderr(std::process::Stdio::null());
     if let Some(parent) = repo_dir.parent() {

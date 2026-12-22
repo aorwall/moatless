@@ -1160,3 +1160,78 @@ fn a_restore_brings_back_every_checkout_s_git_and_the_workspace_root() {
         "the workspace-root file did not come back"
     );
 }
+
+fn symlink_node(name: &str, target: &Path) -> Node {
+    Node {
+        name: name.to_string(),
+        node_type: rustic_core::repofile::NodeType::from_link(target),
+        ..Node::default()
+    }
+}
+
+/// Restore hand-made `nodes`, as a source Task that wrote its own snapshot
+/// objects could have them.
+fn restore_crafted(into: &Path, nodes: &[(&str, Node)]) -> Result<u64, String> {
+    std::fs::create_dir_all(into).expect("mkdir");
+    let repo = Repository::new(&map_options(), &map_backends(&map_repo()))
+        .expect("repository")
+        .open(&RepoCredentials::password(MAP_PASSWORD))
+        .expect("open")
+        .to_indexed()
+        .expect("index");
+    let destination =
+        LocalDestination::new(&format!("{}/", into.display()), true, false).expect("destination");
+    let nodes: Vec<(PathBuf, Node)> = nodes
+        .iter()
+        .map(|(path, node)| (PathBuf::from(path), node.clone()))
+        .collect();
+    restore_nodes(&repo, nodes.into_iter().map(Ok), &destination)
+}
+
+/// `rustic_core` makes links in its last pass, in stream order and without
+/// checking a parent, so a link node lets a later one land beyond the
+/// workspace.
+#[test]
+fn a_node_beneath_a_restored_symlink_does_not_leave_the_workspace() {
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let outside = tmp.path().join("outside");
+    std::fs::create_dir_all(&outside).expect("outside");
+
+    let restored = restore_crafted(
+        &tmp.path().join("into"),
+        &[
+            ("x", symlink_node("x", &outside)),
+            ("x/planted", symlink_node("planted", Path::new("/etc"))),
+        ],
+    );
+
+    assert!(!outside.join("planted").is_symlink());
+    assert!(restored.is_err());
+}
+
+/// The second `x` fails to replace the first, then its mode is applied through
+/// the link the first one made.
+#[test]
+fn a_repeated_name_does_not_chmod_through_a_restored_symlink() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let tmp = tempfile::tempdir().expect("tempdir");
+    let outside = tmp.path().join("private");
+    std::fs::write(&outside, "secret").expect("outside");
+    std::fs::set_permissions(&outside, std::fs::Permissions::from_mode(0o600)).expect("chmod");
+    let mut fifo = Node {
+        name: "x".to_string(),
+        node_type: rustic_core::repofile::NodeType::Fifo,
+        ..Node::default()
+    };
+    fifo.meta.mode = Some(0o666);
+
+    let restored = restore_crafted(
+        &tmp.path().join("into"),
+        &[("x", symlink_node("x", &outside)), ("x", fifo)],
+    );
+
+    let mode = std::fs::metadata(&outside).expect("meta").permissions();
+    assert_eq!(mode.mode() & 0o777, 0o600);
+    assert!(restored.is_err());
+}

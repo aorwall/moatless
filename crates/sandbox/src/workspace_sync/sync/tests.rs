@@ -2,6 +2,7 @@
 
 use super::*;
 
+mod fork_source;
 mod held;
 mod symlinks;
 mod worktree;
@@ -22,6 +23,8 @@ struct CountingBackend {
     /// Mint URLs pointing at a closed port instead of declining, so a transfer
     /// is reached and then fails.
     mint_urls: bool,
+    /// The `(put_url, get_url)` to mint, over `mint_urls`.
+    sync_urls: Option<(String, String)>,
     /// What `get_workspace_sync_urls` fails with, when it should fail with
     /// something other than the default "no S3 here".
     sync_url_code: Option<tonic::Code>,
@@ -144,6 +147,13 @@ impl BackendClient for CountingBackend {
         if let Some(gate) = &self.gate {
             let _ = gate.started.try_send(());
             let _permit = gate.release.acquire().await.unwrap();
+        }
+        if let Some((put_url, get_url)) = self.sync_urls.clone() {
+            return Ok(GetWorkspaceSyncUrlsResponse {
+                put_url,
+                get_url,
+                expires_in_secs: 900,
+            });
         }
         if self.mint_urls {
             // Port 1 is bound by nothing, so every transfer is refused
