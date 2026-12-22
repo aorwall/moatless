@@ -25,6 +25,8 @@ pub(crate) struct OrchestrationV2SubscribeShellInput {
     #[serde(default)]
     pub(crate) compact_shell: bool,
     #[serde(default)]
+    pub(crate) accept_shell_deltas: bool,
+    #[serde(default)]
     pub(crate) compact_ids: bool,
 }
 

@@ -8,6 +8,8 @@ use crate::config::T3_ENVIRONMENT_LABEL;
 use crate::local_servers;
 use crate::local_servers::DiscoverInput;
 use crate::oauth::Scope;
+use crate::projection::ShellDeltas;
+use crate::projection::ShellItems;
 use crate::projection::ShellWire;
 use crate::prompt_suggestion;
 use crate::prompt_suggestion::PromptSuggestionInput;
@@ -327,12 +329,15 @@ impl ProtocolSession {
         };
         // Both halves come from `shell_subscription`: the items to send, and a
         // feed that already knows what sending them leaves the client holding.
-        let wire = ShellWire {
-            compact: payload.compact_shell,
-            intern_ids: payload.compact_ids,
+        let mut items = ShellItems {
+            wire: ShellWire {
+                compact: payload.compact_shell,
+                intern_ids: payload.compact_ids,
+            },
+            deltas: payload.accept_shell_deltas.then(ShellDeltas::default),
         };
         let mut values = subscription.values;
-        values.iter_mut().for_each(|value| wire.stream_item(value));
+        values.iter_mut().for_each(|value| items.stream_item(value));
         if payload.request_completion_marker.unwrap_or(false) {
             // Last, after the snapshot or catch-up and before live events —
             // the contract's required order. The client reads it as
@@ -350,7 +355,7 @@ impl ProtocolSession {
                 model_defaults,
                 viewer,
                 listing,
-                wire,
+                items,
             )
         })
     }

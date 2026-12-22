@@ -5,7 +5,7 @@ use crate::feed;
 use crate::poll_gate::first_tick;
 use crate::projection::Compactions;
 use crate::projection::NoEvents;
-use crate::projection::ShellWire;
+use crate::projection::ShellItems;
 use crate::projection::ThreadBaseline;
 use crate::projection::ThreadChange;
 use crate::reads::T3Reads;
@@ -91,7 +91,7 @@ pub(crate) async fn watch_shell(
     model_defaults: Arc<crate::config::AgentModelDefaults>,
     viewer: ScopeContext,
     mut listing: watch::Receiver<Option<ListingHead>>,
-    wire: ShellWire,
+    mut items: ShellItems,
 ) -> StreamResult {
     // What the feed holds, so a subscription opened at the published head
     // reads nothing until the head moves.
@@ -126,7 +126,7 @@ pub(crate) async fn watch_shell(
         let through = feed.read_through();
         let behind = through.identity == head.identity && through.position < head.position;
         seen = Some(if behind { through } else { head });
-        values.iter_mut().for_each(|value| wire.stream_item(value));
+        values.iter_mut().for_each(|value| items.stream_item(value));
         // Left where the poll put it: a closed channel means the socket
         // loop (held by `ProtocolSession`) already returned, so no next
         // poll exists to serve a rewound cursor — the client resumes via
