@@ -460,10 +460,10 @@ pub(crate) async fn clear_settled_pending_work(
     .map(|_| ())
 }
 
-/// Every open Task waiting since before `cutoff`, longest first, with since when:
-/// on a pending item no open turn will take, or on a newest turn an idle or system
-/// stop cut off, which schedules no pod to recover it. Leaves out a removed
-/// Sandbox, one stopped by a person, a crash or cleanup, and an `error` Task.
+/// Every open Task waiting since before `cutoff`, longest first, with since
+/// when: on a pending item no open turn will take, or on a newest turn that an
+/// idle or system stop cut off. Leaves out a removed Sandbox and one stopped by
+/// a person, a crash or cleanup.
 pub(crate) async fn stranded(
     pool: &DbPool,
     cutoff: chrono::DateTime<chrono::Utc>,

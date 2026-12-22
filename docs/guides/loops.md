@@ -185,7 +185,7 @@ For how a task starts child tasks, see [orchestration](orchestration.md).
 
 ## Failure alerts
 
-The chart's `LoopTaskFailing` alert fires when a Loop task's agent has failed three turns in a row. A failure is a turn that ends in error, or a reaper re-wake of a task whose message no turn picked up. The second kind covers an agent that cannot start at all. The alert names the loop and the task, and its description gives the last error and the messages no completed turn took. It resolves when the task next completes a turn or is closed.
+The chart's `LoopTaskFailing` alert fires when a Loop task's agent has failed three turns in a row. A failure is a turn that ends in error, or a reaper re-wake of a task whose message no turn picked up or whose turn a sandbox stop cut off. The second kind covers an agent that cannot start at all. The alert names the loop and the task, and its description gives the last error and the messages no completed turn took. It resolves when the task next completes a turn or is closed.
 
 The backend exports each failing task as `moatless_loop_task_failures`, `moatless_loop_task_unhandled_messages` and `moatless_loop_task_last_error_info`, labelled `loop` and `task_id`. The alert ships with the chart's other alerts:
 
