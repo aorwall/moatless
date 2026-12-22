@@ -61,6 +61,18 @@ impl Gate<'_> {
             return self.refuse_or(method, path_and_query, &refusal, stream(body));
         };
         let (decision, body) = if self.rules.rest_needs_body(method.as_str(), api_path) {
+            // The rules read the body alone, so a parameter the host also takes
+            // from the query, such as a review's `event`, would go unread.
+            if path_and_query
+                .split_once('?')
+                .is_some_and(|(_, query)| !query.is_empty())
+            {
+                let refusal = Refusal::new(
+                    "review_query",
+                    "A review takes its parameters in the body, not the query string",
+                );
+                return self.refuse_or(method, path_and_query, &refusal, stream(body));
+            }
             let bytes = match buffer(body, REVIEW_BODY_LIMIT).await {
                 Buffered::Whole(bytes) => bytes,
                 Buffered::Failed => {

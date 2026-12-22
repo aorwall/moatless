@@ -92,18 +92,20 @@ pub(super) async fn forward(
         } else {
             String::new()
         };
-        if let Err(refusal) = proxy
+        let checked = proxy
             .policy
             .check_graphql(proxy.rules.as_ref(), &scope.workspace, &run_as, &bytes)
-            .await
-            && let Some(refused) = gate(proxy, scope, "").refuse(&method, path_and_query, &refusal)
+            .await;
+        if let Err(refusal) = &checked
+            && let Some(refused) = gate(proxy, scope, "").refuse(&method, path_and_query, refusal)
         {
             return refused;
         }
-        if operations.schema_only {
+        if operations.schema_only && checked.is_ok() {
             schema_read = Some(bytes.clone());
         }
         let write = mutates.then(|| Write {
+            allowed: checked.is_ok(),
             credits: runs_only(&operations, authorship::MUTATIONS),
             opens_pull_request: runs_only(&operations, &[authorship::OPENS_PULL_REQUEST]),
             subject: operations.subject,
@@ -122,10 +124,11 @@ pub(super) async fn forward(
         )
     } else {
         // Over the limit it goes on unread, as the run-as identity.
-        let (body, write) = match buffer(body, REVIEW_BODY_LIMIT).await {
+        let (body, mut write) = match buffer(body, REVIEW_BODY_LIMIT).await {
             Buffered::Whole(bytes) => (
                 Body::from(bytes.clone()),
                 Some(Write {
+                    allowed: false,
                     credits: authorship::rest_authors(&method, path_and_query),
                     opens_pull_request: authorship::rest_opens_pull_request(
                         &method,
@@ -143,7 +146,12 @@ pub(super) async fn forward(
             .check_rest(&method, path_and_query, body)
             .await;
         match checked {
-            Ok(passed) => (target::from_path(path_and_query), passed.body, write),
+            Ok(passed) => {
+                if let Some(write) = &mut write {
+                    write.allowed = passed.allowed;
+                }
+                (target::from_path(path_and_query), passed.body, write)
+            }
             Err(refused) => return *refused,
         }
     };
@@ -317,6 +325,8 @@ async fn record_made(
 /// resend it.
 struct Write {
     bytes: Bytes,
+    /// [`Passed::allowed`](crate::proxy::policy_gate::Passed::allowed).
+    allowed: bool,
     /// It posts text, which credits whom [`GitHubProxy::credited_login`] names.
     credits: bool,
     /// It opens a pull request, whose description also names whom
@@ -409,7 +419,8 @@ impl Outbound<'_> {
 /// Send a write as the App, per [`GitHubProxy::app_write`], and resend it as
 /// [`GitHubProxy::token`] picks when there is no App token or GitHub refuses
 /// the App, as for a permission its installation lacks. A pull request the
-/// App would open goes per [`open_as_driver`] first.
+/// App would open goes per [`open_as_driver`] first. A write the policy did not
+/// allow never goes as the App.
 async fn send_write(
     request: &Outbound<'_>,
     graphql: bool,
@@ -427,6 +438,7 @@ async fn send_write(
     // A REST write naming no repository, such as a gist, has none to scope an
     // App token to.
     let app = match (&repository, graphql) {
+        _ if !write.allowed => None,
         (None, false) => None,
         _ => proxy
             .app_write(scope, repository.clone())

@@ -5,6 +5,8 @@ use moatless_ports::source_control::{
     PolicyScope, PullRequestApiWrite, Refusal, SourceControlPolicy, repo_key,
 };
 use moatless_types::source_control::{PolicyCapability, SourceControlRepo};
+use serde::de::{Deserialize, Deserializer, MapAccess, Visitor};
+use serde_json::Value;
 
 /// What an allowed write needs beyond an allowed repository.
 #[derive(Clone, Copy)]
@@ -99,23 +101,52 @@ fn rule_for(method: &str, rest: &[String]) -> Option<(&'static str, Need)> {
         .map(|(_, pattern, need)| (*pattern, *need))
 }
 
-/// Whether a review body approves: its `event` is `APPROVED` (or `APPROVE`),
-/// or unreadable. A missing event is a pending review, which approves
-/// nothing.
-fn review_approves(body: Option<&[u8]>) -> bool {
-    let Some(value) = body.and_then(|b| serde_json::from_slice::<serde_json::Value>(b).ok()) else {
-        return true;
-    };
-    let Some(object) = value.as_object() else {
-        return true;
-    };
-    match object.get("event") {
-        None | Some(serde_json::Value::Null) => false,
-        Some(serde_json::Value::String(event)) => {
-            event.eq_ignore_ascii_case("APPROVED") || event.eq_ignore_ascii_case("APPROVE")
+/// A JSON object's members in the order sent, every duplicate kept.
+struct Members(Vec<(String, Value)>);
+
+impl<'de> Deserialize<'de> for Members {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct Object;
+
+        impl<'de> Visitor<'de> for Object {
+            type Value = Members;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a JSON object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, mut map: A) -> Result<Members, A::Error> {
+                let mut members = Vec::new();
+                while let Some(member) = map.next_entry()? {
+                    members.push(member);
+                }
+                Ok(Members(members))
+            }
         }
-        Some(_) => true,
+
+        deserializer.deserialize_map(Object)
     }
+}
+
+/// Whether a review body approves: any `event` does, or it is unreadable. A
+/// missing event is a pending review, which approves nothing.
+///
+/// Go matches field names case-insensitively, so every key that case-folds to
+/// `event` counts rather than the exact one.
+fn review_approves(body: Option<&[u8]>) -> bool {
+    let Some(Members(members)) = body.and_then(|b| serde_json::from_slice(b).ok()) else {
+        return true;
+    };
+    members
+        .iter()
+        .filter(|(key, _)| key.eq_ignore_ascii_case("event"))
+        .any(|(_, event)| match event {
+            Value::Null => false,
+            Value::String(event) => {
+                event.eq_ignore_ascii_case("APPROVED") || event.eq_ignore_ascii_case("APPROVE")
+            }
+            _ => true,
+        })
 }
 
 impl SourceControlPolicy for ForgejoPolicy {
@@ -293,6 +324,25 @@ mod tests {
             decide(&[], "POST", submit, Some(r#"{"event":"approve"}"#)),
             Err("approve")
         );
+    }
+
+    // Forgejo binds the review body with Go's JSON decoder, which matches
+    // field names case-insensitively: `EVENT` is `event` upstream.
+    #[test]
+    fn an_approving_review_under_a_differently_cased_key_needs_the_approve_capability() {
+        let path = "/repos/soaplabs/moatless/pulls/7/reviews";
+        for body in [
+            r#"{"EVENT":"APPROVED","body":"lgtm"}"#,
+            r#"{"Event":"APPROVED"}"#,
+            r#"{"event":"COMMENT","Event":"APPROVED"}"#,
+            r#"{"event":"APPROVED","event":"COMMENT"}"#,
+        ] {
+            assert_eq!(
+                decide(&[], "POST", path, Some(body)),
+                Err("approve"),
+                "{body}"
+            );
+        }
     }
 
     #[test]
