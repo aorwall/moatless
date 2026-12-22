@@ -39,7 +39,7 @@ Secret named by `externalSecrets.secretName`):
 | `SECRETS_ENCRYPTION_KEY` | Yes | Master key for credential encryption at rest. The backend refuses to boot without it. `openssl rand -base64 32`. |
 | `TASK_TOKEN_SECRET` | Yes | HMAC for task-scoped backend↔sandbox JWTs. Every sandbox provision fails without it. `openssl rand -hex 32`. |
 | `TASK_TOKEN_PREVIOUS_SECRETS` | During a rotation | Comma-separated earlier `TASK_TOKEN_SECRET` values. The backend accepts tokens, gRPC keys and network secret placeholders made with them, and makes nothing new with them. See [Rotating the token keys](#rotating-the-token-keys). |
-| `SESSION_JWT_SECRET` | Recommended | Signs WebSocket tickets, attachment upload URLs and Artifact page tokens. Without it the backend uses `TASK_TOKEN_SECRET`, so the two keys rotate together. `openssl rand -hex 32`. |
+| `SESSION_JWT_SECRET` | Recommended | Signs WebSocket tickets, attachment upload URLs and Artifact page tokens. Without it the backend uses `TASK_TOKEN_SECRET`, so the two keys rotate together. The backend refuses a value under 32 characters. `openssl rand -hex 32`. |
 | `SANDBOX_WORKSPACE_REPOSITORY_SECRET` | For workspace durability | Master secret each task's repository password is derived from. Without it a sandbox falls back to one tar per sync and a stopped task's files are unreadable. Rotating it makes every existing repository unreadable. `openssl rand -hex 32`. |
 
 Provide the Secret one of three ways:

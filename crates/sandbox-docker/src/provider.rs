@@ -718,6 +718,9 @@ fn recreate_config(
                     .collect(),
             ),
         });
+    if let Some(host_config) = body.host_config.as_mut() {
+        container_builder::rebind_ports_to_loopback(host_config);
+    }
     container_builder::stamp_operation_generation(&mut body, ctx);
     Ok(body)
 }
@@ -911,6 +914,13 @@ mod tests {
             }),
             host_config: Some(bollard::models::HostConfig {
                 network_mode: Some("moatless".to_string()),
+                port_bindings: Some(HashMap::from([(
+                    "8001/tcp".to_string(),
+                    Some(vec![bollard::models::PortBinding {
+                        host_ip: Some("0.0.0.0".to_string()),
+                        host_port: Some(String::new()),
+                    }]),
+                )])),
                 ..Default::default()
             }),
             network_settings: Some(bollard::models::NetworkSettings {
@@ -948,6 +958,18 @@ mod tests {
                 .as_ref()
                 .and_then(|host| host.network_mode.as_deref()),
             Some("moatless")
+        );
+        let bindings = rebuilt
+            .host_config
+            .as_ref()
+            .and_then(|host| host.port_bindings.as_ref())
+            .expect("port bindings");
+        assert_eq!(
+            bindings["8001/tcp"].as_ref().expect("bound")[0]
+                .host_ip
+                .as_deref(),
+            Some("127.0.0.1"),
+            "a restart must not keep a wildcard binding"
         );
         assert!(
             rebuilt

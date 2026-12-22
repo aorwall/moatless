@@ -23,7 +23,7 @@ python3 <docker-install-dir>/scripts/docker_install.py env set ADMIN_USERNAME <a
 python3 <docker-install-dir>/scripts/docker_install.py env set AUTH_BREAK_GLASS_ENABLED false
 ```
 
-Have the user set `ADMIN_PASSWORD` in their own terminal without sharing the value:
+`docker_install.py init` generates `ADMIN_PASSWORD` in `.env`. To choose one instead, have the user set it in their own terminal, before the first install, without sharing the value:
 
 ```bash
 python3 <docker-install-dir>/scripts/docker_install.py env set ADMIN_PASSWORD

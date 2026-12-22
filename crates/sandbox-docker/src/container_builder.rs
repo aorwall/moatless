@@ -28,6 +28,11 @@ pub(crate) const SANDBOX_SERVICE: &str = "sandbox";
 /// the owner the backend gives each task's bind-mount directories.
 pub const SANDBOX_UID: u32 = 1000;
 
+/// Host address sandbox ports are published on.
+fn published_host_ip() -> String {
+    std::net::Ipv4Addr::LOCALHOST.to_string()
+}
+
 /// Resolve the sandbox image for a plan: per-repo override → default docker
 /// image.
 ///
@@ -144,17 +149,18 @@ pub fn build_container_config(
     ];
 
     // ── Port bindings (dynamic host port mapping) ─────────────────
-    let mut port_bindings: HashMap<String, Option<Vec<PortBinding>>> = HashMap::new();
-
-    for port_key in &exposed_ports {
-        port_bindings.insert(
-            port_key.clone(),
-            Some(vec![PortBinding {
-                host_ip: Some("0.0.0.0".to_string()),
+    // For debugging from the host only: the backend dials the container by name
+    // over the Docker network.
+    let port_bindings: HashMap<String, Option<Vec<PortBinding>>> = exposed_ports
+        .iter()
+        .map(|port_key| {
+            let binding = PortBinding {
+                host_ip: Some(published_host_ip()),
                 host_port: Some(String::new()), // empty = dynamic assignment
-            }]),
-        );
-    }
+            };
+            (port_key.clone(), Some(vec![binding]))
+        })
+        .collect();
 
     // ── Bind mounts ───────────────────────────────────────────────
     let workspace_host_path = generate_sandbox_host_path(&config.docker.data_dir, task_id);
@@ -263,6 +269,20 @@ fn sandbox_resource_limits(plan: &ProvisionPlan) -> (Option<i64>, Option<i64>) {
         .filter(|n| *n > 0)
         .map(|n| n as i64);
     (memory, nano_cpus)
+}
+
+/// Move a recreated container's published ports to loopback, since its
+/// inspected bindings can predate [`published_host_ip`].
+pub(crate) fn rebind_ports_to_loopback(host_config: &mut HostConfig) {
+    for binding in host_config
+        .port_bindings
+        .iter_mut()
+        .flat_map(HashMap::values_mut)
+        .flatten()
+        .flatten()
+    {
+        binding.host_ip = Some(published_host_ip());
+    }
 }
 
 /// Stamp lifecycle's operation identity onto a sandbox container before
@@ -490,6 +510,21 @@ mod tests {
         let ports = cc.exposed_ports.unwrap();
         assert!(ports.iter().any(|p| p == "8001/tcp"));
         assert!(ports.iter().any(|p| p == "50052/tcp"));
+    }
+
+    #[test]
+    fn sandbox_ports_bind_loopback_only() {
+        let cc = build_container_config(&test_config(), "task-1", &test_plan(), None, None);
+        let bindings = cc.host_config.unwrap().port_bindings.unwrap();
+        assert_eq!(bindings.len(), 2);
+        for (port, bound) in bindings {
+            let hosts: Vec<_> = bound
+                .unwrap()
+                .into_iter()
+                .map(|binding| binding.host_ip)
+                .collect();
+            assert_eq!(hosts, [Some("127.0.0.1".to_string())], "{port}");
+        }
     }
 
     #[test]

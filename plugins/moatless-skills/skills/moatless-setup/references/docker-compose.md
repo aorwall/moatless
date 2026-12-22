@@ -19,7 +19,7 @@ Use this workflow for a laptop, evaluation, development, or single-host installa
    python3 <docker-install-dir>/scripts/docker_install.py env list --json
    ```
 
-   Confirm `TASK_TOKEN_SECRET` and `SECRETS_ENCRYPTION_KEY` are set. If `CLAUDE_CODE_OAUTH_TOKEN` is missing, have the user run `python3 <docker-install-dir>/scripts/docker_install.py env set CLAUDE_CODE_OAUTH_TOKEN` in their own terminal, which prompts without echo. Do not ask for the value in chat or print `.env`.
+   Confirm `TASK_TOKEN_SECRET`, `SECRETS_ENCRYPTION_KEY`, `SESSION_JWT_SECRET` and `POSTGRES_PASSWORD` are set. If `CLAUDE_CODE_OAUTH_TOKEN` is missing, have the user run `python3 <docker-install-dir>/scripts/docker_install.py env set CLAUDE_CODE_OAUTH_TOKEN` in their own terminal, which prompts without echo. Do not ask for the value in chat or print `.env`.
 
 3. Record `BACKEND_PORT` from the non-secret environment listing. Default to `8080` only when it is unset.
 

@@ -6,8 +6,9 @@
 #                  -f docker-compose/docker-compose.e2e.yml \
 #                  run --rm e2e
 #
-# The e2e service joins the `moatless` network (reaches `backend` by name),
-# mounts the repo for the Playwright sources, and mounts the docker
+# The e2e service joins the `data` network (reaches `backend` by name) rather
+# than the sandboxes' `moatless`, because it holds the Docker socket. It mounts
+# the repo for the Playwright sources, and mounts the docker
 # socket so tests/api/helpers/db-reset.ts can `docker exec moatless-postgres`.
 
 services:
@@ -54,7 +55,7 @@ services:
       # db-reset.ts shells out to `docker exec moatless-postgres`
       - /var/run/docker.sock:/var/run/docker.sock
     networks:
-      - moatless
+      - data
 
 volumes:
   e2e_node_modules:

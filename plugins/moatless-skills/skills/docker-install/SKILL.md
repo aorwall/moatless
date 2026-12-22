@@ -16,7 +16,12 @@ checkout's `docker-compose/`; elsewhere it seeds `~/.moatless/compose/` from
    confirm Compose, ports, disk, and image architecture for this host.
 2. Run `python3 $S/docker_install.py init --non-interactive --json`. Inspect `keys_missing` and
    `keys_generated`. Init seeds the Compose assets and generates missing system
-   keys; it preserves existing values unless overwrite is explicitly selected.
+   keys, `SESSION_JWT_SECRET`, `POSTGRES_PASSWORD` and, for local sign-in,
+   `ADMIN_PASSWORD` included; it preserves every value that is not a shipped
+   placeholder. Relay anything in `warnings`: a published `ADMIN_PASSWORD` is
+   kept, because the account's password must be changed in Moatless first.
+   `--overwrite` replaces the Compose assets, never `.env` values:
+   use it to upgrade `~/.moatless/compose/`.
 3. Use `python3 $S/docker_install.py env list --json` to inspect masked credential status. The
    installer requires `CLAUDE_CODE_OAUTH_TOKEN`; obtain it with `claude setup-token`
    and enter it locally at the masked prompt of
@@ -29,7 +34,8 @@ checkout's `docker-compose/`; elsewhere it seeds `~/.moatless/compose/` from
    returned by status. Use configured URLs and ports; defaults are in
    [the Compose environment example](assets/compose/compose.env.example).
 5. Authenticate: `MOATLESS_API_URL=http://localhost:8080 moat login`, then
-   `moat status`. Use the configured `BACKEND_PORT` if it differs. App API routes
+   `moat status`. The person signs in with `ADMIN_EMAIL` and `ADMIN_PASSWORD`
+   from `.env`; have them read the password there rather than printing it. Use the configured `BACKEND_PORT` if it differs. App API routes
    require authentication even on localhost.
 6. In a Moatless checkout, follow the `e2e-testing` skill's manual smoke
    verification (`.agents/skills/e2e-testing/references/manual-smoke.md`).

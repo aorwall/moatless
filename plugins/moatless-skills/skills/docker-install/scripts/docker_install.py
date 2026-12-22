@@ -46,17 +46,38 @@ ASSETS_DIR = Path(__file__).resolve().parent.parent / "assets" / "compose"
 # Work-dir name -> file name under `ASSETS_DIR`.
 INSTALL_ASSETS = {COMPOSE_FILE: "docker-compose.yml", ENV_EXAMPLE_FILE: "compose.env.example"}
 REQUIRED_PORTS = [(8080, "backend (Axum)"), (5432, "postgres"), (9999, "dozzle")]
-# Keys `init` prompts for or generates; other `.env.example` keys carry over.
-REQUIRED_KEYS = ["CLAUDE_CODE_OAUTH_TOKEN", "TASK_TOKEN_SECRET", "SECRETS_ENCRYPTION_KEY"]
+# Keys `init` generates, with their format; other `.env.example` keys carry over.
+GENERATED_KEYS = {
+    "TASK_TOKEN_SECRET": hex_32,
+    "SECRETS_ENCRYPTION_KEY": base64_32,
+    "SESSION_JWT_SECRET": hex_32,
+    "POSTGRES_PASSWORD": hex_32,
+    "ADMIN_PASSWORD": hex_32,
+}
+REQUIRED_KEYS = ["CLAUDE_CODE_OAUTH_TOKEN", *GENERATED_KEYS]
+# `AUTH_PROVIDER` values the backend reads as local email/password sign-in.
+LOCAL_AUTH_PROVIDERS = {"", "local", "none", "disabled"}
+# Shipped example values without the `your_` prefix.
+PLACEHOLDERS = {"moatless_secure_password_change_me", "replace-with-at-least-12-characters"}
+PLACEHOLDER_PREFIXES = ("your_", "your-", "https://your-")
+# Read from the container's environment, so the password is never an argument.
+SYNC_PASSWORD_SQL = "\\getenv password POSTGRES_PASSWORD\nALTER ROLE CURRENT_USER PASSWORD :'password';\n"
 SECRET_KEYS = {
     "CLAUDE_CODE_OAUTH_TOKEN",
     "TASK_TOKEN_SECRET",
     "SECRETS_ENCRYPTION_KEY",
+    "SESSION_JWT_SECRET",
+    "POSTGRES_PASSWORD",
     "TYPESAFE_API_KEY",
     "ADMIN_PASSWORD",
     "OIDC_CLIENT_SECRET",
 }
 SELF = "docker_install.py"
+PUBLISHED_ADMIN_PASSWORD_WARNING = (
+    "ADMIN_PASSWORD is a published example value and was kept. If the stack has started with it, "
+    "change the admin's password in Moatless, because editing .env does not change an existing account. "
+    f"Then store the new one with `{SELF} env set ADMIN_PASSWORD`."
+)
 
 
 # --- work dir -----------------------------------------------------------------
@@ -146,8 +167,8 @@ def port_in_use(port: int) -> bool:
 
 
 def is_placeholder(value: str) -> bool:
-    """An empty value or a shipped `your_..._here` example the user has not replaced."""
-    return not value or ("your_" in value and "_here" in value)
+    """An empty value or a shipped `.env.example` value the user has not replaced."""
+    return not value or value in PLACEHOLDERS or value.startswith(PLACEHOLDER_PREFIXES)
 
 
 def set_pair(pairs: list[tuple[str, str]], key: str, value: str) -> None:
@@ -282,10 +303,8 @@ def cmd_init(args) -> int:
             shutil.rmtree(path)
             needs_seed = True
     copied: list[str] = []
-    if needs_seed:
+    if needs_seed or args.overwrite:
         copied = seed_assets(compose_dir, assets_from, args.overwrite)
-    elif assets_from is not None and args.overwrite:
-        copied = seed_assets(compose_dir, assets_from, True)
 
     env_path = compose_dir / ENV_FILE
     env_created = not env_path.is_file()
@@ -296,16 +315,20 @@ def cmd_init(args) -> int:
             current.append((key, value))
             known.add(key)
 
-    prompted, generated, missing = [], [], []
+    prompted, generated, missing, warnings = [], [], [], []
     values = dict(current)
     for key in REQUIRED_KEYS:
         if not is_placeholder(values.get(key, "")):
             continue
-        if key == "TASK_TOKEN_SECRET":
-            set_pair(current, key, hex_32())
-            generated.append(key)
-        elif key == "SECRETS_ENCRYPTION_KEY":
-            set_pair(current, key, base64_32())
+        if key == "ADMIN_PASSWORD" and values.get("AUTH_PROVIDER", "").lower() not in LOCAL_AUTH_PROVIDERS:
+            continue
+        # The backend never changes an existing admin's password, so a new value
+        # here would hide that the published one still signs in.
+        if key == "ADMIN_PASSWORD" and values.get(key):
+            warnings.append(PUBLISHED_ADMIN_PASSWORD_WARNING)
+            continue
+        if key in GENERATED_KEYS:
+            set_pair(current, key, GENERATED_KEYS[key]())
             generated.append(key)
         elif args.non_interactive or not is_tty():
             missing.append(key)
@@ -324,6 +347,7 @@ def cmd_init(args) -> int:
         "keys_prompted": prompted,
         "keys_generated": generated,
         "keys_missing": missing,
+        "warnings": warnings,
     }
 
     def human():
@@ -334,12 +358,16 @@ def cmd_init(args) -> int:
         print(f"Env file:       {env_path} ({'created' if env_created else 'updated'})")
         if generated:
             print(f"Generated:      {', '.join(generated)}")
+        if "ADMIN_PASSWORD" in generated:
+            print(f"Admin sign-in:  {values.get('ADMIN_EMAIL')}, with ADMIN_PASSWORD from the env file")
         if prompted:
             print(f"Set via prompt: {', '.join(prompted)}")
         if missing:
             print(f"Missing keys:   {', '.join(missing)}")
             for key in missing:
                 print(f"  -> {SELF} env set {key}")
+        for warning in warnings:
+            print(f"Warning:        {warning}")
         print(f"\nNext: `{SELF} install` to bring the stack up.")
 
     emit(args.json, report, human)
@@ -440,6 +468,28 @@ def cmd_status(args) -> int:
     return 0
 
 
+def sync_postgres_password(compose: list[str], compose_dir: Path) -> None:
+    """Set the running database role's password to the one Compose gave the container.
+
+    Postgres reads `POSTGRES_PASSWORD` only when it creates its volume, so
+    without this a changed value locks the backend out of an existing one.
+    """
+
+    def in_postgres(command: str, stdin: str | None = None):
+        return run(compose_args(compose, compose_dir, ["exec", "-T", "postgres", "sh", "-c", command]), stdin)
+
+    # Over TCP: the server that initializes a new volume listens on the socket only.
+    ready = 'pg_isready -h 127.0.0.1 -U "$POSTGRES_USER"'
+    deadline = time.monotonic() + 60
+    while not (out := in_postgres(ready)).ok:
+        if time.monotonic() >= deadline:
+            raise SetupError(f"Postgres did not become ready: {(out.stderr or out.stdout).strip()}")
+        time.sleep(1)
+    out = in_postgres('psql -q -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"', SYNC_PASSWORD_SQL)
+    if not out.ok:
+        raise SetupError(f"Could not set the Postgres password: {out.stderr.strip()}")
+
+
 def cmd_install(args) -> int:
     compose_dir, source = resolve_compose_dir(args.compose_dir)
     compose = detect_compose_cmd()
@@ -459,6 +509,8 @@ def cmd_install(args) -> int:
     if args.pull:
         run_streaming(compose_args(compose, compose_dir, ["pull"]), compose_label(compose))
     try:
+        run_streaming(compose_args(compose, compose_dir, ["up", "-d", "postgres"]), compose_label(compose))
+        sync_postgres_password(compose, compose_dir)
         run_streaming(compose_args(compose, compose_dir, ["up", "-d"]), compose_label(compose))
     except SetupError as error:
         report["up_exit_code"] = 1

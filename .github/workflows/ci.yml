@@ -215,6 +215,9 @@ jobs:
               - 'docker/git-remote-github.sh'
             skill-scripts:
               - '.agents/skills/**'
+              # Read by scripts/__tests__/compose-network.test.js.
+              - 'docker-compose/**'
+              - 'plugins/moatless-skills/skills/docker-install/assets/compose/**'
               - 'scripts/**'
               - 'vitest.config.ts'
               - 'turbo.json'

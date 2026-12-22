@@ -167,6 +167,45 @@ fn validate_local_accepts_long_admin_password() {
     assert!(config.validate().is_ok());
 }
 
+/// Compose passes an unset `ADMIN_PASSWORD` as an empty string. Refusing it is
+/// what keeps the generated password out of the container log there.
+#[test]
+fn validate_local_rejects_an_empty_admin_password() {
+    let mut config = minimal_config();
+    config.auth.admin_password = Some(String::new());
+    let err = config.validate().unwrap_err();
+    assert!(err.to_string().contains("ADMIN_PASSWORD"));
+}
+
+#[test]
+fn validate_rejects_a_published_session_jwt_secret() {
+    let mut config = minimal_config();
+    config.auth.session_jwt_secret = Some("your_random_32_character_secret_here".into());
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("SESSION_JWT_SECRET"), "{err}");
+    assert!(err.contains("openssl rand -hex 32"), "{err}");
+}
+
+#[test]
+fn validate_rejects_a_short_session_jwt_secret() {
+    let mut config = minimal_config();
+    config.auth.session_jwt_secret = Some("a".repeat(MIN_SESSION_JWT_SECRET_LEN - 1));
+    let err = config.validate().unwrap_err().to_string();
+    assert!(err.contains("SESSION_JWT_SECRET"), "{err}");
+    assert!(err.contains("openssl rand -hex 32"), "{err}");
+
+    config.auth.session_jwt_secret = Some("a".repeat(MIN_SESSION_JWT_SECRET_LEN));
+    assert!(config.validate().is_ok());
+}
+
+#[test]
+fn a_blank_session_jwt_secret_reads_as_unset() {
+    assert_eq!(non_blank(Some(String::new())), None);
+    assert_eq!(non_blank(Some("  ".into())), None);
+    assert_eq!(non_blank(None), None);
+    assert_eq!(non_blank(Some("secret".into())), Some("secret".into()));
+}
+
 /// Give `config` the active admin a deployment without local sign-in needs.
 fn declare_admin(config: &mut Config, identity: &str) {
     config.auth.declared_users = vec![moatless_types::user::DeclaredUser {

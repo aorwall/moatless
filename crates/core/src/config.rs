@@ -51,6 +51,13 @@ fn github_api_base_from_env() -> String {
 /// Minimum length accepted for an operator-supplied `ADMIN_PASSWORD`.
 pub const MIN_ADMIN_PASSWORD_LEN: usize = 12;
 
+/// Minimum length accepted for `SESSION_JWT_SECRET`.
+pub const MIN_SESSION_JWT_SECRET_LEN: usize = 32;
+
+/// The `SESSION_JWT_SECRET` placeholders `.env.example` ships, which anyone can
+/// sign an administrator's ticket with.
+const PUBLISHED_SESSION_JWT_SECRETS: &[&str] = &["your_random_32_character_secret_here"];
+
 /// Parse an environment variable with a default fallback. Logs a warning if the
 /// env var is set but cannot be parsed.
 fn env_or<T: FromStr>(key: &str, default: T) -> T {
@@ -115,6 +122,11 @@ fn parse_extra_env(key: &str) -> Vec<(String, String)> {
 /// Read an environment variable as `Option<String>`.
 fn env_opt(key: &str) -> Option<String> {
     env::var(key).ok()
+}
+
+/// Read a blank value as unset, which is how Compose passes an unset variable.
+fn non_blank(raw: Option<String>) -> Option<String> {
+    raw.filter(|value| !value.trim().is_empty())
 }
 
 /// Read a comma-separated environment variable, dropping blank entries.
@@ -885,7 +897,7 @@ impl Config {
                 declared_github_apps,
                 break_glass_enabled: env_bool("AUTH_BREAK_GLASS_ENABLED", false),
                 cache_ttl_secs: env_or("AUTH_CACHE_TTL_SECS", 30),
-                session_jwt_secret: env_opt("SESSION_JWT_SECRET"),
+                session_jwt_secret: non_blank(env_opt("SESSION_JWT_SECRET")),
                 test_api_key: env_opt("TEST_API_KEY").map(|s| s.trim().to_string()),
 
                 github_app_callback_url: env_opt("GITHUB_APP_CALLBACK_URL"),
@@ -1023,6 +1035,24 @@ impl Config {
                  Generate one with `openssl rand -hex 32`."
                     .into(),
             ));
+        }
+
+        if let Some(ref secret) = self.auth.session_jwt_secret {
+            let problem = if PUBLISHED_SESSION_JWT_SECRETS.contains(&secret.trim()) {
+                Some("is the published `.env.example` placeholder".to_string())
+            } else if secret.chars().count() < MIN_SESSION_JWT_SECRET_LEN {
+                Some(format!(
+                    "must be at least {MIN_SESSION_JWT_SECRET_LEN} characters"
+                ))
+            } else {
+                None
+            };
+            if let Some(problem) = problem {
+                return Err(ConfigError::Invalid(format!(
+                    "SESSION_JWT_SECRET {problem}. Generate one with `openssl rand -hex 32`, \
+                     or unset it to sign with TASK_TOKEN_SECRET."
+                )));
+            }
         }
 
         // Local password auth stores credentials and opaque auth sessions in
@@ -1393,7 +1423,7 @@ impl Config {
                 declared_github_apps: Vec::new(),
                 break_glass_enabled: false,
                 cache_ttl_secs: 0,
-                session_jwt_secret: Some("test-session-secret".into()),
+                session_jwt_secret: Some("test-session-secret-0123456789abcdef".into()),
                 test_api_key: None,
                 github_app_callback_url: None,
             },

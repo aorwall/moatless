@@ -14,14 +14,14 @@ services:
     volumes:
       - postgres_data:/var/lib/postgresql/data
     ports:
-      - "${POSTGRES_PORT:-5432}:5432"
+      - "127.0.0.1:${POSTGRES_PORT:-5432}:5432"
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-moatless}"]
       interval: 10s
       timeout: 5s
       retries: 5
     networks:
-      - moatless
+      - data
 
   backend:
     image: aorwall/moatless-backend:${APP_VERSION:-latest}
@@ -149,6 +149,7 @@ services:
       - "host.docker.internal:host-gateway"
     networks:
       - moatless
+      - data
 
   dozzle:
     image: amir20/dozzle:latest
@@ -161,18 +162,22 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock:ro
     ports:
-      - "${DOZZLE_PORT:-9999}:8080"
+      - "127.0.0.1:${DOZZLE_PORT:-9999}:8080"
     environment:
       - DOZZLE_FILTER=label=created-by=moatless
       - DOZZLE_NO_ANALYTICS=true
       - DOZZLE_LEVEL=${DOZZLE_LEVEL:-info}
     networks:
-      - moatless
+      - data
 
 volumes:
   postgres_data:
     driver: local
 
 networks:
+  # Sandboxes join this one (`DOCKER_NETWORK`), so it holds only the backend: a
+  # service added here is open to agent-run code.
   moatless:
+    driver: bridge
+  data:
     driver: bridge

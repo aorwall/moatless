@@ -41,9 +41,13 @@ project root's, seeded from `./.env.example` — `docker-compose-setup.sh` passe
 `--env-file ../.env`. The `docker-install` skill's `docker_install.py` takes `<compose-dir>/.env`,
 seeded from `docker-compose/.env.example`. Edit the one your install path reads.
 
-`TASK_TOKEN_SECRET` is the only variable the stack refuses to start without.
+Compose refuses to start without `TASK_TOKEN_SECRET`, and the backend exits
+without `SECRETS_ENCRYPTION_KEY` or, for local sign-in, `ADMIN_PASSWORD`.
 Everything else carries a default, so a missing value surfaces as a broken
 feature and not as a startup error.
+
+Sandboxes join the `moatless` network. Put a new service on `data`, and publish
+its port on `127.0.0.1`: `scripts/__tests__/compose-network.test.js` checks both.
 
 `DATA_DIR` must be an absolute **host** path. The backend creates sibling
 containers and hands them this path directly. A path that means something only
