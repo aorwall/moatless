@@ -201,6 +201,26 @@ pub(crate) async fn find_tool_call(
         .map(|row| row.map(|row| row.0))
 }
 
+/// The newest `limit` activities of the subagent the call `parent` spawned,
+/// newest first.
+pub(crate) async fn newest_under_call(
+    connection: &mut sqlx::PgConnection,
+    task_id: &str,
+    parent: &str,
+    limit: i64,
+) -> Result<Vec<Activity>, sqlx::Error> {
+    sqlx::query_as::<_, StoredActivity>(read_activities!(
+        "task_id = $1 AND parent_tool_use_id = $2 \
+         ORDER BY position DESC, ordinal DESC, activity_id DESC LIMIT $3"
+    ))
+    .bind(task_id)
+    .bind(parent)
+    .bind(limit)
+    .fetch_all(connection)
+    .await
+    .map(|rows| rows.into_iter().map(|row| row.0).collect())
+}
+
 /// The Task's newest `prompt_suggested` activity.
 pub(crate) async fn latest_prompt_suggestion(
     pool: &DbPool,

@@ -8,5 +8,6 @@ pub mod operations;
 #[cfg(all(test, feature = "db-tests"))]
 mod db_tests;
 
+pub(crate) use dao::escape_like;
 pub use matched::TaskMatch;
-pub use operations::TaskSearch;
+pub use operations::{SearchTerms, TaskSearch};

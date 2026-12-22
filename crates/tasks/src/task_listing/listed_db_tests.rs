@@ -513,6 +513,7 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
     let page = Page {
         cap: super::ARCHIVED_LIMIT + 1,
         before: None,
+        omit: &[],
     };
     let sql = statement(
         Reach::Followed,
@@ -530,7 +531,7 @@ async fn the_archive_picks_its_page_without_reading_the_task_rows(pool: PgPool) 
         &viewer,
         None,
         None,
-        None,
+        Some(&page),
     )
     .fetch_one(&pool)
     .await

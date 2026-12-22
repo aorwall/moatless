@@ -2,7 +2,7 @@ use crate::config::AgentModelDefaults;
 use crate::dao::ListingError;
 use crate::feed;
 use crate::reads::T3Reads;
-use crate::snapshots::shell_snapshot;
+use crate::snapshots::{ShellOmissions, shell_snapshot};
 use crate::workspace_listing::WorkspaceListing;
 use feed::ShellFeed;
 use moatless_core::change_feed::listing;
@@ -28,6 +28,9 @@ pub(crate) struct OrchestrationV2SubscribeShellInput {
     pub(crate) accept_shell_deltas: bool,
     #[serde(default)]
     pub(crate) compact_ids: bool,
+    /// See [`ShellOmissions`].
+    #[serde(default)]
+    pub(crate) omit_older_settled: bool,
 }
 
 /// The contract's `OrchestrationV2SubscribeThreadInput`.
@@ -91,6 +94,7 @@ pub async fn shell_subscription(
     viewer: &ScopeContext,
     environment: &EnvironmentIdentity,
     after: Option<i64>,
+    omit: ShellOmissions,
 ) -> Result<ShellSubscription, ListingError> {
     let conversations = reads.conversations();
     let workspaces = reads.workspaces();
@@ -107,8 +111,9 @@ pub async fn shell_subscription(
             // `docs/deferred-changes.md`. Grouping: see `resume_grouping`.
             let grouping = resume_grouping(workspaces, viewer).await?;
             let followed = conversations.followed_ids(viewer).await?;
-            let mut feed =
-                ShellFeed::resuming_from(head.identity, cursor).holding(followed, grouping);
+            let mut feed = ShellFeed::resuming_from(head.identity, cursor)
+                .holding(followed, grouping)
+                .omitting(omit);
             let values = feed.poll(reads, model_defaults, viewer).await?;
             debug!(
                 user_id = %viewer.user_id,
@@ -119,7 +124,7 @@ pub async fn shell_subscription(
             Ok(ShellSubscription { values, feed })
         }
         listing::Resume::Rebuild => {
-            let snapshot = shell_snapshot(reads, model_defaults, viewer).await?;
+            let snapshot = shell_snapshot(reads, model_defaults, viewer, omit).await?;
             if let Some(after) = after {
                 info!(
                     user_id = %viewer.user_id,
@@ -131,13 +136,13 @@ pub async fn shell_subscription(
                      position; sending a freshly built listing"
                 );
             }
-            // What the client will be holding the moment it applies this, and
-            // therefore the only ids its feed may ever take back. Read off the
-            // projected listing rather than the rows behind it — see
-            // [`ShellSnapshot::thread_ids`].
-            let (threads, projects) = (snapshot.thread_ids(), snapshot.project_ids());
+            // The only ids its feed may ever take back. Read off the projected
+            // listing rather than the rows behind it — see
+            // [`ShellSnapshot::held_ids`].
+            let (threads, projects) = (snapshot.held_ids(), snapshot.project_ids());
             let feed = ShellFeed::resuming_from(snapshot.identity, snapshot.sequence)
-                .holding(threads, projects);
+                .holding(threads, projects)
+                .omitting(omit);
             Ok(ShellSubscription {
                 feed,
                 values: vec![json!({

@@ -2,11 +2,14 @@
 //! columns a transcript reads, and the Turn rows it is rendered with.
 
 use moatless_core::db::DbPool;
+use moatless_types::activity::Activity;
 use moatless_types::event::EventType;
 use moatless_types::task::{TaskTurnSubType, TurnStatus};
 use sqlx::AssertSqlSafe;
 
-use super::transcript::{RewoundTurn, TranscriptEntry, TurnOutcome};
+use crate::activities::dao as activities;
+
+use super::transcript::{RewoundTurn, SubagentMessage, TranscriptEntry, TurnOutcome};
 
 /// A Task's top-level Messages in the columns a transcript reads, aliased
 /// `m`: a user Message's text, origin and uploads are its inbox item's, a
@@ -118,6 +121,53 @@ pub(super) async fn newest(
         .await?;
     entries.reverse();
     Ok(entries)
+}
+
+/// How long each read of one subagent may run: an index finds its rows, but
+/// `LIMIT` does not bound the sort over all of them.
+const SUBAGENT_STATEMENT_TIMEOUT: &str = "5s";
+
+/// The newest `limit` Messages and `limit` activities of the subagent the call
+/// `parent` spawned, each newest first.
+pub(super) async fn newest_of_subagent(
+    pool: &DbPool,
+    task_id: &str,
+    parent: &str,
+    limit: i64,
+) -> Result<(Vec<SubagentMessage>, Vec<Activity>), sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(SUBAGENT_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    let messages = messages_under_call(&mut tx, task_id, parent, limit).await?;
+    let activities = activities::newest_under_call(&mut tx, task_id, parent, limit).await?;
+    tx.commit().await?;
+    Ok((messages, activities))
+}
+
+/// The newest `limit` Messages with text of the subagent the call `parent`
+/// spawned, newest first.
+async fn messages_under_call(
+    connection: &mut sqlx::PgConnection,
+    task_id: &str,
+    parent: &str,
+    limit: i64,
+) -> Result<Vec<SubagentMessage>, sqlx::Error> {
+    sqlx::query_as(
+        r#"SELECT position, text
+             FROM conversation_messages
+            WHERE task_id = $1
+              AND parent_tool_use_id = $2
+              AND text <> ''
+            ORDER BY position DESC
+            LIMIT $3"#,
+    )
+    .bind(task_id)
+    .bind(parent)
+    .bind(limit)
+    .fetch_all(connection)
+    .await
 }
 
 /// How many top-level Messages the Task has, cancelled queue entries included.

@@ -27,10 +27,14 @@ issues.update	orchestration:operate	detached
 orchestration.dispatchCommand	orchestration:operate	session
 orchestration.forceStopThread	orchestration:operate	detached
 orchestration.getArchivedShellSnapshot	orchestration:read	detached
+orchestration.getNativeChildWork	orchestration:read	detached
+orchestration.getOlderSettledThreads	orchestration:read	detached
+orchestration.getThreadFamily	orchestration:read	detached
 orchestration.getThreadLinkMetadata	orchestration:read	detached
 orchestration.getThreadProjection	orchestration:read	detached
 orchestration.getThreadTitles	orchestration:read	detached
 orchestration.getTurnItem	orchestration:read	detached
+orchestration.getWorktreeThreadIds	orchestration:read	detached
 orchestration.launchThread	orchestration:operate	session
 orchestration.searchThread	orchestration:read	detached
 orchestration.searchThreadStream	orchestration:read	stream

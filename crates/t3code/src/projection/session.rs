@@ -67,7 +67,7 @@ pub(super) fn session_status(
 /// A removed Sandbox has had its working copy reclaimed; null also tells the
 /// client there are no files to ask for, so it falls back to the project's root
 /// and gets an answer saying so.
-pub(super) fn worktree_path(conversation: &Conversation) -> Value {
+pub(crate) fn worktree_path(conversation: &Conversation) -> Value {
     match conversation.sandbox_desired_state() {
         Some(SandboxDesiredState::Running | SandboxDesiredState::Stopped) => {
             json!(nominal_path::nominal_worktree(&conversation.task_id))

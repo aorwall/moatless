@@ -302,6 +302,10 @@ pub(crate) async fn server_config(
         "observability": observability,
         "settings": crate::server_settings::viewer_settings(state, identity).await,
         "shellResumeCompletionMarker": true,
+        // The client pages older settled threads only beside families, which
+        // is where it finds an older thread's relatives.
+        "shellThreadFamilies": true,
+        "shellOlderSettled": true,
         "threadResumeCompletionMarker": true,
         "threadFind": true,
         "threadFindProgressive": true,

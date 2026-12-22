@@ -17,7 +17,7 @@ pub(super) fn timestamp(value: Option<DateTime<Utc>>) -> String {
 }
 
 /// The one timestamp format on this wire.
-pub(super) fn instant(value: DateTime<Utc>) -> String {
+pub(crate) fn instant(value: DateTime<Utc>) -> String {
     value.to_rfc3339_opts(SecondsFormat::Millis, true)
 }
 

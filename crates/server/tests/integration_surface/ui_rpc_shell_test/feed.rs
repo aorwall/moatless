@@ -7,6 +7,7 @@ use chrono::Utc;
 use moatless_core::change_feed::listing::EnvironmentIdentity;
 use moatless_core::change_feed::listing::record_change;
 use moatless_t3code::ShellFeed;
+use moatless_t3code::ShellOmissions;
 use moatless_t3code::shell_snapshot;
 use moatless_t3code::shell_subscription;
 use moatless_tasks::task_turn::models::TurnStateEvent;
@@ -21,7 +22,7 @@ use sqlx::PgPool;
 /// `subscribeShell` leaves behind, with the feed resuming from the position the
 /// snapshot was read at.
 pub(super) async fn watching(pool: &PgPool, viewer: &ScopeContext) -> ShellFeed {
-    let snapshot = shell_snapshot(&reads(pool), &defaults(), viewer)
+    let snapshot = shell_snapshot(&reads(pool), &defaults(), viewer, ShellOmissions::default())
         .await
         .unwrap();
     // Seeded with what the snapshot put in front of them, because that is the
@@ -128,9 +129,16 @@ pub(super) async fn reconnect_to(
     viewer: &ScopeContext,
     after: Option<i64>,
 ) -> (Vec<Value>, ShellFeed) {
-    let subscription = shell_subscription(&reads(pool), &defaults(), viewer, environment, after)
-        .await
-        .unwrap();
+    let subscription = shell_subscription(
+        &reads(pool),
+        &defaults(),
+        viewer,
+        environment,
+        after,
+        ShellOmissions::default(),
+    )
+    .await
+    .unwrap();
     (subscription.values, subscription.feed)
 }
 
@@ -174,7 +182,7 @@ pub(super) struct Held {
 impl Held {
     /// What the snapshot a subscription opens with leaves the client holding.
     pub(super) async fn opening(pool: &PgPool, viewer: &ScopeContext) -> Self {
-        let snapshot = shell_snapshot(&reads(pool), &defaults(), viewer)
+        let snapshot = shell_snapshot(&reads(pool), &defaults(), viewer, ShellOmissions::default())
             .await
             .unwrap();
         let mut held = Held {

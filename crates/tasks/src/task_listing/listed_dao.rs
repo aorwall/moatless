@@ -33,6 +33,8 @@ pub(crate) const FULL_LISTING_QUEUE_WAIT: Duration = Duration::from_secs(2);
 pub(crate) struct Page<'a> {
     pub(crate) cap: i64,
     pub(crate) before: Option<&'a ListingCursor>,
+    /// Tasks this read leaves out, before the cap counts them.
+    pub(crate) omit: &'a [String],
 }
 
 /// How wide a listing read reaches: both variants share the same read rule
@@ -50,10 +52,7 @@ pub(crate) enum Reach {
 pub(crate) const LISTING_DURATION: &str = "moatless_ui_shell_listing_duration_seconds";
 pub(crate) const LISTING_REJECTIONS: &str = "moatless_ui_shell_listing_rejections_total";
 
-/// The unnarrowed [`read`], behind the replica's permit: refused with
-/// [`ListingError::AtCapacity`] once another held it for
-/// [`FULL_LISTING_QUEUE_WAIT`], and [`ListingError::TimedOut`] once it runs
-/// past [`FULL_LISTING_STATEMENT_TIMEOUT`].
+/// The unnarrowed [`read`], [`permitted`].
 pub(crate) async fn list(
     pool: &DbPool,
     permits: &Semaphore,
@@ -71,6 +70,21 @@ pub(crate) async fn list(
     } else {
         "listing"
     };
+    let rows = read(pool, viewer, reach, statuses, None, browse, Some(page));
+    permitted(permits, viewer, kind, statuses, rows).await
+}
+
+/// Runs `reads` behind the replica's permit: refused with
+/// [`ListingError::AtCapacity`] once another held it for
+/// [`FULL_LISTING_QUEUE_WAIT`], and [`ListingError::TimedOut`] once one of its
+/// statements runs past [`FULL_LISTING_STATEMENT_TIMEOUT`].
+pub(super) async fn permitted<T>(
+    permits: &Semaphore,
+    viewer: &ScopeContext,
+    kind: &'static str,
+    statuses: &[TaskStatus],
+    reads: impl Future<Output = Result<T, sqlx::Error>>,
+) -> Result<T, ListingError> {
     // Queued, not refused at once: a reconnecting client asks for its shell
     // and its archive in the same instant. The wait holds no connection.
     let Ok(Ok(_permit)) = tokio::time::timeout(FULL_LISTING_QUEUE_WAIT, permits.acquire()).await
@@ -86,7 +100,7 @@ pub(crate) async fn list(
         return Err(ListingError::AtCapacity);
     };
     let started = Instant::now();
-    let result = read(pool, viewer, reach, statuses, None, browse, Some(page)).await;
+    let result = reads.await;
     let elapsed = started.elapsed();
     let timed_out = result
         .as_ref()
@@ -117,6 +131,16 @@ pub(crate) async fn list(
         return Err(ListingError::TimedOut);
     }
     Ok(result?)
+}
+
+/// A page of the followed open Tasks, for a caller already [`permitted`].
+pub(super) async fn followed_open(
+    pool: &DbPool,
+    viewer: &ScopeContext,
+    page: Page<'_>,
+) -> Result<Vec<ListedTask>, sqlx::Error> {
+    let open = &[TaskStatus::Open];
+    read(pool, viewer, Reach::Followed, open, None, None, Some(page)).await
 }
 
 /// The listing narrowed to `task_ids`: a key lookup, so it takes no permit.
@@ -156,7 +180,6 @@ async fn read(
     browse: Option<&ListingFilter>,
     page: Option<Page<'_>>,
 ) -> Result<Vec<ListedTask>, sqlx::Error> {
-    let before = page.as_ref().and_then(|page| page.before);
     let sql = statement(
         reach,
         statuses,
@@ -173,7 +196,7 @@ async fn read(
         viewer,
         task_ids,
         browse,
-        before,
+        page.as_ref(),
     );
     // A narrowed read is a key lookup whatever the ids, so it takes the cached
     // generic plan. Under `auto` Postgres never switches to one for this
@@ -192,6 +215,19 @@ async fn read(
     let rows = query.fetch_all(&mut *tx).await?;
     tx.commit().await?;
     Ok(rows)
+}
+
+/// A transaction whose statements each stop at
+/// [`FULL_LISTING_STATEMENT_TIMEOUT`].
+pub(super) async fn begin_full_listing(
+    pool: &DbPool,
+) -> Result<sqlx::Transaction<'static, Postgres>, sqlx::Error> {
+    let mut tx = pool.begin().await?;
+    sqlx::query("SELECT set_config('statement_timeout', $1, true)")
+        .bind(FULL_LISTING_STATEMENT_TIMEOUT)
+        .execute(&mut *tx)
+        .await?;
+    Ok(tx)
 }
 
 /// Which of a Sandbox's reach and isolation a listing's pick spells.
@@ -308,6 +344,9 @@ pub(super) fn statement(
                        OR (COALESCE(t.updated_at, '-infinity') = COALESCE(${at}::timestamptz, '-infinity')
                            AND t.task_id > ${id}))"
             ));
+    }
+    if page.is_some_and(|page| !page.omit.is_empty()) {
+        predicates.push(format!("AND t.task_id <> ALL(${}::text[])", param()));
     }
     let predicates = predicates
         .iter()
@@ -731,7 +770,7 @@ pub(super) fn bind<'q, O>(
     viewer: &'q ScopeContext,
     task_ids: Option<&[String]>,
     browse: Option<&ListingFilter>,
-    before: Option<&ListingCursor>,
+    page: Option<&Page<'_>>,
 ) -> QueryAs<'q, Postgres, O, PgArguments> {
     let mut query = query
         .bind(viewer.is_admin)
@@ -753,8 +792,11 @@ pub(super) fn bind<'q, O>(
             query = query.bind(tag);
         }
     }
-    if let Some(before) = before {
+    if let Some(before) = page.and_then(|page| page.before) {
         query = query.bind(before.updated_at).bind(before.task_id.clone());
+    }
+    if let Some(page) = page.filter(|page| !page.omit.is_empty()) {
+        query = query.bind(page.omit.to_vec());
     }
     query
 }
@@ -770,7 +812,7 @@ fn sql_list(wire: &[&str]) -> String {
 /// may read the parent (the listing's access filter, from `$1`). Following the
 /// parent is not required: the client lists a child on its own and links up to
 /// the parent.
-fn listed_parent_join() -> String {
+pub(super) fn listed_parent_join() -> String {
     let access = moatless_core::db::access_control::access_filter(
         moatless_types::access_control::ScopedEntity::Task,
         "p.",

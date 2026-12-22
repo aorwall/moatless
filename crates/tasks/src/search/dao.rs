@@ -6,7 +6,7 @@ use moatless_core::db::DbPool;
 use moatless_types::access_control::{ScopeContext, ScopedEntity};
 use moatless_types::task::TaskStatus;
 
-use super::TaskMatch;
+use super::{SearchTerms, TaskMatch};
 
 /// How long each statement of one search may run. A term the trigram indexes
 /// cannot serve still scans every readable open Task's Messages, so without a
@@ -31,7 +31,7 @@ pub(crate) const SEARCH_TIMEOUTS: &str = "moatless_task_search_timeouts_total";
 /// ordinary characters to the person typing them; every query using this must
 /// declare `ESCAPE '\'` explicitly, since Postgres's default depends on
 /// `standard_conforming_strings`.
-fn escape_like(query: &str) -> String {
+pub(crate) fn escape_like(query: &str) -> String {
     let mut escaped = String::with_capacity(query.len());
     for character in query.chars() {
         if matches!(character, '%' | '_' | '\\') {
@@ -44,6 +44,7 @@ fn escape_like(query: &str) -> String {
 
 /// The Messages an index pass found, which the ranking reads in place of
 /// every readable Task's.
+#[derive(Default)]
 struct Hits {
     task_ids: Vec<String>,
     message_ids: Vec<uuid::Uuid>,
@@ -67,9 +68,9 @@ fn listed_cte(access: &str) -> String {
 pub(crate) async fn search(
     pool: &DbPool,
     viewer: &ScopeContext,
-    query: &str,
-    limit: i64,
+    terms: &SearchTerms,
 ) -> Result<Vec<TaskMatch>, sqlx::Error> {
+    let query = terms.query.as_str();
     let pattern = format!("%{}%", escape_like(query));
     let mut tx = pool.begin().await?;
     sqlx::query("SELECT set_config('statement_timeout', $1, true)")
@@ -77,12 +78,15 @@ pub(crate) async fn search(
         .execute(&mut *tx)
         .await?;
     let result = async {
-        let hits = if query.chars().count() >= TRIGRAM_MIN_CHARS {
+        // No Message named, so only the name match has anything to answer.
+        let hits = if terms.names_only {
+            Some(Hits::default())
+        } else if query.chars().count() >= TRIGRAM_MIN_CHARS {
             indexed_hits(&mut tx, viewer, &pattern).await?
         } else {
             None
         };
-        ranked(&mut tx, viewer, &pattern, limit, hits.as_ref()).await
+        ranked(&mut tx, viewer, &pattern, terms, hits.as_ref()).await
     }
     .await;
     if result
@@ -179,13 +183,14 @@ async fn ranked(
     tx: &mut sqlx::PgConnection,
     viewer: &ScopeContext,
     pattern_value: &str,
-    limit: i64,
+    terms: &SearchTerms,
     hits: Option<&Hits>,
 ) -> Result<Vec<TaskMatch>, sqlx::Error> {
     let access = moatless_core::db::access_control::access_filter(ScopedEntity::Task, "t.", 1);
     let pattern = access.next_param();
     let row_limit = pattern + 1;
-    let (hit_tasks, hit_messages) = (row_limit + 1, row_limit + 2);
+    let workspaces = row_limit + 1;
+    let (hit_tasks, hit_messages) = (workspaces + 1, workspaces + 2);
     let (task_filter, message_filter) = if hits.is_some() {
         (
             format!("WHERE t.task_id = ANY(${hit_tasks})"),
@@ -213,7 +218,10 @@ async fn ranked(
         )
     };
     let (person_hit, agent_hit) = (newest_hit("= 'user'"), newest_hit("<> 'user'"));
-    let listed = listed_cte(access.sql());
+    let listed = listed_cte(&format!(
+        "{} AND (${workspaces}::text[] IS NULL OR t.workspace_id = ANY(${workspaces}))",
+        access.sql()
+    ));
     // Each source is walked Task by Task in the final order and stops at
     // `limit` Tasks, rather than matching every Message and ranking them all:
     // a common term then reads a few Tasks, where ranking every match sorted
@@ -271,7 +279,8 @@ async fn ranked(
         .bind(viewer.clearance.enforced_reach())
         .bind(viewer.clearance.enforced_isolation())
         .bind(pattern_value)
-        .bind(limit);
+        .bind(terms.limit)
+        .bind(terms.workspace_ids.as_deref());
     if let Some(hits) = hits {
         statement = statement.bind(&hits.task_ids).bind(&hits.message_ids);
     }

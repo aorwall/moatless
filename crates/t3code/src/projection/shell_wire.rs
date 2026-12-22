@@ -21,6 +21,10 @@ pub(crate) struct ShellWire {
 const SHELL_ARRAYS: &[&str] = &["projects", "threads", "archivedThreads"];
 /// The arrays of `getArchivedShellSnapshot`'s answer.
 const ARCHIVED_ARRAYS: &[&str] = &["projects", "threads"];
+/// The arrays of `getThreadFamily`'s answer.
+const FAMILY_ARRAYS: &[&str] = &["threads"];
+/// The arrays of `getOlderSettledThreads`' answer.
+const OLDER_SETTLED_ARRAYS: &[&str] = &["threads", "counts"];
 
 /// `THREAD_SHELL_WIRE_POLICY`'s `"null"` entries.
 const THREAD_NULL_KEYS: &[&str] = &[
@@ -103,6 +107,16 @@ impl ShellWire {
     /// `getArchivedShellSnapshot`'s answer.
     pub(crate) fn archived_snapshot(self, snapshot: &mut Value) {
         self.snapshot(snapshot, None, ARCHIVED_ARRAYS);
+    }
+
+    /// `getThreadFamily`'s answer.
+    pub(crate) fn thread_family(self, family: &mut Value) {
+        self.snapshot(family, None, FAMILY_ARRAYS);
+    }
+
+    /// `getOlderSettledThreads`' answer.
+    pub(crate) fn older_settled(self, page: &mut Value) {
+        self.snapshot(page, None, OLDER_SETTLED_ARRAYS);
     }
 
     /// One `subscribeShell` item. Only a `snapshot` is interned, and only a

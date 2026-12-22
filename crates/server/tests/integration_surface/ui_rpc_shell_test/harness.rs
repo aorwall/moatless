@@ -18,6 +18,7 @@ use moatless_t3code::SandboxIntentReader;
 use moatless_t3code::SandboxObserver;
 use moatless_t3code::SandboxStarter;
 use moatless_t3code::SandboxStopper;
+use moatless_t3code::ShellOmissions;
 use moatless_t3code::T3Reads;
 use moatless_t3code::UiRpcAuthIdentity;
 use moatless_t3code::UiRpcDependencies;
@@ -267,7 +268,7 @@ pub(super) fn reads(pool: &PgPool) -> T3Reads {
 /// The SQL in `dao.rs` is unchecked until a connection sees it, so this is the
 /// only place a broken join, decode, or parameter can announce itself.
 pub(super) async fn snapshot(pool: &PgPool, viewer: &ScopeContext) -> Value {
-    match shell_snapshot(&reads(pool), &defaults(), viewer).await {
+    match shell_snapshot(&reads(pool), &defaults(), viewer, ShellOmissions::default()).await {
         Ok(snapshot) => snapshot.value,
         Err(error) => panic!(
             "the shell listing query failed for viewer {} (is_admin={}): {error}\n\n{error:?}",

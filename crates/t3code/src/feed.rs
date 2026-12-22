@@ -14,6 +14,7 @@ use tracing::{debug, warn};
 use super::{AgentModelDefaults, projection};
 use crate::dao::ListingError;
 use crate::reads::T3Reads;
+use crate::snapshots::ShellOmissions;
 use moatless_core::change_feed::listing::{EnvironmentIdentity, ListingHead, ListingSubject};
 use moatless_types::access_control::ScopeContext;
 
@@ -28,12 +29,13 @@ const CHANGES_PER_POLL: i64 = 500;
 /// client holds.
 ///
 /// The cursor moves over records, not delivered events, and travels with the
-/// database identity; all four fields move together.
+/// database identity; every field but `omit` moves with it.
 pub struct ShellFeed {
     identity: EnvironmentIdentity,
     cursor: i64,
     threads: HashSet<String>,
     grouped: HashSet<String>,
+    omit: ShellOmissions,
 }
 
 impl ShellFeed {
@@ -45,7 +47,16 @@ impl ShellFeed {
             cursor: position,
             threads: HashSet::new(),
             grouped: HashSet::new(),
+            omit: ShellOmissions::default(),
         }
+    }
+
+    /// Leave the same rows out of every listing this feed sends. A left-out
+    /// parent still reaches the client when a child of it changes, since
+    /// `listing::record_change` moves the parent too.
+    pub fn omitting(mut self, omit: ShellOmissions) -> Self {
+        self.omit = omit;
+        self
     }
 
     /// Seed the Tasks this feed may take back and the projects the client can
@@ -262,7 +273,7 @@ impl ShellFeed {
         defaults: &AgentModelDefaults,
         viewer: &ScopeContext,
     ) -> Result<Vec<Value>, ListingError> {
-        let snapshot = crate::snapshots::shell_snapshot(reads, defaults, viewer).await?;
+        let snapshot = crate::snapshots::shell_snapshot(reads, defaults, viewer, self.omit).await?;
         warn!(
             user_id = %viewer.user_id,
             cursor = self.cursor,
@@ -283,7 +294,7 @@ impl ShellFeed {
         defaults: &AgentModelDefaults,
         viewer: &ScopeContext,
     ) -> Result<Vec<Value>, ListingError> {
-        let snapshot = crate::snapshots::shell_snapshot(reads, defaults, viewer).await?;
+        let snapshot = crate::snapshots::shell_snapshot(reads, defaults, viewer, self.omit).await?;
         debug!(
             user_id = %viewer.user_id,
             sequence = snapshot.sequence,
@@ -302,7 +313,7 @@ impl ShellFeed {
     /// over: both callers replace what the client is looking at, so this
     /// replaces everything the feed believes about its Tasks and grouping.
     fn adopt(&mut self, snapshot: super::ShellSnapshot, cursor: i64) -> Vec<Value> {
-        self.threads = snapshot.thread_ids().into_iter().collect();
+        self.threads = snapshot.held_ids().into_iter().collect();
         self.grouped = snapshot.project_ids().into_iter().collect();
         self.identity = snapshot.identity;
         self.cursor = cursor;

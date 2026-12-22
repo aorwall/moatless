@@ -4,9 +4,12 @@
 //! The feed itself is [`moatless_core::change_feed::listing`] — it is written
 //! from more than one band, so it lives below all of them.
 
+mod family_dao;
 pub mod listed;
 mod listed_dao;
 mod names_dao;
+pub mod older_settled;
+mod older_settled_dao;
 pub mod operations;
 pub mod pruner;
 
@@ -14,8 +17,11 @@ pub mod pruner;
 mod listed_db_tests;
 #[cfg(all(test, feature = "db-tests"))]
 mod names_db_tests;
+#[cfg(all(test, feature = "db-tests"))]
+mod older_settled_db_tests;
 
 pub use listed::{ListedAgent, ListedIssue, ListedPullRequest, ListedTask, ListingCursor};
+pub use older_settled::{OlderSettled, OlderSettledCount, OlderSettledQuery};
 pub use operations::{
     ARCHIVED_LIMIT, BROWSE_LIMIT, FOLLOWED_LIMIT, LISTED_STATUSES, ListingError, ListingFilter,
     READABLE_STATUSES, TaskListing, status_list,

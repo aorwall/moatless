@@ -18,15 +18,18 @@ use moatless_core::change_feed::conversation::ConversationHead;
 use moatless_core::change_feed::listing::{ListingChange, ListingHead};
 use moatless_ports::activity::ActivitySource;
 use moatless_ports::task::TaskReader;
-use moatless_tasks::conversation::transcript::{TranscriptEntry, TranscriptReads};
+use moatless_tasks::conversation::transcript::{
+    SubagentTranscript, TranscriptEntry, TranscriptReads,
+};
 use moatless_types::access_control::ScopeContext;
+use moatless_types::activity::Activity;
 
-pub use moatless_tasks::search::TaskMatch as ConversationMatch;
 use moatless_tasks::search::TaskSearch;
+pub use moatless_tasks::search::{SearchTerms, TaskMatch as ConversationMatch};
 pub use moatless_tasks::task_listing::{
     ARCHIVED_LIMIT, BROWSE_LIMIT, ListedPullRequest as ConversationPullRequest,
     ListedTask as Conversation, ListingCursor as ArchiveCursor, ListingError,
-    ListingFilter as ConversationBrowse,
+    ListingFilter as ConversationBrowse, OlderSettled, OlderSettledCount, OlderSettledQuery,
 };
 use moatless_tasks::task_listing::{READABLE_STATUSES, TaskListing};
 
@@ -58,6 +61,39 @@ pub trait ConversationDao: Send + Sync {
     /// nothing running is hidden, and an errored one still opens by id.
     async fn list_followed(&self, viewer: &ScopeContext)
     -> Result<Vec<Conversation>, ListingError>;
+
+    /// [`Self::list_followed`] without the older settled Tasks only the
+    /// Settled shelf shows, and where it cut them.
+    async fn list_followed_without_older_settled(
+        &self,
+        viewer: &ScopeContext,
+    ) -> Result<(Vec<Conversation>, OlderSettled), ListingError>;
+
+    /// The followed, readable and open Tasks the viewer settled that `query`
+    /// names, in its order: at most `limit`.
+    async fn older_settled(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+        limit: i64,
+    ) -> Result<Vec<Conversation>, ListingError>;
+
+    /// How many Tasks [`Self::older_settled`] would page through, by
+    /// Workspace.
+    async fn older_settled_counts(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+    ) -> Result<Vec<OlderSettledCount>, ListingError>;
+
+    /// The open Tasks the viewer follows and may read among the ancestors of
+    /// `task_id` and everything they spawned or were forked into; none when
+    /// the viewer may not read `task_id`.
+    async fn followed_family(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<Vec<Conversation>, sqlx::Error>;
 
     /// The other half: the newest **closed** Tasks the viewer follows and may
     /// still read, older than `before` when given — at most [`ARCHIVED_LIMIT`]
@@ -151,8 +187,8 @@ pub trait ConversationDao: Send + Sync {
         task_id: &str,
     ) -> Result<bool, sqlx::Error>;
 
-    /// Conversations whose name or Message text contains `query`, at most one
-    /// match each, best first.
+    /// Conversations whose name or Message text contains the query, at most
+    /// one match each, best first.
     ///
     /// Every open Task the viewer may read, followed or not. A Message match
     /// beats a name match, person beats agent, per the
@@ -160,8 +196,7 @@ pub trait ConversationDao: Send + Sync {
     async fn search_conversations(
         &self,
         viewer: &ScopeContext,
-        query: &str,
-        limit: i64,
+        terms: &SearchTerms,
     ) -> Result<Vec<ConversationMatch>, sqlx::Error>;
 
     /// One Task's transcript, oldest first, capped at `TRANSCRIPT_LIMIT`.
@@ -205,6 +240,24 @@ pub trait ConversationDao: Send + Sync {
         task_id: &str,
         tool_use_id: &str,
     ) -> Result<Option<InteractiveCall>, sqlx::Error>;
+
+    /// One activity of a Task by its id. Unscoped for the reason
+    /// [`ConversationDao::transcript`] is.
+    async fn activity(
+        &self,
+        task_id: &str,
+        activity_id: &str,
+    ) -> Result<Option<Activity>, sqlx::Error>;
+
+    /// The newest rows of the subagent the call `tool_use_id` spawned, at most
+    /// `limit` of each kind. Unscoped for the reason
+    /// [`ConversationDao::transcript`] is.
+    async fn subagent_transcript(
+        &self,
+        task_id: &str,
+        tool_use_id: &str,
+        limit: usize,
+    ) -> Result<SubagentTranscript, sqlx::Error>;
 
     /// The newest prompt suggestion's text and the Turn it follows. Unscoped
     /// for the reason [`ConversationDao::transcript`] is.
@@ -286,6 +339,38 @@ impl ConversationDao for PgConversationDao {
         viewer: &ScopeContext,
     ) -> Result<Vec<Conversation>, ListingError> {
         self.listing.followed(viewer).await
+    }
+
+    async fn list_followed_without_older_settled(
+        &self,
+        viewer: &ScopeContext,
+    ) -> Result<(Vec<Conversation>, OlderSettled), ListingError> {
+        self.listing.followed_without_older_settled(viewer).await
+    }
+
+    async fn older_settled(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+        limit: i64,
+    ) -> Result<Vec<Conversation>, ListingError> {
+        self.listing.older_settled(viewer, query, limit).await
+    }
+
+    async fn older_settled_counts(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+    ) -> Result<Vec<OlderSettledCount>, ListingError> {
+        self.listing.older_settled_counts(viewer, query).await
+    }
+
+    async fn followed_family(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<Vec<Conversation>, sqlx::Error> {
+        self.listing.followed_family(viewer, task_id).await
     }
 
     async fn list_followed_closed(
@@ -374,10 +459,9 @@ impl ConversationDao for PgConversationDao {
     async fn search_conversations(
         &self,
         viewer: &ScopeContext,
-        query: &str,
-        limit: i64,
+        terms: &SearchTerms,
     ) -> Result<Vec<ConversationMatch>, sqlx::Error> {
-        self.search.search(viewer, query, limit).await
+        self.search.search(viewer, terms).await
     }
 
     async fn interactive_call(
@@ -403,6 +487,25 @@ impl ConversationDao for PgConversationDao {
                     .map(str::to_string)
                     .collect(),
             }))
+    }
+
+    async fn activity(
+        &self,
+        task_id: &str,
+        activity_id: &str,
+    ) -> Result<Option<Activity>, sqlx::Error> {
+        let named = [activity_id.to_string()];
+        let found = self.activities.for_ids(task_id, &named).await;
+        Ok(found.map_err(store_read)?.into_iter().next())
+    }
+
+    async fn subagent_transcript(
+        &self,
+        task_id: &str,
+        tool_use_id: &str,
+        limit: usize,
+    ) -> Result<SubagentTranscript, sqlx::Error> {
+        self.transcripts.subagent(task_id, tool_use_id, limit).await
     }
 
     async fn transcript(&self, task_id: &str) -> Result<Transcript, sqlx::Error> {

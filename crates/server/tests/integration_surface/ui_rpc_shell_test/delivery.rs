@@ -11,7 +11,11 @@ use super::feed::{delivered, ingress, one_row, recorded_after, start_turn, watch
 use super::harness::{defaults, head, reads, viewer};
 use super::seeding::{seed_live_project, seed_task, unfollow};
 use moatless_t3code::ShellFeed;
+use moatless_t3code::ShellOmissions;
 use moatless_t3code::shell_snapshot;
+use moatless_t3code::shell_subscription;
+use moatless_types::access_control::ScopeContext;
+use serde_json::Value;
 use sqlx::PgPool;
 
 #[sqlx::test]
@@ -205,9 +209,14 @@ async fn each_delivery_carries_a_position_past_the_one_before_it(pool: PgPool) {
     seed_task(&pool, "t-live", "user-1", Some("ws-live")).await;
 
     let viewer = viewer("user-1");
-    let snapshot = shell_snapshot(&reads(&pool), &defaults(), &viewer)
-        .await
-        .unwrap();
+    let snapshot = shell_snapshot(
+        &reads(&pool),
+        &defaults(),
+        &viewer,
+        ShellOmissions::default(),
+    )
+    .await
+    .unwrap();
     let mut feed = ShellFeed::resuming_from(snapshot.identity.clone(), snapshot.sequence)
         .holding(snapshot.thread_ids(), snapshot.project_ids());
 
@@ -232,4 +241,151 @@ async fn each_delivery_carries_a_position_past_the_one_before_it(pool: PgPool) {
         reads(&pool).listing_head().await.unwrap().position,
         "the last delivery sits at the position the deployment has reached"
     );
+}
+
+/// `t-settled-00` to `t-settled-{count - 1}`, the last settled longest ago; a
+/// trimmed shell keeps the first 25.
+async fn seed_settled(pool: &PgPool, count: i32) {
+    for n in 0..count {
+        let task = format!("t-settled-{n:02}");
+        seed_task(pool, &task, "user-1", Some("ws-live")).await;
+        sqlx::query(
+            "UPDATE task_follows SET settled_override = 'settled',
+                    settled_at = now() - make_interval(days => $2)
+             WHERE task_id = $1",
+        )
+        .bind(&task)
+        .bind(n)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+}
+
+/// A client that left older settled threads for later may hold one it paged
+/// in, so the feed still moves such a row, and takes it back.
+#[sqlx::test]
+async fn a_thread_a_trimmed_shell_left_out_still_moves_and_is_taken_back(pool: PgPool) {
+    seed_live_project(&pool).await;
+    seed_settled(&pool, 26).await;
+    let viewer = viewer("user-1");
+    let omit = ShellOmissions {
+        older_settled: true,
+    };
+    let snapshot = shell_snapshot(&reads(&pool), &defaults(), &viewer, omit)
+        .await
+        .unwrap();
+    let listed = snapshot.thread_ids();
+    assert_eq!(listed.len(), 25);
+    assert!(!listed.contains(&"t-settled-25".to_string()));
+    let mut feed = ShellFeed::resuming_from(snapshot.identity.clone(), snapshot.sequence)
+        .holding(snapshot.held_ids(), snapshot.project_ids())
+        .omitting(omit);
+
+    start_turn(&pool, "t-settled-25", "run-1").await;
+    let moved = one_row(&pool, &mut feed, &viewer).await;
+    assert_eq!(moved["thread"]["id"], "t-settled-25");
+
+    unfollow(&pool, "user-1", "t-settled-25").await;
+    let items = delivered(&pool, &mut feed, &viewer).await;
+    assert_eq!(items.len(), 1, "{items:#?}");
+    assert_eq!(items[0]["kind"], "thread.removed");
+    assert_eq!(items[0]["threadId"], "t-settled-25");
+}
+
+const TRIMMED: ShellOmissions = ShellOmissions {
+    older_settled: true,
+};
+
+async fn relate(pool: &PgPool, from: &str, to: &str, relation: &str) {
+    sqlx::query(
+        "INSERT INTO task_relations (id, from_task_id, to_task_id, relation_type, context)
+         VALUES ($1, $1, $2, $3, '{}')",
+    )
+    .bind(from)
+    .bind(to)
+    .bind(relation)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// A feed for a client that just received the trimmed listing.
+async fn watching_trimmed(pool: &PgPool, viewer: &ScopeContext) -> ShellFeed {
+    let head = head(pool).await;
+    shell_subscription(
+        &reads(pool),
+        &defaults(),
+        viewer,
+        &head.identity,
+        None,
+        TRIMMED,
+    )
+    .await
+    .unwrap()
+    .feed
+}
+
+/// `items` are one row each for `child` and then its `parent`.
+fn assert_rows(items: &[Value], child: &str, parent: &str) {
+    let rows: Vec<_> = items
+        .iter()
+        .map(|item| (&item["kind"], &item["thread"]["id"]))
+        .collect();
+    let updated = Value::from("thread.updated");
+    assert_eq!(
+        rows,
+        [
+            (&updated, &Value::from(child)),
+            (&updated, &Value::from(parent))
+        ]
+    );
+}
+
+/// A child, spawned or forked, brings the parent the trimmed shell left out as
+/// a row of its own each time it moves, without a fresh listing.
+#[sqlx::test]
+async fn a_child_that_moves_again_brings_its_left_out_parent(pool: PgPool) {
+    seed_live_project(&pool).await;
+    seed_settled(&pool, 27).await;
+    seed_task(&pool, "t-fork", "user-1", Some("ws-live")).await;
+    relate(&pool, "t-settled-25", "t-settled-26", "created_by").await;
+    relate(&pool, "t-fork", "t-settled-26", "forked_from").await;
+    let viewer = viewer("user-1");
+
+    for child in ["t-settled-25", "t-fork"] {
+        let mut feed = watching_trimmed(&pool, &viewer).await;
+        let turn = start_turn(&pool, child, "run-1").await;
+        let items = delivered(&pool, &mut feed, &viewer).await;
+        assert_rows(&items, child, "t-settled-26");
+
+        ingress(&pool, child, turn, "agent", "completed").await;
+        let items = delivered(&pool, &mut feed, &viewer).await;
+        assert_rows(&items, child, "t-settled-26");
+    }
+}
+
+/// The child moved while the client was away, so by now it keeps its parent
+/// listed, but the client's own copy was cut before that.
+#[sqlx::test]
+async fn a_resumed_client_gets_the_parent_of_a_child_that_moved_meanwhile(pool: PgPool) {
+    seed_live_project(&pool).await;
+    seed_settled(&pool, 27).await;
+    relate(&pool, "t-settled-25", "t-settled-26", "created_by").await;
+    let viewer = viewer("user-1");
+    let held = head(&pool).await;
+
+    start_turn(&pool, "t-settled-25", "run-1").await;
+    let resumed = shell_subscription(
+        &reads(&pool),
+        &defaults(),
+        &viewer,
+        &held.identity,
+        Some(held.position),
+        TRIMMED,
+    )
+    .await
+    .unwrap();
+
+    assert_rows(&resumed.values, "t-settled-25", "t-settled-26");
 }

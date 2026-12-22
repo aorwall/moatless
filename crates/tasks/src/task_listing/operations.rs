@@ -13,7 +13,8 @@ use super::listed::{ListedTask, ListingCursor};
 use super::listed_dao::{
     self, FULL_LISTING_CONCURRENCY, LISTING_DURATION, LISTING_REJECTIONS, Page, Reach,
 };
-use super::names_dao;
+use super::older_settled::{self, OlderSettled, OlderSettledCount, OlderSettledQuery};
+use super::{family_dao, names_dao, older_settled_dao};
 
 /// Why a full listing read returned no rows.
 #[derive(Debug, thiserror::Error)]
@@ -73,9 +74,114 @@ impl TaskListing {
             Page {
                 cap: FOLLOWED_LIMIT,
                 before: None,
+                omit: &[],
             },
         )
         .await
+    }
+
+    /// [`Self::followed`] without the older settled Tasks nothing else in the
+    /// listing needs, and where it cut them. The cap counts what is left.
+    pub async fn followed_without_older_settled(
+        &self,
+        viewer: &ScopeContext,
+    ) -> Result<(Vec<ListedTask>, OlderSettled), ListingError> {
+        let reads = async {
+            let settled = older_settled_dao::settled(&self.pool, viewer).await?;
+            let older = older_settled::cut(&settled, chrono::Utc::now());
+            let page = Page {
+                cap: FOLLOWED_LIMIT,
+                before: None,
+                omit: &older.omitted,
+            };
+            let rows = listed_dao::followed_open(&self.pool, viewer, page).await?;
+            Ok((rows, older))
+        };
+        listed_dao::permitted(
+            &self.full_listing,
+            viewer,
+            "listing",
+            &[TaskStatus::Open],
+            reads,
+        )
+        .await
+    }
+
+    /// The open Tasks the viewer settled that `query` names, at most `limit`.
+    pub async fn older_settled(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+        limit: i64,
+    ) -> Result<Vec<ListedTask>, ListingError> {
+        let reads = async {
+            let ids = older_settled_dao::page_ids(&self.pool, viewer, query, limit).await?;
+            self.open_in_order(viewer, &ids).await
+        };
+        listed_dao::permitted(
+            &self.full_listing,
+            viewer,
+            "older_settled",
+            &[TaskStatus::Open],
+            reads,
+        )
+        .await
+    }
+
+    /// How many Tasks [`Self::older_settled`] would page through, by
+    /// Workspace.
+    pub async fn older_settled_counts(
+        &self,
+        viewer: &ScopeContext,
+        query: &OlderSettledQuery,
+    ) -> Result<Vec<OlderSettledCount>, ListingError> {
+        listed_dao::permitted(
+            &self.full_listing,
+            viewer,
+            "older_settled",
+            &[TaskStatus::Open],
+            older_settled_dao::counts(&self.pool, viewer, query),
+        )
+        .await
+    }
+
+    /// The open Tasks the viewer follows and may read in `task_id`'s tree of
+    /// spawned and forked Tasks, newest first: at most [`FOLLOWED_LIMIT`], and
+    /// none when the viewer may not read `task_id`.
+    pub async fn followed_family(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+    ) -> Result<Vec<ListedTask>, sqlx::Error> {
+        let ids =
+            family_dao::followed_family_ids(&self.pool, viewer, task_id, FOLLOWED_LIMIT).await?;
+        self.open_in_order(viewer, &ids).await
+    }
+
+    /// The followed, readable and open Tasks among `ids`, in the order given.
+    async fn open_in_order(
+        &self,
+        viewer: &ScopeContext,
+        ids: &[String],
+    ) -> Result<Vec<ListedTask>, sqlx::Error> {
+        if ids.is_empty() {
+            return Ok(Vec::new());
+        }
+        let mut rows = listed_dao::list_by_ids(
+            &self.pool,
+            viewer,
+            Reach::Followed,
+            &[TaskStatus::Open],
+            ids,
+        )
+        .await?;
+        let place: HashMap<&str, usize> = ids
+            .iter()
+            .enumerate()
+            .map(|(place, id)| (id.as_str(), place))
+            .collect();
+        rows.sort_by_key(|row| place.get(row.task_id.as_str()).copied());
+        Ok(rows)
     }
 
     /// The newest closed Tasks the viewer follows and may read, older than
@@ -95,6 +201,7 @@ impl TaskListing {
             Page {
                 cap: ARCHIVED_LIMIT + 1,
                 before: before.as_ref(),
+                omit: &[],
             },
         )
         .await
@@ -117,6 +224,7 @@ impl TaskListing {
             Page {
                 cap: BROWSE_LIMIT + 1,
                 before: None,
+                omit: &[],
             },
         )
         .await

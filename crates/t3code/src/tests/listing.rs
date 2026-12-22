@@ -238,7 +238,7 @@ async fn thread_search_failure_levels(error: fn() -> sqlx::Error) -> (Value, Vec
     let mut conversations = MockConversationDao::new();
     conversations
         .expect_search_conversations()
-        .returning(move |_, _, _| Err(error()));
+        .returning(move |_, _| Err(error()));
     let state = state_reading(conversations, MockWorkspaceListing::new());
     let levels = Levels::default();
     let _guard =

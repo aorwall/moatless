@@ -63,7 +63,7 @@ pub(super) fn tool_item(
             "collab_agent_tool_call" => json!({
                 "type": "subagent",
                 "title": text(input, &["description"]),
-                "subagentId": format!("{}:subagent", activity.activity_id),
+                "subagentId": crate::native_child::subagent_id(&activity.activity_id),
                 "origin": "provider_native",
                 "driver": provider_instance(conversation),
                 "providerInstanceId": provider_instance(conversation),

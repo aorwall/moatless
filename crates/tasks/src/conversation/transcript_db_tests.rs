@@ -189,3 +189,57 @@ async fn messages_after_pages_a_conversation_oldest_first(pool: PgPool) {
     assert_eq!(reply.model.as_deref(), Some("claude-opus-4-5"));
     assert!(reply.harness.is_some());
 }
+
+/// A subagent's rows are the ones its call parents, and a cut drops both kinds
+/// at one position, so a message is never shown without the calls beside it.
+#[sqlx::test]
+async fn a_subagents_transcript_is_its_own_rows_cut_at_one_position(pool: PgPool) {
+    settled_call(&pool, "a.rs").await;
+    for (position, parent) in [(101, "toolu_1"), (102, "toolu_1"), (103, "toolu_2")] {
+        sqlx::query(
+            "INSERT INTO conversation_messages
+                 (uuid, task_id, position, author, kind, text, parent_tool_use_id, frozen, legacy)
+             VALUES (gen_random_uuid(), $1, $2, 'agent', 'text', $3, $4, true, '{}')",
+        )
+        .bind(TASK)
+        .bind(position)
+        .bind(format!("said at {position}"))
+        .bind(parent)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO conversation_activities
+             (activity_id, task_id, position, ordinal, kind, status, tool_use_id, summary, payload,
+              parent_tool_use_id, frozen)
+         SELECT gen_random_uuid(), task_id, 100, 0, kind, status, 'toolu_sub', summary, payload,
+                'toolu_1', true
+           FROM conversation_activities WHERE task_id = $1",
+    )
+    .bind(TASK)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let reads = TranscriptReads::new(pool.clone());
+    let said = |transcript: &super::transcript::SubagentTranscript| -> Vec<String> {
+        transcript
+            .messages
+            .iter()
+            .map(|message| message.text.clone())
+            .collect()
+    };
+
+    let whole = reads.subagent(TASK, "toolu_1", 10).await.unwrap();
+    assert_eq!(said(&whole), ["said at 101", "said at 102"]);
+    assert_eq!(whole.activities.len(), 1);
+    assert!(!whole.truncated);
+
+    let cut = reads.subagent(TASK, "toolu_1", 1).await.unwrap();
+    assert_eq!(said(&cut), ["said at 102"]);
+    assert!(cut.activities.is_empty(), "the call at 100 is past the cut");
+    assert!(cut.truncated);
+
+    let other = reads.subagent("another-task", "toolu_1", 10).await.unwrap();
+    assert!(other.messages.is_empty() && other.activities.is_empty());
+}

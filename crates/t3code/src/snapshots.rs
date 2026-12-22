@@ -5,6 +5,7 @@ use crate::dao::ConversationBrowse;
 use crate::dao::ConversationDao;
 use crate::dao::ListingError;
 use crate::lineage;
+use crate::older_threads;
 use crate::ports::TaskRelationSource;
 use crate::projection;
 use crate::projection::ThreadBaseline;
@@ -20,6 +21,19 @@ use serde_json::Value;
 use serde_json::json;
 use tracing::warn;
 
+/// What a shell client leaves for later, so every listing its subscription is
+/// sent leaves out the same rows.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct ShellOmissions {
+    /// `omitOlderSettled`: older settled threads arrive as counts, and
+    /// `getOlderSettledThreads` pages the rows.
+    ///
+    /// `omitIdleSubagents` has no counterpart here: the sidebar lists a
+    /// followed child Task beside its parent, so an idle one it left out would
+    /// be gone from the list until its parent was opened.
+    pub older_settled: bool,
+}
+
 /// Assemble the shell listing one viewer sees.
 ///
 /// Conversations are followed, readable, and open; a conversation whose
@@ -29,6 +43,7 @@ pub async fn shell_snapshot(
     reads: &T3Reads,
     model_defaults: &AgentModelDefaults,
     viewer: &ScopeContext,
+    omit: ShellOmissions,
 ) -> Result<ShellSnapshot, ListingError> {
     let conversations = reads.conversations();
     let workspaces = reads.workspaces();
@@ -36,7 +51,14 @@ pub async fn shell_snapshot(
     // live change as stale. Read first, worst case is one change delivered twice.
     let head = conversations.listing_head().await?;
     let sequence = head.position;
-    let conversations = conversations.list_followed(viewer).await?;
+    let (conversations, older) = if omit.older_settled {
+        let (rows, older) = conversations
+            .list_followed_without_older_settled(viewer)
+            .await?;
+        (rows, Some(older))
+    } else {
+        (conversations.list_followed(viewer).await?, None)
+    };
     let referenced_workspace_ids: Vec<String> = conversations
         .iter()
         .filter_map(|conversation| conversation.workspace_id.clone())
@@ -44,12 +66,20 @@ pub async fn shell_snapshot(
     let workspaces = workspaces
         .list_readable_including(viewer, &referenced_workspace_ids)
         .await?;
-    let value =
+    let mut value =
         projection::shell_snapshot_v2(&workspaces, &conversations, &[], model_defaults, sequence);
+    if let Some(older) = &older {
+        value["olderSettled"] = json!({
+            "before": projection::instant(older.before),
+            "asOfSequence": sequence,
+            "counts": older_threads::count_rows(&older.counts),
+        });
+    }
     Ok(ShellSnapshot {
         value,
         sequence,
         identity: head.identity,
+        omitted: older.map_or_default(|older| older.omitted),
     })
 }
 
@@ -333,6 +363,8 @@ pub struct ShellSnapshot {
     pub value: Value,
     pub sequence: i64,
     pub identity: EnvironmentIdentity,
+    /// The threads left out for the client to page in.
+    omitted: Vec<String>,
 }
 
 /// The workspace root a file request addresses.
@@ -368,6 +400,14 @@ impl ShellSnapshot {
     /// remove one the client never held.
     pub fn thread_ids(&self) -> Vec<String> {
         self.ids("threads", "id")
+    }
+
+    /// The threads the client may come to hold through this listing: those in
+    /// it, and those it left to be paged in, which a removal must reach too.
+    pub fn held_ids(&self) -> Vec<String> {
+        let mut held = self.thread_ids();
+        held.extend(self.omitted.iter().cloned());
+        held
     }
 
     /// The project ids this listing puts in front of the viewer.

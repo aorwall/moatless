@@ -150,6 +150,23 @@ pub struct RewoundTurn {
 /// was dropped is reported via [`TranscriptWindow::omitted`].
 pub const TRANSCRIPT_LIMIT: i64 = 1_000;
 
+/// One thing a subagent said, at its place in the subagent's own order, which
+/// its activities share.
+#[derive(Debug, Clone, PartialEq, Eq, sqlx::FromRow)]
+pub struct SubagentMessage {
+    pub position: i64,
+    pub text: String,
+}
+
+/// What one subagent did, oldest first.
+#[derive(Debug, Clone, Default)]
+pub struct SubagentTranscript {
+    pub messages: Vec<SubagentMessage>,
+    pub activities: Vec<Activity>,
+    /// Whether older rows were left out.
+    pub truncated: bool,
+}
+
 /// The transcript reads over `conversation_messages` and the tables a
 /// transcript is rendered with.
 pub struct TranscriptReads {
@@ -208,6 +225,39 @@ impl TranscriptReads {
             turns,
             turn_outcomes,
             rewound_turns,
+        })
+    }
+
+    /// The newest rows of the subagent the call `tool_use_id` spawned: at most
+    /// `limit` Messages and `limit` activities, cut at one position so neither
+    /// kind reaches further back than the other.
+    pub async fn subagent(
+        &self,
+        task_id: &str,
+        tool_use_id: &str,
+        limit: usize,
+    ) -> Result<SubagentTranscript, sqlx::Error> {
+        let asked = i64::try_from(limit).unwrap_or(i64::MAX).saturating_add(1);
+        let (mut messages, mut activities) =
+            transcript_dao::newest_of_subagent(&self.pool, task_id, tool_use_id, asked).await?;
+        // The first row past the limit, in either kind, is where both stop.
+        let cut = [
+            messages.get(limit).map(|message| message.position),
+            activities.get(limit).map(|activity| activity.position),
+        ]
+        .into_iter()
+        .flatten()
+        .max();
+        if let Some(cut) = cut {
+            messages.retain(|message| message.position > cut);
+            activities.retain(|activity| activity.position > cut);
+        }
+        messages.reverse();
+        activities.reverse();
+        Ok(SubagentTranscript {
+            messages,
+            activities,
+            truncated: cut.is_some(),
         })
     }
 

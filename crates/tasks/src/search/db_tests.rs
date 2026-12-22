@@ -6,7 +6,7 @@ use moatless_types::task::TaskStatus;
 use moatless_workspaces::test_support::make_repository_row;
 use sqlx::PgPool;
 
-use super::TaskSearch;
+use super::{SearchTerms, TaskSearch};
 use crate::task::test_support::{make_task_row, seed_task, unfollow_task};
 
 const USER_1: &str = "11111111-1111-1111-1111-111111111111";
@@ -114,7 +114,10 @@ async fn a_search_reaches_every_readable_open_task_and_ranks_by_source(pool: PgP
     let search = TaskSearch::new(pool.clone());
     let viewer = ScopeContext::user(USER_1.to_string());
 
-    let matches = search.search(&viewer, "100%", 10).await.unwrap();
+    let matches = search
+        .search(&viewer, &SearchTerms::anywhere("100%", 10))
+        .await
+        .unwrap();
     let found: Vec<(&str, bool)> = matches
         .iter()
         .map(|m| (m.task_id.as_str(), m.from_user))
@@ -129,7 +132,10 @@ async fn a_search_reaches_every_readable_open_task_and_ranks_by_source(pool: PgP
         ]
     );
 
-    let by_name = search.search(&viewer, "task by-wake", 10).await.unwrap();
+    let by_name = search
+        .search(&viewer, &SearchTerms::anywhere("task by-wake", 10))
+        .await
+        .unwrap();
     assert_eq!(by_name.len(), 1);
     assert_eq!(by_name[0].matched_text, "Test task by-wake");
     assert!(by_name[0].matched_at.is_none());
@@ -176,7 +182,7 @@ async fn a_limited_search_is_a_prefix_of_the_full_ranking(pool: PgPool) {
         let viewer = viewer.clone();
         async move {
             search
-                .search(&viewer, "alpha", limit)
+                .search(&viewer, &SearchTerms::anywhere("alpha", limit))
                 .await
                 .unwrap()
                 .into_iter()
@@ -239,17 +245,26 @@ async fn terms_the_index_pass_hands_off_are_answered_by_the_walk(pool: PgPool) {
     let search = TaskSearch::new(pool.clone());
     let viewer = ScopeContext::user(USER_1.to_string());
 
-    let common = search.search(&viewer, "everywhere", 10).await.unwrap();
+    let common = search
+        .search(&viewer, &SearchTerms::anywhere("everywhere", 10))
+        .await
+        .unwrap();
     assert_eq!(common.len(), 1);
     assert_eq!(common[0].task_id, "common");
     // Every row shares one `created_at`, so which one answers is a tie.
     assert!(common[0].matched_text.starts_with("everywhere "));
 
-    let hidden = search.search(&viewer, "hidden term", 10).await.unwrap();
+    let hidden = search
+        .search(&viewer, &SearchTerms::anywhere("hidden term", 10))
+        .await
+        .unwrap();
     assert_eq!(hidden.len(), 1);
     assert_eq!(hidden[0].matched_text, "the hidden term once");
 
-    let short = search.search(&viewer, "qz", 10).await.unwrap();
+    let short = search
+        .search(&viewer, &SearchTerms::anywhere("qz", 10))
+        .await
+        .unwrap();
     assert_eq!(short.len(), 1);
     assert_eq!(short[0].task_id, "short");
     assert!(short[0].from_user);
@@ -311,4 +326,35 @@ async fn the_index_pass_reads_both_trigram_indexes(pool: PgPool) {
     ] {
         assert!(plan.contains(index), "{index} unused:\n{plan}");
     }
+}
+
+/// A search can hold to some Workspaces, and to Task names alone.
+#[sqlx::test]
+async fn a_search_narrows_to_its_workspaces_and_to_names(pool: PgPool) {
+    seed_repo(&pool).await;
+    for (id, workspace) in [("here", "ws-1"), ("there", "ws-2")] {
+        let mut task = make_task_row(id, USER_1);
+        task.workspace_id = Some(workspace.to_string());
+        task.name = Some(format!("needle {id}"));
+        seed_task(&pool, &task).await.expect("seed task");
+    }
+    seed_owned(&pool, "by-message", USER_1).await;
+    seed_agent_message(&pool, "by-message", 1, "a needle said").await;
+    let search = TaskSearch::new(pool.clone());
+    let viewer = ScopeContext::user(USER_1.to_string());
+    let found = async |workspaces: Option<&str>, names_only: bool| {
+        let terms = SearchTerms {
+            workspace_ids: workspaces.map(|id| vec![id.to_string()]),
+            names_only,
+            ..SearchTerms::anywhere("needle", 10)
+        };
+        let matches = search.search(&viewer, &terms).await.unwrap();
+        let mut ids: Vec<String> = matches.into_iter().map(|found| found.task_id).collect();
+        ids.sort_unstable();
+        ids
+    };
+
+    assert_eq!(found(None, false).await, ["by-message", "here", "there"]);
+    assert_eq!(found(None, true).await, ["here", "there"]);
+    assert_eq!(found(Some("ws-2"), false).await, ["there"]);
 }

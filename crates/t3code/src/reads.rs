@@ -80,14 +80,15 @@ mod refusal {
     use super::*;
     use crate::dao::{
         ArchiveCursor, Conversation, ConversationBrowse, ConversationMatch, InteractiveCall,
-        ListingError,
+        ListingError, OlderSettled, OlderSettledCount, OlderSettledQuery, SearchTerms,
     };
     use crate::transcript::Transcript;
     use async_trait::async_trait;
     use moatless_core::change_feed::conversation::ConversationHead;
     use moatless_core::change_feed::listing::ListingChange;
-    use moatless_tasks::conversation::transcript::TranscriptEntry;
+    use moatless_tasks::conversation::transcript::{SubagentTranscript, TranscriptEntry};
     use moatless_types::access_control::ScopeContext;
+    use moatless_types::activity::Activity;
     use std::collections::HashMap;
 
     impl T3Reads {
@@ -140,6 +141,57 @@ mod refusal {
             self.0.list_followed(viewer).await
         }
 
+        async fn list_followed_without_older_settled(
+            &self,
+            viewer: &ScopeContext,
+        ) -> Result<(Vec<Conversation>, OlderSettled), ListingError> {
+            self.0.list_followed_without_older_settled(viewer).await
+        }
+
+        async fn older_settled(
+            &self,
+            viewer: &ScopeContext,
+            query: &OlderSettledQuery,
+            limit: i64,
+        ) -> Result<Vec<Conversation>, ListingError> {
+            self.0.older_settled(viewer, query, limit).await
+        }
+
+        async fn older_settled_counts(
+            &self,
+            viewer: &ScopeContext,
+            query: &OlderSettledQuery,
+        ) -> Result<Vec<OlderSettledCount>, ListingError> {
+            self.0.older_settled_counts(viewer, query).await
+        }
+
+        async fn followed_family(
+            &self,
+            viewer: &ScopeContext,
+            task_id: &str,
+        ) -> Result<Vec<Conversation>, sqlx::Error> {
+            self.0.followed_family(viewer, task_id).await
+        }
+
+        async fn activity(
+            &self,
+            task_id: &str,
+            activity_id: &str,
+        ) -> Result<Option<Activity>, sqlx::Error> {
+            self.0.activity(task_id, activity_id).await
+        }
+
+        async fn subagent_transcript(
+            &self,
+            task_id: &str,
+            tool_use_id: &str,
+            limit: usize,
+        ) -> Result<SubagentTranscript, sqlx::Error> {
+            self.0
+                .subagent_transcript(task_id, tool_use_id, limit)
+                .await
+        }
+
         async fn list_followed_closed(
             &self,
             viewer: &ScopeContext,
@@ -187,10 +239,9 @@ mod refusal {
         async fn search_conversations(
             &self,
             viewer: &ScopeContext,
-            query: &str,
-            limit: i64,
+            terms: &SearchTerms,
         ) -> Result<Vec<ConversationMatch>, sqlx::Error> {
-            self.0.search_conversations(viewer, query, limit).await
+            self.0.search_conversations(viewer, terms).await
         }
 
         async fn can_read_conversation(

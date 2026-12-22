@@ -69,6 +69,7 @@ async fn a_reconnect_wave_leaves_connections_for_workers_and_readiness(pool: PgP
                     &ScopeContext::user(USER.to_string()),
                     &environment,
                     None,
+                    crate::ShellOmissions::default(),
                 )
                 .await;
                 // A slow snapshot build: hold a connection until released.

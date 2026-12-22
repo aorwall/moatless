@@ -15,6 +15,7 @@ use crate::rpc::socket::MAX_FRAME_BYTES;
 use crate::rpc::socket::serve_websocket;
 use crate::scripts;
 use crate::scripts::ScriptsError;
+use crate::snapshots::ShellOmissions;
 use crate::snapshots::SnapshotShape;
 use crate::snapshots::ThreadDetailV2;
 use crate::snapshots::shell_snapshot;
@@ -68,6 +69,9 @@ pub(crate) async fn shell_snapshot_http(
         &state.reads,
         &state.model_defaults,
         &viewer_scope(&identity),
+        ShellOmissions {
+            older_settled: opted_in(query.omit_older_settled.as_ref()),
+        },
     )
     .await
     {
@@ -159,6 +163,7 @@ pub(crate) async fn thread_snapshot_http(
 pub(crate) struct ShellSnapshotQuery {
     compact_shell: Option<String>,
     compact_ids: Option<String>,
+    omit_older_settled: Option<String>,
 }
 
 /// The contract's `threadBoundedSnapshot` query: each opt-in is on at `"1"`.

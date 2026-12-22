@@ -25,6 +25,7 @@ use crate::rpc::table::MethodTable;
 use crate::rpc::table::Request;
 use crate::rpc::watch;
 use crate::sandbox;
+use crate::snapshots::ShellOmissions;
 use crate::snapshots::workspace_cwd;
 use crate::subscriptions::OrchestrationV2SubscribeShellInput;
 use crate::subscriptions::shell_subscription;
@@ -322,6 +323,9 @@ impl ProtocolSession {
             &viewer,
             &state.environment,
             payload.after_sequence,
+            ShellOmissions {
+                older_settled: payload.omit_older_settled,
+            },
         );
         let subscription = match state.reads.poll_gate().run(subscription).await {
             Ok(subscription) => subscription,
