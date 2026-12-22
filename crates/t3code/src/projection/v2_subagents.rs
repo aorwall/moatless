@@ -15,7 +15,10 @@ use super::scalar::created_at;
 use super::scalar::instant;
 use super::scalar::non_empty;
 use super::scalar::nullable_instant;
+use super::v2::ORDINALS_PER_RANK;
 use super::v2::shell_status;
+use super::v2::space_ordinals;
+use super::v2::timeline_ordinal;
 use super::v2_items::layered;
 use super::v2_provider::root_node_id;
 use crate::AgentModelDefaults;
@@ -153,24 +156,16 @@ pub(super) fn thread_created_items(
 }
 
 /// `turn_items` with each of `created` placed after the items that started no
-/// later than it, then all of them numbered in that order.
-pub(super) fn with_thread_created(turn_items: Vec<Value>, created: Vec<Value>) -> Vec<Value> {
-    let mut items = turn_items;
-    for item in created {
-        let at = item["startedAt"].as_str().unwrap_or_default().to_string();
-        let position = items
-            .iter()
-            .position(|existing| {
-                existing["startedAt"]
-                    .as_str()
-                    .is_some_and(|started| started > at.as_str())
-            })
-            .unwrap_or(items.len());
-        items.insert(position, item);
-    }
-    for (ordinal, item) in items.iter_mut().enumerate() {
-        item["ordinal"] = json!(ordinal);
-    }
+/// later than it.
+pub(super) fn with_thread_created(mut items: Vec<Value>, created: Vec<Value>) -> Vec<Value> {
+    items.extend(created.into_iter().map(|mut item| {
+        let at = item["startedAt"].as_str().unwrap_or_default();
+        // Past the last rank's rows of the same instant.
+        item["ordinal"] = json!(timeline_ordinal(at, 3) + ORDINALS_PER_RANK / 2);
+        item
+    }));
+    items.sort_by_key(|item| item["ordinal"].as_i64());
+    space_ordinals(&mut items);
     items
 }
 

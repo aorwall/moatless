@@ -784,7 +784,7 @@ fn thread_projection_prepends_the_fork_item_and_renumbers_the_rest() {
     assert_eq!(items.len(), 2);
     assert_eq!(items[0]["type"], json!("fork"));
     assert_eq!(items[0]["ordinal"], json!(0));
-    assert_eq!(items[1]["ordinal"], json!(1));
+    assert!(items[1]["ordinal"].as_i64() > Some(0));
     assert_eq!(
         projection["thread"]["lineage"]["relationshipToParent"],
         json!("fork")
@@ -1225,7 +1225,22 @@ fn turn_items_interleave_messages_and_activities_by_time() {
         .iter()
         .map(|item| item["ordinal"].as_i64().unwrap())
         .collect();
-    assert_eq!(ordinals, vec![0, 1, 2]);
+    assert!(ordinals.is_sorted_by(|left, right| left < right));
+
+    let (without_first, _) = turn_items_and_messages(
+        &conversation,
+        &Transcript {
+            messages: transcript.messages[1..].to_vec(),
+            activities: transcript.activities.clone(),
+            ..Transcript::default()
+        },
+        &origins(&HashMap::new()),
+    );
+    let kept: Vec<i64> = without_first
+        .iter()
+        .map(|item| item["ordinal"].as_i64().unwrap())
+        .collect();
+    assert_eq!(kept, ordinals[1..], "a row that left renumbers none");
 }
 
 #[test]
@@ -1477,7 +1492,7 @@ fn each_delegated_task_is_a_thread_created_item_placed_by_its_creation() {
         .iter()
         .map(|item| item["ordinal"].as_i64().unwrap())
         .collect();
-    assert_eq!(ordinals, [0, 1, 2]);
+    assert!(ordinals.is_sorted_by(|left, right| left < right));
     assert_eq!(items[1]["targetThreadId"], json!("child-1"));
     assert_eq!(items[1]["runId"], json!("task-1:1"));
     assert_eq!(items[1]["title"], json!("Delegated child-1"));

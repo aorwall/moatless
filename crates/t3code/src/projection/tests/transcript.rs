@@ -49,7 +49,7 @@ fn what_was_said_becomes_messages_and_what_was_done_becomes_items() {
 
 /// Every activity of one Message shares that Message's single timestamp, so
 /// the timeline has to keep a turn's tool calls in the order the transcript
-/// had them, numbered without gaps.
+/// had them.
 #[test]
 fn items_are_numbered_in_transcript_order() {
     let projection = detail(&a_conversation());
@@ -58,7 +58,14 @@ fn items_are_numbered_in_transcript_order() {
         .iter()
         .map(|item| item["ordinal"].as_u64().unwrap())
         .collect::<Vec<_>>();
-    assert_eq!(ordinals, (0..items.len() as u64).collect::<Vec<_>>());
+    assert!(ordinals.is_sorted_by(|left, right| left < right));
+    let positions = projection["visibleTurnItems"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|row| row["position"].as_u64().unwrap())
+        .collect::<Vec<_>>();
+    assert_eq!(positions, (0..items.len() as u64).collect::<Vec<_>>());
     let ids = work(&projection)
         .iter()
         .map(|item| item["id"].clone())

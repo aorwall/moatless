@@ -80,6 +80,9 @@ pub struct Transcript {
     /// onto a different Message than the call's, so this is looked up by
     /// request id rather than read out of `activities`.
     pub settled_requests: HashSet<String>,
+    /// Whether older Messages were left out ([`TranscriptWindow::omitted`]),
+    /// so the oldest rows here leave as new ones arrive.
+    pub truncated: bool,
 }
 
 /// `window` as a [`Transcript`]: its Messages' origins joined, and the settled
@@ -95,6 +98,7 @@ pub(crate) async fn resolve(
         activities,
         turn_outcomes,
         rewound_turns,
+        omitted,
         ..
     } = window;
     let mut origins = crate::dao::transcript_origins(pool, task_id, &entries).await?;
@@ -118,6 +122,7 @@ pub(crate) async fn resolve(
         turn_outcomes,
         rewound_turns,
         settled_requests,
+        truncated: omitted > 0,
     })
 }
 

@@ -51,74 +51,84 @@ pub(crate) fn dedupe_snapshot_bodies(projection: &mut Value) {
         .as_str()
         .unwrap_or_default()
         .to_string();
-    let messages = records_by_id(&projection["messages"], "text");
-    let checkpoints = records_by_id(&projection["checkpoints"], "files");
-    let subagents: HashMap<String, Value> = projection["subagents"]
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|record| Some((record["id"].as_str()?.to_string(), record.clone())))
-        .collect();
-    let dedupe = |item: &mut Value| dedupe_item(item, &messages, &checkpoints, &subagents);
+    let mut bodies = BodyRecords::default();
+    for key in BodyRecords::KEYS {
+        for record in projection[key].as_array().into_iter().flatten() {
+            bodies.add(key, record);
+        }
+    }
     if let Some(rows) = projection["visibleTurnItems"].as_array_mut() {
         for row in rows.iter_mut().filter(|row| is_local_row(&thread_id, row)) {
-            dedupe(&mut row["item"]);
+            bodies.dedupe(&mut row["item"]);
         }
     }
     if let Some(items) = projection["turnItems"].as_array_mut() {
-        items.iter_mut().for_each(dedupe);
+        items.iter_mut().for_each(|item| bodies.dedupe(item));
     }
 }
 
-fn records_by_id(records: &Value, field: &str) -> HashMap<String, Value> {
-    records
-        .as_array()
-        .into_iter()
-        .flatten()
-        .filter_map(|record| Some((record["id"].as_str()?.to_string(), record[field].clone())))
-        .collect()
+/// The bodies a client already holds in its records, by record id.
+#[derive(Default)]
+pub(super) struct BodyRecords {
+    messages: HashMap<String, Value>,
+    checkpoints: HashMap<String, Value>,
+    subagents: HashMap<String, Value>,
 }
 
-fn dedupe_item(
-    item: &mut Value,
-    messages: &HashMap<String, Value>,
-    checkpoints: &HashMap<String, Value>,
-    subagents: &HashMap<String, Value>,
-) {
-    let record = |records: &HashMap<String, Value>, key: &str| {
-        item[key].as_str().and_then(|id| records.get(id)).cloned()
-    };
-    let kind = item["type"].as_str().map(str::to_owned);
-    match kind.as_deref() {
-        Some("user_message" | "assistant_message") => {
-            let text = &item["text"];
-            if text != "" && record(messages, "messageId").as_ref() == Some(text) {
-                item["text"] = json!("");
-                item["textOmitted"] = json!(true);
+impl BodyRecords {
+    const KEYS: [&str; 3] = ["messages", "checkpoints", "subagents"];
+
+    /// Adds a record of the projection's `key` array; any other array's
+    /// records carry no body a turn item repeats.
+    pub(super) fn add(&mut self, key: &str, record: &Value) {
+        let Some(id) = record["id"].as_str().map(str::to_string) else {
+            return;
+        };
+        match key {
+            "messages" => self.messages.insert(id, record["text"].clone()),
+            "checkpoints" => self.checkpoints.insert(id, record["files"].clone()),
+            "subagents" => self.subagents.insert(id, record.clone()),
+            _ => None,
+        };
+    }
+
+    /// Blanks and marks each of `item`'s bodies that a record holds verbatim.
+    pub(super) fn dedupe(&self, item: &mut Value) {
+        let record = |records: &HashMap<String, Value>, key: &str| {
+            item[key].as_str().and_then(|id| records.get(id)).cloned()
+        };
+        let kind = item["type"].as_str().map(str::to_owned);
+        match kind.as_deref() {
+            Some("user_message" | "assistant_message") => {
+                let text = &item["text"];
+                if text != "" && record(&self.messages, "messageId").as_ref() == Some(text) {
+                    item["text"] = json!("");
+                    item["textOmitted"] = json!(true);
+                }
             }
+            Some("checkpoint") => {
+                let files = &item["files"];
+                let non_empty = files.as_array().is_some_and(|files| !files.is_empty());
+                if non_empty && record(&self.checkpoints, "checkpointId").as_ref() == Some(files) {
+                    item["files"] = json!([]);
+                    item["filesOmitted"] = json!(true);
+                }
+            }
+            Some("subagent") => {
+                let Some(previous) = record(&self.subagents, "subagentId") else {
+                    return;
+                };
+                if item["prompt"] != "" && previous["prompt"] == item["prompt"] {
+                    item["prompt"] = json!("");
+                    item["promptOmitted"] = json!(true);
+                }
+                if !item["result"].is_null() && previous["result"] == item["result"] {
+                    item["result"] = Value::Null;
+                    item["resultOmitted"] = json!(true);
+                }
+            }
+            _ => {}
         }
-        Some("checkpoint") => {
-            let files = &item["files"];
-            let non_empty = files.as_array().is_some_and(|files| !files.is_empty());
-            if non_empty && record(checkpoints, "checkpointId").as_ref() == Some(files) {
-                item["files"] = json!([]);
-                item["filesOmitted"] = json!(true);
-            }
-        }
-        Some("subagent") => {
-            let Some(previous) = record(subagents, "subagentId") else {
-                return;
-            };
-            if item["prompt"] != "" && previous["prompt"] == item["prompt"] {
-                item["prompt"] = json!("");
-                item["promptOmitted"] = json!(true);
-            }
-            if !item["result"].is_null() && previous["result"] == item["result"] {
-                item["result"] = Value::Null;
-                item["resultOmitted"] = json!(true);
-            }
-        }
-        _ => {}
     }
 }
 

@@ -934,7 +934,7 @@ type TimelineKey = (String, u8, usize);
 
 /// The turn items and conversation messages a transcript window renders, in
 /// the scope this module documents at its head. Items are ordered by time,
-/// messages and activities interleaved, and numbered in that order.
+/// messages and activities interleaved, and numbered by [`timeline_ordinal`].
 pub(crate) fn turn_items_and_messages(
     conversation: &Conversation,
     transcript: &Transcript,
@@ -1186,15 +1186,46 @@ pub(crate) fn turn_items_and_messages(
     }
 
     timeline.sort_by(|(left, _), (right, _)| left.cmp(right));
-    let turn_items = timeline
+    let mut turn_items: Vec<Value> = timeline
         .into_iter()
-        .enumerate()
-        .map(|(ordinal, (_, mut item))| {
-            item["ordinal"] = json!(ordinal);
+        .map(|((at, rank, _), mut item)| {
+            item["ordinal"] = json!(timeline_ordinal(&at, rank));
             item
         })
         .collect();
+    space_ordinals(&mut turn_items);
     (turn_items, messages)
+}
+
+/// Ordinals one millisecond of the timeline spans, and one rank within it.
+const ORDINALS_PER_MS: i64 = 4_096;
+pub(super) const ORDINALS_PER_RANK: i64 = 1_024;
+
+/// 2025-01-01, before any Task. Counted from here rather than from 1970, an
+/// ordinal stays inside the integers JavaScript holds exactly until 2094.
+const ORDINAL_EPOCH_MS: i64 = 1_735_689_600_000;
+
+/// The ordinal an item at `at` takes, whatever else the window holds.
+///
+/// Deliberately not its index: a window that slides or gains an earlier row
+/// would renumber every later item, and each would be sent again. At least 1,
+/// since a fork's own row is 0.
+pub(super) fn timeline_ordinal(at: &str, rank: u8) -> i64 {
+    let since_epoch = chrono::DateTime::parse_from_rfc3339(at)
+        .map_or(0, |at| at.timestamp_millis() - ORDINAL_EPOCH_MS)
+        .max(0);
+    1 + since_epoch * ORDINALS_PER_MS + i64::from(rank) * ORDINALS_PER_RANK
+}
+
+/// Raises each ordinal that is not above the one before it, for `items`
+/// already in timeline order.
+pub(super) fn space_ordinals(items: &mut [Value]) {
+    let mut previous = 0;
+    for item in items {
+        let ordinal = item["ordinal"].as_i64().unwrap_or(0).max(previous + 1);
+        item["ordinal"] = json!(ordinal);
+        previous = ordinal;
+    }
 }
 
 fn request_id(activity: &Activity) -> Option<&str> {
@@ -1412,8 +1443,8 @@ fn fork_turn_item(conversation: &Conversation, lineage: &Lineage) -> Option<Valu
 fn visible_turn_items(thread_id: &str, turn_items: &[Value]) -> Vec<Value> {
     turn_items
         .iter()
-        .filter_map(|item| {
-            let position = item.get("ordinal")?.clone();
+        .enumerate()
+        .filter_map(|(position, item)| {
             let id = item.get("id")?.clone();
             Some(json!({
                 "position": position,
@@ -1468,11 +1499,6 @@ pub(crate) fn thread_projection(
         thread_created_items(conversation, &uncarded, &runs, defaults),
     );
     if let Some(fork_item) = fork_turn_item(conversation, lineage) {
-        for item in &mut turn_items {
-            if let Some(ordinal) = item.get("ordinal").and_then(Value::as_i64) {
-                item["ordinal"] = json!(ordinal + 1);
-            }
-        }
         turn_items.insert(0, fork_item);
     }
     let visible_turn_items = visible_turn_items(&conversation.task_id, &turn_items);

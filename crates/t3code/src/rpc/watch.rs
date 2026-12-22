@@ -4,12 +4,17 @@ use crate::config::AgentModelDefaults;
 use crate::feed;
 use crate::poll_gate::first_tick;
 use crate::projection::Compactions;
+use crate::projection::NoEvents;
 use crate::projection::ShellWire;
+use crate::projection::ThreadBaseline;
+use crate::projection::ThreadChange;
 use crate::reads::T3Reads;
 use crate::review;
+use crate::rpc::metrics::THREAD_MOVES;
 use crate::rpc::metrics::THREAD_SUBSCRIPTIONS;
 use crate::snapshots::SnapshotShape;
 use crate::snapshots::ThreadDetailV2;
+use crate::snapshots::snapshot_sequence;
 use crate::snapshots::thread_detail_v2_under;
 use crate::state::Deployment;
 use crate::subscription;
@@ -20,6 +25,7 @@ use crate::subscriptions::THREAD_POLL_INTERVAL;
 use crate::subscriptions::VCS_STATUS_POLL_INTERVAL;
 use feed::ShellFeed;
 use moatless_core::change_feed::conversation::ConversationHead;
+use moatless_core::change_feed::conversation::EVENTS_PER_CHANGE;
 use moatless_core::change_feed::listing::ListingHead;
 use moatless_types::access_control::ScopeContext;
 use serde_json::Value;
@@ -28,6 +34,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
 use tokio::sync::watch;
+use tracing::debug;
 use tracing::warn;
 
 /// Reports one conversation's branch state, polled rather than pushed since the
@@ -147,19 +154,92 @@ pub(crate) struct WatchedThreadV2 {
     pub(crate) task_id: String,
     /// The head the client was last sent, or already held.
     pub(crate) head: ConversationHead,
+    /// What the client holds at `head`; `None` when that is not known, and the
+    /// first move is then a snapshot.
+    pub(crate) held: Option<ThreadBaseline>,
     /// Applied to every snapshot after the first, none of which is bounded.
     pub(crate) compactions: Compactions,
     pub(crate) signals: watch::Receiver<Option<ThreadSignal>>,
 }
 
 /// The `snapshot` stream item a V2 thread subscription sends, shaped as
-/// [`ThreadDetailV2::take_shaped`] describes.
-pub(crate) fn thread_snapshot_item(detail: &mut ThreadDetailV2, shape: SnapshotShape) -> Value {
-    detail.take_shaped(json!({ "kind": "snapshot" }), shape)
+/// [`ThreadDetailV2::take_shaped`] describes, and what its client then holds.
+pub(crate) fn thread_snapshot_item(
+    detail: &mut ThreadDetailV2,
+    shape: SnapshotShape,
+) -> (Value, ThreadBaseline) {
+    let mut held = ThreadBaseline::of(&detail.snapshot["projection"]);
+    let item = detail.take_shaped_for(json!({ "kind": "snapshot" }), shape, Some(&mut held));
+    (item, held)
 }
 
-/// Answers every move of the conversation's head with the whole projection
-/// rather than the events between.
+/// The stream items that take a client from `held` to `detail`, and moves
+/// `held` there: the events between, or a snapshot when there are none that
+/// would.
+///
+/// The last event alone carries the head's own sequence. A client cut off
+/// inside a move then reports one no snapshot has, and gets a snapshot.
+pub(crate) fn thread_move_items(
+    held: &mut Option<ThreadBaseline>,
+    detail: &mut ThreadDetailV2,
+    compactions: Compactions,
+) -> Vec<Value> {
+    let changes = held
+        .as_mut()
+        .map_or(Err(NoEvents::UnknownBaseline), |held| {
+            held.advance(
+                &detail.snapshot["projection"],
+                detail.truncated,
+                compactions.dedupe_bodies,
+                usize::try_from(EVENTS_PER_CHANGE).unwrap_or(usize::MAX),
+            )
+        });
+    let reason = match changes {
+        Ok(changes) => {
+            metrics::counter!(THREAD_MOVES, "answer" => "events", "reason" => "none").increment(1);
+            return event_items(&detail.snapshot, snapshot_sequence(detail.head), changes);
+        }
+        Err(reason) => reason,
+    };
+    metrics::counter!(THREAD_MOVES, "answer" => "snapshot", "reason" => reason.label())
+        .increment(1);
+    debug!(?reason, "Answered a T3 UI thread move with a snapshot");
+    let shape = SnapshotShape {
+        bounded: false,
+        compactions,
+    };
+    let (item, now_held) = thread_snapshot_item(detail, shape);
+    *held = Some(now_held);
+    vec![item]
+}
+
+/// `changes` as the stream's `event` items, numbered up to `sequence`.
+fn event_items(snapshot: &Value, sequence: i64, changes: Vec<ThreadChange>) -> Vec<Value> {
+    let projection = &snapshot["projection"];
+    let thread_id = &projection["thread"]["id"];
+    (0..changes.len())
+        .rev()
+        .zip(changes)
+        .map(|(remaining, change)| {
+            let sequence = sequence - remaining as i64;
+            json!({
+                "kind": "event",
+                "sequence": sequence,
+                "event": {
+                    "id": format!("{}:event:{sequence}", thread_id.as_str().unwrap_or_default()),
+                    "threadId": thread_id,
+                    // What the client then holds as the projection's `updatedAt`.
+                    "occurredAt": projection["updatedAt"],
+                    "type": change.kind,
+                    "payload": change.payload
+                }
+            })
+        })
+        .collect()
+}
+
+/// Answers every move of the conversation's head with what changed, as
+/// [`thread_move_items`] puts it.
 pub(crate) async fn watch_thread_v2(
     sink: subscription::StreamSink,
     mut watched: WatchedThreadV2,
@@ -189,19 +269,17 @@ pub(crate) async fn watch_thread_v2(
             Ok(Some(detail)) => detail,
             Ok(None) => return Err(StreamFailure::message("Conversation not found")),
             Err(error) => {
-                // The head is not advanced, so the next pass rebuilds the
-                // same snapshot.
+                // The head is not advanced, so the next pass reads the same
+                // move again.
                 warn!(%error, user_id = %watched.viewer.user_id, "Failed to assemble the T3 UI conversation");
                 tokio::time::sleep(THREAD_POLL_INTERVAL).await;
                 continue;
             }
         };
         watched.head = detail.head;
-        let shape = SnapshotShape {
-            bounded: false,
-            compactions: watched.compactions,
-        };
-        if !sink.send(thread_snapshot_item(&mut detail, shape)).await {
+        let items = thread_move_items(&mut watched.held, &mut detail, watched.compactions);
+        // In one chunk, so a client applies a move whole.
+        if !sink.send_values(items).await {
             return Ok(());
         }
     }

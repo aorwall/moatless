@@ -9,7 +9,10 @@ use crate::commands;
 use crate::commands::CommandContext;
 use crate::oauth::Scope;
 use crate::projection::Compactions;
+use crate::projection::ThreadBaseline;
+use crate::projection::bound_projection;
 use crate::projection::turn_number_of_run;
+use crate::reads::T3Reads;
 use crate::rpc::envelope::RequestId;
 use crate::rpc::envelope::failure_exit;
 use crate::rpc::envelope::success_exit;
@@ -19,6 +22,8 @@ use crate::rpc::table::MethodTable;
 use crate::rpc::table::Request;
 use crate::rpc::watch;
 use crate::snapshots::SnapshotShape;
+use crate::snapshots::ThreadDetailV2;
+use crate::snapshots::snapshot_sequence;
 use crate::snapshots::thread_detail_v2;
 use crate::state::UiRpcState;
 use crate::subscriptions::OrchestrationV2SubscribeThreadInput;
@@ -457,11 +462,33 @@ pub(super) async fn orchestration_get_turn_item(
     }
 }
 
+/// What a client that reports `detail`'s own head holds, read from the head
+/// rather than sent. `None` when the thread moved while its rows were read:
+/// `detail` then has changes the client was never sent.
+async fn held_at_head(
+    reads: &T3Reads,
+    detail: &ThreadDetailV2,
+    bounded: bool,
+) -> Option<ThreadBaseline> {
+    let conversations = reads.conversations();
+    let projection = &detail.snapshot["projection"];
+    let task_id = projection["thread"]["id"].as_str()?;
+    if conversations.conversation_head(task_id).await.ok()? != detail.head {
+        return None;
+    }
+    let mut held = ThreadBaseline::of(projection);
+    if bounded {
+        let mut window = projection.clone();
+        bound_projection(&mut window, 0);
+        held.bounded_to(&window);
+    }
+    Some(held.unverified(projection))
+}
+
 impl ProtocolSession {
     /// `orchestration.subscribeThread` for a V2 client: the projection, then
-    /// the whole projection again each time the conversation moves, which the
-    /// client replaces what it holds with. Only the first may be bounded: a
-    /// bounded one resets the history the client paged in.
+    /// what changed each time the conversation moves. Only the first snapshot
+    /// may be bounded: a bounded one resets the history the client paged in.
     pub(super) async fn orchestration_subscribe_thread_v2(
         &mut self,
         request: Request<OrchestrationV2SubscribeThreadInput>,
@@ -492,22 +519,25 @@ impl ProtocolSession {
             }
         };
         let mut values = Vec::new();
-        // A client already at this head holds what a snapshot would send.
-        let behind = payload
-            .after_sequence
-            .is_none_or(|after| after < detail.head.sequence());
+        // Any other sequence is behind this head, inside a move that was cut
+        // off, or from another database; none of them says what is held.
+        let current = payload.after_sequence == Some(snapshot_sequence(detail.head));
         let compactions = Compactions {
             dedupe_bodies: payload.accept_deduped_bodies,
             compact_turn_items: payload.accept_compact_turn_items,
             compact_ids: payload.accept_compact_ids,
         };
-        if behind {
+        let held = if current {
+            held_at_head(&state.reads, &detail, payload.accept_bounded_snapshot).await
+        } else {
             let shape = SnapshotShape {
                 bounded: payload.accept_bounded_snapshot,
                 compactions,
             };
-            values.push(watch::thread_snapshot_item(&mut detail, shape));
-        }
+            let (item, held) = watch::thread_snapshot_item(&mut detail, shape);
+            values.push(item);
+            Some(held)
+        };
         if payload.request_completion_marker.unwrap_or(false) {
             values.push(json!({ "kind": "synchronized" }));
         }
@@ -522,6 +552,7 @@ impl ProtocolSession {
             signals: state.changes.thread(&task_id),
             task_id,
             head: detail.head,
+            held,
         };
         self.streams.start_produced(&id, Some(values), move |sink| {
             watch::watch_thread_v2(sink, watched)
