@@ -1,0 +1,22 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "INSERT INTO sandbox_pressure (\n                   sandbox_id, memory_since, memory_used_bytes, memory_limit_bytes,\n                   oom_killed_at, disk_since, disk_used_bytes, disk_limit_bytes)\n               SELECT s.sandbox_id, $2, $3, $4, $5, $6, $7, $8\n               FROM sandboxes s\n               WHERE s.sandbox_id =\n                     COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)\n                 AND s.desired_state = $9\n               ON CONFLICT (sandbox_id) DO UPDATE SET\n                   memory_since = EXCLUDED.memory_since,\n                   memory_used_bytes = EXCLUDED.memory_used_bytes,\n                   memory_limit_bytes = EXCLUDED.memory_limit_bytes,\n                   oom_killed_at = EXCLUDED.oom_killed_at,\n                   disk_since = EXCLUDED.disk_since,\n                   disk_used_bytes = EXCLUDED.disk_used_bytes,\n                   disk_limit_bytes = EXCLUDED.disk_limit_bytes,\n                   reported_at = NOW()",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Timestamptz",
+        "Int8",
+        "Int8",
+        "Timestamptz",
+        "Timestamptz",
+        "Int8",
+        "Int8",
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "6c80c0968d2e3007661f65d5767aa20153941330d582a9da4cb4f14b77d64b8c"
+}

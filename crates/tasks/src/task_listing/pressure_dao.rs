@@ -10,7 +10,6 @@ use moatless_types::task::TaskStatus;
 
 use super::PressuredSandbox;
 
-#[derive(sqlx::FromRow)]
 struct Row {
     sandbox_id: String,
     task_ids: Vec<String>,
@@ -38,9 +37,10 @@ fn resource(
 pub(super) async fn pressured_sandboxes(
     pool: &DbPool,
 ) -> Result<Vec<PressuredSandbox>, sqlx::Error> {
-    let rows: Vec<Row> = sqlx::query_as(
+    let rows = sqlx::query_as!(
+        Row,
         r#"SELECT p.sandbox_id,
-                  array_agg(t.task_id ORDER BY t.created_at, t.task_id) AS task_ids,
+                  array_agg(t.task_id ORDER BY t.created_at, t.task_id) AS "task_ids!",
                   p.memory_since, p.memory_used_bytes, p.memory_limit_bytes,
                   p.oom_killed_at,
                   p.disk_since, p.disk_used_bytes, p.disk_limit_bytes
@@ -52,10 +52,10 @@ pub(super) async fn pressured_sandboxes(
              AND t.status = $3
            GROUP BY p.sandbox_id
            ORDER BY p.sandbox_id"#,
+        SANDBOX_PRESSURE_LEASE.as_secs_f64(),
+        SandboxDesiredState::Running.as_str(),
+        TaskStatus::Open.as_str(),
     )
-    .bind(SANDBOX_PRESSURE_LEASE.as_secs_f64())
-    .bind(SandboxDesiredState::Running.as_str())
-    .bind(TaskStatus::Open.as_str())
     .fetch_all(pool)
     .await?;
     Ok(rows

@@ -634,11 +634,13 @@ impl LifecycleDao for PgLifecycleDao {
         // The pod that reported is going away, except on a start, which may
         // find it already running and would hide a warning it still has.
         if write.marker.kind != OperationKind::Start {
-            sqlx::query("DELETE FROM sandbox_pressure WHERE sandbox_id = $1")
-                .bind(sandbox_id)
-                .execute(&mut *tx)
-                .await
-                .map_err(|e| StoreError::with_source("clear sandbox pressure", e))?;
+            sqlx::query!(
+                "DELETE FROM sandbox_pressure WHERE sandbox_id = $1",
+                sandbox_id.as_str()
+            )
+            .execute(&mut *tx)
+            .await
+            .map_err(|e| StoreError::with_source("clear sandbox pressure", e))?;
         }
 
         // Only when intent actually moved: the marker is rewritten on every
@@ -898,13 +900,13 @@ impl LifecycleDao for PgLifecycleDao {
     ) -> Result<(), StoreError> {
         // The founding Task's id is the Sandbox's id, and still names it once
         // that Task is deleted and other Members remain.
-        const SANDBOX: &str =
-            "COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)";
         if pressure.is_calm() {
-            return sqlx::query(sqlx::AssertSqlSafe(format!(
-                "DELETE FROM sandbox_pressure WHERE sandbox_id = {SANDBOX}"
-            )))
-            .bind(task_id)
+            return sqlx::query!(
+                r#"DELETE FROM sandbox_pressure
+                   WHERE sandbox_id =
+                         COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)"#,
+                task_id,
+            )
             .execute(&self.pool)
             .await
             .map(|_| ())
@@ -913,13 +915,15 @@ impl LifecycleDao for PgLifecycleDao {
         let (memory, disk) = (pressure.memory.as_ref(), pressure.disk.as_ref());
         // From `sandboxes` at `running`, so a report that lands after a stop
         // does not bring back the warning the stop cleared.
-        sqlx::query(sqlx::AssertSqlSafe(format!(
+        sqlx::query!(
             r#"INSERT INTO sandbox_pressure (
                    sandbox_id, memory_since, memory_used_bytes, memory_limit_bytes,
                    oom_killed_at, disk_since, disk_used_bytes, disk_limit_bytes)
                SELECT s.sandbox_id, $2, $3, $4, $5, $6, $7, $8
                FROM sandboxes s
-               WHERE s.sandbox_id = {SANDBOX} AND s.desired_state = $9
+               WHERE s.sandbox_id =
+                     COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)
+                 AND s.desired_state = $9
                ON CONFLICT (sandbox_id) DO UPDATE SET
                    memory_since = EXCLUDED.memory_since,
                    memory_used_bytes = EXCLUDED.memory_used_bytes,
@@ -928,17 +932,17 @@ impl LifecycleDao for PgLifecycleDao {
                    disk_since = EXCLUDED.disk_since,
                    disk_used_bytes = EXCLUDED.disk_used_bytes,
                    disk_limit_bytes = EXCLUDED.disk_limit_bytes,
-                   reported_at = NOW()"#
-        )))
-        .bind(task_id)
-        .bind(memory.map(|m| m.since))
-        .bind(memory.map(|m| m.used_bytes))
-        .bind(memory.map(|m| m.limit_bytes))
-        .bind(pressure.oom_killed_at)
-        .bind(disk.map(|d| d.since))
-        .bind(disk.map(|d| d.used_bytes))
-        .bind(disk.map(|d| d.limit_bytes))
-        .bind(SandboxDesiredState::Running.as_str())
+                   reported_at = NOW()"#,
+            task_id,
+            memory.map(|m| m.since),
+            memory.map(|m| m.used_bytes),
+            memory.map(|m| m.limit_bytes),
+            pressure.oom_killed_at,
+            disk.map(|d| d.since),
+            disk.map(|d| d.used_bytes),
+            disk.map(|d| d.limit_bytes),
+            SandboxDesiredState::Running.as_str(),
+        )
         .execute(&self.pool)
         .await
         .map(|_| ())
