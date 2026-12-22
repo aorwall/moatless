@@ -315,6 +315,7 @@ fn disk_use(roots: &[PathBuf]) -> u64 {
         if !seen.insert((device, meta.ino())) {
             continue;
         }
+        total += meta.blocks() * 512;
         let mut pending = vec![root.clone()];
         while let Some(dir) = pending.pop() {
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -379,6 +380,10 @@ mod tests {
         let nested = root.join("tmp");
         std::fs::create_dir(&nested).expect("mkdir");
         std::fs::write(nested.join("big"), vec![1u8; 64 * 1024]).expect("write");
+        // XFS charges a directory no blocks until its entries outgrow the inode.
+        for i in 0..200 {
+            std::fs::write(nested.join(format!("empty-{i}")), "").expect("write");
+        }
         std::fs::hard_link(nested.join("big"), root.join("link")).expect("hard link");
         let once = disk_use(std::slice::from_ref(&root));
         assert!((64 * 1024..128 * 1024).contains(&once), "{once}");
