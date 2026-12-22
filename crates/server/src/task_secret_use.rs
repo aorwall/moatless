@@ -1,8 +1,8 @@
 //! `GET /api/v1/tasks/{task_id}/secrets` and `POST …/secrets/use`.
 //!
-//! A Task's own sandbox lists its task secrets, and fetches the values of
-//! those and of stored ones for one `moat secret run`. Only that Task's
-//! sandbox token is accepted.
+//! A Task's sandbox lists its task secrets, and fetches the values of those
+//! and of stored ones for one `moat secret run`. A Task that joined another's
+//! sandbox reads stored ones only.
 
 use std::collections::BTreeMap;
 use std::sync::Arc;
@@ -15,6 +15,7 @@ use moatless_core::error::error_response;
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::TaskSecretMetadata;
 use moatless_identity::secret::task_secrets::TaskSecrets;
+use moatless_ports::task::TaskReader;
 use moatless_tasks::task_turn::operations::TaskTurns;
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -42,12 +43,13 @@ const MAX_KEYS: usize = 32;
 
 pub(crate) type Refusal = (StatusCode, String);
 
-/// Answers a Task's own sandbox about the secrets it may use.
+/// Answers a Task's sandbox about the secrets it may use.
 pub struct TaskSecretAccess {
     callers: Arc<SandboxCallers>,
     secrets: Arc<TaskSecrets>,
     stored: StoredSecretAccess,
     turns: Arc<TaskTurns>,
+    tasks: Arc<dyn TaskReader>,
 }
 
 impl TaskSecretAccess {
@@ -56,29 +58,49 @@ impl TaskSecretAccess {
         secrets: Arc<TaskSecrets>,
         stored: StoredSecretAccess,
         turns: Arc<TaskTurns>,
+        tasks: Arc<dyn TaskReader>,
     ) -> Self {
         Self {
             callers,
             secrets,
             stored,
             turns,
+            tasks,
         }
     }
 
-    async fn caller(&self, token: Option<&str>, task_id: &str) -> Result<SandboxScope, Refusal> {
-        let scope = self
-            .callers
-            .authenticate(token)
+    async fn caller(&self, token: Option<&str>) -> Result<SandboxScope, Refusal> {
+        self.callers.authenticate(token).await.map_err(|e| match e {
+            CallerError::Upstream(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
+            CallerError::Unauthorized(_) | CallerError::SandboxGone => (
+                StatusCode::UNAUTHORIZED,
+                format!("Only a task's own sandbox reads its secrets: {e}"),
+            ),
+        })
+    }
+
+    /// Refuses a Task that does not run in the sandbox of `scope`. The token
+    /// names only the founding Task, so a joined one is looked up.
+    async fn member_task(&self, scope: &SandboxScope, task_id: &str) -> Result<(), Refusal> {
+        if own_task(scope, task_id).is_ok() {
+            return Ok(());
+        }
+        let members = self
+            .tasks
+            .sandbox_members(&scope.sandbox, false)
             .await
-            .map_err(|e| match e {
-                CallerError::Upstream(message) => (StatusCode::SERVICE_UNAVAILABLE, message),
-                CallerError::Unauthorized(_) | CallerError::SandboxGone => (
-                    StatusCode::UNAUTHORIZED,
-                    format!("Only a task's own sandbox reads its secrets: {e}"),
-                ),
+            .map_err(|error| {
+                warn!(%error, sandbox_id = %scope.sandbox, "Failed to read the sandbox's Tasks");
+                (
+                    StatusCode::SERVICE_UNAVAILABLE,
+                    "Failed to read the sandbox's tasks".to_string(),
+                )
             })?;
-        own_task(&scope, task_id)?;
-        Ok(scope)
+        if members.iter().any(|member| member == task_id) {
+            Ok(())
+        } else {
+            Err(another_sandbox())
+        }
     }
 
     async fn list(
@@ -86,7 +108,7 @@ impl TaskSecretAccess {
         token: Option<&str>,
         task_id: &str,
     ) -> Result<Vec<TaskSecretMetadata>, Refusal> {
-        self.caller(token, task_id).await?;
+        own_task(&self.caller(token).await?, task_id)?;
         self.secrets.list(task_id).await.map_err(refusal)
     }
 
@@ -103,9 +125,20 @@ impl TaskSecretAccess {
                 format!("Name at most {MAX_KEYS} keys."),
             ));
         }
-        let scope = self.caller(token, task_id).await?;
+        let scope = self.caller(token).await?;
+        self.member_task(&scope, task_id).await?;
         let on_task = self.secrets.list(task_id).await.map_err(refusal)?;
         let (task_keys, stored_keys) = split_by_task(keys, &on_task);
+        if !task_keys.is_empty() && own_task(&scope, task_id).is_err() {
+            return Err((
+                StatusCode::FORBIDDEN,
+                format!(
+                    "{} is a task secret of a task that joined this sandbox; only the task the \
+                     sandbox was started for can use its task secrets",
+                    task_keys.join(", ")
+                ),
+            ));
+        }
         // Before the take, which deletes a `once` secret: a key found nowhere
         // must not cost the Task that secret.
         let mut values = self.stored.read(&scope, &stored_keys).await?;
@@ -141,11 +174,15 @@ fn own_task(scope: &SandboxScope, task_id: &str) -> Result<(), Refusal> {
     if scope.task.as_deref() == Some(task_id) {
         Ok(())
     } else {
-        Err((
-            StatusCode::FORBIDDEN,
-            "A sandbox reads only its own task's secrets".to_string(),
-        ))
+        Err(another_sandbox())
     }
+}
+
+fn another_sandbox() -> Refusal {
+    (
+        StatusCode::FORBIDDEN,
+        "A sandbox reads only its own task's secrets".to_string(),
+    )
 }
 
 fn refusal(error: SecretError) -> Refusal {
@@ -195,8 +232,8 @@ pub async fn list_task_secrets(
 /// The values of `keys` for one `moat secret run`.
 ///
 /// Each is this task's secret, else its user's, else a global one. Records the
-/// use and deletes a task secret it spends. Only the Task's own sandbox token
-/// can call it.
+/// use and deletes a task secret it spends. A task that joined another's
+/// sandbox gets stored secrets only.
 #[utoipa::path(
     post,
     path = "/api/v1/tasks/{task_id}/secrets/use",
@@ -206,7 +243,7 @@ pub async fn list_task_secrets(
     responses(
         (status = 200, description = "The values, by key", body = UseTaskSecretsResponse),
         (status = 401, description = "Not a sandbox token", body = moatless_api_schemas::error::ErrorBody),
-        (status = 403, description = "Another task's sandbox, or a stored secret no sandbox may read", body = moatless_api_schemas::error::ErrorBody),
+        (status = 403, description = "Another task's sandbox, a joined task's own task secret, or a stored secret no sandbox may read", body = moatless_api_schemas::error::ErrorBody),
         (status = 404, description = "A key is neither on this task nor stored", body = moatless_api_schemas::error::ErrorBody)
     )
 )]
@@ -239,9 +276,15 @@ pub fn task_secret_router(
         .split_for_parts()
 }
 
+#[cfg(all(test, feature = "db-tests"))]
+#[path = "task_secret_use_db_tests.rs"]
+mod db_tests;
+
 #[cfg(test)]
 mod tests {
+    use moatless_ports::task::MockTaskReader;
     use moatless_types::attribution::Attribution;
+    use moatless_types::store::StoreError;
 
     use super::*;
 
@@ -257,7 +300,7 @@ mod tests {
         }
     }
 
-    fn access() -> TaskSecretAccess {
+    fn access(tasks: MockTaskReader) -> TaskSecretAccess {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .acquire_timeout(std::time::Duration::from_millis(100))
             .connect_lazy("postgres://postgres@127.0.0.1:1/none")
@@ -277,6 +320,7 @@ mod tests {
                 None,
             ),
             moatless_tasks::compose::task_graph(pool).task_turns(),
+            Arc::new(tasks),
         )
     }
 
@@ -287,6 +331,33 @@ mod tests {
             let (status, _) = own_task(&other, "task-b").unwrap_err();
             assert_eq!(status, StatusCode::FORBIDDEN);
         }
+    }
+
+    #[tokio::test]
+    async fn a_joined_task_is_admitted_and_another_sandboxes_is_not() {
+        let mut tasks = MockTaskReader::new();
+        tasks
+            .expect_sandbox_members()
+            .withf(|sandbox, tree| sandbox == "sandbox-a" && !tree)
+            .returning(|_, _| Ok(vec!["sandbox-a".to_string(), "joined".to_string()]));
+        let access = access(tasks);
+        let founding = scope(Some("sandbox-a"));
+        assert!(access.member_task(&founding, "joined").await.is_ok());
+        let (status, _) = access.member_task(&founding, "other").await.unwrap_err();
+        assert_eq!(status, StatusCode::FORBIDDEN);
+    }
+
+    #[tokio::test]
+    async fn unreadable_members_refuse_a_joined_task() {
+        let mut tasks = MockTaskReader::new();
+        tasks
+            .expect_sandbox_members()
+            .returning(|_, _| Err(StoreError::new("down")));
+        let (status, _) = access(tasks)
+            .member_task(&scope(Some("sandbox-a")), "joined")
+            .await
+            .unwrap_err();
+        assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
     }
 
     #[test]
@@ -307,7 +378,7 @@ mod tests {
 
     #[tokio::test]
     async fn a_call_without_a_sandbox_token_is_unauthorized() {
-        let access = access();
+        let access = access(MockTaskReader::new());
         let (status, _) = access.list(None, "task-a").await.unwrap_err();
         assert_eq!(status, StatusCode::UNAUTHORIZED);
         let Err((status, _)) = access.take(None, "task-a", &["KEY".to_string()]).await else {

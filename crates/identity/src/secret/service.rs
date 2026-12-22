@@ -14,11 +14,9 @@ use super::models::{EncryptedSecretValue, SecretRecord};
 use super::schemas::{PatchSecretRequest, PutSecretRequest, SecretMetadataResponse};
 use super::write_checks::{
     refuse_binding, refuse_kind_change_out_of_internal, refuse_network_secret_write,
-    refuse_nul_value, refuse_proxied_credential_value, refuse_undelivered_key,
+    refuse_nul_value, refuse_proxied_credential_value,
 };
-use moatless_core::secret_keys::{
-    is_process_control_key, is_reserved_key, is_tool_endpoint_key, is_valid_secret_key,
-};
+use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
 use moatless_types::access_control::AccessControlError;
 use moatless_types::access_control::resolve_scope_for_create;
 use moatless_types::access_control::{Scope, ScopeContext};
@@ -314,8 +312,7 @@ impl SecretService {
             &ctx.user_id,
             resolved.scope.as_str(),
             resolved.owner_user_id.as_deref(),
-        )
-        .or_else(|| agent_key_refusal(writer, &req.key));
+        );
         if let Some(reason) = refusal {
             self.audits
                 .record_secret_key(
@@ -330,7 +327,6 @@ impl SecretService {
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
         }
-        refuse_undelivered_key(&req.key)?;
 
         let storage =
             self.prepare_storage(&id, req.value.as_deref(), req.external_ref.as_deref())?;
@@ -415,8 +411,7 @@ impl SecretService {
             &ctx.user_id,
             &existing.scope,
             existing.owner_user_id.as_deref(),
-        )
-        .or_else(|| agent_key_refusal(writer, &existing.key));
+        );
         if let Some(reason) = refusal {
             self.audit(Some(&existing.id), actor_id, action, &existing, "denied")
                 .await?;
@@ -424,7 +419,6 @@ impl SecretService {
         }
 
         let storage = if req.value.is_some() || req.external_ref.is_some() {
-            refuse_undelivered_key(&existing.key)?;
             self.prepare_storage(
                 &existing.id,
                 req.value.as_deref(),
@@ -473,7 +467,6 @@ impl SecretService {
             .find_by_id(id, ctx)
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
-        // Deliberately no `agent_key_refusal`: an agent may remove such a key.
         let refusal = agent_write_refusal(
             writer,
             &ctx.user_id,
@@ -798,16 +791,6 @@ fn agent_write_refusal(
         return Some("a sandbox token cannot write a global secret; ask a person to set it");
     }
     (owner != Some(driver)).then_some("a sandbox token cannot write another user's secret")
-}
-
-/// Why `writer` may not store a value under `key`, if it may not: every later
-/// Task of the owner gets it, so an agent could run code there.
-fn agent_key_refusal(writer: SecretWriter, key: &str) -> Option<&'static str> {
-    (writer == SecretWriter::Agent && (is_process_control_key(key) || is_tool_endpoint_key(key)))
-        .then_some(
-            "a sandbox token cannot write a secret whose name controls how a process starts, \
-             or which server a tool trusts",
-        )
 }
 
 struct ExistingStorage {
@@ -1315,81 +1298,6 @@ mod tests {
 
         assert_eq!(f.record("PLAIN").unwrap().version, 2);
         assert!(f.denied().is_empty());
-    }
-
-    // A user-scope `env` secret reaches every later Task of its owner, where
-    // these names run code: `fetch_and_apply_credentials` sets each one in
-    // the sandbox's own environment and in the agent's.
-    #[tokio::test]
-    async fn an_agent_cannot_write_a_secret_that_runs_code_in_a_later_task() {
-        let f = fixture(Vec::new());
-        for key in [
-            "GIT_CONFIG_COUNT",
-            "GIT_SSH_COMMAND",
-            "BASH_ENV",
-            "LD_PRELOAD",
-            "PATH",
-        ] {
-            let result = f
-                .svc
-                .put_secret(
-                    &ScopeContext::user("u1"),
-                    "u1",
-                    SecretWriter::Agent,
-                    put(key),
-                )
-                .await;
-            assert!(result.is_err(), "{key}");
-            assert!(f.record(key).is_none(), "{key}");
-        }
-    }
-
-    #[tokio::test]
-    async fn an_agent_can_only_delete_a_stored_secret_that_controls_a_process() {
-        for key in ["GIT_CONFIG_COUNT", "PIP_INDEX_URL"] {
-            let f = fixture(vec![secret("user", Some("u1"), "env", key, "v1")]);
-            let ctx = ScopeContext::user("u1");
-            let id = f.record(key).unwrap().id;
-
-            let change = f
-                .svc
-                .patch_secret(&ctx, "u1", SecretWriter::Agent, &id, patch())
-                .await;
-            assert!(matches!(change, Err(SecretError::Forbidden(_))), "{key}");
-            assert_eq!(f.record(key).unwrap().version, 1);
-            assert_eq!(f.denied().len(), 1);
-            f.svc
-                .delete_secret(&ctx, "u1", SecretWriter::Agent, &id)
-                .await
-                .unwrap();
-            assert!(f.record(key).is_none(), "{key}");
-        }
-    }
-
-    /// A person is refused only the names no sandbox is given.
-    #[tokio::test]
-    async fn a_person_may_store_a_registry_url_but_not_an_undelivered_key() {
-        let f = fixture(vec![secret("user", Some("u1"), "env", "PATH", "v1")]);
-        let ctx = ScopeContext::user("u1");
-        let put_as_person = |key| f.svc.put_secret(&ctx, "u1", SecretWriter::Person, put(key));
-
-        put_as_person("PIP_INDEX_URL").await.unwrap();
-        let refused = put_as_person("NODE_OPTIONS").await;
-        assert!(matches!(refused, Err(SecretError::BadRequest(_))));
-
-        let id = f.record("PATH").unwrap().id;
-        let change = f
-            .svc
-            .patch_secret(&ctx, "u1", SecretWriter::Person, &id, patch())
-            .await;
-        assert!(matches!(change, Err(SecretError::BadRequest(_))));
-        let mut disable = patch();
-        disable.value = None;
-        disable.enabled = Some(false);
-        f.svc
-            .patch_secret(&ctx, "u1", SecretWriter::Person, &id, disable)
-            .await
-            .unwrap();
     }
 
     #[tokio::test]

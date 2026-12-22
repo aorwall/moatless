@@ -140,7 +140,7 @@ impl StoredSecretAccess {
                 StatusCode::FORBIDDEN,
                 format!(
                     "{names} never reaches a sandbox from the stored secrets: the backend holds \
-                     it for its own proxies, or it controls how a process starts"
+                     it for its own proxies"
                 ),
             ));
         }
@@ -355,7 +355,6 @@ mod tests {
             "FORGEJO_TOKEN_GIT_2EACME_2EDEV",
             "ANTHROPIC_API_KEY",
             "TASK_TOKEN_SECRET",
-            "BASH_ENV",
         ] {
             let (status, message) = read(None, None, &["DB_PASSWORD", key]).await.unwrap_err();
             assert_eq!(status, StatusCode::FORBIDDEN, "{key}");

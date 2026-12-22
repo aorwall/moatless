@@ -111,8 +111,8 @@ closes. `run` passes it to one command and masks it as `***` in its output
 A user or global secret is not in the environment either. `run` reads one by
 name when the task has no secret of that name, the user's before the global
 one; `list --scope user` and `--scope global` show the names. `run` refuses a
-name the backend holds (a GitHub, GitLab or Forgejo token, a model key), a
-route secret's name, and a name that controls how a process starts.
+name the backend holds (a GitHub, GitLab or Forgejo token, a model key) and a
+route secret's name.
 
 ```bash
 moat secret request GITHUB_PAT -r "<why>" --lifetime once

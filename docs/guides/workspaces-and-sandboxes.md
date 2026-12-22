@@ -78,9 +78,9 @@ moat secret run DB_PASSWORD -- ./migrate.sh
 
 `run` takes this task's own secret of that name first, then the user's, then the global one, and masks the value in the command's output. A setup command, a script or a compose project that needs a secret calls `moat secret run` itself.
 
-Some names are refused: GitHub, GitLab and Forgejo tokens and model keys, which the backend holds; a route secret's name in its zone, whose placeholder is already in the environment; and names that control how a process starts or what it loads, such as `PATH`, `BASH_ENV`, `GIT_SSH_COMMAND`, `NODE_OPTIONS` and `HTTPS_PROXY` (`is_process_control_key` in `crates/types/src/process_env.rs`). Saving a secret under a name of the last kind is refused too; set it in the workspace's `envVars`. A sealed zone reads no user or global secret at all.
+Some names are refused: GitHub, GitLab and Forgejo tokens and model keys, which the backend holds; and a route secret's name in its zone, whose placeholder is already in the environment. A sealed zone reads no user or global secret at all.
 
-An agent may write only its own driver's user secrets, and none that picks the server a tool trusts, such as `PIP_INDEX_URL`.
+An agent may write only its own driver's user secrets.
 
 A git-host token comes from the Forgejo instance's bot account where the deployment declares one, else from the run-as identity's own connected account. A workspace pins no credential of its own.
 

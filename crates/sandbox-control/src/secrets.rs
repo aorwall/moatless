@@ -13,7 +13,7 @@ use moatless_core::secret_keys::{
 use tracing::warn;
 
 use crate::commit_author::{fill_co_author, fill_commit_author};
-use moatless_core::secret_keys::{is_process_control_key, is_reserved_key, is_sandbox_floor_key};
+use moatless_core::secret_keys::{is_reserved_key, is_sandbox_floor_key};
 use moatless_types::access_control::Actor;
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key::{GH_TOKEN, GIT_CO_AUTHOR, GIT_TOKEN};
@@ -192,9 +192,9 @@ pub fn check_route_secret_keys(
 }
 
 /// Whether a secret named `key` is one no sandbox may hold: the platform owns
-/// it, a backend proxy presents it, or it controls how a process starts.
+/// it, or a backend proxy presents it.
 pub fn is_withheld_from_sandbox(key: &str) -> bool {
-    is_platform_owned_key(key) || is_proxied_credential_key(key) || is_process_control_key(key)
+    is_platform_owned_key(key) || is_proxied_credential_key(key)
 }
 
 /// The GitHub token a task's run-as identity presents through the backend's

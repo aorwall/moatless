@@ -296,6 +296,7 @@ impl AppState {
                 }),
             ),
             task_turns.clone(),
+            task_reader.clone(),
         ));
         let model_gateway = Arc::new(crate::model_gateway::ModelGateway::new(
             sandbox_callers,

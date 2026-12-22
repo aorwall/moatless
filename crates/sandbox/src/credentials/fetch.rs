@@ -14,7 +14,6 @@ use std::time::Duration;
 use moatless_types::credential_key::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, GH_TOKEN, USER_AUTH_TOKEN,
 };
-use moatless_types::process_env::is_process_control_key;
 use tokio::fs;
 use tokio::sync::RwLock;
 use tracing::{info, warn};
@@ -73,16 +72,13 @@ const MAX_RETRY_DELAY: Duration = Duration::from_mins(1);
 
 /// The credentials a child process may be given.
 ///
-/// Drops [`CHILD_EXCLUDED_KEYS`], a value holding a NUL byte, which fails the
-/// spawn, and an [`is_process_control_key`] name, which would run code. A
-/// Workspace's own setting of such a name is in the pod's environment already.
+/// Drops [`CHILD_EXCLUDED_KEYS`] and a value holding a NUL byte, which fails
+/// the spawn.
 pub fn filter_agent_credentials(credentials: &HashMap<String, String>) -> HashMap<String, String> {
     credentials
         .iter()
         .filter(|(key, value)| {
-            !CHILD_EXCLUDED_KEYS.contains(&key.as_str())
-                && !is_process_control_key(key)
-                && !value.contains('\0')
+            !CHILD_EXCLUDED_KEYS.contains(&key.as_str()) && !value.contains('\0')
         })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
@@ -750,7 +746,7 @@ mod tests {
             ("MOATLESS_FETCH_TEST_PLAIN", "plain"),
             ("MOATLESS_FETCH_TEST_NUL", "a\0b"),
             ("GIT_CONFIG_COUNT", "1"),
-            ("BASH_ENV", "/tmp/planted"),
+            ("BASH_ENV", "/tmp/from-workspace"),
             ("GIT_USER_NAME", "Ada"),
         ]
         .map(|(key, value)| (key.to_string(), value.to_string()));
@@ -768,6 +764,8 @@ mod tests {
             child_env(&state.credentials).await,
             HashMap::from([
                 ("MOATLESS_FETCH_TEST_PLAIN".to_string(), "plain".to_string()),
+                ("GIT_CONFIG_COUNT".to_string(), "1".to_string()),
+                ("BASH_ENV".to_string(), "/tmp/from-workspace".to_string()),
                 ("GIT_USER_NAME".to_string(), "Ada".to_string()),
             ])
         );

@@ -808,8 +808,8 @@ export const getUseTaskSecretsUrl = (taskId: string,) => {
 
 /**
  * Each is this task's secret, else its user's, else a global one. Records the
- * use and deletes a task secret it spends. Only the Task's own sandbox token
- * can call it.
+ * use and deletes a task secret it spends. A task that joined another's
+ * sandbox gets stored secrets only.
  * @summary The values of `keys` for one `moat secret run`.
  */
 export const useTaskSecrets = async (taskId: string,

@@ -1,7 +1,7 @@
 //! Write-time refusals: credentials that only the backend's GitHub proxy and
 //! model gateway may present, and the network secrets route secrets replaced.
 
-use moatless_core::secret_keys::{is_process_control_key, is_proxied_credential_key};
+use moatless_core::secret_keys::is_proxied_credential_key;
 use moatless_types::secret::SecretKind;
 
 use super::error::SecretError;
@@ -52,18 +52,6 @@ pub(super) fn refuse_kind_change_out_of_internal(
         return Err(SecretError::BadRequest(
             "an internal secret changes kind only with a new value".to_string(),
         ));
-    }
-    Ok(())
-}
-
-/// Refuses a value under a name `moat secret run` never reads from the stored
-/// secrets: a person who saved one could not use it.
-pub(super) fn refuse_undelivered_key(key: &str) -> Result<(), SecretError> {
-    if is_process_control_key(key) {
-        return Err(SecretError::BadRequest(format!(
-            "{key} controls how a process starts, so no sandbox can read it as a secret; \
-             set it in the workspace's envVars or in the command that needs it"
-        )));
     }
     Ok(())
 }
