@@ -20,10 +20,9 @@ use tokio_util::sync::CancellationToken;
 use tracing::{debug, info, warn};
 
 use crate::reaper_decisions::{
-    CloseDecision, OpenTurnCheck, ReapDecision, agent_holds_the_sandbox, agent_may_be_silent,
-    agent_status_from_wire, agent_turn_is_over, check_open_turn, decide_close, decide_cold,
-    decide_reap, decide_settle, fold_latest_activity, fold_reap_floor, fold_ttl_minutes,
-    preview_holds_the_sandbox, silent_since,
+    CloseDecision, OpenTurnCheck, ReapDecision, agent_holds_the_sandbox, agent_status_from_wire,
+    agent_turn_is_over, check_open_turn, decide_close, decide_cold, decide_reap, decide_settle,
+    fold_latest_activity, fold_reap_floor, fold_ttl_minutes, preview_holds_the_sandbox,
 };
 
 use crate::event_handler::agent_handlers::AgentErrorPorts;
@@ -65,13 +64,6 @@ const UNRESPONSIVE_TURNS: &str = "moatless_sandbox_unresponsive_turns";
 /// Covers a node loss: node-controller grace, pod GC, a new node, and the
 /// workspace restore before the new sandbox asks to recover.
 const ORPHANED_TURN_RECOVERY_WINDOW_SECS: i64 = 15 * 60;
-
-/// How long a running agent may emit no `agent` event before the reaper logs
-/// its turn as silent, which the Moatless Agent Turn Silent alert reads.
-///
-/// A healthy turn emits `context_window` on every model response, and a
-/// foreground command times out within 10 minutes.
-const SILENT_TURN_THRESHOLD_SECS: i64 = 30 * 60;
 
 /// The deployment-wide knobs one cycle runs against. Grouped because they are
 /// read once at spawn and threaded whole through the cycle; each is overridable
@@ -116,6 +108,10 @@ pub struct TaskReaper {
     k8s: moatless_sandbox_k8s::client::K8sClient,
     /// When [`crate::reaper_stranded::rewake_stranded_inboxes`] last woke each Task.
     stranded_rewoken: std::sync::Mutex<HashMap<String, DateTime<Utc>>>,
+    /// When [`crate::reaper_silent::report_silent_turns`] last saw each
+    /// Member's agent parked in `waiting`. In memory: see
+    /// `docs/deferred-changes.md`, "A new reaper leader forgets parked turns".
+    last_parked: std::sync::Mutex<HashMap<String, DateTime<Utc>>>,
     /// Counts each re-wake of a Loop Task as a failure of its agent.
     loop_failures: Arc<LoopFailures>,
 }
@@ -156,6 +152,7 @@ impl TaskReaper {
             agent_error,
             k8s,
             stranded_rewoken: std::sync::Mutex::new(HashMap::new()),
+            last_parked: std::sync::Mutex::new(HashMap::new()),
             loop_failures,
         }
     }
@@ -695,42 +692,19 @@ impl TaskReaper {
         let closed = self.apply_task_decisions(&snapshot, &mut stats).await;
         self.apply_sandbox_decisions(&snapshot, &closed, &mut stats)
             .await;
-        self.report_silent_turns(&snapshot).await;
+        let members: Vec<&String> = snapshot.sandboxes.iter().flat_map(|s| &s.members).collect();
+        crate::reaper_silent::report_silent_turns(
+            self.connector.as_ref(),
+            &self.last_parked,
+            &members,
+            &snapshot.agent_lifecycle,
+            &snapshot.agent_activity,
+            self.config.sandbox.idle_check_interval_secs,
+            snapshot.now,
+        )
+        .await;
 
         stats
-    }
-
-    /// Log each Member whose agent reports `running` but has emitted no `agent`
-    /// event for [`SILENT_TURN_THRESHOLD_SECS`]. Only reports: nothing else
-    /// acts on a running agent, so the turn holds its sandbox until someone
-    /// does.
-    async fn report_silent_turns(&self, snapshot: &ReaperSnapshot) {
-        let threshold = chrono::Duration::seconds(SILENT_TURN_THRESHOLD_SECS);
-        for task_id in snapshot.sandboxes.iter().flat_map(|s| &s.members) {
-            let Some(last_activity) = silent_since(
-                snapshot.agent_lifecycle.get(task_id),
-                snapshot.agent_activity.get(task_id).copied(),
-                threshold,
-                snapshot.now,
-            ) else {
-                continue;
-            };
-            // The live status rules out a turn parked on a question, which
-            // also emits nothing while it waits.
-            let Ok(status) = agent_status_snapshot(self.connector.as_ref(), task_id).await else {
-                continue;
-            };
-            if !agent_may_be_silent(agent_status_from_wire(&status.status)) {
-                continue;
-            }
-            warn!(
-                task_id = %task_id,
-                last_activity = %last_activity,
-                silent_minutes = (snapshot.now - last_activity).num_minutes(),
-                busy_processes = status.busy_processes,
-                "Agent turn silent: agent reports running but has emitted no agent event"
-            );
-        }
     }
 
     /// The per-Task pass: auto-close a settled Open task, auto-settle an idle
@@ -1266,7 +1240,7 @@ fn orphaned_turn_action(turn: &UnclosedTurn, now: DateTime<Utc>) -> OrphanedTurn
 
 /// Live agent status straight from the sandbox, or why it could not be read
 /// (no client, gRPC error).
-async fn agent_status_snapshot(
+pub(crate) async fn agent_status_snapshot(
     connector: &dyn SandboxConnector,
     task_id: &str,
 ) -> Result<sandbox_proto::GetAgentStatusResponse, String> {

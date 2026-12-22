@@ -34,6 +34,7 @@ mod proxy;
 pub mod pull_requests;
 pub mod reaper;
 mod reaper_decisions;
+mod reaper_silent;
 pub mod reaper_stranded;
 pub mod repository_sync;
 pub mod sandbox;

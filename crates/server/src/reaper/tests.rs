@@ -641,7 +641,7 @@ fn a_running_agent_with_no_event_past_the_threshold_is_silent() {
     let last = now - chrono::Duration::hours(16);
     let event = ("started".to_string(), now - chrono::Duration::hours(17));
     assert_eq!(
-        silent_since(Some(&event), Some(last), thirty_minutes(), now),
+        silent_since(Some(&event), Some(last), None, thirty_minutes(), now),
         Some(last)
     );
 }
@@ -652,7 +652,7 @@ fn a_running_agent_with_a_recent_event_is_not_silent() {
     let event = ("started".to_string(), now - chrono::Duration::hours(3));
     let recent = now - chrono::Duration::minutes(5);
     assert_eq!(
-        silent_since(Some(&event), Some(recent), thirty_minutes(), now),
+        silent_since(Some(&event), Some(recent), None, thirty_minutes(), now),
         None
     );
 }
@@ -663,7 +663,13 @@ fn a_just_started_run_is_not_silent_on_an_old_activity_time() {
     let event = ("started".to_string(), now - chrono::Duration::minutes(2));
     let previous_run = now - chrono::Duration::days(1);
     assert_eq!(
-        silent_since(Some(&event), Some(previous_run), thirty_minutes(), now),
+        silent_since(
+            Some(&event),
+            Some(previous_run),
+            None,
+            thirty_minutes(),
+            now
+        ),
         None
     );
 }
@@ -674,10 +680,44 @@ fn an_ended_run_or_no_run_is_never_silent() {
     let old = now - chrono::Duration::days(1);
     let ended = ("completed".to_string(), old);
     assert_eq!(
-        silent_since(Some(&ended), Some(old), thirty_minutes(), now),
+        silent_since(Some(&ended), Some(old), None, thirty_minutes(), now),
         None
     );
-    assert_eq!(silent_since(None, Some(old), thirty_minutes(), now), None);
+    assert_eq!(
+        silent_since(None, Some(old), None, thirty_minutes(), now),
+        None
+    );
+}
+
+/// A question answered after a long wait resumes a turn whose last event
+/// predates the question; the wait itself is not silence.
+#[test]
+fn a_turn_resumed_after_a_long_question_is_not_silent_until_the_threshold_passes_again() {
+    let now = Utc::now();
+    let event = ("started".to_string(), now - chrono::Duration::hours(1));
+    let before_question = now - chrono::Duration::minutes(33);
+    let last_seen_parked = now - chrono::Duration::minutes(1);
+    assert_eq!(
+        silent_since(
+            Some(&event),
+            Some(before_question),
+            Some(last_seen_parked),
+            thirty_minutes(),
+            now
+        ),
+        None
+    );
+    let long_after = now + chrono::Duration::minutes(31);
+    assert_eq!(
+        silent_since(
+            Some(&event),
+            Some(before_question),
+            Some(last_seen_parked),
+            thirty_minutes(),
+            long_after
+        ),
+        Some(last_seen_parked)
+    );
 }
 
 #[test]

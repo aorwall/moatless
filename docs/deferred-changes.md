@@ -940,7 +940,8 @@ of its own.
 
 | Deferred | Anchor | Entry condition |
 |---|---|---|
-| A silent turn is only reported, never resumed | `crates/server/src/reaper.rs::report_silent_turns` logs; a person restarts the sandbox | When Moatless Agent Turn Silent fires more than a few times a week. Interrupt the turn past a second, longer threshold so recovery resumes it |
+| A silent turn is only reported, never resumed | `crates/server/src/reaper_silent.rs::report_silent_turns` logs; a person restarts the sandbox | When Moatless Agent Turn Silent fires more than a few times a week. Interrupt the turn past a second, longer threshold so recovery resumes it |
+| A new reaper leader forgets parked turns | `crates/server/src/reaper_silent.rs::report_silent_turns` keeps when each agent was last seen `waiting` in `TaskReaper::last_parked`, in memory; a leader change between a question and its answer can log the resumed turn silent once | When Moatless Agent Turn Silent fires for an answered question after a backend rollout or leader change. Persist the parked time, or read the answer's `task_inbox.delivered_at` |
 
 ## Tool call outputs
 
