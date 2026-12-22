@@ -969,8 +969,8 @@ mod tests {
     #[test]
     fn a_requested_alias_reaches_the_cli_as_a_model_id() {
         let expected = [
-            ("opus", "claude-opus-5-5"),
-            ("sonnet", "claude-sonnet-5-5"),
+            ("opus", "claude-opus-5-6"),
+            ("sonnet", "claude-sonnet-5-6"),
             ("haiku", "claude-haiku-5-5"),
             ("fable", "claude-fable-5-2"),
         ];
@@ -1019,7 +1019,7 @@ mod tests {
         );
         assert_eq!(
             claude_model(Some("  opus ".to_string())).as_deref(),
-            Some("claude-opus-5-5")
+            Some("claude-opus-5-6")
         );
         assert_eq!(claude_model(Some("default".to_string())), None);
         assert_eq!(claude_model(Some("   ".to_string())), None);

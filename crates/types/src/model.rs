@@ -51,8 +51,8 @@ impl ClaudeModel {
     /// model opus`.
     pub const fn api_id(self) -> &'static str {
         match self {
-            Self::Opus => "claude-opus-5-5",
-            Self::Sonnet => "claude-sonnet-5-5",
+            Self::Opus => "claude-opus-5-6",
+            Self::Sonnet => "claude-sonnet-5-6",
             Self::Haiku => "claude-haiku-5-5",
             Self::Fable => "claude-fable-5-2",
         }
@@ -60,8 +60,8 @@ impl ClaudeModel {
 
     pub const fn label(self) -> &'static str {
         match self {
-            Self::Opus => "Claude Opus 5.5",
-            Self::Sonnet => "Claude Sonnet 5.5",
+            Self::Opus => "Claude Opus 5.6",
+            Self::Sonnet => "Claude Sonnet 5.6",
             Self::Haiku => "Claude Haiku 5.5",
             Self::Fable => "Claude Fable 5.2",
         }
@@ -248,10 +248,13 @@ impl ModelPrice {
 }
 
 /// Earlier Claude ids no catalog model names, most specific first:
-/// `sonnet-5` must precede `sonnet`, and `fable-5-1` `fable`, as each contains the next.
+/// a family's versioned key precedes the shorter key it contains, as
+/// `sonnet-5-5` precedes `sonnet-5` and `sonnet`.
 const EARLIER_CLAUDE: &[(&str, ModelPrice)] = &[
+    ("sonnet-5-5", ModelPrice::new(2.0, 2.5, 0.1, 10.0)),
     ("sonnet-5", ModelPrice::new(2.0, 2.5, 0.2, 10.0)),
     ("sonnet", ModelPrice::new(3.0, 3.75, 0.3, 15.0)),
+    ("opus-5-5", ModelPrice::new(4.0, 5.0, 0.2, 20.0)),
     ("opus", ModelPrice::new(5.0, 6.25, 0.5, 25.0)),
     ("haiku", ModelPrice::new(1.0, 1.25, 0.1, 5.0)),
     ("fable-5-1", ModelPrice::new(10.0, 12.5, 0.25, 50.0)),
@@ -326,7 +329,7 @@ mod tests {
     #[test]
     fn a_catalog_model_takes_its_own_price() {
         assert_eq!(
-            price_for("claude-sonnet-5-5"),
+            price_for("claude-sonnet-5-6"),
             Some(ClaudeModel::Sonnet.price())
         );
         assert_eq!(price_for("haiku"), Some(ClaudeModel::Haiku.price()));
@@ -339,6 +342,8 @@ mod tests {
 
     #[test]
     fn an_earlier_generation_takes_its_familys_earlier_price() {
+        assert_eq!(price_for("claude-sonnet-5-5"), earlier("sonnet-5-5"));
+        assert_eq!(price_for("claude-opus-5-5-high"), earlier("opus-5-5"));
         assert_eq!(price_for("claude-sonnet-5"), earlier("sonnet-5"));
         assert_eq!(price_for("claude-sonnet-4-6"), earlier("sonnet"));
         assert_eq!(price_for("claude-opus-5"), earlier("opus"));
@@ -363,8 +368,8 @@ mod tests {
             "gemini-4-hydrogen-xhigh",
             "gemini-4-neon-xhigh",
             "gpt-oss-120b-medium",
-            "claude-sonnet-5-5-high",
-            "claude-opus-5-5-high",
+            "claude-sonnet-5-6-high",
+            "claude-opus-5-6-high",
         ] {
             assert!(price_for(id).is_some(), "{id} is unpriced");
         }
@@ -373,7 +378,7 @@ mod tests {
             Some(ModelPrice::new(3.0, 3.0, 0.15, 15.0))
         );
         assert_eq!(
-            price_for("claude-opus-5-5-high"),
+            price_for("claude-opus-5-6-high"),
             Some(ClaudeModel::Opus.price())
         );
     }

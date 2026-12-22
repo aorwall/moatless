@@ -685,7 +685,7 @@ mod tests {
         assert_eq!(fallback_model(Harness::Codex), None);
         assert_eq!(
             ClaudeModel::from_alias("opus").map(ClaudeModel::api_id),
-            Some("claude-opus-5-5")
+            Some("claude-opus-5-6")
         );
         assert_eq!(
             moatless_core::agent_catalog::validate_agent_model(

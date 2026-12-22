@@ -307,7 +307,7 @@ pub(crate) fn kind_of(agent: &AgentDescriptor) -> Option<&'static str> {
 /// The catalog id of the model to mark `isDefault` for an instance.
 ///
 /// The deployment's configured fallback decides it, matched against both `opus`
-/// and `claude-opus-5-5` since the setting is free text; configuring nothing, or
+/// and `claude-opus-5-6` since the setting is free text; configuring nothing, or
 /// an unrunnable model, falls back to the first publishable one.
 fn default_model_for(
     agents: &[AgentDescriptor],
@@ -526,7 +526,7 @@ mod tests {
         assert_eq!(list[2]["instanceId"], "pi");
     }
 
-    /// The regression that matters most: T3 rewrites `opus` to `claude-opus-5-5`
+    /// The regression that matters most: T3 rewrites `opus` to `claude-opus-5-6`
     /// before matching, so publishing `opus` silently runs the default.
     #[test]
     fn claude_models_are_published_under_t3s_canonical_names() {
@@ -534,8 +534,8 @@ mod tests {
         assert_eq!(
             slugs(&list[0]),
             vec![
-                "claude-opus-5-5",
-                "claude-sonnet-5-5",
+                "claude-opus-5-6",
+                "claude-sonnet-5-6",
                 "claude-haiku-5-5",
                 "claude-fable-5-2"
             ]
@@ -551,8 +551,8 @@ mod tests {
         assert_eq!(
             names(&list[0]),
             vec![
-                "Claude Opus 5.5",
-                "Claude Sonnet 5.5",
+                "Claude Opus 5.6",
+                "Claude Sonnet 5.6",
                 "Claude Haiku 5.5",
                 "Claude Fable 5.2"
             ]
@@ -668,7 +668,7 @@ mod tests {
     /// It is free text an operator writes, so either vocabulary has to land.
     #[test]
     fn the_configured_default_is_the_flagged_row_in_either_vocabulary() {
-        for configured in ["opus", "claude-opus-5-5"] {
+        for configured in ["opus", "claude-opus-5-6"] {
             let list = providers(
                 &agents(true),
                 &AgentModelDefaults {
@@ -685,7 +685,7 @@ mod tests {
                 .filter(|m| m["isDefault"] == json!(true))
                 .map(|m| m["slug"].as_str().unwrap().to_string())
                 .collect();
-            assert_eq!(flagged, vec!["claude-opus-5-5"], "configured {configured}");
+            assert_eq!(flagged, vec!["claude-opus-5-6"], "configured {configured}");
         }
     }
 
@@ -745,7 +745,7 @@ mod tests {
     fn each_instance_publishes_its_effort_picker_under_t3s_own_id() {
         let list = published();
         assert_eq!(
-            effort_descriptor(&list[0], "claude-opus-5-5")["id"],
+            effort_descriptor(&list[0], "claude-opus-5-6")["id"],
             json!("effort")
         );
         assert_eq!(
@@ -760,7 +760,7 @@ mod tests {
     fn the_published_levels_are_the_ones_the_agent_accepts() {
         let list = published();
         assert_eq!(
-            level_ids(effort_descriptor(&list[0], "claude-opus-5-5")),
+            level_ids(effort_descriptor(&list[0], "claude-opus-5-6")),
             vec!["low", "medium", "high", "xhigh", "max"]
         );
         assert_eq!(
