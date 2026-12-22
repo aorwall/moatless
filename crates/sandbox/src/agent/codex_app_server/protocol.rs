@@ -64,6 +64,9 @@ pub(crate) struct ThreadStartParams {
     pub(crate) approval_policy: Option<AskForApproval>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) developer_instructions: Option<String>,
+    /// `config.toml` overrides for this thread, by dotted key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) config: Option<serde_json::Value>,
 }
 
 /// `thread/resume` — reopens a Session by id. `path` is accepted by the server
@@ -84,6 +87,9 @@ pub(crate) struct ThreadResumeParams {
     pub(crate) approval_policy: Option<AskForApproval>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) developer_instructions: Option<String>,
+    /// `config.toml` overrides for this thread, by dotted key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) config: Option<serde_json::Value>,
 }
 
 /// `config/read` resolves the effective provider for a working directory.
@@ -120,6 +126,9 @@ pub(crate) struct ThreadForkParams {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub(crate) cwd: Option<String>,
     pub(crate) exclude_turns: bool,
+    /// `config.toml` overrides for this thread, by dotted key.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub(crate) config: Option<serde_json::Value>,
 }
 
 /// The `thread` envelope shared by the `thread/start` and `thread/resume`

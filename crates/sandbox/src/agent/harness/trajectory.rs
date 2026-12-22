@@ -635,11 +635,14 @@ impl SessionFormat for CodexSessionFormat {
             _ if command.is_some() => command.map_or_default(codex_command_content),
             "compacted" => EventContent {
                 role: Some(Role::User),
-                blocks: vec![CanonicalContentBlock::Text {
-                    text: str_at(&payload, &["message"])
-                        .unwrap_or_default()
-                        .to_string(),
-                }],
+                // Empty after a remote compaction, whose summary is encrypted.
+                blocks: str_at(&payload, &["message"])
+                    .filter(|summary| !summary.is_empty())
+                    .map(|summary| CanonicalContentBlock::Text {
+                        text: summary.to_string(),
+                    })
+                    .into_iter()
+                    .collect(),
                 compaction: true,
                 ..EventContent::default()
             },

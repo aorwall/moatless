@@ -409,6 +409,7 @@ async fn run_agent_roundtrip(use_tmux: bool) {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let ack = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -457,6 +458,7 @@ async fn run_codex_roundtrip() {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -504,6 +506,7 @@ async fn run_agent_resume(use_tmux: bool) {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -534,6 +537,7 @@ async fn run_agent_resume(use_tmux: bool) {
         None,                     // max_budget_usd
         None,                     // runtime_mode
         false,                    // prompt_suggestions
+        false,                    // background_compaction
     );
     let resumed_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -580,6 +584,7 @@ async fn run_agent_multi_turn(use_tmux: bool) {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -606,6 +611,7 @@ async fn run_agent_multi_turn(use_tmux: bool) {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let second_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await
@@ -659,6 +665,7 @@ async fn run_agent_internal_wakeup(use_tmux: bool) {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let session_id = tokio::time::timeout(Duration::from_secs(90), ack)
         .await

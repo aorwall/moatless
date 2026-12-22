@@ -47,6 +47,8 @@ pub(crate) enum AgentCommand {
         runtime_mode: Option<RuntimeMode>,
         /// The person driving this turn wants the next prompt predicted.
         prompt_suggestions: bool,
+        /// Compact the context beside this turn.
+        background_compaction: bool,
         ack: oneshot::Sender<RunAck>,
     },
     /// Replay an interrupted run on startup, behaving like `Send` but forcing
@@ -107,6 +109,7 @@ impl AgentHandle {
     /// or with `SessionInit`'s id on a new turn.
     #[expect(
         clippy::too_many_arguments,
+        clippy::fn_params_excessive_bools,
         reason = "one parameter per per-Turn field the command carries"
     )]
     pub fn send(
@@ -123,6 +126,7 @@ impl AgentHandle {
         max_budget_usd: Option<f64>,
         runtime_mode: Option<RuntimeMode>,
         prompt_suggestions: bool,
+        background_compaction: bool,
     ) -> oneshot::Receiver<RunAck> {
         let (ack_tx, ack_rx) = oneshot::channel();
         self.submit(AgentCommand::Send {
@@ -138,6 +142,7 @@ impl AgentHandle {
             max_budget_usd,
             runtime_mode,
             prompt_suggestions,
+            background_compaction,
             ack: ack_tx,
         });
         ack_rx

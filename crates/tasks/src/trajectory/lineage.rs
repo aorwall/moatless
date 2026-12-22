@@ -108,9 +108,9 @@ pub(crate) fn latest_of(rows: &[LineageRow], harness: &str) -> Option<Uuid> {
         .map(|r| r.id)
 }
 
-/// The other harness's own lines after `since`, from the last compaction on
-/// (S5): what a switch session into `harness` renders after its verbatim
-/// lines. Lines with no role or no block, injected ones and ones
+/// The other harness's own lines after `since`, from the last readable
+/// compaction on (S5): what a switch session into `harness` renders after its
+/// verbatim lines. Lines with no role or no block, injected ones and ones
 /// `derived_from` another call are left out.
 pub(crate) fn transcode_items(
     rows: &[LineageRow],
@@ -125,7 +125,8 @@ pub(crate) fn transcode_items(
         if row.prefix || row.harness == harness {
             continue;
         }
-        if row.flag("compaction") {
+        // An encrypted summary has no block: clearing would lose what it covers.
+        if row.flag("compaction") && !row.blocks().is_empty() {
             items.clear();
         }
         let spoken = row.content.get("role").is_some_and(|r| !r.is_null());
@@ -253,6 +254,24 @@ mod tests {
         assert_eq!(
             texts(&transcode_items(&rows, None, "claude-code")),
             ["summary", "after"]
+        );
+    }
+
+    #[test]
+    fn a_compaction_with_no_readable_summary_keeps_the_lines_before_it() {
+        let rows = Builder::new()
+            .text(1, "codex", 1, "user", "before")
+            .line(
+                1,
+                "codex",
+                1,
+                json!({"role": "user", "blocks": [], "compaction": true}),
+            )
+            .text(1, "codex", 2, "user", "after")
+            .rows;
+        assert_eq!(
+            texts(&transcode_items(&rows, None, "claude-code")),
+            ["before", "after"]
         );
     }
 

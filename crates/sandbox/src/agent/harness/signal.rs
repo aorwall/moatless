@@ -83,6 +83,9 @@ pub struct Input {
     /// Ask the agent to predict the person's next message once this Turn
     /// ends. Only Claude in subprocess mode honours it.
     pub prompt_suggestions: bool,
+    /// Compact the context beside the Turn. Only Codex honours it; a Claude
+    /// Turn compacts inside itself.
+    pub background_compaction: bool,
     /// Resolved subprocess environment for this Turn (credentials the
     /// coordinator refreshed before submit).
     pub env: Option<HashMap<String, String>>,
@@ -106,6 +109,7 @@ impl Input {
             max_budget_usd: None,
             runtime_mode: None,
             prompt_suggestions: false,
+            background_compaction: false,
             env: None,
             system_prompt: None,
         }

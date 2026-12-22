@@ -640,6 +640,7 @@ fn recovery_input(original: &Input, task_id: &str) -> Input {
         max_budget_usd: original.max_budget_usd,
         runtime_mode: original.runtime_mode,
         prompt_suggestions: original.prompt_suggestions,
+        background_compaction: original.background_compaction,
         resume: None,
         start_fresh: true,
         // A recovery prompt opens a new Session outright; there is no cut to

@@ -33,7 +33,8 @@ pub struct ModelRoute<'a> {
 /// Must not be a built-in id: Codex rejects reserved ids, and merges
 /// `[model_providers.*]` with `or_insert`, so a built-in name would be silently
 /// ignored rather than overridden.
-const GATEWAY_PROVIDER_ID: &str = "moatless";
+pub(crate) const GATEWAY_PROVIDER_ID: &str = "moatless";
+pub(crate) const GATEWAY_PROVIDER_NAME: &str = "Moatless gateway";
 
 /// The model gateway's OpenAI root on the backend, which Codex appends
 /// `/responses` to (`moatless_backend::model_gateway::openai`).
@@ -59,7 +60,7 @@ pub fn render_config_toml(route: Option<&ModelRoute<'_>>) -> String {
         "project_doc_max_bytes = 0\nmodel_provider = \"{GATEWAY_PROVIDER_ID}\"\n\n\
              [features]\napps = false\n\n\
              [model_providers.{GATEWAY_PROVIDER_ID}]\n\
-             name = \"Moatless\"\n\
+             name = \"{GATEWAY_PROVIDER_NAME}\"\n\
              base_url = \"{}\"\n\
              wire_api = \"responses\"\n\
              requires_openai_auth = false\n\n\

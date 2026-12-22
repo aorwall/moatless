@@ -19,6 +19,9 @@ const THREAD_GROUPS_ENABLED: &str = "threadGroupsEnabled";
 /// Whether the agent predicts the viewer's next message after a turn they
 /// drive. On until the viewer saves `false`, as in T3.
 const PROMPT_SUGGESTIONS_ENABLED: &str = "promptSuggestionsEnabled";
+/// Whether the agent compacts its context beside a turn the viewer drives.
+/// Off until the viewer saves `true`, as in T3.
+const BACKGROUND_COMPACTION_ENABLED: &str = "backgroundCompactionEnabled";
 
 /// The contract's `ThreadTag` length limit.
 const MAX_TAG_CHARS: usize = 64;
@@ -46,6 +49,7 @@ pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Val
                 HIDE_TAGGED_THREADS,
                 THREAD_GROUPS_ENABLED,
                 PROMPT_SUGGESTIONS_ENABLED,
+                BACKGROUND_COMPACTION_ENABLED,
             ]
             .contains(&key.as_str())
         })
@@ -60,6 +64,7 @@ pub(crate) fn stored_patch(patch: &Map<String, Value>) -> Result<Map<String, Val
         HIDE_TAGGED_THREADS,
         THREAD_GROUPS_ENABLED,
         PROMPT_SUGGESTIONS_ENABLED,
+        BACKGROUND_COMPACTION_ENABLED,
     ] {
         if let Some(value) = patch.get(key) {
             let Some(on) = value.as_bool() else {
@@ -120,9 +125,10 @@ fn readable(stored: Map<String, Value>) -> Map<String, Value> {
     stored
         .into_iter()
         .filter(|(key, value)| match key.as_str() {
-            HIDE_TAGGED_THREADS | THREAD_GROUPS_ENABLED | PROMPT_SUGGESTIONS_ENABLED => {
-                value.is_boolean()
-            }
+            HIDE_TAGGED_THREADS
+            | THREAD_GROUPS_ENABLED
+            | PROMPT_SUGGESTIONS_ENABLED
+            | BACKGROUND_COMPACTION_ENABLED => value.is_boolean(),
             HIDDEN_THREAD_TAGS => value.is_array(),
             _ => false,
         })
@@ -168,11 +174,28 @@ pub async fn prompt_suggestions_enabled(
     store: &dyn crate::ports::ViewerSettingsStore,
     user_id: &uuid::Uuid,
 ) -> bool {
+    saved_switch(store, user_id, PROMPT_SUGGESTIONS_ENABLED, true).await
+}
+
+/// Whether `user_id` has the agent compact its context beside the turn. A
+/// failed read answers `false`: the agent then compacts inside the turn.
+pub async fn background_compaction_enabled(
+    store: &dyn crate::ports::ViewerSettingsStore,
+    user_id: &uuid::Uuid,
+) -> bool {
+    saved_switch(store, user_id, BACKGROUND_COMPACTION_ENABLED, false).await
+}
+
+/// The switch `user_id` saved under `key`, `unsaved` before they save one, and
+/// `false` when the read fails.
+async fn saved_switch(
+    store: &dyn crate::ports::ViewerSettingsStore,
+    user_id: &uuid::Uuid,
+    key: &str,
+    unsaved: bool,
+) -> bool {
     match store.read(user_id).await {
-        Ok(stored) => stored
-            .get(PROMPT_SUGGESTIONS_ENABLED)
-            .and_then(Value::as_bool)
-            .unwrap_or(true),
+        Ok(stored) => stored.get(key).and_then(Value::as_bool).unwrap_or(unsaved),
         Err(error) => {
             warn!(%user_id, %error, "T3 viewer settings read failed");
             false
@@ -235,6 +258,21 @@ mod tests {
             settings_object(off)[PROMPT_SUGGESTIONS_ENABLED],
             json!(false)
         );
+    }
+
+    #[test]
+    fn background_compaction_is_off_until_the_viewer_turns_it_on() {
+        let unsaved = settings_object(Map::new());
+        assert!(unsaved.get("backgroundCompactionEnabled").is_none());
+        let on = patch(json!({ "backgroundCompactionEnabled": true })).unwrap();
+        assert_eq!(
+            settings_object(on)["backgroundCompactionEnabled"],
+            json!(true)
+        );
+        assert!(matches!(
+            patch(json!({ "backgroundCompactionEnabled": "on" })),
+            Err(PatchRefusal::Invalid { .. })
+        ));
     }
 
     #[test]

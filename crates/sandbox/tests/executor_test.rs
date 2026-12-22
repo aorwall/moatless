@@ -646,6 +646,7 @@ async fn agent_handle_send_triggers_actor() {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
 
     // Give the coordinator service time to process
@@ -700,6 +701,7 @@ async fn agent_handle_rapid_fire_send_no_panic() {
             None,  // max_budget_usd
             None,  // runtime_mode
             false, // prompt_suggestions
+            false, // background_compaction
         );
     }
 
@@ -748,6 +750,7 @@ async fn agent_handle_send_after_stop_does_not_panic() {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
     let ack2 = test_task_context(&state).await.agent_handle.send(
         "also ignored".to_string(),
@@ -762,6 +765,7 @@ async fn agent_handle_send_after_stop_does_not_panic() {
         None,  // max_budget_usd
         None,  // runtime_mode
         false, // prompt_suggestions
+        false, // background_compaction
     );
 
     // Ack receivers should resolve with error (sender dropped when startup fails).
@@ -797,6 +801,7 @@ async fn agent_handle_concurrent_send_from_multiple_tasks() {
                 None,  // max_budget_usd
                 None,  // runtime_mode
                 false, // prompt_suggestions
+                false, // background_compaction
             );
         }));
     }

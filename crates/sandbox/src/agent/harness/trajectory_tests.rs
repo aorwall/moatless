@@ -989,6 +989,15 @@ fn only_a_finished_final_response_ends_the_turn() {
     assert!(codex.iter().any(|l| l.content.ends_turn));
 }
 
+/// A remote compaction's summary is encrypted, so its line has no text.
+#[test]
+fn a_codex_compaction_with_an_encrypted_summary_has_no_block() {
+    let line = r#"{"timestamp":"2026-12-22T13:00:00.000Z","type":"compacted","payload":{"message":"","replacement_history":[{"type":"compaction","encrypted_content":"ENC"}]}}"#;
+    let content = CodexSessionFormat.read_line(line).content;
+    assert!(content.compaction);
+    assert!(content.blocks.is_empty());
+}
+
 /// Codex sends its compaction summary as a reply (ordinal 43) and again inside
 /// the `compacted` line (46): the tail names that reply as superseded.
 #[test]

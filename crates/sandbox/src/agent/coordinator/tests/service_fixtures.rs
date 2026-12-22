@@ -130,6 +130,7 @@ pub(super) async fn start_turn_and_wait_running(
         max_budget_usd: None,
         runtime_mode: None,
         prompt_suggestions: false,
+        background_compaction: false,
         ack: ack_tx,
     })
     .expect("channel open");

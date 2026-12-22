@@ -652,14 +652,14 @@ fn parity_request() -> AgentRunRequest {
 #[test]
 fn thread_params_carry_the_exec_spawn_parity_set() {
     let config = parity_config();
-    let params = thread_start_params(&config, &parity_request(), "gpt-test");
+    let params = thread_start_params(&config, &parity_request(), "gpt-test", false);
     assert_eq!(params.cwd.as_deref(), Some("/workspace"));
     assert_eq!(params.model.as_deref(), Some("gpt-test"));
     assert_eq!(params.sandbox, Some(SandboxMode::DangerFullAccess));
     assert_eq!(params.approval_policy, Some(AskForApproval::Never));
     assert!(params.developer_instructions.is_some());
 
-    let resumed = thread_resume_params(&config, &parity_request(), "gpt-test", "thread-1");
+    let resumed = thread_resume_params(&config, &parity_request(), "gpt-test", "thread-1", false);
     assert_eq!(resumed.thread_id, "thread-1");
     assert_eq!(resumed.sandbox, Some(SandboxMode::DangerFullAccess));
 
@@ -687,7 +687,7 @@ fn turn_params_carry_the_requested_effort() {
 fn fork_params_carry_the_cut_and_exclude_the_boundary() {
     let config = parity_config();
 
-    let at_turn = thread_fork_params(&config, "thread-1", Some("turn-7"));
+    let at_turn = thread_fork_params(&config, "thread-1", Some("turn-7"), false);
     assert_eq!(at_turn.thread_id, "thread-1");
     assert_eq!(at_turn.last_turn_id.as_deref(), Some("turn-7"));
     assert_eq!(at_turn.cwd.as_deref(), Some("/workspace"));
@@ -700,11 +700,37 @@ fn fork_params_carry_the_cut_and_exclude_the_boundary() {
 
     // At head there is no turn to cut on: `lastTurnId` must be absent, not null,
     // so the server forks the whole thread rather than rejecting an empty id.
-    let at_head = thread_fork_params(&config, "thread-1", None);
+    let at_head = thread_fork_params(&config, "thread-1", None, false);
     assert!(at_head.last_turn_id.is_none());
     let head_value = serde_json::to_value(&at_head).expect("serialize");
     assert!(head_value.get("lastTurnId").is_none());
     assert_eq!(head_value["excludeTurns"], true);
+}
+
+/// However a thread opens, it carries the compaction config only when asked.
+#[test]
+fn every_thread_params_carry_the_compaction_config() {
+    let config = parity_config();
+    let request = parity_request();
+    let opened = |on: bool| {
+        [
+            serde_json::to_value(thread_start_params(&config, &request, "gpt-test", on)),
+            serde_json::to_value(thread_resume_params(&config, &request, "gpt-test", "t", on)),
+            serde_json::to_value(thread_fork_params(&config, "t", None, on)),
+        ]
+        .map(|params| params.expect("serialize"))
+    };
+    for params in opened(true) {
+        let sent = &params["config"];
+        assert_eq!(sent["features.async_compaction"]["enabled"], true);
+        assert_eq!(
+            sent["model_providers.moatless.capabilities.remote_compaction"],
+            "v2"
+        );
+    }
+    for params in opened(false) {
+        assert!(params.get("config").is_none());
+    }
 }
 
 #[test]
@@ -714,6 +740,7 @@ fn params_serialize_as_camel_case() {
         &parity_request(),
         "gpt-test",
         "thread-1",
+        false,
     ))
     .expect("serialize");
     assert_eq!(value["threadId"], "thread-1");
@@ -838,7 +865,12 @@ async fn e2e_a_turn_runs_to_completion_and_answers() {
     let (config, mut session) = e2e_session("codex-app-server-e2e-turn").await;
     let request = e2e_request();
     let thread_id = session
-        .start_thread(thread_start_params(&config, &request, e2e_model(&request)))
+        .start_thread(thread_start_params(
+            &config,
+            &request,
+            e2e_model(&request),
+            false,
+        ))
         .await
         .expect("thread/start");
     assert!(!thread_id.is_empty());
@@ -882,7 +914,12 @@ async fn e2e_a_steered_message_changes_the_running_turn() {
     let (config, mut session) = e2e_session("codex-app-server-e2e-steer").await;
     let request = e2e_request();
     let thread_id = session
-        .start_thread(thread_start_params(&config, &request, e2e_model(&request)))
+        .start_thread(thread_start_params(
+            &config,
+            &request,
+            e2e_model(&request),
+            false,
+        ))
         .await
         .expect("thread/start");
     let turn_id = session
@@ -968,7 +1005,12 @@ async fn e2e_an_interrupted_turn_terminates() {
     let (config, mut session) = e2e_session("codex-app-server-e2e-interrupt").await;
     let request = e2e_request();
     let thread_id = session
-        .start_thread(thread_start_params(&config, &request, e2e_model(&request)))
+        .start_thread(thread_start_params(
+            &config,
+            &request,
+            e2e_model(&request),
+            false,
+        ))
         .await
         .expect("thread/start");
     let turn_id = session

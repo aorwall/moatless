@@ -102,7 +102,7 @@ pub(crate) use rpc::errors::sandbox_stream_refusal;
 pub(crate) use rpc::session::MAX_ACTIVE_STREAMS;
 pub(crate) use rpc::session::MAX_DETACHED_REQUESTS;
 pub use sandbox_proto::client::SandboxConnector;
-pub use server_settings::prompt_suggestions_enabled;
+pub use server_settings::{background_compaction_enabled, prompt_suggestions_enabled};
 pub use snapshots::ShellSnapshot;
 pub use snapshots::archived_shell_snapshot;
 pub use snapshots::shell_snapshot;

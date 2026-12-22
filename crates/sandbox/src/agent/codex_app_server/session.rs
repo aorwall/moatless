@@ -22,6 +22,7 @@ use super::protocol::{
 };
 use crate::agent::options::build_prompt_append;
 use crate::agent::types::AgentRunRequest;
+use crate::init::codex_config::{GATEWAY_PROVIDER_ID, GATEWAY_PROVIDER_NAME};
 
 /// Default Codex reasoning effort, sent as `TurnStartParams.effort`.
 pub(crate) const DEFAULT_CODEX_REASONING_EFFORT: &str = "high";
@@ -593,11 +594,32 @@ pub(crate) async fn start(
     Ok(session)
 }
 
+/// The thread config that compacts context beside the turn; `None` leaves
+/// Codex compacting inside it. Codex does it only for a provider with remote
+/// compaction, assumed for OpenAI alone, so the gateway's has to claim it. The
+/// `name` goes along because Codex refuses a config with a nameless provider.
+fn compaction_config(background: bool) -> Option<serde_json::Value> {
+    background.then(|| {
+        serde_json::json!({
+            // Codex stops the turn to compact at 90% of the context window. Its
+            // own start, 65%, would compact far more often.
+            "features.async_compaction": {
+                "enabled": true,
+                "model_async_compact_threshold_percent": 85,
+            },
+            "suppress_unstable_features_warning": true,
+            (format!("model_providers.{GATEWAY_PROVIDER_ID}.name")): GATEWAY_PROVIDER_NAME,
+            (format!("model_providers.{GATEWAY_PROVIDER_ID}.capabilities.remote_compaction")): "v2",
+        })
+    })
+}
+
 /// `thread/start` params carrying the `codex exec` spawn parity set.
 pub(crate) fn thread_start_params(
     config: &Config,
     request: &AgentRunRequest,
     model: &str,
+    background_compaction: bool,
 ) -> ThreadStartParams {
     ThreadStartParams {
         cwd: Some(config.workspace_dir.clone()),
@@ -605,6 +627,7 @@ pub(crate) fn thread_start_params(
         sandbox: Some(SandboxMode::DangerFullAccess),
         approval_policy: Some(AskForApproval::Never),
         developer_instructions: Some(build_prompt_append(config, request)),
+        config: compaction_config(background_compaction),
     }
 }
 
@@ -616,6 +639,7 @@ pub(crate) fn thread_resume_params(
     request: &AgentRunRequest,
     model: &str,
     thread_id: &str,
+    background_compaction: bool,
 ) -> ThreadResumeParams {
     ThreadResumeParams {
         thread_id: thread_id.to_string(),
@@ -625,6 +649,7 @@ pub(crate) fn thread_resume_params(
         sandbox: Some(SandboxMode::DangerFullAccess),
         approval_policy: Some(AskForApproval::Never),
         developer_instructions: Some(build_prompt_append(config, request)),
+        config: compaction_config(background_compaction),
     }
 }
 
@@ -634,12 +659,14 @@ pub(crate) fn thread_fork_params(
     config: &Config,
     source_session_id: &str,
     last_turn_id: Option<&str>,
+    background_compaction: bool,
 ) -> ThreadForkParams {
     ThreadForkParams {
         thread_id: source_session_id.to_string(),
         last_turn_id: last_turn_id.map(str::to_string),
         cwd: Some(config.workspace_dir.clone()),
         exclude_turns: true,
+        config: compaction_config(background_compaction),
     }
 }
 
@@ -776,3 +803,7 @@ mod resume_tests;
 #[cfg(test)]
 #[path = "resume_e2e_tests.rs"]
 mod resume_e2e_tests;
+
+#[cfg(test)]
+#[path = "compaction_e2e_tests.rs"]
+mod compaction_e2e_tests;

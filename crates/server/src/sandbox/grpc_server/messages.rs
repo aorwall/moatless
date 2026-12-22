@@ -17,7 +17,7 @@ use moatless_tasks::agent::prompt;
 use moatless_tasks::inbox::view::turn_driver;
 use moatless_tasks::task::title;
 use moatless_tasks::task_turn::models::TurnStatus;
-use moatless_types::agent::AgentProfile;
+use moatless_types::agent::{AgentProfile, Harness};
 
 use super::state::BackendSandboxServiceImpl;
 
@@ -70,6 +70,30 @@ async fn suggests_prompts(service: &BackendSandboxServiceImpl, driver: Option<&s
         return false;
     };
     moatless_t3code::prompt_suggestions_enabled(handlers.viewer_settings.as_ref(), &user_id).await
+}
+
+/// Whether the turn's agent compacts its context beside the turn.
+///
+/// The switch is the driver's own, so in a shared Task it follows whoever
+/// wrote the message that starts the turn. A turn no person drives follows
+/// the Task's owner instead: nobody is waiting, but it compacts all the same.
+async fn compacts_in_background(
+    service: &BackendSandboxServiceImpl,
+    driver: Option<&str>,
+    task: Option<&moatless_types::task::Task>,
+) -> bool {
+    let (Some(task), Some(handlers)) = (task, service.handlers.as_ref()) else {
+        return false;
+    };
+    if task.agent_profile.harness() != Harness::Codex {
+        return false;
+    }
+    let person = driver.or(task.owner_user_id.as_deref());
+    let Some(user_id) = person.and_then(|id| uuid::Uuid::parse_str(id).ok()) else {
+        return false;
+    };
+    moatless_t3code::background_compaction_enabled(handlers.viewer_settings.as_ref(), &user_id)
+        .await
 }
 
 /// What the Task may still spend under `TASK_SPEND_LIMIT_USD`, sent with each
@@ -360,6 +384,7 @@ pub(super) async fn get_pending_messages(
     let max_budget_usd = remaining_budget_usd(service, &req.task_id).await;
     let runtime_mode = task.as_ref().and_then(chosen_runtime_mode);
     let prompt_suggestions = suggests_prompts(service, driver).await;
+    let background_compaction = compacts_in_background(service, driver, task.as_ref()).await;
     let deliveries = deliveries
         .into_iter()
         .map(|delivery| sandbox_proto::PendingAgentDelivery {
@@ -400,6 +425,7 @@ pub(super) async fn get_pending_messages(
             max_budget_usd,
             runtime_mode: runtime_mode.clone(),
             prompt_suggestions,
+            background_compaction,
             deferred_count: u32::try_from(delivery.deferred_count).unwrap_or(u32::MAX),
         })
         .collect();

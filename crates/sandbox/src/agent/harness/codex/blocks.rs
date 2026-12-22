@@ -158,14 +158,16 @@ pub(super) fn item_blocks(
         | ThreadItem::Plan(_)
         // Status notices with no content to render: a sub-agent lifecycle tick,
         // a file the agent looked at, a wait, a generated image, review-mode
-        // boundaries the sandbox never enters, and an automatic compaction.
-        // Each would need a canonical block type that does not exist yet.
+        // boundaries the sandbox never enters. Each would need a canonical
+        // block type that does not exist yet.
         | ThreadItem::SubAgentActivity(_)
         | ThreadItem::ImageView(_)
         | ThreadItem::Sleep(_)
         | ThreadItem::ImageGeneration(_)
         | ThreadItem::EnteredReviewMode(_)
         | ThreadItem::ExitedReviewMode(_)
+        // Shown from the rollout's `compacted` line; a block too would show
+        // each compaction twice.
         | ThreadItem::ContextCompaction(_) => vec![],
 
         ThreadItem::Other { .. } => return None,

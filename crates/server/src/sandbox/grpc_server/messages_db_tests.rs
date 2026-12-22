@@ -196,3 +196,40 @@ async fn a_person_task_keeps_its_driver_through_an_autonomous_turn(pool: PgPool)
         Some("visitor")
     );
 }
+
+/// A person with `backgroundCompactionEnabled` saved as `on`, and their id.
+async fn person(pool: &PgPool, on: bool) -> String {
+    let id = uuid::Uuid::new_v4();
+    sqlx::query(
+        r#"INSERT INTO users (id, login, email, provider, created_at, last_login_at, settings)
+           VALUES ($1, $2, $3, 'github', now(), now(), $4)"#,
+    )
+    .bind(id)
+    .bind(format!("user-{id}"))
+    .bind(format!("{id}@example.com"))
+    .bind(json!({ "t3": { "backgroundCompactionEnabled": on } }))
+    .execute(pool)
+    .await
+    .expect("person");
+    id.to_string()
+}
+
+#[sqlx::test]
+async fn background_compaction_follows_the_turns_driver_then_the_owner(pool: PgPool) {
+    let (on, off) = (person(&pool, true).await, person(&pool, false).await);
+    let service = service(&pool);
+    let compacts = async |profile, owner: &str, driver: Option<&str>| {
+        let mut task = tasks::make_task_row("provider-task", owner);
+        task.owner_user_id = Some(owner.to_string());
+        task.agent_profile = profile;
+        compacts_in_background(&service, driver, Some(&task)).await
+    };
+    let codex = AgentProfile::Codex;
+    assert!(
+        compacts(codex, &off, Some(&on)).await,
+        "the driver's switch"
+    );
+    assert!(!compacts(codex, &on, Some(&off)).await, "not the owner's");
+    assert!(compacts(codex, &on, None).await, "the owner's, undriven");
+    assert!(!compacts(AgentProfile::ClaudeCode, &on, Some(&on)).await);
+}

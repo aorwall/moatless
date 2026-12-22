@@ -481,6 +481,9 @@ message PendingAgentDelivery {
   // The Turn driver wants the agent's prediction of their next message once
   // the turn ends. False for a turn no person drives.
   bool prompt_suggestions = 18;
+  // The agent compacts its context beside the turn rather than inside it.
+  // Set for a Codex turn alone.
+  bool background_compaction = 19;
 }
 
 // Where a fork's first turn branches from.

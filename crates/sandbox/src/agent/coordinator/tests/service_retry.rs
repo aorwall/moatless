@@ -41,6 +41,7 @@ async fn coordinator_service_failed_execution_sets_error_on_agent_state() {
         max_budget_usd: None,
         runtime_mode: None,
         prompt_suggestions: false,
+        background_compaction: false,
         ack: ack_tx,
     })
     .expect("channel open");
@@ -121,6 +122,7 @@ async fn coordinator_service_retryable_failure_retries_then_completes() {
         max_budget_usd: None,
         runtime_mode: None,
         prompt_suggestions: false,
+        background_compaction: false,
         ack: ack_tx,
     })
     .expect("channel open");
@@ -223,6 +225,7 @@ async fn coordinator_service_circuit_breaker_trips_after_consecutive_errors() {
             max_budget_usd: None,
             runtime_mode: None,
             prompt_suggestions: false,
+            background_compaction: false,
             ack: ack_tx,
         })
         .expect("channel open");
@@ -247,6 +250,7 @@ async fn coordinator_service_circuit_breaker_trips_after_consecutive_errors() {
         max_budget_usd: None,
         runtime_mode: None,
         prompt_suggestions: false,
+        background_compaction: false,
         ack: ack_tx,
     })
     .expect("channel open");

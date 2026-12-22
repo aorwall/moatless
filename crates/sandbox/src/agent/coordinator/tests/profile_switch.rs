@@ -301,6 +301,7 @@ fn send_on(
         max_budget_usd: None,
         runtime_mode: None,
         prompt_suggestions: false,
+        background_compaction: false,
         ack,
     }
 }

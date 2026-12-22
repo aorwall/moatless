@@ -217,13 +217,15 @@ impl CodexProcess {
             Some(trajectory) => trajectory.write_out(input).await?,
             None => None,
         };
+        let background = input.background_compaction;
         let thread_id = match (&input.fork, &resume) {
             // A fork's or switch's rollout was written out of the trajectory
             // under a new id, so it resumes like any other thread.
             _ if fork_session.is_some() => {
                 let thread_id = fork_session.as_deref().unwrap_or_default();
-                let params =
-                    codex_app_server::thread_resume_params(&config, &request, &model, thread_id);
+                let params = codex_app_server::thread_resume_params(
+                    &config, &request, &model, thread_id, background,
+                );
                 session
                     .resume_thread(params)
                     .await
@@ -236,6 +238,7 @@ impl CodexProcess {
                     &config,
                     &fork.source_session_id,
                     fork.source_agent_turn_id.as_deref(),
+                    background,
                 );
                 session
                     .fork_thread(params)
@@ -243,8 +246,9 @@ impl CodexProcess {
                     .map_err(|error| classify::classify_request_error("thread/fork", &error))?
             }
             (None, Some(ResumeSession::WithId(thread_id))) => {
-                let params =
-                    codex_app_server::thread_resume_params(&config, &request, &model, thread_id);
+                let params = codex_app_server::thread_resume_params(
+                    &config, &request, &model, thread_id, background,
+                );
                 session
                     .resume_thread(params)
                     .await
@@ -257,7 +261,8 @@ impl CodexProcess {
                 if other.is_some() {
                     warn!("Codex cannot resume the last thread by name; starting a fresh one");
                 }
-                let params = codex_app_server::thread_start_params(&config, &request, &model);
+                let params =
+                    codex_app_server::thread_start_params(&config, &request, &model, background);
                 session
                     .start_thread(params)
                     .await

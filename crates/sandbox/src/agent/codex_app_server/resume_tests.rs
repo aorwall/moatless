@@ -15,7 +15,7 @@ fn params() -> ThreadResumeParams {
         max_budget_usd: None,
         runtime_mode: None,
     };
-    thread_resume_params(&config, &request, "gpt-test", "thread-1")
+    thread_resume_params(&config, &request, "gpt-test", "thread-1", false)
 }
 
 fn missing_provider(provider: &str) -> serde_json::Value {
