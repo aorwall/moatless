@@ -78,6 +78,7 @@ pub(super) async fn forward(
     body: Body,
 ) -> Response {
     let graphql = is_graphql(upstream, &method, path_and_query);
+    let mut schema_read = None;
     let (requested, body, write) = if graphql {
         let Ok(bytes) = axum::body::to_bytes(body, GRAPHQL_BODY_LIMIT).await else {
             return too_large("The GraphQL request body is too large");
@@ -99,9 +100,13 @@ pub(super) async fn forward(
         {
             return refused;
         }
+        if operations.schema_only {
+            schema_read = Some(bytes.clone());
+        }
         let write = mutates.then(|| Write {
             credits: runs_only(&operations, authorship::MUTATIONS),
             opens_pull_request: runs_only(&operations, &[authorship::OPENS_PULL_REQUEST]),
+            subject: operations.subject,
             bytes: bytes.clone(),
         });
         (
@@ -126,6 +131,7 @@ pub(super) async fn forward(
                         &method,
                         path_and_query,
                     ),
+                    subject: None,
                     bytes,
                 }),
             ),
@@ -153,7 +159,14 @@ pub(super) async fn forward(
     let Some(write) = write else {
         let token = match proxy.token(scope, requested.as_ref()).await {
             Ok(token) => token,
-            Err(e) => return e.into_response(),
+            Err(e) => {
+                if let (GitHubProxyError::NoGitHubIdentity(_), Some(document)) = (&e, schema_read)
+                    && let Some(response) = proxy.read_schema(document.into()).await
+                {
+                    return relay(response, false).await;
+                }
+                return e.into_response();
+            }
         };
         return match request.send(token, body, false).await {
             Ok(response) => answer_read(proxy, &method, path_and_query, response).await,
@@ -302,6 +315,8 @@ struct Write {
     /// It opens a pull request, whose description also names whom
     /// [`GitHubProxy::pull_request_credits`] does.
     opens_pull_request: bool,
+    /// The node a GraphQL mutation acts on, per [`GraphqlOperations::subject`].
+    subject: Option<String>,
 }
 
 /// One request's destination and the client's headers for it.
@@ -396,8 +411,8 @@ async fn send_write(
 ) -> Result<(Response, Option<SourceControlRepo>), Box<Response>> {
     let (proxy, scope) = (request.proxy, request.scope);
     let repository = match (requested, graphql) {
-        (None, true) => match authorship::graphql_subject(&write.bytes) {
-            Some(id) => proxy.repository_of_node(scope, &id).await,
+        (None, true) => match &write.subject {
+            Some(id) => proxy.repository_of_node(scope, id).await,
             None => None,
         },
         _ => requested.cloned(),

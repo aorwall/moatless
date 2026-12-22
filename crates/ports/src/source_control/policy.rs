@@ -141,6 +141,10 @@ pub struct GraphqlOperations {
     pub mutations: Vec<String>,
     /// Whether it holds anything but queries.
     pub writes: bool,
+    /// The id of the node its first mutation naming one acts on.
+    pub subject: Option<String>,
+    /// Whether it reads the provider's public schema and nothing else.
+    pub schema_only: bool,
 }
 
 /// The `policy` facet: one provider's rule table over a [`PolicyScope`].

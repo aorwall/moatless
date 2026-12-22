@@ -1,6 +1,5 @@
 //! What the App sends a proxied write as: which writes post text that credits
-//! the driver, the repository a GraphQL write acts on, and whether GitHub
-//! refused the App.
+//! the driver, and whether GitHub refused the App.
 
 use axum::body::Bytes;
 use axum::http::Method;
@@ -29,19 +28,6 @@ pub(super) const MUTATIONS: &[&str] = &[
     "createIssue",
     "createPullRequest",
     "submitPullRequestReview",
-];
-
-/// The `input` fields naming the node a GraphQL mutation acts on, in the
-/// order they are tried.
-const SUBJECT_FIELDS: &[&str] = &[
-    "subjectId",
-    "pullRequestId",
-    "pullRequestReviewId",
-    "pullRequestReviewThreadId",
-    "issueId",
-    "labelableId",
-    "assignableId",
-    "repositoryId",
 ];
 
 /// Whether a REST request posts text that credits the driver.
@@ -75,15 +61,6 @@ fn repo_path_matches(path_and_query: &str, pattern: &str) -> bool {
             .iter()
             .zip(&segments)
             .all(|(p, s)| *p == "*" || p == s)
-}
-
-/// The node id a GraphQL mutation's `input` names.
-pub(super) fn graphql_subject(body: &[u8]) -> Option<String> {
-    let json: Value = serde_json::from_slice(body).ok()?;
-    let input = json.pointer("/variables/input")?;
-    SUBJECT_FIELDS
-        .iter()
-        .find_map(|field| input.get(field)?.as_str().map(str::to_string))
 }
 
 /// Whether a GraphQL answer is GitHub refusing the token and writing nothing:
@@ -224,29 +201,5 @@ mod tests {
 
         let unreadable = Bytes::from("not json");
         assert_eq!(credit(&unreadable, false, "ada"), unreadable);
-    }
-
-    #[test]
-    fn a_mutation_names_its_subject_in_input() {
-        let body = |input: Value| {
-            serde_json::to_vec(
-                &serde_json::json!({ "query": "m", "variables": { "input": input } }),
-            )
-            .unwrap()
-        };
-        assert_eq!(
-            graphql_subject(&body(
-                serde_json::json!({ "subjectId": "PR_1", "body": "x" })
-            )),
-            Some("PR_1".to_string())
-        );
-        assert_eq!(
-            graphql_subject(&body(serde_json::json!({ "repositoryId": "R_1" }))),
-            Some("R_1".to_string())
-        );
-        assert_eq!(
-            graphql_subject(&body(serde_json::json!({ "body": "x" }))),
-            None
-        );
     }
 }

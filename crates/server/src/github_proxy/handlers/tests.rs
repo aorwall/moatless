@@ -1153,20 +1153,9 @@ async fn a_whole_write_answer_is_read() {
     assert_eq!(bytes, Bytes::from_static(b"{\"id\":42}"));
 }
 
-/// `gh pr merge --auto` from a task whose primary repository is on Forgejo,
-/// 2026-12: the mutation names only the pull request's node, which the App
-/// reads, and the write goes as the identity's token for that repository.
-#[tokio::test]
-async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token() {
-    let forgejo = repository(
-        SourceControlProviderKind::Forgejo,
-        SourceControlRepo::new(
-            SourceControlProviderKind::Forgejo,
-            "git.example.com",
-            "owner",
-            "config",
-        ),
-    );
+/// An issuer for a task whose primary repository is on Forgejo: the identity
+/// has a token for `sibling` alone, and the App can look nodes up.
+fn forgejo_primary_issuer() -> Arc<dyn GitHostTokenIssuer> {
     let mut tokens = MockGitHostTokenIssuer::new();
     tokens
         .expect_token()
@@ -1190,25 +1179,101 @@ async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token(
     tokens
         .expect_credited_github_login()
         .returning(|_| Ok(None));
+    Arc::new(tokens)
+}
+
+fn forgejo_repository() -> Repository {
+    repository(
+        SourceControlProviderKind::Forgejo,
+        SourceControlRepo::new(
+            SourceControlProviderKind::Forgejo,
+            "git.example.com",
+            "owner",
+            "config",
+        ),
+    )
+}
+
+/// Auto-merge from a task whose primary repository is on Forgejo, 2026-12: the
+/// mutation names only the pull request's node, which the App reads, and the
+/// write goes as the identity's token for that repository.
+#[tokio::test]
+async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token() {
     let proxy = proxy(
-        workspaces(forgejo),
-        Arc::new(tokens),
+        workspaces(forgejo_repository()),
+        forgejo_primary_issuer(),
         &recording_github().await,
     );
-    let mutation = serde_json::json!({
+    let whole_input = serde_json::json!({
         "query": "mutation($input: EnablePullRequestAutoMergeInput!) { \
             enablePullRequestAutoMerge(input: $input) { clientMutationId } }",
         "variables": { "input": { "pullRequestId": "PR_kw", "mergeMethod": "SQUASH" } }
+    });
+    let own_variable = serde_json::json!({
+        "query": "mutation($id: ID!) { enablePullRequestAutoMerge( \
+            input: {pullRequestId: $id, mergeMethod: SQUASH}) { clientMutationId } }",
+        "variables": { "id": "PR_kw" }
+    });
+    let literal = serde_json::json!({
+        "query": "mutation { enablePullRequestAutoMerge( \
+            input: {pullRequestId: \"PR_kw\"}) { clientMutationId } }"
+    });
+
+    for mutation in [whole_input, own_variable, literal] {
+        let response = send(&proxy, Method::POST, "/graphql", &mutation.to_string()).await;
+
+        assert_eq!(response.status(), StatusCode::OK, "{mutation}");
+        assert_eq!(
+            message(response).await,
+            "Bearer ghu_sibling",
+            "the App only reads the node; the write is the identity's"
+        );
+    }
+}
+
+/// `gh pr merge --disable-auto`, 2026-12: it names the pull request as `$prID`
+/// inside a literal `input`, and was sent with the primary repository's token,
+/// for which GitHub answers "Could not resolve to a node".
+#[tokio::test]
+async fn disabling_auto_merge_is_sent_for_the_pull_requests_own_repository() {
+    let proxy = proxy(
+        workspaces(github_repository()),
+        app_issuer("private"),
+        &recording_github().await,
+    );
+    let disable = serde_json::json!({
+        "query": "mutation PullRequestAutoMergeDisable($prID:ID!){\
+            disablePullRequestAutoMerge(input: {pullRequestId: $prID}){clientMutationId}}",
+        "variables": { "prID": "PR_kw" }
     })
     .to_string();
 
-    let response = send(&proxy, Method::POST, "/graphql", &mutation).await;
+    let answer = sent(&proxy, Method::POST, "/graphql", &disable).await;
 
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(answer["message"], "Bearer ghs_app_sibling");
+}
+
+/// `gh pr merge` from a Forgejo-primary task, 2026-12-18: it reads GitHub's
+/// schema, naming no repository, before anything else, and that was refused.
+#[tokio::test]
+async fn a_schema_read_without_a_github_identity_is_sent_as_the_app() {
+    let proxy = proxy(
+        workspaces(forgejo_repository()),
+        forgejo_primary_issuer(),
+        &recording_github().await,
+    );
+    let schema = r#"{"query":"query PullRequest_fields2{WorkflowRun: __type(name: \"WorkflowRun\"){fields(includeDeprecated: true){name}}}"}"#;
+    let viewer = r#"{"query":"{ __typename viewer { login } }"}"#;
+
+    let read = send(&proxy, Method::POST, "/graphql", schema).await;
+    assert_eq!(read.status(), StatusCode::OK);
+    assert_eq!(message(read).await, "Bearer ghs_lookup");
+
+    let read = send(&proxy, Method::POST, "/graphql", viewer).await;
     assert_eq!(
-        message(response).await,
-        "Bearer ghu_sibling",
-        "the App only reads the node; the write is the identity's"
+        read.status(),
+        StatusCode::FORBIDDEN,
+        "no role caps the App's token, so it reads no data"
     );
 }
 

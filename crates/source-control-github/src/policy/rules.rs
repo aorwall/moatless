@@ -50,6 +50,8 @@ impl SourceControlPolicy for GithubPolicy {
         Ok(GraphqlOperations {
             mutations: document.mutation_names().map(str::to_string).collect(),
             writes: document.writes(),
+            subject: document.subject().map(str::to_string),
+            schema_only: document.schema_only(),
         })
     }
 

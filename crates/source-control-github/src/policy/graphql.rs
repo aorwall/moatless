@@ -33,6 +33,7 @@ const ALLOWED_MUTATIONS: &[&str] = &[
     "createPullRequest",
     "deleteIssueComment",
     "deletePullRequestReview",
+    "disablePullRequestAutoMerge",
     "markPullRequestReadyForReview",
     "minimizeComment",
     "removeAssigneesFromAssignable",
@@ -53,6 +54,24 @@ const ALLOWED_MUTATIONS: &[&str] = &[
 /// Mutations whose `input.event` may approve.
 const REVIEW_MUTATIONS: &[&str] = &["addPullRequestReview", "submitPullRequestReview"];
 
+/// The `input` fields naming the node a mutation acts on, in the order they
+/// are tried; the generic `id` is last.
+const SUBJECT_FIELDS: &[&str] = &[
+    "subjectId",
+    "pullRequestId",
+    "pullRequestReviewId",
+    "pullRequestReviewThreadId",
+    "threadId",
+    "issueId",
+    "labelableId",
+    "assignableId",
+    "repositoryId",
+    "id",
+];
+
+/// Root fields that read GitHub's public schema and nothing a token guards.
+const SCHEMA_FIELDS: &[&str] = &["__schema", "__type", "__typename"];
+
 /// Bounds the work one parse does; `gh`'s largest documents are far below.
 const TOKEN_LIMIT: usize = 20_000;
 const RECURSION_LIMIT: usize = 100;
@@ -70,6 +89,8 @@ pub(super) struct Mutation {
     pub name: String,
     /// For a review mutation, whether its event approves or cannot be read.
     pub approves: bool,
+    /// The node its `input` names in one of [`SUBJECT_FIELDS`].
+    pub subject: Option<String>,
 }
 
 /// What a GraphQL request does, read from every operation in it.
@@ -77,6 +98,10 @@ pub(super) struct Mutation {
 pub(super) struct Document {
     mutations: Vec<Mutation>,
     subscription: bool,
+    /// Whether a query reads anything outside [`SCHEMA_FIELDS`].
+    reads_data: bool,
+    /// Whether it holds a query.
+    queries: bool,
     /// The repository the variables name as `owner` with `repo` or `name`.
     repository: Option<(String, String)>,
 }
@@ -144,21 +169,30 @@ impl Document {
                 out.subscription = true;
                 continue;
             }
+            let mut fields = Vec::new();
+            if let Some(selections) = operation.selection_set() {
+                root_fields(&selections, &fragments, &mut HashSet::new(), &mut fields);
+            }
             if kind.as_ref().is_none_or(|k| k.mutation_token().is_none()) {
+                out.queries = true;
+                out.reads_data |= !fields.iter().all(|field| {
+                    field
+                        .name()
+                        .is_some_and(|n| SCHEMA_FIELDS.contains(&n.text().as_str()))
+                });
                 continue;
             }
-            let Some(selections) = operation.selection_set() else {
-                continue;
-            };
-            let mut fields = Vec::new();
-            root_fields(&selections, &fragments, &mut HashSet::new(), &mut fields);
             for field in fields {
                 let Some(name) = field.name().map(|n| n.text().to_string()) else {
                     continue;
                 };
                 let approves = REVIEW_MUTATIONS.contains(&name.as_str())
                     && review_event_approves(review_event(&field, &variables).as_ref());
-                out.mutations.push(Mutation { name, approves });
+                out.mutations.push(Mutation {
+                    name,
+                    approves,
+                    subject: subject(&field, &variables),
+                });
             }
         }
         Ok(out)
@@ -167,6 +201,16 @@ impl Document {
     /// The root field of every mutation in the document.
     pub(super) fn mutation_names(&self) -> impl Iterator<Item = &str> {
         self.mutations.iter().map(|m| m.name.as_str())
+    }
+
+    /// The node the first mutation naming one acts on.
+    pub(super) fn subject(&self) -> Option<&str> {
+        self.mutations.iter().find_map(|m| m.subject.as_deref())
+    }
+
+    /// Whether every operation is a query reading only [`SCHEMA_FIELDS`].
+    pub(super) fn schema_only(&self) -> bool {
+        self.queries && !self.reads_data && !self.writes()
     }
 
     /// Whether the document holds anything but queries.
@@ -209,18 +253,47 @@ fn root_fields(
     }
 }
 
+/// The value of a mutation's `input` argument.
+fn input_argument(field: &cst::Field) -> Option<cst::Value> {
+    field
+        .arguments()?
+        .arguments()
+        .find(|argument| argument.name().is_some_and(|n| n.text() == "input"))?
+        .value()
+}
+
+/// The node id `field`'s `input` names: a literal, or read from the variable
+/// that the id or the whole `input` names.
+fn subject(field: &cst::Field, variables: &Value) -> Option<String> {
+    let variable = |variable: cst::Variable| variables.get(variable.name()?.text().as_str());
+    match input_argument(field)? {
+        cst::Value::Variable(input) => {
+            let input = variable(input)?;
+            SUBJECT_FIELDS
+                .iter()
+                .find_map(|name| input.get(name)?.as_str().map(str::to_string))
+        }
+        cst::Value::ObjectValue(input) => SUBJECT_FIELDS.iter().find_map(|name| {
+            let value = input
+                .object_fields()
+                .find(|f| f.name().is_some_and(|n| n.text() == *name))?
+                .value()?;
+            match value {
+                cst::Value::StringValue(id) => Some(String::from(id)),
+                cst::Value::Variable(id) => variable(id)?.as_str().map(str::to_string),
+                _ => None,
+            }
+        }),
+        _ => None,
+    }
+}
+
 /// The `input.event` a review mutation sends: from the literal, or from the
 /// variable the literal or the whole `input` names. `None` when no event is
 /// sent; `Some(Value::Bool(true))` stands for one that cannot be read.
 fn review_event(field: &cst::Field, variables: &Value) -> Option<Value> {
     let unreadable = Some(Value::Bool(true));
-    let Some(input) = field
-        .arguments()
-        .into_iter()
-        .flat_map(|arguments| arguments.arguments())
-        .find(|argument| argument.name().is_some_and(|n| n.text() == "input"))
-        .and_then(|argument| argument.value())
-    else {
+    let Some(input) = input_argument(field) else {
         return unreadable;
     };
     match input {
@@ -353,6 +426,65 @@ mod tests {
             Ok(())
         );
         assert_eq!(decide(&[], auto, Value::Null), Err("merge"));
+        let disable = "mutation($prID: ID!) { disablePullRequestAutoMerge(input: {pullRequestId: $prID}) { clientMutationId } }";
+        assert_eq!(decide(&[], disable, json!({ "prID": "P" })), Ok(()));
+    }
+
+    #[test]
+    fn a_mutations_subject_is_read_however_its_input_is_sent() {
+        let subject = |query: &str, variables: Value| {
+            Document::parse(&body(query, variables))
+                .unwrap()
+                .subject()
+                .map(str::to_string)
+        };
+        let whole = "mutation($i: X!) { mergePullRequest(input: $i) { clientMutationId } }";
+        assert_eq!(
+            subject(whole, json!({ "i": { "pullRequestId": "P" } })),
+            Some("P".to_string())
+        );
+        assert_eq!(subject(whole, json!({ "i": { "body": "x" } })), None);
+        assert_eq!(subject(whole, Value::Null), None);
+        // As `gh pr merge --disable-auto` sends it.
+        let own_variable = "mutation PullRequestAutoMergeDisable($prID:ID!){disablePullRequestAutoMerge(input: {pullRequestId: $prID}){clientMutationId}}";
+        assert_eq!(
+            subject(own_variable, json!({ "prID": "P" })),
+            Some("P".to_string())
+        );
+        let literal =
+            "mutation { resolveReviewThread(input: {threadId: \"T\"}) { clientMutationId } }";
+        assert_eq!(subject(literal, Value::Null), Some("T".to_string()));
+        let generic =
+            "mutation($input: X!) { updateIssueComment(input: $input) { clientMutationId } }";
+        assert_eq!(
+            subject(generic, json!({ "input": { "id": "IC", "body": "x" } })),
+            Some("IC".to_string())
+        );
+    }
+
+    #[test]
+    fn only_a_document_reading_nothing_but_the_schema_is_schema_only() {
+        let schema_only = |query: &str| {
+            Document::parse(&body(query, Value::Null))
+                .unwrap()
+                .schema_only()
+        };
+        assert!(schema_only(
+            "query F { PullRequest: __type(name: \"PullRequest\") { fields { name } } }"
+        ));
+        assert!(schema_only("{ ...S } fragment S on Query { __typename }"));
+        for query in [
+            "{ viewer { login } }",
+            "{ __typename viewer { login } }",
+            "{ __typename: viewer { login } }",
+            "{ __typename ...V } fragment V on Query { viewer { login } }",
+            "query A { __typename } query B { viewer { login } }",
+            "query A { __typename } mutation B { addComment(input: {}) { clientMutationId } }",
+            "fragment S on Query { __typename }",
+            "{ __typename",
+        ] {
+            assert!(!schema_only(query), "{query}");
+        }
     }
 
     #[test]

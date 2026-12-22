@@ -343,6 +343,23 @@ impl GitHubProxy {
         None
     }
 
+    /// GitHub's answer to `document`, a `GraphqlOperations::schema_only` one
+    /// alone, sent as the App, whose token no person's role caps; `None` with
+    /// no App. The client's headers and query string are deliberately not
+    /// sent: either could make GitHub read another document than this one.
+    pub(crate) async fn read_schema(&self, document: reqwest::Body) -> Option<reqwest::Response> {
+        let tokens = self.git_host_tokens.github_app_lookup_tokens().await;
+        self.http
+            .post(self.upstream_url(GitHubUpstream::Api, "/graphql"))
+            .bearer_auth(tokens.first()?)
+            .header(reqwest::header::CONTENT_TYPE, "application/json")
+            .body(document)
+            .send()
+            .await
+            .inspect_err(|error| warn!(%error, "A GitHub schema read did not reach GitHub"))
+            .ok()
+    }
+
     async fn node_repository_as(&self, token: &str, id: &str) -> Option<SourceControlRepo> {
         const QUERY: &str = "query($id: ID!) { node(id: $id) { \
             ... on Repository { nameWithOwner } \
