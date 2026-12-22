@@ -148,6 +148,7 @@ pub async fn run_stacked_action(
             skills: Vec::new(),
             queue: false,
             start_fresh: false,
+            output_schema: None,
         },
     )
     .await

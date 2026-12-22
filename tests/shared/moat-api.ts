@@ -53,6 +53,7 @@ import type {
   PluginResponse,
   PluginSkillResponse,
   SearchByNameResult,
+  TaskOutput,
 } from './types'
 
 /**
@@ -305,6 +306,8 @@ export class MoatApi {
       sameSandboxTaskId?: string
       /** Checkout relationship for a same-sandbox member. */
       checkoutMode?: 'shared' | 'isolated'
+      /** JSON Schema the first turn's result must fit. */
+      outputSchema?: Record<string, unknown>
     },
   ): Promise<TaskResponse> {
     if (config.checkoutMode && !config.sameSandboxTaskId) {
@@ -346,6 +349,7 @@ export class MoatApi {
     if (config.model) args.push('--model', config.model)
     if (config.headless !== undefined) args.push('--headless', String(config.headless))
     if (config.checkoutMode) args.push('--checkout-mode', config.checkoutMode)
+    if (config.outputSchema) args.push('--output-schema', JSON.stringify(config.outputSchema))
     const created = await this.moat.json<CreatedTask>(args)
     return created.task
   }
@@ -358,6 +362,17 @@ export class MoatApi {
     name?: string
   }): Promise<RawResponse> {
     return this.moat.raw('POST', '/api/v1/tasks', config)
+  }
+
+  /** The checked result the task was asked for, `null` when none was. */
+  async getTaskOutput(taskId: string): Promise<TaskOutput | null> {
+    const result = await this.moat.json<{ output: TaskOutput | null }>([
+      'tasks',
+      'status',
+      taskId,
+      '--result',
+    ])
+    return result.output
   }
 
   async getTask(taskId: string): Promise<TaskResponse> {

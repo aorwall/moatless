@@ -10,6 +10,7 @@ use crate::loops::schedule::next_fire_at;
 use chrono::{DateTime, Utc};
 use moatless_core::access_policies::AccessPolicies;
 use moatless_tasks::agent::catalog;
+use moatless_tasks::turn_output::schema::{check_ask, check_schema};
 use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::adapter::AdapterKind;
 use moatless_types::agent::{AgentProfile, AgentProperties};
@@ -36,6 +37,7 @@ pub(super) struct ResolvedLoop {
     settle_after_hours: Option<i32>,
     stop_when_done: Option<bool>,
     message_buffer_seconds: Option<i32>,
+    output_schema: Option<serde_json::Value>,
     room: Option<moatless_types::loops::RoomSpec>,
     fallback_to_other_agent: bool,
     source: ResolvedSource,
@@ -410,6 +412,10 @@ impl LoopSyncService {
             }
         };
 
+        if let Err(reason) = checked_output_schema(fm, &source) {
+            return Ok(ResolveOutcome::Skipped(reason));
+        }
+
         Ok(ResolveOutcome::Resolved(Box::new(ResolvedLoop {
             name: fm.name.clone(),
             routing_mode,
@@ -426,6 +432,7 @@ impl LoopSyncService {
             settle_after_hours: fm.settle_after_hours,
             stop_when_done: fm.stop_when_done,
             message_buffer_seconds: fm.message_buffer_seconds,
+            output_schema: fm.output_schema.clone(),
             room: fm.room.clone(),
             fallback_to_other_agent: fm.fallback_to_other_agent.unwrap_or(true),
             source,
@@ -488,6 +495,7 @@ pub(super) fn managed_loop_input(
         settle_after_hours: resolved.settle_after_hours,
         stop_when_done: resolved.stop_when_done,
         message_buffer_seconds: resolved.message_buffer_seconds,
+        output_schema: resolved.output_schema.clone(),
         room: resolved.room.clone(),
         fallback_to_other_agent: resolved.fallback_to_other_agent,
         source,
@@ -521,6 +529,19 @@ impl LoopSyncService {
 // =========================================================================
 // Pure helpers (unit-tested below)
 // =========================================================================
+
+/// Refuse an `outputSchema` no value can be checked against, and one whose
+/// schedule message is a slash command, which takes no output schema.
+fn checked_output_schema(fm: &LoopFrontmatter, source: &ResolvedSource) -> Result<(), String> {
+    let Some(schema) = &fm.output_schema else {
+        return Ok(());
+    };
+    match source {
+        ResolvedSource::Schedule(schedule) => check_ask(schema, &schedule.message_template),
+        ResolvedSource::Adapter(_) => check_schema(schema),
+    }
+    .map_err(|e| format!("outputSchema: {e}"))
+}
 
 /// Default kickoff message for a schedule loop with no explicit
 /// `schedule.message`.
@@ -721,11 +742,34 @@ mod tests {
             settle_after_hours: None,
             stop_when_done: None,
             message_buffer_seconds: None,
+            output_schema: None,
             room: None,
             fallback_to_other_agent: None,
             agent_properties: None,
             schedule: None,
         }
+    }
+
+    #[test]
+    fn an_output_schema_no_value_can_be_checked_against_is_refused() {
+        let schedule = |message: &str| {
+            ResolvedSource::Schedule(ResolvedScheduleSource {
+                cron_expression: "0 0 6 * * * *".to_string(),
+                timezone: "UTC".to_string(),
+                message_template: message.to_string(),
+                next_fire_at: Utc::now(),
+            })
+        };
+        let mut fm = linear_fm(None, None, None);
+        assert_eq!(checked_output_schema(&fm, &schedule("/compact")), Ok(()));
+
+        fm.output_schema = Some(serde_json::json!({ "type": "object" }));
+        assert_eq!(checked_output_schema(&fm, &schedule("Run.")), Ok(()));
+        let command = checked_output_schema(&fm, &schedule("/compact")).unwrap_err();
+        assert!(command.starts_with("outputSchema: "), "{command}");
+
+        fm.output_schema = Some(serde_json::json!({ "type": "nonsense" }));
+        assert!(checked_output_schema(&fm, &schedule("Run.")).is_err());
     }
 
     #[test]

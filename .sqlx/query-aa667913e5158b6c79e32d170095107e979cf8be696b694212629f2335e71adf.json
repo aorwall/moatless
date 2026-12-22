@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE task_turns t\n              SET output_schema = i.delivery_options -> 'outputSchema'\n             FROM task_inbox i\n            WHERE t.task_id = $1 AND t.turn_number = $3\n              AND i.task_id = $1 AND i.id = ANY($2)\n              AND i.delivery_options ? 'outputSchema'",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "UuidArray",
+        "Int4"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "aa667913e5158b6c79e32d170095107e979cf8be696b694212629f2335e71adf"
+}

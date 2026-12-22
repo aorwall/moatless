@@ -265,6 +265,7 @@ impl SecretRequests {
                 true,
                 None,
                 None,
+                None,
             )
             .await;
         if let Err(e) = sent {

@@ -159,14 +159,15 @@ pub(crate) async fn find(pool: &DbPool, id: Uuid) -> Result<Option<InboxItem>, s
 }
 
 /// Turn a pending `queue` item into one that steers. `false` when the item is
-/// not a pending `queue` item in `task_id`: delivered already, sent to steer, or
-/// never sent there.
+/// not a pending `queue` item in `task_id`: delivered already, sent to steer,
+/// never sent there, or one that asks for a result, which must open its turn.
 pub(crate) async fn steer(pool: &DbPool, task_id: &str, id: Uuid) -> Result<bool, sqlx::Error> {
     let steered: Option<Uuid> = sqlx::query_scalar(
         r#"UPDATE task_inbox
               SET delivery_options = delivery_options - 'queue'
             WHERE task_id = $1 AND id = $2 AND status = 'pending'
               AND delivery_options ? 'queue'
+              AND NOT delivery_options ? 'outputSchema'
         RETURNING id"#,
     )
     .bind(task_id)
@@ -385,6 +386,7 @@ pub(crate) async fn mark_delivered(
     .await?;
     // Only what this call moved: a redelivered id must not decide a turn.
     decide_trigger(tx, task_id, &marked, run.turn_number).await?;
+    ask_output(tx, task_id, &marked, run.turn_number).await?;
     clear_settled_pending_work(tx, task_id).await?;
     Ok(marked.len() as u64)
 }
@@ -425,6 +427,29 @@ async fn decide_trigger(
     .bind(task_id)
     .bind(ids)
     .bind(turn_number)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
+/// Record on `turn_number` the output schema one of `ids` asks it for.
+async fn ask_output(
+    tx: &mut Transaction<'_, Postgres>,
+    task_id: &str,
+    ids: &[Uuid],
+    turn_number: i32,
+) -> Result<(), sqlx::Error> {
+    sqlx::query!(
+        r#"UPDATE task_turns t
+              SET output_schema = i.delivery_options -> 'outputSchema'
+             FROM task_inbox i
+            WHERE t.task_id = $1 AND t.turn_number = $3
+              AND i.task_id = $1 AND i.id = ANY($2)
+              AND i.delivery_options ? 'outputSchema'"#,
+        task_id,
+        ids,
+        turn_number,
+    )
     .execute(&mut **tx)
     .await?;
     Ok(())

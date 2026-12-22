@@ -385,6 +385,7 @@ async fn deliver_to_ongoing_task(
         },
         sent_by: None,
         skills: Vec::new(),
+        output_schema: rule.output_schema.clone(),
     };
 
     if let Some(task_id) = ports.routing.open_ongoing_task_id(rule).await {
@@ -686,6 +687,7 @@ async fn provision_issue_task(
             },
             sent_by: None,
             skills: Vec::new(),
+            output_schema: rule.output_schema.clone(),
         })
         .await
     {
@@ -902,11 +904,12 @@ async fn notify_bindings_of_state_change(
             if !notified.insert(binding.task_id.clone()) {
                 continue;
             }
+            let rule = binding
+                .loop_id
+                .as_deref()
+                .and_then(|id| rules.iter().find(|r| r.id == id));
             let reentered = subject_kind == super::SUBJECT_KIND_ISSUE
-                && binding
-                    .loop_id
-                    .as_deref()
-                    .and_then(|id| rules.iter().find(|r| r.id == id))
+                && rule
                     .is_some_and(|r| LinearRuleConfig::from_rule(r).creates_on_status(new_state));
             let body = state_change_text(issue, actor, reentered);
 
@@ -925,6 +928,7 @@ async fn notify_bindings_of_state_change(
                     },
                     sent_by: None,
                     skills: Vec::new(),
+                    output_schema: rule.and_then(|r| r.output_schema.clone()),
                 })
                 .await
             {

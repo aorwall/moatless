@@ -494,6 +494,8 @@ pub const ROUTES: &[Route] = &[
     route("POST", "/api/v1/tasks/{task_id}/memory/verify", MemoryBody),
     route("GET", "/api/v1/tasks/{task_id}/messages", Task),
     route("POST", "/api/v1/tasks/{task_id}/messages", Task),
+    route("GET", "/api/v1/tasks/{task_id}/output", Task),
+    route("POST", "/api/v1/tasks/{task_id}/output", Task),
     route("POST", "/api/v1/tasks/{task_id}/reopen", Task),
     route("POST", "/api/v1/tasks/{task_id}/reply", Task),
     route("GET", "/api/v1/tasks/{task_id}/repositories", Task),
@@ -925,6 +927,11 @@ mod tests {
             (
                 Method::POST,
                 "/api/v1/tasks/sb-1/stop",
+                Operation::DriveTask(Target::Own),
+            ),
+            (
+                Method::POST,
+                "/api/v1/tasks/sb-1/output",
                 Operation::DriveTask(Target::Own),
             ),
             (

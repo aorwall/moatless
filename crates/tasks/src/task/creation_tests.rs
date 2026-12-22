@@ -114,6 +114,7 @@ fn first_message() -> FirstMessage {
         message_uuid: None,
         skills: vec![],
         source_task_id: None,
+        output_schema: None,
     }
 }
 
@@ -392,6 +393,7 @@ async fn first_message_is_sent_before_provisioning() {
         message_uuid: None,
         skills: vec![],
         source_task_id: None,
+        output_schema: None,
     });
 
     let message_order = Arc::clone(&order);
@@ -824,6 +826,7 @@ async fn shared_sandbox_create_joins_before_first_message_and_skips_provisioning
         message_uuid: None,
         skills: vec![],
         source_task_id: None,
+        output_schema: None,
     });
 
     let message_order = Arc::clone(&order);
@@ -978,6 +981,7 @@ async fn shared_sandbox_join_failure_cleans_up_before_first_message() {
         message_uuid: None,
         skills: vec![],
         source_task_id: None,
+        output_schema: None,
     });
 
     let err = svc
@@ -1041,6 +1045,7 @@ async fn shared_sandbox_join_not_ready_starts_the_shared_sandbox() {
         message_uuid: None,
         skills: vec![],
         source_task_id: None,
+        output_schema: None,
     });
 
     let message_order = Arc::clone(&order);

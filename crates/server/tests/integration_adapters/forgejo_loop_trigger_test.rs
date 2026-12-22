@@ -145,6 +145,7 @@ async fn seed_loop(state: &AppState, id: &str, repository: &str, config: serde_j
             stop_when_done: None,
             room: None,
             message_buffer_seconds: None,
+            output_schema: None,
             allow_direct_send: false,
             close_task_on_close: false,
             adapter_config: Some(config),

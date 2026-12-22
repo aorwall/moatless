@@ -1202,6 +1202,10 @@ impl RoutingService {
                 } else {
                     Vec::new()
                 },
+                output_schema: subscription
+                    .output_schema
+                    .clone()
+                    .filter(|_| serves_loop(binding, &subscription.id)),
             })
             .await
             .map_err(|e| AdapterError::task_handoff("deliver a provider turn to a task", e))?;

@@ -774,6 +774,7 @@ pub(crate) fn runs(
             "contextHandoffId": Value::Null
         });
         mark_fresh(&mut run, message.start_fresh);
+        ask_output(&mut run, message.output_schema.as_ref());
         runs.push(run);
     }
     let mut queued: Vec<&TranscriptMessage> = transcript
@@ -811,6 +812,7 @@ pub(crate) fn runs(
             "contextHandoffId": Value::Null
         });
         mark_fresh(&mut run, message.start_fresh);
+        ask_output(&mut run, message.output_schema.as_ref());
         runs.push(run);
     }
     runs
@@ -909,7 +911,21 @@ fn run_for_turn(
         "contextHandoffId": Value::Null
     });
     mark_fresh(&mut run, in_turn.iter().any(|message| message.start_fresh));
+    if let Some(outcome) = outcome {
+        ask_output(&mut run, outcome.output_schema.as_ref());
+        if let (Some(value), Some(at)) = (&outcome.output, outcome.output_submitted_at) {
+            run["output"] = json!({ "value": value, "submittedAt": instant(at) });
+        }
+    }
     run
+}
+
+/// `outputSchema` on a run asked for a result, absent on any other. Such a run
+/// that ends with no `output` never submitted one.
+fn ask_output(run: &mut Value, schema: Option<&Value>) {
+    if let Some(schema) = schema {
+        run["outputSchema"] = schema.clone();
+    }
 }
 
 /// `freshContext` on a run or user message item that started a new agent

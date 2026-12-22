@@ -1,0 +1,17 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE task_turns\n              SET output = $3, output_submitted_at = $4, output_error = NULL\n            WHERE task_id = $1 AND turn_number = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int4",
+        "Jsonb",
+        "Timestamptz"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "28331ad077127a9055e944d7936aa74d80baa660c0765cd3c5e439bdc652e0aa"
+}

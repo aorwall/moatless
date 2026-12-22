@@ -186,6 +186,7 @@ where
             false,
             None,
             None,
+            None,
         )
         .await
         .map_err(TaskError::FirstMessage)?;
@@ -237,6 +238,7 @@ fn new_task(publisher: &Task, workspace_id: String, title: &str) -> CreateTask {
         run_as_user_id: None,
         headless: false,
         skills: Vec::new(),
+        output_schema: None,
         agent_properties: Default::default(),
     }
 }

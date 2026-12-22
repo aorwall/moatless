@@ -39,6 +39,7 @@ pub(super) enum Call {
         skills: Vec<String>,
         queue: bool,
         start_fresh: bool,
+        output_schema: Option<Value>,
     },
     CreateThread {
         task_id: String,
@@ -251,6 +252,7 @@ impl ThreadCommandSink for RecordingSink {
             skills: turn.skills,
             queue: turn.queue,
             start_fresh: turn.start_fresh,
+            output_schema: turn.output_schema,
         });
         Ok(())
     }

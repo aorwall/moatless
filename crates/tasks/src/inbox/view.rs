@@ -80,6 +80,7 @@ impl InboxItem {
             skills: options.skills.clone(),
             resume: options.resume,
             start_fresh: options.start_fresh,
+            output_schema: options.output_schema.clone(),
             tool_response: options.tool_response.clone(),
             external_event_id: channel.map(|c| c.external_message_id.clone()),
             external_adapter: channel.map(|c| c.adapter.clone()),

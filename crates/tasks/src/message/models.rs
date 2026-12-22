@@ -149,6 +149,8 @@ pub struct TaskMessage {
     /// User declared the next agent run should NOT resume the prior session.
     /// Distinct from `will_not_resume`, which lives on the result row.
     pub start_fresh: bool,
+    /// See [`crate::inbox::DeliveryOptions::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
     /// Moatless user id of the sender. `None` for system-/adapter-originated
     /// rows (schedulers, bindings, external webhooks, error results).
     pub sent_by: Option<String>,
@@ -209,6 +211,7 @@ impl TaskMessage {
             external_sender_id: None,
             source_task_id: None,
             start_fresh: false,
+            output_schema: None,
             sent_by: None,
         }
     }

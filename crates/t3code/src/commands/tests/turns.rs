@@ -20,6 +20,7 @@ async fn a_turn_persists_under_the_id_the_client_minted() {
             skills: vec![],
             queue: false,
             start_fresh: false,
+            output_schema: None,
         }]
     );
 }
@@ -134,6 +135,18 @@ async fn a_fresh_context_turn_reaches_the_sink_as_a_fresh_session() {
         ),
         "expected a fresh-session turn, got {calls:?}"
     );
+}
+
+#[tokio::test]
+async fn a_turn_asking_for_a_result_reaches_the_sink_with_its_schema() {
+    let schema = json!({ "required": ["verdict"] });
+    let mut command = turn(None);
+    command["outputSchema"] = schema.clone();
+    let (_, calls) = run(command).await;
+    let [Call::SendTurn { output_schema, .. }] = calls.as_slice() else {
+        panic!("expected one turn, got {calls:?}");
+    };
+    assert_eq!(output_schema.as_ref(), Some(&schema));
 }
 
 /// Claude's `/goal` only sets and clears, so a pause would set a goal named

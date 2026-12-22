@@ -258,6 +258,9 @@ impl<'a> AgentPromptBuilder<'a> {
         if let Some(note) = self.memory_note.as_ref().filter(|_| resume && note_fits) {
             parts.push(note.clone());
         }
+        if let Some(schema) = rows.iter().find_map(|row| row.output_schema.as_ref()) {
+            parts.push(crate::turn_output::schema::instructions(schema));
+        }
 
         vec![AgentDelivery {
             message_uuids,
@@ -308,15 +311,16 @@ impl<'a> AgentPromptBuilder<'a> {
 }
 
 /// The rows of the one delivery this fetch builds, and how many wait for the
-/// next. A `start_fresh` row or a slash command goes alone: joined after
-/// `/compact`, the next message became its summary instructions and never ran.
+/// next. A `start_fresh` row, one asking for a result or a slash command goes
+/// alone: joined after `/compact`, the next message became its summary
+/// instructions and never ran.
 fn delivery_slice(pending: &[TaskMessage]) -> Option<(&[TaskMessage], usize)> {
     if pending.is_empty() {
         return None;
     }
-    let idx = pending
-        .iter()
-        .position(|row| row.start_fresh || leads_with_slash_command(row));
+    let idx = pending.iter().position(|row| {
+        row.start_fresh || row.output_schema.is_some() || leads_with_slash_command(row)
+    });
     let keep = match idx {
         Some(0) => 1,
         Some(idx) => idx,
@@ -1100,6 +1104,42 @@ mod tests {
         assert_eq!(deliveries[0].message_uuids, vec!["msg-1"]);
         assert_eq!(deliveries[0].prompt_text, "carry on");
         assert_eq!(deliveries[0].deferred_count, 1);
+    }
+
+    /// The ask is prompt text and a CLI command, so it reads the same to every
+    /// harness; joined with another message it would bind that one too.
+    #[tokio::test]
+    async fn a_message_asking_for_a_result_goes_alone_and_says_how_to_submit_it() {
+        let cache = HashMap::new();
+        for profile in [
+            AgentProfile::ClaudeCode,
+            AgentProfile::ClaudeCodeTui,
+            AgentProfile::Codex,
+        ] {
+            let mut asking = pending_message(1, "msg-1", "Check the release");
+            asking.output_schema = Some(json!({ "required": ["verdict"] }));
+            let next = pending_message(2, "msg-2", "And the docs");
+            let builder = AgentPromptBuilder::new(
+                None,
+                None,
+                profile,
+                None,
+                Some("session-1".to_string()),
+                Vec::new(),
+                &cache,
+            );
+
+            let deliveries = builder
+                .build_pending_deliveries(&[asking, next], &HashMap::new())
+                .await;
+
+            assert_eq!(deliveries[0].message_uuids, vec!["msg-1"], "{profile}");
+            assert_eq!(deliveries[0].deferred_count, 1, "{profile}");
+            let prompt = &deliveries[0].prompt_text;
+            assert!(prompt.starts_with("Check the release"), "{prompt}");
+            assert!(prompt.contains(r#"{"required":["verdict"]}"#), "{prompt}");
+            assert!(prompt.contains("moat tasks submit-output"), "{prompt}");
+        }
     }
 
     /// Its header leads the prompt, so the harness never runs it as a command.

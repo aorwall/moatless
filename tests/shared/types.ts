@@ -47,3 +47,11 @@ export type {
   UiMessage,
   UpdateRepositoryRequest,
 } from '@moatless/api-client/sandbox/model'
+
+/** `output` of `moat tasks status --result --json`. */
+export interface TaskOutput {
+  turnNumber?: number
+  status: 'pending' | 'submitted' | 'missing'
+  value?: unknown
+  refusal?: string
+}

@@ -49,6 +49,10 @@ pub fn fallback_replay(task_id: &str, turn_number: i32, items: &[InboxItem]) -> 
             skills.push(skill.clone());
         }
     }
+    // A message steered into the turn sits after the one that asked.
+    let output_schema = items
+        .iter()
+        .find_map(|item| item.options.output_schema.clone());
     let key = format!("usage-limit-fallback\u{1f}{task_id}\u{1f}{turn_number}");
     Some(TurnReplay {
         item: NewInboxItem {
@@ -63,7 +67,8 @@ pub fn fallback_replay(task_id: &str, turn_number: i32, items: &[InboxItem]) -> 
                 skills,
                 resume: last.options.resume,
                 start_fresh: last.options.start_fresh,
-                queue: false,
+                queue: output_schema.is_some(),
+                output_schema,
                 contexts: items
                     .iter()
                     .flat_map(|i| i.options.contexts.clone())
@@ -151,6 +156,29 @@ mod tests {
             .id,
             "the id is the turn's, so a redelivered error queues nothing twice"
         );
+    }
+
+    /// The replay opens the turn that owes the result, so it must not steer.
+    #[test]
+    fn the_replay_asks_for_the_same_result() {
+        let schema = serde_json::json!({ "required": ["verdict"] });
+        let asking = item(
+            "check it",
+            InboxOrigin::System,
+            DeliveryOptions {
+                output_schema: Some(schema.clone()),
+                queue: true,
+                ..DeliveryOptions::default()
+            },
+        );
+        let steered = item(
+            "and the docs",
+            InboxOrigin::System,
+            DeliveryOptions::default(),
+        );
+        let replay = fallback_replay("t1", 3, &[asking, steered]).expect("a replay");
+        assert_eq!(replay.item.options.output_schema, Some(schema));
+        assert!(replay.item.options.queue);
     }
 
     #[test]

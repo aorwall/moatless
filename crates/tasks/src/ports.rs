@@ -484,6 +484,7 @@ impl MessageAcceptor for crate::message::send::MessageSendService {
             true,
             None,
             None,
+            turn.output_schema,
         )
         .await
         .map(|_| ())

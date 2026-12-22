@@ -356,6 +356,14 @@ pub const CONCERNS: &[Concern] = &[
         tables: &["task_rewound_turns", "task_turns"],
         slice: 11,
     },
+    // The output columns of `task_turns`, owned above; it holds no table.
+    Concern {
+        name: "turn output",
+        owner: "moatless-tasks",
+        roots: &["crates/tasks/src/turn_output/dao"],
+        tables: &[],
+        slice: 11,
+    },
     Concern {
         name: "task events",
         owner: "moatless-tasks",

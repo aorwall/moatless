@@ -549,6 +549,7 @@ mod tests {
             stop_when_done: None,
             room: None,
             message_buffer_seconds: None,
+            output_schema: None,
             allow_direct_send: false,
             created_by: "creator".into(),
             adapter_config: None,

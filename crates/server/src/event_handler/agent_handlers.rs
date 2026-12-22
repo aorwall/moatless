@@ -19,6 +19,7 @@ use moatless_tasks::task::operations::TaskCommands;
 use moatless_tasks::task::relations::TaskRelations;
 use moatless_tasks::task::slash_commands::{ReportedSlashCommand, SlashCommandReports};
 use moatless_tasks::task_turn::operations::TaskTurns;
+use moatless_tasks::turn_output::service::{OwedOutput, TurnOutputs};
 
 use super::models::SdkResultMessage;
 use moatless_tasks::agent_event::AgentEvent;
@@ -523,6 +524,7 @@ pub struct AgentErrorPorts {
     pub sandbox_waker: Arc<dyn SandboxWaker>,
     pub events: Option<Arc<dyn EventPublisher>>,
     pub task_turns: Arc<TaskTurns>,
+    pub turn_outputs: Arc<TurnOutputs>,
 }
 
 /// Handle `agent.error` event.
@@ -744,6 +746,7 @@ async fn notify_parent_of_child_outcome(
             true,
             Some(delivered_outcome),
             None,
+            None,
         )
         .await
     {
@@ -800,10 +803,41 @@ async fn completion_notice(
         None => format!("Child task `{child_task_id}`"),
     };
     let turn = turn_number.map_or_default(|t| format!(" turn {t}"));
+    let owed = match ports.turn_outputs.owed_at(child_task_id, turn_number).await {
+        Ok(owed) => owed,
+        Err(e) => {
+            tracing::warn!(task_id = %child_task_id, error = %e, "Failed to read child task output");
+            None
+        }
+    };
     format!(
-        "{child} completed{turn}. This notice is automatic and carries no result; \
-         read the child's conversation if you need one. It needs no reply."
+        "{child} completed{turn}. This notice is automatic and carries no result; {} \
+         It needs no reply.",
+        where_the_result_is(child_task_id, owed)
     )
+}
+
+/// Where a parent finds what a completed child produced, or that the child
+/// did not submit the result its output schema asks for.
+fn where_the_result_is(child_task_id: &str, owed: Option<OwedOutput>) -> String {
+    match owed {
+        None => "read the child's conversation if you need one.".to_string(),
+        Some(owed) if owed.submitted => format!(
+            "turn {} submitted one. Read it with \
+             `moat tasks status {child_task_id} --result --json`, under `output`.",
+            owed.turn_number
+        ),
+        Some(owed) => {
+            let refusal = owed.refusal.map_or_default(|refusal| {
+                let refusal = refusal.split_whitespace().collect::<Vec<_>>().join(" ");
+                format!(" Its last submission was refused: {refusal}")
+            });
+            format!(
+                "the child has not submitted the result its output schema asks for.{refusal} \
+                 Read its conversation, or send it a message to ask again."
+            )
+        }
+    }
 }
 
 /// Handle a `sandbox.error` event: close the run as errored, unless a pod died

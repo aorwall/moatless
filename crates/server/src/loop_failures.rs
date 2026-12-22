@@ -1,7 +1,8 @@
 //! Loop Task failure streaks, exported as `LoopTaskFailing`'s gauges.
 //!
-//! Turn outcomes and stranded-inbox re-wakes count them. Alertmanager owns the
-//! rest: one notification while a streak holds and one when it resolves.
+//! Turn outcomes, a missing Turn output and stranded-inbox re-wakes count them.
+//! Alertmanager owns the rest: one notification while a streak holds and one
+//! when it resolves.
 //!
 //! Every replica exports the same rows from `loop_task_failures`, so the alert
 //! takes `max` and a replica that dies or loses its turn leaves nothing stale.
@@ -13,6 +14,7 @@ use std::time::Duration;
 use chrono::Utc;
 use moatless_loops::loops::operations::Loops;
 use moatless_tasks::task::loop_failures::{FailureStreak, LoopFailures};
+use moatless_tasks::turn_output::service::TurnOutputs;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
@@ -44,8 +46,32 @@ pub async fn inbox_stranded(failures: &LoopFailures, task_id: &str, waiting_minu
     record_failure(failures, task_id, &error).await;
 }
 
-/// A turn of `task_id` completed, ending its streak.
-pub async fn turn_completed(failures: &LoopFailures, task_id: &str) {
+/// A turn of `task_id` completed. That ends its streak, unless the task owes
+/// the result an output schema asks for: the turn that was asked counts as a
+/// failure, and one after it leaves the streak as it is.
+pub async fn turn_completed(
+    failures: &LoopFailures,
+    outputs: &TurnOutputs,
+    task_id: &str,
+    turn_number: Option<i32>,
+) {
+    let owed = match outputs.owed_at(task_id, turn_number).await {
+        Ok(owed) => owed.filter(|owed| !owed.submitted),
+        Err(error) => {
+            warn!(task_id, %error, "Could not read whether a Loop task owes a result");
+            None
+        }
+    };
+    if let Some(owed) = owed {
+        if turn_number == Some(owed.turn_number) {
+            let error = format!(
+                "Turn {} completed without the result its output schema asks for",
+                owed.turn_number
+            );
+            record_failure(failures, task_id, &error).await;
+        }
+        return;
+    }
     match failures.record_success(task_id).await {
         Ok(true) => info!(
             task_id,

@@ -40,7 +40,10 @@ turn.
 
 `moat tasks status <task-id> --result` reports where the work stands — working,
 waiting for input, running commands, waiting for children, done — and the latest
-result. `moat tasks cancel <task-id>` stops the task's and its descendants'
+result. A task created with `--output-schema <json|@path>` also has `output`: its
+`status` is `pending`, `submitted` with the checked `value`, or `missing` when
+the turn ended without one. The child submits it with `moat tasks submit-output`,
+as JSON on stdin. `moat tasks cancel <task-id>` stops the task's and its descendants'
 agents and discards the messages still waiting for them; the tasks stay open,
 unlike `close`.
 

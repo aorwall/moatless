@@ -232,7 +232,13 @@ fn message_dispatch(command: &Value) -> Result<Translated, CommandRefusal> {
     copy(
         command,
         &mut v1,
-        &["commandId", "threadId", "modelSelection", "freshContext"],
+        &[
+            "commandId",
+            "threadId",
+            "modelSelection",
+            "freshContext",
+            "outputSchema",
+        ],
     );
     v1.insert(
         "message".into(),

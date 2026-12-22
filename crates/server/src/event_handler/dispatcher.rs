@@ -217,8 +217,13 @@ impl EventDispatcher {
             }
             EventKey::TaskTurn(TaskTurnSubType::Completed) => {
                 // External notification is handled by the agent via `moat reply`.
-                crate::loop_failures::turn_completed(&self.state.loop_failures, &event.task_id)
-                    .await;
+                crate::loop_failures::turn_completed(
+                    &self.state.loop_failures,
+                    &self.state.turn_outputs,
+                    &event.task_id,
+                    event.turn_number,
+                )
+                .await;
             }
             EventKey::Agent(AgentSubType::SessionInit) => {
                 agent_handlers::handle_agent_session_init(&self.state, event).await;

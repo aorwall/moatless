@@ -1,0 +1,105 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT t.turn_number, t.status, t.output_schema AS \"output_schema!\",\n                  t.output, t.output_submitted_at, t.output_error,\n                  EXISTS (SELECT 1 FROM task_inbox i\n                           WHERE i.task_id = t.task_id AND i.status = $2\n                             AND i.turn_number > t.turn_number\n                             AND (i.delivery_options ->> 'startFresh')::boolean\n                  ) AS \"context_cut!\",\n                  EXISTS (SELECT 1 FROM task_turns later\n                           WHERE later.task_id = t.task_id\n                             AND later.turn_number > t.turn_number\n                             AND later.status = ANY($3)\n                  ) AS \"later_open!\"\n             FROM task_turns t\n            WHERE t.task_id = $1 AND t.output_schema IS NOT NULL\n              AND ($4::int IS NULL OR t.turn_number <= $4)\n            ORDER BY t.turn_number DESC LIMIT 1",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "turn_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "turn_number"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "status",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "status"
+          }
+        }
+      },
+      {
+        "ordinal": 2,
+        "name": "output_schema!",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "output_schema"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "output",
+        "type_info": "Jsonb",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "output"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "output_submitted_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "output_submitted_at"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "output_error",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "output_error"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "context_cut!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 7,
+        "name": "later_open!",
+        "type_info": "Bool",
+        "origin": "Expression"
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Text",
+        "TextArray",
+        "Int4"
+      ]
+    },
+    "nullable": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      null,
+      null
+    ]
+  },
+  "hash": "4e750d5610eef8a906864df39ef50754cdb7dbc30ba84fbd66f2bb0ee4215c7d"
+}

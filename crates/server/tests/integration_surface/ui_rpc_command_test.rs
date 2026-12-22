@@ -37,6 +37,7 @@ use common::{
     make_workspace_row, test_app_state,
 };
 
+mod output_schema;
 mod settle_scripts;
 
 use settle_scripts::SettleRecorder;
@@ -214,6 +215,7 @@ fn turn(task_id: &str, uuid: &str, text: &str) -> ThreadTurn {
         skills: Vec::new(),
         queue: false,
         start_fresh: false,
+        output_schema: None,
     }
 }
 

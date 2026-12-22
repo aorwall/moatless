@@ -181,6 +181,11 @@ Notes:
   `messageBufferSeconds` caps the hold from the burst's first event (default
   60 for `pull_request`, off elsewhere); each event waits 10 s for the next. A
   brand-new task's first turn is never held.
+- `outputSchema`, a JSON Schema in YAML, asks each turn the loop starts for a
+  value the backend checks. The agent submits it with `moat tasks
+  submit-output`; read it with `moat tasks status <id> --result --json`, under
+  `output`. A turn that ends without one counts as a loop failure. The guide's
+  "A result as data" holds the limits.
 - A `pull_request` loop's `eventFilter`, `adapterConfig.ignored_events` and
   `adapterConfig.ignored_senders` filter only the tasks that loop opened. A task
   bound some other way, such as the one that ran `moat gh pr create`, still gets

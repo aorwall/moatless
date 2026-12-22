@@ -36,6 +36,8 @@ pub struct InboundTurn {
     pub sent_by: Option<String>,
     /// Skills the sandbox activates for this turn.
     pub skills: Vec<String>,
+    /// The JSON Schema this turn's result must fit, from the Loop it serves.
+    pub output_schema: Option<serde_json::Value>,
 }
 
 /// Accepting a turn onto an existing Task.

@@ -102,11 +102,11 @@ pub(super) async fn handle_comment_created(
     }
 
     let forwarded_body = forwarded_text(api, comment).await;
-    let rule = super::subject::rule_for_binding(loops, recipients[0]).await?;
     let author = super::webhook_payloads::actor_handle(comment.user.as_ref());
     let sender_id = super::webhook_payloads::actor_id(comment.user.as_ref());
 
     for binding in recipients {
+        let rule = super::subject::rule_for_binding(loops, binding).await?;
         // Best-effort heartbeat into the bound agent session so Linear's
         // panel reflects that we're processing the comment. Ephemeral so
         // the next real activity replaces it in the UI.
@@ -146,6 +146,7 @@ pub(super) async fn handle_comment_created(
                 },
                 sent_by: comment.user.as_ref().map(|u| u.id.clone()),
                 skills: Vec::new(),
+                output_schema: rule.as_ref().and_then(|r| r.output_schema.clone()),
             })
             .await
         {

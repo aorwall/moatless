@@ -43,6 +43,7 @@ fn a_loop() -> Value {
             "nodeSelector": null,
             "stopWhenDone": null,
             "messageBufferSeconds": null,
+            "outputSchema": null,
             "fallbackToOtherAgent": false,
             "addedAfterThisCli": "config"
         },

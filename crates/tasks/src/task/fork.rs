@@ -540,6 +540,7 @@ impl TaskForkService {
             run_as_user_id: None,
             headless: false,
             skills: request.skills,
+            output_schema: None,
             agent_properties: source.agent_properties.clone(),
         };
 

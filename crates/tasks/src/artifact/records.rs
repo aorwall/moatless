@@ -482,6 +482,7 @@ async fn notify(
                 keys: vec![record.key.clone()],
                 unlisted: 0,
             }),
+            None,
         )
         .await;
     if let Err(e) = sent {

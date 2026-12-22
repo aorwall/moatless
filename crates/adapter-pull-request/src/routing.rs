@@ -925,6 +925,7 @@ impl PullRequestRouter {
                 },
                 sent_by: Some(msg.user_id.clone()),
                 skills: Vec::new(),
+                output_schema: None,
             })
             .await
             // Logged once at the transport boundary by `AdapterError::into_response`.
@@ -1046,8 +1047,6 @@ pub(crate) mod tests {
         };
         use moatless_types::access_control::Scope;
         use moatless_types::adapter::MessageBufferConfig;
-        use moatless_types::agent::AgentProfile;
-        use moatless_types::loops::RoutingMode;
 
         use super::super::*;
 
@@ -1079,39 +1078,16 @@ pub(crate) mod tests {
             SubscriptionMatch {
                 name: "test-loop".to_string(),
                 id: "ir_1".into(),
-                adapter_kind: AdapterKind::Github,
-                connection_id: "pc_test".into(),
-                source_matcher: "soaplabs/repo".into(),
-                source_name: None,
-                routing_mode: RoutingMode::BySubject,
-                event_filter: serde_json::json!([]),
                 workspace_id: "ws-1".into(),
-                prompt_template: None,
-                task_name: None,
-                tag_ids: vec![],
-                memory_preload: Vec::new(),
-                agent_properties: Default::default(),
-                skills: Vec::new(),
-                run_as_user_id: Some("alice".into()),
-                agent_profile: AgentProfile::ClaudeCode,
-                model: None,
-                close_after_settled_days: None,
-                settle_after_hours: None,
-                node_selector: None,
-                stop_when_done: None,
-                room: None,
-                message_buffer_seconds: None,
-                allow_direct_send: false,
-                adapter_config: None,
-                ongoing_task_id: None,
                 close_task_on_close,
-                notify_on_success: false,
-                active: true,
                 created_by: "alice".into(),
                 scope: Scope::User,
                 owner_user_id: Some("alice".into()),
-                created_at: Utc::now(),
-                updated_at: Utc::now(),
+                ..moatless_adapter_model::loops::delivery_only_subscription(
+                    &super::connection(Some("alice")),
+                    AdapterKind::Github,
+                    "soaplabs/repo",
+                )
             }
         }
 

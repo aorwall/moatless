@@ -186,6 +186,10 @@ pub struct SubscriptionMatch {
     /// declaring nothing, which falls back to the per-adapter environment
     /// default; `0` delivers every event on its own.
     pub message_buffer_seconds: Option<i32>,
+    /// The JSON Schema every turn this Loop starts must return a value for:
+    /// its firings and the events delivered to its Task. A sync takes only a
+    /// schema a value can be checked against.
+    pub output_schema: Option<serde_json::Value>,
     /// See [`LoopContext::room`].
     pub room: Option<RoomSpec>,
     pub allow_direct_send: bool,

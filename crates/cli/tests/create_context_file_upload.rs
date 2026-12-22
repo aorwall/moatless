@@ -96,6 +96,7 @@ fn create_action(context_file: &str) -> TaskAction {
         agent_profile: moatless_types::agent::AgentProfile::ClaudeCode,
         model: None,
         effort: None,
+        output_schema: None,
         headless: false,
     }
 }

@@ -77,6 +77,10 @@ pub struct LoopConfig {
     /// default for the adapter kind (60 for `pull_request`, else off); `0`
     /// delivers every event on its own.
     pub message_buffer_seconds: Option<i32>,
+    /// The JSON Schema each turn this Loop starts returns a checked value for.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+    pub output_schema: Option<serde_json::Value>,
     /// Re-run a spawned Task's failed turn once on another agent, in the same
     /// Task, when its provider will not serve it; see
     /// `moatless_server::event_handler::agent_fallback`. A Task no Loop

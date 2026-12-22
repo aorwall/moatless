@@ -57,6 +57,7 @@ use moatless_tasks::task::title::TaskTitles;
 use moatless_tasks::task_event::operations::TaskEvents;
 use moatless_tasks::task_request::service::TaskRequests;
 use moatless_tasks::task_turn::operations::TaskTurns;
+use moatless_tasks::turn_output::service::TurnOutputs;
 use moatless_types::agent::CodexOAuthConfig;
 use moatless_types::auth::AuthConfig;
 use moatless_types::secret::SecretsConfig;
@@ -278,6 +279,7 @@ pub struct AppState {
     pub loop_failures: Arc<moatless_tasks::task::loop_failures::LoopFailures>,
     pub slash_commands: Arc<moatless_tasks::task::slash_commands::SlashCommandReports>,
     pub secret_requests: Arc<SecretRequests>,
+    pub turn_outputs: Arc<TurnOutputs>,
     pub task_requests: Arc<TaskRequests>,
     pub actions: Arc<Actions>,
     /// Reads Slack clicks on Action requests; `None` when no Action names
@@ -752,6 +754,12 @@ impl axum::extract::FromRef<AppState> for Arc<SecretRequests> {
     }
 }
 
+impl axum::extract::FromRef<AppState> for Arc<TurnOutputs> {
+    fn from_ref(state: &AppState) -> Self {
+        state.turn_outputs.clone()
+    }
+}
+
 impl axum::extract::FromRef<AppState> for Arc<Actions> {
     fn from_ref(state: &AppState) -> Self {
         state.actions.clone()
@@ -788,6 +796,7 @@ impl From<&AppState> for crate::event_handler::agent_handlers::AgentErrorPorts {
             sandbox_waker: state.sandbox_waker.clone(),
             events: state.events.clone(),
             task_turns: state.task_turns.clone(),
+            turn_outputs: state.turn_outputs.clone(),
         }
     }
 }

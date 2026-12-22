@@ -93,6 +93,8 @@ pub struct TranscriptEntry {
     /// A user Message sent to start a new agent session
     /// (`DeliveryOptions::start_fresh`).
     pub start_fresh: bool,
+    /// The JSON Schema a user Message asks its turn's result to fit.
+    pub output_schema: Option<Value>,
 }
 
 /// The rows one transcript read returns.
@@ -133,6 +135,11 @@ pub struct TurnOutcome {
     pub reason: Option<String>,
     /// RFC 3339 text, as the event carried it.
     pub resets_at: Option<String>,
+    /// The JSON Schema the turn's result was asked to fit.
+    pub output_schema: Option<Value>,
+    /// The accepted result, there when `output_submitted_at` is.
+    pub output: Option<Value>,
+    pub output_submitted_at: Option<DateTime<Utc>>,
 }
 
 /// A `task_rewound_turns` row: a turn a rewind cut.

@@ -57,7 +57,8 @@ macro_rules! transcript_rows {
                   m.harness,
                   COALESCE(m.model, m.legacy ->> 'assistant_message_model') AS model,
                   COALESCE(i.delivery_options ->> 'effort', m.legacy ->> 'effort') AS effort,
-                  COALESCE((i.delivery_options ->> 'startFresh')::boolean, false) AS start_fresh
+                  COALESCE((i.delivery_options ->> 'startFresh')::boolean, false) AS start_fresh,
+                  i.delivery_options -> 'outputSchema' AS output_schema
              FROM conversation_messages m
              LEFT JOIN task_inbox i ON i.id = m.inbox_id
             WHERE m.task_id = $1 AND m.parent_tool_use_id IS NULL
@@ -79,7 +80,8 @@ const TRANSCRIPT_COLUMNS: &str = r#"m.id, m.uuid, m.message_type, m.message_role
                       m.external_subject_key, m.external_event_id,
                       m.external_author, m.source_task_id, m.sent_by,
                       files.file_contexts, m.child_outcome,
-                      m.harness, m.model, m.effort, m.start_fresh"#;
+                      m.harness, m.model, m.effort, m.start_fresh,
+                      m.output_schema"#;
 
 /// The uploads a Message carries, from its inbox item's `file` contexts.
 const TRANSCRIPT_FILES_JOIN: &str = r#"LEFT JOIN LATERAL (
@@ -192,7 +194,8 @@ pub(super) async fn turn_outcomes(
     // plan keeps `task_events_turn_error_idx`'s `sub_type = 'error'` predicate.
     let sql = format!(
         r#"SELECT tt.turn_number, tt.status, tt.started_at, tt.ended_at,
-                  failure.error, failure.reason, failure.resets_at
+                  failure.error, failure.reason, failure.resets_at,
+                  tt.output_schema, tt.output, tt.output_submitted_at
              FROM task_turns tt
              LEFT JOIN LATERAL (
                  SELECT (e.payload::jsonb)->>'error' AS error,
