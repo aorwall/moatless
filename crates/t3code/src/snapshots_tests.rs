@@ -48,6 +48,7 @@ fn detail(turns: usize) -> ThreadDetailV2 {
         }),
         head: ConversationHead { position: 2 },
         lineage: projection::Lineage::root("t-1"),
+        truncated: false,
     }
 }
 

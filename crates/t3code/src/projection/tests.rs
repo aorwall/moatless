@@ -43,4 +43,5 @@ mod pull_requests;
 mod search;
 mod shell;
 mod subtasks;
+mod thread_events;
 mod transcript;

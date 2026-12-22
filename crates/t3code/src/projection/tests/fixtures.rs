@@ -262,6 +262,7 @@ pub(super) fn transcript(
         turn_outcomes: Vec::new(),
         rewound_turns: Vec::new(),
         settled_requests,
+        truncated: false,
     }
 }
 

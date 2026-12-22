@@ -7,6 +7,7 @@ use crate::dao::ListingError;
 use crate::lineage;
 use crate::ports::TaskRelationSource;
 use crate::projection;
+use crate::projection::ThreadBaseline;
 use crate::reads::T3Reads;
 use crate::state::Deployment;
 use crate::transcript::Transcript;
@@ -176,13 +177,14 @@ pub(crate) async fn thread_detail_v2_under(
     );
     Ok(Some(ThreadDetailV2 {
         snapshot: json!({
-            "snapshotSequence": head.sequence(),
+            "snapshotSequence": snapshot_sequence(head),
             "projection": projection,
             "historyCursor": Value::Null,
             "hasMoreHistory": false
         }),
         head,
         lineage,
+        truncated: transcript.truncated,
     }))
 }
 
@@ -193,6 +195,20 @@ pub(crate) struct ThreadDetailV2 {
     pub(crate) snapshot: Value,
     pub(crate) head: ConversationHead,
     pub(crate) lineage: projection::Lineage,
+    /// See [`Transcript::truncated`].
+    pub(crate) truncated: bool,
+}
+
+/// Raised when this projection numbers or names a thread's records otherwise
+/// than the last did.
+///
+/// A client holding the old records would misplace events made for the new
+/// ones; with another sequence at the same head it is sent a snapshot instead.
+const PROJECTION_REVISION: i64 = 1;
+
+/// The sequence a client that holds a thread as it was at `head` reports.
+pub(crate) fn snapshot_sequence(head: ConversationHead) -> i64 {
+    head.sequence() + PROJECTION_REVISION
 }
 
 /// How a client asked one V2 thread snapshot to be cut and compacted.
@@ -210,7 +226,18 @@ impl ThreadDetailV2 {
     ///
     /// Takes the projection, so it is called once per detail: unbounded, the
     /// history keys stay off, which a client reads as a whole projection.
-    pub(crate) fn take_shaped(&mut self, mut fields: Value, shape: SnapshotShape) -> Value {
+    pub(crate) fn take_shaped(&mut self, fields: Value, shape: SnapshotShape) -> Value {
+        self.take_shaped_for(fields, shape, None)
+    }
+
+    /// [`Self::take_shaped`] for a subscriber, narrowing `held` to the window
+    /// the snapshot was cut to.
+    pub(crate) fn take_shaped_for(
+        &mut self,
+        mut fields: Value,
+        shape: SnapshotShape,
+        held: Option<&mut ThreadBaseline>,
+    ) -> Value {
         let sequence = self.snapshot["snapshotSequence"].take();
         let mut projection = self.snapshot["projection"].take();
         if shape.bounded {
@@ -219,6 +246,9 @@ impl ThreadDetailV2 {
             fields["historyCursor"] = json!(window.history_cursor);
             fields["hasMoreHistory"] = json!(window.has_more_history);
             fields["latestLocalTurnOrdinal"] = json!(window.latest_local_turn_ordinal);
+            if let Some(held) = held {
+                held.bounded_to(&projection);
+            }
         }
         fields["snapshotSequence"] = sequence;
         fields["projection"] = projection;

@@ -281,6 +281,15 @@ pub(super) fn has_started(run: &Value) -> bool {
     )
 }
 
+/// Whether this run may still produce: the statuses the client's reducer calls
+/// unfinished.
+pub(super) fn is_unfinished(run: &Value) -> bool {
+    matches!(
+        run.get("status").and_then(Value::as_str),
+        Some("preparing" | "queued" | "starting" | "running" | "waiting")
+    )
+}
+
 /// Whether a rewind cut this run. Upstream marks such a run and its root node
 /// `rolled_back`, and leaves its attempt and provider turn as they ended.
 fn is_rolled_back(run: &Value) -> bool {

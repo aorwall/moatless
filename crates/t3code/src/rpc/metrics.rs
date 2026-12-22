@@ -41,6 +41,11 @@ pub(crate) const CONNECTION_BLOCKED: &str = "moatless_ui_rpc_connection_blocked_
 /// than [`answered`], since a stream outlives its request.
 pub(crate) const THREAD_SUBSCRIPTIONS: &str = "moatless_ui_rpc_thread_subscriptions_open";
 
+/// Moves of an open thread sent to a subscriber, by `answer` (`events` or
+/// `snapshot`) and, for a snapshot, the `reason` events would not do. Counted
+/// where the move is built, by `thread_move_items`.
+pub(crate) const THREAD_MOVES: &str = "moatless_ui_rpc_thread_moves_total";
+
 /// Register the descriptions during compatibility router assembly.
 pub(crate) fn describe() {
     metrics::describe_counter!(REQUESTS, "T3 UI-RPC requests by method tag and outcome");
@@ -59,6 +64,10 @@ pub(crate) fn describe() {
     metrics::describe_gauge!(
         THREAD_SUBSCRIPTIONS,
         "T3 UI-RPC thread subscriptions currently open"
+    );
+    metrics::describe_counter!(
+        THREAD_MOVES,
+        "T3 UI-RPC moves of an open thread, by answer and reason"
     );
 }
 
