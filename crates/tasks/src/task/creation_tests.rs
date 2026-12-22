@@ -7,6 +7,7 @@ use crate::task::access::MockAccessCompiler;
 use crate::task::dao::MockTaskDao;
 use crate::task::relations::{MockTaskRelationDao, TaskRelation};
 use crate::task::repositories::MockTaskRepositoryDao;
+use crate::task::test_support::resolved_workspace;
 use async_trait::async_trait;
 use moatless_core::events::test_support::RecordingPublisher;
 use moatless_ports::sandbox::{
@@ -157,7 +158,7 @@ fn service_with(
     workspaces.expect_placements().returning(|_| Ok(vec![]));
     workspaces
         .expect_resolve()
-        .returning(|id| Ok(Some(resolved(id))));
+        .returning(|id| Ok(Some(resolved_workspace(id))));
     let mut task_repositories = MockTaskRepositoryDao::new();
     task_repositories
         .expect_record()
@@ -197,25 +198,6 @@ fn compiling(access: moatless_access::TaskAccess) -> Arc<dyn AccessCompiler> {
         })
     });
     Arc::new(compiler)
-}
-
-/// A declared Workspace `id` with nothing set.
-fn resolved(id: &WorkspaceId) -> moatless_workspace_ports::ResolvedWorkspace {
-    moatless_workspace_ports::ResolvedWorkspace {
-        id: id.clone(),
-        name: id.to_string(),
-        docker_image: None,
-        docker_access: None,
-        system_prompt: None,
-        setup_commands: None,
-        env_vars: None,
-        resources: None,
-        language_servers: None,
-        profile: None,
-        node_selector: None,
-        run_as_user_id: None,
-        deleted: false,
-    }
 }
 
 fn joiner_never() -> MockSandboxJoiner {
@@ -1122,7 +1104,7 @@ async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces
         .expect_resolve()
-        .returning(|id| Ok(Some(resolved(id))));
+        .returning(|id| Ok(Some(resolved_workspace(id))));
     workspaces.expect_placements().returning(|_| {
         Ok(["repo2", "repo3"]
             .into_iter()
@@ -1225,7 +1207,7 @@ async fn a_task_is_stored_under_the_entry_that_replaced_the_workspace_it_names()
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces
         .expect_resolve()
-        .returning(|_| Ok(Some(resolved(&WorkspaceId::declared("app")))));
+        .returning(|_| Ok(Some(resolved_workspace(&WorkspaceId::declared("app")))));
     workspaces.expect_placements().returning(|_| Ok(vec![]));
     svc.workspaces = Arc::new(workspaces);
 

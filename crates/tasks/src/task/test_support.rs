@@ -370,3 +370,25 @@ pub async fn follow_state(
     .await
     .unwrap()
 }
+
+/// A declared Workspace `id` with nothing set.
+#[cfg(test)]
+pub(crate) fn resolved_workspace(
+    id: &moatless_types::workspace::WorkspaceId,
+) -> moatless_workspace_ports::ResolvedWorkspace {
+    moatless_workspace_ports::ResolvedWorkspace {
+        id: id.clone(),
+        name: id.to_string(),
+        docker_image: None,
+        docker_access: None,
+        system_prompt: None,
+        setup_commands: None,
+        env_vars: None,
+        resources: None,
+        language_servers: None,
+        profile: None,
+        node_selector: None,
+        run_as_user_id: None,
+        deleted: false,
+    }
+}
