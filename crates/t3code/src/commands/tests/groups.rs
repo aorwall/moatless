@@ -69,7 +69,7 @@ async fn a_group_the_contract_refuses_never_reaches_the_sink() {
 /// only if it is still ungrouped.
 #[tokio::test]
 async fn a_thread_started_in_a_group_joins_it_after_it_is_created() {
-    let mut bootstrapped = turn(Some(("claudeAgent", "claude-opus-5-5")));
+    let mut bootstrapped = turn(Some(("claudeAgent", "claude-opus-5-6")));
     bootstrapped["bootstrap"] = json!({
         "createThread": { "projectId": "ws-1", "branch": null,
                           "group": { "id": "g-1", "name": "Billing" } }
