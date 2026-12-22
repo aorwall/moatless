@@ -121,7 +121,7 @@ as one the zone would refuse, until the zone's `observeUntil` date.
 Every zone admits a pod only when its profile is its Workspace's `profile`,
 or a **Role default** when the entry names none. A `sealed` zone's gateway
 holds credentials, so its pods have no DNS, no `CONNECT` tunnel, no
-`dockerAccess` and no user secrets, it shares its gateway with no unsealed
+`dockerAccess` and reads no stored user or global secret, it shares its gateway with no unsealed
 zone, and only a `workspaces` entry names it. Any other zone sets `dns`: `cluster`
 resolves through the cluster DNS, and `gateway` resolves every outside name to
 the zone's gateway, which forwards TLS by its SNI and plain HTTP by its
@@ -148,7 +148,7 @@ other header, the URL or the body, on `TRACE` or `OPTIONS`, or on a path with
 a dot segment, backslash or encoded separator when the route names paths. On
 a host where a route secret has rules, it also refuses a credential header
 that holds no placeholder. The placeholder replaces any other value of its key
-in the pod, so a stored secret of that name never reaches it. A
+in the pod, and `moat secret run` refuses a stored secret of that name. A
 user or global secret stored with `allowedHosts` before route secrets reaches
 no pod and is never swapped; the API lists it as `unusedNetworkSecret`, and
 it can only be deleted. No secret can be bound to hosts now: a one-off
@@ -813,6 +813,16 @@ this same Scope, plus a third of their own, `task`: a **Task secret** belongs to
 one Task, not a user (`SecretScope` in `crates/types/src/secret.rs`).
 _Avoid_: conflating with `OAuth scope` (a permission grant) — always qualify that.
 
+**Stored secret**:
+A user or global **Secret**. It is never in a sandbox's environment: a Task
+reads one by name with `moat secret run KEY -- <command>`, which prefers a
+**Task secret** of that name, then the user's, then the global one. A name the
+backend holds for its own proxies, a route secret's name in its zone, and any
+stored secret in a sealed zone are refused. The model gateway reads model keys
+from the same store without the sandbox.
+_Avoid_: saying a stored secret is delivered to a pod; only a Workspace's
+`envVars` are.
+
 **Task secret**:
 A value a person saves for one Task by answering `moat secret request`, read
 only through `moat secret run KEY -- <command>`, which passes it to that one
@@ -1082,8 +1092,9 @@ tokens an agent harness runs with. **ProviderIdentityLink** — the user behind 
 external provider account, by the provider's id, its handle, or the address it
 reports, as the Declared user list names it. **AppCredentials** — the deployment-wide OAuth
 credential an Adapter authenticates its own app with, read and rotated.
-**SecretResolver** — the secret values an identity can reach, delivered as
-environment variables; a **Network secret** and a **Task secret** are left out of that map. **SecretCatalog** — which secrets exist for a caller, by name
+**SecretResolver** — the **Stored secret** values an identity can reach, read by
+the model gateway and, one name at a time, by `moat secret run`; a **Network
+secret** and a **Task secret** are left out. **SecretCatalog** — which secrets exist for a caller, by name
 alone, with nothing decrypted. **CodexScopeReader** — the Codex scopes a
 background refresh should sweep. **GitHostTokenIssuer** — the one way to a
 source control provider token: an `Actor` — the identity the call is made as — plus a

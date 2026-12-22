@@ -424,6 +424,7 @@ async fn run_workspace_setup(state: &SandboxState) {
         return;
     }
 
+    let env = credentials::child_env(&state.credentials).await;
     for cmd in &state.config.setup_commands {
         publish_sandbox_event(
             state,
@@ -431,7 +432,7 @@ async fn run_workspace_setup(state: &SandboxState) {
             &format!("Running setup command: {cmd}"),
             false,
         );
-        if let Err(e) = workspace::run_setup_command(&state.config, cmd).await {
+        if let Err(e) = workspace::run_setup_command(&state.config, &env, cmd).await {
             let msg = format!("Setup command failed: {cmd}: {e}");
             warn!("{msg}");
             publish_sandbox_event(state, "SetupFailed", &msg, true);

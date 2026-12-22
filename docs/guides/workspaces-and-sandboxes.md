@@ -69,11 +69,22 @@ moat tasks create --workspace <workspace> --agent-profile <harness> --message ".
 
 ## Secrets and credentials
 
-A secret has a scope, and a user-scoped secret overrides a global one with the same key. Secrets reach the sandbox as environment variables, except the keys the platform owns.
+A secret has a scope, and a user-scoped secret overrides a global one with the same key. No secret is in the sandbox's environment. To use one, the agent names it for one command:
+
+```bash
+moat secret list --scope user          # names only, never values
+moat secret run DB_PASSWORD -- ./migrate.sh
+```
+
+`run` takes this task's own secret of that name first, then the user's, then the global one, and masks the value in the command's output. A setup command, a script or a compose project that needs a secret calls `moat secret run` itself.
+
+Some names are refused: GitHub, GitLab and Forgejo tokens and model keys, which the backend holds; and a route secret's name in its zone, whose placeholder is already in the environment. A sealed zone reads no user or global secret at all.
+
+An agent may write only its own driver's user secrets.
 
 A git-host token comes from the Forgejo instance's bot account where the deployment declares one, else from the run-as identity's own connected account. A workspace pins no credential of its own.
 
-The precedence, highest first: the workspace's `envVars`, then the connected account and scoped secrets. GitHub and Forgejo credentials and model keys never enter the pod. The pod reaches those through a backend proxy that holds the credential, so a token is never in the sandbox's environment.
+GitHub and Forgejo credentials and model keys never enter the pod. The pod reaches those through a backend proxy that holds the credential, so a token is never in the sandbox's environment.
 
 ## Skills and plugins
 

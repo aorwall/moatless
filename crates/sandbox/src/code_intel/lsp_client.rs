@@ -82,12 +82,14 @@ impl LspClient {
     pub(crate) async fn start(
         command: &str,
         args: &[&str],
+        env: HashMap<String, String>,
         root: &Path,
         initialization_options: Value,
         timeout: Duration,
     ) -> Result<Self, LspError> {
         let mut child = Command::new(command)
             .args(args)
+            .envs(env)
             .current_dir(root)
             // One server answers every Member sharing this checkout, so no
             // Member's `TASK_ID` is right for it; the pod's would name the wrong one.

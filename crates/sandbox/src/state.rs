@@ -57,10 +57,9 @@ pub struct SandboxState {
     /// Why the previous container stopped, as the restart note words it.
     /// Written beside `workspace_origin`; `None` before that or in tests.
     pub stop_cause: Arc<RwLock<Option<String>>>,
-    /// Credentials fetched during init, passed to the agent subprocess via
-    /// `ClaudeOptions.env`, except keys in
-    /// [`crate::credentials::fetch::AGENT_EXCLUDED_KEYS`].
-    pub credentials: Arc<RwLock<HashMap<String, String>>>,
+    /// The latest fetch's credentials as the agent subprocess gets them; any
+    /// other child gets [`crate::credentials::fetch::child_env`] of them.
+    pub credentials: crate::credentials::fetch::SharedCredentials,
     /// The git credentials from the latest fetch, handed to git setup and
     /// clones; never exported into the process env.
     pub git_credentials: Arc<RwLock<crate::init::git::GitCredentials>>,

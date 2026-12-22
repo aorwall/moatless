@@ -5,7 +5,7 @@
 mod authorize;
 pub(crate) mod calls;
 mod commands;
-mod credentials;
+pub(crate) mod credentials;
 mod dispatch;
 mod events;
 mod messages;

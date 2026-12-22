@@ -52,6 +52,7 @@ impl SandboxServiceImpl {
     pub fn new(state: SandboxState) -> Self {
         let code_intel = CodeIntel::new(
             &state.config.language_servers,
+            Arc::clone(&state.credentials),
             state.lifecycle_cancel.clone(),
         );
         Self { state, code_intel }

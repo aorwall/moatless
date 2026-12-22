@@ -163,6 +163,56 @@ async fn a_command_sees_the_registrys_own_task_id() {
     assert_eq!(log.trim(), "fork-task", "log was {log:?}");
 }
 
+/// Read at spawn, so a queued command runs with the value of a refresh that
+/// landed while it waited; the registry's `TASK_ID` still wins.
+#[tokio::test]
+async fn a_command_is_given_the_credentials_of_its_own_spawn() {
+    let dir = std::env::temp_dir().join(format!("moat-cmd-creds-{}", short_id()));
+    let gate = dir.join("gate");
+    let credentials = crate::credentials::fetch::SharedCredentials::default();
+    let set = |value: &'static str| {
+        let credentials = Arc::clone(&credentials);
+        async move {
+            credentials.write().await.extend([
+                ("DEPLOY_TOKEN".to_string(), value.to_string()),
+                ("TASK_ID".to_string(), "other-task".to_string()),
+            ]);
+        }
+    };
+    let reg = CommandRegistry::new(Duration::from_mins(1), dir, "task-1".to_string())
+        .with_credentials(Arc::clone(&credentials));
+    let queued = |command: String| CommandSpec {
+        command,
+        cwd: None,
+        timeout: None,
+        label: None,
+        queue: true,
+    };
+    let print = "printf '%s %s' \"$DEPLOY_TOKEN\" \"$TASK_ID\"";
+
+    set("old").await;
+    let direct = reg
+        .run(CommandSpec {
+            queue: false,
+            ..queued(print.to_string())
+        })
+        .await
+        .expect("spawn");
+    let blocker = format!("until [ -e '{}' ]; do sleep 0.05; done", gate.display());
+    reg.run(queued(blocker)).await.expect("queue the blocker");
+    let waited = reg.run(queued(print.to_string())).await.expect("queue");
+    set("new").await;
+    tokio::fs::write(&gate, "").await.expect("open the gate");
+
+    for (command, expected) in [(direct, "old task-1"), (waited, "new task-1")] {
+        wait_terminal(&reg, &command.id).await;
+        let log = tokio::fs::read_to_string(&command.log_path)
+            .await
+            .expect("command log");
+        assert_eq!(log.trim(), expected);
+    }
+}
+
 /// The record is masked and the child is not; see `crate::command_redact`.
 #[tokio::test]
 async fn a_secret_assignment_is_masked_in_the_record_but_reaches_the_child() {

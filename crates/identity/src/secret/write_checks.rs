@@ -56,6 +56,17 @@ pub(super) fn refuse_kind_change_out_of_internal(
     Ok(())
 }
 
+/// Refuses a value holding a NUL byte, which no environment variable can
+/// carry: a sandbox given one could not start a process.
+pub(super) fn refuse_nul_value(key: &str, value: Option<&str>) -> Result<(), SecretError> {
+    if value.is_some_and(|value| value.contains('\0')) {
+        return Err(SecretError::BadRequest(format!(
+            "the value of {key} holds a NUL byte, which an environment variable cannot carry"
+        )));
+    }
+    Ok(())
+}
+
 /// Where a credential for one host now lives, for each refusal of a binding.
 const BINDING_MOVED: &str = "a team credential for a host is a route secret, which a \
      person adds to the deployment's Helm values; a one-off credential is a task secret, \

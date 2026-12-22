@@ -14,7 +14,7 @@ use super::models::{EncryptedSecretValue, SecretRecord};
 use super::schemas::{PatchSecretRequest, PutSecretRequest, SecretMetadataResponse};
 use super::write_checks::{
     refuse_binding, refuse_kind_change_out_of_internal, refuse_network_secret_write,
-    refuse_proxied_credential_value,
+    refuse_nul_value, refuse_proxied_credential_value,
 };
 use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
 use moatless_types::access_control::AccessControlError;
@@ -307,7 +307,13 @@ impl SecretService {
         let is_update = existing.is_some();
         let action = if is_update { "update" } else { "create" };
         refuse_network_secret_write(existing.as_ref())?;
-        if let Some(reason) = agent_write_refusal(writer, resolved.scope.as_str()) {
+        let refusal = agent_write_refusal(
+            writer,
+            &ctx.user_id,
+            resolved.scope.as_str(),
+            resolved.owner_user_id.as_deref(),
+        );
+        if let Some(reason) = refusal {
             self.audits
                 .record_secret_key(
                     existing.as_ref().map(|e| e.id.as_str()),
@@ -400,7 +406,13 @@ impl SecretService {
             Some(false) => "disable",
             None => "update",
         };
-        if let Some(reason) = agent_write_refusal(writer, &existing.scope) {
+        let refusal = agent_write_refusal(
+            writer,
+            &ctx.user_id,
+            &existing.scope,
+            existing.owner_user_id.as_deref(),
+        );
+        if let Some(reason) = refusal {
             self.audit(Some(&existing.id), actor_id, action, &existing, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
@@ -455,7 +467,13 @@ impl SecretService {
             .find_by_id(id, ctx)
             .await?
             .ok_or_else(|| SecretError::NotFound(id.to_string()))?;
-        if let Some(reason) = agent_write_refusal(writer, &record.scope) {
+        let refusal = agent_write_refusal(
+            writer,
+            &ctx.user_id,
+            &record.scope,
+            record.owner_user_id.as_deref(),
+        );
+        if let Some(reason) = refusal {
             self.audit(Some(id), actor_id, "delete", &record, "denied")
                 .await?;
             return Err(SecretError::Forbidden(reason.to_string()));
@@ -756,11 +774,23 @@ fn answers(record: &SecretRecord) -> bool {
     record.enabled && record.kind != SecretKind::Internal.as_str() && !record.is_network()
 }
 
-/// Why `writer` may not write a secret in `scope`, if it may not: an agent
-/// may not write a global secret, which every user's sandboxes read.
-fn agent_write_refusal(writer: SecretWriter, scope: &str) -> Option<&'static str> {
-    (writer == SecretWriter::Agent && scope == Scope::Global.as_str())
-        .then_some("a sandbox token cannot write a global secret; ask a person to set it")
+/// Why `writer` may not write a secret in `scope` owned by `owner`, if it may
+/// not. An agent writes only the secrets of its `driver`: a global one reaches
+/// every user's sandboxes, and an administrator's `ScopeContext` finds
+/// everyone's.
+fn agent_write_refusal(
+    writer: SecretWriter,
+    driver: &str,
+    scope: &str,
+    owner: Option<&str>,
+) -> Option<&'static str> {
+    if writer != SecretWriter::Agent {
+        return None;
+    }
+    if scope == Scope::Global.as_str() {
+        return Some("a sandbox token cannot write a global secret; ask a person to set it");
+    }
+    (owner != Some(driver)).then_some("a sandbox token cannot write another user's secret")
 }
 
 struct ExistingStorage {
@@ -800,6 +830,7 @@ fn validate_secret_shape(
             "reserved runtime key cannot be used as a sandbox secret: {key}"
         )));
     }
+    refuse_nul_value(key, value.map(String::as_str))?;
     if value.is_some() && external_ref.is_some() {
         return Err(SecretError::BadRequest(
             "Only one of value or externalRef may be set".to_string(),
@@ -1267,6 +1298,52 @@ mod tests {
 
         assert_eq!(f.record("PLAIN").unwrap().version, 2);
         assert!(f.denied().is_empty());
+    }
+
+    #[tokio::test]
+    async fn put_and_patch_refuse_a_value_with_a_nul_byte() {
+        let f = fixture(vec![secret("user", Some("u1"), "env", "PLAIN", "v1")]);
+        let ctx = ScopeContext::user("u1");
+        let id = f.record("PLAIN").unwrap().id;
+        let mut new = put("OTHER");
+        new.value = Some("a\0b".to_string());
+        let mut change = patch();
+        change.value = Some("a\0b".to_string());
+
+        let put_result = f
+            .svc
+            .put_secret(&ctx, "u1", SecretWriter::Person, new)
+            .await;
+        let patch_result = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Person, &id, change)
+            .await;
+
+        for result in [put_result, patch_result] {
+            assert!(matches!(result, Err(SecretError::BadRequest(_))));
+        }
+        assert!(f.record("OTHER").is_none());
+        assert_eq!(f.record("PLAIN").unwrap().version, 1);
+    }
+
+    #[tokio::test]
+    async fn an_administrators_agent_cannot_change_another_users_secret() {
+        let f = fixture(vec![secret("user", Some("u2"), "env", "PLAIN", "v1")]);
+        let ctx = ScopeContext::admin("u1");
+        let id = f.record("PLAIN").unwrap().id;
+
+        let change = f
+            .svc
+            .patch_secret(&ctx, "u1", SecretWriter::Agent, &id, patch())
+            .await;
+        assert!(matches!(change, Err(SecretError::Forbidden(_))));
+        assert_eq!(f.record("PLAIN").unwrap().version, 1);
+        let delete = f
+            .svc
+            .delete_secret(&ctx, "u1", SecretWriter::Agent, &id)
+            .await;
+        assert!(matches!(delete, Err(SecretError::Forbidden(_))));
+        assert!(f.record("PLAIN").is_some());
     }
 
     #[tokio::test]

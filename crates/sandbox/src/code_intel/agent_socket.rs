@@ -375,7 +375,11 @@ mod tests {
         std::fs::write(root.join("tsconfig.json"), "{}").unwrap();
         std::fs::write(root.join("a.ts"), "export class Greeter {}\n").unwrap();
         std::fs::write(root.join("b.ts"), "").unwrap();
-        let intel = CodeIntel::new(&[LanguageServer::Typescript], CancellationToken::new());
+        let intel = CodeIntel::new(
+            &[LanguageServer::Typescript],
+            Default::default(),
+            CancellationToken::new(),
+        );
         let runtime = dir.path().join("run");
         let _serving = spawn(&intel, &runtime, CancellationToken::new()).unwrap();
 

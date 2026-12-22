@@ -7,7 +7,6 @@ use std::sync::Arc;
 use tonic::{Request, Response, Status};
 use tracing::{debug, info, warn};
 
-use moatless_access::{Operation, SecretScope};
 use sandbox_proto::auth::network_secret_placeholder;
 use sandbox_proto::{GetCredentialsRequest, GetCredentialsResponse};
 
@@ -17,7 +16,7 @@ use crate::sandbox::secrets::{
 };
 use moatless_core::sandbox_jwt as jwt;
 use moatless_core::secret_keys;
-use moatless_types::access_control::{Actor, Scope, ScopeContext};
+use moatless_types::access_control::{Actor, ScopeContext};
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key;
 use moatless_workspace_ports::WorkspaceResolver;
@@ -128,7 +127,7 @@ async fn network_secrets(
 /// since which default a pod gets turns on its people's roles. The gateway
 /// resolves a key in the pod's own zone only, so a placeholder from another
 /// zone is refused there rather than swapped.
-fn route_secret_keys(
+pub(crate) fn route_secret_keys(
     profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
     granted: Option<&str>,
 ) -> BTreeMap<String, BTreeSet<String>> {
@@ -198,112 +197,9 @@ async fn primary_repository(
     placements.into_iter().next()?.repository?.remote?.host_repo
 }
 
-/// True iff the Workspace's granted profile has a sealed egress zone, whose
-/// sandboxes get no user or global secret: it holds no credential its gateway
-/// does not inject. Any other zone keeps them. A role default is never sealed
-/// (see [`moatless_core::sandbox_profiles::SandboxProfiles::from_env`]), so
-/// the grant alone decides.
-async fn runs_in_sealed_zone(
-    profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
-    workspaces: &Arc<dyn WorkspaceResolver>,
-    workspace_id: &str,
-) -> Result<bool, Status> {
-    if !profiles.zones().any(|(_, zone)| zone.sealed) {
-        return Ok(false);
-    }
-    let workspace = workspaces
-        .resolve(&WorkspaceId::new(workspace_id))
-        .await
-        .map_err(|error| {
-            warn!(%error, workspace_id, "Failed to read the workspace's granted profile");
-            Status::internal("Failed to resolve the workspace's granted profile")
-        })?;
-    Ok(workspace
-        .and_then(|w| w.profile)
-        .is_some_and(|profile| profiles.zone(&profile).is_some_and(|zone| zone.sealed)))
-}
-
-/// Writes a `Secrets` decision line for each scope the task's `secrets` lever
-/// leaves out that answers a key in `credentials`, naming those keys as its
-/// place. Log-only, like the lockdown: the pod still gets them.
-async fn log_withheld_secrets(
-    service: &BackendSandboxServiceImpl,
-    secrets: &dyn moatless_ports::identity::SecretResolver,
-    sandbox_id: &str,
-    task_id: &str,
-    user_id: &str,
-    credentials: &HashMap<String, String>,
-) {
-    use moatless_core::http_auth::SandboxAccessReader;
-    let Some(accesses) = service.authorizer.accesses() else {
-        return;
-    };
-    let access = match accesses.access(sandbox_id).await {
-        Ok(access) => access,
-        Err(error) => {
-            warn!(%error, sandbox_id, "Could not read the sandbox's Task access");
-            return;
-        }
-    };
-    if access.secret_scopes().len() == SecretScope::ALL.len() {
-        return;
-    }
-    let origins = match secrets.origins(user_id).await {
-        Ok(origins) => origins,
-        Err(error) => {
-            warn!(%error, task_id, "Could not read which scopes answer the task's secrets");
-            return;
-        }
-    };
-    for (scope, keys) in withheld_secrets(&access, &origins, credentials) {
-        let operation = Operation::Secret(scope);
-        moatless_core::decision_log::Decision {
-            gate: "grpc",
-            sandbox_id,
-            task_id: Some(task_id),
-            access: &access,
-            operation,
-        }
-        .record_at(
-            &keys.join(","),
-            &moatless_access::decide(&access, operation),
-            false,
-        );
-    }
-}
-
-/// The keys in `credentials`, sorted, that each scope `access` leaves out
-/// answers, by `origins`; a scope that answers none is absent.
-fn withheld_secrets<'a>(
-    access: &moatless_access::TaskAccess,
-    origins: &HashMap<String, Scope>,
-    credentials: &'a HashMap<String, String>,
-) -> Vec<(SecretScope, Vec<&'a str>)> {
-    let granted = access.secret_scopes();
-    [
-        (SecretScope::User, Scope::User),
-        (SecretScope::Team, Scope::Global),
-    ]
-    .into_iter()
-    .filter(|(scope, _)| !granted.contains(scope))
-    .filter_map(|(scope, stored)| {
-        let mut keys: Vec<&str> = credentials
-            .keys()
-            .filter(|key| origins.get(key.as_str()) == Some(&stored))
-            .map(String::as_str)
-            .collect();
-        keys.sort_unstable();
-        (!keys.is_empty()).then_some((scope, keys))
-    })
-    .collect()
-}
-
 /// Return credentials for sandbox initialization: the task token, the git
-/// identity and the actor's secrets, never a model credential (see
-/// [`resolve_task_credentials`]).
-///
-/// Resolution chain, most-specific first: Workspace `env_vars`, then scoped
-/// global/user secrets.
+/// identity, the Workspace's `env_vars` and the route secrets' placeholders;
+/// see [`resolve_task_credentials`].
 #[tracing::instrument(
     skip_all,
     fields(
@@ -373,25 +269,13 @@ pub(super) async fn get_credentials(
         }
         _ => None,
     };
-    // Workspace-scoped configuration travels on this channel and not only the
-    // pod spec: the per-turn map overlays the pod env, so a workspace var
-    // delivered solely through the plan loses to a user- or global-scoped secret.
+    // On this channel and not only the pod spec, so a change reaches a pod
+    // that is already running.
     let workspace_env_vars = resolve_workspace_env_vars(
         handlers.map(|h| &h.workspace_resolver),
         targets.workspace_id.as_deref(),
     )
     .await;
-    let in_sealed_zone = match (handlers, targets.workspace_id.as_deref()) {
-        (Some(handlers), Some(workspace_id)) => {
-            runs_in_sealed_zone(
-                &service.backend_config.sandbox.profiles,
-                &handlers.workspace_resolver,
-                workspace_id,
-            )
-            .await?
-        }
-        _ => false,
-    };
     // In a zone and outside one: outside, the placeholder reaches no gateway
     // and does nothing.
     let network_placeholders = match &service.task_token_keys {
@@ -410,7 +294,6 @@ pub(super) async fn get_credentials(
             repo,
             credentials: driver.credentials.as_ref(),
         }),
-        secrets: handlers.filter(|_| !in_sealed_zone).map(|h| &h.secrets),
         git_host_tokens: handlers.map(|h| &h.git_host_tokens),
         users: handlers.map(|h| &h.commit_identity),
         workspace_env_vars,
@@ -421,18 +304,6 @@ pub(super) async fn get_credentials(
         network_placeholders,
     })
     .await;
-
-    if let Some(handlers) = handlers.filter(|_| !in_sealed_zone) {
-        log_withheld_secrets(
-            service,
-            handlers.secrets.as_ref(),
-            &grant.sandbox_id,
-            &req.task_id,
-            actor.user_id(),
-            &credentials,
-        )
-        .await;
-    }
 
     if let Some(user_token) = service.mint_user_auth_token(&grant) {
         credentials.insert(CredentialKey::USER_AUTH_TOKEN.to_string(), user_token);
@@ -454,162 +325,23 @@ pub(super) async fn get_credentials(
 #[cfg(test)]
 mod tests {
     use moatless_core::sandbox_profiles::SandboxProfiles;
-    use moatless_workspace_ports::{MockWorkspaceResolver, ResolvedWorkspace};
 
     use super::*;
 
     #[test]
-    fn a_left_out_scope_withholds_only_the_keys_it_answers_in_the_pod() {
-        let access = |scopes: serde_json::Value| {
-            moatless_access::TaskAccess::from_stored(&serde_json::json!({
-                "levers": {"secrets": scopes},
-                "version": 1,
-            }))
-            .expect("a stored access")
-        };
-        let origins: HashMap<String, Scope> = [
-            ("MINE", Scope::User),
-            ("SHARED", Scope::Global),
-            ("NOT_SENT", Scope::Global),
-        ]
-        .into_iter()
-        .map(|(k, s)| (k.to_string(), s))
-        .collect();
-        let credentials: HashMap<String, String> =
-            [("MINE", "v"), ("SHARED", "v"), ("WORKSPACE", "v")]
-                .into_iter()
-                .map(|(k, v)| (k.to_string(), v.to_string()))
-                .collect();
-
-        let task_only = access(serde_json::json!(["task"]));
-        assert_eq!(
-            withheld_secrets(&task_only, &origins, &credentials),
-            vec![
-                (SecretScope::User, vec!["MINE"]),
-                (SecretScope::Team, vec!["SHARED"]),
-            ]
-        );
-        let all = access(serde_json::json!("any"));
-        assert!(withheld_secrets(&all, &origins, &credentials).is_empty());
-        let no_user_keys: HashMap<String, String> =
-            [("SHARED".to_string(), "v".to_string())].into();
-        let user_team = access(serde_json::json!(["task", "team"]));
-        assert!(withheld_secrets(&user_team, &origins, &no_user_keys).is_empty());
-    }
-
-    fn zones() -> SandboxProfiles {
-        SandboxProfiles::from_env(|key| match key {
-            "SANDBOX_PROFILES" => Some(
-                r#"{"obs":{"serviceAccount":"o","zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"172.20.0.50","sealed":true}},
-                    "user":{"serviceAccount":"u","zone":{"gateway":"gw","gatewayHost":"g","clusterIp":"172.20.0.51"}},
-                    "cluster-reader":{"serviceAccount":"r"}}"#
-                    .to_string(),
-            ),
-            "K8S_BACKEND_SERVICE_IP" => Some("172.20.0.20".to_string()),
-            "EGRESS_AUTHZ_TOKEN" => Some("t".to_string()),
-            _ => None,
-        })
-        .unwrap()
-    }
-
-    fn resolver(profile: Option<&str>) -> Arc<dyn WorkspaceResolver> {
-        let profile = profile.map(str::to_string);
-        let mut resolver = MockWorkspaceResolver::new();
-        resolver.expect_resolve().returning(move |id| {
-            Ok(Some(ResolvedWorkspace {
-                id: id.clone(),
-                name: "ws".to_string(),
-                docker_image: None,
-                docker_access: None,
-                system_prompt: None,
-                setup_commands: None,
-                env_vars: None,
-                resources: None,
-                language_servers: None,
-                profile: profile.clone(),
-                node_selector: None,
-                run_as_user_id: None,
-                deleted: false,
-            }))
-        });
-        Arc::new(resolver)
-    }
-
-    #[tokio::test]
-    async fn only_a_sealed_profile_withholds_secrets() {
-        let sealed = |zones: SandboxProfiles, profile: Option<&'static str>| async move {
-            runs_in_sealed_zone(&zones, &resolver(profile), "w")
-                .await
-                .unwrap()
-        };
-        assert!(sealed(zones(), Some("obs")).await);
-        assert!(!sealed(zones(), Some("user")).await);
-        assert!(!sealed(zones(), Some("cluster-reader")).await);
-        assert!(!sealed(zones(), None).await);
-        assert!(!sealed(SandboxProfiles::default(), Some("obs")).await);
-    }
-
-    #[tokio::test]
-    async fn an_unreadable_workspace_fails_rather_than_sending_secrets() {
-        let mut failing = MockWorkspaceResolver::new();
-        failing
-            .expect_resolve()
-            .returning(|_| Err(moatless_types::store::StoreError::new("down")));
-        let failing: Arc<dyn WorkspaceResolver> = Arc::new(failing);
-        assert!(runs_in_sealed_zone(&zones(), &failing, "w").await.is_err());
-    }
-
-    /// The pod map holds the placeholder and never the value, in a sealed
-    /// zone (no scoped secrets) and outside one (the plain ones).
-    #[tokio::test]
-    async fn a_pod_gets_a_placeholder_for_a_route_secret() {
-        use moatless_ports::identity::{MockSecretResolver, SecretResolver};
-        use moatless_types::attribution::Attribution;
-
-        let mut plain = MockSecretResolver::new();
-        plain
-            .expect_plaintext()
-            .returning(|_| Ok(HashMap::from([("PLAIN".to_string(), "p".to_string())])));
-        let plain: Arc<dyn SecretResolver> = Arc::new(plain);
-        let actor = Actor::of("u1");
-        let attribution = Attribution {
-            driver: None,
-            reporter: None,
-            owner: None,
-        };
+    fn a_placeholder_is_bound_to_its_sandbox() {
         let network = vec![(
             "LINEAR_API_KEY".to_string(),
             vec!["api.linear.app".to_string()],
         )];
-
-        for (in_zone, secrets) in [(true, None), (false, Some(&plain))] {
-            let credentials = resolve_task_credentials(TaskCredentialInputs {
-                task_id: "t1",
-                actor: &actor,
-                attribution: &attribution,
-                primary_repository: None,
-                secrets,
-                git_host_tokens: None,
-                users: None,
-                workspace_env_vars: HashMap::new(),
-                gitlab_token_to_pods: false,
-                agent_env: Vec::new(),
-                network_placeholders: placeholders("secret", "sandbox-1", network.clone()),
-            })
-            .await;
-
-            assert_eq!(
-                credentials["LINEAR_API_KEY"],
-                network_secret_placeholder("secret", "sandbox-1", "LINEAR_API_KEY"),
-                "in_zone={in_zone}"
-            );
-            assert_eq!(credentials.contains_key("PLAIN"), !in_zone);
-        }
-        assert_ne!(
-            placeholders("secret", "sandbox-1", network.clone()),
-            placeholders("secret", "sandbox-2", network)
+        let mine = placeholders("secret", "sandbox-1", network.clone());
+        assert_eq!(
+            mine["LINEAR_API_KEY"],
+            network_secret_placeholder("secret", "sandbox-1", "LINEAR_API_KEY")
         );
+        assert_ne!(mine, placeholders("secret", "sandbox-2", network));
     }
+
     /// `team` routes `api.example.com` with `LIVE` and `TEST` on it; `audit`
     /// routes `other.example.com` with `AUDIT`. Role defaults: `audit` and
     /// `team`.

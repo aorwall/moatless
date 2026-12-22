@@ -23,6 +23,7 @@ use tracing::{info, warn};
 
 use crate::backend_client::BackendClient;
 use crate::command_redact::redact_secrets;
+use crate::credentials::fetch::{SharedCredentials, child_env};
 use crate::events::GrpcEventPublisher;
 
 /// Grace period between the SIGTERM and the SIGKILL of a timed-out command.
@@ -347,6 +348,7 @@ pub struct CommandRegistry {
     default_timeout: Duration,
     log_dir: PathBuf,
     task_id: String,
+    credentials: SharedCredentials,
     journal: Option<Journal>,
     row_mirror: Option<UnreportedMirror>,
     liveness: Option<LivenessReporter>,
@@ -365,11 +367,18 @@ impl CommandRegistry {
             default_timeout,
             log_dir,
             task_id,
+            credentials: SharedCredentials::default(),
             journal: None,
             row_mirror: None,
             liveness: None,
             queue_tail: std::sync::Mutex::new(None),
         }
+    }
+
+    /// Give each command the credentials `credentials` holds when it spawns.
+    pub fn with_credentials(mut self, credentials: SharedCredentials) -> Self {
+        self.credentials = credentials;
+        self
     }
 
     /// Report the running-command count to the backend on every change, so a
@@ -463,10 +472,14 @@ impl CommandRegistry {
             log_path: log_path.clone(),
             finished_at_unix_ms: 0,
         };
+        let member = Member {
+            credentials: Arc::clone(&self.credentials),
+            task_id: self.task_id.clone(),
+        };
         let child = if spec.queue {
             None
         } else {
-            let child = spawn_child(&spec, log, &self.task_id, &log_path)?;
+            let child = spawn_child(&spec, log, member.env().await, &log_path)?;
             command.pid = child.id().unwrap_or_default();
             command.state = CommandState::Running;
             Some(child)
@@ -506,7 +519,7 @@ impl CommandRegistry {
                 sinks,
                 QueuePlace { ahead, done },
                 spec,
-                self.task_id.clone(),
+                member,
                 id,
                 timeout,
                 kill,
@@ -677,11 +690,26 @@ struct CommandSinks {
     liveness: Option<LivenessReporter>,
 }
 
+/// Who a command runs for.
+struct Member {
+    credentials: SharedCredentials,
+    task_id: String,
+}
+
+impl Member {
+    /// What a command spawned now layers over the inherited environment.
+    async fn env(&self) -> HashMap<String, String> {
+        let mut env = child_env(&self.credentials).await;
+        env.insert("TASK_ID".to_string(), self.task_id.clone());
+        env
+    }
+}
+
 /// Spawn `spec` in its own process group, writing both streams to `log`.
 fn spawn_child(
     spec: &CommandSpec,
     log: std::fs::File,
-    task_id: &str,
+    env: HashMap<String, String>,
     log_path: &Path,
 ) -> Result<tokio::process::Child, CommandError> {
     let log_err = log.try_clone().map_err(|source| CommandError::Log {
@@ -694,7 +722,7 @@ fn spawn_child(
         .stdin(Stdio::null())
         .stdout(Stdio::from(log))
         .stderr(Stdio::from(log_err))
-        .env("TASK_ID", task_id)
+        .envs(env)
         .kill_on_drop(false);
     if let Some(cwd) = &spec.cwd {
         cmd.current_dir(cwd);
@@ -718,7 +746,7 @@ async fn run_queued(
     sinks: CommandSinks,
     place: QueuePlace,
     spec: CommandSpec,
-    task_id: String,
+    member: Member,
     id: String,
     timeout: Duration,
     kill: CancellationToken,
@@ -752,6 +780,7 @@ async fn run_queued(
             None => return,
         }
     };
+    let env = member.env().await;
     let spawned = std::fs::OpenOptions::new()
         .append(true)
         .open(&log_path)
@@ -759,7 +788,7 @@ async fn run_queued(
             path: log_path.clone(),
             source,
         })
-        .and_then(|log| spawn_child(&spec, log, &task_id, &log_path));
+        .and_then(|log| spawn_child(&spec, log, env, &log_path));
     let child = match spawned {
         Ok(child) => child,
         Err(error) => {

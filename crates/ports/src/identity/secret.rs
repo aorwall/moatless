@@ -11,8 +11,8 @@ use std::collections::HashMap;
 #[async_trait]
 pub trait SecretResolver: Send + Sync {
     /// Env-style secrets `user_id` can reach, keyed by secret name. A network
-    /// secret stored before route secrets never answers, so this map may go
-    /// to a pod.
+    /// secret stored before route secrets never answers. The backend's own use
+    /// only: a sandbox reads a value by name, through [`Self::plaintext_one`].
     async fn plaintext(&self, user_id: &str) -> Result<HashMap<String, String>, StoreError>;
 
     /// The value [`Self::plaintext`] would give `key`, decrypting that secret

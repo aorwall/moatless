@@ -1,5 +1,6 @@
 //! Workspace setup: plugin fetches and setup commands.
 
+use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
@@ -269,8 +270,13 @@ async fn remove_deselected_plugins(base_dir: &Path, picked: &[PluginDelivery], r
     }
 }
 
-/// Run a single setup command in the repository directory.
-pub async fn run_setup_command(config: &Config, cmd: &str) -> Result<(), String> {
+/// Run a single setup command in the repository directory, with `env` over the
+/// inherited environment.
+pub async fn run_setup_command(
+    config: &Config,
+    env: &HashMap<String, String>,
+    cmd: &str,
+) -> Result<(), String> {
     if cmd.is_empty() {
         return Ok(());
     }
@@ -280,6 +286,7 @@ pub async fn run_setup_command(config: &Config, cmd: &str) -> Result<(), String>
     // per-shell setup, such as a registry token a setup `bun install` needs.
     let output = Command::new("bash")
         .args(["-c", cmd])
+        .envs(env)
         .current_dir(&config.repo_dir)
         .output()
         .await
@@ -325,10 +332,22 @@ mod tests {
         let mut config = crate::config::test_support::minimal_config();
         config.repo_dir = root.path().to_string_lossy().into_owned();
         assert!(
-            run_setup_command(&config, "[[ -n ${BASH_VERSION:-} ]]")
+            run_setup_command(&config, &HashMap::new(), "[[ -n ${BASH_VERSION:-} ]]")
                 .await
                 .is_ok()
         );
+    }
+
+    #[tokio::test]
+    async fn a_setup_command_is_given_the_credentials() {
+        let root = tempdir().unwrap();
+        let mut config = crate::config::test_support::minimal_config();
+        config.repo_dir = root.path().to_string_lossy().into_owned();
+        let env = HashMap::from([("REGISTRY_TOKEN".to_string(), "t0ken".to_string())]);
+
+        let ran = run_setup_command(&config, &env, "[ \"$REGISTRY_TOKEN\" = t0ken ]").await;
+
+        assert!(ran.is_ok(), "{ran:?}");
     }
 
     #[test]

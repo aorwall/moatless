@@ -807,8 +807,10 @@ export const getUseTaskSecretsUrl = (taskId: string,) => {
 }
 
 /**
- * @summary The values of `keys` for one `moat secret run`, recording the use and
-deleting what it spends. Only the Task's own sandbox token can call it.
+ * Each is this task's secret, else its user's, else a global one. Records the
+ * use and deletes a task secret it spends. A task that joined another's
+ * sandbox gets stored secrets only.
+ * @summary The values of `keys` for one `moat secret run`.
  */
 export const useTaskSecrets = async (taskId: string,
     useTaskSecretsRequest: UseTaskSecretsRequest, options?: Parameters<typeof customInstance>[1]): Promise<useTaskSecretsResponse> => {
@@ -899,8 +901,7 @@ export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecre
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
 /**
- * @summary The values of `keys` for one `moat secret run`, recording the use and
-deleting what it spends. Only the Task's own sandbox token can call it.
+ * @summary The values of `keys` for one `moat secret run`.
  */
 
 export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
@@ -917,8 +918,7 @@ export function useUseTaskSecrets<TData = Awaited<ReturnType<typeof useTaskSecre
 }
 
 /**
- * @summary The values of `keys` for one `moat secret run`, recording the use and
-deleting what it spends. Only the Task's own sandbox token can call it.
+ * @summary The values of `keys` for one `moat secret run`.
  */
 export const prefetchUseTaskSecretsQuery = async <TData = Awaited<ReturnType<typeof useTaskSecrets>>, TError = ErrorType<ErrorBody>>(
  queryClient: QueryClient, taskId: string,

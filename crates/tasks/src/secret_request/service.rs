@@ -6,7 +6,7 @@ use moatless_core::db::DbPool;
 use moatless_core::secret_keys::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN,
     CODEX_AUTH_JSON, GITHUB_TOKEN, GITLAB_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL,
-    is_forgejo_credential_key, is_reserved_key, is_valid_secret_key,
+    is_forgejo_credential_key, is_model_credential_key, is_reserved_key, is_valid_secret_key,
 };
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
@@ -427,12 +427,21 @@ fn notice_text(
              The value was never shown in the conversation; never print it.",
             rule = lifetime.deletion_rule(),
         ),
-        (SecretRequestOutcome::Saved, Some(SavedTo::Scope(scope))) => format!(
-            "{login} saved the secret `{key}` to the {scope} secrets ({kind}). \
-             It is in the agent's environment from the next turn, not this one; \
-             the value was never shown in the conversation.",
-            kind = asked.kind,
-        ),
+        (SecretRequestOutcome::Saved, Some(SavedTo::Scope(scope))) => {
+            let usage = if is_model_credential_key(key) {
+                "The model gateway uses it; no command can read it.".to_string()
+            } else {
+                format!(
+                    "It is not in your environment: run a command with it as \
+                     `moat secret run {key} -- <command>`."
+                )
+            };
+            format!(
+                "{login} saved the secret `{key}` to the {scope} secrets ({kind}). {usage} \
+                 The value was never shown in the conversation; never print it.",
+                kind = asked.kind,
+            )
+        }
         (SecretRequestOutcome::Saved, None) => {
             format!("{login} saved the secret `{key}`.")
         }
