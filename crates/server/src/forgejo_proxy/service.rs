@@ -296,8 +296,8 @@ pub fn host(raw: &str) -> Result<String, ForgejoProxyError> {
 /// `path_and_query` if this proxy forwards it.
 ///
 /// Refuses the site-administration API and every [`WITHHELD_PARAMETERS`] key:
-/// a sandbox acts as its run-as identity and no one else. The `Sudo` header
-/// is dropped in [`super::handlers`] for the same reason.
+/// a sandbox acts as its run-as identity and no one else. [`super::handlers`]
+/// drops the `Sudo` header and refuses a form body for the same reason.
 pub fn checked(path_and_query: &str) -> Result<(), ForgejoProxyError> {
     let path = NormalPath::parse(path_and_query)
         .map_err(|e| ForgejoProxyError::Refused(format!("Refused the path: {e}")))?;

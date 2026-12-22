@@ -331,6 +331,57 @@ async fn a_refused_path_is_answered_before_any_token_is_resolved() {
     assert!(seen.lock().unwrap().is_empty());
 }
 
+/// Forgejo reads `sudo` from a form body as it does from the query.
+#[tokio::test]
+async fn a_body_that_is_not_json_is_refused_before_any_token_is_resolved() {
+    let seen: Seen = Arc::default();
+    let base = fake_forgejo(Arc::clone(&seen)).await;
+    let refusing = proxy(never_issues(), &base);
+    let comment = "/api/v1/repos/o/r/issues/7/comments";
+    let typed = |values: &[&str]| {
+        let mut headers = HeaderMap::new();
+        for value in values {
+            headers.append(header::CONTENT_TYPE, value.parse().unwrap());
+        }
+        headers
+    };
+
+    for (method, types) in [
+        (Method::POST, &["application/x-www-form-urlencoded"][..]),
+        (Method::POST, &["multipart/form-data; boundary=b"]),
+        (Method::GET, &["multipart/form-data; boundary=b"]),
+        (Method::POST, &["application/json; x=form-urlencoded"]),
+        (Method::POST, &["text/plain"]),
+        (
+            Method::POST,
+            &["application/json", "application/x-www-form-urlencoded"],
+        ),
+    ] {
+        let response = send_body(
+            &refusing,
+            HOST,
+            method.clone(),
+            comment,
+            typed(types),
+            "sudo=alice&body=hi",
+        )
+        .await;
+        assert_eq!(
+            response.status(),
+            StatusCode::FORBIDDEN,
+            "{method} {types:?}"
+        );
+        assert!(message(response).await.contains("application/json"));
+    }
+    assert!(seen.lock().unwrap().is_empty());
+
+    let json = proxy(issuer(), &base);
+    for types in [&[][..], &["application/json; charset=UTF-8"]] {
+        let response = send_body(&json, HOST, Method::POST, comment, typed(types), "{}").await;
+        assert_eq!(response.status(), StatusCode::OK, "{types:?}");
+    }
+}
+
 #[tokio::test]
 async fn a_host_the_run_as_identity_has_not_connected_says_what_to_connect() {
     let seen: Seen = Arc::default();

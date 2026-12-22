@@ -7,15 +7,14 @@
 //! watch repairs the branch that way, with two updates each conditional on the
 //! current head.
 
-use std::sync::Arc;
 use std::time::Duration;
 
-use moatless_adapter_github_pr::own_event::{self, Made};
-use moatless_loops::bindings::own_events::OwnEvents;
 use reqwest::header::{ACCEPT, CONTENT_TYPE};
 use serde::Deserialize;
 use tracing::{error, info, warn};
 
+use crate::git_proxy::push_claim::PushClaim;
+use crate::git_proxy::push_report::PktLines;
 use crate::source_control_policy::push::BranchMove;
 
 /// A pack of no objects: what git sends when every commit already exists.
@@ -66,7 +65,7 @@ pub(super) struct PushWatch {
     pub(super) moves: Vec<BranchMove>,
     /// Where the repair's own pushes are claimed, so their `synchronize` is
     /// not delivered back to the Task.
-    pub(super) claim: Option<(Arc<OwnEvents>, String)>,
+    pub(super) claim: Option<PushClaim>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -235,6 +234,9 @@ impl PushWatch {
             }
         }
 
+        // Unclaimed until now when the host failed the push it came in.
+        self.claim(&pushed.new).await;
+
         tokio::time::sleep(self.config.timing.settle).await;
         match self.read(pushed).await {
             Ok(Verdict::Unprocessed(_)) => {
@@ -336,18 +338,8 @@ impl PushWatch {
     }
 
     async fn claim(&self, sha: &str) {
-        if let Some((own_events, task_id)) = &self.claim {
-            own_events
-                .record_best_effort(
-                    task_id,
-                    own_event::event(
-                        moatless_types::source_control::SourceControlProviderKind::Github,
-                        &self.owner,
-                        &self.repo,
-                        &Made::Push(sha.to_string()),
-                    ),
-                )
-                .await;
+        if let Some(claim) = &self.claim {
+            claim.claim(sha).await;
         }
     }
 }
@@ -364,20 +356,8 @@ fn update_request(ref_name: &str, from: &str, to: &str) -> Vec<u8> {
 }
 
 /// `ref_name`'s outcome in a report-status without side-band.
-fn read_report(mut bytes: &[u8], ref_name: &str) -> Update {
-    while let Some(length) = bytes
-        .get(..4)
-        .and_then(|h| std::str::from_utf8(h).ok())
-        .and_then(|h| usize::from_str_radix(h, 16).ok())
-    {
-        if length < 4 {
-            bytes = &bytes[4..];
-            continue;
-        }
-        let Some(payload) = bytes.get(4..length) else {
-            break;
-        };
-        bytes = &bytes[length..];
+fn read_report(bytes: &[u8], ref_name: &str) -> Update {
+    for payload in PktLines(bytes).flatten() {
         let line = String::from_utf8_lossy(payload);
         let line = line.trim_end_matches('\n');
         if let Some(status) = line.strip_prefix("unpack ") {

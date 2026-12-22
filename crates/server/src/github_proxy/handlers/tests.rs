@@ -778,9 +778,29 @@ fn app_issuer(refused: &'static str) -> Arc<dyn GitHostTokenIssuer> {
     Arc::new(tokens)
 }
 
+/// [`proxy_under`] `enforce` for [`app_issuer`]'s driver, whose Workspace may
+/// merge and write to `owner/locked` and `owner/private` too: a write reaches
+/// `api_base` only when the policy allows it, as the App needs.
+fn app_proxy(api_base: &str) -> GitHubProxy {
+    let grant = WorkspaceConfig {
+        github_policy: Some(GitHubPolicy {
+            capabilities: vec![moatless_types::source_control::PolicyCapability::Merge],
+            extra_repos: vec!["owner/locked".to_string(), "owner/private".to_string()],
+        }),
+        ..WorkspaceConfig::default()
+    };
+    proxy_under(
+        ProxyPolicyMode::Enforce,
+        Some(grant),
+        workspaces(github_repository()),
+        app_issuer("private"),
+        api_base,
+    )
+}
+
 /// A GitHub answering a node lookup with `owner/sibling`, and every other
 /// request with the token and the body it was sent. It refuses the App a
-/// REST `.../hooks` write and a GraphQL `addLabelsToLabelable`, as an
+/// REST `.../assignees` write and a GraphQL `addLabelsToLabelable`, as an
 /// installation without that permission is refused, and the driver a pull
 /// request on `owner/locked`.
 async fn recording_github() -> String {
@@ -815,7 +835,7 @@ async fn recording_github() -> String {
                     )
                         .into_response();
                 }
-                if uri.path().ends_with("/hooks") {
+                if uri.path().ends_with("/assignees") {
                     return (
                         StatusCode::FORBIDDEN,
                         axum::Json(serde_json::json!({ "message": "Resource not accessible by integration" })),
@@ -850,11 +870,7 @@ async fn sent(proxy: &GitHubProxy, method: Method, path: &str, body: &str) -> se
 #[tokio::test]
 async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
     let credit = "hi\n\nDriven by [@ada](https://github.com/ada)";
 
     let rest = sent(
@@ -908,26 +924,76 @@ async fn an_app_signed_drivers_comment_is_sent_as_the_app_and_credits_them() {
     );
 }
 
-/// An App installation lacking a permission the driver's own token has: the
-/// write still lands, as the driver.
+// `Passed::allowed` is `false` here: `enforce` refuses a release outright.
 #[tokio::test]
-async fn a_write_github_refuses_the_app_is_resent_as_the_driver() {
+async fn a_write_only_log_mode_lets_through_goes_as_the_driver_not_the_app() {
     let base = recording_github().await;
-    let proxy = proxy(
+    let proxy = proxy_under(
+        ProxyPolicyMode::Log,
+        None,
         workspaces(github_repository()),
         app_issuer("private"),
         &base,
     );
 
-    let hook = sent(
+    let rest = sent(
         &proxy,
         Method::POST,
-        "/repos/owner/repo/hooks",
-        r#"{"name":"web"}"#,
+        "/repos/owner/repo/releases",
+        r#"{"tag_name":"v1"}"#,
     )
     .await;
-    assert_eq!(hook["message"], "Bearer ghu_ada");
-    assert_eq!(hook["sent"], serde_json::json!({ "name": "web" }));
+    assert_eq!(rest["message"], "Bearer ghu_ada");
+
+    let merge = serde_json::json!({
+        "query": "mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }",
+        "variables": { "input": { "pullRequestId": "PR_kw" } }
+    })
+    .to_string();
+    let graphql = sent(&proxy, Method::POST, "/graphql", &merge).await;
+    assert_eq!(graphql["message"], "Bearer ghu_ada");
+}
+
+/// Whether GitHub also reads a review's `event` from the query is not known,
+/// so the rules, which read the body alone, refuse one.
+#[tokio::test]
+async fn a_review_with_a_query_string_is_refused() {
+    let base = recording_github().await;
+    let proxy = app_proxy(&base);
+
+    for path in [
+        "/repos/owner/repo/pulls/1/reviews",
+        "/repos/owner/repo/pulls/1/reviews/3/events",
+    ] {
+        let body = r#"{"body":"x"}"#;
+        let queried = format!("{path}?event=APPROVE");
+        let response = send(&proxy, Method::POST, &queried, body).await;
+        assert_eq!(response.status(), StatusCode::FORBIDDEN, "{path}");
+        assert!(message(response).await.contains("query string"));
+        let response = send(&proxy, Method::POST, path, body).await;
+        assert_eq!(response.status(), StatusCode::OK, "{path}");
+    }
+}
+
+/// An App installation lacking a permission the driver's own token has: the
+/// write still lands, as the driver.
+#[tokio::test]
+async fn a_write_github_refuses_the_app_is_resent_as_the_driver() {
+    let base = recording_github().await;
+    let proxy = app_proxy(&base);
+
+    let assigned = sent(
+        &proxy,
+        Method::POST,
+        "/repos/owner/repo/issues/1/assignees",
+        r#"{"assignees":["ada"]}"#,
+    )
+    .await;
+    assert_eq!(assigned["message"], "Bearer ghu_ada");
+    assert_eq!(
+        assigned["sent"],
+        serde_json::json!({ "assignees": ["ada"] })
+    );
 
     let label = serde_json::json!({
         "query": "mutation($input: AddLabelsToLabelableInput!) { addLabelsToLabelable(input: $input) { clientMutationId } }",
@@ -945,11 +1011,7 @@ async fn a_write_github_refuses_the_app_is_resent_as_the_driver() {
 #[tokio::test]
 async fn an_app_signed_drivers_pull_request_is_opened_as_the_driver() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
 
     let rest = sent(
         &proxy,
@@ -976,11 +1038,7 @@ async fn an_app_signed_drivers_pull_request_is_opened_as_the_driver() {
 #[tokio::test]
 async fn a_pull_request_github_refuses_the_driver_is_opened_as_the_app() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
 
     let opened = sent(
         &proxy,
@@ -999,13 +1057,15 @@ async fn a_pull_request_github_refuses_the_driver_is_opened_as_the_app() {
 #[tokio::test]
 async fn a_rate_limited_app_write_is_answered_not_resent() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
 
-    let response = send(&proxy, Method::POST, "/repos/owner/repo/rate-limited", "{}").await;
+    let response = send(
+        &proxy,
+        Method::POST,
+        "/repos/owner/repo/statuses/rate-limited",
+        "{}",
+    )
+    .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(message(response).await, "API rate limit exceeded");
 }
@@ -1026,11 +1086,7 @@ async fn a_write_naming_no_repository_goes_as_the_driver() {
 #[tokio::test]
 async fn a_driver_below_write_access_is_told_rather_than_posting_as_themselves() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
 
     let response = send(
         &proxy,
@@ -1098,11 +1154,7 @@ async fn a_bot_run_as_comment_credits_the_driver_it_works_for() {
 #[tokio::test]
 async fn an_app_signed_drivers_merge_is_sent_as_the_app_uncredited() {
     let base = recording_github().await;
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &base,
-    );
+    let proxy = app_proxy(&base);
 
     let merge = serde_json::json!({
         "query": "mutation($input: MergePullRequestInput!) { mergePullRequest(input: $input) { clientMutationId } }",
@@ -1236,11 +1288,7 @@ async fn a_node_mutation_resolves_through_the_app_when_the_primary_has_no_token(
 /// for which GitHub answers "Could not resolve to a node".
 #[tokio::test]
 async fn disabling_auto_merge_is_sent_for_the_pull_requests_own_repository() {
-    let proxy = proxy(
-        workspaces(github_repository()),
-        app_issuer("private"),
-        &recording_github().await,
-    );
+    let proxy = app_proxy(&recording_github().await);
     let disable = serde_json::json!({
         "query": "mutation PullRequestAutoMergeDisable($prID:ID!){\
             disablePullRequestAutoMerge(input: {pullRequestId: $prID}){clientMutationId}}",
