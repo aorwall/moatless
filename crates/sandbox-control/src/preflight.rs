@@ -134,11 +134,8 @@ pub trait GitHostValidator: Send + Sync {
 /// Why [`GitHostValidator::check_repo_access`] did not confirm access.
 #[derive(Debug, Clone)]
 pub enum RepoAccessFailure {
-    /// The host throttled the token, so its access is undecided.
-    RateLimited {
-        retry_at: Option<chrono::DateTime<chrono::Utc>>,
-        reason: String,
-    },
+    /// The host gave no verdict: a rate limit, a 5xx, or no answer at all.
+    Undecided(String),
     /// Every other failure, as the client described it.
     Refused(String),
 }
@@ -160,13 +157,25 @@ impl GitHostValidator for RealGitHostValidator {
             Ok(driver) => driver.source_control.check_access(repo, token).await,
             Err(e) => Err(e),
         };
-        checked.map_err(|e| match e {
-            SourceControlError::RateLimited { retry_at, .. } => RepoAccessFailure::RateLimited {
-                retry_at,
-                reason: e.to_string(),
-            },
-            other => RepoAccessFailure::Refused(other.to_string()),
-        })
+        checked.map_err(|e| access_failure(&e))
+    }
+}
+
+/// Whether `error` answers the access question at all, or leaves it open.
+fn access_failure(error: &SourceControlError) -> RepoAccessFailure {
+    let undecided = matches!(
+        error,
+        SourceControlError::RateLimited { .. }
+            | SourceControlError::Transport { .. }
+            | SourceControlError::Status {
+                status: 500..=599,
+                ..
+            }
+    );
+    if undecided {
+        RepoAccessFailure::Undecided(error.to_string())
+    } else {
+        RepoAccessFailure::Refused(error.to_string())
     }
 }
 
@@ -322,9 +331,9 @@ async fn is_platform_admin(users: &dyn CommitIdentity, user_id: &str) -> bool {
 /// Verify the git credential, then the repo access, before provisioning.
 ///
 /// `Ok(())` for a repository whose provider `requires_credential_preflight`
-/// exempts. Every other repository must resolve a credential *and* have the
-/// host confirm that credential reaches it, so neither half is left to the
-/// in-pod clone.
+/// exempts. Every other repository must resolve a credential, and a host that
+/// answers the access probe must confirm it. An unanswered probe leaves the
+/// access check to the in-pod clone.
 pub async fn preflight_validate_git_credential(
     creds: &PreflightCredentials,
     task: &Task,
@@ -379,15 +388,14 @@ pub async fn preflight_validate_git_credential(
 
     match validator.check_repo_access(&token, parsed).await {
         Ok(()) => {}
-        // Deliberately unchecked rather than refused: bulk `moat gh api` reads
-        // drain the same token, so refusing here would block every task until
-        // the reset. A credential that really lacks access fails at the clone.
-        Err(RepoAccessFailure::RateLimited { retry_at, reason }) => {
+        // Deliberately unchecked rather than refused: a refusal drops a Loop's
+        // firing for good, while the in-pod clone retries a host outage and
+        // still fails on a credential that really lacks access.
+        Err(RepoAccessFailure::Undecided(reason)) => {
             tracing::warn!(
                 repository = %parsed,
-                ?retry_at,
-                reason,
-                "The git host rate-limited the repository probe; starting unchecked"
+                reason = truncate(&reason, 200),
+                "The git host did not answer the repository probe; starting unchecked"
             );
         }
         Err(RepoAccessFailure::Refused(reason)) => {
@@ -949,18 +957,13 @@ mod tests {
         }
     }
 
-    /// A throttled probe says nothing about access, so the task starts and
-    /// the clone is what fails if access is really missing.
-    #[tokio::test]
-    async fn a_rate_limited_probe_lets_the_task_start_unchecked() {
+    /// Preflights a GitHub repository whose probe failed with `error`.
+    async fn preflight_after(error: SourceControlError) -> Result<(), PreflightError> {
         let (tokens, _) = issuer_for(Some(SourceControlProviderKind::Github));
         let validator = MockValidator::default();
-        validator.set_repo_failure(RepoAccessFailure::RateLimited {
-            retry_at: chrono::DateTime::from_timestamp(1_800_000_000, 0),
-            reason: "GitHub API rate limit exceeded".to_string(),
-        });
+        validator.set_repo_failure(access_failure(&error));
 
-        preflight_validate_git_credential(
+        let result = preflight_validate_git_credential(
             &creds(tokens),
             &alice(),
             None,
@@ -970,10 +973,67 @@ mod tests {
             ),
             &validator,
         )
-        .await
-        .expect("a throttled probe does not refuse the task");
-
+        .await;
         assert_eq!(validator.calls(), 1);
+        result
+    }
+
+    fn status(status: u16) -> SourceControlError {
+        SourceControlError::Status {
+            label: "GitHub",
+            status,
+            body: "the host's own words".to_string(),
+        }
+    }
+
+    /// None of these says anything about access, so the task starts and the
+    /// clone is what fails if access is really missing.
+    #[tokio::test]
+    async fn a_probe_the_host_did_not_answer_lets_the_task_start_unchecked() {
+        for error in [
+            SourceControlError::RateLimited {
+                label: "GitHub",
+                retry_at: chrono::DateTime::from_timestamp(1_800_000_000, 0),
+            },
+            status(500),
+            status(502),
+            status(503),
+            status(504),
+            SourceControlError::Transport {
+                label: "GitHub",
+                source: "connection timed out".into(),
+            },
+        ] {
+            let named = error.to_string();
+            let result = preflight_after(error).await;
+            assert!(result.is_ok(), "{named} refused the task: {result:?}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_probe_the_host_refused_reports_no_access() {
+        for error in [
+            status(401),
+            SourceControlError::Unauthorized {
+                label: "GitHub",
+                status: 401,
+            },
+            // A 403 without a rate limit, or a 404.
+            SourceControlError::RepositoryForbidden {
+                host: "github.com".to_string(),
+                owner: "o".to_string(),
+                repo: "r".to_string(),
+            },
+        ] {
+            let named = error.to_string();
+            let refusal = preflight_after(error).await.expect_err(&named);
+            assert_eq!(
+                refusal.user_message(),
+                "The github token has no access to repository o/r on github.com. \
+                 Reconnect github or grant the token access to this repo.",
+                "{named}"
+            );
+        }
     }
 
     #[tokio::test]

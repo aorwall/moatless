@@ -442,6 +442,54 @@ mod tests {
         }
     }
 
+    /// The sandbox preflight starts a task on both answers and refuses it on
+    /// [`SourceControlError::RepositoryForbidden`].
+    #[tokio::test]
+    async fn an_access_check_keeps_an_outage_apart_from_a_refusal() {
+        let api = serve(axum::Router::new().route(
+            "/repos/o/r",
+            axum::routing::get(|| async {
+                (
+                    axum::http::StatusCode::SERVICE_UNAVAILABLE,
+                    "No server is currently available to service your request.",
+                )
+            }),
+        ))
+        .await;
+        // Bound and dropped, so nothing listens on it.
+        let closed = {
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            format!("http://{}", listener.local_addr().unwrap())
+        };
+        let timeouts = HttpTimeouts {
+            connect: Duration::from_secs(5),
+            total: Duration::from_secs(5),
+        };
+        let check = async |origin: &str| {
+            let Ok(github) = GithubSourceControl::new(timeouts, Duration::from_secs(5), origin)
+            else {
+                panic!("the client builds");
+            };
+            github
+                .check_access(&SourceControlRepo::github("o", "r"), "t")
+                .await
+        };
+
+        let unavailable = check(&api).await;
+        assert!(
+            matches!(
+                unavailable,
+                Err(SourceControlError::Status { status: 503, .. })
+            ),
+            "{unavailable:?}"
+        );
+        let unreachable = check(&closed).await;
+        assert!(
+            matches!(unreachable, Err(SourceControlError::Transport { .. })),
+            "{unreachable:?}"
+        );
+    }
+
     #[test]
     fn symlink_object_deserialises_target() {
         let json = r#"{
