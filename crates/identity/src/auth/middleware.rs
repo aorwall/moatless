@@ -208,6 +208,9 @@ fn insert_auth_extensions(req: &mut Request<Body>, identity: AuthIdentity, metho
         provider: identity.provider.clone(),
     });
     req.extensions_mut().insert(match method {
+        AuthMethod::SessionCookie if identity.provider == session::API_KEY_SESSION_PROVIDER => {
+            UiRpcAuthMethod::ApiKeySession
+        }
         AuthMethod::SessionCookie => UiRpcAuthMethod::SessionCookie,
         AuthMethod::ApiKey => UiRpcAuthMethod::ApiKey,
         AuthMethod::WebSocketTicket => UiRpcAuthMethod::WebSocketTicket,

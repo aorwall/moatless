@@ -7,6 +7,10 @@ use uuid::Uuid;
 
 use crate::auth::declared::Access;
 
+/// The `authenticated_via` of a session exchanged for an API key. It reaches
+/// what the key reaches, so no route that asks for a signed-in browser.
+pub(in crate::auth) const API_KEY_SESSION_PROVIDER: &str = "api-key";
+
 /// A newly issued auth session. The browser receives the raw token; this row
 /// contains only its SHA-256 digest.
 #[derive(Debug)]
@@ -16,6 +20,8 @@ pub(in crate::auth) struct NewAuthSession {
     pub token_hash: Vec<u8>,
     pub csrf_token_hash: Vec<u8>,
     pub authenticated_via: String,
+    /// The key an [`API_KEY_SESSION_PROVIDER`] session was exchanged for.
+    pub api_key_id: Option<String>,
     pub created_at: DateTime<Utc>,
     pub last_seen_at: DateTime<Utc>,
     pub idle_expires_at: DateTime<Utc>,
@@ -43,6 +49,9 @@ pub(in crate::auth) struct AuthenticatedSession {
 #[async_trait]
 pub(in crate::auth) trait SessionDao: Send + Sync {
     async fn insert_session(&self, session: &NewAuthSession) -> Result<(), sqlx::Error>;
+    /// The live session behind `token_hash`. An [`API_KEY_SESSION_PROVIDER`]
+    /// session is live only while its key exists and has not expired, so every
+    /// path that deletes a key ends its sessions with it.
     async fn find_active_by_token_hash(
         &self,
         token_hash: &[u8],
@@ -73,9 +82,10 @@ impl SessionDao for PgSessionDao {
             WITH inserted AS (
                 INSERT INTO auth_sessions (
                     id, user_id, token_hash, csrf_token_hash, authenticated_via,
-                    created_at, last_seen_at, idle_expires_at, absolute_expires_at
+                    created_at, last_seen_at, idle_expires_at, absolute_expires_at,
+                    api_key_id
                 )
-                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+                VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10)
                 RETURNING id, user_id, authenticated_via
             )
             INSERT INTO auth_audit_events
@@ -93,6 +103,7 @@ impl SessionDao for PgSessionDao {
         .bind(session.last_seen_at)
         .bind(session.idle_expires_at)
         .bind(session.absolute_expires_at)
+        .bind(&session.api_key_id)
         .execute(&self.0)
         .await?;
         Ok(())
@@ -112,14 +123,19 @@ impl SessionDao for PgSessionDao {
                    s.absolute_expires_at
             FROM auth_sessions s
             JOIN users u ON u.id = s.user_id
+            LEFT JOIN api_keys k ON k.id = s.api_key_id
             WHERE s.token_hash = $1
               AND s.revoked_at IS NULL
               AND s.idle_expires_at > $2
               AND s.absolute_expires_at > $2
+              AND (s.authenticated_via <> $3
+                   OR (k.id IS NOT NULL
+                       AND (k.expires_at IS NULL OR k.expires_at > $2)))
             "#,
         )
         .bind(token_hash)
         .bind(now)
+        .bind(API_KEY_SESSION_PROVIDER)
         .fetch_optional(&self.0)
         .await
     }
@@ -218,6 +234,7 @@ mod tests {
             token_hash: b"closed".to_vec(),
             csrf_token_hash: b"csrf-hash".to_vec(),
             authenticated_via: "token".to_string(),
+            api_key_id: None,
             created_at: now,
             last_seen_at: now,
             idle_expires_at: now + Duration::hours(1),

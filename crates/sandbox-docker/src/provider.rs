@@ -140,7 +140,8 @@ impl DockerSandboxAdapter {
                             operation: "inspecting a stopped container before recreation",
                             source: Box::new(source),
                         })?;
-                    let container_config = recreate_config(inspected, ctx)?;
+                    let container_config =
+                        recreate_config(inspected, ctx, &self.user_auth_token(task_id, request)?)?;
                     self.force_remove_container(&container_name).await?;
                     self.client
                         .docker
@@ -188,29 +189,8 @@ impl DockerSandboxAdapter {
             ExistingContainerResult::NotFound => {} // Continue provisioning
         }
 
-        // 2. Generate JWT using user_id directly (no DB lookup)
-        let task_token_keys = self
-            .config
-            .sandbox
-            .task_token_keys
-            .as_ref()
-            .ok_or_else(|| SandboxError::ConfigMissing("TASK_TOKEN_SECRET".to_string()))?
-            .clone();
-
-        // Docker mode is not etcd-exposed, so the long-lived token stays on the
-        // container env (USER_AUTH_TOKEN).
-        let user_auth_token = jwt::generate_user_auth_token(
-            &request.user_id,
-            &request.user_id,
-            task_id,
-            request.token_generation,
-            &task_token_keys,
-            self.config.sandbox.user_token_ttl_secs,
-        )
-        .map_err(|source| SandboxError::JwtSigning {
-            purpose: "the sandbox user auth token",
-            source,
-        })?;
+        // 2. Mint the container's task token
+        let user_auth_token = self.user_auth_token(task_id, request)?;
 
         let workspace_path =
             super::naming::generate_sandbox_host_path(&self.config.docker.data_dir, task_id);
@@ -443,7 +423,11 @@ impl SandboxRuntime for DockerSandboxAdapter {
                     source: Box::new(source),
                 })
             })?;
-        let container_config = recreate_config(inspected, ctx).map_err(map_sandbox_error)?;
+        let request = self.require_plan()?.build_request(task_id).await?;
+        let container_config = self
+            .user_auth_token(task_id, &request)
+            .and_then(|token| recreate_config(inspected, ctx, &token))
+            .map_err(map_sandbox_error)?;
 
         // Labels are immutable on a live Docker container. Strictly remove the
         // sandbox and recreate it from the inspected configuration so the
@@ -695,10 +679,12 @@ enum ExistingContainerResult {
 
 /// Reconstruct the create request for a Docker restart from the current
 /// container's effective configuration, replacing only runtime-assigned network
-/// details and lifecycle's immutable generation label.
+/// details, lifecycle's immutable generation label and the task token, whose
+/// generation a stop or a driver switch has since revoked.
 fn recreate_config(
     inspected: ContainerInspectResponse,
     ctx: RuntimeOperationContext,
+    user_auth_token: &str,
 ) -> Result<ContainerCreateBody, SandboxError> {
     let config = inspected.config.ok_or_else(|| {
         SandboxError::DockerError("Container inspect response had no config".to_string())
@@ -722,10 +708,40 @@ fn recreate_config(
         container_builder::rebind_ports_to_loopback(host_config);
     }
     container_builder::stamp_operation_generation(&mut body, ctx);
+    let env = body.env.get_or_insert_default();
+    env.retain(|entry| !entry.starts_with("USER_AUTH_TOKEN="));
+    env.push(format!("USER_AUTH_TOKEN={user_auth_token}"));
     Ok(body)
 }
 
 impl DockerSandboxAdapter {
+    /// Mint the long-lived task token a container's env carries: Docker mode is
+    /// not etcd-exposed, so it needs no bootstrap token.
+    fn user_auth_token(
+        &self,
+        task_id: &str,
+        request: &ProvisionRequest,
+    ) -> Result<String, SandboxError> {
+        let keys = self
+            .config
+            .sandbox
+            .task_token_keys
+            .as_ref()
+            .ok_or_else(|| SandboxError::ConfigMissing("TASK_TOKEN_SECRET".to_string()))?;
+        jwt::generate_user_auth_token(
+            &request.user_id,
+            &request.user_id,
+            task_id,
+            request.token_generation,
+            keys,
+            self.config.sandbox.user_token_ttl_secs,
+        )
+        .map_err(|source| SandboxError::JwtSigning {
+            purpose: "the sandbox user auth token",
+            source,
+        })
+    }
+
     /// Fast readiness gate — checks container state before attempting gRPC.
     async fn require_sandbox_ready(&self, task_id: &str) -> Result<(), SandboxError> {
         let container_name = generate_container_name(task_id);
@@ -901,11 +917,14 @@ mod tests {
     use std::collections::HashMap;
 
     #[test]
-    fn restart_rebuilds_config_and_replaces_generation_label() {
+    fn restart_rebuilds_config_and_replaces_the_generation_label_and_task_token() {
         let inspected = ContainerInspectResponse {
             config: Some(bollard::models::ContainerConfig {
                 image: Some("sandbox:v1".to_string()),
-                env: Some(vec!["TASK_ID=t1".to_string()]),
+                env: Some(vec![
+                    "USER_AUTH_TOKEN=revoked".to_string(),
+                    "TASK_ID=t1".to_string(),
+                ]),
                 labels: Some(HashMap::from([(
                     OPERATION_GENERATION_LABEL.to_string(),
                     "4".to_string(),
@@ -936,13 +955,19 @@ mod tests {
         let rebuilt = recreate_config(
             inspected,
             RuntimeOperationContext::new(OperationGeneration(5)),
+            "current",
         )
         .expect("recreate config");
 
         assert_eq!(rebuilt.image.as_deref(), Some("sandbox:v1"));
         assert_eq!(
             rebuilt.env.as_deref(),
-            Some(&["TASK_ID=t1".to_string()][..])
+            Some(
+                &[
+                    "TASK_ID=t1".to_string(),
+                    "USER_AUTH_TOKEN=current".to_string()
+                ][..]
+            )
         );
         assert_eq!(
             rebuilt

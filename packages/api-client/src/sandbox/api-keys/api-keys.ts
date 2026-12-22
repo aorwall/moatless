@@ -69,10 +69,15 @@ export type listApiKeysHandlerResponse401 = {
   status: 401
 }
 
+export type listApiKeysHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type listApiKeysHandlerResponseSuccess = (listApiKeysHandlerResponse200) & {
   headers: Headers;
 };
-export type listApiKeysHandlerResponseError = (listApiKeysHandlerResponse401) & {
+export type listApiKeysHandlerResponseError = (listApiKeysHandlerResponse401 | listApiKeysHandlerResponse403) & {
   headers: Headers;
 };
 
@@ -161,10 +166,15 @@ export type createApiKeyHandlerResponse401 = {
   status: 401
 }
 
+export type createApiKeyHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type createApiKeyHandlerResponseSuccess = (createApiKeyHandlerResponse201) & {
   headers: Headers;
 };
-export type createApiKeyHandlerResponseError = (createApiKeyHandlerResponse401) & {
+export type createApiKeyHandlerResponseError = (createApiKeyHandlerResponse401 | createApiKeyHandlerResponse403) & {
   headers: Headers;
 };
 
@@ -308,6 +318,11 @@ export type revokeApiKeyHandlerResponse401 = {
   status: 401
 }
 
+export type revokeApiKeyHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type revokeApiKeyHandlerResponse404 = {
   data: ErrorBody
   status: 404
@@ -316,7 +331,7 @@ export type revokeApiKeyHandlerResponse404 = {
 export type revokeApiKeyHandlerResponseSuccess = (revokeApiKeyHandlerResponse200) & {
   headers: Headers;
 };
-export type revokeApiKeyHandlerResponseError = (revokeApiKeyHandlerResponse401 | revokeApiKeyHandlerResponse404) & {
+export type revokeApiKeyHandlerResponseError = (revokeApiKeyHandlerResponse401 | revokeApiKeyHandlerResponse403 | revokeApiKeyHandlerResponse404) & {
   headers: Headers;
 };
 

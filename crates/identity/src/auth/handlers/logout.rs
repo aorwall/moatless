@@ -10,6 +10,7 @@ use axum::Json;
 use axum::extract::State;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
+use moatless_api_schemas::error::ErrorBody;
 use moatless_types::auth::AuthProvider;
 use tracing::info;
 
@@ -90,7 +91,11 @@ pub(in crate::auth) async fn logout_get_handler(
     post,
     path = "/api/v1/auth/logout-all",
     tag = "auth",
-    responses((status = 200, description = "All sessions revoked", body = MessageResponse))
+    responses(
+        (status = 200, description = "All sessions revoked", body = MessageResponse),
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
+    )
 )]
 pub(in crate::auth) async fn logout_all_handler(
     State(state): State<AuthState>,

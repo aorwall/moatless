@@ -465,3 +465,94 @@ async fn reads_a_sandbox_token_reaches_answer_from_the_admitted_identity(pool: P
         assert_eq!(response.status(), StatusCode::OK, "{path}");
     }
 }
+
+/// Trade `key` for a session, returning its cookies.
+async fn exchange(router: &Router, key: &str) -> String {
+    let response = router
+        .clone()
+        .oneshot(
+            Request::builder()
+                .method("POST")
+                .uri("/api/v1/auth/api-key/session")
+                .header("authorization", format!("Bearer {key}"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    session_cookie(&response)
+}
+
+#[sqlx::test]
+async fn an_exchanged_session_reaches_no_cookie_only_route(pool: PgPool) {
+    let user = seed_user(&pool, "alice").await;
+    let app = router(&pool);
+    let key =
+        moatless_identity::compose::issue_api_key(pool.clone(), &user.to_string(), "test").await;
+    let exchanged = exchange(&app, &key).await;
+    let signed_in = session_cookie(&login(&app, "alice", PASSWORD).await);
+
+    for (path, body) in [
+        ("/api/v1/auth/pairing-codes", json!({})),
+        ("/api/v1/auth/api-keys", json!({"name": "wider"})),
+    ] {
+        let refused = request(&app, "POST", path, body.clone(), Some(&exchanged)).await;
+        assert_eq!(refused.status(), StatusCode::FORBIDDEN, "{path}");
+        let allowed = request(&app, "POST", path, body, Some(&signed_in)).await;
+        assert!(allowed.status().is_success(), "{path}");
+    }
+}
+
+#[sqlx::test]
+async fn an_exchanged_session_ends_with_its_key(pool: PgPool) {
+    let user = seed_user(&pool, "alice").await;
+    let app = router(&pool);
+    let signed_in = session_cookie(&login(&app, "alice", PASSWORD).await);
+    let verify = |cookie: String| {
+        let app = app.clone();
+        async move {
+            request(
+                &app,
+                "GET",
+                "/api/v1/auth/verify",
+                Value::Null,
+                Some(&cookie),
+            )
+            .await
+            .status()
+        }
+    };
+
+    let mut sessions = Vec::new();
+    for name in ["deleted", "expired"] {
+        let key =
+            moatless_identity::compose::issue_api_key(pool.clone(), &user.to_string(), name).await;
+        let cookie = exchange(&app, &key).await;
+        assert_eq!(verify(cookie.clone()).await, StatusCode::OK, "{name}");
+        sessions.push(cookie);
+    }
+    let id: String = sqlx::query_scalar("SELECT id FROM api_keys WHERE name = 'deleted'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let revoked = request(
+        &app,
+        "DELETE",
+        &format!("/api/v1/auth/api-keys/{id}"),
+        Value::Null,
+        Some(&signed_in),
+    )
+    .await;
+    assert!(revoked.status().is_success());
+    sqlx::query(
+        "UPDATE api_keys SET expires_at = NOW() - interval '1 second' WHERE name = 'expired'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    for cookie in sessions {
+        assert_eq!(verify(cookie).await, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(verify(signed_in).await, StatusCode::OK);
+}

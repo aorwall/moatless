@@ -261,6 +261,12 @@ pub trait TokenGenerations: Send + Sync {
     async fn reread(&self, sandbox_id: &str) -> Result<Option<i64>, StoreError> {
         self.current(sandbox_id).await
     }
+
+    /// Whether tokens one generation behind [`Self::current`] still verify, as
+    /// they do while a stopped pod shuts down.
+    async fn accepts_previous(&self, _sandbox_id: &str) -> Result<bool, StoreError> {
+        Ok(false)
+    }
 }
 
 /// Why [`check_generation`] refused a token.
@@ -276,7 +282,8 @@ pub enum GenerationError {
 }
 
 /// Refuse a token minted at `presented` unless that is `sandbox_id`'s current
-/// generation. Fails closed when the generation cannot be read.
+/// generation, or the one before it while [`TokenGenerations::accepts_previous`].
+/// Fails closed when the generation cannot be read.
 pub async fn check_generation(
     generations: &dyn TokenGenerations,
     sandbox_id: &str,
@@ -299,7 +306,9 @@ pub async fn check_generation(
     } else {
         current
     };
-    if presented == current {
+    if presented == current
+        || (presented == current - 1 && generations.accepts_previous(sandbox_id).await?)
+    {
         Ok(())
     } else {
         Err(GenerationError::Stale { presented, current })
@@ -508,6 +517,32 @@ mod tests {
                 current: 2
             })
         ));
+    }
+
+    #[tokio::test]
+    async fn check_generation_accepts_only_the_previous_generation_of_a_draining_sandbox() {
+        struct Draining;
+        #[async_trait]
+        impl TokenGenerations for Draining {
+            async fn current(&self, _sandbox_id: &str) -> Result<Option<i64>, StoreError> {
+                Ok(Some(3))
+            }
+            async fn token_user(&self, _sandbox_id: &str) -> Result<Option<String>, StoreError> {
+                Ok(None)
+            }
+            async fn accepts_previous(&self, _sandbox_id: &str) -> Result<bool, StoreError> {
+                Ok(true)
+            }
+        }
+        for (presented, accepted) in [(1, false), (2, true), (3, true), (4, false)] {
+            assert_eq!(
+                check_generation(&Draining, "task-1", presented)
+                    .await
+                    .is_ok(),
+                accepted,
+                "generation {presented}"
+            );
+        }
     }
 
     #[tokio::test]

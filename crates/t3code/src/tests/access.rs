@@ -58,7 +58,11 @@ async fn a_paired_device_can_neither_mint_nor_revoke() {
         ("/api/auth/clients/revoke", r#"{"sessionId":"key-1"}"#),
         ("/api/auth/clients/revoke-others", ""),
     ] {
-        for method in [UiRpcAuthMethod::ApiKey, UiRpcAuthMethod::WebSocketTicket] {
+        for method in [
+            UiRpcAuthMethod::ApiKey,
+            UiRpcAuthMethod::ApiKeySession,
+            UiRpcAuthMethod::WebSocketTicket,
+        ] {
             let response = router(state())
                 .oneshot(post(uri, body, method))
                 .await

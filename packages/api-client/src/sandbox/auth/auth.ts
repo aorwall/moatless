@@ -333,12 +333,24 @@ export type logoutAllHandlerResponse200 = {
   status: 200
 }
 
+export type logoutAllHandlerResponse401 = {
+  data: ErrorBody
+  status: 401
+}
+
+export type logoutAllHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type logoutAllHandlerResponseSuccess = (logoutAllHandlerResponse200) & {
   headers: Headers;
 };
-;
+export type logoutAllHandlerResponseError = (logoutAllHandlerResponse401 | logoutAllHandlerResponse403) & {
+  headers: Headers;
+};
 
-export type logoutAllHandlerResponse = (logoutAllHandlerResponseSuccess)
+export type logoutAllHandlerResponse = (logoutAllHandlerResponseSuccess | logoutAllHandlerResponseError)
 
 export const getLogoutAllHandlerUrl = () => {
 
@@ -373,7 +385,7 @@ export const getLogoutAllHandlerQueryKey = () => {
     }
 
 
-export const getLogoutAllHandlerQueryOptions = <TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
+export const getLogoutAllHandlerQueryOptions = <TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>( options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
 ) => {
 
 const {query: queryOptions, request: requestOptions} = options ?? {};
@@ -392,10 +404,10 @@ const {query: queryOptions, request: requestOptions} = options ?? {};
 }
 
 export type LogoutAllHandlerQueryResult = NonNullable<Awaited<ReturnType<typeof logoutAllHandler>>>
-export type LogoutAllHandlerQueryError = ErrorType<unknown>
+export type LogoutAllHandlerQueryError = ErrorType<ErrorBody>
 
 
-export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>(
+export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>(
   options: { query:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>> & Pick<
         DefinedInitialDataOptions<
           Awaited<ReturnType<typeof logoutAllHandler>>,
@@ -405,7 +417,7 @@ export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllH
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  DefinedUseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>(
+export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>> & Pick<
         UndefinedInitialDataOptions<
           Awaited<ReturnType<typeof logoutAllHandler>>,
@@ -415,7 +427,7 @@ export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllH
       >, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
-export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>(
+export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
   ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> }
@@ -423,7 +435,7 @@ export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllH
  * @summary Revoke every auth session belonging to the current user.
  */
 
-export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>(
+export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>(
   options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
  , queryClient?: QueryClient
  ):  UseQueryResult<TData, TError> & { queryKey: DataTag<QueryKey, TData, TError> } {
@@ -438,7 +450,7 @@ export function useLogoutAllHandler<TData = Awaited<ReturnType<typeof logoutAllH
 /**
  * @summary Revoke every auth session belonging to the current user.
  */
-export const prefetchLogoutAllHandlerQuery = async <TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<unknown>>(
+export const prefetchLogoutAllHandlerQuery = async <TData = Awaited<ReturnType<typeof logoutAllHandler>>, TError = ErrorType<ErrorBody>>(
  queryClient: QueryClient,  options?: { query?:Partial<UseQueryOptions<Awaited<ReturnType<typeof logoutAllHandler>>, TError, TData>>, request?: SecondParameter<typeof customInstance>}
 
   ): Promise<QueryClient> => {
@@ -643,10 +655,15 @@ export type createPairingCodeHandlerResponse401 = {
   status: 401
 }
 
+export type createPairingCodeHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type createPairingCodeHandlerResponseSuccess = (createPairingCodeHandlerResponse201) & {
   headers: Headers;
 };
-export type createPairingCodeHandlerResponseError = (createPairingCodeHandlerResponse401) & {
+export type createPairingCodeHandlerResponseError = (createPairingCodeHandlerResponse401 | createPairingCodeHandlerResponse403) & {
   headers: Headers;
 };
 
@@ -797,6 +814,11 @@ export type changePasswordHandlerResponse401 = {
   status: 401
 }
 
+export type changePasswordHandlerResponse403 = {
+  data: ErrorBody
+  status: 403
+}
+
 export type changePasswordHandlerResponse404 = {
   data: ErrorBody
   status: 404
@@ -805,7 +827,7 @@ export type changePasswordHandlerResponse404 = {
 export type changePasswordHandlerResponseSuccess = (changePasswordHandlerResponse200) & {
   headers: Headers;
 };
-export type changePasswordHandlerResponseError = (changePasswordHandlerResponse400 | changePasswordHandlerResponse401 | changePasswordHandlerResponse404) & {
+export type changePasswordHandlerResponseError = (changePasswordHandlerResponse400 | changePasswordHandlerResponse401 | changePasswordHandlerResponse403 | changePasswordHandlerResponse404) & {
   headers: Headers;
 };
 
@@ -1129,8 +1151,8 @@ export const getVerifyHandlerUrl = () => {
 }
 
 /**
- * Returns 200/401 only, no response headers; for preview URLs (hostname
- * contains `--`), also checks task-based access.
+ * For a preview URL (hostname contains `--`), also checks task-based access.
+ * A 200 carries [`upstream_credentials`] as response headers.
  * @summary Verify authentication via session cookie or API key (Traefik `ForwardAuth`).
  */
 export const verifyHandler = async ( options?: Parameters<typeof customInstance>[1]): Promise<verifyHandlerResponse> => {

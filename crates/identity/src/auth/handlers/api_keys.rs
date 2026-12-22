@@ -21,7 +21,8 @@ use moatless_api_schemas::error::ErrorBody;
     request_body = CreateApiKeyRequest,
     responses(
         (status = 201, description = "API key created", body = ApiKeyCreateResponse),
-        (status = 401, description = "Not authenticated", body = ErrorBody)
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
     )
 )]
 pub(in crate::auth) async fn create_api_key_handler(
@@ -70,7 +71,8 @@ pub(in crate::auth) async fn create_api_key_handler(
     request_body = CreatePairingCodeRequest,
     responses(
         (status = 201, description = "Pairing code created", body = PairingCodeResponse),
-        (status = 401, description = "Not authenticated", body = ErrorBody)
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
     )
 )]
 pub(in crate::auth) async fn create_pairing_code_handler(
@@ -108,7 +110,8 @@ pub(in crate::auth) async fn create_pairing_code_handler(
     tag = "api-keys",
     responses(
         (status = 200, description = "List of API keys", body = Vec<ApiKeyListItem>),
-        (status = 401, description = "Not authenticated", body = ErrorBody)
+        (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
     )
 )]
 pub(in crate::auth) async fn list_api_keys_handler(
@@ -148,6 +151,7 @@ pub(in crate::auth) async fn list_api_keys_handler(
     responses(
         (status = 200, description = "API key revoked", body = MessageResponse),
         (status = 401, description = "Not authenticated", body = ErrorBody),
+        (status = 403, description = "The session was exchanged for an API key", body = ErrorBody),
         (status = 404, description = "API key not found", body = ErrorBody)
     )
 )]

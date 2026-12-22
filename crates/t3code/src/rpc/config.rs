@@ -246,7 +246,9 @@ pub(crate) fn session_state(state: &UiRpcState, method: Option<UiRpcAuthMethod>)
         "auth": auth_descriptor(state),
         "scopes": session_scopes(method),
         "sessionMethod": match method {
-            Some(UiRpcAuthMethod::SessionCookie) | None => "browser-session-cookie",
+            Some(UiRpcAuthMethod::SessionCookie | UiRpcAuthMethod::ApiKeySession) | None => {
+                "browser-session-cookie"
+            }
             Some(UiRpcAuthMethod::ApiKey) | Some(UiRpcAuthMethod::WebSocketTicket) => "bearer-access-token",
         }
     })

@@ -1,7 +1,7 @@
 //! The sandbox listener: the backend's HTTP surface on a port of its own
 //! (`SANDBOX_API_PORT`), for a sandbox's task token alone. Its gate is the
-//! outermost layer and refuses a request without a task token, and one whose
-//! route [`moatless_identity::auth::sandbox_routes`] names no operation for or
+//! outermost layer and refuses a request without a task token, one carrying any
+//! other credential beside it, and one whose route [`moatless_identity::auth::sandbox_routes`] names no operation for or
 //! names [`Operation::Credential`]. The main port refuses a task token the
 //! same routes, for Docker and local sandboxes, which still call it.
 
@@ -53,6 +53,20 @@ async fn gate(State(callers): State<Arc<SandboxCallers>>, req: Request, next: Ne
         );
         return no_task_token();
     };
+    if let Some(credential) = second_credential(req.headers()) {
+        warn!(
+            target: DECISION_LOG,
+            gate = "listener",
+            sandbox_id,
+            method = %req.method(),
+            path = req.uri().path(),
+            credential,
+            verdict = "refuse",
+            enforced = true,
+            "Task access decision: a request carries another credential beside its task token"
+        );
+        return ambiguous_credentials();
+    }
     match refused_route(
         &sandbox_id,
         req.method(),
@@ -161,6 +175,51 @@ fn no_task_token() -> Response {
         )],
         Json(ErrorBody {
             error: "The sandbox listener takes only a task token".to_string(),
+        }),
+    )
+        .into_response()
+}
+
+/// The header of a credential in `headers` that differs from the others, or of
+/// any cookie. One token repeated across headers is one credential: Claude's
+/// `apiKeyHelper` sends its key as both `x-api-key` and a bearer token.
+///
+/// Every value counts, not only the first the auth middleware reads: which one
+/// a later layer picks must not decide whose identity the request has.
+fn second_credential(headers: &HeaderMap) -> Option<&'static str> {
+    if headers.contains_key(header::COOKIE) {
+        return Some("cookie");
+    }
+    let mut first: Option<Vec<u8>> = None;
+    for name in ["x-user-token", "authorization", "x-api-key"] {
+        for value in headers.get_all(name) {
+            let one = HeaderMap::from_iter([(header::AUTHORIZATION, value.clone())]);
+            let token = match name {
+                "authorization" => bearer_token(&one)
+                    .map(str::to_owned)
+                    .or_else(|| basic_password(&one))
+                    .map_or_else(|| value.as_bytes().to_vec(), String::into_bytes),
+                _ => value.as_bytes().trim_ascii().to_vec(),
+            };
+            if token.is_empty() {
+                continue;
+            }
+            match &first {
+                Some(first) if *first != token => return Some(name),
+                Some(_) => {}
+                None => first = Some(token),
+            }
+        }
+    }
+    None
+}
+
+/// A 400 without a challenge: a 401 would have git resend the same headers.
+fn ambiguous_credentials() -> Response {
+    (
+        StatusCode::BAD_REQUEST,
+        Json(ErrorBody {
+            error: "Send the task token as the only credential".to_string(),
         }),
     )
         .into_response()
@@ -316,6 +375,69 @@ mod tests {
             .await
             .unwrap();
         assert_eq!(api_key.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    // The auth middleware tries `Bearer mvk_` and the session cookie ahead of
+    // the task token, so a second credential here authenticates as a person.
+    #[tokio::test]
+    async fn the_listener_refuses_a_second_credential_beside_a_task_token() {
+        let app = app(router);
+        let token = token();
+        for (name, value, second, second_value) in [
+            (
+                "x-user-token",
+                token.as_str(),
+                "authorization",
+                "Bearer mvk_an_api_key",
+            ),
+            ("x-api-key", token.as_str(), "cookie", "session=a-session"),
+        ] {
+            let response = app
+                .clone()
+                .oneshot(
+                    Request::get("/api/v1/tasks")
+                        .header(name, value)
+                        .header(second, second_value)
+                        .body(Body::empty())
+                        .unwrap(),
+                )
+                .await
+                .unwrap();
+            assert_ne!(response.status(), StatusCode::OK, "{name} with {second}");
+        }
+    }
+
+    #[test]
+    fn only_a_differing_credential_counts_as_a_second_one() {
+        use base64::Engine as _;
+        let basic = base64::engine::general_purpose::STANDARD.encode("x:tok");
+        let basic = format!("Basic {basic}");
+        for one in [
+            headers(&[("x-api-key", "tok"), ("authorization", "Bearer tok")]),
+            headers(&[("x-user-token", "tok"), ("authorization", &basic)]),
+            headers(&[("x-user-token", "tok"), ("x-api-key", "")]),
+        ] {
+            assert_eq!(second_credential(&one), None, "{one:?}");
+        }
+        let mut repeated = headers(&[("x-user-token", "tok")]);
+        repeated.append("x-user-token", "other".parse().unwrap());
+        for (two, name) in [
+            (repeated, "x-user-token"),
+            (
+                headers(&[("x-user-token", "tok"), ("authorization", "Token tok")]),
+                "authorization",
+            ),
+            (
+                headers(&[("authorization", "Bearer tok"), ("x-api-key", "other")]),
+                "x-api-key",
+            ),
+            (
+                headers(&[("x-user-token", "tok"), ("cookie", "a=b")]),
+                "cookie",
+            ),
+        ] {
+            assert_eq!(second_credential(&two), Some(name), "{two:?}");
+        }
     }
 
     struct Broken;
