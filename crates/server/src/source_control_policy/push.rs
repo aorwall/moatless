@@ -4,6 +4,8 @@
 //! The request is pkt-lines up to the first flush (`0000`), then the pack.
 //! Only the pkt-lines are buffered; the pack streams on untouched.
 
+use std::collections::HashSet;
+
 use moatless_access::SourceControlCapability;
 use moatless_ports::source_control::{PolicyScope, Refusal};
 use moatless_types::source_control::PolicyCapability;
@@ -31,12 +33,36 @@ pub(crate) struct BranchMove {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub(crate) struct Commands {
     pub updates: Vec<RefUpdate>,
-    /// The commit each branch update moves its branch to.
-    pub pushed_branch_shas: Vec<String>,
+    /// The full name of each branch updated, and the commit it moves to.
+    pushed_branches: Vec<(String, String)>,
     /// Each update that moves an existing branch, neither creating nor
     /// deleting it.
     pub branch_moves: Vec<BranchMove>,
     capabilities: Vec<String>,
+}
+
+impl Commands {
+    /// The commit each branch in `updated`, by full name, was moved to. A
+    /// branch commanded twice is left out: the host reports it by name alone.
+    pub(crate) fn commits_put_on(&self, updated: &HashSet<String>) -> Vec<String> {
+        self.pushed_branches
+            .iter()
+            .filter(|(name, _)| {
+                updated.contains(name)
+                    && self.updates.iter().filter(|u| u.name == *name).count() == 1
+            })
+            .map(|(_, sha)| sha.clone())
+            .collect()
+    }
+
+    /// Whether the push asked for its report inside a side band.
+    pub(crate) fn side_band(&self) -> bool {
+        self.has("side-band-64k") || self.has("side-band")
+    }
+
+    fn has(&self, capability: &str) -> bool {
+        self.capabilities.iter().any(|c| c == capability)
+    }
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -100,7 +126,12 @@ pub(crate) fn parse(buf: &[u8]) -> Parsed {
             .strip_prefix("refs/heads/")
             .filter(|_| !is_zero_id(new));
         if let Some(branch) = branch {
-            commands.pushed_branch_shas.push(new.to_string());
+            // `<sha> <sha>` moves nothing, so it makes no commit the push's.
+            if old != new {
+                commands
+                    .pushed_branches
+                    .push((name.to_string(), new.to_string()));
+            }
             if !is_zero_id(old) {
                 commands.branch_moves.push(BranchMove {
                     branch: branch.to_string(),
@@ -218,7 +249,7 @@ pub(crate) fn failed(commands: &Commands, reason: &str) -> Option<Vec<u8>> {
 }
 
 fn rejecting(commands: &Commands, reason_for: impl Fn(&str) -> String) -> Option<Vec<u8>> {
-    let has = |cap: &str| commands.capabilities.iter().any(|c| c == cap);
+    let has = |capability: &str| commands.has(capability);
     if !has("report-status") && !has("report-status-v2") {
         return None;
     }
@@ -305,7 +336,10 @@ mod tests {
             ]
         );
         // Only the update that moves a branch names a commit to claim.
-        assert_eq!(commands.pushed_branch_shas, vec![NEW.to_string()]);
+        assert_eq!(
+            commands.pushed_branches,
+            vec![("refs/heads/feature".to_string(), NEW.to_string())]
+        );
         assert_eq!(
             commands.branch_moves,
             vec![BranchMove {
@@ -316,6 +350,25 @@ mod tests {
         );
         assert_eq!(parse(&bytes[..10]), Parsed::NeedMore);
         assert!(matches!(parse(b"zzzz"), Parsed::Invalid(_)));
+    }
+
+    #[test]
+    fn only_a_branch_the_host_updated_and_the_push_moved_once_names_a_commit() {
+        let third = "3333333333333333333333333333333333333333";
+        let commands = commands(&[
+            format!("{OLD} {NEW} refs/heads/moved\0report-status\n"),
+            format!("{OLD} {third} refs/heads/rejected\n"),
+            format!("{third} {third} refs/heads/unmoved\n"),
+            format!("{OLD} {third} refs/heads/twice\n"),
+            format!("{OLD} {NEW} refs/heads/twice\n"),
+            format!("{ZERO} {third} refs/tags/v1\n"),
+        ]);
+        let updated = ["moved", "unmoved", "twice"]
+            .map(|branch| format!("refs/heads/{branch}"))
+            .into_iter()
+            .chain(["refs/tags/v1".to_string()])
+            .collect();
+        assert_eq!(commands.commits_put_on(&updated), [NEW]);
     }
 
     #[test]

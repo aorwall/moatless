@@ -11,6 +11,10 @@ mod body;
 #[cfg(test)]
 mod e2e_tests;
 mod handlers;
+mod push_claim;
+mod push_report;
+#[cfg(test)]
+mod push_tests;
 mod push_watch;
 mod routes;
 mod sealed_fetch;

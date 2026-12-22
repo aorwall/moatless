@@ -7,11 +7,13 @@ use axum::body::{Body, Bytes};
 use axum::extract::{Path, Query, State};
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use futures::{StreamExt, TryStreamExt};
+use futures::{Stream, StreamExt, TryStreamExt};
 use serde::Deserialize;
 use tracing::{info, warn};
 
 use crate::git_proxy::body::WatchedBody;
+use crate::git_proxy::push_claim::PushClaim;
+use crate::git_proxy::push_report::PushReport;
 use crate::git_proxy::push_watch::PushWatch;
 use crate::git_proxy::sealed_fetch;
 use crate::git_proxy::service::{GitProxy, GitProxyError, Upstream};
@@ -21,7 +23,7 @@ use crate::source_control_policy::{self, Refusal, Request as PolicyRequest};
 
 /// The two git services this proxy forwards.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum GitService {
+pub(super) enum GitService {
     UploadPack,
     ReceivePack,
 }
@@ -266,6 +268,7 @@ async fn refs(
         service,
         commands: None,
         watch: None,
+        claim: None,
     };
     forward(
         proxy,
@@ -286,36 +289,53 @@ async fn service_rpc(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
-    let upstream = match resolve(proxy, &target, service, headers).await {
-        Ok(upstream) => upstream,
-        Err(error) => return error.into_response(),
-    };
-    let (body, commands, watch) = match service {
+    match resolve(proxy, &target, service, headers).await {
+        Ok(upstream) => rpc(proxy, upstream, target.label(), service, headers, body).await,
+        Err(error) => error.into_response(),
+    }
+}
+
+/// Run one RPC to `upstream`, checking a push against the policy first.
+pub(super) async fn rpc(
+    proxy: &GitProxy,
+    mut upstream: Upstream,
+    label: String,
+    service: GitService,
+    headers: &HeaderMap,
+    body: Body,
+) -> Response {
+    let (body, commands) = match service {
         GitService::UploadPack => match proxy.sealed(&upstream.sandbox_id).await {
             Some(access) => (
                 check_sealed_fetch(proxy, &upstream, &access, headers, body).await,
                 None,
-                None,
             ),
-            None => (body, None, None),
+            None => (body, None),
         },
         GitService::ReceivePack => match check_push(proxy, &upstream, headers, body).await {
-            Ok((body, commands)) => {
-                let moves = commands
-                    .as_ref()
-                    .map_or_else(Vec::new, |c| c.branch_moves.clone());
-                let watch = proxy.push_watch(&upstream, moves);
-                (body, commands, watch)
+            Ok(push) => {
+                if !push.allowed {
+                    upstream = match proxy.as_run_as(upstream).await {
+                        Ok(upstream) => upstream,
+                        Err(error) => return error.into_response(),
+                    };
+                }
+                (push.body, push.commands)
             }
             Err(refused) => return *refused,
         },
     };
+    let watch = commands
+        .as_ref()
+        .and_then(|c| proxy.push_watch(&upstream, c.branch_moves.clone()));
+    let claim = commands.as_ref().and_then(|_| proxy.push_claim(&upstream));
     let url = format!("{}/{}", upstream.base_url, service.name());
     let request = Forwarded {
-        label: target.label(),
+        label,
         service,
         commands,
         watch,
+        claim,
     };
     forward(
         proxy,
@@ -329,15 +349,23 @@ async fn service_rpc(
     .await
 }
 
-/// Read a push's command list and run each ref past the policy. The buffered
-/// pkt-lines are replayed ahead of the rest of the body when the push goes on,
-/// beside the command list, `None` when it could not be read.
+/// A push [`check_push`] lets go on.
+struct CheckedPush {
+    /// The buffered pkt-lines, replayed ahead of the rest.
+    body: Body,
+    /// `None` when the command list could not be read.
+    commands: Option<Commands>,
+    /// As [`crate::proxy::policy_gate::Passed::allowed`].
+    allowed: bool,
+}
+
+/// Read a push's command list and run each ref past the policy.
 async fn check_push(
     proxy: &GitProxy,
     upstream: &Upstream,
     headers: &HeaderMap,
     body: Body,
-) -> Result<(Body, Option<Commands>), Box<Response>> {
+) -> Result<CheckedPush, Box<Response>> {
     let mut stream = body.into_data_stream();
     let mut buf = Vec::new();
     let compressed = headers
@@ -389,7 +417,11 @@ async fn check_push(
                     (StatusCode::FORBIDDEN, refusal.message).into_response(),
                 ));
             }
-            return Ok((replay(buf, stream), None));
+            return Ok(CheckedPush {
+                body: replay(buf, stream),
+                commands: None,
+                allowed: false,
+            });
         }
     };
     let (owner, name) = upstream
@@ -401,7 +433,7 @@ async fn check_push(
         .policy
         .check_push(
             &upstream.workspace_id,
-            &upstream.run_as_user_id,
+            upstream.run_as.user_id(),
             &source_control_policy::repo_key(&upstream.host, owner, name),
             &commands.updates,
         )
@@ -413,10 +445,11 @@ async fn check_push(
             .refuses(&request(&format!("{label}:{ref_name}")), refusal);
     }
     if !enforce {
-        proxy
-            .claim_pushed_commits(upstream, &commands.pushed_branch_shas)
-            .await;
-        return Ok((replay(buf, stream), Some(commands)));
+        return Ok(CheckedPush {
+            body: replay(buf, stream),
+            commands: Some(commands),
+            allowed: refused.is_empty(),
+        });
     }
     // Read to the end so git sees the report rather than a reset connection.
     while stream.next().await.is_some() {}
@@ -537,6 +570,8 @@ struct Forwarded {
     /// Started once a successful push's report has passed through whole, or
     /// at once when the host failed the push.
     watch: Option<PushWatch>,
+    /// Claims each commit the host's report says the push put on a branch.
+    claim: Option<PushClaim>,
 }
 
 async fn forward(
@@ -553,6 +588,7 @@ async fn forward(
         service,
         commands,
         watch,
+        claim,
     } = request;
     let mut request = proxy.http.request(method, &url);
     if let Some(token) = upstream.credential.token() {
@@ -597,8 +633,9 @@ async fn forward(
             out = out.header(name, value);
         }
     }
+    let claim = claim.filter(|_| status.is_success()).zip(commands);
     let mut body = WatchedBody::new(
-        Box::pin(response.bytes_stream()),
+        claimed_as_reported(response.bytes_stream(), claim).boxed(),
         service.quiet_limit(),
         label,
         service.name(),
@@ -609,6 +646,33 @@ async fn forward(
     out.body(Body::from_stream(body)).unwrap_or_else(|error| {
         warn!(%error, "Failed to build a proxied git response");
         StatusCode::INTERNAL_SERVER_ERROR.into_response()
+    })
+}
+
+/// A receive-pack response passed through, with the commits its report says
+/// the host took claimed before the chunk that ends the report goes on: git
+/// returns, and the Task may act on the webhook, only after that chunk.
+fn claimed_as_reported(
+    response: impl Stream<Item = reqwest::Result<Bytes>>,
+    push: Option<(PushClaim, Commands)>,
+) -> impl Stream<Item = reqwest::Result<Bytes>> {
+    let mut push = push.map(|(claim, commands)| {
+        let report = PushReport::new(commands.side_band());
+        (claim, commands, report)
+    });
+    response.then(move |chunk| {
+        let taken = push.as_mut().and_then(|(claim, commands, report)| {
+            let updated = report.feed(chunk.as_ref().ok()?)?;
+            Some((claim.clone(), commands.commits_put_on(&updated)))
+        });
+        async move {
+            if let Some((claim, shas)) = taken {
+                for sha in &shas {
+                    claim.claim(sha).await;
+                }
+            }
+            chunk
+        }
     })
 }
 
@@ -759,7 +823,8 @@ mod tests {
             username: "x-access-token",
             host: "github.com".to_string(),
             path: "o/r".to_string(),
-            run_as_user_id: "user-1".to_string(),
+            account: moatless_types::source_control::SourceControlAccount::Gitlab,
+            run_as: moatless_types::access_control::Actor::of("user-1"),
             workspace_id: "ws_1".to_string(),
             sandbox_id: "sandbox-1".to_string(),
             task_id: None,
@@ -769,6 +834,7 @@ mod tests {
             service: GitService::ReceivePack,
             watch: Some(watch(&base, &commands)),
             commands: Some(commands),
+            claim: None,
         };
 
         let response = forward(
@@ -838,7 +904,8 @@ mod tests {
             username: "x-access-token",
             host: "git.example.com".to_string(),
             path: "o/r".to_string(),
-            run_as_user_id: "user-1".to_string(),
+            account: moatless_types::source_control::SourceControlAccount::Gitlab,
+            run_as: moatless_types::access_control::Actor::of("user-1"),
             workspace_id: "ws_1".to_string(),
             sandbox_id: "sandbox-1".to_string(),
             task_id: None,
@@ -848,6 +915,7 @@ mod tests {
             service: GitService::UploadPack,
             commands: None,
             watch: None,
+            claim: None,
         };
 
         let response = forward(

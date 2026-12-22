@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use axum::body::{Body, Bytes};
 use axum::extract::{Path, State};
-use axum::http::{HeaderMap, Method, StatusCode, Uri, header};
+use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, Uri, header};
 use axum::response::{IntoResponse, Response};
 use tracing::{info, warn};
 
@@ -81,7 +81,7 @@ pub(super) async fn forward(
     headers: &HeaderMap,
     body: Body,
 ) -> Response {
-    if let Err(e) = service::checked(path_and_query) {
+    if let Err(e) = service::checked(path_and_query).and_then(|()| checked_content_type(headers)) {
         warn!(sandbox_id = %scope.sandbox, host, %method, path = path_and_query.split('?').next().unwrap_or_default(), "Refused a Forgejo request");
         return e.into_response();
     }
@@ -366,6 +366,28 @@ impl IntoResponse for ForgejoProxyError {
         )
             .into_response()
     }
+}
+
+/// Refuses a `Content-Type` other than JSON: Forgejo reads the parameters
+/// [`service::checked`] withholds from a form body too.
+///
+/// Binds reads too, since Go parses a multipart body on any method. A request
+/// with none passes: Go reads no form from it. A parameter other than
+/// `charset` is refused, since Forgejo picks its decoder by substring.
+fn checked_content_type(headers: &HeaderMap) -> Result<(), ForgejoProxyError> {
+    let is_json = |value: &HeaderValue| {
+        let value = value.to_str().unwrap_or_default().to_ascii_lowercase();
+        let (essence, parameter) = value.split_once(';').unwrap_or((&value, ""));
+        essence.trim() == "application/json"
+            && matches!(parameter.trim(), "" | "charset=utf-8" | "charset=\"utf-8\"")
+    };
+    if headers.get_all(header::CONTENT_TYPE).iter().all(is_json) {
+        return Ok(());
+    }
+    Err(ForgejoProxyError::Refused(
+        "The Forgejo proxy takes only a JSON body: send `Content-Type: application/json`"
+            .to_string(),
+    ))
 }
 
 #[cfg(test)]

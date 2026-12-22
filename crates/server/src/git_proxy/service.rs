@@ -15,15 +15,17 @@ use moatless_sandbox_control::secrets::{resolve_task_actor, resolve_task_git_tok
 use moatless_types::access_control::{Actor, ScopeContext, ScopedResource};
 use moatless_types::http::HttpStreamTimeouts;
 use moatless_types::source_control::SourceControlAccount;
-use moatless_workspace_ports::{RepositoryReader, WorkspaceResolver};
+use moatless_workspace_ports::{RepoPlacement, RepositoryReader, WorkspaceResolver};
 use moatless_workspace_types::repository::{
     GITLAB_HOST, Repository, RepositoryKind, SourceControlProviderKind, SourceControlRepo,
 };
 use tracing::warn;
 
+use crate::git_proxy::push_claim::PushClaim;
 use crate::git_proxy::push_watch::{PushWatch, PushWatchConfig};
 use crate::git_proxy::sealed_fetch::{self, Wants};
 use crate::proxy::caller::{CallerError, SandboxCallers, SandboxScope};
+use crate::proxy::placement::places_host;
 use crate::source_control_policy::WorkspacePolicy;
 use crate::source_control_policy::push::BranchMove;
 use moatless_source_control::SourceControlDrivers;
@@ -44,9 +46,11 @@ pub struct Upstream {
     pub host: String,
     /// `{owner}/{name}` on `host`.
     pub path: String,
-    /// The Moatless user whose `host` credential `token` is, unless the
-    /// Workspace pins one.
-    pub run_as_user_id: String,
+    /// The account on `host` whose run-as credential reaches the repository.
+    pub account: SourceControlAccount,
+    /// The identity the request runs as, whose `host` credential is presented
+    /// unless the Workspace pins one.
+    pub run_as: Actor,
     /// The Workspace of the Sandbox the task token names.
     pub workspace_id: String,
     /// The Sandbox the task token names, for the policy's log line.
@@ -61,6 +65,9 @@ pub enum Credential {
     /// Sent as the HTTP Basic password, which is how git hosts take a token
     /// over smart-HTTP.
     Token(String),
+    /// [`Self::Token`], but the App's or instance bot's per
+    /// [`bot_push_token`]: not capped to what the run-as identity may do.
+    Bot(String),
     /// Nothing is sent. `because` is why the run-as identity has no token for
     /// the repository, quoted back to git when the host then answers 404.
     Anonymous { because: String },
@@ -70,7 +77,7 @@ impl Credential {
     /// The token to send, or `None` to fetch anonymously.
     pub fn token(&self) -> Option<&str> {
         match self {
-            Self::Token(token) => Some(token),
+            Self::Token(token) | Self::Bot(token) => Some(token),
             Self::Anonymous { .. } => None,
         }
     }
@@ -96,7 +103,8 @@ impl Upstream {
                 }
             },
             path: format!("{}/{}", repo.owner(), repo.name()),
-            run_as_user_id: actor.user_id().to_string(),
+            account: repo.credential_account(),
+            run_as: actor.clone(),
             workspace_id: caller.workspace,
             sandbox_id: caller.sandbox,
             task_id: caller.task,
@@ -108,11 +116,11 @@ impl Upstream {
 ///
 /// Safe to name the repository: the proxy only reaches the host for one the
 /// caller may already use here, so this confirms no guessed id. `login` is the
-/// Moatless login of [`Upstream::run_as_user_id`], not the host account.
+/// Moatless login of [`Upstream::run_as`], not the host account.
 fn refusal_message(upstream: &Upstream, login: Option<&str>) -> String {
     let user = match login {
-        Some(login) => format!("{login} ({})", upstream.run_as_user_id),
-        None => upstream.run_as_user_id.clone(),
+        Some(login) => format!("{login} ({})", upstream.run_as.user_id()),
+        None => upstream.run_as.user_id().to_string(),
     };
     if let Credential::Anonymous { because } = &upstream.credential {
         return format!(
@@ -257,7 +265,7 @@ impl GitProxy {
         self
     }
 
-    /// Record pushes through `own_events`; see [`Self::claim_pushed_commits`].
+    /// Record pushes through `own_events`; see [`PushClaim`].
     pub(crate) fn with_own_events(mut self, own_events: Arc<OwnEvents>) -> Self {
         self.own_events = Some(own_events);
         self
@@ -296,38 +304,40 @@ impl GitProxy {
             username: upstream.username,
             token: token.to_string(),
             moves,
-            claim: self.own_events.clone().zip(upstream.task_id.clone()),
+            claim: self.push_claim(upstream),
         })
     }
 
-    /// Record each commit a push moves a GitHub branch to as the Task's own,
-    /// so its `synchronize` webhook is not delivered back to the Task.
-    ///
-    /// Called before the push is forwarded: the webhook can beat the response.
-    pub(crate) async fn claim_pushed_commits(&self, upstream: &Upstream, shas: &[String]) {
-        let (Some(own_events), Some(task_id), Some((owner, repo))) = (
-            self.own_events.as_ref(),
-            upstream.task_id.as_deref(),
-            upstream.path.split_once('/'),
-        ) else {
-            return;
-        };
+    /// Where the commits of a push to `upstream` are claimed; `None` for a
+    /// push with no Task, or to a host other than github.com.
+    pub(super) fn push_claim(&self, upstream: &Upstream) -> Option<PushClaim> {
+        let (owner, repo) = upstream.path.split_once('/')?;
         if upstream.host != "github.com" {
-            return;
+            return None;
         }
-        for sha in shas {
-            own_events
-                .record_best_effort(
-                    task_id,
-                    own_event::event(
-                        moatless_types::source_control::SourceControlProviderKind::Github,
-                        owner,
-                        repo,
-                        &Made::Push(sha.clone()),
-                    ),
-                )
-                .await;
+        Some(PushClaim {
+            own_events: self.own_events.clone()?,
+            task_id: upstream.task_id.clone()?,
+            owner: owner.to_string(),
+            repo: repo.to_string(),
+        })
+    }
+
+    /// `upstream` with a [`Credential::Bot`] replaced by the run-as identity's
+    /// own token, for a push only `log` mode lets through.
+    pub(super) async fn as_run_as(&self, upstream: Upstream) -> Result<Upstream, GitProxyError> {
+        if !matches!(upstream.credential, Credential::Bot(_)) {
+            return Ok(upstream);
         }
+        let resolved = self
+            .git_host_tokens
+            .token(&upstream.run_as, &upstream.account)
+            .await;
+        let credential = host_credential(resolved, true, &upstream.host)?;
+        Ok(Upstream {
+            credential,
+            ..upstream
+        })
     }
 
     /// Resolve `repository_id` for the sandbox `task_token` was minted for;
@@ -343,17 +353,11 @@ impl GitProxy {
         push: bool,
     ) -> Result<Upstream, GitProxyError> {
         let caller = self.authenticate(task_token).await?;
-        let placed = self
-            .workspaces
-            .placements(&WorkspaceId::new(caller.workspace.as_str()))
-            .await
-            .map_err(|e| {
-                warn!(error = %e, workspace_id = %caller.workspace, "Failed to read the workspace placements");
-                GitProxyError::Upstream("Failed to read the workspace".to_string())
-            })?
-            .into_iter()
+        let placements = self.placements(&caller).await?;
+        let placed = placements
+            .iter()
             .find(|placement| placement.repository_id == repository_id)
-            .and_then(|placement| placement.repository);
+            .and_then(|placement| placement.repository.clone());
 
         let repository = match placed {
             Some(repository) => repository,
@@ -370,18 +374,17 @@ impl GitProxy {
         let repo = git_host_repo(&repository)
             .ok_or(GitProxyError::NotFound)?
             .clone();
+        if !gitlab_host_admitted(&repo, &placements) {
+            warn!(host = %repo.host(), workspace_id = %caller.workspace, "Refused a git request to a GitLab host the workspace does not place");
+            return Err(GitProxyError::NotFound);
+        }
         let actor = self.actor(&caller).await;
 
         // Through the resolver the pre-provision preflight uses, so a clone this
         // proxy refuses is one `preflight_validate_git_credential` would have
         // refused before any pod existed.
         if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
-            return Ok(Upstream::new(
-                &repo,
-                Credential::Token(token),
-                &actor,
-                caller,
-            ));
+            return Ok(Upstream::new(&repo, Credential::Bot(token), &actor, caller));
         }
         let resolved =
             resolve_task_git_token(Some(&self.git_host_tokens), &actor, Some(&repository)).await;
@@ -407,12 +410,7 @@ impl GitProxy {
         self.log_registered(&caller, &repo).await;
         let actor = self.actor(&caller).await;
         if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
-            return Ok(Upstream::new(
-                &repo,
-                Credential::Token(token),
-                &actor,
-                caller,
-            ));
+            return Ok(Upstream::new(&repo, Credential::Bot(token), &actor, caller));
         }
         let resolved = self
             .git_host_tokens
@@ -425,9 +423,7 @@ impl GitProxy {
     /// Resolve `path` (`{group…}/{name}`) on the GitLab instance `host`,
     /// registered or not; `push` is a `receive-pack`.
     ///
-    /// `host` must be `gitlab.com` or the host of a GitLab repository the
-    /// Workspace places: the run-as identity's GitLab token goes to it, and a
-    /// pod-chosen host would receive that token.
+    /// `host` must pass [`gitlab_host_admitted`].
     pub async fn resolve_gitlab(
         &self,
         host: &str,
@@ -438,9 +434,7 @@ impl GitProxy {
         let repo = gitlab_repo(host, path).ok_or(GitProxyError::NotFound)?;
         let caller = self.authenticate(task_token).await?;
         self.log_registered(&caller, &repo).await;
-        let allowed = repo.host() == GITLAB_HOST
-            || host_placed(&self.workspaces, &caller.workspace, &repo).await?;
-        if !allowed {
+        if !gitlab_host_admitted(&repo, &self.placements(&caller).await?) {
             warn!(host, workspace_id = %caller.workspace, "Refused a git request to a GitLab host the workspace does not place");
             return Err(GitProxyError::NotFound);
         }
@@ -478,12 +472,7 @@ impl GitProxy {
         }
         let actor = self.actor(&caller).await;
         if let Some(token) = bot_push_token(self.drivers.as_deref(), &actor, &repo, push).await? {
-            return Ok(Upstream::new(
-                &repo,
-                Credential::Token(token),
-                &actor,
-                caller,
-            ));
+            return Ok(Upstream::new(&repo, Credential::Bot(token), &actor, caller));
         }
         let resolved = self
             .git_host_tokens
@@ -491,6 +480,17 @@ impl GitProxy {
             .await;
         let credential = host_credential(resolved, push, repo.host())?;
         Ok(Upstream::new(&repo, credential, &actor, caller))
+    }
+
+    /// The repositories `caller`'s Workspace places.
+    async fn placements(&self, caller: &SandboxScope) -> Result<Vec<RepoPlacement>, GitProxyError> {
+        self.workspaces
+            .placements(&WorkspaceId::new(caller.workspace.as_str()))
+            .await
+            .map_err(|e| {
+                warn!(error = %e, workspace_id = %caller.workspace, "Failed to read the workspace placements");
+                GitProxyError::Upstream("Failed to read the workspace".to_string())
+            })
     }
 
     /// Whether `connections` declares `host` as a Forgejo instance.
@@ -647,7 +647,7 @@ impl GitProxy {
     }
 
     /// Every event id `upstream`'s Task made: GitHub pushes are claimed
-    /// ([`Self::claim_pushed_commits`]), so another host's are never own.
+    /// ([`Self::push_claim`]), so another host's are never own.
     async fn pushed(&self, upstream: &Upstream) -> std::collections::HashSet<String> {
         let (Some(own_events), Some(task_id)) = (&self.own_events, &upstream.task_id) else {
             return Default::default();
@@ -679,7 +679,7 @@ impl GitProxy {
             .policy
             .push_capabilities(
                 &upstream.workspace_id,
-                &upstream.run_as_user_id,
+                upstream.run_as.user_id(),
                 &repository,
                 updates,
             )
@@ -713,10 +713,10 @@ impl GitProxy {
     /// Reads the login here rather than in [`Self::resolve`], which every
     /// proxied request pays for.
     pub async fn refusal(&self, upstream: &Upstream) -> String {
-        let login = match self.users.git_identity(&upstream.run_as_user_id).await {
+        let login = match self.users.git_identity(upstream.run_as.user_id()).await {
             Ok(identity) => identity.map(|identity| identity.login),
             Err(e) => {
-                warn!(error = %e, user_id = %upstream.run_as_user_id, "Failed to read the run-as login for a git refusal");
+                warn!(error = %e, user_id = %upstream.run_as.user_id(), "Failed to read the run-as login for a git refusal");
                 None
             }
         };
@@ -825,6 +825,16 @@ fn path_segment_ok(segment: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.'))
 }
 
+/// Whether `repo`, when on GitLab, is on `gitlab.com` or the host of a GitLab
+/// repository in `placements`, its Workspace's; true for any other provider.
+///
+/// arch-allow(provider-kind-branch): only a GitLab token names no host, so one a sandbox chose would get it.
+fn gitlab_host_admitted(repo: &SourceControlRepo, placements: &[RepoPlacement]) -> bool {
+    repo.provider() != SourceControlProviderKind::Gitlab
+        || repo.host().eq_ignore_ascii_case(GITLAB_HOST)
+        || places_host(placements, repo.provider(), repo.host())
+}
+
 /// [`crate::proxy::placement::host_placed`] for `repo`'s provider and host.
 async fn host_placed(
     workspaces: &Arc<dyn WorkspaceResolver>,
@@ -926,7 +936,6 @@ pub(super) mod tests {
     use super::*;
     use moatless_core::sandbox_jwt::{StaticTokenGenerations, generate_user_auth_token};
     use moatless_ports::identity::{AppWriteToken, MockCommitIdentity, MockGitHostTokenIssuer};
-    use moatless_ports::task::MockTranscriptAppend;
     use moatless_types::access_control::Scope;
     use moatless_types::store::StoreError;
     use moatless_workspace_ports::{MockRepositoryReader, MockWorkspaceResolver};
@@ -1028,7 +1037,8 @@ pub(super) mod tests {
             username: "x-access-token",
             host: "github.com".to_string(),
             path: "soaplabs/moatless".to_string(),
-            run_as_user_id: POD_USER.to_string(),
+            account: SourceControlRepo::github("soaplabs", "moatless").credential_account(),
+            run_as: Actor::of(POD_USER),
             workspace_id: "ws_1".to_string(),
             sandbox_id: "sandbox-1".to_string(),
             task_id: None,
@@ -1302,6 +1312,34 @@ pub(super) mod tests {
         }
     }
 
+    /// A sandbox may register a GitLab repository on any host, and the run-as
+    /// identity's GitLab token is the same for each.
+    #[test]
+    fn a_gitlab_token_goes_only_to_gitlab_com_or_a_host_placed_as_gitlab() {
+        let placements = [
+            placed_on(SourceControlProviderKind::Gitlab, "gitlab.example.com"),
+            placed_on(SourceControlProviderKind::Forgejo, "git.example.com"),
+        ];
+        let on = |provider, host| SourceControlRepo::new(provider, host, "group", "project");
+        for (host, admitted) in [
+            ("gitlab.com", true),
+            ("gitlab.example.com", true),
+            ("GitLab.Example.com", true),
+            ("git.example.com", false),
+            ("gitlab.com:8443", false),
+            ("gitlab.com.attacker.example", false),
+            ("attacker.example", false),
+        ] {
+            let repo = on(SourceControlProviderKind::Gitlab, host);
+            assert_eq!(gitlab_host_admitted(&repo, &placements), admitted, "{host}");
+        }
+        // Their credentials are keyed by host, so none leaves the one it is for.
+        let forgejo = on(SourceControlProviderKind::Forgejo, "elsewhere.example");
+        assert!(gitlab_host_admitted(&forgejo, &placements));
+        let github = SourceControlRepo::github("owner", "repo");
+        assert!(gitlab_host_admitted(&github, &[]));
+    }
+
     #[test]
     fn a_forgejo_path_names_one_repository_and_refuses_one_that_would_leave_the_host() {
         let repo = forgejo_repo(
@@ -1361,10 +1399,19 @@ pub(super) mod tests {
     /// A proxy whose sandbox row is unreadable, so a token that passes every
     /// check fails on the read with `Upstream`.
     pub(in crate::git_proxy) fn proxy(generation: i64) -> GitProxy {
-        proxy_claiming(generation, MockTranscriptAppend::new())
+        proxy_over(
+            generation,
+            Arc::new(MockWorkspaceResolver::new()),
+            Arc::new(MockGitHostTokenIssuer::new()),
+        )
     }
 
-    fn proxy_claiming(generation: i64, transcript: MockTranscriptAppend) -> GitProxy {
+    /// [`proxy`] whose policy only logs, over `workspaces`' placements.
+    pub(in crate::git_proxy) fn proxy_over(
+        generation: i64,
+        workspaces: Arc<dyn WorkspaceResolver>,
+        git_host_tokens: Arc<dyn GitHostTokenIssuer>,
+    ) -> GitProxy {
         let pool = sqlx::postgres::PgPoolOptions::new()
             .acquire_timeout(std::time::Duration::from_millis(100))
             .connect_lazy("postgres://unused@127.0.0.1:1/unused")
@@ -1379,18 +1426,17 @@ pub(super) mod tests {
                 )),
                 Some(SECRET.into()),
             )),
-            Arc::new(MockWorkspaceResolver::new()),
+            workspaces.clone(),
             Arc::new(MockRepositoryReader::new()),
             Arc::new(MockCommitIdentity::new()),
-            Arc::new(MockGitHostTokenIssuer::new()),
+            git_host_tokens,
             crate::source_control_policy::test_support::policy(
                 moatless_core::proxy_rules::ProxyPolicyMode::Log,
-                Arc::new(MockWorkspaceResolver::new()),
+                workspaces,
                 None,
             ),
             moatless_core::config::HttpConfig::default().git_proxy,
         )
-        .with_own_events(Arc::new(OwnEvents::new(Arc::new(transcript), None)))
     }
 
     #[tokio::test]
@@ -1537,45 +1583,5 @@ pub(super) mod tests {
                 .unwrap(),
             None
         );
-    }
-
-    /// A push through the proxy records each branch commit as the token's
-    /// Task's own, under the id a `synchronize` webhook looks its maker up by;
-    /// a push with no Task, or to another host, records nothing.
-    #[tokio::test]
-    async fn a_proxied_github_push_claims_its_commits_for_the_task() {
-        let mut transcript = MockTranscriptAppend::new();
-        transcript
-            .expect_record_external_event()
-            .withf(|task_id, event| {
-                task_id == "task-1"
-                    && event.external_id == "github:push:soaplabs/repo:abc123"
-                    && event.source_name.as_deref() == Some("soaplabs/repo")
-            })
-            .times(1)
-            .returning(|_, _| Ok(()));
-        let proxy = proxy_claiming(1, transcript);
-        let upstream = |host: &str, task: Option<&str>| Upstream {
-            base_url: String::new(),
-            credential: Credential::Token("t".to_string()),
-            username: "x-access-token",
-            host: host.to_string(),
-            path: "soaplabs/repo".to_string(),
-            run_as_user_id: "user-1".to_string(),
-            workspace_id: "ws_1".to_string(),
-            sandbox_id: "sandbox-1".to_string(),
-            task_id: task.map(str::to_string),
-        };
-        let shas = ["abc123".to_string()];
-
-        proxy
-            .claim_pushed_commits(&upstream("github.com", Some("task-1")), &shas)
-            .await;
-        proxy
-            .claim_pushed_commits(&upstream("github.com", None), &shas)
-            .await;
-        proxy
-            .claim_pushed_commits(&upstream("gitlab.com", Some("task-1")), &shas)
-            .await;
     }
 }
