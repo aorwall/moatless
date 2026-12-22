@@ -177,6 +177,23 @@ pub(super) fn check_assignees(
     }
 }
 
+/// Fail with every failure in `followups`, one per line, so one that did not
+/// land hides none of the others.
+pub(super) fn every_failure(
+    followups: Vec<Result<(), Box<dyn std::error::Error>>>,
+) -> Result<(), Box<dyn std::error::Error>> {
+    let failures: Vec<String> = followups
+        .into_iter()
+        .filter_map(Result::err)
+        .map(|e| e.to_string())
+        .collect();
+    if failures.is_empty() {
+        Ok(())
+    } else {
+        Err(failures.join("\n").into())
+    }
+}
+
 fn missing(requested: &[String], applied: &[String]) -> Vec<String> {
     requested
         .iter()

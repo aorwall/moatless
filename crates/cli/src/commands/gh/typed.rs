@@ -268,27 +268,33 @@ pub(super) async fn run_pr_create(
         .github_create_pr(&target.owner, &target.repo, &req)
         .await
         .map_err(|e| target.failed("", e))?;
-    pr_followups::check_assignees(resp.number, &req.assignees, &resp.assignees, &resp.html_url)?;
+    let mut followups = vec![pr_followups::check_assignees(
+        resp.number,
+        &req.assignees,
+        &resp.assignees,
+        &resp.html_url,
+    )];
     if !args.labels.is_empty() {
-        pr_followups::apply_labels(
+        followups.push(pr_followups::apply_labels(
             cfg.github_token_set,
             &target.owner,
             &target.repo,
             resp.number,
             &args.labels,
             &resp.html_url,
-        )?;
+        ));
     }
     if !args.reviewers.is_empty() {
-        pr_followups::apply_reviewers(
+        followups.push(pr_followups::apply_reviewers(
             cfg.github_token_set,
             &target.owner,
             &target.repo,
             resp.number,
             &args.reviewers,
             &resp.html_url,
-        )?;
+        ));
     }
+    pr_followups::every_failure(followups)?;
     output::emit(json, &resp, || {
         let verb = if resp.opened_existing {
             "PR already open"

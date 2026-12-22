@@ -104,3 +104,16 @@ fn an_assignee_github_dropped_is_named_with_the_pr_url() {
     assert!(message.contains("`octocat`"), "{message}");
     assert!(!message.contains("`aorwall`"), "{message}");
 }
+
+#[test]
+fn every_followup_that_failed_is_reported() {
+    assert!(every_failure(vec![Ok(()), Ok(())]).is_ok());
+    let message = every_failure(vec![
+        Err("no assignee".into()),
+        Ok(()),
+        Err("no reviewer".into()),
+    ])
+    .expect_err("any failure fails the command")
+    .to_string();
+    assert_eq!(message, "no assignee\nno reviewer");
+}
