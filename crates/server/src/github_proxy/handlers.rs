@@ -190,7 +190,56 @@ async fn answer_read(
             }
         };
     }
-    stream_back(response, "github")
+    relay(response, false).await
+}
+
+/// GitHub's answer, streamed back, except that an error with an empty body
+/// gets a GitHub-shaped `message` naming its status and request id.
+///
+/// `gh api` parses any JSON error body: GitHub's empty 5xx fails that as
+/// "unexpected end of JSON input", which names neither GitHub nor the status.
+async fn relay(response: reqwest::Response, write: bool) -> Response {
+    let status = response.status();
+    if status.as_u16() < 400 {
+        return stream_back(response, "github");
+    }
+    let mut headers = response.headers().clone();
+    let bytes = match read_answer(Body::from_stream(response.bytes_stream())).await {
+        Answer::Whole(bytes) => bytes,
+        Answer::Partial(body) => return respond(status, &headers, body, "github"),
+    };
+    if !bytes.iter().all(u8::is_ascii_whitespace) {
+        return respond(status, &headers, Body::from(bytes), "github");
+    }
+    let message = empty_error_message(status, &headers, write);
+    warn!(
+        status = status.as_u16(),
+        message, "GitHub answered an error with an empty body"
+    );
+    headers.insert(
+        reqwest::header::CONTENT_TYPE,
+        reqwest::header::HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    let body = serde_json::json!({ "message": message }).to_string();
+    respond(status, &headers, Body::from(body), "github")
+}
+
+fn empty_error_message(
+    status: reqwest::StatusCode,
+    headers: &reqwest::header::HeaderMap,
+    write: bool,
+) -> String {
+    let request_id = headers
+        .get("x-github-request-id")
+        .and_then(|id| id.to_str().ok())
+        .map_or_default(|id| format!(" (x-github-request-id {id})"));
+    let mut message = format!(
+        "GitHub answered {status} with an empty body{request_id}; the Moatless proxy relayed it"
+    );
+    if write && status.is_server_error() {
+        message.push_str(". GitHub may have made this write anyway: check for it before resending");
+    }
+    message
 }
 
 /// Record what a successful write made as the Sandbox's Task's own, then hand
@@ -387,7 +436,7 @@ async fn send_write(
         .map_err(|e| Box::new(e.into_response()))?;
     let (body, rewritten) = request.body(write, graphql, false).await;
     let response = request.send(token, body, rewritten).await?;
-    Ok((stream_back(response, "github"), repository))
+    Ok((relay(response, true).await, repository))
 }
 
 /// Open a pull request the App would open with the driver's own token, so
@@ -428,7 +477,7 @@ async fn refused(response: reqwest::Response, graphql: bool) -> Result<Response,
     let status = response.status();
     let refusable = graphql || matches!(status.as_u16(), 403 | 404);
     if !refusable || rate_limited(response.headers()) {
-        return Ok(stream_back(response, "github"));
+        return Ok(relay(response, true).await);
     }
     let headers = response.headers().clone();
     let Ok(bytes) = response.bytes().await else {

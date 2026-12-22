@@ -1200,3 +1200,9 @@ baseline; each baselined method is one of these rows.
 | `task_events` reads outside the conversation DAOs | `task_event/dao.rs::agent_run_already_terminal`, `get_latest_agent_lifecycle`, `get_latest_agent_activity` | When `task_event/dao.rs` is next edited |
 | Inbox, action and adapter-delivery statuses | `inbox/dao.rs` (`pending`/`delivered`, partly behind `task_inbox_pending_idx`), `action/dao.rs`, `loops/src/adapters/delivery/dao.rs`: their `status-literal-owner` baseline rows | When the owning DAO is next edited; keep a literal its partial index needs spelled into the text |
 | Sandbox desired state, activity kinds, scope kinds and loop kinds | The other `status-literal-owner` baseline rows (`desired_state`, `kind`, `scope_kind`, `subject_kind`) | When the owning DAO is next edited |
+
+## GitHub proxy writes
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| A write GitHub answers with a 5xx is not resent by the proxy | `crates/server/src/github_proxy/handlers.rs::send_write` relays the 5xx (with a message from `relay` when GitHub sent no body); the adapter's `api.rs::create_pr` and `post_comment` resend once. A proxied review or comment POST is not idempotent and a 5xx may already have made it, so a blind resend can post it twice | When a 5xx on a proxied write is traced to a cost an agent's own check-then-retry does not cover: resend only after looking the object up, as `post_comment` does |

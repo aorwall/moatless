@@ -1246,3 +1246,63 @@ async fn a_graphql_5xx_from_github_is_relayed_as_the_upstreams_failure() {
             .is_some()
     );
 }
+
+/// The review from 2026-12: GitHub answered the APPROVE with a 500 and an
+/// empty JSON body, which `gh api` reported only as "unexpected end of JSON
+/// input".
+#[tokio::test]
+async fn an_empty_github_error_gets_a_message_naming_github() {
+    let base = serve(Router::new().fallback(any(|| async {
+        (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            [
+                ("content-type", "application/json; charset=utf-8"),
+                ("x-github-request-id", "C0DE:42"),
+            ],
+        )
+    })))
+    .await;
+    let proxy = proxy(
+        workspaces(github_repository()),
+        app_issuer("private"),
+        &base,
+    );
+
+    let response = send(
+        &proxy,
+        Method::POST,
+        "/repos/owner/repo/pulls/7/reviews",
+        r#"{"event":"APPROVE"}"#,
+    )
+    .await;
+
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let message = message(response).await;
+    assert!(message.starts_with("GitHub answered 500"), "{message}");
+    assert!(message.contains("x-github-request-id C0DE:42"), "{message}");
+    assert!(
+        message.contains("check for it before resending"),
+        "{message}"
+    );
+}
+
+#[tokio::test]
+async fn a_github_error_with_a_body_is_relayed_unchanged() {
+    let base = serve(Router::new().fallback(any(|| async {
+        (
+            StatusCode::UNPROCESSABLE_ENTITY,
+            axum::Json(serde_json::json!({ "message": "Validation Failed" })),
+        )
+    })))
+    .await;
+    let proxy = proxy(
+        workspaces(github_repository()),
+        app_issuer("private"),
+        &base,
+    );
+
+    let response = send(&proxy, Method::POST, "/repos/owner/repo/pulls", "{}").await;
+
+    assert_eq!(response.status(), StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(message(response).await, "Validation Failed");
+}

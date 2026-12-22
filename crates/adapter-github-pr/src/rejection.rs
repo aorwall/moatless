@@ -37,7 +37,7 @@ pub(crate) fn rejection(
     headers: &HeaderMap,
     body: &str,
 ) -> AdapterError {
-    let detail = format!("{operation} returned {status}: {body}");
+    let detail = rejection_detail(operation, status, headers, body);
     if let Some(throttle) = github_throttle(status, headers, body, Utc::now()) {
         return SharedAdapterError::RateLimited {
             detail,
@@ -49,6 +49,27 @@ pub(crate) fn rejection(
         return SharedAdapterError::AccessDenied(detail).into();
     }
     SharedAdapterError::AdapterApi(detail).into()
+}
+
+/// `operation`'s status and GitHub's body, with the `x-github-request-id`
+/// GitHub support asks for; an empty body is named, since GitHub's own 5xx
+/// often has none and a trailing colon reads as a truncated message.
+pub(crate) fn rejection_detail(
+    operation: &str,
+    status: StatusCode,
+    headers: &HeaderMap,
+    body: &str,
+) -> String {
+    let body = body.trim();
+    let body = if body.is_empty() {
+        "(empty body)"
+    } else {
+        body
+    };
+    match header(headers)("x-github-request-id") {
+        Some(id) => format!("{operation} returned {status} (x-github-request-id {id}): {body}"),
+        None => format!("{operation} returned {status}: {body}"),
+    }
 }
 
 /// GitHub's GraphQL answers a spent quota with 200 and an error of type
@@ -160,6 +181,22 @@ mod tests {
             error,
             AdapterError::Shared(SharedAdapterError::AdapterApi(_))
         ));
+    }
+
+    #[test]
+    fn a_server_error_names_its_request_id_and_its_empty_body() {
+        let map = headers(&[("x-github-request-id", "C0DE:1234:ABCD")]);
+        let error = rejection(
+            "GitHub create_pr",
+            StatusCode::INTERNAL_SERVER_ERROR,
+            &map,
+            "",
+        );
+        assert_eq!(
+            error.to_string(),
+            "Adapter API error: GitHub create_pr returned 500 Internal Server Error \
+             (x-github-request-id C0DE:1234:ABCD): (empty body)"
+        );
     }
 
     #[test]

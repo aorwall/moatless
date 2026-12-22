@@ -10,8 +10,15 @@ use tracing::warn;
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 
 use crate::read_guard::{PR_TTL, ReadGuard, TokenKey};
-use crate::rejection::{github_retry_at, github_throttle, graphql_rate_limited, rejection};
+use crate::rejection::{
+    github_retry_at, github_throttle, graphql_rate_limited, rejection, rejection_detail,
+};
 use moatless_types::http::HttpTimeouts;
+
+/// Sends of a write GitHub answers with a 5xx: one resend, since GitHub's own
+/// fault is often momentary.
+const WRITE_ATTEMPTS: u32 = 2;
+const WRITE_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 /// Maximum comment length for GitHub's API (64 KB).
 pub(super) const MAX_COMMENT_LENGTH: usize = 65_536;
@@ -352,6 +359,9 @@ impl GithubPrApi {
     }
 
     /// Post a comment on a PR (via the Issues API).
+    ///
+    /// A GitHub 5xx may still have posted it, so the comment is looked for
+    /// before the one resend; resending blind would post it twice.
     pub(super) async fn post_comment(
         &self,
         owner: &str,
@@ -365,22 +375,53 @@ impl GithubPrApi {
         );
 
         let body = crate::text::truncate_on_char_boundary(body, MAX_COMMENT_LENGTH);
+        // GitHub's `since` has second precision, so a margin keeps a comment
+        // stamped in the same second as this one.
+        let started = chrono::Utc::now() - chrono::Duration::seconds(5);
 
-        let resp = self
-            .send(
-                self.request(reqwest::Method::POST, &url)
-                    .json(&serde_json::json!({ "body": body })),
-                "GitHub post_comment",
-            )
-            .await?;
-
-        if !resp.status().is_success() {
+        let mut attempt = 0;
+        let resp = loop {
+            attempt += 1;
+            let resp = self
+                .send(
+                    self.request(reqwest::Method::POST, &url)
+                        .json(&serde_json::json!({ "body": body })),
+                    "GitHub post_comment",
+                )
+                .await?;
+            if resp.status().is_success() {
+                break resp;
+            }
             let status = resp.status();
             let headers = resp.headers().clone();
             let text = resp.text().await.unwrap_or_default();
-            warn!(status = %status, body = %text, "GitHub post_comment error");
-            return Err(rejection("GitHub post_comment", status, &headers, &text));
-        }
+            warn!(status = %status, body = %text, attempt, "GitHub post_comment error");
+            let error = rejection("GitHub post_comment", status, &headers, &text);
+            if !status.is_server_error() {
+                return Err(error);
+            }
+            match self
+                .find_comment_since(owner, repo, pr_number, body, started)
+                .await
+            {
+                Ok(Some(id)) => {
+                    warn!(
+                        id,
+                        "GitHub answered post_comment with a server error but posted it"
+                    );
+                    return Ok(id);
+                }
+                Ok(None) => {}
+                Err(lookup) => {
+                    warn!(error = %lookup, "Could not tell whether a failed post_comment posted");
+                    return Err(error);
+                }
+            }
+            if attempt >= WRITE_ATTEMPTS {
+                return Err(error);
+            }
+            tokio::time::sleep(WRITE_RETRY_DELAY).await;
+        };
 
         let data: serde_json::Value = resp
             .json()
@@ -392,6 +433,49 @@ impl GithubPrApi {
             .and_then(serde_json::Value::as_u64)
             .unwrap_or(0);
         Ok(comment_id)
+    }
+
+    /// The id of a conversation comment on `number` created since `since`
+    /// whose body is `body`.
+    async fn find_comment_since(
+        &self,
+        owner: &str,
+        repo: &str,
+        number: u64,
+        body: &str,
+        since: chrono::DateTime<chrono::Utc>,
+    ) -> Result<Option<u64>, AdapterError> {
+        let url = format!(
+            "{}/repos/{owner}/{repo}/issues/{number}/comments",
+            self.base_url
+        );
+        let since = since.to_rfc3339_opts(chrono::SecondsFormat::Secs, true);
+        let resp = self
+            .send(
+                self.request(reqwest::Method::GET, &url)
+                    .query(&[("since", since.as_str()), ("per_page", "100")]),
+                "GitHub find_comment_since",
+            )
+            .await?;
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let headers = resp.headers().clone();
+            let text = resp.text().await.unwrap_or_default();
+            return Err(rejection(
+                "GitHub find_comment_since",
+                status,
+                &headers,
+                &text,
+            ));
+        }
+        let comments: Vec<serde_json::Value> = resp.json().await.map_err(|e| {
+            SharedAdapterError::provider_response_invalid("GitHub find_comment_since", e)
+        })?;
+        Ok(comments
+            .iter()
+            .filter(|comment| comment["body"].as_str().map(str::trim) == Some(body.trim()))
+            .filter_map(|comment| comment["id"].as_u64())
+            .next_back())
     }
 
     /// Create a pull request. Returns the raw GitHub PR payload so callers can
@@ -412,35 +496,47 @@ impl GithubPrApi {
     ) -> Result<serde_json::Value, AdapterError> {
         let url = format!("{}/repos/{owner}/{repo}/pulls", self.base_url);
 
-        let resp = self
-            .send(
-                self.request(reqwest::Method::POST, &url)
-                    .json(&serde_json::json!({
-                        "title": title,
-                        "body": body,
-                        "head": head,
-                        "base": base,
-                        "draft": draft,
-                    })),
-                "GitHub create_pr",
-            )
-            .await?;
-
-        if !resp.status().is_success() {
+        let mut attempt = 0;
+        let resp = loop {
+            attempt += 1;
+            let resp = self
+                .send(
+                    self.request(reqwest::Method::POST, &url)
+                        .json(&serde_json::json!({
+                            "title": title,
+                            "body": body,
+                            "head": head,
+                            "base": base,
+                            "draft": draft,
+                        })),
+                    "GitHub create_pr",
+                )
+                .await?;
+            if resp.status().is_success() {
+                break resp;
+            }
             let status = resp.status();
             let headers = resp.headers().clone();
             let text = resp.text().await.unwrap_or_default();
-            warn!(status = %status, body = %text, "GitHub create_pr error");
+            warn!(status = %status, body = %text, attempt, "GitHub create_pr error");
             // GitHub answers 404 for a repository the token cannot see: the
             // same refusal as a 403.
             if status == reqwest::StatusCode::NOT_FOUND {
-                return Err(SharedAdapterError::AccessDenied(format!(
-                    "GitHub create_pr returned {status}: {text}"
+                return Err(SharedAdapterError::AccessDenied(rejection_detail(
+                    "GitHub create_pr",
+                    status,
+                    &headers,
+                    &text,
                 ))
                 .into());
             }
-            return Err(rejection("GitHub create_pr", status, &headers, &text));
-        }
+            // A resend is safe after a 5xx that opened it anyway: GitHub
+            // answers the second with 422, which `open_pr` resolves by head.
+            if !status.is_server_error() || attempt >= WRITE_ATTEMPTS {
+                return Err(rejection("GitHub create_pr", status, &headers, &text));
+            }
+            tokio::time::sleep(WRITE_RETRY_DELAY).await;
+        };
 
         resp.json().await.map_err(|e| {
             SharedAdapterError::provider_response_invalid("GitHub create_pr", e).into()
@@ -1447,151 +1543,15 @@ mod review_reply_tests {
 }
 
 #[cfg(test)]
-mod check_annotation_tests {
-    use axum::http::StatusCode;
-
-    use super::*;
-    use crate::test_support::{StubResponse, start_github_api_stub};
-
-    #[tokio::test]
-    async fn annotations_are_read_from_the_check_run_endpoint() {
-        let stub = start_github_api_stub(|_method, path, uri| {
-            if path == "/repos/acme/widgets/check-runs/31/annotations" {
-                StubResponse::json(
-                    StatusCode::OK,
-                    serde_json::json!([{
-                        "path": "crates/core/src/lib.rs",
-                        "start_line": 10,
-                        "end_line": 12,
-                        "annotation_level": "failure",
-                        "message": "comment block is 7 lines",
-                    }]),
-                )
-            } else {
-                StubResponse::not_found(uri)
-            }
-        })
-        .await;
-        let api = GithubPrApi::new(test_client(), "ghp_test", stub.base_url().to_string());
-
-        let annotations = api
-            .get_check_run_annotations("acme", "widgets", 31)
-            .await
-            .expect("the stub answers with a list");
-
-        assert_eq!(annotations.len(), 1);
-        assert_eq!(annotations[0].path, "crates/core/src/lib.rs");
-        assert_eq!(annotations[0].start_line, Some(10));
-        assert_eq!(annotations[0].end_line, Some(12));
-        assert_eq!(annotations[0].annotation_level.as_deref(), Some("failure"));
-
-        let recorded = stub.recorded_requests().await;
-        assert_eq!(recorded.len(), 1);
-        assert!(
-            recorded[0].uri.contains("per_page=100"),
-            "got {}",
-            recorded[0].uri
-        );
-    }
-
-    #[tokio::test]
-    async fn a_rejected_annotations_read_is_an_error_not_an_empty_list() {
-        let stub = start_github_api_stub(|_method, _path, _uri| {
-            StubResponse::json(
-                StatusCode::FORBIDDEN,
-                serde_json::json!({"message": "Resource not accessible"}),
-            )
-        })
-        .await;
-        let api = GithubPrApi::new(test_client(), "ghp_test", stub.base_url().to_string());
-
-        let err = api
-            .get_check_run_annotations("acme", "widgets", 31)
-            .await
-            .expect_err("403 must not read as zero annotations");
-        assert!(
-            matches!(
-                err,
-                AdapterError::Shared(SharedAdapterError::AccessDenied(_))
-            ),
-            "got {err:?}"
-        );
-    }
-}
+mod check_annotation_tests;
 
 #[cfg(test)]
-mod file_text_tests {
-    use axum::Router;
-    use axum::extract::RawQuery;
-    use axum::http::Uri;
-    use axum::routing::get;
-
-    use super::*;
-
-    async fn serve() -> GithubPrApi {
-        async fn contents(uri: Uri, RawQuery(query): RawQuery) -> Vec<u8> {
-            match (uri.path(), query.as_deref()) {
-                ("/repos/acme/app/contents/docs/a%20b.md", Some("ref=abc123")) => b"hello".to_vec(),
-                ("/repos/acme/app/contents/logo.png", _) => vec![0x89, 0, 1],
-                ("/repos/acme/app/contents/big.txt", _) => vec![b'a'; MAX_FILE_BYTES + 1],
-                _ => b"unexpected".to_vec(),
-            }
-        }
-        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let address = listener.local_addr().unwrap();
-        async fn compare(uri: Uri) -> axum::Json<serde_json::Value> {
-            assert_eq!(uri.path(), "/repos/acme/app/compare/main1...head1");
-            axum::Json(serde_json::json!({ "merge_base_commit": { "sha": "fork1" } }))
-        }
-        let app = Router::new()
-            .route("/repos/acme/app/contents/{*path}", get(contents))
-            .route("/repos/acme/app/compare/{range}", get(compare));
-        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        GithubPrApi::new(test_client(), "ghp_test", format!("http://{address}"))
-    }
-
-    #[tokio::test]
-    async fn a_file_is_read_at_its_revision_with_its_path_escaped() {
-        let api = serve().await;
-        let text = api
-            .file_text("acme", "app", "docs/a b.md", "abc123")
-            .await
-            .unwrap();
-        assert_eq!(text, "hello");
-    }
-
-    #[tokio::test]
-    async fn a_binary_file_is_refused() {
-        let api = serve().await;
-        let error = api
-            .file_text("acme", "app", "logo.png", "abc123")
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("binary"), "{error}");
-    }
-
-    #[tokio::test]
-    async fn the_merge_base_is_read_from_the_comparison() {
-        let api = serve().await;
-        let base = api
-            .merge_base("acme", "app", "main1", "head1")
-            .await
-            .unwrap();
-        assert_eq!(base, "fork1");
-    }
-
-    #[tokio::test]
-    async fn a_file_over_the_cap_is_refused() {
-        let api = serve().await;
-        let error = api
-            .file_text("acme", "app", "big.txt", "abc123")
-            .await
-            .unwrap_err();
-        assert!(error.to_string().contains("too large"), "{error}");
-    }
-}
+mod file_text_tests;
 
 #[cfg(test)]
 fn test_client() -> Client {
     http_client(moatless_core::config::HttpConfig::default().github)
 }
+
+#[cfg(test)]
+mod write_retry_tests;
