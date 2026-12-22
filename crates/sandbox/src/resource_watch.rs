@@ -5,6 +5,7 @@
 //! restart note, so without this the agent reads only the symptom. Each notice
 //! also goes to the task feed as a `resource_pressure` event.
 
+use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -159,13 +160,20 @@ fn is_mount_point(path: &Path) -> bool {
 
 /// Bytes allocated under each of `roots`, staying on each root's filesystem as
 /// `du -sx` does. Stops early when `stop` is cancelled.
+///
+/// Each inode counts once, as in `du`: `/tmp` and the toolchain caches are
+/// subPath mounts of the volume at `/opt/moatless`, so its walk reaches them too.
 fn measure(roots: &[PathBuf], stop: &CancellationToken) -> u64 {
     let mut total = 0;
+    let mut seen = HashSet::new();
     for root in roots {
         let Ok(meta) = std::fs::symlink_metadata(root) else {
             continue;
         };
         let device = meta.dev();
+        if !seen.insert((device, meta.ino())) {
+            continue;
+        }
         let mut pending = vec![root.clone()];
         while let Some(dir) = pending.pop() {
             if stop.is_cancelled() {
@@ -177,6 +185,9 @@ fn measure(roots: &[PathBuf], stop: &CancellationToken) -> u64 {
             for entry in entries.flatten() {
                 let Ok(meta) = entry.metadata() else { continue };
                 if meta.dev() != device {
+                    continue;
+                }
+                if (meta.is_dir() || meta.nlink() > 1) && !seen.insert((device, meta.ino())) {
                     continue;
                 }
                 total += meta.blocks() * 512;
@@ -279,6 +290,23 @@ mod tests {
         std::fs::write(dir.path().join("target/big"), vec![1u8; 64 * 1024]).expect("write");
         let used = measure(&[dir.path().to_path_buf()], &CancellationToken::new());
         assert!(used >= 64 * 1024, "{used}");
+    }
+
+    #[test]
+    fn a_directory_or_file_reached_twice_counts_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let nested = root.join("tmp");
+        std::fs::create_dir(&nested).expect("mkdir");
+        std::fs::write(nested.join("big"), vec![1u8; 64 * 1024]).expect("write");
+        std::fs::hard_link(nested.join("big"), root.join("link")).expect("hard link");
+        let once = measure(std::slice::from_ref(&root), &CancellationToken::new());
+        assert!((64 * 1024..128 * 1024).contains(&once), "{once}");
+        assert_eq!(
+            measure(&[root.clone(), nested.clone()], &CancellationToken::new()),
+            once
+        );
+        assert_eq!(measure(&[nested, root], &CancellationToken::new()), once);
     }
 
     #[test]

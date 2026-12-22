@@ -38,9 +38,9 @@ nears `memory.max`.
 
 Before a full sandbox build and between commits, measure the workspace volume.
 Do not use `df`: the volume's limit (`SANDBOX_WORKSPACE_LIMIT`) is metered
-outside the pod, and `df` reports the node's device. Add up `du -sx` on each
-mount point the volume backs: `/opt/moatless`, `/tmp`, and `/opt/cargo/registry`
-plus `/opt/cargo/git` when the cargo cache is persisted. Overflow can evict the
+outside the pod, and `df` reports the node's device. Run `du -sx /opt/moatless`:
+`/tmp` and the persisted cargo cache are directories of that volume, so adding
+them counts their files twice. Overflow can evict the
 pod. `task rust:gc` reclaims incremental units while retaining dependency
 artifacts; `cargo clean` empties `target/`, which a Kubernetes sandbox then
 refills from the shared compile cache below. The cache and GC implementation

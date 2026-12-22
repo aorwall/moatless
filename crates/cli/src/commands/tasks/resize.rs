@@ -1,7 +1,8 @@
 //! `moat tasks resize` and `moat tasks resources`.
 
+use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 
 use moatless_api_client::WithRaw;
 use moatless_api_schemas::sandbox::{
@@ -256,7 +257,7 @@ fn print_live_use() {
     }
     let mounts = volume_mounts();
     if !mounts.is_empty() {
-        let used: u64 = mounts.iter().map(|m| disk_use(m)).sum();
+        let used = disk_use(&mounts);
         println!(
             "{:<10} workspace volume {} MiB used across {}",
             "",
@@ -298,26 +299,39 @@ fn dirs_home() -> PathBuf {
     std::env::home_dir().unwrap_or_else(|| PathBuf::from("/home/moatless"))
 }
 
-/// Bytes allocated under `root` on its own filesystem, as `du -sx` counts.
-fn disk_use(root: &Path) -> u64 {
-    let Ok(meta) = std::fs::symlink_metadata(root) else {
-        return 0;
-    };
-    let device = meta.dev();
+/// Bytes allocated under each of `roots` on its own filesystem, as `du -sx`
+/// counts.
+///
+/// Each inode counts once, as in `du`: `/tmp` and the toolchain caches are
+/// subPath mounts of the volume at `/opt/moatless`, so its walk reaches them too.
+fn disk_use(roots: &[PathBuf]) -> u64 {
     let mut total = 0;
-    let mut pending = vec![root.to_path_buf()];
-    while let Some(dir) = pending.pop() {
-        let Ok(entries) = std::fs::read_dir(&dir) else {
+    let mut seen = HashSet::new();
+    for root in roots {
+        let Ok(meta) = std::fs::symlink_metadata(root) else {
             continue;
         };
-        for entry in entries.flatten() {
-            let Ok(meta) = entry.metadata() else { continue };
-            if meta.dev() != device {
+        let device = meta.dev();
+        if !seen.insert((device, meta.ino())) {
+            continue;
+        }
+        let mut pending = vec![root.clone()];
+        while let Some(dir) = pending.pop() {
+            let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
-            }
-            total += meta.blocks() * 512;
-            if meta.is_dir() {
-                pending.push(entry.path());
+            };
+            for entry in entries.flatten() {
+                let Ok(meta) = entry.metadata() else { continue };
+                if meta.dev() != device {
+                    continue;
+                }
+                if (meta.is_dir() || meta.nlink() > 1) && !seen.insert((device, meta.ino())) {
+                    continue;
+                }
+                total += meta.blocks() * 512;
+                if meta.is_dir() {
+                    pending.push(entry.path());
+                }
             }
         }
     }
@@ -356,6 +370,20 @@ mod tests {
             rebuild_reason(&args(|a| a.cpu = Some("4".into())), &current),
             None
         );
+    }
+
+    #[test]
+    fn a_directory_or_file_reached_twice_counts_once() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let root = dir.path().to_path_buf();
+        let nested = root.join("tmp");
+        std::fs::create_dir(&nested).expect("mkdir");
+        std::fs::write(nested.join("big"), vec![1u8; 64 * 1024]).expect("write");
+        std::fs::hard_link(nested.join("big"), root.join("link")).expect("hard link");
+        let once = disk_use(std::slice::from_ref(&root));
+        assert!((64 * 1024..128 * 1024).contains(&once), "{once}");
+        assert_eq!(disk_use(&[root.clone(), nested.clone()]), once);
+        assert_eq!(disk_use(&[nested, root]), once);
     }
 
     #[test]

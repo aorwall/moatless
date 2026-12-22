@@ -392,10 +392,10 @@ fn build_resource_limits_note(memory: Option<u64>, workspace: Option<String>) ->
             "- Disk is capped at {limit} across the workspace volume, which \
              backs your working directory and `/tmp`, plus \
              `/opt/cargo/registry`, `/opt/cargo/git` and `~/.m2` \
-             when the toolchain caches are persisted — separate mount points \
-             charged to one limit, so \
-             `du -sx` stops at each boundary and you add the figures up \
-             (`/opt/cargo` is not one of them and measures nothing). \
+             when the toolchain caches are persisted. All of them are \
+             directories of the volume mounted at `/opt/moatless` (`/tmp` is \
+             `/opt/moatless/tmp`), so `du -sx /opt/moatless` measures the whole \
+             volume; adding `/tmp` or a cache to it counts those files twice. \
              `df` reports the node's filesystem and its free space \
              tells you nothing about this limit. Filling the volume either \
              gets the pod evicted mid-command and replaced, which looks like \
@@ -404,6 +404,13 @@ fn build_resource_limits_note(memory: Option<u64>, workspace: Option<String>) ->
              caches) when the measurement nears the cap."
         ));
     }
+    lines.push(
+        "- `/dev/shm` is a separate tmpfs, 64 MiB by default (`df -h /dev/shm` \
+         shows it). A program that needs more shared memory fails with `No space \
+         left on device` while the disk has room: for Postgres parallel queries \
+         and `VACUUM`, set `dynamic_shared_memory_type = mmap`."
+            .to_string(),
+    );
     Some(lines.join("\n"))
 }
 
@@ -1294,7 +1301,8 @@ mod tests {
         assert!(note.contains("/sys/fs/cgroup/memory.peak"), "{note}");
         assert!(note.contains("makes a kill likelier"), "{note}");
         assert!(note.contains("capped at 20Gi"), "{note}");
-        assert!(note.contains("du -sx"), "{note}");
+        assert!(note.contains("du -sx /opt/moatless"), "{note}");
+        assert!(note.contains("/dev/shm"), "{note}");
         assert!(note.contains("No space left on device"), "{note}");
     }
 
