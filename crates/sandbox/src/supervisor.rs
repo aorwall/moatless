@@ -43,6 +43,7 @@ const REGISTRANTS: &[&str] = &[
     "memory-watch",
     "preview-proxy",
     "resource-watch",
+    "shared-browser-socket",
     "shutdown-driver",
     "transcript-sync",
     "workspace-sync",

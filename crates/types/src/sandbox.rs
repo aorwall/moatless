@@ -584,6 +584,12 @@ pub const SANDBOX_DIND_PORT: u16 = 2375;
 /// proxy's listener are two ends of one wire set by different processes, so
 /// a per-sandbox value could drift undetected.
 pub const SANDBOX_PREVIEW_PROXY_PORT: u16 = 8003;
+/// The loopback port the shared browser's debugging protocol answers on, which
+/// gives whoever reaches it full control of the agent's pages.
+///
+/// Reserved because the preview proxy rewrites `Host` and `Origin` to
+/// `localhost`, the two headers Chromium checks before it lets a caller in.
+pub const SANDBOX_BROWSER_DEBUG_PORT: u16 = 29222;
 
 /// Prefix the pod's preview proxy puts on the name of every cookie a previewed
 /// server sets. A cookie without it is not the server's, so the preview edge
@@ -606,4 +612,5 @@ pub fn is_reserved_sandbox_port(port: u16, grpc_port: u16) -> bool {
         || port == grpc_port
         || port == SANDBOX_DIND_PORT
         || port == SANDBOX_PREVIEW_PROXY_PORT
+        || port == SANDBOX_BROWSER_DEBUG_PORT
 }

@@ -155,6 +155,7 @@ fn test_config() -> Config {
         grpc_key: None,
         agent_config: moatless_sandbox::config::AgentConfig::default(),
         claude_cli_path: "/usr/bin/claude".to_string(),
+        shared_browser_bin: None,
         codex_cli_path: "/usr/bin/codex".to_string(),
         claude_config_dir: "/tmp/test-claude-config".to_string(),
         continues_last_session: true,

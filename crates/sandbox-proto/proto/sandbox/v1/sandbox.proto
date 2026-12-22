@@ -724,6 +724,18 @@ service SandboxService {
   rpc TerminalRestart(TerminalRestartRequest) returns (TerminalSessionSnapshot);
   rpc TerminalClose(TerminalCloseRequest) returns (TerminalCloseResponse);
 
+  // Watching the browser the agent's `playwright-cli` drives. Both are
+  // server-streaming and neither carries input: a viewer's message has no way
+  // from here into the page.
+  //
+  // The open tabs now, then again on every change. Stays open, with no tabs,
+  // while no browser runs.
+  rpc WatchBrowserTabs(WatchBrowserTabsRequest) returns (stream BrowserTabList);
+  // The tab's picture, newest frame first in line: one a slow caller did not
+  // take in time is replaced, never queued. Ends when the tab closes; NOT_FOUND
+  // when it is not open.
+  rpc AttachBrowserTab(AttachBrowserTabRequest) returns (stream BrowserFrame);
+
   // Long-running commands the agent registers through `moat cmd`. The sandbox
   // owns the child process, so it reaps it (no zombies), enforces the
   // per-command deadline, and is the only source of `busy_processes`.
@@ -737,6 +749,33 @@ service SandboxService {
   // does, because nothing it says afterwards survives.
   rpc RecordWakeNote(RecordWakeNoteRequest) returns (RecordWakeNoteResponse);
   rpc CancelWakeNote(CancelWakeNoteRequest) returns (CancelWakeNoteResponse);
+}
+
+message WatchBrowserTabsRequest {
+  string task_id = 1;
+}
+
+message BrowserTabList {
+  repeated BrowserTab tabs = 1;
+}
+
+message BrowserTab {
+  // Chromium's target id: unique for the life of the tab, never reused.
+  string tab_id = 1;
+  string url = 2;
+  string title = 3;
+}
+
+message AttachBrowserTabRequest {
+  string task_id = 1;
+  string tab_id = 2;
+}
+
+message BrowserFrame {
+  bytes jpeg = 1;
+  // The page's viewport in CSS pixels, which the JPEG may be scaled down from.
+  uint32 viewport_width = 2;
+  uint32 viewport_height = 3;
 }
 
 // Lifecycle of a registered command.

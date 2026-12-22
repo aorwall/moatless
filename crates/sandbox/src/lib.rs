@@ -15,6 +15,7 @@
 
 pub mod agent;
 pub mod backend_client;
+mod browser;
 mod code_intel;
 mod command_redact;
 pub mod commands;

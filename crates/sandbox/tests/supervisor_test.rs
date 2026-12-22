@@ -538,6 +538,7 @@ fn test_config(dir: &std::path::Path) -> Config {
         grpc_key: None,
         agent_config: moatless_sandbox::config::AgentConfig::default(),
         claude_cli_path: path("bin/claude"),
+        shared_browser_bin: None,
         codex_cli_path: path("bin/codex"),
         claude_config_dir: path("claude-config"),
         continues_last_session: true,

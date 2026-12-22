@@ -108,6 +108,7 @@ mod tests {
             repo_dir: "/tmp/workspace".to_string(),
             backend_grpc_url: "http://localhost:50051".to_string(),
             claude_cli_path: "/usr/bin/claude".to_string(),
+            shared_browser_bin: None,
             codex_cli_path: "/usr/bin/codex".to_string(),
             codex_home_dir,
             ..minimal_config()
