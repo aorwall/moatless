@@ -223,7 +223,7 @@ impl TaskReaper {
         );
         metrics::describe_counter!(
             "inbox_stranded_rewakes_total",
-            "Open tasks re-woken because a pending message had no turn to take it"
+            "Open tasks re-woken because a pending message had no turn, or a stop cut a turn off"
         );
         metrics::describe_gauge!(
             UNRESPONSIVE_TURNS,

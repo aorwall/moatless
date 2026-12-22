@@ -944,6 +944,7 @@ of its own.
 |---|---|---|
 | A silent turn is only reported, never resumed | `crates/server/src/reaper_silent.rs::report_silent_turns` logs; a person restarts the sandbox | When Moatless Agent Turn Silent fires more than a few times a week. Interrupt the turn past a second, longer threshold so recovery resumes it |
 | A new reaper leader forgets parked turns | `crates/server/src/reaper_silent.rs::report_silent_turns` keeps when each agent was last seen `waiting` in `TaskReaper::last_parked`, in memory; a leader change between a question and its answer can log the resumed turn silent once | When Moatless Agent Turn Silent fires for an answered question after a backend rollout or leader change. Persist the parked time, or read the answer's `task_inbox.delivered_at` |
+| The re-wake of a turn a stop cut off has not run against a real pod | `crates/tasks/src/inbox/dao.rs::stranded` lists the turn and `crates/server/src/reaper_stranded.rs::rewake_stranded_inboxes` wakes its Task; DB tests cover the listing, none the new pod's replay | When `inbox_stranded_rewakes_total` rises for a Task whose turn then stays `interrupted`, or the recovery path in `crates/sandbox/src/agent/restart.rs` changes. Stop a sandbox as its turn starts and check that the turn resumes |
 
 ## Tool call outputs
 

@@ -4,6 +4,7 @@ use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
 
 use moatless_core::db::DbPool;
+use moatless_types::sandbox::SandboxDesiredState;
 use moatless_types::task::{TaskStatus, TurnStatus};
 
 use super::models::{DeliveryOptions, InboxItem, InboxRow, NewInboxItem, RunStamp};
@@ -459,25 +460,23 @@ pub(crate) async fn clear_settled_pending_work(
     .map(|_| ())
 }
 
-/// Every open Task whose oldest pending item predates `cutoff` with no turn
-/// open to take it, oldest first, with that item's `created_at`.
-///
-/// Leaves out what is deliberately left waiting: a Sandbox a person stopped,
-/// one stopped for crashing or cleanup, a removed one, and an `error` Task,
-/// which a failed create leaves holding its first message.
+/// Every open Task waiting since before `cutoff`, longest first, with since
+/// when: on a pending item no open turn will take, or on a newest turn that an
+/// idle or system stop cut off. Leaves out a removed Sandbox and one stopped by
+/// a person, a crash or cleanup.
 pub(crate) async fn stranded(
     pool: &DbPool,
     cutoff: chrono::DateTime<chrono::Utc>,
 ) -> Result<Vec<(String, chrono::DateTime<chrono::Utc>)>, sqlx::Error> {
     sqlx::query_as(
-        r#"SELECT t.task_id, MIN(i.created_at) AS oldest_pending_at
+        r#"SELECT t.task_id, MIN(i.created_at) AS waiting_since
              FROM task_inbox i
              JOIN tasks t ON t.task_id = i.task_id
              JOIN sandboxes s ON s.sandbox_id = t.sandbox_id
             WHERE i.status = 'pending'
               AND t.status = $2
-              AND (s.desired_state = 'running'
-                   OR (s.desired_state = 'stopped'
+              AND (s.desired_state = $5
+                   OR (s.desired_state = $6
                        AND COALESCE(s.stop_reason, 'system') IN ('idle_reaper', 'system')))
               AND NOT EXISTS (
                   SELECT 1 FROM task_turns tt
@@ -485,11 +484,33 @@ pub(crate) async fn stranded(
               )
             GROUP BY t.task_id
            HAVING MIN(i.created_at) < $1
-            ORDER BY oldest_pending_at"#,
+           UNION ALL
+           SELECT t.task_id, tt.interrupted_at
+             FROM sandboxes s
+             JOIN tasks t ON t.sandbox_id = s.sandbox_id
+             JOIN task_turns tt ON tt.task_id = t.task_id
+            WHERE s.desired_state = $6
+              AND COALESCE(s.stop_reason, 'system') IN ('idle_reaper', 'system')
+              AND t.status = $2
+              AND tt.status = $4
+              AND tt.interrupted_at < $1
+              -- Cut off by this stop: a turn an earlier pod left behind had its
+              -- recovery, and waking for it again would repeat every idle stop.
+              AND tt.interrupted_at >= s.desired_state_updated_at
+              -- Bounds the wakes a rollout sets off for turns lost long ago.
+              AND tt.interrupted_at > $1 - INTERVAL '1 day'
+              AND NOT EXISTS (
+                  SELECT 1 FROM task_turns later
+                   WHERE later.task_id = tt.task_id AND later.turn_number > tt.turn_number
+              )
+            ORDER BY waiting_since"#,
     )
     .bind(cutoff)
     .bind(TaskStatus::Open.as_str())
     .bind(&TurnStatus::OPEN_WIRE[..])
+    .bind(TurnStatus::Interrupted.as_str())
+    .bind(SandboxDesiredState::Running.as_str())
+    .bind(SandboxDesiredState::Stopped.as_str())
     .fetch_all(pool)
     .await
 }
