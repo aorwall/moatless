@@ -23,6 +23,7 @@ use crate::agent::catalog;
 use crate::credential_sync::CredentialSync;
 use crate::message::send::MessageSendService;
 use crate::task_turn::operations::TaskTurns;
+use crate::turn_output::schema::check_ask;
 use moatless_core::config::Config;
 use moatless_core::events::EventPublisher;
 use moatless_ports::identity::{SecretCatalog, UserResolver};
@@ -56,6 +57,9 @@ pub struct CreateTask {
     pub run_as_user_id: Option<String>,
     pub headless: bool,
     pub skills: Vec<String>,
+    /// The JSON Schema the first turn's result must fit; see
+    /// [`crate::turn_output`].
+    pub output_schema: Option<serde_json::Value>,
     pub agent_properties: AgentProperties,
 }
 
@@ -111,6 +115,7 @@ impl CreateTask {
             run_as_user_id: req.run_as_user_id,
             headless: req.headless.unwrap_or(false),
             skills: req.skills,
+            output_schema: req.output_schema,
             agent_properties: req.agent_properties,
         })
     }
@@ -186,6 +191,7 @@ where
                         false,
                         None,
                         None,
+                        fm.output_schema,
                     )
                     .await
                     .map(|_| ())
@@ -602,6 +608,15 @@ pub async fn normalize(
     let agent_profile = req.agent_profile;
     catalog::validate_agent_model(agent_profile, req.model.as_deref())
         .map_err(TaskError::BadRequest)?;
+    if let Some(schema) = &req.output_schema {
+        if req.message.is_none() && req.skills.is_empty() {
+            return Err(TaskError::BadRequest(
+                "outputSchema needs a message: the first turn is the one asked".to_string(),
+            ));
+        }
+        check_ask(schema, req.message.as_deref().unwrap_or_default())
+            .map_err(|e| TaskError::BadRequest(e.to_string()))?;
+    }
 
     let access_parent = access_parent(
         tasks,
@@ -762,6 +777,7 @@ pub async fn normalize(
                 message_uuid: first_message_uuid,
                 skills: req.skills.clone(),
                 source_task_id: req.parent_task_id.clone(),
+                output_schema: req.output_schema.clone(),
             })
         } else {
             None
@@ -1405,45 +1421,19 @@ mod tests {
             run_as_user_id: None,
             headless: None,
             skills: Vec::new(),
+            output_schema: None,
             agent_properties: Default::default(),
         }
     }
 
     /// A private parent owned by `owner`, running as `run_as`.
     fn parent_task(workspace_id: Option<&'static str>, owner: &str, run_as: Option<&str>) -> Task {
-        let now = chrono::Utc::now();
         Task {
-            task_id: "task-parent".to_string(),
-            short_id: None,
-            created_at: now,
-            last_message_at: now,
-            agent_profile: AgentProfile::ClaudeCode,
             repository_id: Some("repo-1".to_string()),
             workspace_id: workspace_id.map(str::to_string),
-            sandbox_id: None,
-            checkout_mode: None,
-            status: TaskStatus::Open,
-            total_cost_usd: 0.0,
-            template_id: None,
-            name: None,
-            description: None,
-            branch: None,
-            model: None,
-            created_by: Some(owner.to_string()),
-            reporter_user_id: None,
             visibility: Visibility::Private,
-            owner_user_id: Some(owner.to_string()),
             run_as_user_id: run_as.map(str::to_string),
-            updated_at: None,
-            append_system_prompt: None,
-            headless: false,
-            ttl_minutes: 15,
-            close_after_settled_days: 7,
-            settle_after_hours: None,
-            loop_id: None,
-            memory_preload: Vec::new(),
-            agent_properties: Default::default(),
-            skills: Vec::new(),
+            ..crate::task::test_support::make_task_row("task-parent", owner)
         }
     }
 

@@ -133,6 +133,11 @@ pub struct LoopFrontmatter {
     /// buffering off.
     #[serde(default)]
     pub message_buffer_seconds: Option<i32>,
+    /// A JSON Schema, written as YAML, that every turn this Loop starts must
+    /// return a checked value for
+    /// ([`moatless_types::loops::SubscriptionMatch::output_schema`]).
+    #[serde(default)]
+    pub output_schema: Option<serde_json::Value>,
     /// The Task Room every task this Loop spawns gets
     /// ([`moatless_types::loops::RoomSpec`]).
     #[serde(default)]

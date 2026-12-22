@@ -55,6 +55,7 @@ use crate::task_turn::dao::{PgTaskTurnDao, TaskTurnDao};
 use crate::task_turn::operations::TaskTurns;
 use crate::trajectory::dao::PgTrajectoryDao;
 use crate::trajectory::operations::Trajectories;
+use crate::turn_output::service::TurnOutputs;
 
 /// Every store the tasks band owns, built once over one pool.
 ///
@@ -274,6 +275,11 @@ impl TaskGraph {
     /// Per-model token and cost totals over the Turns a viewer may read.
     pub fn turn_usage(&self) -> Arc<crate::task_turn::usage::TurnUsage> {
         Arc::new(crate::task_turn::usage::TurnUsage::new(self.db.clone()))
+    }
+
+    /// The results Turns were asked for with an output schema.
+    pub fn turn_outputs(&self) -> Arc<TurnOutputs> {
+        Arc::new(TurnOutputs::new(self.db.clone(), self.tasks()))
     }
 
     /// The Codex refresh over a pure credential service.

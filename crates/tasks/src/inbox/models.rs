@@ -112,6 +112,10 @@ pub struct DeliveryOptions {
     /// steering into it. A pod that does not ask to hold these steers them.
     #[serde(skip_serializing_if = "std::ops::Not::not")]
     pub queue: bool,
+    /// The JSON Schema this item's turn must return a value for. The item is
+    /// sent with `queue` and delivered alone, so the schema binds one turn.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output_schema: Option<serde_json::Value>,
     /// This item is the notice that a child Task's run ended, sent to its
     /// parent; T3 shows it as a notification rather than a message.
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -151,6 +155,7 @@ impl Default for DeliveryOptions {
             skills: Vec::new(),
             resume: true,
             start_fresh: false,
+            output_schema: None,
             contexts: Vec::new(),
             tool_response: None,
             agent_fallback: false,

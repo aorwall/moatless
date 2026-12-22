@@ -74,6 +74,7 @@ pub async fn send_message(
             message_uuid: None,
             tool_response,
             queue: req.queue,
+            output_schema: None,
         },
     )
     .await?;

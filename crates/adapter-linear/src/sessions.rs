@@ -238,9 +238,8 @@ pub(super) async fn handle_session_prompted(
         warn!(session_id, error = %e, "Failed to emit Linear prompted heartbeat");
     }
 
-    let rule = super::subject::rule_for_binding(loops, &bindings[0]).await?;
-
     for binding in bindings {
+        let rule = super::subject::rule_for_binding(loops, &binding).await?;
         // Re-open the Linear turn gate for this follow-up prompt so the
         // next agent run's events flow through to Linear's UI.
         linear_active_turns.open(&binding.task_id);
@@ -263,6 +262,7 @@ pub(super) async fn handle_session_prompted(
                 },
                 sent_by: None,
                 skills: Vec::new(),
+                output_schema: rule.as_ref().and_then(|r| r.output_schema.clone()),
             })
             .await
         {
@@ -556,6 +556,7 @@ async fn provision_session_task(
             },
             sent_by: session.creator.as_ref().map(|c| c.id.clone()),
             skills: Vec::new(),
+            output_schema: rule.output_schema.clone(),
         })
         .await
     {

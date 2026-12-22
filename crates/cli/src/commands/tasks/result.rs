@@ -1,14 +1,16 @@
-//! `moat tasks status --result`: where a task's work stands, and what it last
-//! said.
+//! `moat tasks status --result`: where a task's work stands, what it last said
+//! and the result it returned as data, which `moat tasks submit-output` stores.
 
 use serde::Serialize;
 
 use crate::client::{ClientError, MoatClient};
+use crate::commands::input::read_text_or_stdin;
 use crate::output;
+use moatless_api_client::ApiError;
 use moatless_api_schemas::enums::{MessageRole, TaskStatus};
 use moatless_api_schemas::message::UiMessage;
 use moatless_api_schemas::sandbox::{AgentStatus, LiveStatus};
-use moatless_api_schemas::task::ListTasksQuery;
+use moatless_api_schemas::task::{ListTasksQuery, TurnOutput, TurnOutputStatus};
 
 /// How many of the newest Messages are searched for the latest result.
 const RESULT_SEARCH_WINDOW: i32 = 50;
@@ -54,6 +56,8 @@ struct TaskResult {
     /// Children whose agent is mid-turn or parked.
     active_child_ids: Vec<String>,
     latest_result: Option<LatestResult>,
+    /// The newest result asked for with an output schema; `null` when none was.
+    output: Option<TurnOutput>,
 }
 
 #[derive(Debug, Serialize)]
@@ -143,12 +147,20 @@ pub(super) async fn show_result(
     let messages = api
         .get_messages_page(task_id, true, Some(RESULT_SEARCH_WINDOW), None)
         .await?;
+    let output = match api.turn_output(task_id).await {
+        Ok(output) => output,
+        // A backend older than this CLI has no such route; the task was read
+        // above, so 404 cannot mean it is missing.
+        Err(ApiError::Api { status: 404, .. }) => None,
+        Err(e) => return Err(e.into()),
+    };
     let result = TaskResult {
         task_id: task_id.to_string(),
         work_state: work_state(task.status, &live, !active_child_ids.is_empty()),
         agent_status: live.agent_status,
         latest_result: latest_result(&messages.messages),
         active_child_ids,
+        output,
     };
 
     if json {
@@ -175,6 +187,48 @@ pub(super) async fn show_result(
         }
         None => println!("\nNo result yet."),
     }
+    if let Some(output) = &result.output {
+        println!("\n{}", format_output(output));
+    }
+    Ok(())
+}
+
+fn format_output(output: &TurnOutput) -> String {
+    let turn = output
+        .turn_number
+        .map_or_else(String::new, |t| format!(" (turn {t})"));
+    let refusal = output
+        .refusal
+        .as_deref()
+        .map_or_else(String::new, |r| format!("\nLast submission refused: {r}"));
+    match output.status {
+        TurnOutputStatus::Submitted => {
+            let value = output.value.clone().unwrap_or_default();
+            format!("Output{turn}:\n{value:#}{refusal}")
+        }
+        TurnOutputStatus::Pending => format!("Output{turn}: not submitted yet{refusal}"),
+        TurnOutputStatus::Missing => {
+            format!("Output{turn}: missing, the turn ended without submitting it{refusal}")
+        }
+    }
+}
+
+pub(super) async fn submit_output(
+    client: &MoatClient,
+    task_id: &str,
+    file: Option<&str>,
+    json: bool,
+) -> Result<(), ClientError> {
+    let text = match file {
+        Some(path) => std::fs::read_to_string(path)
+            .map_err(|e| ClientError::Other(format!("cannot read {path}: {e}")))?,
+        None => read_text_or_stdin(None, "pass --file <path>")
+            .map_err(|e| ClientError::Other(e.to_string()))?,
+    };
+    let value: serde_json::Value = serde_json::from_str(&text)
+        .map_err(|e| ClientError::Other(format!("the result is not valid JSON: {e}")))?;
+    let stored = client.api().submit_turn_output(task_id, &value).await?;
+    output::emit(json, &stored, || println!("Result submitted."));
     Ok(())
 }
 
@@ -190,6 +244,20 @@ mod tests {
             sandbox_error: None,
             commands: Vec::new(),
         }
+    }
+
+    #[test]
+    fn a_missing_output_says_why_the_last_submission_was_refused() {
+        let missing = TurnOutput {
+            turn_number: Some(2),
+            status: TurnOutputStatus::Missing,
+            value: None,
+            submitted_at: None,
+            refusal: Some("- /verdict: wrong".to_string()),
+        };
+        let shown = format_output(&missing);
+        assert!(shown.starts_with("Output (turn 2): missing"), "{shown}");
+        assert!(shown.ends_with("refused: - /verdict: wrong"), "{shown}");
     }
 
     #[test]

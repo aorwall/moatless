@@ -16,6 +16,7 @@ use tower::ServiceExt;
 
 use moatless_backend::state::AppState;
 use moatless_loops::loops::test_support::activate_loop;
+use moatless_tasks::message::test_support::acknowledge_messages;
 use moatless_types::user::UserRole;
 
 use common::{FIXTURE_WORKSPACE, USER_1, USER_2, body_json, make_repository_row};
@@ -169,6 +170,69 @@ async fn a_run_opens_a_loop_task_whose_loop_memory_is_the_loops(pool: PgPool) {
         listed["items"][0]["expiresAt"].is_string(),
         "a listing carries the expiry: {listed}"
     );
+}
+
+#[sqlx::test]
+async fn a_loops_turn_returns_a_value_checked_against_the_loops_schema(pool: PgPool) {
+    let state = seeded(&pool, "schedule").await;
+    sqlx::query(
+        "UPDATE loop_configs SET output_schema = \
+         '{\"properties\": {\"verdict\": {\"enum\": [\"pass\", \"fail\"]}}, \"required\": [\"verdict\"]}'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(activate_loop(&state.loops, LOOP, USER_1).await.unwrap());
+    let (status, fired) = run(&state, UserRole::Admin, serde_json::json!({})).await;
+    assert_eq!(status, StatusCode::OK, "{fired}");
+    let task_id = fired["taskId"].as_str().expect("a task id").to_string();
+
+    let message: String = sqlx::query_scalar("SELECT id::text FROM task_inbox WHERE task_id = $1")
+        .bind(&task_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO task_turns (task_id, turn_number, status) VALUES ($1, 1, 'active')")
+        .bind(&task_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    acknowledge_messages(&pool, &task_id, &[message], "sess-1", 1)
+        .await
+        .unwrap();
+
+    let output = async |method: &str, body: serde_json::Value| {
+        send(
+            &state,
+            moatless_tasks::turn_output::routes::turn_output_router::<AppState>,
+            request(
+                method,
+                &format!("/api/v1/tasks/{task_id}/output"),
+                USER_1,
+                UserRole::User,
+                body,
+            ),
+        )
+        .await
+    };
+    let (status, refused) = output(
+        "POST",
+        serde_json::json!({ "value": { "verdict": "maybe" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::BAD_REQUEST, "{refused}");
+    let (_, read) = output("GET", serde_json::json!({})).await;
+    assert_eq!(read["status"], "pending", "{read}");
+
+    let (status, stored) = output(
+        "POST",
+        serde_json::json!({ "value": { "verdict": "pass" } }),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{stored}");
+    let (_, read) = output("GET", serde_json::json!({})).await;
+    assert_eq!(read["status"], "submitted", "{read}");
+    assert_eq!(read["value"], serde_json::json!({ "verdict": "pass" }));
 }
 
 #[sqlx::test]

@@ -42,6 +42,8 @@ pub struct UserMessage {
     pub tool_response: Option<ToolResponse>,
     /// Wait for the active turn to end rather than steering into it.
     pub queue: bool,
+    /// See [`crate::inbox::DeliveryOptions::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
 }
 
 /// A response to an `AskUserQuestion` / `ExitPlanMode` tool call.
@@ -149,6 +151,7 @@ pub async fn send_user_message(
                     message.queue,
                     None,
                     None,
+                    message.output_schema,
                 )
                 .await?
         }

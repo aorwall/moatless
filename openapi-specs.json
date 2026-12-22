@@ -8350,6 +8350,125 @@
         }
       }
     },
+    "/api/v1/tasks/{task_id}/output": {
+      "get": {
+        "tags": [
+          "turn-output"
+        ],
+        "summary": "Where the newest result asked of a Task stands; `null` when none was asked.",
+        "operationId": "get_turn_output",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The newest asked result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "oneOf": [
+                    {
+                      "type": "null"
+                    },
+                    {
+                      "$ref": "#/components/schemas/TurnOutput"
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "tags": [
+          "turn-output"
+        ],
+        "summary": "Submit the result a Turn was asked for. The value is checked against that\nTurn's output schema; a refusal names each place that does not fit.",
+        "operationId": "submit_turn_output",
+        "parameters": [
+          {
+            "name": "task_id",
+            "in": "path",
+            "description": "Task identifier",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitTurnOutputRequest"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "description": "Result stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TurnOutput"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The value does not fit the schema",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Task not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "No turn is waiting for a result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorBody"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/tasks/{task_id}/reopen": {
       "post": {
         "tags": [
@@ -11365,6 +11484,13 @@
               "null"
             ]
           },
+          "outputSchema": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "A JSON Schema the first turn's result must fit; needs `message`. The\nagent submits the value, and the backend checks it."
+          },
           "parentTaskId": {
             "type": [
               "string",
@@ -13427,6 +13553,13 @@
               "string",
               "null"
             ]
+          },
+          "outputSchema": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The JSON Schema each turn this Loop starts returns a checked value for."
           },
           "prompt": {
             "type": [
@@ -17390,6 +17523,18 @@
           }
         }
       },
+      "SubmitTurnOutputRequest": {
+        "type": "object",
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "description": "The result, checked against the output schema of the Turn asked for it.\nAny JSON value, `null` included."
+          }
+        }
+      },
       "Subscription": {
         "type": "object",
         "required": [
@@ -18250,6 +18395,56 @@
           "error",
           "stopped",
           "turn_interrupted"
+        ]
+      },
+      "TurnOutput": {
+        "type": "object",
+        "description": "The newest result a Task was asked for with an output schema.",
+        "required": [
+          "status"
+        ],
+        "properties": {
+          "refusal": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Why the newest submission was refused, until one is accepted."
+          },
+          "status": {
+            "$ref": "#/components/schemas/TurnOutputStatus"
+          },
+          "submittedAt": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "turnNumber": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int32",
+            "description": "The Turn asked for it; absent while the message asking waits."
+          },
+          "value": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "description": "The checked value. Read `status` first: `null` is a legal value."
+          }
+        }
+      },
+      "TurnOutputStatus": {
+        "type": "string",
+        "description": "Where a result asked of a Turn stands.",
+        "enum": [
+          "pending",
+          "submitted",
+          "missing"
         ]
       },
       "UiContentBlock": {
@@ -19530,6 +19725,10 @@
     {
       "name": "feedback",
       "description": "Qualitative feedback on agent runs"
+    },
+    {
+      "name": "turn-output",
+      "description": "The checked result a turn returns as data"
     },
     {
       "name": "artifacts",

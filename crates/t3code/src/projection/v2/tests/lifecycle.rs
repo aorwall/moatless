@@ -13,6 +13,9 @@ fn ended(turn_number: i32, status: &str) -> TurnOutcome {
         error: None,
         reason: None,
         resets_at: None,
+        output_schema: None,
+        output: None,
+        output_submitted_at: None,
     }
 }
 

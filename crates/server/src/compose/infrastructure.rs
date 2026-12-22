@@ -152,6 +152,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     use moatless_tasks::tag::routes::TagApiDoc;
     use moatless_tasks::task::routes::TaskApiDoc;
     use moatless_tasks::task_event::routes::TaskEventApiDoc;
+    use moatless_tasks::turn_output::routes::TurnOutputApiDoc;
     use moatless_workspaces::plugin::routes::PluginApiDoc;
     use moatless_workspaces::repository::routes::RepositoryApiDoc;
     use moatless_workspaces::workspace::routes::WorkspaceApiDoc;
@@ -202,6 +203,7 @@ pub fn build_merged_openapi() -> utoipa::openapi::OpenApi {
     merged.merge(TaskApiDoc::openapi());
     merged.merge(MessageApiDoc::openapi());
     merged.merge(FeedbackApiDoc::openapi());
+    merged.merge(TurnOutputApiDoc::openapi());
     merged.merge(ArtifactApiDoc::openapi());
     merged.merge(MemoryApiDoc::openapi());
     merged.merge(CollectionApiDoc::openapi());

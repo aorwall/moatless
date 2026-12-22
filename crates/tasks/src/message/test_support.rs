@@ -206,6 +206,7 @@ fn inbox_item(
             skills: msg.skills.clone(),
             resume: msg.resume,
             start_fresh: msg.start_fresh,
+            output_schema: msg.output_schema.clone(),
             contexts: contexts
                 .iter()
                 .map(|c| InboxContext {
@@ -547,6 +548,7 @@ pub fn make_message_row(task_id: &str, uuid: &str) -> TaskMessage {
         external_sender_id: None,
         source_task_id: None,
         start_fresh: false,
+        output_schema: None,
     }
 }
 

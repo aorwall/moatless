@@ -144,6 +144,7 @@ impl FiringPorts {
                 },
                 sent_by: None,
                 skills: config.skills.clone(),
+                output_schema: route.output_schema.clone(),
             })
             .await?;
 

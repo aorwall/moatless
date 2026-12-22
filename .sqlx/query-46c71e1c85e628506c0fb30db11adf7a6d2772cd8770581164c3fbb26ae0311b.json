@@ -1,0 +1,28 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT turn_number FROM task_turns\n            WHERE task_id = $1 AND output_schema IS NOT NULL\n            ORDER BY turn_number DESC LIMIT 1\n            FOR UPDATE",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "turn_number",
+        "type_info": "Int4",
+        "origin": {
+          "Table": {
+            "table": "task_turns",
+            "name": "turn_number"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": [
+      false
+    ]
+  },
+  "hash": "46c71e1c85e628506c0fb30db11adf7a6d2772cd8770581164c3fbb26ae0311b"
+}

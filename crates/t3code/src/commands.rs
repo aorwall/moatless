@@ -335,6 +335,10 @@ async fn turn_start(
     let attachments = attachments(message)?;
     let queue = command.get("dispatchMode").and_then(Value::as_str) == Some("queue");
     let start_fresh = command.get("freshContext").and_then(Value::as_bool) == Some(true);
+    let output_schema = command
+        .get("outputSchema")
+        .filter(|schema| !schema.is_null())
+        .cloned();
 
     let bootstrap = command.get("bootstrap").and_then(|b| b.get("createThread"));
 
@@ -379,6 +383,7 @@ async fn turn_start(
                         queue,
                         // A new Task's first turn has no session to leave.
                         start_fresh: false,
+                        output_schema,
                     }),
                     provision: false,
                     runtime_mode,
@@ -418,6 +423,7 @@ async fn turn_start(
                 skills,
                 queue,
                 start_fresh,
+                output_schema,
             },
         )
         .await
@@ -834,6 +840,7 @@ async fn regenerate_title(
                 skills: Vec::new(),
                 queue: true,
                 start_fresh: false,
+                output_schema: None,
             },
         )
         .await

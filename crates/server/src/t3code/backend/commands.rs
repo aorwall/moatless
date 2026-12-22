@@ -235,6 +235,7 @@ impl AppStateCommands {
             description: None,
             branch: None,
             message: Some(approving.first_message.clone()),
+            output_schema: None,
             agent_mode: None,
             effort: None,
             contexts: vec![],
@@ -350,6 +351,7 @@ impl ThreadCommandSink for AppStateCommands {
                 file_ids,
                 skills: turn.skills,
                 queue: turn.queue,
+                output_schema: turn.output_schema,
                 ..Default::default()
             },
         )
@@ -391,6 +393,10 @@ impl ThreadCommandSink for AppStateCommands {
             description: None,
             branch: thread.branch,
             message: thread.first_message.as_ref().map(|m| m.text.clone()),
+            output_schema: thread
+                .first_message
+                .as_ref()
+                .and_then(|m| m.output_schema.clone()),
             model: thread.model,
             agent_mode: thread
                 .first_message

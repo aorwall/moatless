@@ -209,6 +209,15 @@ _Avoid_: agent run (a legacy name for a running Task)
 One user-message-and-agent-response cycle within a Task — the authoritative,
 persisted lifecycle unit (`task_turns`). A Task has many Turns.
 
+**Turn output**:
+The value a Turn returns as data, checked by the backend against the
+**output schema** (a JSON Schema) its opening Message carries
+(`crates/tasks/src/turn_output/`). A Loop, `moat tasks create` or T3's
+`outputSchema` asks for one. A Turn that ends without it stays `completed`, and
+its output is `missing`.
+_Avoid_: structured output (a harness's own flag, which Moatless does not use),
+result (the agent's last message)
+
 **Run**:
 The in-container harness name for a single Turn: the agent invocation the actor
 mints a `run_id` for on each idle→running transition. One Run = one Turn — `Turn`
@@ -561,8 +570,9 @@ for this — an event *triggers* the Loop; there is no "trigger" noun.
 
 **Loop failure streak**:
 A Loop Task's failures since its last completed turn, in `loop_task_failures`.
-A failure is a turn ending in error, or a stranded-inbox re-wake: a message
-nothing ran a turn for, or a turn a stop cut off that nothing resumed. Exported
+A failure is a turn ending in error or without its **Turn output**, or a
+stranded-inbox re-wake: a message nothing ran a turn for, or a turn a stop cut
+off that nothing resumed. Exported
 as gauges for the chart's `LoopTaskFailing` alert
 (`crates/server/src/loop_failures.rs`).
 _Avoid_: circuit breaker (the sandbox's own refusal after failed sends)

@@ -793,6 +793,7 @@ mod tests {
             external_sender_id: None,
             source_task_id: None,
             start_fresh: false,
+            output_schema: None,
             sent_by: None,
             external_event_id: None,
             external_adapter: None,

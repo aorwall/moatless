@@ -168,6 +168,7 @@ impl AppState {
         // it; the relay `app.rs` spawns is composed from the same handle.
         let event_ingress = task_graph.event_ingress(events.clone());
         let task_accesses = task_graph.task_accesses();
+        let turn_outputs = task_graph.turn_outputs();
 
         // The tasks band assembles its own workflow services over the stores it
         // owns; this process supplies the foreign ports they read.
@@ -437,6 +438,7 @@ impl AppState {
         Self {
             adapter_commands,
             secret_requests,
+            turn_outputs,
             task_requests,
             actions,
             slack_answers,

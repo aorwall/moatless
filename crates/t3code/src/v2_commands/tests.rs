@@ -86,6 +86,20 @@ fn message_dispatch_carries_fresh_context_onto_the_turn_start() {
 }
 
 #[test]
+fn message_dispatch_carries_its_output_schema_onto_the_turn_start() {
+    let schema = json!({ "type": "object" });
+    let asking = v1(json!({
+        "type": "message.dispatch",
+        "threadId": "task-1",
+        "messageId": "m1",
+        "text": "check it",
+        "outputSchema": schema,
+        "dispatchMode": { "type": "start_immediately" }
+    }));
+    assert_eq!(asking["outputSchema"], schema);
+}
+
+#[test]
 fn message_dispatch_refuses_a_deferred_start() {
     let refused = refusal(json!({
         "type": "message.dispatch",

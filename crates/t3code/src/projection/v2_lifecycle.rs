@@ -113,7 +113,8 @@ fn failure(outcome: &TurnOutcome) -> Value {
 }
 
 /// How each turn ended, by turn number. The newest turn is read off the
-/// conversation, the same row the shell and `runs` report it from.
+/// conversation, the same row the shell and `runs` report it from, except for
+/// the result it was asked for, which only `transcript` holds.
 pub(super) fn turn_outcomes(
     conversation: &Conversation,
     transcript: &Transcript,
@@ -127,6 +128,14 @@ pub(super) fn turn_outcomes(
         conversation.turn_number,
         conversation.turn_status.as_deref(),
     ) {
+        let windowed = outcomes.remove(&turn_number);
+        let (output_schema, output, output_submitted_at) = windowed.map_or_default(|outcome| {
+            (
+                outcome.output_schema,
+                outcome.output,
+                outcome.output_submitted_at,
+            )
+        });
         outcomes.insert(
             turn_number,
             TurnOutcome {
@@ -137,6 +146,9 @@ pub(super) fn turn_outcomes(
                 error: conversation.turn_error.clone(),
                 reason: conversation.turn_error_reason.clone(),
                 resets_at: conversation.turn_error_resets_at.clone(),
+                output_schema,
+                output,
+                output_submitted_at,
             },
         );
     }

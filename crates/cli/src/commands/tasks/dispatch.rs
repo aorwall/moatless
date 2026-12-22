@@ -11,10 +11,11 @@ use super::resolve::{
     resolve_parent_task_id, resolve_repo_id, resolve_same_sandbox, resolve_task_id,
     resolve_workspace_id,
 };
-use super::result::show_result;
+use super::result::{show_result, submit_output};
 use super::sandbox::{SandboxOperation, format_sandbox_status, run_diagnose, take_pod_down};
 use super::scripts::{TaskScriptAction, run_task_script_action};
 use crate::client::{ClientError, MoatClient};
+use crate::commands::input::read_json_arg;
 use crate::config::Config;
 use crate::output;
 use clap::Subcommand;
@@ -139,6 +140,12 @@ pub enum TaskAction {
         /// theirs from `moat send --effort`.
         #[arg(long, requires = "message")]
         effort: Option<String>,
+        /// JSON Schema the first turn's result must fit, inline or as
+        /// `@path/to/schema.json`. Requires `--message`. The backend checks
+        /// the value the agent submits; read it with
+        /// `moat tasks status <id> --result --json`, under `output`.
+        #[arg(long, value_name = "JSON", requires = "message")]
+        output_schema: Option<String>,
         /// Runs headless: no tools that wait on a person (`AskUserQuestion`,
         /// Enter/ExitPlanMode).
         ///
@@ -188,6 +195,16 @@ pub enum TaskAction {
         #[arg(long)]
         message: String,
         /// Requesting task; defaults to `$TASK_ID`
+        #[arg(long)]
+        task: Option<String>,
+    },
+    /// Submit the result this turn was asked for with an output schema, as JSON
+    /// on stdin. The backend checks it, and a refusal names what did not fit
+    SubmitOutput {
+        /// Read the JSON from this file instead of stdin
+        #[arg(long, value_name = "PATH")]
+        file: Option<String>,
+        /// Task to submit for; defaults to `$TASK_ID`
         #[arg(long)]
         task: Option<String>,
     },
@@ -246,7 +263,8 @@ pub enum TaskAction {
     Status {
         task_id: String,
         /// Show where the task's work stands — working, waiting for input or
-        /// for its children, done — and its latest result instead
+        /// for its children, done — and its latest result instead, with the
+        /// checked value when an output schema asked for one
         #[arg(long)]
         result: bool,
     },
@@ -381,6 +399,7 @@ pub async fn run(
             agent_profile,
             model,
             effort,
+            output_schema,
             headless,
         } => {
             // Agent-created tasks inside a sandbox always belong to the
@@ -407,6 +426,10 @@ pub async fn run(
             require_a_workspace_source(workspace_id.as_deref(), parent_task_id.as_deref())?;
 
             validate_context_files_have_message(&message, &context_files)?;
+            let output_schema = output_schema
+                .map(|arg| read_json_arg("--output-schema", &arg))
+                .transpose()
+                .map_err(|e| ClientError::Other(e.to_string()))?;
             let has_message = message.is_some();
             let file_ids = upload_context_files(client, &context_files).await?;
             let req = CreateTaskRequest {
@@ -433,6 +456,7 @@ pub async fn run(
                 effort,
                 headless: Some(headless),
                 skills: Vec::new(),
+                output_schema,
                 agent_properties: Default::default(),
             };
             let created = client.api().create_task(&req).await?;
@@ -592,6 +616,10 @@ pub async fn run(
                     resp["taskId"].as_str().unwrap_or_default()
                 );
             });
+        }
+        TaskAction::SubmitOutput { file, task } => {
+            let task_id = requesting_task(client, config, task).await?;
+            submit_output(client, &task_id, file.as_deref(), json).await?;
         }
         TaskAction::Cancel { task_id } => {
             let task_id = resolve_task_id(client, &task_id).await?;
@@ -814,6 +842,20 @@ mod tests {
             ),
             _ => unreachable!("parse_create only builds Create"),
         }
+    }
+
+    #[test]
+    fn create_takes_an_output_schema_only_with_a_message() {
+        let schema = ["--output-schema", r#"{"type":"object"}"#];
+        assert!(parse_create(&schema).is_err());
+        let action = parse_create(&[&schema[..], &["--message", "check it"]].concat());
+        assert!(matches!(
+            action,
+            Ok(TaskAction::Create {
+                output_schema: Some(_),
+                ..
+            })
+        ));
     }
 
     #[test]

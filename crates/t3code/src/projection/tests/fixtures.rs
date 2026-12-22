@@ -175,6 +175,7 @@ pub(super) fn message(id: i32, message_type: MessageType, text: &str) -> Transcr
             model: None,
             effort: None,
             start_fresh: false,
+            output_schema: None,
         },
         binding_url: None,
         binding_label: None,

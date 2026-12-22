@@ -165,6 +165,34 @@ For Linear mentions, assignments and delegations, the narrowest loop on the team
 
 A Binding ties a task to a subject, such as a PR or a ticket. Later events on that subject go to the same task, not to a new one. Moatless records each event a task makes through an adapter, such as a comment, a push or a state change. When the resulting inbound event arrives, it is not delivered back to the task that made it. A task never hears its own echo.
 
+## A result as data
+
+`outputSchema` asks every turn the loop starts for a value that fits a [JSON Schema](https://json-schema.org), so a program can read the result:
+
+```yaml
+outputSchema:
+  type: object
+  properties:
+    verdict: { enum: [pass, fail] }
+    findings: { type: array, items: { type: string } }
+  required: [verdict, findings]
+  additionalProperties: false
+```
+
+The agent is shown the schema and submits the value with `moat tasks submit-output`. Moatless checks it, whichever agent runs the loop. A value that does not fit is refused with the places that are wrong, and the agent can correct it and submit again. Read the stored value with `moat tasks status <task-id> --result --json`, under `output`:
+
+| `output.status` | Meaning |
+| --- | --- |
+| `pending` | The turn waits or runs |
+| `submitted` | `output.value` fits the schema |
+| `missing` | The turn ended without a value. `output.refusal` says why the last submission was refused, if there was one |
+
+A turn that ends without its value counts as a failure in the [failure alert](#failure-alerts). A later turn in the same session, such as one a finished background command starts, can still submit it.
+
+A schema may be 32,000 characters and a value 64,000. A schema cannot refer to a file or a URL, its patterns cannot use look-around, and a schedule whose `message` is a slash command cannot have one. Sync skips a loop whose schema is refused and gives the reason.
+
+An event that asks for a result opens its own turn, so it waits for a running turn to end instead of steering into it.
+
 ## Lifecycle and cost
 
 A task settles when it has been idle, and closes some days after that. These keys set the pace:
@@ -185,7 +213,7 @@ For how a task starts child tasks, see [orchestration](orchestration.md).
 
 ## Failure alerts
 
-The chart's `LoopTaskFailing` alert fires when a Loop task's agent has failed three turns in a row. A failure is a turn that ends in error, or a reaper re-wake of a task whose message no turn picked up or whose turn a sandbox stop cut off. The second kind covers an agent that cannot start at all. The alert names the loop and the task, and its description gives the last error and the messages no completed turn took. It resolves when the task next completes a turn or is closed.
+The chart's `LoopTaskFailing` alert fires when a Loop task's agent has failed three turns in a row. A failure is a turn that ends in error, a turn that ends without the result its `outputSchema` asks for, or a reaper re-wake of a task whose message no turn picked up or whose turn a sandbox stop cut off. The last kind covers an agent that cannot start at all. The alert names the loop and the task, and its description gives the last error and the messages no completed turn took. It resolves when the task next completes a turn with no result outstanding, or is closed. A missing result stays outstanding through later turns that were not asked for one, until the task submits it, is asked again or starts a fresh session.
 
 The backend exports each failing task as `moatless_loop_task_failures`, `moatless_loop_task_unhandled_messages` and `moatless_loop_task_last_error_info`, labelled `loop` and `task_id`. The alert ships with the chart's other alerts:
 

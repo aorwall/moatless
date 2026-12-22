@@ -24,6 +24,7 @@ use moatless_backend::event_handler::agent_handlers::{
     handle_agent_completed, handle_agent_error, handle_agent_started, handle_agent_stopped,
     handle_sandbox_fatal,
 };
+use moatless_backend::loop_failures::turn_completed;
 use moatless_backend::state::AppState;
 use moatless_ports::sandbox::SandboxWaker;
 use moatless_tasks::activities::mapping::ConversationWrite;
@@ -404,6 +405,106 @@ fn completion_notice(turn_number: i32) -> String {
     )
 }
 
+/// A child that owes a result is not a silent success: its parent reads where
+/// the value is, or that there is none and why.
+#[sqlx::test]
+async fn a_childs_notice_says_whether_it_submitted_the_result_it_was_asked_for(pool: PgPool) {
+    seed_task_pair_with_created_by(&pool, "task-parent", "task-child").await;
+    let (state, _waker) = state_with_recording_waker(&pool);
+    for turn in [1, 2] {
+        seed_turn_triggered_by(&pool, "task-child", turn, "task-parent").await;
+        sqlx::query(
+            "UPDATE task_turns SET output_schema = '{\"required\": [\"verdict\"]}', status = 'active'
+              WHERE task_id = 'task-child' AND turn_number = $1",
+        )
+        .bind(turn)
+        .execute(&pool)
+        .await
+        .unwrap();
+        #[expect(clippy::disallowed_methods, reason = "the test acts for the child")]
+        let child = moatless_types::access_control::ScopeContext::system();
+        let value = if turn == 1 {
+            serde_json::json!({})
+        } else {
+            serde_json::json!({ "verdict": "pass" })
+        };
+        let submitted = state
+            .turn_outputs
+            .submit(&child, "task-child", &value)
+            .await;
+        assert_eq!(submitted.is_ok(), turn == 2, "{submitted:?}");
+        sqlx::query("UPDATE task_turns SET status = 'completed' WHERE turn_number = $1")
+            .bind(turn)
+            .execute(&pool)
+            .await
+            .unwrap();
+        handle_agent_completed(
+            &state,
+            &completed_event(&format!("evt-{turn}"), "task-child", turn),
+        )
+        .await;
+    }
+
+    let notices = visible_parent_texts(&pool, "task-parent").await;
+    assert!(
+        notices[0].contains("has not submitted the result") && notices[0].contains("verdict"),
+        "{}",
+        notices[0]
+    );
+    assert!(
+        notices[1].contains("turn 2 submitted one")
+            && notices[1].contains("`moat tasks status task-child --result --json`"),
+        "{}",
+        notices[1]
+    );
+}
+
+/// A Loop turn that ends without its result counts as a failure until a later
+/// turn submits it: an ordinary turn in between must not clear the streak.
+#[sqlx::test]
+async fn a_loop_turn_without_its_result_holds_a_failure_streak(pool: PgPool) {
+    seed_with_status(&pool, "t-loop", TaskStatus::Open).await;
+    for statement in [
+        "INSERT INTO loops (id, name, kind, scope, created_by) \
+         VALUES ('loop-1', 'Checks', 'manual', 'global', 'loop-user')",
+        "UPDATE tasks SET loop_id = 'loop-1' WHERE task_id = 't-loop'",
+        "INSERT INTO task_turns (task_id, turn_number, status, output_schema) \
+         VALUES ('t-loop', 1, 'completed', '{\"required\": [\"verdict\"]}'), \
+                ('t-loop', 2, 'completed', NULL)",
+    ] {
+        sqlx::query(statement).execute(&pool).await.unwrap();
+    }
+    let state = test_app_state(pool.clone());
+    let complete = async |turn: i32| {
+        turn_completed(
+            &state.loop_failures,
+            &state.turn_outputs,
+            "t-loop",
+            Some(turn),
+        )
+        .await;
+        state.loop_failures.open_streaks(10).await.unwrap()
+    };
+
+    let missing = complete(1).await;
+    assert_eq!(missing[0].failures, 1);
+    assert!(
+        missing[0].last_error.contains("without the result"),
+        "{}",
+        missing[0].last_error
+    );
+    assert_eq!(complete(2).await[0].failures, 1);
+
+    #[expect(clippy::disallowed_methods, reason = "the test acts for the task")]
+    let task = moatless_types::access_control::ScopeContext::system();
+    state
+        .turn_outputs
+        .submit(&task, "t-loop", &serde_json::json!({ "verdict": "pass" }))
+        .await
+        .unwrap();
+    assert_eq!(complete(2).await, []);
+}
+
 #[sqlx::test]
 async fn completed_child_sends_parent_one_notice_and_one_wake(pool: PgPool) {
     seed_task_pair_with_created_by(&pool, "task-parent", "task-child").await;
@@ -762,6 +863,7 @@ async fn send_from_task(state: &AppState, source_task_id: &str, task_id: &str, t
             &[],
             None,
             false,
+            None,
             None,
             None,
         )

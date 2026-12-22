@@ -73,9 +73,60 @@ pub struct CreateTaskRequest {
     /// message.
     #[serde(default)]
     pub skills: Vec<String>,
+    /// A JSON Schema the first turn's result must fit; needs `message`. The
+    /// agent submits the value, and the backend checks it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+    pub output_schema: Option<serde_json::Value>,
     /// See [`moatless_types::task::Task::agent_properties`].
     #[serde(default)]
     pub agent_properties: moatless_types::agent::AgentProperties,
+}
+
+/// Where a result asked of a Turn stands.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "snake_case")]
+pub enum TurnOutputStatus {
+    /// The Turn waits or runs, or a later one that may submit it runs.
+    Pending,
+    /// A value that fits the schema is stored.
+    Submitted,
+    /// The Turn ended without one.
+    Missing,
+}
+
+/// The newest result a Task was asked for with an output schema.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]
+#[serde(rename_all = "camelCase")]
+pub struct TurnOutput {
+    /// The Turn asked for it; absent while the message asking waits.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub turn_number: Option<i32>,
+    pub status: TurnOutputStatus,
+    /// The checked value. Read `status` first: `null` is a legal value.
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "present_value"
+    )]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<Object>))]
+    pub value: Option<serde_json::Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "openapi", schema(value_type = Option<String>, format = DateTime))]
+    pub submitted_at: Option<chrono::DateTime<chrono::Utc>>,
+    /// Why the newest submission was refused, until one is accepted.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refusal: Option<String>,
+}
+
+/// A present `null` as `Some(Null)`, which serde would read as `None`.
+fn present_value<'de, D>(deserializer: D) -> Result<Option<serde_json::Value>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    serde_json::Value::deserialize(deserializer).map(Some)
 }
 
 /// Branch a Task off another Task at one of its completed turns.

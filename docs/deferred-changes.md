@@ -1233,3 +1233,11 @@ baseline; each baselined method is one of these rows.
 | Deferred | Anchor | Entry condition |
 |---|---|---|
 | A write GitHub answers with a 5xx is not resent by the proxy | `crates/server/src/github_proxy/handlers.rs::send_write` relays the 5xx (with a message from `relay` when GitHub sent no body); the adapter's `api.rs::create_pr` and `post_comment` resend once. A proxied review or comment POST is not idempotent and a 5xx may already have made it, so a blind resend can post it twice | When a 5xx on a proxied write is traced to a cost an agent's own check-then-retry does not cover: resend only after looking the object up, as `post_comment` does |
+
+## Turn output
+
+| Deferred | Anchor | Entry condition |
+|---|---|---|
+| `moat send` cannot ask for a result | `SendMessageRequest` in `crates/api-schemas` carries no `outputSchema`, so only a Task's first turn, a Loop's turns and a T3 turn can ask. `MessageSendService` already takes one | When a parent needs a second checked value from a child it already has |
+| The web client shows neither a run's `outputSchema` nor its `output` | `crates/t3code/src/projection/v2.rs::ask_output` serves both; upstream has no view of them either | When upstream adds one, or a person asks to read a Loop's result in the client |
+| A Loop that stops declaring `output_schema` leaves the streak of a Task that missed one | `crates/server/src/loop_failures.rs::turn_completed` cannot tell a withdrawn ask from a turn a person sent in between, which must not clear it | When a Loop drops its schema while an ongoing Task still owes a result, and the alert is noise |

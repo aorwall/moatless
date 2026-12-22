@@ -161,6 +161,8 @@ pub struct FirstMessage {
     pub skills: Vec<String>,
     /// The `created_by` parent, which the first turn then reports to.
     pub source_task_id: Option<String>,
+    /// The JSON Schema the first turn's result must fit.
+    pub output_schema: Option<serde_json::Value>,
 }
 
 /// Whether the best-effort provision step started the sandbox. The Loop

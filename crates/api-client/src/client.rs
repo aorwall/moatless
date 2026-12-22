@@ -291,6 +291,28 @@ impl ApiClient {
         self.patch(&format!("/api/v1/tasks/{task_id}"), req).await
     }
 
+    /// GET `/api/v1/tasks/{task_id}/output`: the newest result asked of the
+    /// task, `None` when none was asked.
+    pub async fn turn_output(
+        &self,
+        task_id: &str,
+    ) -> Result<Option<moatless_api_schemas::task::TurnOutput>, ApiError> {
+        self.get(&format!("/api/v1/tasks/{task_id}/output")).await
+    }
+
+    /// POST `/api/v1/tasks/{task_id}/output`
+    pub async fn submit_turn_output(
+        &self,
+        task_id: &str,
+        value: &serde_json::Value,
+    ) -> Result<WithRaw<moatless_api_schemas::task::TurnOutput>, ApiError> {
+        self.post(
+            &format!("/api/v1/tasks/{task_id}/output"),
+            &serde_json::json!({ "value": value }),
+        )
+        .await
+    }
+
     /// PUT `/api/v1/tasks/{task_id}/tags`
     pub async fn set_task_tags(
         &self,

@@ -49,6 +49,7 @@ fn upsert(source_key: &str, name: &str) -> ManagedLoopUpsert {
         settle_after_hours: None,
         stop_when_done: None,
         message_buffer_seconds: None,
+        output_schema: None,
         room: None,
         fallback_to_other_agent: true,
         source: ManagedLoopSource::Schedule(NewScheduleSource {
@@ -135,6 +136,24 @@ async fn id_of(pool: &PgPool, source_key: &str) -> String {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+/// A re-sync must store a changed schema too, and dropping the key clears it.
+#[sqlx::test]
+async fn a_loops_output_schema_follows_its_declaration(pool: PgPool) {
+    let dao = LoopDao::new(pool.clone());
+    let mut declared = upsert("typed", "Typed");
+    for schema in [
+        Some(serde_json::json!({ "required": ["verdict"] })),
+        Some(serde_json::json!({ "required": ["summary"] })),
+        None,
+    ] {
+        declared.output_schema = schema.clone();
+        sync(&dao, std::slice::from_ref(&declared)).await;
+        let id = id_of(&pool, "typed").await;
+        let stored = dao.find_loop_spawn_config(&id).await.unwrap();
+        assert_eq!(stored.output_schema, schema);
+    }
 }
 
 #[sqlx::test]

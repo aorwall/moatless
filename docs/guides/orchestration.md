@@ -65,6 +65,15 @@ moat tasks status <task-id> --result
 
 `--result` shows whether the task is working, waiting for input or for its own children, or done, and its latest result.
 
+To use a child's result as data, give `moat tasks create` a JSON Schema, inline or as `@path`:
+
+```bash
+moat tasks create --agent-profile claude-code --message "Check the release" --output-schema @verdict.schema.json
+moat tasks status <task-id> --result --json | jq .output
+```
+
+The child submits a value and Moatless checks it. The notice of its completed turn says whether it did. [Loops](loops.md#a-result-as-data) take the same schema and describe what `output` holds.
+
 ## 4. The ledger pattern
 
 A long-running orchestrator outlives its context and sometimes its own task, so its conversation is not a safe record. Keep a ledger in `moat memory`, in the Loop's scope, with one entry per unit of work such as a ticket or a branch. It holds what the outside world does not: which child plays which role, which comments you handled, what you created.

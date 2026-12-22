@@ -156,6 +156,9 @@ pub struct ThreadTurn {
     /// Start a new agent session for this turn: T3's `freshContext`, which
     /// `/clear` arms. Earlier Messages stay in the transcript.
     pub start_fresh: bool,
+    /// The JSON Schema of the result this turn is asked to submit: T3's
+    /// `outputSchema`.
+    pub output_schema: Option<serde_json::Value>,
 }
 
 /// A new Thread, as this surface understood it.

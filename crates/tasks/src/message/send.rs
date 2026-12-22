@@ -17,8 +17,10 @@ use crate::task::models::TaskPatch;
 use crate::task::operations::TaskCommands;
 use crate::task::schemas::{FileContextData, MessageContextInput};
 use crate::task_turn::dao::TaskTurnDao;
+use crate::turn_output::schema::{check_ask, check_schema};
 use moatless_core::file_storage::{FileInfo, Files};
 use moatless_types::access_control::ScopeContext;
+use moatless_types::adapter::SCHEDULED_ORIGIN;
 use moatless_types::agent::AgentMode;
 
 use super::contexts::message_context_input_to_row;
@@ -335,17 +337,34 @@ impl MessageSendService {
     }
 
     /// Steer a Message sent to queue into the active turn instead. `false`
-    /// when it is no longer pending: the turn it waited for has taken it.
+    /// when it is no longer pending: the turn it waited for has taken it. One
+    /// asking for a result is refused, because the result belongs to the turn it
+    /// opens.
     pub async fn steer_queued(
         &self,
         task_id: &str,
         message_uuid: &str,
     ) -> Result<bool, MessageError> {
         let id = parse_message_id(message_uuid)?;
-        self.inbox
+        if self
+            .inbox
             .steer(task_id, id)
             .await
-            .map_err(MessageError::PersistMessage)
+            .map_err(MessageError::PersistMessage)?
+        {
+            return Ok(true);
+        }
+        let waiting = self.inbox.find(id).await?.filter(|item| {
+            item.task_id == task_id
+                && item.status == crate::inbox::InboxStatus::Pending
+                && item.options.output_schema.is_some()
+        });
+        match waiting {
+            Some(_) => Err(MessageError::BadRequest(
+                "A message that asks for a result can't steer the current turn.".to_string(),
+            )),
+            None => Ok(false),
+        }
     }
 
     /// Withdraw a Message sent with `queue` before a turn takes it. `false`
@@ -363,7 +382,8 @@ impl MessageSendService {
     }
 
     /// Replace a waiting `queue` Message's text, and its files when `file_ids`
-    /// is `Some`. `false` when it is not one still waiting.
+    /// is `Some`. `false` when it is not one still waiting. One asking for a
+    /// result cannot become a slash command.
     pub async fn edit_queued(
         &self,
         task_id: &str,
@@ -372,6 +392,15 @@ impl MessageSendService {
         file_ids: Option<&[String]>,
     ) -> Result<bool, MessageError> {
         let id = parse_message_id(message_uuid)?;
+        let asked = self
+            .inbox
+            .find(id)
+            .await?
+            .filter(|item| item.task_id == task_id)
+            .and_then(|item| item.options.output_schema);
+        if let Some(schema) = asked {
+            check_ask(&schema, text).map_err(|e| MessageError::BadRequest(e.to_string()))?;
+        }
         self.inbox
             .edit_queued(task_id, id, text, file_ids)
             .await
@@ -465,7 +494,22 @@ impl MessageSendService {
         queue: bool,
         child_outcome: Option<ChildOutcome>,
         record_notice: Option<RecordNotice>,
+        // See [`DeliveryOptions::output_schema`].
+        output_schema: Option<serde_json::Value>,
     ) -> Result<Option<String>, MessageError> {
+        if let Some(schema) = &output_schema {
+            // An adapter's text reaches the prompt behind a header, so it runs
+            // no command whatever it starts with.
+            let framed = origin
+                .adapter
+                .is_some_and(|adapter| adapter != SCHEDULED_ORIGIN);
+            if framed {
+                check_schema(schema)
+            } else {
+                check_ask(schema, message)
+            }
+            .map_err(|e| MessageError::BadRequest(e.to_string()))?;
+        }
         // No send may persist a message or wake the agent on a closed task; a
         // person's send reopened it first (`service::send_user_message`). Inbound external sends are dropped
         // silently (backstop for the close-vs-comment race); internal/API
@@ -616,7 +660,8 @@ impl MessageSendService {
                     .collect(),
                 tool_response: None,
                 agent_fallback: false,
-                queue,
+                queue: queue || output_schema.is_some(),
+                output_schema,
                 child_outcome,
                 record_notice,
             },

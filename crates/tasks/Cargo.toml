@@ -26,6 +26,8 @@ serde = { workspace = true, features = ["derive"] }
 serde_json = { workspace = true }
 sqlx = { workspace = true, features = ["runtime-tokio", "tls-rustls", "postgres", "json", "chrono", "uuid"] }
 thiserror = { workspace = true }
+# Turn output schemas. No default features: they fetch a remote `$ref`.
+jsonschema = { version = "0.67", default-features = false }
 # Artifact page tokens.
 jsonwebtoken = { workspace = true, features = ["aws_lc_rs"] }
 tokio = { workspace = true, features = ["full"] }

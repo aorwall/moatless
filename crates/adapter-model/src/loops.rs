@@ -98,6 +98,7 @@ pub fn delivery_only_subscription(
         node_selector: None,
         stop_when_done: None,
         message_buffer_seconds: None,
+        output_schema: None,
         room: None,
         allow_direct_send: false,
         adapter_config: None,

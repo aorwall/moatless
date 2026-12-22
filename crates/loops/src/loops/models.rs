@@ -35,6 +35,8 @@ pub struct LoopSpawnConfig {
     pub stop_when_done: Option<bool>,
     /// See [`moatless_types::loops::SubscriptionMatch::message_buffer_seconds`].
     pub message_buffer_seconds: Option<i32>,
+    /// See [`moatless_types::loops::SubscriptionMatch::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
     /// See [`moatless_types::loops::LoopContext::room`].
     pub room: Option<RoomSpec>,
     pub scope: Scope,
@@ -162,6 +164,8 @@ pub(crate) struct LoopConfigRow {
     pub stop_when_done: Option<bool>,
     /// See [`moatless_types::loops::SubscriptionMatch::message_buffer_seconds`].
     pub message_buffer_seconds: Option<i32>,
+    /// See [`moatless_types::loops::SubscriptionMatch::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
     /// See [`NewLoopConfig::fallback_to_other_agent`].
     pub fallback_to_other_agent: bool,
 }
@@ -249,6 +253,8 @@ pub struct NewLoopConfig {
     pub stop_when_done: Option<bool>,
     /// See [`moatless_types::loops::SubscriptionMatch::message_buffer_seconds`].
     pub message_buffer_seconds: Option<i32>,
+    /// See [`moatless_types::loops::SubscriptionMatch::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
     /// See [`moatless_types::loops::LoopContext::room`].
     pub room: Option<RoomSpec>,
     /// Re-run a spawned Task's turn on the other harness once when the
@@ -313,6 +319,8 @@ pub struct ManagedLoopUpsert {
     pub stop_when_done: Option<bool>,
     /// See [`moatless_types::loops::SubscriptionMatch::message_buffer_seconds`].
     pub message_buffer_seconds: Option<i32>,
+    /// See [`moatless_types::loops::SubscriptionMatch::output_schema`].
+    pub output_schema: Option<serde_json::Value>,
     /// See [`moatless_types::loops::LoopContext::room`].
     pub room: Option<RoomSpec>,
     /// See [`NewLoopConfig::fallback_to_other_agent`].

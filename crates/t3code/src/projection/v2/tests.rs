@@ -105,6 +105,7 @@ fn message(
             model: None,
             effort: None,
             start_fresh: false,
+            output_schema: None,
         },
         binding_url: None,
         binding_label: None,
@@ -1059,6 +1060,9 @@ fn turn_started(turn_number: i32, started_at: chrono::DateTime<Utc>) -> TurnOutc
         error: None,
         reason: None,
         resets_at: None,
+        output_schema: None,
+        output: None,
+        output_submitted_at: None,
     }
 }
 
@@ -1571,5 +1575,6 @@ mod approvals;
 mod fresh_context;
 mod lifecycle;
 mod model_switch;
+mod run_output;
 mod secret_requests;
 mod task_requests;
