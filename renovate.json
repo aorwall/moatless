@@ -71,6 +71,17 @@
       "allowedVersions": ">=0.27 <0.28"
     },
     {
+      "description": "orval and cosmiconfig import js-yaml's default export, which v5 drops, so the root override (a CVE pin) stays on 4.x until both move.",
+      "matchManagers": [
+        "bun",
+        "npm"
+      ],
+      "matchPackageNames": [
+        "js-yaml"
+      ],
+      "allowedVersions": "<5"
+    },
+    {
       "description": "utoipa-axum 0.3 requires utoipa 6; upgrade them together to preserve shared OpenAPI types.",
       "matchManagers": [
         "cargo"
