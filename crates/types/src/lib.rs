@@ -37,6 +37,7 @@ pub mod memory;
 pub mod message;
 pub mod model;
 pub mod plugin;
+pub mod process_env;
 pub mod pull_request_conversation;
 pub mod pull_request_key;
 pub mod sandbox;

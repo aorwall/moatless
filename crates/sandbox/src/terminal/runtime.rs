@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, PoisonError};
 
 use super::models::*;
+use crate::credentials::fetch::{SharedCredentials, child_env};
 use chrono::{SecondsFormat, Utc};
 use portable_pty::{ChildKiller, CommandBuilder, MasterPty, PtySize, native_pty_system};
 use tokio::sync::{Mutex, broadcast};
@@ -64,6 +65,7 @@ pub struct TerminalManager {
     repo_dir: Arc<PathBuf>,
     /// The program each terminal runs; `/bin/bash` unless [`Self::with_shell`].
     shell: Arc<str>,
+    credentials: SharedCredentials,
     viewers: Arc<std::sync::Mutex<Viewers>>,
 }
 
@@ -219,6 +221,7 @@ impl TerminalManager {
             workspace_dir: Arc::new(workspace_dir.into()),
             repo_dir: Arc::new(repo_dir.into()),
             shell: Arc::from("/bin/bash"),
+            credentials: SharedCredentials::default(),
             viewers: Arc::default(),
         }
     }
@@ -227,6 +230,14 @@ impl TerminalManager {
     #[must_use]
     pub fn with_shell(mut self, shell: &str) -> Self {
         self.shell = Arc::from(shell);
+        self
+    }
+
+    /// Give each terminal the credentials `credentials` holds when it starts,
+    /// under the environment its request carries.
+    #[must_use]
+    pub fn with_credentials(mut self, credentials: SharedCredentials) -> Self {
+        self.credentials = credentials;
         self
     }
 
@@ -432,12 +443,14 @@ impl TerminalManager {
             }
         }
 
+        let mut env = child_env(&self.credentials).await;
+        env.extend(input.env.clone());
         let spawned = spawn_terminal(
             Arc::clone(&self.shell),
             real_cwd.clone(),
             input.cols,
             input.rows,
-            &input.env,
+            env,
         )
         .await;
         let spawned = match spawned {
@@ -729,9 +742,8 @@ async fn spawn_terminal(
     cwd: PathBuf,
     cols: u16,
     rows: u16,
-    env: &HashMap<String, String>,
+    env: HashMap<String, String>,
 ) -> TerminalResult<SpawnedTerminal> {
-    let env = env.clone();
     tokio::task::spawn_blocking(move || {
         let pty_system = native_pty_system();
         let pair = pty_system
@@ -1392,6 +1404,50 @@ mod tests {
 
         manager.write(expecting(4242)).await.expect("same process");
         assert_eq!(written.take(), b"ls\r");
+    }
+
+    /// The request's own environment outranks a credential of the same name.
+    #[tokio::test]
+    async fn a_terminal_is_given_the_credentials_under_its_requests_env() {
+        use std::os::unix::fs::PermissionsExt;
+
+        let tmp = tempfile::tempdir().expect("temp dir");
+        let shell = tmp.path().join("shell");
+        std::fs::write(
+            &shell,
+            "#!/bin/sh\nprintf '%s %s' \"$DEPLOY_TOKEN\" \"$MODE\" > seen\n",
+        )
+        .expect("write the shell");
+        std::fs::set_permissions(&shell, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+        let credentials = SharedCredentials::default();
+        credentials.write().await.extend([
+            ("DEPLOY_TOKEN".to_string(), "t0ken".to_string()),
+            ("MODE".to_string(), "credential".to_string()),
+        ]);
+        let manager = TerminalManager::new(tmp.path())
+            .with_shell(&shell.to_string_lossy())
+            .with_credentials(credentials);
+
+        manager
+            .open(TerminalOpenRequest {
+                thread_id: "thread-1".to_string(),
+                terminal_id: "term-1".to_string(),
+                cwd: ".".to_string(),
+                worktree_path: None,
+                cols: 80,
+                rows: 24,
+                env: HashMap::from([("MODE".to_string(), "request".to_string())]),
+            })
+            .await
+            .expect("open");
+        let mut attached = attach(&manager, "viewer-a").await;
+        while manager.has_live_sessions().await {
+            // Any event is a reason to look again; the last one is the exit.
+            attached.events.recv().await.expect("terminal event");
+        }
+
+        let seen = std::fs::read_to_string(tmp.path().join("seen")).expect("seen");
+        assert_eq!(seen, "t0ken request");
     }
 
     /// A later attachment shows why the shell is not running.

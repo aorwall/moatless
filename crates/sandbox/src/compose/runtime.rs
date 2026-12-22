@@ -93,7 +93,7 @@ pub(crate) async fn compose_runtime(config: &Config) -> (SandboxState, Superviso
         workspace_origin: Default::default(),
         stop_cause: Default::default(),
         git_credentials,
-        credentials,
+        credentials: Arc::clone(&credentials),
         lifecycle_cancel,
         credential_dispatcher,
         supervisor_health: supervisor.health(),
@@ -101,7 +101,8 @@ pub(crate) async fn compose_runtime(config: &Config) -> (SandboxState, Superviso
             config.workspace_dir.clone(),
             config.repo_dir.clone(),
         )
-        .with_shell(&config.shell),
+        .with_shell(&config.shell)
+        .with_credentials(credentials),
         workspace_sync,
         writer_admission: Default::default(),
         skill_refresh: Default::default(),

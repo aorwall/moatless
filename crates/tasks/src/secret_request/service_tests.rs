@@ -48,6 +48,22 @@ fn platform_credentials_cannot_be_requested() {
     }
 }
 
+/// A task secret under such a name reaches only the command it is named for.
+#[test]
+fn a_stored_secret_that_controls_a_process_cannot_be_requested() {
+    let ctx = ScopeContext::user("u1");
+    for scope in [SecretScope::User, SecretScope::Global] {
+        assert!(asked(new_request("BASH_ENV", scope, SecretKind::Env), &ctx).is_err());
+    }
+    assert!(
+        asked(
+            new_request("BASH_ENV", SecretScope::Task, SecretKind::Env),
+            &ctx
+        )
+        .is_ok()
+    );
+}
+
 #[test]
 fn a_request_asks_only_for_env_or_runtime_file_secrets() {
     assert!(

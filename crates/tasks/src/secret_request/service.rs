@@ -6,7 +6,7 @@ use moatless_core::db::DbPool;
 use moatless_core::secret_keys::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, CLAUDE_CODE_OAUTH_TOKEN,
     CODEX_AUTH_JSON, GITHUB_TOKEN, GITLAB_TOKEN, OPENAI_API_KEY, OPENAI_BASE_URL,
-    is_forgejo_credential_key, is_reserved_key, is_valid_secret_key,
+    is_forgejo_credential_key, is_process_control_key, is_reserved_key, is_valid_secret_key,
 };
 use moatless_identity::secret::error::SecretError;
 use moatless_identity::secret::schemas::PutSecretRequest;
@@ -287,6 +287,11 @@ fn asked(req: NewSecretRequest, ctx: &ScopeContext) -> Result<SecretRequested, S
     if !is_requestable_key(&key) {
         return Err(format!(
             "{key} is a platform credential; set it with `moat secret set` or the provider's own sign-in"
+        ));
+    }
+    if req.scope != SecretScope::Task && is_process_control_key(&key) {
+        return Err(format!(
+            "{key} controls how a process starts, so it never reaches a sandbox as a secret"
         ));
     }
     let kind = match (req.scope, req.kind) {

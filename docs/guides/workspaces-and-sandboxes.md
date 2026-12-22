@@ -69,7 +69,9 @@ moat tasks create --workspace <workspace> --agent-profile <harness> --message ".
 
 ## Secrets and credentials
 
-A secret has a scope, and a user-scoped secret overrides a global one with the same key. Secrets reach the sandbox as environment variables, except the keys the platform owns.
+A secret has a scope, and a user-scoped secret overrides a global one with the same key. Secrets reach the sandbox as environment variables, except the keys the platform owns and the names that control how a process starts or what it loads, such as `PATH`, `BASH_ENV`, `GIT_SSH_COMMAND`, `NODE_OPTIONS` and `HTTPS_PROXY` (`is_process_control_key` in `crates/types/src/process_env.rs`). Saving a secret under such a name is refused; set it in the workspace's `envVars`.
+
+An agent may write only its own driver's user secrets, and none that picks the server a tool trusts, such as `PIP_INDEX_URL`.
 
 A git-host token comes from the Forgejo instance's bot account where the deployment declares one, else from the run-as identity's own connected account. A workspace pins no credential of its own.
 

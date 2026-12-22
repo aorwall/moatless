@@ -29,6 +29,11 @@ constructor argument so no registry can be built without one.
 and `moatless_t3code::terminal` stamps it there, after the Task the caller is
 authorized for is resolved.
 
+Never call `std::env::set_var` once the runtime runs: other threads read the
+environment. A new spawn site layers `credentials::fetch::child_env` over the
+inherited environment, before `TASK_ID`, or its child gets no credential. A
+language server is given them too.
+
 ## Writing files inside the pod
 
 `init/` writes nothing into a checkout under `WORKSPACE_DIR`. A file it creates

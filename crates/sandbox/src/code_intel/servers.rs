@@ -14,6 +14,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use super::lsp_client::{LspClient, LspError, path_to_uri, uri_to_path};
+use crate::credentials::fetch::{SharedCredentials, child_env};
 use crate::files::{FileError, validate_path};
 use crate::init::language_servers::server_spec;
 
@@ -74,15 +75,22 @@ type ServerKey = (PathBuf, LanguageServer);
 pub struct CodeIntel {
     enabled: Vec<LanguageServer>,
     servers: Arc<Mutex<HashMap<ServerKey, Arc<Server>>>>,
+    credentials: SharedCredentials,
     cancel: CancellationToken,
 }
 
 impl CodeIntel {
-    /// `configured` is the Workspace's `languageServers`.
-    pub fn new(configured: &[LanguageServer], cancel: CancellationToken) -> Self {
+    /// `configured` is the Workspace's `languageServers`; each server starts
+    /// with the credentials `credentials` then holds.
+    pub fn new(
+        configured: &[LanguageServer],
+        credentials: SharedCredentials,
+        cancel: CancellationToken,
+    ) -> Self {
         Self {
             enabled: configured.to_vec(),
             servers: Arc::default(),
+            credentials,
             cancel,
         }
     }
@@ -192,8 +200,9 @@ impl CodeIntel {
             tokio::task::spawn_blocking(move || (spec.initialization_options)(&options_root))
                 .await
                 .unwrap_or(Value::Null);
+        let env = child_env(&self.credentials).await;
         let client =
-            LspClient::start(spec.command, spec.args, root, options, START_TIMEOUT).await?;
+            LspClient::start(spec.command, spec.args, env, root, options, START_TIMEOUT).await?;
         info!(server = %language, root = %root.display(), elapsed_ms = u64::try_from(started.elapsed().as_millis()).unwrap_or(u64::MAX), "Started language server");
         let server = Arc::new(Server {
             client,
@@ -544,7 +553,11 @@ mod tests {
 
     #[test]
     fn configured_servers_are_matched_by_extension() {
-        let intel = CodeIntel::new(&[LanguageServer::Typescript], CancellationToken::new());
+        let intel = CodeIntel::new(
+            &[LanguageServer::Typescript],
+            Default::default(),
+            CancellationToken::new(),
+        );
         assert_eq!(
             intel.server_for(Path::new("/w/a.tsx")),
             Some((LanguageServer::Typescript, "typescriptreact"))
@@ -607,7 +620,11 @@ mod tests {
         )
         .unwrap();
 
-        let intel = CodeIntel::new(&[LanguageServer::Typescript], CancellationToken::new());
+        let intel = CodeIntel::new(
+            &[LanguageServer::Typescript],
+            Default::default(),
+            CancellationToken::new(),
+        );
         let found = intel
             .definition(root.to_str().unwrap(), "b.ts", 2, 6)
             .await

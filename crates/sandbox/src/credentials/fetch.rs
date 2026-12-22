@@ -1,22 +1,22 @@
-// Safety: set_var is unsafe in multi-threaded context. This module is called
-// during single-threaded init *and* then periodically by the credential
-// refresher loop (see `super::refresher`). There are no other writers of these
-// env vars after init — the refresher is a single serialized loop.
-#![expect(unsafe_code, reason = "`std::env::set_var` is unsafe")]
-
 //! Credential fetching and application.
 //!
-//! Fetches credentials from the backend via gRPC `GetCredentials` RPC and sets
-//! them as environment variables. The backend sends no model credential: the
-//! agent reaches every provider through its model gateway.
+//! Fetches credentials from the backend via gRPC `GetCredentials` RPC into
+//! [`SandboxState::credentials`]. They are never set in this process's own
+//! environment: `std::env::set_var` is unsound once the runtime's threads
+//! exist, so each spawn site layers [`child_env`] over what a child inherits.
+//! The backend sends no model credential: the agent reaches every provider
+//! through its model gateway.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use moatless_types::credential_key::{
     ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN, ANTHROPIC_BASE_URL, GH_TOKEN, USER_AUTH_TOKEN,
 };
+use moatless_types::process_env::is_process_control_key;
 use tokio::fs;
+use tokio::sync::RwLock;
 use tracing::{info, warn};
 
 use crate::config::Config;
@@ -50,16 +50,16 @@ impl std::fmt::Display for CredentialFetchError {
     }
 }
 
-/// Keys that must NOT be set in the sandbox process environment via `set_var`.
-///
-/// A value set there freezes for the pod's lifetime and outlives the token
-/// behind it. `gh` and git reach GitHub through the backend's proxies, and git
-/// takes a GitLab token from `SandboxState::git_credentials`.
-const ENV_SET_BLOCKLIST: &[&str] = &["GITHUB_TOKEN", GH_TOKEN, "GITLAB_TOKEN", GIT_TOKEN];
+/// The credentials of the latest fetch, shared with every site that spawns a
+/// child.
+pub type SharedCredentials = Arc<RwLock<HashMap<String, String>>>;
 
-/// Keys that must NOT be inherited by the agent subprocess, which would
-/// snapshot a stale value at spawn time.
-const AGENT_EXCLUDED_KEYS: &[&str] = ENV_SET_BLOCKLIST;
+/// Keys no child process may be given, where a value freezes at spawn and
+/// outlives the token behind it.
+///
+/// `gh` and git reach GitHub through the backend's proxies, and git takes a
+/// GitLab token from `SandboxState::git_credentials`.
+const CHILD_EXCLUDED_KEYS: &[&str] = &["GITHUB_TOKEN", GH_TOKEN, "GITLAB_TOKEN", GIT_TOKEN];
 
 /// Wall-clock ceiling on the credential-fetch retry loop.
 ///
@@ -71,16 +71,34 @@ const RETRY_BUDGET: Duration = Duration::from_secs(90);
 /// Longest single backoff between attempts.
 const MAX_RETRY_DELAY: Duration = Duration::from_mins(1);
 
-/// Produce the credential map passed to the agent subprocess env.
+/// The credentials a child process may be given.
 ///
-/// Strips git-provider tokens that would otherwise freeze at whatever value was
-/// current when the agent subprocess was spawned.
+/// Drops [`CHILD_EXCLUDED_KEYS`], a value holding a NUL byte, which fails the
+/// spawn, and an [`is_process_control_key`] name, which would run code. A
+/// Workspace's own setting of such a name is in the pod's environment already.
 pub fn filter_agent_credentials(credentials: &HashMap<String, String>) -> HashMap<String, String> {
     credentials
         .iter()
-        .filter(|(k, _)| !AGENT_EXCLUDED_KEYS.contains(&k.as_str()))
+        .filter(|(key, value)| {
+            !CHILD_EXCLUDED_KEYS.contains(&key.as_str())
+                && !is_process_control_key(key)
+                && !value.contains('\0')
+        })
         .map(|(k, v)| (k.clone(), v.clone()))
         .collect()
+}
+
+/// What a child other than the agent layers over its inherited environment.
+///
+/// Leaves out what [`route_claude_through_gateway`] adds: only the agent's
+/// `apiKeyHelper` authenticates to the gateway, so a repository's own code
+/// would fail there.
+pub async fn child_env(credentials: &SharedCredentials) -> HashMap<String, String> {
+    let mut env = credentials.read().await.clone();
+    for key in [ANTHROPIC_BASE_URL, ANTHROPIC_API_KEY, ANTHROPIC_AUTH_TOKEN] {
+        env.remove(key);
+    }
+    env
 }
 
 /// The agent subprocess's credential map for one `GetCredentials` answer:
@@ -189,23 +207,10 @@ pub async fn fetch_and_apply_credentials_with_mode(
                 // Consume the long-lived user auth token: swap it into the gRPC
                 // client and persist it so a
                 // container restart can reuse it even after the bootstrap token
-                // has expired. Removed from the map so it is never set as a
-                // process/agent env var or written to server.env.
+                // has expired. Removed from the map so no child process is given it.
                 if let Some(user_token) = resp.credentials.remove(USER_AUTH_TOKEN) {
                     backend_client.update_auth_token(user_token.clone());
                     persist_user_auth_token(&state.config, &user_token).await;
-                }
-
-                for (key, value) in &resp.credentials {
-                    if ENV_SET_BLOCKLIST.contains(&key.as_str()) {
-                        continue;
-                    }
-                    // SAFETY: write is serialized — init runs first on the main thread,
-                    // then the single-loop refresher is the only caller. See module-level
-                    // note at the top of this file.
-                    unsafe {
-                        std::env::set_var(key, value);
-                    }
                 }
 
                 // A GitLab pod's token is also its `GIT_TOKEN`, so git.rs has one
@@ -219,9 +224,6 @@ pub async fn fetch_and_apply_credentials_with_mode(
                     GitCredentials::from_credentials(&resp.credentials)
                         .with_task_token(backend_client.auth_token());
 
-                // Store credentials in state for passing to agent subprocess.
-                // Filter out git-provider tokens so the long-running Claude CLI
-                // subprocess doesn't snapshot a stale value at spawn time.
                 *state.credentials.write().await =
                     agent_credentials(&resp.credentials, state.config.backend_api_url.as_deref());
 
@@ -472,10 +474,10 @@ mod tests {
 
     use super::{
         ANTHROPIC_BASE_URL, MAX_RETRY_DELAY, PersistMode, RETRY_BUDGET, agent_credentials,
-        exposed_user_token_paths, fallback_tokens, filter_agent_credentials,
-        gateway_api_key_helper, is_auth_rejection, persist_agent_credentials,
-        persist_user_auth_token, purge_exposed_user_tokens, terminal_rejection_reason,
-        token_expired,
+        child_env, exposed_user_token_paths, fallback_tokens,
+        fetch_and_apply_credentials_with_mode, filter_agent_credentials, gateway_api_key_helper,
+        is_auth_rejection, persist_agent_credentials, persist_user_auth_token,
+        purge_exposed_user_tokens, terminal_rejection_reason, token_expired,
     };
     use crate::config::{Config, test_support::minimal_config};
 
@@ -720,6 +722,58 @@ mod tests {
             filtered.get("CLAUDE_CODE_OAUTH_TOKEN"),
             Some(&"claude".to_string())
         );
+    }
+
+    struct AnsweringBackend(HashMap<String, String>);
+
+    #[async_trait::async_trait]
+    impl crate::backend_client::BackendClient for AnsweringBackend {
+        async fn get_credentials(
+            &self,
+            _task_id: &str,
+        ) -> Result<sandbox_proto::GetCredentialsResponse, tonic::Status> {
+            Ok(sandbox_proto::GetCredentialsResponse {
+                credentials: self.0.clone(),
+                ..Default::default()
+            })
+        }
+    }
+
+    #[tokio::test]
+    async fn a_fetch_reaches_children_and_never_this_process() {
+        let tmp = TempDir::new().unwrap();
+        let config = Config {
+            backend_api_url: Some("http://backend:8080".to_string()),
+            ..test_config(&tmp)
+        };
+        let answer = [
+            ("MOATLESS_FETCH_TEST_PLAIN", "plain"),
+            ("MOATLESS_FETCH_TEST_NUL", "a\0b"),
+            ("GIT_CONFIG_COUNT", "1"),
+            ("BASH_ENV", "/tmp/planted"),
+            ("GIT_USER_NAME", "Ada"),
+        ]
+        .map(|(key, value)| (key.to_string(), value.to_string()));
+        let state = crate::state::test_support::state_with(
+            config,
+            std::sync::Arc::new(AnsweringBackend(HashMap::from(answer))),
+        );
+        let bash_env = std::env::var_os("BASH_ENV");
+
+        fetch_and_apply_credentials_with_mode(&state, PersistMode::Refresh)
+            .await
+            .unwrap();
+
+        assert_eq!(
+            child_env(&state.credentials).await,
+            HashMap::from([
+                ("MOATLESS_FETCH_TEST_PLAIN".to_string(), "plain".to_string()),
+                ("GIT_USER_NAME".to_string(), "Ada".to_string()),
+            ])
+        );
+        assert!(std::env::var_os("MOATLESS_FETCH_TEST_PLAIN").is_none());
+        assert!(std::env::var_os("GIT_CONFIG_COUNT").is_none());
+        assert_eq!(std::env::var_os("BASH_ENV"), bash_env);
     }
 
     #[test]

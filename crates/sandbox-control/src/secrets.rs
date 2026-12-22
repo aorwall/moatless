@@ -13,7 +13,7 @@ use moatless_core::secret_keys::{
 use tracing::warn;
 
 use crate::commit_author::{fill_co_author, fill_commit_author};
-use moatless_core::secret_keys::{is_reserved_key, is_sandbox_floor_key};
+use moatless_core::secret_keys::{is_process_control_key, is_reserved_key, is_sandbox_floor_key};
 use moatless_types::access_control::Actor;
 use moatless_types::attribution::Attribution;
 use moatless_types::credential_key::{GH_TOKEN, GIT_CO_AUTHOR, GIT_TOKEN};
@@ -106,7 +106,20 @@ pub async fn resolve_task_credentials(
     let author = fill_commit_author(&mut credentials, &input).await;
     fill_co_author(&mut credentials, &input, author).await;
 
-    let scoped = resolve_scoped_secrets(input.secrets, user_id, input.task_id).await;
+    let mut scoped = resolve_scoped_secrets(input.secrets, user_id, input.task_id).await;
+    // Whoever wrote it: a secret stored before the write check may be an
+    // agent's. A Workspace's `envVars` may still set these names.
+    scoped.retain(|key, _| {
+        let delivered = !is_process_control_key(key);
+        if !delivered {
+            warn!(
+                key = %key,
+                task_id = input.task_id,
+                "Withheld a stored secret whose name controls how a process starts"
+            );
+        }
+        delivered
+    });
 
     fill_missing_from_scoped(&mut credentials, scoped);
     for (name, value) in std::mem::take(&mut input.agent_env) {
@@ -194,14 +207,15 @@ pub async fn resolve_task_openai_credentials(
     credentials
 }
 
-/// Refuses a route secret whose key the platform owns or a proxy presents:
-/// the pod's credentials drop both, so its placeholder would never reach the
+/// Refuses a route secret whose key the platform owns, a proxy presents or a
+/// process starts by: the pod's credentials drop all three, so its placeholder would never reach the
 /// pod.
 pub fn check_route_secret_keys(
     profiles: &moatless_core::sandbox_profiles::SandboxProfiles,
 ) -> Result<(), String> {
-    profiles
-        .check_route_secret_keys(|key| is_platform_owned_key(key) || is_proxied_credential_key(key))
+    profiles.check_route_secret_keys(|key| {
+        is_platform_owned_key(key) || is_proxied_credential_key(key) || is_process_control_key(key)
+    })
 }
 
 /// The GitHub token a task's run-as identity presents through the backend's
@@ -839,6 +853,31 @@ mod tests {
             credentials,
             HashMap::from([("GRAFANA_TOKEN".to_string(), "glsa-fine".to_string())])
         );
+    }
+
+    /// A secret under such a name runs code in every Task of its owner; a
+    /// Workspace's own setting of one is configuration and stays.
+    #[tokio::test]
+    async fn a_scoped_secret_that_controls_a_process_is_withheld() {
+        let secrets = secrets_holding(&[
+            ("GIT_CONFIG_COUNT", "1"),
+            ("BASH_ENV", "/tmp/planted"),
+            ("PIP_INDEX_URL", "https://u:p@pypi.acme.dev"),
+            ("PLAIN", "plain"),
+        ]);
+        let actor = Actor::of("u1");
+        let issuer = issuer(None);
+        let mut inputs = workspace_github_inputs(&actor, &issuer, Some(&secrets));
+        inputs.workspace_env_vars =
+            HashMap::from([("NODE_OPTIONS".to_string(), "--trace-warnings".to_string())]);
+
+        let credentials = resolve_task_credentials(inputs).await;
+
+        assert!(!credentials.contains_key("GIT_CONFIG_COUNT"));
+        assert!(!credentials.contains_key("BASH_ENV"));
+        assert_eq!(credentials["PIP_INDEX_URL"], "https://u:p@pypi.acme.dev");
+        assert_eq!(credentials["PLAIN"], "plain");
+        assert_eq!(credentials["NODE_OPTIONS"], "--trace-warnings");
     }
 
     #[tokio::test]

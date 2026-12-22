@@ -1,7 +1,7 @@
 //! Write-time refusals: credentials that only the backend's GitHub proxy and
 //! model gateway may present, and the network secrets route secrets replaced.
 
-use moatless_core::secret_keys::is_proxied_credential_key;
+use moatless_core::secret_keys::{is_process_control_key, is_proxied_credential_key};
 use moatless_types::secret::SecretKind;
 
 use super::error::SecretError;
@@ -52,6 +52,29 @@ pub(super) fn refuse_kind_change_out_of_internal(
         return Err(SecretError::BadRequest(
             "an internal secret changes kind only with a new value".to_string(),
         ));
+    }
+    Ok(())
+}
+
+/// Refuses a value under a key that no sandbox is given: a person who saved
+/// one would be told it was stored and never see it arrive.
+pub(super) fn refuse_undelivered_key(key: &str) -> Result<(), SecretError> {
+    if is_process_control_key(key) {
+        return Err(SecretError::BadRequest(format!(
+            "{key} controls how a process starts, so it never reaches a sandbox as a secret; \
+             set it in the workspace's envVars or in the command that needs it"
+        )));
+    }
+    Ok(())
+}
+
+/// Refuses a value holding a NUL byte, which no environment variable can
+/// carry: a sandbox given one could not start a process.
+pub(super) fn refuse_nul_value(key: &str, value: Option<&str>) -> Result<(), SecretError> {
+    if value.is_some_and(|value| value.contains('\0')) {
+        return Err(SecretError::BadRequest(format!(
+            "the value of {key} holds a NUL byte, which an environment variable cannot carry"
+        )));
     }
     Ok(())
 }

@@ -24,6 +24,7 @@ pub(crate) async fn compose_task_context(
             crate::commands::default_log_dir(&task_config.task_id),
             task_config.task_id.clone(),
         )
+        .with_credentials(Arc::clone(&shared.credentials))
         .with_journal(crate::commands::default_journal_path(
             &task_config.workspace_dir,
             &task_config.task_id,

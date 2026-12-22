@@ -16,7 +16,7 @@ use super::error::SecretError;
 use super::schemas::TaskSecretMetadata;
 use super::service::SecretCipher;
 use super::task_dao::{self, PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse};
-use super::write_checks::refuse_proxied_credential_value;
+use super::write_checks::{refuse_nul_value, refuse_proxied_credential_value};
 use moatless_core::secret_keys::{is_reserved_key, is_valid_secret_key};
 use moatless_types::secret::{SecretKind, SecretLifetime};
 
@@ -91,6 +91,7 @@ impl TaskSecrets {
         if value.trim().is_empty() {
             return Err(SecretError::BadRequest("The secret is empty.".to_string()));
         }
+        refuse_nul_value(key, Some(value))?;
         refuse_proxied_credential_value(SecretKind::Env, key, Some(value))?;
         let cipher = self
             .cipher
@@ -192,6 +193,21 @@ fn metadata(row: TaskSecretRow) -> Result<TaskSecretMetadata, SecretError> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The pool never connects, so only a refusal before the store passes.
+    #[tokio::test]
+    async fn a_value_with_a_nul_byte_is_refused() {
+        let pool = sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://postgres:postgres@127.0.0.1:1/postgres")
+            .unwrap();
+        let secrets = TaskSecrets::new(PgTaskSecretDao(pool), None);
+
+        let saved = secrets
+            .save("t1", "u1", "PLAIN", "a\0b", SecretLifetime::Turn)
+            .await;
+
+        assert!(matches!(saved, Err(SecretError::BadRequest(_))));
+    }
 
     #[test]
     fn a_missing_key_reads_as_not_on_this_task() {
