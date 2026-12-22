@@ -834,13 +834,14 @@ _Avoid_: saying a stored secret is delivered to a pod; only a Workspace's
 `envVars` are.
 
 **Task secret**:
-A value a person saves for one Task by answering `moat secret request`, read
-only through `moat secret run KEY -- <command>`, which passes it to that one
-child process and masks it in its output. It never enters the sandbox's
-environment, a file, or the prompt. Its **lifetime** deletes it: `once` on its
-first use, `turn` (the default) when the Turn that first used it ends, `task`
-with the Task. Every Task secret also goes when the Task settles, is closed or
-is deleted, and a reopen does not restore it. Each use and removal is audited.
+A value a person saves for one Task by answering `moat secret request` or by
+securing a key pasted in the composer, read only through
+`moat secret run KEY -- <command>`, which passes it to that one child process
+and masks it in its output. It never enters the sandbox's environment, a file,
+or the prompt. Its **lifetime** deletes it: `once` on its first use, `turn`
+(the default) when the Turn that first used it ends, `task` with the Task.
+Every Task secret also goes when the Task settles, is closed or is deleted, and
+a reopen does not restore it. Each use and removal is audited.
 _Avoid_: calling it a user secret scoped to a Task; it has no owner.
 
 **Task request**:

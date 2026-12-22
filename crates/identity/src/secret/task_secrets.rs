@@ -13,6 +13,7 @@ use std::sync::Arc;
 use sqlx::PgConnection;
 
 use super::error::SecretError;
+use super::models::EncryptedSecretValue;
 use super::schemas::TaskSecretMetadata;
 use super::service::SecretCipher;
 use super::task_dao::{self, PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse};
@@ -78,6 +79,57 @@ impl TaskSecrets {
         value: &str,
         lifetime: SecretLifetime,
     ) -> Result<TaskSecretMetadata, SecretError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let encrypted = self.checked(&id, key, value)?;
+        let row = self
+            .secrets
+            .replace(TaskSecretInsert {
+                id: &id,
+                task_id,
+                key,
+                lifetime: lifetime.as_str(),
+                value: &encrypted,
+                actor_id,
+            })
+            .await?;
+        metadata(row)
+    }
+
+    /// Save `value` as `key` on `task_id`, or `None`, having changed nothing,
+    /// when the Task already holds `key`. The caller has checked that
+    /// `actor_id` may write the Task.
+    pub async fn create(
+        &self,
+        task_id: &str,
+        actor_id: &str,
+        key: &str,
+        value: &str,
+        lifetime: SecretLifetime,
+    ) -> Result<Option<TaskSecretMetadata>, SecretError> {
+        let id = uuid::Uuid::new_v4().to_string();
+        let encrypted = self.checked(&id, key, value)?;
+        self.secrets
+            .create(TaskSecretInsert {
+                id: &id,
+                task_id,
+                key,
+                lifetime: lifetime.as_str(),
+                value: &encrypted,
+                actor_id,
+            })
+            .await?
+            .map(metadata)
+            .transpose()
+    }
+
+    /// `value` encrypted for the row `id`, or why no task secret may hold it
+    /// as `key`.
+    fn checked(
+        &self,
+        id: &str,
+        key: &str,
+        value: &str,
+    ) -> Result<EncryptedSecretValue, SecretError> {
         if !is_valid_secret_key(key) {
             return Err(SecretError::BadRequest(format!(
                 "secret key must match ^[A-Z_][A-Z0-9_]*$: {key}"
@@ -97,20 +149,7 @@ impl TaskSecrets {
             .cipher
             .as_ref()
             .ok_or(SecretError::EncryptionNotConfigured)?;
-        let id = uuid::Uuid::new_v4().to_string();
-        let encrypted = cipher.encrypt(&id, value)?;
-        let row = self
-            .secrets
-            .replace(TaskSecretInsert {
-                id: &id,
-                task_id,
-                key,
-                lifetime: lifetime.as_str(),
-                value: &encrypted,
-                actor_id,
-            })
-            .await?;
-        metadata(row)
+        cipher.encrypt(id, value)
     }
 
     /// `task_id`'s secrets, by key, without their values.

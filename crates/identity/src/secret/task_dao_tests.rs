@@ -248,6 +248,31 @@ async fn a_resave_replaces_the_value_and_starts_unused(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_create_leaves_a_held_key_alone(pool: PgPool) {
+    task(&pool, "t1").await;
+    let dao = PgTaskSecretDao(pool.clone());
+    let first = save(&dao, "t1", "TOKEN", "task").await;
+
+    let value = value();
+    let mut insert = TaskSecretInsert {
+        id: "second",
+        task_id: "t1",
+        key: "TOKEN",
+        lifetime: "turn",
+        value: &value,
+        actor_id: "user-1",
+    };
+    assert!(dao.create(insert).await.unwrap().is_none());
+    assert_eq!(dao.list("t1").await.unwrap()[0].record.id, first);
+    assert_eq!(audit_results(&pool, "create").await.len(), 1);
+
+    insert.key = "OTHER";
+    assert!(dao.create(insert).await.unwrap().is_some());
+    assert_eq!(keys(&dao, "t1").await, ["OTHER", "TOKEN"]);
+    assert_eq!(audit_results(&pool, "create").await.len(), 2);
+}
+
+#[sqlx::test]
 async fn user_and_global_reads_never_see_a_task_secret(pool: PgPool) {
     task(&pool, "t1").await;
     let dao = PgTaskSecretDao(pool.clone());

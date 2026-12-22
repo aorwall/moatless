@@ -12,7 +12,7 @@ use moatless_ports::task::TaskReader;
 use moatless_tasks::artifact::error::ArtifactError;
 use moatless_tasks::artifact::operations::Artifacts;
 use moatless_tasks::secret_request::error::SecretRequestError;
-use moatless_tasks::secret_request::service::{Answer, SecretRequests};
+use moatless_tasks::secret_request::service::{Answer, PastedSecret, SecretRequests};
 use moatless_tasks::task::operations::TaskCommands;
 use moatless_tasks::task::relations::TaskRelations;
 use moatless_tasks::task::slash_commands::SlashCommandReports;
@@ -323,7 +323,8 @@ impl ArtifactVisibilitySetter for TaskArtifacts {
     }
 }
 
-/// Secret request answers, through the Task band's own access checks.
+/// Secret request answers and pasted keys, through the Task band's own access
+/// checks.
 pub struct TaskSecretRequests(pub Arc<SecretRequests>);
 
 #[async_trait]
@@ -339,19 +340,35 @@ impl SecretRequestAnswerer for TaskSecretRequests {
         self.0
             .answer(viewer, login, task_id, activity_id, answer)
             .await
-            .map_err(|error| match error {
-                SecretRequestError::TaskNotFound(_) | SecretRequestError::NotFound(_) => {
-                    SecretRequestAnswerError::NotFound
-                }
-                SecretRequestError::AlreadyAnswered => SecretRequestAnswerError::AlreadyAnswered,
-                SecretRequestError::Forbidden(message)
-                | SecretRequestError::BadRequest(message) => {
-                    SecretRequestAnswerError::Refused(message)
-                }
-                other @ (SecretRequestError::Store(_) | SecretRequestError::Db(_)) => {
-                    SecretRequestAnswerError::Failed(moatless_core::error::causal_chain(&other))
-                }
-            })
+            .map_err(answer_error)
+    }
+
+    async fn save_pasted(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        pasted: PastedSecret,
+    ) -> Result<(), SecretRequestAnswerError> {
+        self.0
+            .save_pasted(viewer, task_id, pasted)
+            .await
+            .map_err(answer_error)
+    }
+}
+
+fn answer_error(error: SecretRequestError) -> SecretRequestAnswerError {
+    match error {
+        SecretRequestError::TaskNotFound(_) | SecretRequestError::NotFound(_) => {
+            SecretRequestAnswerError::NotFound
+        }
+        SecretRequestError::AlreadyAnswered => SecretRequestAnswerError::AlreadyAnswered,
+        SecretRequestError::KeyTaken(_) => SecretRequestAnswerError::KeyTaken,
+        SecretRequestError::Forbidden(message) | SecretRequestError::BadRequest(message) => {
+            SecretRequestAnswerError::Refused(message)
+        }
+        other @ (SecretRequestError::Store(_) | SecretRequestError::Db(_)) => {
+            SecretRequestAnswerError::Failed(moatless_core::error::causal_chain(&other))
+        }
     }
 }
 

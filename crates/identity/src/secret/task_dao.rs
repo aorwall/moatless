@@ -19,6 +19,7 @@ pub(crate) struct TaskSecretRow {
 
 const TASK_SECRET_COLUMNS: &str = "lifetime, first_used_turn, uses";
 
+#[derive(Clone, Copy)]
 pub(crate) struct TaskSecretInsert<'a> {
     pub id: &'a str,
     pub task_id: &'a str,
@@ -54,38 +55,21 @@ impl PgTaskSecretDao {
             .bind(input.key)
             .execute(&mut *tx)
             .await?;
-        let row = sqlx::query_as::<_, TaskSecretRow>(AssertSqlSafe(format!(
-            r#"INSERT INTO secrets (
-                   id, scope, owner_user_id, task_id, key, kind, lifetime,
-                   value_ciphertext, encryption_nonce, encrypted_data_key,
-                   kms_key_id, encryption_version,
-                   created_by, updated_by, created_at, updated_at, version
-               )
-               VALUES ($1, 'task', NULL, $2, $3, 'env', $4, $5, $6, $7, $8, $9,
-                       $10, $10, now(), now(), 1)
-               RETURNING {SECRET_COLUMNS}, {TASK_SECRET_COLUMNS}"#
-        )))
-        .bind(input.id)
-        .bind(input.task_id)
-        .bind(input.key)
-        .bind(input.lifetime)
-        .bind(&input.value.value_ciphertext)
-        .bind(&input.value.encryption_nonce)
-        .bind(&input.value.encrypted_data_key)
-        .bind(&input.value.kms_key_id)
-        .bind(input.value.encryption_version)
-        .bind(input.actor_id)
-        .fetch_one(&mut *tx)
-        .await?;
-        audit(
-            &mut tx,
-            input.actor_id,
-            "create",
-            "success",
-            &[(row.record.id.as_str(), input.key)],
-            input.task_id,
-        )
-        .await?;
+        let row = insert(&mut tx, &input)
+            .await?
+            .ok_or(sqlx::Error::RowNotFound)?;
+        tx.commit().await?;
+        Ok(row)
+    }
+
+    /// Save `key` on the Task, or `None`, having written nothing, when the
+    /// Task already holds it.
+    pub(crate) async fn create(
+        &self,
+        input: TaskSecretInsert<'_>,
+    ) -> Result<Option<TaskSecretRow>, sqlx::Error> {
+        let mut tx = self.0.begin().await?;
+        let row = insert(&mut tx, &input).await?;
         tx.commit().await?;
         Ok(row)
     }
@@ -167,6 +151,50 @@ impl PgTaskSecretDao {
         tx.commit().await?;
         Ok(Ok(opened))
     }
+}
+
+/// Insert `input` and its `create` audit row, or `None` when the Task already
+/// holds the key.
+async fn insert(
+    conn: &mut PgConnection,
+    input: &TaskSecretInsert<'_>,
+) -> Result<Option<TaskSecretRow>, sqlx::Error> {
+    let row = sqlx::query_as::<_, TaskSecretRow>(AssertSqlSafe(format!(
+        r#"INSERT INTO secrets (
+               id, scope, owner_user_id, task_id, key, kind, lifetime,
+               value_ciphertext, encryption_nonce, encrypted_data_key,
+               kms_key_id, encryption_version,
+               created_by, updated_by, created_at, updated_at, version
+           )
+           VALUES ($1, 'task', NULL, $2, $3, 'env', $4, $5, $6, $7, $8, $9,
+                   $10, $10, now(), now(), 1)
+           ON CONFLICT (scope, COALESCE(owner_user_id, task_id, ''), key) DO NOTHING
+           RETURNING {SECRET_COLUMNS}, {TASK_SECRET_COLUMNS}"#
+    )))
+    .bind(input.id)
+    .bind(input.task_id)
+    .bind(input.key)
+    .bind(input.lifetime)
+    .bind(&input.value.value_ciphertext)
+    .bind(&input.value.encryption_nonce)
+    .bind(&input.value.encrypted_data_key)
+    .bind(&input.value.kms_key_id)
+    .bind(input.value.encryption_version)
+    .bind(input.actor_id)
+    .fetch_optional(&mut *conn)
+    .await?;
+    if let Some(row) = &row {
+        audit(
+            conn,
+            input.actor_id,
+            "create",
+            "success",
+            &[(row.record.id.as_str(), input.key)],
+            input.task_id,
+        )
+        .await?;
+    }
+    Ok(row)
 }
 
 /// Delete `task_id`'s task secrets on `conn`, the `turn` ones first used in

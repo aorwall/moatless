@@ -1,4 +1,5 @@
-//! Asking for a secret and answering the request.
+//! Asking for a secret, answering the request, and saving a key a person
+//! pasted while writing to the Task.
 
 use std::sync::Arc;
 
@@ -16,7 +17,7 @@ use moatless_types::access_control::{Scope, ScopeContext};
 use moatless_types::activity::{SecretRequestAnswered, SecretRequestOutcome, SecretRequested};
 use moatless_types::credential_key::{GH_TOKEN, GIT_TOKEN};
 use moatless_types::secret::{SecretKind, SecretLifetime, SecretScope};
-use moatless_types::task::ExternalOrigin;
+use moatless_types::task::{ExternalOrigin, Task};
 use uuid::Uuid;
 
 use super::dao;
@@ -71,6 +72,16 @@ impl std::fmt::Debug for Answer {
             Self::Decline => f.write_str("Decline"),
         }
     }
+}
+
+/// A key a person pasted in the composer, to keep out of the message.
+/// Never logged: no `Debug`.
+pub struct PastedSecret {
+    pub key: String,
+    pub value: String,
+    pub lifetime: SecretLifetime,
+    /// The person chose to replace the value the Task holds under `key`.
+    pub replace: bool,
 }
 
 /// Where an answer saved the value, as the agent is told it.
@@ -166,11 +177,47 @@ impl SecretRequests {
         Ok(())
     }
 
+    /// Save `pasted` as a task secret of `task_id`, as `viewer`.
+    ///
+    /// Tells the agent nothing: the message the person is writing names the
+    /// key. A key the Task already holds is [`SecretRequestError::KeyTaken`]
+    /// unless `pasted.replace`.
+    pub async fn save_pasted(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        pasted: PastedSecret,
+    ) -> Result<(), SecretRequestError> {
+        let task = self.writable_task(viewer, task_id).await?;
+        may_paste(&task, &pasted.key).map_err(SecretRequestError::BadRequest)?;
+        let PastedSecret {
+            key,
+            value,
+            lifetime,
+            replace,
+        } = pasted;
+        let actor = &viewer.user_id;
+        let saved = if replace {
+            self.task_secrets
+                .save(task_id, actor, &key, &value, lifetime)
+                .await
+                .map(Some)
+        } else {
+            self.task_secrets
+                .create(task_id, actor, &key, &value, lifetime)
+                .await
+        };
+        match saved.map_err(store_error)? {
+            Some(_) => Ok(()),
+            None => Err(SecretRequestError::KeyTaken(key)),
+        }
+    }
+
     async fn writable_task(
         &self,
         ctx: &ScopeContext,
         task_id: &str,
-    ) -> Result<(), SecretRequestError> {
+    ) -> Result<Task, SecretRequestError> {
         let task = self
             .tasks
             .find_by_id(task_id, ctx)
@@ -178,11 +225,11 @@ impl SecretRequests {
             .ok_or_else(|| SecretRequestError::TaskNotFound(task_id.to_string()))?;
         if !ctx.can_write(&task.scoped_resource(), Some(task.visibility)) {
             return Err(SecretRequestError::Forbidden(
-                "Only someone who can change this thread can ask for or answer its secrets."
+                "Only someone who can change this thread can ask for, answer or save its secrets."
                     .to_string(),
             ));
         }
-        Ok(())
+        Ok(task)
     }
 
     /// Writes the answer's value where `saved_to` says.
@@ -224,11 +271,7 @@ impl SecretRequests {
                     .map(drop)
             }
         };
-        saved.map_err(|error| match error {
-            SecretError::Forbidden(message) => SecretRequestError::Forbidden(message),
-            SecretError::BadRequest(message) => SecretRequestError::BadRequest(message),
-            other => SecretRequestError::Store(other),
-        })
+        saved.map_err(store_error)
     }
 
     /// Wake the Task with what happened. The answer stands when this fails:
@@ -277,6 +320,40 @@ impl SecretRequests {
             );
         }
     }
+}
+
+fn store_error(error: SecretError) -> SecretRequestError {
+    match error {
+        SecretError::Forbidden(message) => SecretRequestError::Forbidden(message),
+        SecretError::BadRequest(message) => SecretRequestError::BadRequest(message),
+        other => SecretRequestError::Store(other),
+    }
+}
+
+/// Why a pasted value may not be saved as `key` on `task`. Quotes `key` only
+/// once it is a valid name, so a value sent in its place is not echoed.
+fn may_paste(task: &Task, key: &str) -> Result<(), String> {
+    if !is_valid_secret_key(key) {
+        return Err(
+            "A secret's name may use only capital letters, digits and underscores, and may not \
+             start with a digit."
+                .to_string(),
+        );
+    }
+    if !is_requestable_key(key) {
+        return Err(format!(
+            "{key} is a platform credential, which a thread cannot save: Moatless reaches \
+             GitHub and the models through its own connections. Give any other key another name."
+        ));
+    }
+    if task.sandbox_id() != task.task_id {
+        return Err(
+            "This thread runs in another thread's sandbox, which cannot use this thread's \
+             secrets. Save the key in that thread instead."
+                .to_string(),
+        );
+    }
+    Ok(())
 }
 
 /// The request `req` describes, made by `ctx`, or why it may not be made.

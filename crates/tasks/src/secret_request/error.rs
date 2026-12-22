@@ -25,6 +25,9 @@ pub enum SecretRequestError {
     #[error("This secret request was already answered")]
     AlreadyAnswered,
 
+    #[error("This task already has a secret named {0}")]
+    KeyTaken(String),
+
     #[error("Could not store the secret")]
     Store(#[source] SecretError),
 
@@ -38,7 +41,7 @@ impl IntoResponse for SecretRequestError {
             Self::TaskNotFound(_) | Self::NotFound(_) => (StatusCode::NOT_FOUND, self.to_string()),
             Self::BadRequest(_) => (StatusCode::BAD_REQUEST, self.to_string()),
             Self::Forbidden(_) => (StatusCode::FORBIDDEN, self.to_string()),
-            Self::AlreadyAnswered => (StatusCode::CONFLICT, self.to_string()),
+            Self::AlreadyAnswered | Self::KeyTaken(_) => (StatusCode::CONFLICT, self.to_string()),
             Self::Store(_) | Self::Db(_) => {
                 tracing::error!(
                     error = %moatless_core::error::causal_chain(&self),

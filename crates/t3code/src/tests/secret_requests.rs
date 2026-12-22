@@ -1,9 +1,10 @@
-//! Answering a secret request, against a mocked answerer.
+//! Answering a secret request and saving a pasted key, against a mocked
+//! answerer.
 
 use super::fixtures::*;
 use super::*;
 use crate::ports::{MockSecretRequestAnswerer, SecretRequestAnswerError};
-use moatless_tasks::secret_request::service::Answer;
+use moatless_tasks::secret_request::service::{Answer, PastedSecret};
 use moatless_types::secret::SecretLifetime;
 
 const ACTIVITY: &str = "6f1c2a52-6c9d-4f5e-9a63-3b0b9f0b6c11";
@@ -211,4 +212,123 @@ async fn an_answer_with_several_values_is_a_fields_mismatch() {
     assert_eq!(error["_tag"], "SecretRequestError", "{exit}");
     assert_eq!(error["reason"], "fields_mismatch", "{exit}");
     assert!(!exit.to_string().contains("s3cr3t-value"), "{exit}");
+}
+
+async fn store_pasted(answerer: MockSecretRequestAnswerer, payload: Value) -> Value {
+    let state = UiRpcState {
+        secret_requests: Arc::new(answerer),
+        ..state()
+    };
+    let frame = request("1", "secrets.storePasted", payload);
+    let mut session = session();
+    let output = session.handle_json(&frame, &state, &viewer()).await;
+    output.frames[0]["exit"].clone()
+}
+
+#[tokio::test]
+async fn a_pasted_key_is_saved_for_the_turn_and_answered_with_its_name_alone() {
+    let mut answerer = MockSecretRequestAnswerer::new();
+    answerer
+        .expect_save_pasted()
+        .withf(|_, task_id, pasted: &PastedSecret| {
+            task_id == "task-1"
+                && pasted.key == "API_KEY"
+                && pasted.value == "s3cret"
+                && pasted.lifetime == SecretLifetime::Turn
+                && !pasted.replace
+        })
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+
+    let exit = store_pasted(
+        answerer,
+        json!({ "threadId": "task-1", "key": "API_KEY", "value": "s3cret" }),
+    )
+    .await;
+
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+    assert_eq!(exit["value"], json!({ "key": "API_KEY" }));
+}
+
+#[tokio::test]
+async fn a_pasted_key_carries_the_lifetime_and_replace_the_person_chose() {
+    let mut answerer = MockSecretRequestAnswerer::new();
+    answerer
+        .expect_save_pasted()
+        .withf(|_, _, pasted: &PastedSecret| {
+            pasted.lifetime == SecretLifetime::Task && pasted.replace
+        })
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+
+    let exit = store_pasted(
+        answerer,
+        json!({
+            "threadId": "task-1", "key": "API_KEY", "value": "s3cret",
+            "lifetime": "task", "replace": true
+        }),
+    )
+    .await;
+
+    assert_eq!(exit["_tag"], "Success", "{exit}");
+}
+
+#[tokio::test]
+async fn a_pasted_key_that_cannot_be_saved_says_why() {
+    for (failure, tag, field, expected) in [
+        (
+            SecretRequestAnswerError::KeyTaken,
+            "SecretRequestError",
+            "reason",
+            "key_taken",
+        ),
+        (
+            SecretRequestAnswerError::NotFound,
+            "EnvironmentAuthorizationError",
+            "message",
+            "This thread does not exist, or you cannot open it.",
+        ),
+        (
+            SecretRequestAnswerError::Refused("Pick another name.".to_string()),
+            "EnvironmentAuthorizationError",
+            "message",
+            "Pick another name.",
+        ),
+    ] {
+        let mut answerer = MockSecretRequestAnswerer::new();
+        let mut failure = Some(failure);
+        answerer
+            .expect_save_pasted()
+            .returning(move |_, _, _| Err(failure.take().expect("called once")));
+
+        let exit = store_pasted(
+            answerer,
+            json!({ "threadId": "task-1", "key": "API_KEY", "value": "s3cret" }),
+        )
+        .await;
+
+        let error = &exit["cause"][0]["error"];
+        assert_eq!(error["_tag"], tag, "{exit}");
+        assert_eq!(error[field], expected, "{exit}");
+        assert!(!exit.to_string().contains("s3cret"), "{exit}");
+    }
+}
+
+/// A typed decode would quote the field it refused, or the whole payload.
+#[tokio::test]
+async fn a_malformed_paste_is_refused_without_quoting_it() {
+    for payload in [
+        json!({ "threadId": "task-1", "key": "API_KEY", "value": 424_242 }),
+        json!({ "threadId": "task-1", "value": "424242" }),
+        json!({ "threadId": "task-1", "key": "API_KEY", "value": "v", "lifetime": "424242" }),
+        json!("424242"),
+    ] {
+        let mut answerer = MockSecretRequestAnswerer::new();
+        answerer.expect_save_pasted().never();
+
+        let exit = store_pasted(answerer, payload).await;
+
+        assert_eq!(exit["_tag"], "Failure", "{exit}");
+        assert!(!exit.to_string().contains("424242"), "{exit}");
+    }
 }

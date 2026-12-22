@@ -107,6 +107,7 @@ sandbox.subscribeStatus	orchestration:read	stream
 scripts.listForThread	orchestration:read	detached
 scripts.run	orchestration:read	session
 secrets.answerRequest	orchestration:operate	session
+secrets.storePasted	orchestration:operate	session
 server.discoverSourceControl	orchestration:read	detached
 server.getConfig	orchestration:read	detached
 server.getSettings	orchestration:read	declared
