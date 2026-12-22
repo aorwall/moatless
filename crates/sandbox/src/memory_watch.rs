@@ -26,6 +26,12 @@ pub fn spawn(cancel: CancellationToken) -> Option<JoinHandle<()>> {
     Some(tokio::spawn(watch(limit, cancel)))
 }
 
+/// What the container's processes hold, without the page cache; see
+/// [`anon_bytes`].
+pub(crate) fn used_bytes() -> Option<u64> {
+    anon_bytes(&std::fs::read_to_string(MEMORY_STAT_PATH).ok()?)
+}
+
 async fn watch(limit: u64, cancel: CancellationToken) {
     let mut reported = None;
     let mut tick = tokio::time::interval(POLL);
@@ -35,10 +41,7 @@ async fn watch(limit: u64, cancel: CancellationToken) {
             () = cancel.cancelled() => return,
             _ = tick.tick() => {}
         }
-        let Some(anon) = std::fs::read_to_string(MEMORY_STAT_PATH)
-            .ok()
-            .and_then(|stat| anon_bytes(&stat))
-        else {
+        let Some(anon) = used_bytes() else {
             continue;
         };
         // Read each tick, so the bands follow an in-place resize.

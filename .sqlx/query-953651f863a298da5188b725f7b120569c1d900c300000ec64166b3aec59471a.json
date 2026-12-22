@@ -1,0 +1,14 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "DELETE FROM sandbox_pressure\n                   WHERE sandbox_id =\n                         COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "953651f863a298da5188b725f7b120569c1d900c300000ec64166b3aec59471a"
+}

@@ -280,6 +280,36 @@ pub struct SandboxEventPayload {
     pub resource_cause: Option<String>,
 }
 
+/// How long a stored [`SandboxPressure`] is believed without a new report. A
+/// pod that died under pressure reports no recovery, so this is what ends its
+/// warning.
+pub const SANDBOX_PRESSURE_LEASE: std::time::Duration = std::time::Duration::from_secs(180);
+
+/// One resource of a Sandbox near its limit.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ResourcePressure {
+    /// When this episode began. A new time means the resource recovered in
+    /// between.
+    pub since: DateTime<Utc>,
+    pub used_bytes: i64,
+    pub limit_bytes: i64,
+}
+
+/// Which of a Sandbox's limits it is near. All its Members share both.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct SandboxPressure {
+    pub memory: Option<ResourcePressure>,
+    /// The last OOM kill `memory` is held for, `None` when usage alone holds it.
+    pub oom_killed_at: Option<DateTime<Utc>>,
+    pub disk: Option<ResourcePressure>,
+}
+
+impl SandboxPressure {
+    pub fn is_calm(&self) -> bool {
+        self.memory.is_none() && self.disk.is_none()
+    }
+}
+
 /// Resources event payload — typed shape for `EventType::Resources` events.
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
 #[cfg_attr(feature = "openapi", derive(utoipa::ToSchema))]

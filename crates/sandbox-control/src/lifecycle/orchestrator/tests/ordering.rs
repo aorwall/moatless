@@ -126,6 +126,13 @@ async fn load_failure_is_intent_load_not_write() {
         ) -> Result<(), StoreError> {
             Ok(())
         }
+        async fn record_pressure(
+            &self,
+            _t: &str,
+            _pressure: &moatless_types::sandbox::SandboxPressure,
+        ) -> Result<(), StoreError> {
+            Ok(())
+        }
         async fn take_unreported_commands(
             &self,
             _t: &str,

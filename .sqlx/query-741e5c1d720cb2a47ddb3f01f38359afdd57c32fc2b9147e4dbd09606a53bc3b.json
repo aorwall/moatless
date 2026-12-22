@@ -1,0 +1,121 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "SELECT p.sandbox_id,\n                  array_agg(t.task_id ORDER BY t.created_at, t.task_id) AS \"task_ids!\",\n                  p.memory_since, p.memory_used_bytes, p.memory_limit_bytes,\n                  p.oom_killed_at,\n                  p.disk_since, p.disk_used_bytes, p.disk_limit_bytes\n           FROM sandbox_pressure p\n           JOIN sandboxes s ON s.sandbox_id = p.sandbox_id\n           JOIN tasks t ON t.sandbox_id = p.sandbox_id\n           WHERE p.reported_at > NOW() - make_interval(secs => $1)\n             AND s.desired_state = $2\n             AND t.status = $3\n           GROUP BY p.sandbox_id\n           ORDER BY p.sandbox_id",
+  "describe": {
+    "columns": [
+      {
+        "ordinal": 0,
+        "name": "sandbox_id",
+        "type_info": "Text",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "sandbox_id"
+          }
+        }
+      },
+      {
+        "ordinal": 1,
+        "name": "task_ids!",
+        "type_info": "TextArray",
+        "origin": "Expression"
+      },
+      {
+        "ordinal": 2,
+        "name": "memory_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "memory_since"
+          }
+        }
+      },
+      {
+        "ordinal": 3,
+        "name": "memory_used_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "memory_used_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 4,
+        "name": "memory_limit_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "memory_limit_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 5,
+        "name": "oom_killed_at",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "oom_killed_at"
+          }
+        }
+      },
+      {
+        "ordinal": 6,
+        "name": "disk_since",
+        "type_info": "Timestamptz",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "disk_since"
+          }
+        }
+      },
+      {
+        "ordinal": 7,
+        "name": "disk_used_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "disk_used_bytes"
+          }
+        }
+      },
+      {
+        "ordinal": 8,
+        "name": "disk_limit_bytes",
+        "type_info": "Int8",
+        "origin": {
+          "Table": {
+            "table": "sandbox_pressure",
+            "name": "disk_limit_bytes"
+          }
+        }
+      }
+    ],
+    "parameters": {
+      "Left": [
+        "Float8",
+        "Text",
+        "Text"
+      ]
+    },
+    "nullable": [
+      false,
+      null,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "hash": "741e5c1d720cb2a47ddb3f01f38359afdd57c32fc2b9147e4dbd09606a53bc3b"
+}

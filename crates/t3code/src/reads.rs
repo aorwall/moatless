@@ -334,5 +334,11 @@ mod refusal {
         async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error> {
             self.0.pull_request_link_changes().await
         }
+
+        async fn pressured_sandboxes(
+            &self,
+        ) -> Result<Vec<moatless_tasks::task_listing::PressuredSandbox>, sqlx::Error> {
+            self.0.pressured_sandboxes().await
+        }
     }
 }

@@ -10,6 +10,7 @@ mod dispatch;
 mod events;
 mod messages;
 mod plugins;
+mod pressure;
 mod state;
 mod stop_cause;
 mod trajectory;

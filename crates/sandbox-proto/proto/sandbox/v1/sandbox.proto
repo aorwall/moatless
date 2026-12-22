@@ -121,6 +121,12 @@ service BackendSandboxService {
   // can overwrite it. Auth via gRPC metadata.
   rpc TakeUnreportedCommands(TakeUnreportedCommandsRequest) returns (TakeUnreportedCommandsResponse);
 
+  // Replace what is stored about this sandbox running short of memory or
+  // workspace disk. Absolute, so a lost call is corrected by the next: a pod
+  // reports once at start, on every change, and again while under pressure.
+  // Auth via gRPC metadata.
+  rpc ReportResourcePressure(ReportResourcePressureRequest) returns (ReportResourcePressureResponse);
+
   // Why the task's previous sandbox container stopped, read from the lifecycle
   // events the pod watcher recorded, for the restart note. Call before this
   // container reports Ready: its own `pod_ready` ends the search. Auth via
@@ -167,6 +173,24 @@ message TakeUnreportedCommandsRequest {
 message TakeUnreportedCommandsResponse {
   repeated UnreportedCommand commands = 1;
 }
+
+// One resource near its limit.
+message ResourcePressure {
+  int64 since_unix_ms = 1;
+  int64 used_bytes = 2;
+  int64 limit_bytes = 3;
+}
+
+// A resource left unset is calm; both unset clears the stored warning.
+message ReportResourcePressureRequest {
+  string task_id = 1;
+  optional ResourcePressure memory = 2;
+  // The last OOM kill `memory` is held for, when it is held for one.
+  optional int64 oom_killed_at_unix_ms = 3;
+  optional ResourcePressure disk = 4;
+}
+
+message ReportResourcePressureResponse {}
 
 message GetLastStopCauseRequest {
   string task_id = 1;

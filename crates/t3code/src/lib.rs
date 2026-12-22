@@ -27,6 +27,7 @@ mod feed;
 pub mod files;
 mod git_actions;
 mod handlers;
+mod host_pressure;
 pub mod hub_models;
 mod issues;
 mod lineage;

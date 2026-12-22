@@ -219,6 +219,13 @@ impl LifecycleDao for InMemoryLifecycleDao {
     ) -> Result<(), StoreError> {
         Ok(())
     }
+    async fn record_pressure(
+        &self,
+        _task_id: &str,
+        _pressure: &moatless_types::sandbox::SandboxPressure,
+    ) -> Result<(), StoreError> {
+        Ok(())
+    }
     async fn take_unreported_commands(
         &self,
         _task_id: &str,

@@ -243,6 +243,7 @@ pub const CONCERNS: &[Concern] = &[
             "crates/tasks/src/task_listing/listed_dao",
             "crates/tasks/src/task_listing/names_dao",
             "crates/tasks/src/task_listing/older_settled_dao",
+            "crates/tasks/src/task_listing/pressure_dao",
             "crates/tasks/src/search/dao",
         ],
         tables: &["task_follows", "task_read_receipts", "tasks"],
@@ -486,6 +487,7 @@ pub const CONCERNS: &[Concern] = &[
             "crates/sandbox-control/src/lifecycle/db",
         ],
         tables: &[
+            "sandbox_pressure",
             "sandbox_unreported_commands",
             "sandboxes",
             "task_running_commands",
