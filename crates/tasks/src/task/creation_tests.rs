@@ -7,6 +7,7 @@ use crate::task::access::MockAccessCompiler;
 use crate::task::dao::MockTaskDao;
 use crate::task::relations::{MockTaskRelationDao, TaskRelation};
 use crate::task::repositories::MockTaskRepositoryDao;
+use crate::task::test_support::resolved_workspace;
 use async_trait::async_trait;
 use moatless_core::events::test_support::RecordingPublisher;
 use moatless_ports::sandbox::{
@@ -157,7 +158,7 @@ fn service_with(
     workspaces.expect_placements().returning(|_| Ok(vec![]));
     workspaces
         .expect_resolve()
-        .returning(|id| Ok(Some(resolved(id))));
+        .returning(|id| Ok(Some(resolved_workspace(id))));
     let mut task_repositories = MockTaskRepositoryDao::new();
     task_repositories
         .expect_record()
@@ -197,25 +198,6 @@ fn compiling(access: moatless_access::TaskAccess) -> Arc<dyn AccessCompiler> {
         })
     });
     Arc::new(compiler)
-}
-
-/// A declared Workspace `id` with nothing set.
-fn resolved(id: &WorkspaceId) -> moatless_workspace_ports::ResolvedWorkspace {
-    moatless_workspace_ports::ResolvedWorkspace {
-        id: id.clone(),
-        name: id.to_string(),
-        docker_image: None,
-        docker_access: None,
-        system_prompt: None,
-        setup_commands: None,
-        env_vars: None,
-        resources: None,
-        language_servers: None,
-        profile: None,
-        node_selector: None,
-        run_as_user_id: None,
-        deleted: false,
-    }
 }
 
 fn joiner_never() -> MockSandboxJoiner {
@@ -1122,7 +1104,7 @@ async fn a_new_task_is_given_its_own_and_its_workspaces_repositories() {
     let mut workspaces = MockWorkspaceResolver::new();
     workspaces
         .expect_resolve()
-        .returning(|id| Ok(Some(resolved(id))));
+        .returning(|id| Ok(Some(resolved_workspace(id))));
     workspaces.expect_placements().returning(|_| {
         Ok(["repo2", "repo3"]
             .into_iter()
@@ -1204,6 +1186,36 @@ async fn a_workspace_no_entry_declares_is_refused_before_persistence() {
         err,
         TaskCreationError::BadRequest(msg) if msg.contains("does not exist")
     ));
+}
+
+#[tokio::test]
+async fn a_task_is_stored_under_the_entry_that_replaced_the_workspace_it_names() {
+    let mut tasks = MockTaskDao::new();
+    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
+    tasks
+        .expect_insert_task()
+        .withf(|row, _, _| row.workspace_id.as_deref() == Some("ws_app"))
+        .times(1)
+        .returning(|_, _, _| Ok(()));
+    let mut svc = service(
+        tasks,
+        MockStarter::new(),
+        joiner_never(),
+        preflight_ok(),
+        Arc::new(RecordingPublisher::new()),
+    );
+    let mut workspaces = MockWorkspaceResolver::new();
+    workspaces
+        .expect_resolve()
+        .returning(|_| Ok(Some(resolved_workspace(&WorkspaceId::declared("app")))));
+    workspaces.expect_placements().returning(|_| Ok(vec![]));
+    svc.workspaces = Arc::new(workspaces);
+
+    let mut req = sample_request();
+    req.workspace_id = WorkspaceId::default_for("repo1");
+    req.provision = false;
+    let outcome = svc.create(req, empty_payload, no_message).await.unwrap();
+    assert_eq!(outcome.task.workspace_id.as_deref(), Some("ws_app"));
 }
 
 #[tokio::test]
@@ -1527,69 +1539,5 @@ async fn a_root_task_reads_no_tree() {
         .expect("a Task with no parent edge");
 }
 
-fn grouping_service(expect: impl FnOnce(&mut MockTaskDao)) -> TaskCreationService {
-    let mut tasks = MockTaskDao::new();
-    tasks.expect_exists_by_short_id().returning(|_| Ok(false));
-    tasks.expect_insert_task().returning(|_, _, _| Ok(()));
-    expect(&mut tasks);
-    let mut relations = MockTaskRelationDao::new();
-    relations.expect_insert().returning(|_| Ok(()));
-    let mut starter = MockStarter::new();
-    starter.expect_start().returning(|_| Ok(()));
-    service_with(
-        tasks,
-        joiner_never(),
-        relations,
-        crate::task::fork::MockTaskForkDao::new(),
-        starter,
-        preflight_ok(),
-        Arc::new(RecordingPublisher::new()),
-    )
-}
-
-fn fork_of_parent_1(side_chat: bool) -> NewTaskRequest {
-    let mut req = sample_request();
-    req.forked_from = Some(ForkedFrom {
-        side_chat,
-        source_task_id: "parent-1".into(),
-        at_turn: None,
-        source_event_id: None,
-    });
-    req
-}
-
-#[tokio::test]
-async fn a_child_or_fork_joins_its_parents_group_for_its_creator() {
-    for req in [
-        {
-            let mut req = sample_request();
-            req.parent = Some(CreatedByParent {
-                parent_task_id: "parent-1".into(),
-                context: serde_json::json!({}),
-            });
-            req
-        },
-        fork_of_parent_1(false),
-    ] {
-        let svc = grouping_service(|tasks| {
-            tasks
-                .expect_group_with_parent()
-                .withf(|user, _, parent| user == "user1" && parent == "parent-1")
-                .times(1)
-                .returning(|_, _, _| Ok(None));
-        });
-        svc.create(req, empty_payload, no_message).await.unwrap();
-    }
-}
-
-#[tokio::test]
-async fn a_side_chat_or_a_loops_task_joins_no_group() {
-    let mut loop_child = fork_of_parent_1(false);
-    loop_child.loop_id = Some("loop-1".into());
-    for req in [fork_of_parent_1(true), loop_child, sample_request()] {
-        let svc = grouping_service(|tasks| {
-            tasks.expect_group_with_parent().never();
-        });
-        svc.create(req, empty_payload, no_message).await.unwrap();
-    }
-}
+#[path = "creation_group_tests.rs"]
+mod group;

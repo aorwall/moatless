@@ -490,6 +490,7 @@ async fn access_parent(
 /// may not write is reported as one that is not there.
 async fn joined_sandbox(
     tasks: &TaskCommands,
+    workspaces: &dyn WorkspaceResolver,
     scope_ctx: &ScopeContext,
     caller_sandbox: Option<&str>,
     sandbox_id: &str,
@@ -516,12 +517,32 @@ async fn joined_sandbox(
             .filter(|task| scope_ctx.can_write(&task.scoped_resource(), Some(task.visibility))),
     }
     .ok_or_else(not_found)?;
-    if founder.workspace_id.as_deref() != Some(workspace_id.as_str()) {
+    let same = match founder.workspace_id.map(WorkspaceId::new) {
+        Some(founded_on) => {
+            founded_on == *workspace_id
+                || current_id(workspaces, founded_on).await?
+                    == current_id(workspaces, workspace_id.clone()).await?
+        }
+        None => false,
+    };
+    if !same {
         return Err(TaskError::BadRequest(format!(
             "sandbox {sandbox_id} runs another Workspace than {workspace_id}"
         )));
     }
     Ok(())
+}
+
+/// The id of the Workspace `id` resolves to: another one when a declared entry
+/// replaced the default Workspace `id` names, `id` itself when none resolves.
+async fn current_id(
+    workspaces: &dyn WorkspaceResolver,
+    id: WorkspaceId,
+) -> Result<WorkspaceId, TaskError> {
+    Ok(workspaces
+        .resolve(&id)
+        .await?
+        .map_or(id, |workspace| workspace.id))
 }
 
 /// The `created_by` edge a create request records: the parent it names, else
@@ -601,6 +622,7 @@ pub async fn normalize(
     if let Some((sandbox_id, _)) = &req.sandbox {
         joined_sandbox(
             tasks,
+            workspaces,
             scope_ctx,
             caller_sandbox.as_deref(),
             sandbox_id,
@@ -992,6 +1014,7 @@ mod tests {
     use uuid::Uuid;
 
     use super::*;
+    use crate::task::test_support::resolved_workspace;
     use moatless_workspace_ports::MockWorkspaceResolver;
 
     /// Commands whose every Task sits on the Sandbox `sandbox`.
@@ -1039,6 +1062,34 @@ mod tests {
         TaskCommands::new(Arc::new(store))
     }
 
+    /// A resolver under which no Workspace replaced another.
+    fn unreplaced() -> MockWorkspaceResolver {
+        workspace_running_as(None)
+    }
+
+    #[tokio::test]
+    async fn a_join_matches_a_replaced_id_with_the_entry_that_replaced_it() {
+        let replaced = WorkspaceId::default_for("r1");
+        let entry = WorkspaceId::declared("app");
+        let mut workspaces = MockWorkspaceResolver::new();
+        workspaces.expect_resolve().returning(|id| {
+            let mut workspace = resolved_workspace(id);
+            if *id == WorkspaceId::default_for("r1") {
+                workspace.id = WorkspaceId::declared("app");
+            }
+            Ok(Some(workspace))
+        });
+        for (founded_on, named) in [(&entry, &replaced), (&replaced, &entry)] {
+            let mut founder = crate::task::test_support::make_task_row("sbx-1", "alice");
+            founder.workspace_id = Some(founded_on.to_string());
+            let tasks = founded_by(founder);
+            let alice = ctx("alice", false);
+            joined_sandbox(&tasks, &workspaces, &alice, None, "sbx-1", named)
+                .await
+                .expect("both ids name one Workspace");
+        }
+    }
+
     #[tokio::test]
     async fn a_person_joins_only_a_sandbox_whose_founding_task_they_write() {
         let workspace = WorkspaceId::new(crate::task::test_support::FIXTURE_WORKSPACE);
@@ -1046,7 +1097,17 @@ mod tests {
         let tasks = founded_by(founder.clone());
         let join = |user: &'static str, sandbox: &'static str| {
             let (tasks, workspace) = (&tasks, &workspace);
-            async move { joined_sandbox(tasks, &ctx(user, false), None, sandbox, workspace).await }
+            async move {
+                joined_sandbox(
+                    tasks,
+                    &unreplaced(),
+                    &ctx(user, false),
+                    None,
+                    sandbox,
+                    workspace,
+                )
+                .await
+            }
         };
 
         join("alice", "sbx-alice").await.expect("its owner joins");
@@ -1062,8 +1123,15 @@ mod tests {
         );
 
         let elsewhere = WorkspaceId::new("ws-other");
-        let refused =
-            joined_sandbox(&tasks, &ctx("alice", false), None, "sbx-alice", &elsewhere).await;
+        let refused = joined_sandbox(
+            &tasks,
+            &unreplaced(),
+            &ctx("alice", false),
+            None,
+            "sbx-alice",
+            &elsewhere,
+        )
+        .await;
         assert!(
             matches!(refused, Err(TaskError::BadRequest(_))),
             "{refused:?}"
@@ -1073,9 +1141,16 @@ mod tests {
             visibility: Visibility::Public,
             ..founder
         });
-        joined_sandbox(&public, &ctx("bob", false), None, "sbx-alice", &workspace)
-            .await
-            .expect("a public Task's writer joins");
+        joined_sandbox(
+            &public,
+            &unreplaced(),
+            &ctx("bob", false),
+            None,
+            "sbx-alice",
+            &workspace,
+        )
+        .await
+        .expect("a public Task's writer joins");
     }
 
     #[tokio::test]
@@ -1085,11 +1160,26 @@ mod tests {
         let tasks = founded_by(crate::task::test_support::make_task_row("sbx-1", "alice"));
         let bob = ctx("bob", false);
 
-        joined_sandbox(&tasks, &bob, Some("sbx-1"), "sbx-1", &workspace)
-            .await
-            .expect("its own Sandbox");
+        joined_sandbox(
+            &tasks,
+            &unreplaced(),
+            &bob,
+            Some("sbx-1"),
+            "sbx-1",
+            &workspace,
+        )
+        .await
+        .expect("its own Sandbox");
         let elsewhere = WorkspaceId::new("ws-other");
-        let refused = joined_sandbox(&tasks, &bob, Some("sbx-1"), "sbx-1", &elsewhere).await;
+        let refused = joined_sandbox(
+            &tasks,
+            &unreplaced(),
+            &bob,
+            Some("sbx-1"),
+            "sbx-1",
+            &elsewhere,
+        )
+        .await;
         assert!(
             matches!(refused, Err(TaskError::BadRequest(_))),
             "{refused:?}"
@@ -1098,7 +1188,15 @@ mod tests {
         let mut unread = crate::task::dao::MockTaskDao::new();
         unread.expect_find_by_id().never();
         let unread = TaskCommands::new(Arc::new(unread));
-        let refused = joined_sandbox(&unread, &bob, Some("sbx-1"), "sbx-alice", &workspace).await;
+        let refused = joined_sandbox(
+            &unread,
+            &unreplaced(),
+            &bob,
+            Some("sbx-1"),
+            "sbx-alice",
+            &workspace,
+        )
+        .await;
         assert!(
             matches!(refused, Err(TaskError::Forbidden(_))),
             "{refused:?}"
@@ -1368,21 +1466,9 @@ mod tests {
     fn workspace_running_as(run_as: Option<&'static str>) -> MockWorkspaceResolver {
         let mut workspaces = MockWorkspaceResolver::new();
         workspaces.expect_resolve().returning(move |id| {
-            Ok(Some(moatless_workspace_ports::ResolvedWorkspace {
-                id: id.clone(),
-                name: id.to_string(),
-                docker_image: None,
-                docker_access: None,
-                system_prompt: None,
-                setup_commands: None,
-                env_vars: None,
-                resources: None,
-                language_servers: None,
-                profile: None,
-                node_selector: None,
-                run_as_user_id: run_as.map(str::to_string),
-                deleted: false,
-            }))
+            let mut workspace = resolved_workspace(id);
+            workspace.run_as_user_id = run_as.map(str::to_string);
+            Ok(Some(workspace))
         });
         workspaces
     }
