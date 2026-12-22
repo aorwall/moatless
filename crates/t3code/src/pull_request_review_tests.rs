@@ -21,6 +21,7 @@ pub(crate) fn definition_of(repo: &SourceControlRepo) -> Definition {
             delete_branch: false,
             range_comments: false,
             reviewer_search: false,
+            artifacts: false,
         };
     }
     definition
@@ -106,7 +107,7 @@ fn detail_carries_the_status_read_beside_it() {
             url: None,
             required: None,
         }],
-        viewer: None,
+        ..Default::default()
     };
     let detail = detail_json(&target(), &github(), "Acme", &overview(), &status);
     assert_eq!(
@@ -330,6 +331,7 @@ fn forgejo_is_offered_only_what_its_driver_can_do() {
     assert_eq!(capabilities["review"]["rangeComment"], false);
     assert_eq!(capabilities["reviewers"]["searchCandidates"], false);
     assert_eq!(capabilities["deleteBranch"], false);
+    assert_eq!(capabilities["artifacts"], false);
     let permissions = &detail["viewerPermissions"];
     assert_eq!(
         permissions["actions"],
@@ -364,4 +366,129 @@ async fn a_named_host_reaches_only_its_own_repository() {
     };
     let reached = reach_through(&host, &conversations, &bound, &viewer, &elsewhere).await;
     assert!(matches!(reached, Err(PullRequestReviewError::Unknown)));
+}
+
+/// GitHub drops a pull request's `autoMergeRequest` once it is queued, and T3
+/// shows the queue only on one that reads as armed.
+#[test]
+fn a_queued_pull_request_reads_as_queued_and_armed() {
+    use moatless_types::pull_request_conversation::MergeQueueState;
+    let status = PullRequestStatus {
+        viewer: Some(PullRequestViewerRights {
+            can_write: true,
+            ..Default::default()
+        }),
+        merge_queue: Some(MergeQueueEntry {
+            state: MergeQueueState::AwaitingChecks,
+            position: 3,
+        }),
+        ..Default::default()
+    };
+    let detail = detail_json(&target(), &github(), "Acme", &overview(), &status);
+    assert_eq!(
+        detail["mergeQueue"],
+        json!({ "state": "awaiting-checks", "position": 3 })
+    );
+    assert_eq!(detail["autoMergeEnabled"], true);
+    assert!(detail.get("autoMergeMethod").is_none());
+    assert!(detail.get("mergeQueueRemoval").is_none());
+    assert_eq!(
+        detail["viewerPermissions"]["actions"],
+        json!(["merge", "disable-auto-merge"])
+    );
+}
+
+#[test]
+fn a_pull_request_the_queue_dropped_says_why() {
+    use moatless_types::pull_request_conversation::MergeQueueRemoval;
+    let status = PullRequestStatus {
+        viewer: Some(PullRequestViewerRights::default()),
+        merge_queue_removal: Some(MergeQueueRemoval {
+            id: "RFMQE_1".into(),
+            removed_at: "2026-12-21T22:10:35Z".into(),
+            reason: None,
+        }),
+        ..Default::default()
+    };
+    let detail = detail_json(&target(), &github(), "Acme", &overview(), &status);
+    assert_eq!(
+        detail["mergeQueueRemoval"],
+        json!({ "id": "RFMQE_1", "removedAt": "2026-12-21T22:10:35Z", "reason": null })
+    );
+    assert!(detail.get("mergeQueue").is_none());
+    assert_eq!(detail["autoMergeEnabled"], false);
+}
+
+fn artifact_page() -> PullRequestArtifactPage {
+    PullRequestArtifactPage {
+        items: vec![
+            PullRequestArtifact {
+                number: 1,
+                name: "Coverage".into(),
+                author: Some("octocat".into()),
+                markdown: Some("# 91%".into()),
+                updated_at: "2026-12-18T09:00:00Z".into(),
+                ..Default::default()
+            },
+            PullRequestArtifact {
+                number: 2,
+                name: "Trace".into(),
+                commit_sha: Some("0a1b2c3".into()),
+                html: Some("<script>steal()</script>".into()),
+                updated_at: "2026-12-18T10:00:00Z".into(),
+                ..Default::default()
+            },
+        ],
+        has_next_page: true,
+    }
+}
+
+#[test]
+fn artifacts_are_listed_without_their_html() {
+    assert_eq!(
+        artifacts_json(artifact_page(), None),
+        json!({
+            "items": [
+                { "number": 1, "name": "Coverage", "author": "octocat", "commitSha": null, "markdown": "# 91%" },
+                { "number": 2, "name": "Trace", "author": null, "commitSha": "0a1b2c3", "markdown": null,
+                  "htmlUpdatedAt": "2026-12-18T10:00:00Z" },
+            ],
+            "hasNextPage": true,
+        })
+    );
+}
+
+#[test]
+fn an_artifacts_html_is_answered_only_at_the_version_listed() {
+    let version = |updated_at: &str| ArtifactVersion {
+        number: 2,
+        updated_at: updated_at.into(),
+    };
+    assert_eq!(
+        artifacts_json(artifact_page(), Some(&version("2026-12-18T10:00:00Z"))),
+        json!({ "items": [], "hasNextPage": true, "html": "<script>steal()</script>" })
+    );
+    assert_eq!(
+        artifacts_json(artifact_page(), Some(&version("2026-12-17T10:00:00Z"))),
+        json!({ "items": [], "hasNextPage": true })
+    );
+}
+
+/// The payload T3 sends to open one HTML artifact; `number` names the pull
+/// request outside `html` and the artifact inside it.
+#[test]
+fn an_artifacts_request_names_a_page_and_one_html_version() {
+    let input: PullRequestArtifactsInput = serde_json::from_value(json!({
+        "projectId": "ws-1",
+        "repository": "Acme/App",
+        "number": 7,
+        "page": 2,
+        "headSha": "0a1b2c3",
+        "html": { "number": 2, "updatedAt": "2026-12-18T10:00:00Z" },
+    }))
+    .unwrap();
+    assert_eq!(input.reference.target().unwrap().number, 7);
+    assert_eq!(input.page, Some(2));
+    assert_eq!(input.head_sha.as_deref(), Some("0a1b2c3"));
+    assert_eq!(input.html.unwrap().number, 2);
 }

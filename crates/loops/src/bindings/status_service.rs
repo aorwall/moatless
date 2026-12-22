@@ -50,6 +50,20 @@ pub fn should_refresh(
         .is_none_or(|updated_at| updated_at < cutoff)
 }
 
+/// How long a status stands before it is read from its host again, whether
+/// this process cached it or a binding's row recorded it.
+const STATUS_TTL: Duration = Duration::from_mins(2);
+
+/// Whether `binding`'s row had its status written, by a fetch here or on
+/// another replica or by a webhook, recently enough to stand without a fetch.
+///
+/// Read before [`get_or_fetch`], whose cache no webhook clears.
+pub fn recorded_recently(binding: &TaskBinding, now: DateTime<Utc>) -> bool {
+    binding
+        .external_status_updated_at
+        .is_some_and(|updated_at| updated_at + STATUS_TTL > now)
+}
+
 /// Process-global cache keyed by the external subject a binding points at (see
 /// [`AdapterBindingStatus::binding_status_key`]), so bindings sharing a subject
 /// share one entry and API call.
@@ -60,7 +74,7 @@ fn cache() -> &'static Cache<String, ExternalStatus> {
     static CACHE: OnceLock<Cache<String, ExternalStatus>> = OnceLock::new();
     CACHE.get_or_init(|| {
         Cache::builder()
-            .time_to_live(Duration::from_mins(2))
+            .time_to_live(STATUS_TTL)
             .max_capacity(10_000)
             .build()
     })
@@ -76,7 +90,7 @@ fn failure_cache() -> &'static Cache<String, ()> {
     static CACHE: OnceLock<Cache<String, ()>> = OnceLock::new();
     CACHE.get_or_init(|| {
         Cache::builder()
-            .time_to_live(Duration::from_mins(2))
+            .time_to_live(STATUS_TTL)
             .max_capacity(10_000)
             .build()
     })
@@ -131,9 +145,7 @@ async fn get_or_fetch_over(
 
     cache.insert(key, fetched.clone()).await;
 
-    // Write-through. `TASK_BINDING_SELECT` does not list the `external_status*`
-    // columns and `TaskBindingRow` defaults them, so no production read sees
-    // what this writes — the `integration_adapters` db-tests are its readers.
+    // Write-through, which `recorded_recently` then reads on every replica.
     if let Err(e) = task_bindings
         .record_external_status(
             &binding.id,
@@ -228,6 +240,15 @@ mod tests {
     /// stale.
     fn cutoff() -> DateTime<Utc> {
         Utc::now() - ChronoDuration::seconds(300)
+    }
+
+    #[test]
+    fn a_row_stands_for_the_ttl_after_it_was_written() {
+        let now = Utc::now();
+        assert!(!recorded_recently(&binding(Some("open"), None), now));
+        let written = |seconds| binding(Some("open"), Some(now - ChronoDuration::seconds(seconds)));
+        assert!(recorded_recently(&written(119), now));
+        assert!(!recorded_recently(&written(120), now));
     }
 
     #[test]

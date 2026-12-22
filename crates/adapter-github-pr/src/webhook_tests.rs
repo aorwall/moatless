@@ -1157,7 +1157,7 @@ async fn a_completed_check_suite_rereads_each_of_its_pull_requests() {
         .status_observations
         .iter()
         .map(|observation| match observation {
-            WebhookStatusObservation::ChecksCompleted { subject } => subject.key(),
+            WebhookStatusObservation::Reread { subject } => subject.key(),
             _ => panic!("expected a checks reread"),
         })
         .collect();
@@ -1197,4 +1197,45 @@ async fn a_comment_carries_its_senders_account_id() {
             .primary,
     );
     assert_eq!(comment.sender_external_id.as_deref(), Some("583231"));
+}
+
+/// The status observations of a `pull_request` webhook reporting `action`.
+async fn observed(action: &str) -> Vec<WebhookStatusObservation> {
+    let payload = serde_json::json!({
+        "action": action,
+        "sender": {"login": "octocat"},
+        "pull_request": {
+            "number": 42, "state": "open", "title": "t", "html_url": "u",
+            "base": {"ref": "main"}, "head": {"ref": "feature"}
+        }
+    });
+    normalize_payload("pull_request", &payload, &fake_rule())
+        .await
+        .status_observations
+}
+
+#[tokio::test]
+async fn entering_or_leaving_a_merge_queue_rereads_the_pull_request() {
+    for action in ["enqueued", "dequeued"] {
+        let observations = observed(action).await;
+        assert_eq!(observations.len(), 1, "{action}");
+        assert!(observations[0].reads_live(), "{action}");
+        assert_eq!(
+            observations[0].subject_key(),
+            "github:github.com/soaplabs/repo#42"
+        );
+    }
+}
+
+/// `mergeQueue` is `null` once closed, and left out where the event
+/// says nothing of it, so the stored entry stands.
+#[tokio::test]
+async fn closing_clears_the_stored_merge_queue_entry() {
+    for (action, expected) in [("closed", Some(serde_json::Value::Null)), ("edited", None)] {
+        let observations = observed(action).await;
+        let [WebhookStatusObservation::PullRequest { status, .. }] = observations.as_slice() else {
+            panic!("expected one status write for {action}");
+        };
+        assert_eq!(status.raw.get("mergeQueue"), expected.as_ref(), "{action}");
+    }
 }

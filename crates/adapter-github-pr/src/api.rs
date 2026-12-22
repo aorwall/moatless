@@ -232,6 +232,33 @@ pub(super) fn graphql_url(base_url: &str) -> String {
     }
 }
 
+/// `resp`'s body, or `None` past `max` bytes: read in chunks, so an oversized
+/// one is refused at the cap rather than first held whole in memory.
+pub(super) async fn read_capped(
+    resp: &mut reqwest::Response,
+    max: usize,
+    operation: &str,
+) -> Result<Option<Vec<u8>>, AdapterError> {
+    if resp
+        .content_length()
+        .is_some_and(|length| length > max as u64)
+    {
+        return Ok(None);
+    }
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp
+        .chunk()
+        .await
+        .map_err(|e| SharedAdapterError::provider_response_invalid(operation, e))?
+    {
+        if bytes.len() + chunk.len() > max {
+            return Ok(None);
+        }
+        bytes.extend_from_slice(&chunk);
+    }
+    Ok(Some(bytes))
+}
+
 impl GithubPrApi {
     /// A client for `token` against the REST root `base_url`.
     #[cfg(test)]
@@ -1085,25 +1112,9 @@ impl GithubPrApi {
             return Err(rejection("GitHub file_text", status, &headers, &text));
         }
         let too_large = || invalid(format!("{path} is too large to show"));
-        // Read in chunks so a file of up to GitHub's 100 MB is refused at the
-        // cap rather than first held whole in memory.
-        if resp
-            .content_length()
-            .is_some_and(|length| length > MAX_FILE_BYTES as u64)
-        {
-            return Err(too_large());
-        }
-        let mut bytes = Vec::new();
-        while let Some(chunk) = resp
-            .chunk()
-            .await
-            .map_err(|e| SharedAdapterError::provider_response_invalid("GitHub file_text", e))?
-        {
-            if bytes.len() + chunk.len() > MAX_FILE_BYTES {
-                return Err(too_large());
-            }
-            bytes.extend_from_slice(&chunk);
-        }
+        let bytes = read_capped(&mut resp, MAX_FILE_BYTES, "GitHub file_text")
+            .await?
+            .ok_or_else(too_large)?;
         if bytes.contains(&0) {
             return Err(invalid(format!("{path} is a binary file")));
         }

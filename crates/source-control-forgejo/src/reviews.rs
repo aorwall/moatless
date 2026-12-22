@@ -11,10 +11,10 @@ use moatless_ports::source_control::{PullRequestReviews, SourceControlError};
 use moatless_source_control::rest::Method;
 use moatless_types::pull_request_conversation::{
     Candidates, ChangedFile, DiffSide, FileChangeType, FileContentsPair, MergeMethod,
-    PullRequestAction, PullRequestActivity, PullRequestActor, PullRequestFileStat,
-    PullRequestLabel, PullRequestLabelCandidate, PullRequestListPage, PullRequestListQuery,
-    PullRequestOverview, PullRequestPatchPage, PullRequestReaction, PullRequestRemark,
-    PullRequestRemarkKind, PullRequestReviewerCandidate, PullRequestStatus,
+    PullRequestAction, PullRequestActivity, PullRequestActor, PullRequestArtifactPage,
+    PullRequestFileStat, PullRequestLabel, PullRequestLabelCandidate, PullRequestListPage,
+    PullRequestListQuery, PullRequestOverview, PullRequestPatchPage, PullRequestReaction,
+    PullRequestRemark, PullRequestRemarkKind, PullRequestReviewerCandidate, PullRequestStatus,
     PullRequestViewerRights, PullRequestWrite, ReviewThreadCommentPage, ReviewVerdict,
 };
 use moatless_types::source_control::{SourceControlProviderKind, SourceControlRepo};
@@ -819,6 +819,8 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
             requested_reviewers: pull.requested_reviewers.iter().map(actor).collect(),
             checks: checks?,
             viewer: Some(rights),
+            merge_queue: None,
+            merge_queue_removal: None,
         })
     }
 
@@ -1156,5 +1158,16 @@ impl PullRequestReviews for ForgejoPullRequestReviews {
             old_contents,
             new_contents,
         })
+    }
+
+    async fn artifacts(
+        &self,
+        _repo: &SourceControlRepo,
+        _number: u64,
+        _page: u32,
+        _head_sha: Option<&str>,
+        _token: &str,
+    ) -> Result<PullRequestArtifactPage, SourceControlError> {
+        Err(unsupported("pull request artifacts"))
     }
 }

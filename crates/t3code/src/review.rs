@@ -19,7 +19,7 @@ use super::ports::{
     primary_pull_request, t3_pr_state,
 };
 use super::workspace::{self, WorkspaceAccessError};
-use crate::pull_request_review::PullRequestTarget;
+use crate::pull_request_review::{PullRequestTarget, merge_queue_json};
 use crate::task_folders;
 use crate::workspace_listing::WorkspaceListing;
 use moatless_ports::sandbox::SandboxError;
@@ -785,7 +785,7 @@ pub(crate) async fn readable_binding(
 }
 
 fn pull_request_summary_json(project_id: &str, repository: &str, pr: &BoundPullRequest) -> Value {
-    json!({
+    let mut summary = json!({
         "provider": pr.provider.as_str(),
         "projectId": project_id,
         // The reference the caller asked with, so the answer keys against the
@@ -799,7 +799,11 @@ fn pull_request_summary_json(project_id: &str, repository: &str, pr: &BoundPullR
         "headBranch": pr.head_ref,
         "baseBranch": pr.base_ref,
         "updatedAt": pr.status_read_at.to_rfc3339_opts(chrono::SecondsFormat::Millis, true),
-    })
+    });
+    if let Some(entry) = &pr.merge_queue {
+        summary["mergeQueue"] = merge_queue_json(entry);
+    }
+    summary
 }
 
 fn now_rfc3339() -> String {

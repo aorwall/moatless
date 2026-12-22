@@ -36,7 +36,7 @@ const CANDIDATE_PAGE: u32 = 100;
 
 const NODE_IDS_QUERY: &str = r#"query($owner: String!, $name: String!, $number: Int!) {
   repository(owner: $owner, name: $name) {
-    pullRequest(number: $number) { id headRef { id } }
+    pullRequest(number: $number) { id isInMergeQueue headRef { id } }
   }
 }"#;
 
@@ -262,6 +262,13 @@ async fn run_action(
             "enablePullRequestAutoMerge",
             "mutation($id: ID!, $method: PullRequestMergeMethod!) { enablePullRequestAutoMerge(input: { pullRequestId: $id, mergeMethod: $method }) { pullRequest { id } } }".to_string(),
             serde_json::json!({ "id": ids.id, "method": merge_method(*method) }),
+        ),
+        // T3's "Remove from queue" is this action too, and a queued pull
+        // request has no `autoMergeRequest` left to disable.
+        PullRequestAction::DisableAutoMerge if ids.is_in_merge_queue => (
+            "dequeuePullRequest",
+            "mutation($id: ID!) { dequeuePullRequest(input: { id: $id }) { mergeQueueEntry { state } } }".to_string(),
+            serde_json::json!({ "id": ids.id }),
         ),
         PullRequestAction::DisableAutoMerge => by_id("disablePullRequestAutoMerge"),
         PullRequestAction::Ready => by_id("markPullRequestReadyForReview"),
@@ -501,6 +508,8 @@ fn decode<T: serde::de::DeserializeOwned>(data: serde_json::Value) -> Result<T, 
 #[serde(rename_all = "camelCase")]
 struct NodeIds {
     id: String,
+    #[serde(default)]
+    is_in_merge_queue: bool,
     head_ref: Option<NodeId>,
 }
 

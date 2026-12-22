@@ -24,12 +24,18 @@ pub(super) struct RecordedGithubRequest {
 
 pub(super) enum StubResponse {
     Json(StatusCode, serde_json::Value),
+    /// A `200` with this `Link` header.
+    Linked(&'static str, serde_json::Value),
     Empty(StatusCode),
 }
 
 impl StubResponse {
     pub(super) fn json(status: StatusCode, body: serde_json::Value) -> Self {
         Self::Json(status, body)
+    }
+
+    pub(super) fn linked(link: &'static str, body: serde_json::Value) -> Self {
+        Self::Linked(link, body)
     }
 
     pub(super) fn empty(status: StatusCode) -> Self {
@@ -48,6 +54,7 @@ impl IntoResponse for StubResponse {
     fn into_response(self) -> Response {
         match self {
             Self::Json(status, body) => (status, Json(body)).into_response(),
+            Self::Linked(link, body) => ([("link", link)], Json(body)).into_response(),
             Self::Empty(status) => status.into_response(),
         }
     }

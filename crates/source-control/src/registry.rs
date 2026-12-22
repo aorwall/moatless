@@ -275,6 +275,7 @@ mod tests {
                         delete_branch: false,
                         range_comments: false,
                         reviewer_search: false,
+                        artifacts: false,
                     },
                     remote: RemoteShape::AnyHost,
                 },

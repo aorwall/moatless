@@ -416,8 +416,26 @@ fn numbered_bound_pr(number: u64, state_kind: &str) -> BoundPullRequest {
         base_ref: "main".into(),
         head_ref: "feature".into(),
         state_kind: state_kind.into(),
+        merge_queue: None,
         status_read_at: chrono::Utc::now(),
     }
+}
+
+#[test]
+fn a_summary_carries_the_merge_queue_only_while_queued() {
+    use moatless_types::pull_request_conversation::{MergeQueueEntry, MergeQueueState};
+    let mut pr = bound_pr("open");
+    let summary = pull_request_summary_json("ws-1", "acme/web", &pr);
+    assert!(summary.get("mergeQueue").is_none());
+    pr.merge_queue = Some(MergeQueueEntry {
+        state: MergeQueueState::Queued,
+        position: 4,
+    });
+    let summary = pull_request_summary_json("ws-1", "acme/web", &pr);
+    assert_eq!(
+        summary["mergeQueue"],
+        json!({ "state": "queued", "position": 4 })
+    );
 }
 
 /// The singular `pr` field reports the newest binding a person can still

@@ -6,7 +6,10 @@
 
 use chrono::{DateTime, Utc};
 use moatless_types::access_control::ScopeContext;
-use moatless_types::pull_request_conversation::{PullRequestStatus, PullRequestViewerRights};
+use moatless_types::pull_request_conversation::{
+    MergeQueueEntry, MergeQueueRemoval, PullRequestArtifact, PullRequestArtifactPage,
+    PullRequestStatus, PullRequestViewerRights,
+};
 use moatless_types::source_control::{Capabilities, Definition, SourceControlRepo};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -304,13 +307,43 @@ fn detail_json(
     if !pr.head_sha.trim().is_empty() {
         detail["headSha"] = json!(pr.head_sha);
     }
-    if let Some(viewer) = &status.viewer {
-        detail["autoMergeEnabled"] = json!(viewer.auto_merge_method.is_some());
-        if let Some(method) = &viewer.auto_merge_method {
-            detail["autoMergeMethod"] = json!(method);
-        }
+    add_merge_state(&mut detail, status);
+    if let Some(removal) = &status.merge_queue_removal {
+        detail["mergeQueueRemoval"] = merge_queue_removal_json(removal);
     }
     detail
+}
+
+/// Set `value`'s `autoMergeEnabled`, `autoMergeMethod` and `mergeQueue`, each
+/// left out where `status` does not report it.
+///
+/// A queued pull request counts as armed: T3 shows its place in the queue, and
+/// the way out of it, only then.
+pub(crate) fn add_merge_state(value: &mut Value, status: &PullRequestStatus) {
+    if let Some(viewer) = &status.viewer {
+        value["autoMergeEnabled"] =
+            json!(viewer.auto_merge_method.is_some() || status.merge_queue.is_some());
+        if let Some(method) = &viewer.auto_merge_method {
+            value["autoMergeMethod"] = json!(method);
+        }
+    }
+    if let Some(entry) = &status.merge_queue {
+        value["mergeQueue"] = merge_queue_json(entry);
+    }
+}
+
+/// T3's `PullRequestMergeQueueEntry`.
+pub(crate) fn merge_queue_json(entry: &MergeQueueEntry) -> Value {
+    json!({ "state": entry.state.as_str(), "position": entry.position })
+}
+
+/// T3's `PullRequestMergeQueueRemoval`.
+fn merge_queue_removal_json(removal: &MergeQueueRemoval) -> Value {
+    json!({
+        "id": removal.id,
+        "removedAt": removal.removed_at,
+        "reason": removal.reason,
+    })
 }
 
 /// The actions `capabilities` let the page offer at all.
@@ -358,6 +391,7 @@ fn capabilities_json(capabilities: &Capabilities) -> Value {
         "edit": { "changeRequest": true, "comment": true },
         "stacks": false,
         "labels": true,
+        "artifacts": capabilities.artifacts,
     })
 }
 
@@ -450,6 +484,82 @@ pub(crate) async fn diff(
         "truncated": page.omitted_files > 0,
         "nextCursor": page.next_page.map(|page| page.to_string()),
     }))
+}
+
+/// The contract's `PullRequestArtifactsInput`, optional as
+/// [`PullRequestRef`]'s fields are.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct PullRequestArtifactsInput {
+    #[serde(flatten)]
+    pub(crate) reference: PullRequestRef,
+    pub(crate) page: Option<u32>,
+    pub(crate) head_sha: Option<String>,
+    pub(crate) html: Option<ArtifactVersion>,
+}
+
+/// The one artifact `pullRequests.artifacts` is asked for the HTML of, at the
+/// version its row listed.
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ArtifactVersion {
+    number: u64,
+    updated_at: String,
+}
+
+/// `pullRequests.artifacts`: a page of the pull request's artifacts, or the
+/// HTML of `html`, which must be on that page.
+///
+/// A listed HTML artifact names its version and never carries its page, which
+/// is up to 2 MiB each and untrusted: T3 fetches one when it is opened.
+pub(crate) async fn artifacts(
+    ports: &ReviewPorts<'_>,
+    viewer: &ScopeContext,
+    target: &PullRequestTarget<'_>,
+    page: u32,
+    head_sha: Option<&str>,
+    html: Option<&ArtifactVersion>,
+) -> Result<Value, PullRequestReviewError> {
+    let repo = reach(ports, viewer, target).await?;
+    let page = ports
+        .host
+        .artifacts(viewer, &repo, target.number, page, head_sha)
+        .await?;
+    Ok(artifacts_json(page, html))
+}
+
+fn artifacts_json(page: PullRequestArtifactPage, html: Option<&ArtifactVersion>) -> Value {
+    let Some(wanted) = html else {
+        return json!({
+            "items": page.items.iter().map(artifact_json).collect::<Vec<_>>(),
+            "hasNextPage": page.has_next_page,
+        });
+    };
+    let mut result = json!({ "items": [], "hasNextPage": page.has_next_page });
+    // Changed since it was listed, or gone: no `html`, which T3 says.
+    if let Some(html) = page
+        .items
+        .into_iter()
+        .find(|item| item.number == wanted.number && item.updated_at == wanted.updated_at)
+        .and_then(|item| item.html)
+    {
+        result["html"] = json!(html);
+    }
+    result
+}
+
+fn artifact_json(artifact: &PullRequestArtifact) -> Value {
+    let mut item = json!({
+        "number": artifact.number,
+        "name": artifact.name,
+        "author": artifact.author,
+        "commitSha": artifact.commit_sha,
+        "markdown": artifact.markdown,
+    });
+    if artifact.html.is_some() {
+        item["htmlUpdatedAt"] = json!(artifact.updated_at);
+    }
+    item
 }
 
 pub(crate) fn non_empty_or(value: &str, fallback: &str) -> String {

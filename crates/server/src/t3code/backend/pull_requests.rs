@@ -4,6 +4,7 @@
 use super::pull_request_reviews::review_error;
 use crate::state::AppState;
 use async_trait::async_trait;
+use moatless_loops::bindings::status_service;
 use moatless_ports::source_control::PullRequest;
 use moatless_ports::task::TaskReader;
 use moatless_t3code::ports::{
@@ -13,6 +14,7 @@ use moatless_t3code::ports::{
 use moatless_types::access_control::Actor;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::adapter::TaskBinding;
+use moatless_types::pull_request_conversation::{MergeQueueEntry, MergeQueueState};
 use moatless_types::pull_request_key::{
     PULL_REQUEST_SUBJECT_KIND, parse_pull_request_key, pull_request_key,
 };
@@ -32,23 +34,24 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
         for binding in bindings.into_iter().filter(|binding| {
             binding.is_active() && binding.subject_kind == PULL_REQUEST_SUBJECT_KIND
         }) {
-            if let Some(pr) = self.bound_pull_request_from_binding(&binding) {
+            let stored = self.bound_pull_request_from_binding(&binding);
+            // A webhook writes the row and wakes the client, which must read
+            // that write rather than what this process last fetched.
+            if status_service::recorded_recently(&binding, chrono::Utc::now())
+                && let Some(pr) = stored
+            {
                 bound.push(pr);
                 continue;
             }
-            // A NULL status blob means nothing polled this PR yet, so it
-            // refreshes once and rebuilds from the result — walking every
-            // cold binding on the Task (not just the one asked after) so
-            // resolving one warms the rest. A failed refresh drops only
-            // that PR, leaving the listing's NULL-tolerant link unresolved.
-            if let Some(pr) = self
-                .refresh_incomplete_binding(task_id, &binding)
+            // Walks every stale binding on the Task, not just the one asked
+            // after, so resolving one warms the rest. A failed refresh keeps
+            // what was stored, and drops only a PR nothing ever polled.
+            let refreshed = self
+                .refresh_binding(task_id, &binding)
                 .await
                 .as_ref()
-                .and_then(|binding| self.bound_pull_request_from_binding(binding))
-            {
-                bound.push(pr);
-            }
+                .and_then(|binding| self.bound_pull_request_from_binding(binding));
+            bound.extend(refreshed.or(stored));
         }
         bound
     }
@@ -159,16 +162,12 @@ impl BoundPullRequestSource for AppStateBoundPullRequests {
 }
 
 impl AppStateBoundPullRequests {
-    /// Fetch live status for a binding whose persisted blob is incomplete and
-    /// return a copy carrying the freshly written-through fields. `None` when
-    /// no live status could be obtained.
-    async fn refresh_incomplete_binding(
-        &self,
-        task_id: &str,
-        binding: &TaskBinding,
-    ) -> Option<TaskBinding> {
+    /// Fetch live status for a binding whose persisted blob is stale or
+    /// incomplete and return a copy carrying the freshly written-through
+    /// fields. `None` when no live status could be obtained.
+    async fn refresh_binding(&self, task_id: &str, binding: &TaskBinding) -> Option<TaskBinding> {
         let created_by = self.task_creator(task_id).await?;
-        let status = moatless_loops::bindings::status_service::get_or_fetch(
+        let status = status_service::get_or_fetch(
             self.0.adapters.as_ref(),
             self.0.task_bindings.as_ref(),
             binding,
@@ -306,12 +305,21 @@ fn bound_pull_request_from_binding<'a>(
         base_ref,
         head_ref,
         state_kind,
+        merge_queue: raw.get("mergeQueue").and_then(merge_queue_entry),
         // `last_event_at` stands in for a binding whose status has never been
         // refreshed: it moves whenever the adapter touches the binding, so it
         // never reports a fresher read than actually happened.
         status_read_at: binding
             .external_status_updated_at
             .unwrap_or(binding.last_event_at),
+    })
+}
+
+/// The `mergeQueue` the GitHub adapter stores in a binding's status blob.
+fn merge_queue_entry(stored: &serde_json::Value) -> Option<MergeQueueEntry> {
+    Some(MergeQueueEntry {
+        state: MergeQueueState::parse(stored.get("state")?.as_str()?)?,
+        position: stored.get("position")?.as_u64()?,
     })
 }
 

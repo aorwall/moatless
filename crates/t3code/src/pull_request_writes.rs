@@ -19,7 +19,7 @@ use moatless_types::source_control::{Definition, SourceControlRepo};
 use crate::changed_file_kind::{ChangedFileKind, classify};
 use crate::pull_request_conversation::{actor_json, check_json};
 use crate::pull_request_review::{
-    PullRequestRef, PullRequestReviewError, PullRequestTarget, ReviewPorts, reach,
+    PullRequestRef, PullRequestReviewError, PullRequestTarget, ReviewPorts, add_merge_state, reach,
 };
 
 /// What a viewer with no credential of their own for the host is told.
@@ -165,7 +165,11 @@ pub(crate) async fn run_action(
 ) -> Result<Value, PullRequestReviewError> {
     let (repo, definition) =
         write(ports, viewer, target, &PullRequestWrite::Action(action)).await?;
-    let pr = ports.host.overview(viewer, &repo, target.number).await?;
+    let (pr, status) = futures::join!(
+        ports.host.overview(viewer, &repo, target.number),
+        ports.host.status(viewer, &repo, target.number),
+    );
+    let pr = pr?;
     let mut summary = json!({
         "provider": definition.kind.as_str(),
         "projectId": target.project_id,
@@ -189,6 +193,14 @@ pub(crate) async fn run_action(
     }
     if !pr.head_sha.trim().is_empty() {
         summary["headSha"] = json!(pr.head_sha);
+    }
+    // The action is made either way; without its status the client keeps what
+    // it showed until it reads the pull request again.
+    match status {
+        Ok(status) => add_merge_state(&mut summary, &status),
+        Err(error) => {
+            tracing::warn!(?error, repository = %target.repository, number = target.number, "Pull request status read failed after an action");
+        }
     }
     Ok(summary)
 }

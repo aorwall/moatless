@@ -14,9 +14,9 @@ use moatless_types::issue_tracker::{
     IssueDraft, IssueEdit, IssueListQuery, IssuePage, IssueTrackerError, IssueTrackerWorkspace,
 };
 use moatless_types::pull_request_conversation::{
-    Candidates, FileContentsPair, PullRequestActivity, PullRequestFileStat,
-    PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
-    ReviewThreadCommentPage,
+    Candidates, FileContentsPair, MergeQueueEntry, PullRequestActivity, PullRequestArtifactPage,
+    PullRequestFileStat, PullRequestLabelCandidate, PullRequestReviewerCandidate,
+    PullRequestStatus, PullRequestWrite, ReviewThreadCommentPage,
 };
 use moatless_types::source_control::{Definition, SourceControlProviderKind, SourceControlRepo};
 use moatless_types::store::StoreError;
@@ -423,6 +423,8 @@ pub struct BoundPullRequest {
     /// `closed`. The status surface collapses `draft` to `open` for T3's
     /// three-value set.
     pub state_kind: String,
+    /// Its place in the base branch's merge queue, as last read.
+    pub merge_queue: Option<MergeQueueEntry>,
     /// When this deployment last read the pull request's state from its host —
     /// not when the host last changed it, which no binding records. The client
     /// orders observations of one pull request by it, advancing only when the
@@ -687,6 +689,16 @@ pub trait PullRequestReviewSource: Send + Sync {
         number: u64,
         file: &ChangedFile<'_>,
     ) -> Result<FileContentsPair, PullRequestError>;
+
+    /// `PullRequestReviews::artifacts`, as `viewer`.
+    async fn artifacts(
+        &self,
+        viewer: &ScopeContext,
+        repo: &SourceControlRepo,
+        number: u64,
+        page: u32,
+        head_sha: Option<&str>,
+    ) -> Result<PullRequestArtifactPage, PullRequestError>;
 }
 
 /// The viewer's connected GitHub identity, for the Source Control panel's auth

@@ -13,7 +13,7 @@ use crate::pull_request_conversation::PullRequestThreadCommentsInput;
 use crate::pull_request_list;
 use crate::pull_request_list::PullRequestListInput;
 use crate::pull_request_review;
-use crate::pull_request_review::PullRequestRef;
+use crate::pull_request_review::{PullRequestArtifactsInput, PullRequestRef};
 use crate::pull_request_writes;
 use crate::pull_request_writes::{WriteInput, WriteMethod};
 use crate::review;
@@ -60,6 +60,11 @@ pub(super) fn vcs_methods() -> MethodTable {
             "pullRequests.activity",
             Scope::OrchestrationRead,
             pull_requests_activity,
+        )
+        .detached(
+            "pullRequests.artifacts",
+            Scope::OrchestrationRead,
+            pull_requests_artifacts,
         )
         .detached(
             "pullRequests.changeBreakdown",
@@ -440,6 +445,7 @@ enum PullRequestRead {
         cursor: Option<String>,
     },
     DiffFileContents(PullRequestDiffFileContentsInput),
+    Artifacts(PullRequestArtifactsInput),
     Checks,
     ChangeBreakdown,
     LabelCandidates,
@@ -488,6 +494,18 @@ pub(super) async fn pull_requests_diff_file_contents(
         (
             std::mem::take(&mut input.reference),
             PullRequestRead::DiffFileContents(input),
+        )
+    })
+    .await
+}
+
+pub(super) async fn pull_requests_artifacts(
+    request: Request<PullRequestArtifactsInput>,
+) -> Vec<Value> {
+    pull_request_read(request, |mut input| {
+        (
+            std::mem::take(&mut input.reference),
+            PullRequestRead::Artifacts(input),
         )
     })
     .await
@@ -648,6 +666,29 @@ async fn pull_request_read<P>(
                         &id,
                         tag,
                         "A file read needs a changeType, oldPath and newPath, and a commit id if any.",
+                    )];
+                }
+            }
+        }
+        PullRequestRead::Artifacts(input) => {
+            let head_sha = input.head_sha.as_deref();
+            match input.page.filter(|page| *page > 0) {
+                Some(page) if head_sha.is_none_or(pull_request_conversation::is_commit_sha) => {
+                    pull_request_review::artifacts(
+                        &ports,
+                        &viewer,
+                        &target,
+                        page,
+                        head_sha,
+                        input.html.as_ref(),
+                    )
+                    .await
+                }
+                _ => {
+                    return vec![bad_reference(
+                        &id,
+                        tag,
+                        "An artifacts read needs a page from 1, and a commit id if any.",
                     )];
                 }
             }

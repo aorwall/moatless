@@ -8,10 +8,11 @@ use super::api::GithubPrApi;
 use super::pull_request_search::{Nodes, PageInfo};
 use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_types::pull_request_conversation::{
-    DiffSide, PullRequestActivity, PullRequestActor, PullRequestCheck, PullRequestCheckStatus,
-    PullRequestCommitEntry, PullRequestLabel, PullRequestReaction, PullRequestRemark,
-    PullRequestRemarkKind, PullRequestStatus, PullRequestViewerRights, ReviewThread,
-    ReviewThreadComment, ReviewThreadCommentPage,
+    DiffSide, MergeQueueEntry, MergeQueueRemoval, MergeQueueState, PullRequestActivity,
+    PullRequestActor, PullRequestCheck, PullRequestCheckStatus, PullRequestCommitEntry,
+    PullRequestLabel, PullRequestReaction, PullRequestRemark, PullRequestRemarkKind,
+    PullRequestStatus, PullRequestViewerRights, ReviewThread, ReviewThreadComment,
+    ReviewThreadCommentPage,
 };
 
 /// Pages [`pull_request_activity`] reads before reporting the rest truncated:
@@ -88,6 +89,10 @@ const STATUS_QUERY: &str = r#"query($owner: String!, $name: String!, $number: In
     pullRequest(number: $number) {
       viewerCanUpdate viewerDidAuthor viewerCanUpdateBranch mergeStateStatus
       autoMergeRequest { mergeMethod }
+      isInMergeQueue mergeQueueEntry { state position }
+      mergeQueueRemovals: timelineItems(last: 1, itemTypes: [REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+        nodes { ... on RemovedFromMergeQueueEvent { id createdAt reason } }
+      }
       headRepository { viewerPermission }
       headRef { id }
       labels(first: 100) { nodes { name color } }
@@ -252,6 +257,21 @@ async fn read_status(
     let viewer = Some(viewer_rights(&settings, &pr.viewer));
     Ok(PullRequestStatus {
         viewer,
+        merge_queue: pr.merge_queue.entry(),
+        merge_queue_removal: pr
+            .merge_queue_removals
+            .nodes
+            .into_iter()
+            .flatten()
+            .next_back()
+            .map(|removal| MergeQueueRemoval {
+                id: removal.id,
+                removed_at: removal.created_at,
+                reason: removal
+                    .reason
+                    .map(|reason| reason.trim().to_string())
+                    .filter(|reason| !reason.is_empty()),
+            }),
         labels: pr
             .labels
             .nodes
@@ -923,12 +943,53 @@ fn viewer_rights(settings: &RepositorySettings, pr: &PullRequestViewer) -> PullR
 struct StatusPullRequest {
     #[serde(flatten)]
     viewer: PullRequestViewer,
+    #[serde(flatten)]
+    merge_queue: RawMergeQueue,
+    #[serde(default)]
+    merge_queue_removals: Nodes<RawMergeQueueRemoval>,
     #[serde(default)]
     labels: Nodes<RawLabel>,
     #[serde(default)]
     review_requests: Nodes<RawReviewRequest>,
     #[serde(default)]
     commits: Nodes<RawStatusCommitNode>,
+}
+
+/// `isInMergeQueue` and `mergeQueueEntry` of a pull request read.
+#[derive(Default, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub(super) struct RawMergeQueue {
+    #[serde(default)]
+    pub(super) is_in_merge_queue: bool,
+    merge_queue_entry: Option<RawMergeQueueEntry>,
+}
+
+#[derive(Deserialize)]
+struct RawMergeQueueEntry {
+    state: String,
+    position: u64,
+}
+
+impl RawMergeQueue {
+    /// `None` outside a queue, and for a state T3 has no name for.
+    pub(super) fn entry(&self) -> Option<MergeQueueEntry> {
+        let entry = self
+            .merge_queue_entry
+            .as_ref()
+            .filter(|_| self.is_in_merge_queue)?;
+        Some(MergeQueueEntry {
+            state: MergeQueueState::parse(&entry.state.to_ascii_lowercase().replace('_', "-"))?,
+            position: entry.position,
+        })
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RawMergeQueueRemoval {
+    id: String,
+    created_at: String,
+    reason: Option<String>,
 }
 
 #[derive(Deserialize)]

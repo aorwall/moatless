@@ -2,10 +2,10 @@
 
 use async_trait::async_trait;
 use moatless_types::pull_request_conversation::{
-    Candidates, ChangedFile, FileContentsPair, PullRequestActivity, PullRequestFileStat,
-    PullRequestLabelCandidate, PullRequestListPage, PullRequestListQuery, PullRequestOverview,
-    PullRequestPatchPage, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
-    ReviewThreadCommentPage,
+    Candidates, ChangedFile, FileContentsPair, PullRequestActivity, PullRequestArtifactPage,
+    PullRequestFileStat, PullRequestLabelCandidate, PullRequestListPage, PullRequestListQuery,
+    PullRequestOverview, PullRequestPatchPage, PullRequestReviewerCandidate, PullRequestStatus,
+    PullRequestWrite, ReviewThreadCommentPage,
 };
 use moatless_types::source_control::SourceControlRepo;
 
@@ -130,4 +130,15 @@ pub trait PullRequestReviews: Send + Sync {
         file: &ChangedFile<'_>,
         token: &str,
     ) -> Result<FileContentsPair, SourceControlError>;
+
+    /// Page `page` (from 1) of the pages the host keeps with the pull request,
+    /// only those made for `head_sha` when it is given.
+    async fn artifacts(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        page: u32,
+        head_sha: Option<&str>,
+        token: &str,
+    ) -> Result<PullRequestArtifactPage, SourceControlError>;
 }

@@ -8,10 +8,10 @@ use moatless_adapter_model::error::{AdapterError, SharedAdapterError};
 use moatless_ports::source_control::{PullRequestReviews, SourceControlError};
 use moatless_types::http::HttpTimeouts;
 use moatless_types::pull_request_conversation::{
-    Candidates, ChangedFile, FileContentsPair, PullRequestActivity, PullRequestFileStat,
-    PullRequestLabelCandidate, PullRequestListItem, PullRequestListPage, PullRequestListQuery,
-    PullRequestOverview, PullRequestPatchPage, PullRequestReviewerCandidate, PullRequestStatus,
-    PullRequestWrite, ReviewThreadCommentPage,
+    Candidates, ChangedFile, FileContentsPair, PullRequestActivity, PullRequestArtifactPage,
+    PullRequestFileStat, PullRequestLabelCandidate, PullRequestListItem, PullRequestListPage,
+    PullRequestListQuery, PullRequestOverview, PullRequestPatchPage, PullRequestReviewerCandidate,
+    PullRequestStatus, PullRequestWrite, ReviewThreadCommentPage,
 };
 use moatless_types::source_control::SourceControlRepo;
 use serde::Deserialize;
@@ -21,7 +21,8 @@ use crate::pull_request_lookup::ContentsScope;
 use crate::pull_request_search::{Involvement, ListedPullRequest, PullRequestSearch};
 use crate::read_guard::ReadGuard;
 use crate::{
-    pull_request_conversation, pull_request_lookup, pull_request_search, pull_request_writes,
+    pull_request_artifacts, pull_request_conversation, pull_request_lookup, pull_request_search,
+    pull_request_writes,
 };
 
 const LABEL: &str = "GitHub";
@@ -307,6 +308,27 @@ impl PullRequestReviews for GithubPullRequestReviews {
             file.change,
             file.old_path,
             file.new_path,
+        )
+        .await
+        .map_err(review_error)
+    }
+
+    async fn artifacts(
+        &self,
+        repo: &SourceControlRepo,
+        number: u64,
+        page: u32,
+        head_sha: Option<&str>,
+        token: &str,
+    ) -> Result<PullRequestArtifactPage, SourceControlError> {
+        let (owner, name) = owner_repo(repo);
+        pull_request_artifacts::pull_request_artifacts(
+            &self.api(token),
+            owner,
+            name,
+            number,
+            page,
+            head_sha,
         )
         .await
         .map_err(review_error)

@@ -12,7 +12,7 @@ use moatless_loops::bindings::operations::Bindings;
 
 use super::adapter::GithubPrAdapter;
 use super::api::GithubPrApi;
-use super::pull_request_conversation::pull_request_data;
+use super::pull_request_conversation::{RawMergeQueue, pull_request_data};
 use super::pull_request_search::Nodes;
 use super::signals::ReviewDecision;
 use super::subject::PullRequestSubject;
@@ -27,15 +27,15 @@ pub(super) enum WebhookStatusObservation {
         subject_key: String,
         decision: ReviewDecision,
     },
-    /// A check suite finished on the pull request's head, which no payload
-    /// field reports the rollup of: it is read live.
-    ChecksCompleted { subject: PullRequestSubject },
+    /// Its checks finished, or it entered or left a merge queue, and the payload
+    /// cannot be relied on for the result: it is read live.
+    Reread { subject: PullRequestSubject },
 }
 
 impl WebhookStatusObservation {
     /// Whether applying this reads the pull request from GitHub.
     pub(super) fn reads_live(&self) -> bool {
-        matches!(self, Self::ChecksCompleted { .. })
+        matches!(self, Self::Reread { .. })
     }
 
     /// The pull request it is about, as its Bindings key it.
@@ -44,7 +44,7 @@ impl WebhookStatusObservation {
             Self::PullRequest { subject_key, .. } | Self::ReviewDecision { subject_key, .. } => {
                 subject_key.clone()
             }
-            Self::ChecksCompleted { subject } => subject.key(),
+            Self::Reread { subject } => subject.key(),
         }
     }
 }
@@ -82,18 +82,18 @@ pub(super) fn apply_webhook_observation(
         }
         // Read once for every Task bound to the pull request.
         let live_status = match (&observation, &live) {
-            (WebhookStatusObservation::ChecksCompleted { subject }, Some(api)) => {
+            (WebhookStatusObservation::Reread { subject }, Some(api)) => {
                 match read_live_status(api, subject).await {
                     Some(status) => Some(status),
                     None => return,
                 }
             }
-            (WebhookStatusObservation::ChecksCompleted { .. }, None) => return,
+            (WebhookStatusObservation::Reread { .. }, None) => return,
             _ => None,
         };
         for binding in bindings {
             let result = match &observation {
-                WebhookStatusObservation::ChecksCompleted { .. } => {
+                WebhookStatusObservation::Reread { .. } => {
                     let Some(status) = live_status.as_ref() else {
                         continue;
                     };
@@ -146,7 +146,7 @@ async fn read_live_status(
     match pull_request_data::<LivePullRequest>(api, LIVE_STATUS_QUERY, variables).await {
         Ok(pr) => Some(status_from_live_read(&pr)),
         Err(error) => {
-            warn!(subject = %subject.key(), %error, "Failed to read a pull request's checks after its suite completed");
+            warn!(subject = %subject.key(), %error, "Failed to reread a pull request a webhook reported changed");
             None
         }
     }
@@ -169,10 +169,8 @@ pub(super) struct PullRequestFields<'a> {
 
 /// Derive the normalized status of a GitHub PR from its raw fields.
 ///
-/// GitHub reports both merged and abandoned PRs as `state = "closed"`, so
-/// `merged` is needed to distinguish them; `draft` is only meaningful while the
-/// PR is open. The blob carries no `checksState`: [`status_from_live_read`]
-/// adds the rollup, and `pr_status_observation` clears it on a push.
+/// The blob carries no `checksState` or `mergeQueue`: [`status_from_live_read`]
+/// adds them, and `pr_status_observation` clears each when its event ends it.
 pub(super) fn github_external_status(pr: &PullRequestFields<'_>) -> ExternalStatus {
     let kind = if pr.merged {
         "merged"
@@ -216,6 +214,7 @@ const LIVE_STATUS_QUERY: &str = r#"query($owner: String!, $name: String!, $numbe
   repository(owner: $owner, name: $name) {
     pullRequest(number: $number) {
       title url state isDraft baseRefName headRefName updatedAt
+      isInMergeQueue mergeQueueEntry { state position }
       commits(last: 1) { nodes { commit { statusCheckRollup { state } } } }
     }
   }
@@ -233,6 +232,8 @@ struct LivePullRequest {
     base_ref_name: String,
     head_ref_name: String,
     updated_at: Option<String>,
+    #[serde(flatten)]
+    merge_queue: RawMergeQueue,
     #[serde(default)]
     commits: Nodes<LiveCommitNode>,
 }
@@ -256,7 +257,8 @@ struct LiveRollup {
 /// Derive an [`ExternalStatus`] from a [`LIVE_STATUS_QUERY`] read.
 ///
 /// `checksState` is `null` for a head commit with no checks, which T3 reads as
-/// no tone rather than pending.
+/// no tone rather than pending. `mergeQueue` is `null` outside a queue rather
+/// than left out, so a merge into an older blob clears the entry there.
 fn status_from_live_read(pr: &LivePullRequest) -> ExternalStatus {
     let merged = pr.state == "MERGED";
     let state = if pr.state == "OPEN" { "open" } else { "closed" };
@@ -279,6 +281,9 @@ fn status_from_live_read(pr: &LivePullRequest) -> ExternalStatus {
         .and_then(|node| node.commit.status_check_rollup.as_ref())
         .and_then(|rollup| checks_state(&rollup.state));
     status.raw["checksState"] = serde_json::json!(checks);
+    status.raw["mergeQueue"] = serde_json::json!(pr.merge_queue.entry().map(|entry| {
+        serde_json::json!({ "state": entry.state.as_str(), "position": entry.position })
+    }));
     status
 }
 
@@ -598,6 +603,25 @@ mod tests {
         let s = status_from_live_read(&live_read("OPEN", false, None));
         assert_eq!(s.raw["checksState"], serde_json::Value::Null);
         assert!(s.raw.get("checksState").is_some());
+    }
+
+    #[test]
+    fn a_live_read_carries_the_merge_queue_entry_or_null() {
+        let mut queued = live_read("OPEN", false, None);
+        queued.merge_queue = serde_json::from_value(serde_json::json!({
+            "isInMergeQueue": true,
+            "mergeQueueEntry": {"state": "AWAITING_CHECKS", "position": 1},
+        }))
+        .unwrap();
+        assert_eq!(
+            status_from_live_read(&queued).raw["mergeQueue"],
+            serde_json::json!({"state": "awaiting-checks", "position": 1})
+        );
+        let unqueued = status_from_live_read(&live_read("OPEN", false, None));
+        assert_eq!(
+            unqueued.raw.get("mergeQueue"),
+            Some(&serde_json::Value::Null)
+        );
     }
 
     #[test]

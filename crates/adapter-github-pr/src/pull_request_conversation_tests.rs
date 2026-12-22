@@ -186,3 +186,75 @@ async fn status_reads_labels_reviewers_and_checks() {
     );
     assert_eq!(status.checks[2].description.as_deref(), Some("Deployed"));
 }
+
+/// As GitHub answered for elastic/kibana#312466 while it was queued.
+fn queued_status(_: &Value) -> Value {
+    json!({ "repository": { "pullRequest": {
+        "isInMergeQueue": true,
+        "mergeQueueEntry": { "state": "MERGEABLE", "position": 2 },
+        "autoMergeRequest": null,
+        "mergeStateStatus": "UNKNOWN",
+        "mergeQueueRemovals": { "nodes": [] }
+    } } })
+}
+
+/// As GitHub answered for rust-lang/cargo#17964 once the queue had merged it.
+fn dequeued_status(_: &Value) -> Value {
+    json!({ "repository": { "pullRequest": {
+        "isInMergeQueue": false,
+        "mergeQueueEntry": null,
+        "mergeQueueRemovals": { "nodes": [{
+            "id": "RFMQE_lADOAQnScc8AAAABqx1LFM8AAAAJWuVUyw",
+            "createdAt": "2026-12-21T22:10:35Z",
+            "reason": "merged"
+        }] }
+    } } })
+}
+
+#[tokio::test]
+async fn status_reads_the_place_in_the_merge_queue() {
+    let (api, _) = graphql_stub(queued_status).await;
+    let status = read_status(&api, "acme", "app", 7).await.unwrap();
+    assert_eq!(
+        status.merge_queue,
+        Some(MergeQueueEntry {
+            state: MergeQueueState::Mergeable,
+            position: 2,
+        })
+    );
+    assert_eq!(status.merge_queue_removal, None);
+}
+
+#[tokio::test]
+async fn status_reads_the_last_removal_from_the_merge_queue() {
+    let (api, _) = graphql_stub(dequeued_status).await;
+    let status = read_status(&api, "acme", "app", 7).await.unwrap();
+    assert_eq!(status.merge_queue, None);
+    assert_eq!(
+        status.merge_queue_removal,
+        Some(MergeQueueRemoval {
+            id: "RFMQE_lADOAQnScc8AAAABqx1LFM8AAAAJWuVUyw".into(),
+            removed_at: "2026-12-21T22:10:35Z".into(),
+            reason: Some("merged".into()),
+        })
+    );
+}
+
+#[test]
+fn each_merge_queue_state_has_t3s_name() {
+    let state = |name: &str| {
+        serde_json::from_value::<RawMergeQueue>(json!({
+            "isInMergeQueue": true,
+            "mergeQueueEntry": { "state": name, "position": 1 },
+        }))
+        .unwrap()
+        .entry()
+        .map(|entry| entry.state.as_str())
+    };
+    assert_eq!(state("QUEUED"), Some("queued"));
+    assert_eq!(state("AWAITING_CHECKS"), Some("awaiting-checks"));
+    assert_eq!(state("MERGEABLE"), Some("mergeable"));
+    assert_eq!(state("UNMERGEABLE"), Some("unmergeable"));
+    assert_eq!(state("LOCKED"), Some("locked"));
+    assert_eq!(state("SOMETHING_NEW"), None);
+}

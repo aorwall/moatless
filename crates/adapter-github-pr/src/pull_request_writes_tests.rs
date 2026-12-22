@@ -167,3 +167,41 @@ async fn removing_a_label_already_gone_succeeds() {
         .await;
     assert!(refused.is_err());
 }
+
+/// The mutation `DisableAutoMerge` makes on a pull request that is, or is not,
+/// in a merge queue.
+async fn disarm(is_in_merge_queue: bool) -> String {
+    let stub = graphql_stub(vec![
+        serde_json::json!({"data": {"repository": {"pullRequest": {
+            "id": "PR_1", "isInMergeQueue": is_in_merge_queue, "headRef": null
+        }}}}),
+        serde_json::json!({"data": {
+            "dequeuePullRequest": {"mergeQueueEntry": {"state": "QUEUED"}},
+            "disablePullRequestAutoMerge": {"pullRequest": {"id": "PR_1"}},
+        }}),
+    ])
+    .await;
+    run_action(
+        &api(&stub),
+        "acme",
+        "widgets",
+        7,
+        &PullRequestAction::DisableAutoMerge,
+    )
+    .await
+    .unwrap();
+    let requests = stub.recorded_requests().await;
+    let sent: serde_json::Value = serde_json::from_str(&requests[1].body).unwrap();
+    assert_eq!(sent["variables"], serde_json::json!({"id": "PR_1"}));
+    sent["query"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn disabling_auto_merge_takes_a_queued_pull_request_out_of_the_queue() {
+    assert!(
+        disarm(true)
+            .await
+            .contains("dequeuePullRequest(input: { id: $id })")
+    );
+    assert!(disarm(false).await.contains("disablePullRequestAutoMerge("));
+}

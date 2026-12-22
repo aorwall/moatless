@@ -168,6 +168,84 @@ pub struct PullRequestStatus {
     pub checks: Vec<PullRequestCheck>,
     /// `None` where the read did not say what the viewer may do.
     pub viewer: Option<PullRequestViewerRights>,
+    /// `None` when it is in no merge queue, or its host has none.
+    pub merge_queue: Option<MergeQueueEntry>,
+    /// The last time it left a merge queue.
+    pub merge_queue_removal: Option<MergeQueueRemoval>,
+}
+
+/// How a pull request stands in its base branch's merge queue.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MergeQueueState {
+    Queued,
+    AwaitingChecks,
+    Mergeable,
+    Unmergeable,
+    Locked,
+}
+
+impl MergeQueueState {
+    const ALL: [Self; 5] = [
+        Self::Queued,
+        Self::AwaitingChecks,
+        Self::Mergeable,
+        Self::Unmergeable,
+        Self::Locked,
+    ];
+
+    /// T3's name for it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Queued => "queued",
+            Self::AwaitingChecks => "awaiting-checks",
+            Self::Mergeable => "mergeable",
+            Self::Unmergeable => "unmergeable",
+            Self::Locked => "locked",
+        }
+    }
+
+    /// The state [`Self::as_str`] names.
+    pub fn parse(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|state| state.as_str() == name)
+    }
+}
+
+/// A pull request's place in a merge queue, the first at position 1.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct MergeQueueEntry {
+    pub state: MergeQueueState,
+    pub position: u64,
+}
+
+/// A pull request leaving a merge queue, by merging or otherwise.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct MergeQueueRemoval {
+    pub id: String,
+    pub removed_at: String,
+    /// The host's own words; `None` where it gave none.
+    pub reason: Option<String>,
+}
+
+/// A page the host keeps with a pull request: a report an agent or tool
+/// attached, not a CI run's files.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestArtifact {
+    pub number: u64,
+    pub name: String,
+    pub author: Option<String>,
+    pub commit_sha: Option<String>,
+    /// Set when it is Markdown small enough to show.
+    pub markdown: Option<String>,
+    /// Set when it is an HTML page small enough to show. Untrusted.
+    pub html: Option<String>,
+    pub updated_at: String,
+}
+
+/// One page of a pull request's artifacts.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PullRequestArtifactPage {
+    pub items: Vec<PullRequestArtifact>,
+    pub has_next_page: bool,
 }
 
 /// What the viewer may do to a pull request, and what its repository allows.

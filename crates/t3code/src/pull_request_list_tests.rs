@@ -336,6 +336,19 @@ impl PullRequestReviewSource for ProjectRepositories {
     > {
         unreachable!("no test here reads a pull request")
     }
+    async fn artifacts(
+        &self,
+        _viewer: &ScopeContext,
+        _repo: &moatless_types::source_control::SourceControlRepo,
+        _number: u64,
+        _page: u32,
+        _head_sha: Option<&str>,
+    ) -> Result<
+        moatless_types::pull_request_conversation::PullRequestArtifactPage,
+        crate::ports::PullRequestError,
+    > {
+        unreachable!("no test here reads a pull request")
+    }
 }
 
 /// `ws-1` and `ws-2` share `acme/app`, `ws-3` places `acme/api` and then

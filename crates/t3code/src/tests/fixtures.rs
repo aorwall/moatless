@@ -468,6 +468,19 @@ impl ports::PullRequestReviewSource for UnreachablePullRequestReviews {
     {
         unreachable!("no test in this file reads a bound pull request")
     }
+    async fn artifacts(
+        &self,
+        _viewer: &ScopeContext,
+        _repo: &moatless_types::source_control::SourceControlRepo,
+        _number: u64,
+        _page: u32,
+        _head_sha: Option<&str>,
+    ) -> Result<
+        moatless_types::pull_request_conversation::PullRequestArtifactPage,
+        crate::ports::PullRequestError,
+    > {
+        unreachable!("no test in this file reads a bound pull request")
+    }
 }
 
 /// The envelope tests never sign in with GitHub; what an authenticated badge

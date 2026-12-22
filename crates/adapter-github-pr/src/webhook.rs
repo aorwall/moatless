@@ -274,7 +274,7 @@ fn checks_observations(
         .into_iter()
         .flatten()
         .filter_map(|pr| pr.get("number").and_then(serde_json::Value::as_u64))
-        .map(|number| WebhookStatusObservation::ChecksCompleted {
+        .map(|number| WebhookStatusObservation::Reread {
             subject: context.subject(number),
         })
         .collect()
@@ -344,6 +344,17 @@ async fn normalize_pull_request(
         && let Some(observation) = pr_status_observation(payload, context)
     {
         observations.push(observation);
+    }
+    // `dequeued` too: a merge out of the queue also sends `closed`, the two are
+    // applied in no fixed order, and its payload may still say open.
+    if matches!(action, "enqueued" | "dequeued")
+        && let Some(number) = payload
+            .pointer("/pull_request/number")
+            .and_then(serde_json::Value::as_u64)
+    {
+        observations.push(WebhookStatusObservation::Reread {
+            subject: context.subject(number),
+        });
     }
 
     if action == "synchronize" {
@@ -461,10 +472,13 @@ fn pr_status_observation(
         head_ref: pr.pointer("/head/ref").and_then(serde_json::Value::as_str),
         updated_at: pr.get("updated_at").and_then(serde_json::Value::as_str),
     });
-    // A new head has none of the old head's checks; any other action leaves
-    // `checksState` out, so the merge keeps the last live read's rollup.
-    if payload.get("action").and_then(serde_json::Value::as_str) == Some("synchronize") {
-        status.raw["checksState"] = serde_json::Value::Null;
+    // A new head has none of the old head's checks, and a settled pull request
+    // is in no queue. Any other action leaves both keys out, so the merge keeps
+    // what the last live read found.
+    match payload.get("action").and_then(serde_json::Value::as_str) {
+        Some("synchronize") => status.raw["checksState"] = serde_json::Value::Null,
+        Some("closed") => status.raw["mergeQueue"] = serde_json::Value::Null,
+        _ => {}
     }
     Some(WebhookStatusObservation::PullRequest {
         subject_key: context.subject(pr_number).key(),

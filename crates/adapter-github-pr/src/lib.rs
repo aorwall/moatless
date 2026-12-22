@@ -52,6 +52,7 @@ pub use auth::pull_request_credits;
 pub use text::{PullRequestCredits, credit_driver, credit_pull_request};
 
 mod mutations;
+mod pull_request_artifacts;
 pub mod pull_request_conversation;
 pub mod pull_request_lookup;
 pub mod pull_request_reviews;

@@ -45,6 +45,7 @@ pub fn definition() -> Definition {
             delete_branch: true,
             range_comments: true,
             reviewer_search: true,
+            artifacts: true,
         },
         remote: RemoteShape::FixedHost(GITHUB_HOST),
     }

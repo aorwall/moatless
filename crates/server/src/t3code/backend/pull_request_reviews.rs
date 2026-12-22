@@ -12,9 +12,9 @@ use moatless_t3code::ports::{
 use moatless_types::access_control::Actor;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::pull_request_conversation::{
-    Candidates, FileContentsPair, PullRequestActivity, PullRequestFileStat,
-    PullRequestLabelCandidate, PullRequestReviewerCandidate, PullRequestStatus, PullRequestWrite,
-    ReviewThreadCommentPage,
+    Candidates, FileContentsPair, PullRequestActivity, PullRequestArtifactPage,
+    PullRequestFileStat, PullRequestLabelCandidate, PullRequestReviewerCandidate,
+    PullRequestStatus, PullRequestWrite, ReviewThreadCommentPage,
 };
 use moatless_types::source_control::{Definition, SourceControlRepo};
 use std::sync::Arc;
@@ -234,6 +234,21 @@ impl PullRequestReviewSource for AppStateBoundPullRequests {
         let (reviews, token) = self.reviews(viewer, repo).await?;
         reviews
             .file_contents(repo, number, file, &token)
+            .await
+            .map_err(review_error)
+    }
+
+    async fn artifacts(
+        &self,
+        viewer: &ScopeContext,
+        repo: &SourceControlRepo,
+        number: u64,
+        page: u32,
+        head_sha: Option<&str>,
+    ) -> Result<PullRequestArtifactPage, PullRequestError> {
+        let (reviews, token) = self.reviews(viewer, repo).await?;
+        reviews
+            .artifacts(repo, number, page, head_sha, &token)
             .await
             .map_err(review_error)
     }

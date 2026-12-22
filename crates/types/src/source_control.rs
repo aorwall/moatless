@@ -265,6 +265,8 @@ pub struct Capabilities {
     pub range_comments: bool,
     /// Reviewer candidates can be searched past the first page.
     pub reviewer_search: bool,
+    /// The host keeps Markdown and HTML pages with a pull request.
+    pub artifacts: bool,
 }
 
 /// How a provider's remote URLs name a repository.
@@ -459,6 +461,7 @@ mod tests {
                 delete_branch: false,
                 range_comments: false,
                 reviewer_search: false,
+                artifacts: false,
             },
             remote: RemoteShape::AnyHost,
         }
