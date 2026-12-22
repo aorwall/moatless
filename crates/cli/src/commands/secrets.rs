@@ -98,12 +98,10 @@ pub enum SecretAction {
         task: Option<String>,
     },
 
-    /// Run a command with secrets in its environment only, then exit with its
-    /// status. A key is this task's secret, else the user's stored one, else a
-    /// global one. Each use is recorded and may delete a task secret (see
-    /// `request --lifetime`). The values are masked as `***` in its
-    /// output, but an encoded, transformed or partial value is not caught:
-    /// never print one
+    /// Run a command with secrets in its environment only. A key is this task's
+    /// secret, else the user's, else a global one. Using a task secret may
+    /// delete it (see `request --lifetime`). Values are masked as `***` in the
+    /// output, but not an encoded or partial one: never print one
     Run {
         /// Secret keys to pass, before `--`
         #[arg(required = true, value_name = "KEY")]

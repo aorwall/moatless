@@ -76,12 +76,9 @@ pub struct TaskCredentialInputs<'a> {
 
 /// Resolve what a task's sandbox gets in its environment.
 ///
-/// Deliberately no user or global secret: `moat secret run` reads one by name
-/// for one command, so a secret stored in one Task never acts on another.
-///
-/// No GitHub, Forgejo or model credential is ever returned, whatever its
-/// source: the pod reaches each through a backend proxy or the model gateway,
-/// which holds the credential instead of handing it to the pod.
+/// Deliberately no user or global secret, so one stored by a Task never acts on
+/// another: `moat secret run` reads it by name. GitHub, Forgejo and model
+/// credentials stay behind the backend's proxies, whatever their source.
 pub async fn resolve_task_credentials(
     mut input: TaskCredentialInputs<'_>,
 ) -> HashMap<String, String> {
