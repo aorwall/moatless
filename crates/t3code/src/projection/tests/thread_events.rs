@@ -401,6 +401,115 @@ fn a_window_that_slides_sends_only_what_is_new() {
     assert_eq!(refused.unwrap_err(), NoEvents::Removed("messages"));
 }
 
+#[test]
+fn the_oldest_run_of_a_cut_window_still_ends_and_reopens() {
+    let mut owed = message(3, MessageType::User, "Next");
+    owed.entry.turn_number = None;
+    owed.entry.held = true;
+    let messages = vec![
+        in_turn(message(1, MessageType::Assistant, "Working"), 3),
+        in_turn(message(2, MessageType::Assistant, "Still working"), 3),
+        owed,
+    ];
+    let status = |updated: i64, status: &str| {
+        let mut conversation = running(updated);
+        conversation.turn_status = Some(status.to_string());
+        conversation.turn_ended_at =
+            (status != "active").then(|| "2026-07-01T11:00:00Z".parse().unwrap());
+        detail_of(conversation, &transcript(messages.clone(), vec![]))
+    };
+    let first = status(1, "active");
+    assert_eq!(first["runs"][0]["status"], "running");
+    assert_eq!(first["runs"][1]["status"], "queued");
+
+    for (turn, run) in [("stopped", "interrupted"), ("completed", "completed")] {
+        let mut client = Client::whole(&first);
+        let mut held = ThreadBaseline::of(&first);
+        let ended = status(2, turn);
+        assert_eq!(ended["runs"][0]["status"], run);
+        client.apply(held.advance(&ended, true, true, LIMIT).expect("events"));
+        client.assert_holds(&ended);
+
+        // What the ending added goes with it, which no event says.
+        let refused = held.advance(&status(3, "active"), true, true, LIMIT);
+        assert!(matches!(refused, Err(NoEvents::Removed(_))), "{turn}");
+    }
+}
+
+fn todo(message_uuid: &str, message_id: i64) -> Activity {
+    let mut plan = activity(
+        message_uuid,
+        message_id,
+        1,
+        ActivityKind::PlanUpdated,
+        "Plan",
+    );
+    plan.payload = json!({ "plan": [{ "step": "first", "status": "inProgress" }] });
+    plan
+}
+
+#[test]
+fn a_plan_leaves_a_cut_window_while_its_run_stays() {
+    let messages: Vec<TranscriptMessage> = (1..=5)
+        .map(|id| in_turn(message(id, MessageType::Assistant, "Working"), 3))
+        .collect();
+    let first = detail_of(
+        running(1),
+        &transcript(
+            messages[..4].to_vec(),
+            vec![todo("msg-1", 1), todo("msg-3", 3)],
+        ),
+    );
+    let next = detail_of(
+        running(2),
+        &transcript(messages[1..].to_vec(), vec![todo("msg-3", 3)]),
+    );
+    assert_eq!(first["runs"][0]["id"], next["runs"][0]["id"]);
+    assert_eq!(first["nodes"].as_array().unwrap().len(), 3);
+    assert_eq!(next["nodes"].as_array().unwrap().len(), 2);
+
+    let mut held = ThreadBaseline::of(&first);
+    held.advance(&next, true, true, LIMIT).expect("events");
+}
+
+#[test]
+fn a_plan_of_the_oldest_run_of_a_cut_window_is_still_superseded() {
+    let messages = vec![
+        in_turn(message(1, MessageType::Assistant, "Done"), 2),
+        in_turn(message(2, MessageType::Assistant, "Working"), 3),
+    ];
+    let plans = vec![todo("msg-1", 1), todo("msg-2", 2)];
+    let first = detail_of(
+        running(1),
+        &transcript(messages.clone(), plans[..1].to_vec()),
+    );
+    let next = detail_of(running(2), &transcript(messages, plans));
+
+    let mut client = Client::whole(&first);
+    let changes = ThreadBaseline::of(&first)
+        .advance(&next, true, true, LIMIT)
+        .expect("events");
+    client.apply(changes);
+    client.assert_holds(&next);
+}
+
+#[test]
+fn a_run_that_reopens_as_another_leaves_the_window_has_no_event() {
+    let messages: Vec<TranscriptMessage> = [(1, 2), (2, 3), (3, 3)]
+        .map(|(id, turn)| in_turn(message(id, MessageType::Assistant, "Text"), turn))
+        .to_vec();
+    let mut ended = running(1);
+    ended.turn_status = Some("completed".to_string());
+    ended.turn_ended_at = Some("2026-07-01T11:00:00Z".parse().unwrap());
+    let first = detail_of(ended, &transcript(messages.clone(), vec![]));
+    let next = detail_of(running(2), &transcript(messages[1..].to_vec(), vec![]));
+    assert_eq!(first["runs"].as_array().unwrap().len(), 2);
+    assert_eq!(next["runs"].as_array().unwrap().len(), 1);
+
+    let refused = ThreadBaseline::of(&first).advance(&next, true, true, LIMIT);
+    assert_eq!(refused.unwrap_err(), NoEvents::Removed("checkpoints"));
+}
+
 /// A long thread, its first turn long over, and the bounded client opening it.
 fn long_thread(late: bool, edited: bool) -> Value {
     let messages = (1..=40)

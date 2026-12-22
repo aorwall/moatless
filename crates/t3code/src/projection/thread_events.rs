@@ -11,7 +11,7 @@ use std::hash::{DefaultHasher, Hash, Hasher};
 use serde_json::Value;
 
 use super::compact::BodyRecords;
-use super::v2_provider::{attempt_id, is_unfinished};
+use super::v2_provider::{is_unfinished, run_of_attempt};
 
 /// The projection's record arrays with the event each record travels as, in
 /// the order one move sends them: a record before the turn items that repeat
@@ -105,6 +105,8 @@ struct Held {
     ordinal: i64,
     /// A run still unfinished, or a provider turn with a usage reading.
     marked: bool,
+    /// See [`run_of`].
+    run: Option<String>,
 }
 
 impl ThreadBaseline {
@@ -176,14 +178,26 @@ impl ThreadBaseline {
     ) -> Result<Vec<ThreadChange>, NoEvents> {
         let mut next = Self::of(projection);
         next.partial = self.partial;
-        let edge = truncated.then(|| edge_run(projection)).flatten();
+        // A run still going with a queued send behind it is no edge: its end
+        // would never reach the client.
+        let edge = truncated
+            .then(|| edge_run(projection))
+            .flatten()
+            .filter(|run| !self.run_is_unfinished(run));
         let mut changes = Vec::new();
         let mut bodies = BodyRecords::default();
+        let cut = truncated.then(|| Cut {
+            floor: window_floor(projection),
+            runs: array(&projection["runs"])
+                .iter()
+                .filter_map(id_of)
+                .collect(),
+        });
         for (key, kind) in RECORDS {
             let (Some(held), Some(now)) = (self.records.get(key), next.records.get_mut(key)) else {
                 continue;
             };
-            held.check_removals(key, now, truncated.then(|| window_floor(projection)))?;
+            held.check_removals(key, now, cut.as_ref())?;
             if ORDERED.contains(&key) {
                 held.check_order(key, now)?;
             }
@@ -199,7 +213,11 @@ impl ThreadBaseline {
                         entry.sent = before.sent;
                         continue;
                     }
-                    Some(before) if edge.is_some_and(|run| describes_run(key, record, run)) => {
+                    Some(before)
+                        if key != "checkpoints"
+                            && edge.is_some()
+                            && run_of(key, record) == edge =>
+                    {
                         entry.sent = before.sent;
                         continue;
                     }
@@ -208,7 +226,8 @@ impl ThreadBaseline {
                     }
                     None if key == TURN_ITEMS && self.partial => {
                         let last = newest.is_none_or(|newest| entry.ordinal > newest);
-                        if !last && !self.run_is_unfinished(&record["runId"]) {
+                        let run = record["runId"].as_str();
+                        if !last && !run.is_some_and(|run| self.run_is_unfinished(run)) {
                             return Err(NoEvents::OutsideWindow(key));
                         }
                     }
@@ -237,12 +256,20 @@ impl ThreadBaseline {
 
     /// Whether the client holds `run_id` as a run still going, whose items it
     /// takes wherever they sort.
-    fn run_is_unfinished(&self, run_id: &Value) -> bool {
-        run_id
-            .as_str()
-            .and_then(|id| self.records.get("runs")?.by_id.get(id))
+    fn run_is_unfinished(&self, run_id: &str) -> bool {
+        self.records
+            .get("runs")
+            .and_then(|runs| runs.by_id.get(run_id))
             .is_some_and(|run| run.marked && run.sent)
     }
+}
+
+/// Where a window that left older messages out now begins.
+struct Cut<'a> {
+    /// See [`window_floor`].
+    floor: i64,
+    /// The runs still in it.
+    runs: HashSet<&'a str>,
 }
 
 impl Records {
@@ -262,6 +289,7 @@ impl Records {
                         "providerTurns" => record.get("tokenUsage").is_some(),
                         _ => false,
                     },
+                    run: run_of(key, record).map(str::to_string),
                 },
             );
         }
@@ -271,13 +299,12 @@ impl Records {
     /// Refuses a record that is gone from `now`, unless the window that slid
     /// past it is why: a client keeps what it was sent, so those stay.
     ///
-    /// `floor` is where the window's first message sorts, `None` for a
-    /// transcript read whole.
+    /// `cut` is `None` for a transcript read whole.
     fn check_removals(
         &self,
         key: &'static str,
         now: &Self,
-        floor: Option<i64>,
+        cut: Option<&Cut<'_>>,
     ) -> Result<(), NoEvents> {
         let mut surviving = false;
         for id in &self.order {
@@ -285,12 +312,16 @@ impl Records {
                 continue;
             };
             let Some(after) = now.by_id.get(id) else {
-                let slid_past = floor.is_some_and(|floor| match key {
-                    TURN_ITEMS => held.ordinal < floor,
+                let slid_past = cut.is_some_and(|cut| match key {
+                    TURN_ITEMS => held.ordinal < cut.floor,
                     // Only a window's leading rows can have slid past.
                     "messages" | "runs" => !surviving,
                     "subagents" => false,
-                    _ => true,
+                    // A run still there lost its own record by reopening.
+                    _ => held
+                        .run
+                        .as_deref()
+                        .is_none_or(|run| !cut.runs.contains(run)),
                 });
                 if slid_past {
                     continue;
@@ -299,7 +330,7 @@ impl Records {
             };
             surviving = true;
             // The client keeps a usage reading its update came without.
-            if key == "providerTurns" && held.marked && !after.marked && floor.is_none() {
+            if key == "providerTurns" && held.marked && !after.marked && cut.is_none() {
                 return Err(NoEvents::Removed(key));
             }
         }
@@ -336,12 +367,15 @@ fn edge_run(projection: &Value) -> Option<&str> {
     (runs.len() > 1).then_some(first)
 }
 
-fn describes_run(key: &str, record: &Value, run: &str) -> bool {
+/// The run `record` is the only one of its kind for. `None` for a plan's node,
+/// which leaves the window with its plan while the run stays.
+fn run_of<'a>(key: &str, record: &'a Value) -> Option<&'a str> {
     match key {
-        "runs" => record["id"] == run,
-        "attempts" | "nodes" => record["runId"] == run,
-        "providerTurns" => record["runAttemptId"] == attempt_id(run),
-        _ => false,
+        "runs" => id_of(record),
+        "nodes" if record["countsForRun"] != true => None,
+        "checkpoints" | "attempts" | "nodes" => record["runId"].as_str(),
+        "providerTurns" => record["runAttemptId"].as_str().and_then(run_of_attempt),
+        _ => None,
     }
 }
 
