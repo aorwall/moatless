@@ -353,6 +353,13 @@ impl TaskCreationService {
                 .or(req.checkout_mode)
                 .unwrap_or(moatless_types::task::CheckoutMode::Shared),
         );
+        let workspace = self.workspaces.resolve(&req.workspace_id).await?;
+        // The id a request names may be a default Workspace's that a declared
+        // entry replaced. T3 lists no project under it, so a Task stored with
+        // it is missing from the sidebar.
+        if let Some(workspace) = &workspace {
+            req.workspace_id = workspace.id.clone();
+        }
         let short_id = self.generate_unique_short_id().await?;
         let now = chrono::Utc::now();
         let owner_user_id = req.owner_user_id.clone().or_else(|| req.created_by.clone());
@@ -413,16 +420,12 @@ impl TaskCreationService {
         };
 
         if req.sandbox_id.is_none() {
-            let workspace = self
-                .workspaces
-                .resolve(&req.workspace_id)
-                .await?
-                .ok_or_else(|| {
-                    TaskCreationError::BadRequest(format!(
-                        "workspace {} does not exist",
-                        req.workspace_id
-                    ))
-                })?;
+            let workspace = workspace.ok_or_else(|| {
+                TaskCreationError::BadRequest(format!(
+                    "workspace {} does not exist",
+                    req.workspace_id
+                ))
+            })?;
             let placement = &mut req.sandbox_placement;
             placement.workspace_run_as_user_id = workspace.run_as_user_id;
             if placement.node_selector.is_none() {
