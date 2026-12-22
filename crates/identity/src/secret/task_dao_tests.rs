@@ -4,7 +4,7 @@
 
 use sqlx::PgPool;
 
-use super::{PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse, remove};
+use super::{PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse, insert, remove};
 use crate::secret::dao::{PgSecretDao, SecretDao};
 use crate::secret::models::EncryptedSecretValue;
 use moatless_types::access_control::ScopeContext;
@@ -306,4 +306,28 @@ async fn deleting_the_task_deletes_its_secrets(pool: PgPool) {
         .unwrap();
 
     assert!(keys(&dao, "t1").await.is_empty());
+}
+
+#[sqlx::test]
+async fn replaces_that_race_report_the_taken_key(pool: PgPool) {
+    task(&pool, "t1").await;
+    let value = value();
+    let input = |id| TaskSecretInsert {
+        id,
+        task_id: "t1",
+        key: "API_KEY",
+        lifetime: "turn",
+        value: &value,
+        actor_id: "user-1",
+    };
+    // What the slower replace meets: its delete saw no row, its insert does.
+    let mut conn = pool.acquire().await.unwrap();
+    insert(&mut conn, &input("first")).await.unwrap();
+    let error = insert(&mut conn, &input("second")).await.unwrap_err();
+    assert!(
+        error
+            .as_database_error()
+            .is_some_and(|error| error.is_unique_violation()),
+        "{error:?}"
+    );
 }

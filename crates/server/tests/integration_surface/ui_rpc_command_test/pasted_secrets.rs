@@ -126,4 +126,20 @@ async fn a_name_or_a_task_that_could_never_use_the_key_is_refused(pool: PgPool) 
         };
         assert!(!message.contains("made-up-value"), "{message}");
     }
+
+    for (key, value, says) in [
+        (
+            "DATABASE_URL",
+            "made-up-value",
+            "a name Moatless sets itself",
+        ),
+        ("GITHUB_TOKEN", "made-up-value", "a platform credential"),
+        ("MY_KEY", "sk-ant-made-up", "no task secret can hold one"),
+    ] {
+        let refused = save(&pool, USER_1, "t-founder", pasted(key, value, false)).await;
+        let Err(SecretRequestError::BadRequest(message)) = refused else {
+            panic!("{key}: {refused:?}");
+        };
+        assert!(message.contains(says), "{message}");
+    }
 }

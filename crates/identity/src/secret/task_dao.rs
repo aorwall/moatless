@@ -55,9 +55,7 @@ impl PgTaskSecretDao {
             .bind(input.key)
             .execute(&mut *tx)
             .await?;
-        let row = insert(&mut tx, &input)
-            .await?
-            .ok_or(sqlx::Error::RowNotFound)?;
+        let row = insert(&mut tx, &input).await?;
         tx.commit().await?;
         Ok(row)
     }
@@ -69,9 +67,12 @@ impl PgTaskSecretDao {
         input: TaskSecretInsert<'_>,
     ) -> Result<Option<TaskSecretRow>, sqlx::Error> {
         let mut tx = self.0.begin().await?;
-        let row = insert(&mut tx, &input).await?;
+        let row = match insert(&mut tx, &input).await {
+            Err(sqlx::Error::Database(error)) if error.is_unique_violation() => return Ok(None),
+            inserted => inserted?,
+        };
         tx.commit().await?;
-        Ok(row)
+        Ok(Some(row))
     }
 
     /// Every task secret of `task_id`, by key.
@@ -153,12 +154,12 @@ impl PgTaskSecretDao {
     }
 }
 
-/// Insert `input` and its `create` audit row, or `None` when the Task already
-/// holds the key.
+/// Insert `input` and its `create` audit row. A key the Task already holds is a
+/// unique violation.
 async fn insert(
     conn: &mut PgConnection,
     input: &TaskSecretInsert<'_>,
-) -> Result<Option<TaskSecretRow>, sqlx::Error> {
+) -> Result<TaskSecretRow, sqlx::Error> {
     let row = sqlx::query_as::<_, TaskSecretRow>(AssertSqlSafe(format!(
         r#"INSERT INTO secrets (
                id, scope, owner_user_id, task_id, key, kind, lifetime,
@@ -168,7 +169,6 @@ async fn insert(
            )
            VALUES ($1, 'task', NULL, $2, $3, 'env', $4, $5, $6, $7, $8, $9,
                    $10, $10, now(), now(), 1)
-           ON CONFLICT (scope, COALESCE(owner_user_id, task_id, ''), key) DO NOTHING
            RETURNING {SECRET_COLUMNS}, {TASK_SECRET_COLUMNS}"#
     )))
     .bind(input.id)
@@ -181,19 +181,17 @@ async fn insert(
     .bind(&input.value.kms_key_id)
     .bind(input.value.encryption_version)
     .bind(input.actor_id)
-    .fetch_optional(&mut *conn)
+    .fetch_one(&mut *conn)
     .await?;
-    if let Some(row) = &row {
-        audit(
-            conn,
-            input.actor_id,
-            "create",
-            "success",
-            &[(row.record.id.as_str(), input.key)],
-            input.task_id,
-        )
-        .await?;
-    }
+    audit(
+        conn,
+        input.actor_id,
+        "create",
+        "success",
+        &[(row.record.id.as_str(), input.key)],
+        input.task_id,
+    )
+    .await?;
     Ok(row)
 }
 

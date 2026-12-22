@@ -340,6 +340,12 @@ fn may_paste(task: &Task, key: &str) -> Result<(), String> {
                 .to_string(),
         );
     }
+    if is_reserved_key(key) {
+        return Err(format!(
+            "{key} is a name Moatless sets itself, so a secret cannot use it. Give the key \
+             another name."
+        ));
+    }
     if !is_requestable_key(key) {
         return Err(format!(
             "{key} is a platform credential, which a thread cannot save: Moatless reaches \
