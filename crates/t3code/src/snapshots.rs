@@ -217,6 +217,8 @@ pub(crate) struct SnapshotShape {
     /// Cut to the newest window, with the history keys saying where the
     /// older rows resume.
     pub(crate) bounded: bool,
+    /// Let a bounded window that starts inside a turn lead with its prompt.
+    pub(crate) history_gap: bool,
     pub(crate) compactions: projection::Compactions,
 }
 
@@ -241,11 +243,18 @@ impl ThreadDetailV2 {
         let sequence = self.snapshot["snapshotSequence"].take();
         let mut projection = self.snapshot["projection"].take();
         if shape.bounded {
-            let window =
-                projection::bound_projection(&mut projection, sequence.as_u64().unwrap_or(0));
+            let window = projection::bound_projection(
+                &mut projection,
+                sequence.as_u64().unwrap_or(0),
+                shape.history_gap,
+            );
             fields["historyCursor"] = json!(window.history_cursor);
             fields["hasMoreHistory"] = json!(window.has_more_history);
             fields["latestLocalTurnOrdinal"] = json!(window.latest_local_turn_ordinal);
+            // Absent rather than null: the contract's key is optional only.
+            if let Some(cursor) = window.history_gap_cursor {
+                fields["historyGapCursor"] = json!(cursor);
+            }
             if let Some(held) = held {
                 held.bounded_to(&projection);
             }

@@ -167,6 +167,7 @@ pub(crate) struct ShellSnapshotQuery {
 pub(crate) struct BoundedSnapshotQuery {
     compact_turn_items: Option<String>,
     dedupe_bodies: Option<String>,
+    history_gap: Option<String>,
     compact_ids: Option<String>,
 }
 
@@ -200,6 +201,7 @@ pub(crate) async fn thread_bounded_snapshot_http(
     };
     let shape = SnapshotShape {
         bounded: true,
+        history_gap: opted_in(query.history_gap.as_ref()),
         compactions: Compactions {
             dedupe_bodies: opted_in(query.dedupe_bodies.as_ref()),
             compact_turn_items: opted_in(query.compact_turn_items.as_ref()),

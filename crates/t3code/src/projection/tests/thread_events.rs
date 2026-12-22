@@ -421,7 +421,7 @@ fn long_thread(late: bool, edited: bool) -> Value {
 fn bounded_client(projection: &Value) -> (Client, ThreadBaseline) {
     let mut held = ThreadBaseline::of(projection);
     let mut window = projection.clone();
-    let bounds = bound_projection(&mut window, 0);
+    let bounds = bound_projection(&mut window, 0, false);
     assert!(bounds.has_more_history);
     held.bounded_to(&window);
     let client = Client {

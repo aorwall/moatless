@@ -79,15 +79,22 @@ pub(crate) struct BoundedWindow {
     pub(crate) history_cursor: Option<String>,
     pub(crate) has_more_history: bool,
     pub(crate) latest_local_turn_ordinal: Option<u64>,
+    /// Set when the window opens with a prompt whose turn it does not reach
+    /// back to: resumes the rows between the two.
+    pub(crate) history_gap_cursor: Option<String>,
 }
 
 /// Cuts `projection` to its newest window in place, as
 /// `buildBoundedThreadProjection` does, and says where older history resumes.
 ///
-/// Records the client needs whatever the window holds stay: open plans, the
-/// latest task list, pending handoffs, and the messages of the latest and
-/// unsettled runs.
-pub(crate) fn bound_projection(projection: &mut Value, snapshot_sequence: u64) -> BoundedWindow {
+/// Open plans, the latest task list, pending handoffs and the messages of the
+/// latest and unsettled runs stay whatever the window holds. `accept_gap` lets
+/// a window that starts inside a turn lead with its prompt.
+pub(crate) fn bound_projection(
+    projection: &mut Value,
+    snapshot_sequence: u64,
+    accept_gap: bool,
+) -> BoundedWindow {
     let thread_id = projection["thread"]["id"]
         .as_str()
         .unwrap_or_default()
@@ -117,7 +124,7 @@ pub(crate) fn bound_projection(projection: &mut Value, snapshot_sequence: u64) -
 
     let rows = std::mem::take(&mut projection["visibleTurnItems"]);
     let rows = array(&rows);
-    let start = select_older_page(rows, rows.len(), policy, |row| {
+    let row_cost = |row: &Value| {
         let bytes = encoded_len(row);
         // A local row's item travels twice: in the row and in `turnItems`.
         if is_local_row(&thread_id, row) {
@@ -125,8 +132,18 @@ pub(crate) fn bound_projection(projection: &mut Value, snapshot_sequence: u64) -
         } else {
             bytes
         }
-    });
-    let window = renumbered(rows[start..].to_vec());
+    };
+    let mut start = select_older_page(rows, rows.len(), policy, row_cost);
+    let detached = accept_gap
+        .then(|| detached_prompt(rows, start, policy, row_cost))
+        .flatten();
+    let mut window = Vec::new();
+    if let Some((prompt, tail)) = detached {
+        window.push(rows[prompt].clone());
+        start = tail;
+    }
+    window.extend_from_slice(&rows[start..]);
+    let window = renumbered(window);
     let window_ids: HashSet<&str> = window
         .iter()
         .filter(|row| is_local_row(&thread_id, row))
@@ -167,11 +184,51 @@ pub(crate) fn bound_projection(projection: &mut Value, snapshot_sequence: u64) -
             || message["workflowScript"] == true
     });
     projection["visibleTurnItems"] = Value::Array(window);
+    let top = detached.map_or(start, |(prompt, _)| prompt);
     BoundedWindow {
-        history_cursor: cursor_at(rows, start, snapshot_sequence, start),
-        has_more_history: start > 0,
+        history_cursor: cursor_at(rows, top, snapshot_sequence, top),
+        has_more_history: top > 0,
         latest_local_turn_ordinal,
+        history_gap_cursor: detached
+            .and_then(|(_, tail)| cursor_at(rows, tail, snapshot_sequence, tail)),
     }
+}
+
+/// For a window from `start` that holds no user turn: the row that prompted
+/// the turn it is inside, and where the window starts once that row shares its
+/// byte budget.
+///
+/// `None` when nothing separates the two, or when the newest row alone leaves
+/// the prompt no room.
+fn detached_prompt(
+    rows: &[Value],
+    start: usize,
+    policy: PagePolicy,
+    row_cost: impl Fn(&Value) -> usize + Copy,
+) -> Option<(usize, usize)> {
+    let run_of = |rows: &[Value]| {
+        rows.iter()
+            .find_map(|row| row["item"]["runId"].as_str().map(str::to_string))
+    };
+    if rows[start..].iter().any(|row| is_user_turn(&row["item"])) {
+        return None;
+    }
+    let run = run_of(&rows[start..])?;
+    let prompt = rows[..start]
+        .iter()
+        .rposition(|row| is_user_turn(&row["item"]) && row["item"]["runId"] == run)?;
+    let left = policy.encoded_bytes.checked_sub(row_cost(&rows[prompt]))?;
+    let tail = select_older_page(
+        rows,
+        rows.len(),
+        PagePolicy {
+            encoded_bytes: left,
+            ..policy
+        },
+        row_cost,
+    );
+    let fits = rows[tail..].iter().map(row_cost).sum::<usize>() <= left;
+    (prompt + 1 < tail && fits && run_of(&rows[tail..]) == Some(run)).then_some((prompt, tail))
 }
 
 /// The page of rows older than `cursor` in a whole projection, as the

@@ -14,7 +14,7 @@ const BOUNDED_REQUIRED: &[&str] = &[
     "hasMoreHistory",
     "latestLocalTurnOrdinal",
 ];
-const BOUNDED_OPTIONAL: &[&str] = &["turnItemsOmitLocalVisible", "ids"];
+const BOUNDED_OPTIONAL: &[&str] = &["turnItemsOmitLocalVisible", "ids", "historyGapCursor"];
 const HISTORY_KEYS: &[&str] = &["historyCursor", "hasMoreHistory", "latestLocalTurnOrdinal"];
 
 fn detail(turns: usize) -> ThreadDetailV2 {
@@ -26,6 +26,26 @@ fn detail(turns: usize) -> ThreadDetailV2 {
             "inputIntent": "turn_start", "createdBy": "user", "text": "Go",
         }));
     }
+    detail_of(items)
+}
+
+/// One prompt and enough calls in its run to outgrow the window.
+fn long_turn() -> ThreadDetailV2 {
+    let mut items = vec![json!({
+        "id": "item:message:ask", "ordinal": 0, "runId": "t-1:1",
+        "type": "user_message", "messageId": "ask",
+        "inputIntent": "turn_start", "createdBy": "user", "text": "Go",
+    })];
+    items.extend((1..=600).map(|call| {
+        json!({
+            "id": format!("item:activity:{call}"), "ordinal": call, "runId": "t-1:1",
+            "type": "command_execution",
+        })
+    }));
+    detail_of(items)
+}
+
+fn detail_of(items: Vec<Value>) -> ThreadDetailV2 {
     let rows: Vec<Value> = items
         .iter()
         .map(|item| {
@@ -65,6 +85,7 @@ fn keys(value: &Value) -> Vec<&str> {
 fn a_bounded_snapshot_carries_every_key_the_contract_requires() {
     let shape = SnapshotShape {
         bounded: true,
+        history_gap: true,
         compactions: Compactions {
             dedupe_bodies: true,
             compact_turn_items: true,
@@ -91,6 +112,30 @@ fn a_bounded_snapshot_carries_every_key_the_contract_requires() {
             .is_some_and(|cursor| !cursor.trim().is_empty())
     );
     assert_eq!(snapshot["latestLocalTurnOrdinal"], 11);
+}
+
+#[test]
+fn a_window_inside_a_turn_names_its_gap_only_to_a_client_that_accepts_one() {
+    let shaped = |history_gap| {
+        let shape = SnapshotShape {
+            bounded: true,
+            history_gap,
+            ..SnapshotShape::default()
+        };
+        long_turn().take_shaped(json!({}), shape)
+    };
+
+    let accepted = shaped(true);
+    assert!(
+        accepted["historyGapCursor"]
+            .as_str()
+            .is_some_and(|cursor| !cursor.trim().is_empty())
+    );
+    assert_eq!(
+        accepted["projection"]["visibleTurnItems"][0]["item"]["type"],
+        "user_message"
+    );
+    assert!(shaped(false).get("historyGapCursor").is_none());
 }
 
 #[test]
