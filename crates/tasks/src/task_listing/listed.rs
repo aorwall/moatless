@@ -360,3 +360,11 @@ impl ListingCursor {
         })
     }
 }
+
+/// One Sandbox under pressure and the open Tasks in it, oldest first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PressuredSandbox {
+    pub sandbox_id: String,
+    pub task_ids: Vec<String>,
+    pub pressure: moatless_types::sandbox::SandboxPressure,
+}

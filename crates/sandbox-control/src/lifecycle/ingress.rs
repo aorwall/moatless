@@ -3,6 +3,7 @@
 use std::sync::Arc;
 
 use moatless_types::attribution::Attribution;
+use moatless_types::sandbox::SandboxPressure;
 use moatless_types::store::StoreError;
 
 use super::dao::LifecycleDao;
@@ -105,6 +106,16 @@ impl SandboxIngress {
         self.store
             .record_unreported_commands(task_id, commands, revision)
             .await
+    }
+
+    /// Store what the pod last reported about running short of memory or disk.
+    /// See [`LifecycleDao::record_pressure`].
+    pub async fn record_pressure(
+        &self,
+        task_id: &str,
+        pressure: &SandboxPressure,
+    ) -> Result<(), StoreError> {
+        self.store.record_pressure(task_id, pressure).await
     }
 
     /// Read the stored set and clear it. See

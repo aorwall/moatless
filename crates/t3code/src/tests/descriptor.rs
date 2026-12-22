@@ -198,6 +198,7 @@ fn a_deployment_that_cannot_sign_an_upload_url_omits_both_keys() {
     assert!(capabilities.get("attachmentUploads").is_none());
     assert!(capabilities.get("fileAttachments").is_none());
     assert!(capabilities.get("usageLimitSources").is_none());
+    assert_eq!(capabilities["hostPressure"], true);
 }
 
 /// The client drops `usageLimitSourcesUpdated` unless the descriptor declares

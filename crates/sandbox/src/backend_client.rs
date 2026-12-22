@@ -16,8 +16,8 @@ use sandbox_proto::{
     GetWorkspaceRepositoryAccessResponse, GetWorkspaceSyncUrlsRequest,
     GetWorkspaceSyncUrlsResponse, InterruptedTurn, PendingAgentDelivery, PublishEventRequest,
     ReadTrajectoryRequest, RecordUnreportedCommandsRequest, RecoverInterruptedRunRequest,
-    ReportWorkspaceSyncRequest, SessionHeader, StopCause, TakeUnreportedCommandsRequest,
-    TranscriptChunk, UnreportedCommand,
+    ReportResourcePressureRequest, ReportWorkspaceSyncRequest, SessionHeader, StopCause,
+    TakeUnreportedCommandsRequest, TranscriptChunk, UnreportedCommand,
 };
 
 use crate::commands::{CommandState, JournaledCommand};
@@ -250,6 +250,17 @@ pub trait BackendClient: Send + Sync {
     ) -> Result<Vec<JournaledCommand>, tonic::Status> {
         Err(tonic::Status::unimplemented(
             "unreported commands not supported",
+        ))
+    }
+
+    /// Replace what the backend holds about this sandbox running short of
+    /// memory or disk; see the `ReportResourcePressure` RPC.
+    async fn report_resource_pressure(
+        &self,
+        _report: ReportResourcePressureRequest,
+    ) -> Result<(), tonic::Status> {
+        Err(tonic::Status::unimplemented(
+            "resource pressure not supported",
         ))
     }
 
@@ -805,6 +816,15 @@ impl BackendClient for BackendGrpcClient {
         {
             debug!(task_id, error = %e, "Failed to record the unreported commands (non-fatal)");
         }
+    }
+
+    async fn report_resource_pressure(
+        &self,
+        report: ReportResourcePressureRequest,
+    ) -> Result<(), Status> {
+        let mut client = self.client.clone();
+        client.report_resource_pressure(report).await?;
+        Ok(())
     }
 
     async fn get_last_stop_cause(&self, task_id: &str) -> Result<Option<StopCause>, Status> {

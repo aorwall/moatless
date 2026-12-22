@@ -177,6 +177,9 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
     // above passes `json!`'s recursion limit.
     if let Some(capabilities) = descriptor["capabilities"].as_object_mut() {
         capabilities.insert("threadGroups".into(), json!(true));
+        // `hostPressureUpdated` on the config stream. Absent, a client drops
+        // the pressure it holds each time it reconnects.
+        capabilities.insert("hostPressure".into(), json!(true));
     }
 
     // Both keys are `optionalKey`, absent rather than false when uploads

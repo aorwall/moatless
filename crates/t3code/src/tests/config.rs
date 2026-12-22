@@ -391,3 +391,21 @@ async fn a_settings_patch_naming_a_deployment_setting_saves_nothing() {
             .is_none()
     );
 }
+
+/// `hostPressure` reaches only a client that asked, whose union has the event.
+#[tokio::test]
+async fn sandbox_pressure_is_read_only_for_a_client_that_opted_in() {
+    let state = state();
+    for (input, listeners) in [(json!({}), 0), (json!({ "hostPressure": true }), 1)] {
+        let mut session = session();
+        session
+            .handle_json(
+                &request("1", "subscribeServerConfig", input.clone()),
+                &state,
+                &viewer(),
+            )
+            .await;
+
+        assert_eq!(state.changes.pressure_listeners(), listeners, "{input}");
+    }
+}

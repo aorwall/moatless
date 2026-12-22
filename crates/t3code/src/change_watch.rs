@@ -18,6 +18,7 @@ use tokio_util::sync::CancellationToken;
 use tracing::{info, warn};
 
 use crate::dao::ConversationDao;
+use crate::host_pressure::PressuredSandboxes;
 use crate::subscriptions::{SHELL_POLL_INTERVAL, THREAD_POLL_INTERVAL};
 
 /// How many listing changes one pass reads to find the conversations they name;
@@ -52,6 +53,9 @@ pub struct ChangeWatch {
     /// [`ConversationDao::pull_request_link_changes`], read only while a
     /// receiver lives.
     pull_request_links: Arc<watch::Sender<Option<i64>>>,
+    /// [`ConversationDao::pressured_sandboxes`], read only while a receiver
+    /// lives.
+    pressured: Arc<watch::Sender<Option<PressuredSandboxes>>>,
 }
 
 impl ChangeWatch {
@@ -61,6 +65,7 @@ impl ChangeWatch {
             threads: Arc::default(),
             pull_requests: Arc::new(watch::Sender::new(None)),
             pull_request_links: Arc::new(watch::Sender::new(None)),
+            pressured: Arc::new(watch::Sender::new(None)),
         }
     }
 
@@ -72,6 +77,16 @@ impl ChangeWatch {
     /// The pull request link-change count, as of this replica's last read.
     pub(crate) fn pull_request_links(&self) -> watch::Receiver<Option<i64>> {
         self.pull_request_links.subscribe()
+    }
+
+    /// The Sandboxes under pressure, as of this replica's last read.
+    pub(crate) fn pressured(&self) -> watch::Receiver<Option<PressuredSandboxes>> {
+        self.pressured.subscribe()
+    }
+
+    #[cfg(test)]
+    pub(crate) fn pressure_listeners(&self) -> usize {
+        self.pressured.receiver_count()
     }
 
     /// The listing head, as of this replica's last read.
@@ -211,6 +226,9 @@ impl ChangePoller {
                     if let Err(error) = self.poll_threads().await {
                         warn!(%error, "Failed to read the watched T3 UI conversation heads");
                     }
+                    if let Err(error) = self.poll_pressured().await {
+                        warn!(%error, "Failed to read the sandboxes under pressure");
+                    }
                 }
             }
         }
@@ -282,6 +300,24 @@ impl ChangePoller {
         self.watch.pull_request_links.send_if_modified(|published| {
             let moved = *published != Some(count);
             *published = Some(count);
+            moved
+        });
+        Ok(())
+    }
+
+    pub(crate) async fn poll_pressured(&self) -> Result<(), sqlx::Error> {
+        if self.watch.pressured.receiver_count() == 0 {
+            // Forgotten, so the next subscriber waits for a read instead of
+            // being shown a warning that has since cleared.
+            self.watch.pressured.send_replace(None);
+            return Ok(());
+        }
+        let pressured = self.conversations.pressured_sandboxes().await?;
+        self.watch.pressured.send_if_modified(|published| {
+            let moved = published.as_deref() != Some(&pressured);
+            if moved {
+                *published = Some(Arc::new(pressured));
+            }
             moved
         });
         Ok(())

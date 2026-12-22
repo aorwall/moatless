@@ -31,7 +31,7 @@ pub use moatless_tasks::task_listing::{
     ListedTask as Conversation, ListingCursor as ArchiveCursor, ListingError,
     ListingFilter as ConversationBrowse, OlderSettled, OlderSettledCount, OlderSettledQuery,
 };
-use moatless_tasks::task_listing::{READABLE_STATUSES, TaskListing};
+use moatless_tasks::task_listing::{PressuredSandbox, READABLE_STATUSES, TaskListing};
 
 /// The stored tool call an answer names.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -290,6 +290,10 @@ pub trait ConversationDao: Send + Sync {
 
     /// How many times a pull request has gained or lost a bound Task.
     async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error>;
+
+    /// Every Sandbox under pressure, for no viewer in particular; see
+    /// [`TaskListing::pressured_sandboxes`].
+    async fn pressured_sandboxes(&self) -> Result<Vec<PressuredSandbox>, sqlx::Error>;
 }
 
 /// [`ConversationDao`] over Postgres; the listing reads go to [`TaskListing`].
@@ -572,6 +576,10 @@ impl ConversationDao for PgConversationDao {
 
     async fn pull_request_link_changes(&self) -> Result<i64, sqlx::Error> {
         moatless_core::change_feed::pull_requests::link_changes(&self.pool).await
+    }
+
+    async fn pressured_sandboxes(&self) -> Result<Vec<PressuredSandbox>, sqlx::Error> {
+        self.listing.pressured_sandboxes().await
     }
 }
 

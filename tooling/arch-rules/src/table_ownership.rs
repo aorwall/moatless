@@ -43,6 +43,7 @@ pub const TABLES: &[(&str, &str)] = &[
     ("preview_tab_position", "moatless-core"),
     ("provider_tokens", "moatless-identity"),
     ("repositories", "moatless-workspaces"),
+    ("sandbox_pressure", "moatless-sandbox-control"),
     ("sandbox_unreported_commands", "moatless-sandbox-control"),
     ("sandboxes", "moatless-sandbox-control"),
     ("schedules", "moatless-loops"),
@@ -106,7 +107,7 @@ fn allowed(consumer: &str, table: &str, write: bool) -> bool {
             && matches!(table, "task_bindings" | "loops" | "users")
             && !write)
         // The Task listing is one statement: a row's Binding pull requests,
-        // owner name and running commands are joins in it, not reads
+        // owner name, running commands and sandbox pressure are joins in it, not reads
         // through `loops`, `identity` or `sandbox-control`. `group_dao` reads
         // the viewer's `threadGroupsEnabled` in the transaction it gates.
         || (consumer == "moatless-tasks"
@@ -114,6 +115,7 @@ fn allowed(consumer: &str, table: &str, write: bool) -> bool {
                 table,
                 "task_bindings"
                     | "users"
+                    | "sandbox_pressure"
                     | "sandbox_unreported_commands"
                     | "task_running_commands"
             )

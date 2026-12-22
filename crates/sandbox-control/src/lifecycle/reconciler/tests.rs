@@ -114,6 +114,13 @@ impl LifecycleDao for MemberStore {
     ) -> Result<(), StoreError> {
         panic!("member registration test must not record unreported commands")
     }
+    async fn record_pressure(
+        &self,
+        _task_id: &str,
+        _pressure: &moatless_types::sandbox::SandboxPressure,
+    ) -> Result<(), StoreError> {
+        panic!("member registration test must not record pressure")
+    }
     async fn take_unreported_commands(
         &self,
         _task_id: &str,

@@ -5,6 +5,7 @@
 use super::sandbox::SandboxStatusInput;
 use crate::authentication::viewer_scope;
 use crate::config::T3_ENVIRONMENT_LABEL;
+use crate::host_pressure::watch_pressure;
 use crate::local_servers;
 use crate::local_servers::DiscoverInput;
 use crate::oauth::Scope;
@@ -31,11 +32,11 @@ use crate::subscriptions::OrchestrationV2SubscribeShellInput;
 use crate::subscriptions::shell_subscription;
 use crate::terminal;
 use crate::terminal::TerminalInput;
+use crate::usage_limit_sources::UsageLimitSources;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 use serde_json::Value;
 use serde_json::json;
-use tokio::sync::broadcast;
 
 pub(super) fn stream_methods() -> MethodTable {
     MethodTable::new()
@@ -123,6 +124,7 @@ pub(super) fn stream_methods() -> MethodTable {
 #[serde(rename_all = "camelCase")]
 pub(super) struct ServerConfigSubscriptionInput {
     usage_limit_sources: Option<bool>,
+    host_pressure: Option<bool>,
 }
 
 /// The contract's `VcsStatusSubscriptionInput`, of the fields this backend
@@ -385,34 +387,42 @@ impl ProtocolSession {
                 &shared.workspace_snapshots.published(),
             ).await
         });
-        // A client that did not ask for `usageLimitSourcesUpdated` decodes the
-        // stream against an event union without it and dies on one, so the
-        // opt-in gates the whole producer rather than only the first frame.
-        let sources_opted_in =
-            state.rpc.usage_limit_sources && payload.usage_limit_sources.unwrap_or(false);
-        let started = if sources_opted_in {
-            let sources = state.usage_limit_sources.clone();
-            let mut changes = sources.subscribe();
-            let first = sources_event(sources.snapshot().await);
+        // A client that did not ask for an event decodes the stream against a
+        // union without it and dies on one, so each opt-in gates its whole
+        // producer rather than only the first frame.
+        let sources = (state.rpc.usage_limit_sources
+            && payload.usage_limit_sources.unwrap_or(false))
+        .then(|| state.usage_limit_sources.clone());
+        let pressure = payload.host_pressure.unwrap_or(false);
+        let mut values = vec![snapshot];
+        // Subscribed before the snapshot, so a set published between the two
+        // is delivered.
+        let changes = sources.as_ref().map(UsageLimitSources::subscribe);
+        if let Some(sources) = &sources {
+            values.push(sources_event(sources.snapshot().await));
+        }
+        let started = if changes.is_some() || pressure {
+            let viewer = viewer_scope(&identity);
+            let reads = state.reads.clone();
+            let pressured = state.changes.pressured();
+            let listing = state.changes.listing();
             self.streams
-                .start_produced(&id, Some(vec![snapshot, first]), move |sink| async move {
-                    loop {
-                        match changes.recv().await {
-                            Ok(next) => {
-                                if !sink.send(sources_event(next)).await {
-                                    return Ok(());
-                                }
-                            }
-                            // The next tick republishes the whole set, so a
-                            // dropped one costs a minute of staleness and
-                            // nothing else.
-                            Err(broadcast::error::RecvError::Lagged(_)) => {}
-                            Err(broadcast::error::RecvError::Closed) => return Ok(()),
+                .start_produced(&id, Some(values), move |sink| async move {
+                    let quota = async {
+                        if let Some(changes) = changes {
+                            watch::watch_usage_limit_sources(sink.clone(), changes).await;
                         }
-                    }
+                    };
+                    let pressure = async {
+                        if pressure {
+                            watch_pressure(sink.clone(), reads, viewer, pressured, listing).await;
+                        }
+                    };
+                    tokio::join!(quota, pressure);
+                    Ok(())
                 })
         } else {
-            self.streams.start(&id, Some(vec![snapshot]))
+            self.streams.start(&id, Some(values))
         };
         if self.streams.contains(id.as_str()) {
             shared.config_stream.open(&id);

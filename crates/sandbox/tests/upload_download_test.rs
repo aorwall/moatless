@@ -99,6 +99,13 @@ impl BackendSandboxService for UploadOnlyBackend {
 
     // --- Everything else on the service is out of this test's scope. ---
 
+    async fn report_resource_pressure(
+        &self,
+        _request: Request<sandbox_proto::ReportResourcePressureRequest>,
+    ) -> Result<Response<sandbox_proto::ReportResourcePressureResponse>, Status> {
+        Err(Status::unimplemented("not used"))
+    }
+
     type DownloadTranscriptStream =
         Pin<Box<dyn Stream<Item = Result<TranscriptChunk, Status>> + Send>>;
 

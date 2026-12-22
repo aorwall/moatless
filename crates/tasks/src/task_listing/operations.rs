@@ -9,12 +9,12 @@ use moatless_types::access_control::ScopeContext;
 use moatless_types::task::TaskStatus;
 use tokio::sync::Semaphore;
 
-use super::listed::{ListedTask, ListingCursor};
+use super::listed::{ListedTask, ListingCursor, PressuredSandbox};
 use super::listed_dao::{
     self, FULL_LISTING_CONCURRENCY, LISTING_DURATION, LISTING_REJECTIONS, Page, Reach,
 };
 use super::older_settled::{self, OlderSettled, OlderSettledCount, OlderSettledQuery};
-use super::{family_dao, names_dao, older_settled_dao};
+use super::{family_dao, names_dao, older_settled_dao, pressure_dao};
 
 /// Why a full listing read returned no rows.
 #[derive(Debug, thiserror::Error)]
@@ -248,6 +248,13 @@ impl TaskListing {
             task_ids,
         )
         .await
+    }
+
+    /// Every running Sandbox whose pod reports memory or disk near its limit,
+    /// with its open Tasks oldest first. Applies no viewer's access: narrow
+    /// the Tasks with [`Self::followed_by_ids`] before showing them.
+    pub async fn pressured_sandboxes(&self) -> Result<Vec<PressuredSandbox>, sqlx::Error> {
+        pressure_dao::pressured_sandboxes(&self.pool).await
     }
 
     /// The ids of every Task the viewer follows, at any status and whether or

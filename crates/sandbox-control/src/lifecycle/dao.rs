@@ -28,7 +28,7 @@ use moatless_sandbox_runtime::observation_events::EventFact;
 use moatless_sandbox_runtime::operation::{
     CorrelationMarker, IntentEffect, OperationGeneration, OperationKind,
 };
-use moatless_types::sandbox::ArchiveRetention;
+use moatless_types::sandbox::{ArchiveRetention, SandboxPressure};
 use moatless_types::task::TaskStatus;
 
 /// What a Sandbox's pod is built from, all of it off the `sandboxes` row.
@@ -226,6 +226,15 @@ pub trait LifecycleDao: Send + Sync {
         &self,
         task_id: &str,
     ) -> Result<Vec<OutstandingCommand>, StoreError>;
+
+    /// Store what the pod of `task_id`'s Sandbox last reported, or delete the
+    /// row when it is calm. Absolute, like [`Self::record_running_commands`].
+    /// A report naming no Sandbox writes nothing.
+    async fn record_pressure(
+        &self,
+        task_id: &str,
+        pressure: &SandboxPressure,
+    ) -> Result<(), StoreError>;
 
     /// Advance the Sandbox's task-token generation and return the new value
     /// with the user its tokens are minted for, absent when the Sandbox has
@@ -622,6 +631,16 @@ impl LifecycleDao for PgLifecycleDao {
         .await
         .map_err(|e| StoreError::with_source("persist lifecycle intent", e))?;
 
+        // The pod that reported is going away, except on a start, which may
+        // find it already running and would hide a warning it still has.
+        if write.marker.kind != OperationKind::Start {
+            sqlx::query("DELETE FROM sandbox_pressure WHERE sandbox_id = $1")
+                .bind(sandbox_id)
+                .execute(&mut *tx)
+                .await
+                .map_err(|e| StoreError::with_source("clear sandbox pressure", e))?;
+        }
+
         // Only when intent actually moved: the marker is rewritten on every
         // operation, and `changed` is the axis that reaches the session status,
         // which the conversation shows too. Last, per the lock order in
@@ -870,6 +889,60 @@ impl LifecycleDao for PgLifecycleDao {
         tx.commit()
             .await
             .map_err(|e| StoreError::with_source("commit unreported-commands transaction", e))
+    }
+
+    async fn record_pressure(
+        &self,
+        task_id: &str,
+        pressure: &SandboxPressure,
+    ) -> Result<(), StoreError> {
+        // The founding Task's id is the Sandbox's id, and still names it once
+        // that Task is deleted and other Members remain.
+        const SANDBOX: &str =
+            "COALESCE((SELECT t.sandbox_id FROM tasks t WHERE t.task_id = $1), $1)";
+        if pressure.is_calm() {
+            return sqlx::query(sqlx::AssertSqlSafe(format!(
+                "DELETE FROM sandbox_pressure WHERE sandbox_id = {SANDBOX}"
+            )))
+            .bind(task_id)
+            .execute(&self.pool)
+            .await
+            .map(|_| ())
+            .map_err(|e| StoreError::with_source("clear sandbox pressure", e));
+        }
+        let (memory, disk) = (pressure.memory.as_ref(), pressure.disk.as_ref());
+        // From `sandboxes` at `running`, so a report that lands after a stop
+        // does not bring back the warning the stop cleared.
+        sqlx::query(sqlx::AssertSqlSafe(format!(
+            r#"INSERT INTO sandbox_pressure (
+                   sandbox_id, memory_since, memory_used_bytes, memory_limit_bytes,
+                   oom_killed_at, disk_since, disk_used_bytes, disk_limit_bytes)
+               SELECT s.sandbox_id, $2, $3, $4, $5, $6, $7, $8
+               FROM sandboxes s
+               WHERE s.sandbox_id = {SANDBOX} AND s.desired_state = $9
+               ON CONFLICT (sandbox_id) DO UPDATE SET
+                   memory_since = EXCLUDED.memory_since,
+                   memory_used_bytes = EXCLUDED.memory_used_bytes,
+                   memory_limit_bytes = EXCLUDED.memory_limit_bytes,
+                   oom_killed_at = EXCLUDED.oom_killed_at,
+                   disk_since = EXCLUDED.disk_since,
+                   disk_used_bytes = EXCLUDED.disk_used_bytes,
+                   disk_limit_bytes = EXCLUDED.disk_limit_bytes,
+                   reported_at = NOW()"#
+        )))
+        .bind(task_id)
+        .bind(memory.map(|m| m.since))
+        .bind(memory.map(|m| m.used_bytes))
+        .bind(memory.map(|m| m.limit_bytes))
+        .bind(pressure.oom_killed_at)
+        .bind(disk.map(|d| d.since))
+        .bind(disk.map(|d| d.used_bytes))
+        .bind(disk.map(|d| d.limit_bytes))
+        .bind(SandboxDesiredState::Running.as_str())
+        .execute(&self.pool)
+        .await
+        .map(|_| ())
+        .map_err(|e| StoreError::with_source("persist sandbox pressure", e))
     }
 
     async fn take_unreported_commands(

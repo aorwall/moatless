@@ -32,6 +32,7 @@ pub(crate) const CALLS: &[(&str, Operation)] = &[
     ("ReportWorkspaceSync", DRIVE),
     ("RecordUnreportedCommands", DRIVE),
     ("TakeUnreportedCommands", DRIVE),
+    ("ReportResourcePressure", DRIVE),
     ("GetLastStopCause", READ),
     ("EnqueueSandboxMessage", DRIVE),
 ];

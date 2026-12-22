@@ -10,6 +10,7 @@ use crate::projection::ThreadBaseline;
 use crate::projection::ThreadChange;
 use crate::reads::T3Reads;
 use crate::review;
+use crate::rpc::config::sources_event;
 use crate::rpc::metrics::THREAD_MOVES;
 use crate::rpc::metrics::THREAD_SUBSCRIPTIONS;
 use crate::snapshots::SnapshotShape;
@@ -33,9 +34,30 @@ use serde_json::json;
 use std::collections::HashMap;
 use std::sync::Arc;
 use std::time::Duration;
+use tokio::sync::broadcast;
 use tokio::sync::watch;
 use tracing::debug;
 use tracing::warn;
+
+/// `usageLimitSourcesUpdated` for the config stream, each time the hub is read.
+pub(crate) async fn watch_usage_limit_sources(
+    sink: subscription::StreamSink,
+    mut changes: broadcast::Receiver<Value>,
+) {
+    loop {
+        match changes.recv().await {
+            Ok(next) => {
+                if !sink.send(sources_event(next)).await {
+                    return;
+                }
+            }
+            // The next tick republishes the whole set, so a dropped one costs
+            // a minute of staleness and nothing else.
+            Err(broadcast::error::RecvError::Lagged(_)) => {}
+            Err(broadcast::error::RecvError::Closed) => return,
+        }
+    }
+}
 
 /// Reports one conversation's branch state, polled rather than pushed since the
 /// state lives in a Sandbox's checkout an agent writes to.

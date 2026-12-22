@@ -16,15 +16,16 @@ use sandbox_proto::{
     GetWorkspaceRepositoryAccessResponse, GetWorkspaceSyncUrlsRequest,
     GetWorkspaceSyncUrlsResponse, PublishEventRequest, PublishEventResponse, ReadTrajectoryRequest,
     RecordUnreportedCommandsRequest, RecordUnreportedCommandsResponse,
-    RecoverInterruptedRunRequest, RecoverInterruptedRunResponse, ReportWorkspaceSyncRequest,
-    ReportWorkspaceSyncResponse, TakeUnreportedCommandsRequest, TakeUnreportedCommandsResponse,
-    TranscriptChunk, UploadTranscriptResponse,
+    RecoverInterruptedRunRequest, RecoverInterruptedRunResponse, ReportResourcePressureRequest,
+    ReportResourcePressureResponse, ReportWorkspaceSyncRequest, ReportWorkspaceSyncResponse,
+    TakeUnreportedCommandsRequest, TakeUnreportedCommandsResponse, TranscriptChunk,
+    UploadTranscriptResponse,
 };
 
 use super::state::BackendSandboxServiceImpl;
 use super::{
-    commands, credentials, events, messages, plugins, stop_cause, trajectory, transcripts, uploads,
-    workspace_sync,
+    commands, credentials, events, messages, plugins, pressure, stop_cause, trajectory,
+    transcripts, uploads, workspace_sync,
 };
 
 #[tonic::async_trait]
@@ -144,6 +145,13 @@ impl BackendSandboxService for BackendSandboxServiceImpl {
         request: Request<TakeUnreportedCommandsRequest>,
     ) -> Result<Response<TakeUnreportedCommandsResponse>, Status> {
         commands::take_unreported_commands(self, request).await
+    }
+
+    async fn report_resource_pressure(
+        &self,
+        request: Request<ReportResourcePressureRequest>,
+    ) -> Result<Response<ReportResourcePressureResponse>, Status> {
+        pressure::report_resource_pressure(self, request).await
     }
 
     async fn get_last_stop_cause(

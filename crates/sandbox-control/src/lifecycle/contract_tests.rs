@@ -15,7 +15,7 @@ use sqlx::PgPool;
 use sqlx::postgres::{PgConnectOptions, PgPoolOptions};
 use tokio::sync::Notify;
 
-use moatless_types::sandbox::SandboxStopReason;
+use moatless_types::sandbox::{ResourcePressure, SandboxPressure, SandboxStopReason};
 
 use super::dao::LifecycleDao;
 use super::dao::PgLifecycleDao;
@@ -753,4 +753,66 @@ async fn bounded_lock_retry_exhausts_to_operation_in_progress(
 
     gate.release.notify_one();
     a.await.unwrap().expect("A completes");
+}
+
+fn full_disk() -> SandboxPressure {
+    SandboxPressure {
+        memory: None,
+        oom_killed_at: None,
+        disk: Some(ResourcePressure {
+            since: chrono::Utc::now(),
+            used_bytes: 95,
+            limit_bytes: 100,
+        }),
+    }
+}
+
+/// The Sandboxes holding a stored warning.
+async fn pressured(pool: &PgPool) -> Vec<String> {
+    sqlx::query_scalar("SELECT sandbox_id FROM sandbox_pressure ORDER BY sandbox_id")
+        .fetch_all(pool)
+        .await
+        .unwrap()
+}
+
+#[sqlx::test]
+async fn a_members_report_lands_on_the_shared_sandbox_and_a_calm_one_clears_it(pool: PgPool) {
+    seed(&pool, "t1", "open", "running").await;
+    seed_member(&pool, "t2", "t1").await;
+    let store = PgLifecycleDao::new(pool.clone());
+
+    store.record_pressure("t2", &full_disk()).await.unwrap();
+    assert_eq!(pressured(&pool).await, ["t1"]);
+
+    let calm = SandboxPressure::default();
+    store.record_pressure("t1", &calm).await.unwrap();
+    assert_eq!(pressured(&pool).await, Vec::<String>::new());
+}
+
+/// The pod a report came from is gone after a stop or a restart; a start may
+/// find the same pod still running and still short.
+#[sqlx::test]
+async fn only_a_start_keeps_the_stored_pressure(opts: PgPoolOptions, conn: PgConnectOptions) {
+    let (store_pool, lock_pool) = pools(&opts, &conn).await;
+    seed(&store_pool, "t1", "open", "running").await;
+    let h = build(store_pool, lock_pool, RecordingRuntime::new(), 1);
+    let report = || async { h.store.record_pressure("t1", &full_disk()).await.unwrap() };
+
+    report().await;
+    h.lifecycle.start("t1").await.expect("start ok");
+    assert_eq!(pressured(&h.pool).await, ["t1"]);
+
+    h.lifecycle.restart("t1").await.expect("restart ok");
+    assert_eq!(pressured(&h.pool).await, Vec::<String>::new());
+
+    report().await;
+    h.lifecycle
+        .stop("t1", SandboxStopReason::User)
+        .await
+        .expect("stop ok");
+    assert_eq!(pressured(&h.pool).await, Vec::<String>::new());
+
+    // A report still in flight when the stop committed.
+    report().await;
+    assert_eq!(pressured(&h.pool).await, Vec::<String>::new());
 }

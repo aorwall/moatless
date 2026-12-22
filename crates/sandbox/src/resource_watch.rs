@@ -3,7 +3,8 @@
 //!
 //! A kill of one process, or a volume near its cap, ends no turn and leaves no
 //! restart note, so without this the agent reads only the symptom. Each notice
-//! also goes to the task feed as a `resource_pressure` event.
+//! also goes to the task feed as a `resource_pressure` event, and
+//! [`crate::resource_pressure`] keeps the backend's copy of the current level.
 
 use std::collections::HashSet;
 use std::os::unix::fs::MetadataExt;
@@ -14,6 +15,7 @@ use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
 use tracing::warn;
 
+use crate::resource_pressure::PressureReporter;
 use crate::state::SandboxState;
 
 const MEMORY_EVENTS_PATH: &str = "/sys/fs/cgroup/memory.events";
@@ -45,6 +47,7 @@ async fn watch(state: SandboxState, cancel: CancellationToken) {
     let mut tick = tokio::time::interval(POLL);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut last_measured: Option<tokio::time::Instant> = None;
+    let mut pressure = PressureReporter::default();
     loop {
         tokio::select! {
             () = cancel.cancelled() => return,
@@ -54,29 +57,43 @@ async fn watch(state: SandboxState, cancel: CancellationToken) {
             .ok()
             .and_then(|events| oom_kills(&events));
         if oom.rose(kills) {
+            pressure.oom_killed();
             notify(&state, "memory", oom_notice).await;
         }
+        // Read each tick, so an in-place resize is followed.
+        if let (Some(used), Some(limit)) = (
+            crate::memory_watch::used_bytes(),
+            crate::limits::memory_limit_bytes(),
+        ) {
+            pressure.memory(used, limit);
+        }
 
-        let Some(limit) = volume_limit else { continue };
-        if last_measured.is_some_and(|at| at.elapsed() < DISK_EVERY) {
-            continue;
-        }
-        last_measured = Some(tokio::time::Instant::now());
-        let (paths, stop) = (mounts.clone(), cancel.clone());
-        let used = match tokio::task::spawn_blocking(move || measure(&paths, &stop)).await {
-            Ok(used) => used,
-            Err(error) => {
-                warn!(%error, "measuring the workspace volume failed");
-                continue;
+        if let Some(limit) = volume_limit
+            && last_measured.is_none_or(|at| at.elapsed() >= DISK_EVERY)
+        {
+            last_measured = Some(tokio::time::Instant::now());
+            let (paths, stop) = (mounts.clone(), cancel.clone());
+            match tokio::task::spawn_blocking(move || measure(&paths, &stop)).await {
+                Ok(used) => {
+                    pressure.disk(used, limit);
+                    let percent = used.saturating_mul(100) / limit.max(1);
+                    if disk.fires(percent) {
+                        notify(&state, "workspace_volume", |task_id| {
+                            disk_notice(task_id, percent, &crate::limits::format_gib(limit))
+                        })
+                        .await;
+                    }
+                }
+                Err(error) => warn!(%error, "measuring the workspace volume failed"),
             }
-        };
-        let percent = used.saturating_mul(100) / limit.max(1);
-        if disk.fires(percent) {
-            notify(&state, "workspace_volume", |task_id| {
-                disk_notice(task_id, percent, &crate::limits::format_gib(limit))
-            })
-            .await;
         }
+        // A cancelled walk returns a partial total, which would read as calm.
+        if cancel.is_cancelled() {
+            return;
+        }
+        pressure
+            .send_if_due(state.backend_client.as_ref(), &state.config.task_id)
+            .await;
     }
 }
 
