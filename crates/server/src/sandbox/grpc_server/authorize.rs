@@ -6,6 +6,7 @@ use tonic::{Request, Status};
 use tracing::warn;
 
 use moatless_types::access_control::ScopeContext;
+use moatless_types::task::TaskStatus;
 
 use moatless_core::sandbox_jwt as jwt;
 use moatless_ports::identity::CommitIdentity;
@@ -325,7 +326,7 @@ impl SandboxAuthorizer {
     }
 
     /// Like [`authorize`](Self::authorize) but also accepts the bootstrap token
-    /// — used by `GetCredentials` alone.
+    /// and refuses a closed Task — used by `GetCredentials` alone.
     pub(super) async fn authorize_bootstrap<T>(
         &self,
         request: &Request<T>,
@@ -333,9 +334,40 @@ impl SandboxAuthorizer {
     ) -> Result<TaskGrant, Status> {
         let verified = self.verify_token(request, true)?;
         let grant = self.resolve_grant(verified, request_task_id).await?;
+        self.require_live_sandbox(&grant, request_task_id).await?;
         self.record(request.extensions().get(), &grant, request_task_id)
             .await;
         Ok(grant)
+    }
+
+    /// Refuse credentials to `task_id` once it is closed, unless another Member
+    /// Task of its Sandbox is live: a shared pod renews under its founding
+    /// Task's id for as long as it runs, so refusing on that Task's status
+    /// alone would end the credentials of every Member still working.
+    async fn require_live_sandbox(&self, grant: &TaskGrant, task_id: &str) -> Result<(), Status> {
+        let Some(tasks) = self.tasks.as_ref() else {
+            return Ok(());
+        };
+        let unreadable = |error: sqlx::Error| {
+            warn!(%error, task_id, "Failed to read whether the task is closed");
+            Status::unavailable("Failed to read the task's status")
+        };
+        let closed = tasks
+            .find_by_id(task_id, &grant.ctx)
+            .await
+            .map_err(unreadable)?
+            .is_some_and(|task| task.status == TaskStatus::Closed);
+        if !closed
+            || !tasks
+                .list_sandbox_members(std::slice::from_ref(&grant.sandbox_id))
+                .await
+                .map_err(unreadable)?
+                .is_empty()
+        {
+            return Ok(());
+        }
+        warn!(task_id, sandbox_id = %grant.sandbox_id, "Refused credentials for a closed task");
+        Err(Status::permission_denied("The task is closed"))
     }
 
     /// Writes the decision-log line for the call's `operation`, which
@@ -712,6 +744,97 @@ mod tests {
             .await
             .expect("a current token is granted");
         assert_eq!(grant.token_generation, 2);
+    }
+
+    /// `GetCredentials` for `owner`'s closed `task-1`, whose Sandbox has
+    /// `live_members`.
+    async fn renew_closed(live_members: &[(&str, &str)]) -> Result<TaskGrant, Status> {
+        let mut task = task_fixture(Some("owner"));
+        task.status = TaskStatus::Closed;
+        let owner = uid("owner").to_string();
+        let authorizer = SandboxAuthorizer::new(
+            callers(
+                Some("secret".into()),
+                jwt::StaticTokenGenerations::one("task-1", 0, &owner),
+            ),
+            Some(
+                moatless_tasks::task::test_support::ScriptedTasks::new()
+                    .holding(Some(task))
+                    .live_members(live_members)
+                    .commands()
+                    .0,
+            ),
+            Some(Arc::new(users_regular())),
+        );
+        let token =
+            jwt::generate_user_auth_token(&owner, "owner", "task-1", 0, &"secret".into(), 600)
+                .unwrap();
+        let mut request = Request::new(());
+        request
+            .metadata_mut()
+            .insert("authorization", format!("Bearer {token}").parse().unwrap());
+        authorizer.authorize_bootstrap(&request, "task-1").await
+    }
+
+    #[tokio::test]
+    async fn a_closed_task_renews_only_for_a_live_member_of_its_sandbox() {
+        let refused = renew_closed(&[]).await.expect_err("closed");
+        assert_eq!(refused.code(), tonic::Code::PermissionDenied);
+        assert!(renew_closed(&[("member", "task-1")]).await.is_ok());
+    }
+
+    /// Over the row a completed stop leaves, which `token_generation`'s own db
+    /// tests in `moatless-sandbox-control` prove the stop writes.
+    #[cfg(feature = "db-tests")]
+    #[sqlx::test]
+    async fn a_stopped_tasks_token_fails_rest_and_get_credentials(pool: sqlx::PgPool) {
+        use moatless_core::http_auth::UserTokenVerifier;
+
+        let owner = uid("owner").to_string();
+        sqlx::query(
+            "INSERT INTO sandboxes (sandbox_id, workspace_id, owner_user_id,
+                 run_as_user_id, agent_profile, token_generation, previous_tokens_until)
+             VALUES ('task-1', 'ws-x', $1, $1, 'claude-code', 1, NOW() + interval '1 minute')",
+        )
+        .bind(&owner)
+        .execute(&pool)
+        .await
+        .unwrap();
+        let callers = || {
+            // A graph per check, so none answers from a cached generation.
+            let graph = moatless_sandbox_control::compose::sandbox_graph(pool.clone());
+            Arc::new(SandboxCallers::new(
+                graph.sandbox_ingress(),
+                graph.token_generations(),
+                Some("secret".into()),
+            ))
+        };
+        let token =
+            jwt::generate_user_auth_token(&owner, "owner", "task-1", 0, &"secret".into(), 600)
+                .unwrap();
+        let get_credentials = async |callers: Arc<SandboxCallers>| {
+            let authorizer = SandboxAuthorizer::new(
+                callers,
+                Some(tasks_returning(Some(task_fixture(Some("owner"))))),
+                Some(Arc::new(users_regular())),
+            );
+            let mut request = Request::new(());
+            request
+                .metadata_mut()
+                .insert("authorization", format!("Bearer {token}").parse().unwrap());
+            authorizer.authorize_bootstrap(&request, "task-1").await
+        };
+
+        assert!(callers().verify_user_token(&token).await.is_ok());
+        assert!(get_credentials(callers()).await.is_ok());
+
+        sqlx::query("UPDATE sandboxes SET previous_tokens_until = NOW() - interval '1 second'")
+            .execute(&pool)
+            .await
+            .unwrap();
+        assert!(callers().verify_user_token(&token).await.is_err());
+        let refused = get_credentials(callers()).await.expect_err("stopped");
+        assert_eq!(refused.code(), tonic::Code::Unauthenticated);
     }
 
     /// The done-when of drivers: once `visitor` drives `owner`'s public task,

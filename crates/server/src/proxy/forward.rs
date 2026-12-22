@@ -86,6 +86,9 @@ pub fn respond(
         // transfer encoding would describe bytes the stream no longer carries.
         if forwards(name)
             && name != header::CONTENT_LENGTH
+            // A client that kept an upstream's cookie would send it beside its
+            // task token, which the sandbox listener refuses.
+            && name != header::SET_COOKIE
             && let Ok(value) = HeaderValue::from_bytes(value.as_bytes())
         {
             out = out.header(name.clone(), value);
@@ -144,6 +147,17 @@ pub async fn read_answer(body: Body) -> Answer {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_upstream_cookie_is_not_relayed() {
+        let upstream = HeaderMap::from_iter([
+            (header::SET_COOKIE, HeaderValue::from_static("__cf_bm=1")),
+            (header::ETAG, HeaderValue::from_static("e")),
+        ]);
+        let relayed = respond(StatusCode::OK, &upstream, Body::empty(), "test");
+        assert!(!relayed.headers().contains_key(header::SET_COOKIE));
+        assert!(relayed.headers().contains_key(header::ETAG));
+    }
 
     #[test]
     fn neither_the_task_token_nor_a_hop_by_hop_header_is_forwarded() {

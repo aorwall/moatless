@@ -32,6 +32,13 @@ pub fn sandbox_intent_epoch() -> DateTime<Utc> {
 /// `moatless_sandbox::shutdown` checks; raise them together.
 pub const SANDBOX_TERMINATION_GRACE_SECS: u16 = 75;
 
+/// Seconds a stopped Sandbox's task token still verifies after the stop
+/// commits.
+///
+/// A Kubernetes stop returns before the pod exits, and the pod
+/// uploads its last events, workspace and transcripts with that token.
+pub const STOPPED_TOKEN_DRAIN_SECS: u16 = SANDBOX_TERMINATION_GRACE_SECS + 15;
+
 /// The hostname every Kubernetes and Docker sandbox runs under, so a
 /// `file://sandbox/…` link a shell prints resolves against one name the T3
 /// client is told rather than a per-Task pod name it cannot know.

@@ -54,6 +54,40 @@ A signed-in session can also mint keys directly with
 (`expiresInDays` is optional). The response carries the full key in `key`; it
 is only returned once, so store it securely.
 
+Minting a key or a pairing code, listing or revoking keys, changing a password
+and signing out everywhere need a session from signing in. An API key is refused
+there with 401.
+
+## Exchanging an API key for a session
+
+`POST /api/v1/auth/api-key/session` with an API key as the bearer token sets a
+session cookie, so a browser test or a script can open the UI without the login
+form. The session can do no more than the key:
+
+- The routes above, which need a signed-in session, answer it with 403.
+- It ends when the key is revoked or expires.
+
+## WebSocket tickets
+
+A WebSocket ticket opens one connection and is refused once its 60 seconds have
+passed. An open connection is not re-checked: it keeps the identity and role it
+started with until it closes.
+
+## Task tokens
+
+A sandbox authenticates with a task token, which belongs to the sandbox rather
+than to one task.
+
+- Stopping the sandbox ends its tokens about 90 seconds later, which leaves the
+  stopped sandbox time to upload its last work. A new driver ends them at once.
+- Closing a task removes its sandbox and ends the tokens the same way. A sandbox
+  that several tasks share keeps its tokens until the last of those tasks closes.
+- A closed task gets no new credentials unless another open task shares its
+  sandbox.
+- On the sandbox port (`SANDBOX_API_PORT`) the task token must be the only
+  credential. A request that also carries an API key, a cookie or a different
+  token is refused with 400.
+
 ## Using the API key
 
 Include the API key in the `Authorization` header with the `Bearer` scheme:
@@ -154,4 +188,5 @@ Every API error has the body `{"error": "<message>"}`.
 3. **Use separate keys** for different purposes (dev, CI, production), and
    watch each key's `lastUsedAt`.
 4. **Revoke unused keys**: `DELETE /api/v1/auth/api-keys/{keyId}`. A revoked
-   key is invalid immediately and cannot be restored.
+   key is invalid immediately, as is a session exchanged for it, and neither can
+   be restored.

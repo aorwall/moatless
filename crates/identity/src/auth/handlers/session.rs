@@ -16,6 +16,7 @@ use moatless_api_schemas::error::ErrorBody;
 use moatless_types::access_control::ScopeContext;
 use moatless_types::auth::AuthIdentity;
 use moatless_types::user::UserRole;
+use tracing::warn;
 
 pub(super) fn issued_session_headers(state: &AuthState, issued: &IssuedAuthSession) -> HeaderMap {
     let mut headers = HeaderMap::new();
@@ -62,6 +63,9 @@ pub(super) struct CookieSession {
     pub(super) sub: uuid::Uuid,
 }
 
+/// The caller of a route that takes a session cookie only, such as minting a
+/// credential. Refuses a session exchanged for an API key, whose holder could
+/// otherwise mint keys that outlive it.
 pub(super) async fn authenticate_from_cookie(
     state: &AuthState,
     headers: &HeaderMap,
@@ -76,6 +80,10 @@ pub(super) async fn authenticate_from_cookie(
     )
     .await?
     .ok_or(AuthError::SessionExpired)?;
+    if resolved.authenticated_via == session::API_KEY_SESSION_PROVIDER {
+        warn!(user_id = %resolved.user_id, "Refused a session exchanged for an API key on a cookie-only route");
+        return Err(AuthError::Forbidden);
+    }
     Ok(CookieSession {
         sub: resolved.user_id,
     })

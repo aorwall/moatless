@@ -5,6 +5,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use async_trait::async_trait;
+use chrono::{DateTime, Utc};
 use moka::future::Cache;
 use moka::ops::compute::Op;
 
@@ -39,6 +40,7 @@ const MAX_CACHED_SANDBOXES: u64 = 10_000;
 struct TokenState {
     generation: i64,
     user_id: Option<String>,
+    previous_until: Option<DateTime<Utc>>,
 }
 
 /// Cached reads of `sandboxes.token_generation` and the driver, and the bump
@@ -73,6 +75,7 @@ impl TokenGenerationStore {
             Some(TokenState {
                 generation,
                 user_id,
+                previous_until: None,
             }),
         )
         .await;
@@ -94,6 +97,7 @@ impl TokenGenerationStore {
             let state = TokenState {
                 generation: change.generation,
                 user_id: change.user_id.clone(),
+                previous_until: None,
             };
             self.remember(sandbox_id, Some(state)).await;
         }
@@ -115,6 +119,7 @@ impl TokenGenerationStore {
             .map(|shape| TokenState {
                 generation: shape.token_generation,
                 user_id: shape.acting_user_id().map(str::to_string),
+                previous_until: shape.previous_tokens_until,
             });
         self.remember(sandbox_id, read.clone()).await;
         Ok(read)
@@ -158,14 +163,133 @@ impl TokenGenerations for TokenGenerationStore {
     async fn reread(&self, sandbox_id: &str) -> Result<Option<i64>, StoreError> {
         Ok(self.read(sandbox_id).await?.map(|state| state.generation))
     }
+
+    async fn accepts_previous(&self, sandbox_id: &str) -> Result<bool, StoreError> {
+        let until = self
+            .state(sandbox_id)
+            .await?
+            .and_then(|state| state.previous_until);
+        Ok(until.is_some_and(|until| Utc::now() < until))
+    }
 }
 
 #[cfg(all(test, feature = "db-tests"))]
 mod db_tests {
     use super::*;
+    use crate::lifecycle::dao::IntentWrite;
     use crate::lifecycle::dao::PgLifecycleDao;
+    use crate::lifecycle::events::LifecycleEvent;
+    use crate::lifecycle::ids::{SandboxId, TaskId};
     use crate::lifecycle::test_support::seed_task;
     use moatless_core::sandbox_jwt::check_generation;
+    use moatless_sandbox_runtime::observation_events::EventFact;
+    use moatless_sandbox_runtime::operation::{
+        CorrelationMarker, OperationGeneration, OperationKind,
+    };
+    use moatless_types::sandbox::{SandboxDesiredState, SandboxStatus};
+
+    async fn begin(dao: &PgLifecycleDao, kind: OperationKind, generation: i64) {
+        let write = IntentWrite {
+            desired_state: match kind {
+                OperationKind::Stop => SandboxDesiredState::Stopped,
+                OperationKind::Remove => SandboxDesiredState::Removed,
+                _ => SandboxDesiredState::Running,
+            },
+            stop_reason: None,
+            retention: None,
+            marker: CorrelationMarker::new(kind, OperationGeneration(generation), Utc::now()),
+        };
+        dao.persist_intent(&SandboxId::new("t1"), &write)
+            .await
+            .unwrap();
+    }
+
+    async fn complete(dao: &PgLifecycleDao, fact: EventFact, generation: i64) {
+        let event = LifecycleEvent {
+            event_id: format!("sandbox:t1:{generation}:{fact:?}"),
+            generation: OperationGeneration(generation),
+            fact,
+            status: SandboxStatus::Stopped,
+            stop_reason: None,
+            failure: None,
+        };
+        dao.commit_fact_and_clear_marker(&SandboxId::new("t1"), &TaskId::new("t1"), &event)
+            .await
+            .unwrap();
+    }
+
+    /// Whether a token minted at `presented` verifies on a replica with nothing
+    /// cached.
+    async fn verifies(dao: &Arc<PgLifecycleDao>, presented: i64) -> bool {
+        check_generation(&TokenGenerationStore::new(dao.clone()), "t1", presented)
+            .await
+            .is_ok()
+    }
+
+    async fn end_drain(pool: &sqlx::PgPool) {
+        sqlx::query("UPDATE sandboxes SET previous_tokens_until = NOW() - interval '1 second'")
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+
+    #[sqlx::test]
+    async fn a_stopped_or_removed_sandboxes_token_ends_after_its_pod_drains(pool: sqlx::PgPool) {
+        seed_task(&pool, "t1").await;
+        let dao = Arc::new(PgLifecycleDao::new(pool.clone()));
+
+        begin(&dao, OperationKind::Stop, 1).await;
+        assert!(verifies(&dao, 0).await, "the pod still runs");
+        complete(&dao, EventFact::Stopped, 1).await;
+        assert!(verifies(&dao, 0).await, "the pod is draining");
+        end_drain(&pool).await;
+        assert!(!verifies(&dao, 0).await);
+        assert!(verifies(&dao, 1).await, "a restarted pod's token");
+
+        begin(&dao, OperationKind::Remove, 2).await;
+        complete(&dao, EventFact::Removed, 2).await;
+        end_drain(&pool).await;
+        assert!(!verifies(&dao, 1).await);
+    }
+
+    #[sqlx::test]
+    async fn only_the_newest_completed_stop_revokes(pool: sqlx::PgPool) {
+        seed_task(&pool, "t1").await;
+        let dao = Arc::new(PgLifecycleDao::new(pool.clone()));
+
+        begin(&dao, OperationKind::Stop, 1).await;
+        complete(&dao, EventFact::Error, 1).await;
+        end_drain(&pool).await;
+        assert!(verifies(&dao, 0).await, "a failed stop leaves the pod up");
+
+        begin(&dao, OperationKind::Stop, 2).await;
+        begin(&dao, OperationKind::Start, 3).await;
+        complete(&dao, EventFact::Stopped, 2).await;
+        end_drain(&pool).await;
+        assert!(verifies(&dao, 0).await, "a newer start superseded the stop");
+
+        begin(&dao, OperationKind::Stop, 4).await;
+        complete(&dao, EventFact::Stopped, 4).await;
+        complete(&dao, EventFact::Stopped, 4).await;
+        end_drain(&pool).await;
+        assert!(verifies(&dao, 1).await, "a retried commit revokes once");
+    }
+
+    #[sqlx::test]
+    async fn a_driver_switch_ends_the_drain_at_once(pool: sqlx::PgPool) {
+        seed_task(&pool, "t1").await;
+        let dao = Arc::new(PgLifecycleDao::new(pool));
+        begin(&dao, OperationKind::Stop, 1).await;
+        complete(&dao, EventFact::Stopped, 1).await;
+
+        TokenGenerationStore::new(dao.clone())
+            .switch_driver("t1", Some("user-2"))
+            .await
+            .unwrap();
+
+        assert!(!verifies(&dao, 1).await, "the previous driver's token");
+        assert!(verifies(&dao, 2).await);
+    }
 
     #[sqlx::test]
     async fn bump_advances_the_generation_a_read_returns(pool: sqlx::PgPool) {

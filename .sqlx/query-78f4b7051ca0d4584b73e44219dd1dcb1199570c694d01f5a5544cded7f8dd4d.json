@@ -1,0 +1,16 @@
+{
+  "db_name": "PostgreSQL",
+  "query": "UPDATE sandboxes\n                      SET token_generation = token_generation + 1,\n                          previous_tokens_until = NOW() + make_interval(secs => $3)\n                    WHERE sandbox_id = $1 AND operation_generation = $2",
+  "describe": {
+    "columns": [],
+    "parameters": {
+      "Left": [
+        "Text",
+        "Int8",
+        "Float8"
+      ]
+    },
+    "nullable": []
+  },
+  "hash": "78f4b7051ca0d4584b73e44219dd1dcb1199570c694d01f5a5544cded7f8dd4d"
+}

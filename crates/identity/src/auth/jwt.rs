@@ -147,6 +147,9 @@ pub fn verify_ws_ticket_jwt(
 ) -> Result<SessionClaims, jsonwebtoken::errors::Error> {
     let mut validation = Validation::default();
     validation.set_issuer(&[WS_TICKET_JWT_ISSUER]);
+    // The backend signs and checks a ticket, so there is no foreign clock to
+    // allow for, and the default 60s would double the ticket's life.
+    validation.leeway = 0;
 
     let data = decode::<SessionClaims>(
         token,
@@ -221,6 +224,29 @@ mod tests {
         .unwrap();
 
         assert!(verify_session_jwt(&token, "wrong-secret").is_err());
+    }
+
+    // `Validation::default()` adds 60s of leeway to `exp`.
+    #[test]
+    fn a_ws_ticket_past_its_ttl_fails() {
+        let now = now_secs();
+        let claims = SessionClaims {
+            sub: test_user_id(),
+            login: "alice".to_string(),
+            role: "user".to_string(),
+            provider: "github".to_string(),
+            iat: now - WS_TICKET_TTL_SECS - 30,
+            exp: now - 30,
+            iss: WS_TICKET_JWT_ISSUER.to_string(),
+        };
+        let token = jsonwebtoken::encode(
+            &jsonwebtoken::Header::default(),
+            &claims,
+            &jsonwebtoken::EncodingKey::from_secret(b"test-secret"),
+        )
+        .unwrap();
+
+        assert!(verify_ws_ticket_jwt(&token, "test-secret").is_err());
     }
 
     #[test]

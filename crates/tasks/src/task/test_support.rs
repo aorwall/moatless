@@ -274,6 +274,7 @@ pub struct ScriptedTasks {
     holding: Option<Task>,
     listing: (Vec<Task>, i64),
     frees_errored_ids: bool,
+    live_members: Vec<(String, String)>,
 }
 
 impl ScriptedTasks {
@@ -297,6 +298,15 @@ impl ScriptedTasks {
     /// Whether freeing an errored empty Task's id reports a row removed.
     pub fn frees_errored_ids(mut self, freed: bool) -> Self {
         self.frees_errored_ids = freed;
+        self
+    }
+
+    /// The `(task_id, sandbox_id)` rows a read of live Members answers with.
+    pub fn live_members(mut self, members: &[(&str, &str)]) -> Self {
+        self.live_members = members
+            .iter()
+            .map(|(task, sandbox)| ((*task).to_string(), (*sandbox).to_string()))
+            .collect();
         self
     }
 
@@ -342,6 +352,11 @@ impl ScriptedTasks {
                     .push((task_id.to_string(), ctx.clone()));
                 Ok(freed)
             });
+
+        let members = self.live_members;
+        store
+            .expect_list_sandbox_members()
+            .returning(move |_| Ok(members.clone()));
 
         store
     }

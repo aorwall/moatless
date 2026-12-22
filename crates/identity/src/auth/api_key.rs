@@ -17,6 +17,7 @@ const KEY_BYTES: usize = 32;
 
 /// Payload extracted from a validated API key.
 pub struct ApiKeyPayload {
+    pub key_id: String,
     pub user_id: String,
     pub user_name: Option<String>,
     pub role: UserRole,
@@ -146,6 +147,7 @@ pub(crate) async fn validate_key(
     let (user_name, role) = (Some(user.login), user_access.role);
 
     Ok(Some(ApiKeyPayload {
+        key_id: row.id,
         user_id: row.user_id,
         user_name,
         role,

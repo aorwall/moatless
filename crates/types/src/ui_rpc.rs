@@ -44,6 +44,9 @@ pub struct UiRpcAuthIdentity {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum UiRpcAuthMethod {
     SessionCookie,
+    /// A session cookie exchanged for an API key, which may do no more than
+    /// the key.
+    ApiKeySession,
     ApiKey,
     WebSocketTicket,
 }

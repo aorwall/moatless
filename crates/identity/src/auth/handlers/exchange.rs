@@ -56,10 +56,11 @@ pub(in crate::auth) async fn exchange_api_key_handler(
         .ok_or(AuthError::Unauthorized)?;
 
     revoke_present_session(&state, &headers).await?;
-    let issued = session::create_session_from_user(
+    let issued = session::create_session_from_api_key(
         &state.access,
         state.sessions.as_ref(),
         &user,
+        &payload.key_id,
         state.config.auth.session_max_age_secs,
         state.config.auth.session_absolute_age_secs,
     )
@@ -72,7 +73,7 @@ pub(in crate::auth) async fn exchange_api_key_handler(
             email: user.email,
             name: user.name,
             avatar_url: user.avatar_url,
-            provider: "api-key".to_string(),
+            provider: session::API_KEY_SESSION_PROVIDER.to_string(),
             role: payload.role,
         }),
         expires_at: None,

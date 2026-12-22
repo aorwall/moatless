@@ -13,7 +13,7 @@ use super::super::models::{OAuthTokens, ProviderUserInfo};
 use super::super::provider_token_auth_dao::ProviderTokenAuthDao;
 use super::super::users::User;
 use super::super::users_dao::UserDao;
-use super::dao::{AuthenticatedSession, NewAuthSession, SessionDao};
+use super::dao::{API_KEY_SESSION_PROVIDER, AuthenticatedSession, NewAuthSession, SessionDao};
 
 /// Generate a cryptographically secure session ID (64 hex chars).
 fn generate_token() -> String {
@@ -48,6 +48,7 @@ async fn issue_auth_session(
     sessions: &dyn SessionDao,
     user_id: Uuid,
     authenticated_via: &str,
+    api_key_id: Option<&str>,
     idle_timeout_secs: u64,
     absolute_lifetime_secs: u64,
 ) -> Result<IssuedAuthSession, crate::auth::error::AuthError> {
@@ -63,6 +64,7 @@ async fn issue_auth_session(
             token_hash: hash_token(&token),
             csrf_token_hash: hash_token(&csrf_token),
             authenticated_via: authenticated_via.to_string(),
+            api_key_id: api_key_id.map(str::to_string),
             created_at: now,
             last_seen_at: now,
             idle_expires_at: idle_expires_at.min(absolute_expires_at),
@@ -177,6 +179,7 @@ pub(in crate::auth) async fn create_session(
         sessions,
         user_id,
         provider_id,
+        None,
         idle_timeout_secs,
         absolute_lifetime_secs,
     )
@@ -191,27 +194,28 @@ pub(in crate::auth) async fn create_session(
     Ok(token)
 }
 
-/// Create a new session from a user row (for API key → session exchange).
-///
-/// Unlike `create_session`, this doesn't require OAuth tokens: it creates a
-/// session with `provider = "api-key"` and no token fields, returning an opaque
-/// token for the cookie.
-pub(in crate::auth) async fn create_session_from_user(
+/// Create a session for `user` from their API key `key_id`, which bounds it:
+/// see [`SessionDao::find_active_by_token_hash`].
+pub(in crate::auth) async fn create_session_from_api_key(
     access: &UserAccess,
     sessions: &dyn SessionDao,
     user: &User,
+    key_id: &str,
     idle_timeout_secs: u64,
     absolute_lifetime_secs: u64,
 ) -> Result<IssuedAuthSession, crate::auth::error::AuthError> {
-    create_session_from_user_with_provider(
-        access,
+    reject_inactive(access.of(&user.id).await?, &user.login)?;
+    let issued = issue_auth_session(
         sessions,
-        user,
+        user.id,
+        API_KEY_SESSION_PROVIDER,
+        Some(key_id),
         idle_timeout_secs,
         absolute_lifetime_secs,
-        "api-key",
     )
-    .await
+    .await?;
+    info!(user_id = %user.id, key_id, "Created session from an API key");
+    Ok(issued)
 }
 
 /// Create a session from a user row, stamping an explicit provider.
@@ -231,6 +235,7 @@ pub(in crate::auth) async fn create_session_from_user_with_provider(
         sessions,
         user.id,
         provider,
+        None,
         idle_timeout_secs,
         absolute_lifetime_secs,
     )
@@ -364,7 +369,7 @@ mod tests {
                     Some((row.token_hash.clone(), row.csrf_token_hash.clone()));
                 Ok(())
             });
-        let issued = issue_auth_session(&sessions, user_id, "local", 3600, 60)
+        let issued = issue_auth_session(&sessions, user_id, "local", None, 3600, 60)
             .await
             .unwrap();
         assert_eq!(issued.token.len(), 64);
@@ -447,7 +452,7 @@ mod tests {
             .once()
             .returning(|_, _| Err(sqlx::Error::PoolClosed));
         assert!(matches!(
-            issue_auth_session(&sessions, Uuid::new_v4(), "local", 60, 60).await,
+            issue_auth_session(&sessions, Uuid::new_v4(), "local", None, 60, 60).await,
             Err(AuthError::Database(sqlx::Error::PoolClosed))
         ));
         assert!(matches!(

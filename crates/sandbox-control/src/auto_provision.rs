@@ -904,6 +904,7 @@ mod tests {
                 node_selector: None,
                 stop_when_done: false,
                 token_generation: 1,
+                previous_tokens_until: None,
                 resource_override: None,
             }
         }
