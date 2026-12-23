@@ -33,8 +33,9 @@ pub(super) fn refuse_proxied_credential_value(
     }
     if value.starts_with("sk-ant-") {
         return Err(SecretError::BadRequest(format!(
-            "{key} holds an Anthropic key, which would reach the sandbox; store it as \
-             ANTHROPIC_API_KEY, which only the model gateway reads"
+            "{key} holds an Anthropic key, which would reach the sandbox; no task \
+             secret can hold one. Save it in Settings as the secret ANTHROPIC_API_KEY, which \
+             only the model gateway reads"
         )));
     }
     Ok(())

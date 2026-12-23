@@ -38,6 +38,7 @@ use common::{
 };
 
 mod output_schema;
+mod pasted_secrets;
 mod settle_scripts;
 
 use settle_scripts::SettleRecorder;

@@ -802,6 +802,8 @@ pub enum SecretRequestAnswerError {
     /// No such request on a Task this viewer can read.
     NotFound,
     AlreadyAnswered,
+    /// The Task already holds a secret under the pasted key's name.
+    KeyTaken,
     /// The viewer may not answer it, or sent an answer it cannot take; the
     /// message says which, for the card to show.
     Refused(String),
@@ -809,8 +811,9 @@ pub enum SecretRequestAnswerError {
     Failed(String),
 }
 
-/// Answers a secret request the Task's agent made. A port because the
-/// request, the secret store and the wake are the Task band's.
+/// Saves what a person gives a Task's agent: the answer to a request it made,
+/// or a key pasted in the composer. A port because the request, the secret
+/// store and the wake are the Task band's.
 #[cfg_attr(test, mockall::automock)]
 #[async_trait]
 pub trait SecretRequestAnswerer: Send + Sync {
@@ -821,6 +824,13 @@ pub trait SecretRequestAnswerer: Send + Sync {
         task_id: &str,
         activity_id: uuid::Uuid,
         answer: moatless_tasks::secret_request::service::Answer,
+    ) -> Result<(), SecretRequestAnswerError>;
+
+    async fn save_pasted(
+        &self,
+        viewer: &ScopeContext,
+        task_id: &str,
+        pasted: moatless_tasks::secret_request::service::PastedSecret,
     ) -> Result<(), SecretRequestAnswerError>;
 }
 

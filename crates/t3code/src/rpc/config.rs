@@ -312,7 +312,10 @@ pub(crate) async fn server_config(
         "threadResumeCompletionMarker": true,
         "threadFind": true,
         "threadFindProgressive": true,
-        "threadLinkMetadata": true
+        "threadLinkMetadata": true,
+        // `secrets.storePasted` saves a task secret, where the contract's
+        // `pastedSecretFiles` promises a file the agent reads.
+        "pastedTaskSecrets": true
     });
     // `optionalKey`: absent, the client offers no way to start a thread
     // without a project.

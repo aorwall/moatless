@@ -4,7 +4,7 @@
 
 use sqlx::PgPool;
 
-use super::{PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse, remove};
+use super::{PgTaskSecretDao, TaskSecretInsert, TaskSecretRow, TaskSecretUse, insert, remove};
 use crate::secret::dao::{PgSecretDao, SecretDao};
 use crate::secret::models::EncryptedSecretValue;
 use moatless_types::access_control::ScopeContext;
@@ -248,6 +248,31 @@ async fn a_resave_replaces_the_value_and_starts_unused(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_create_leaves_a_held_key_alone(pool: PgPool) {
+    task(&pool, "t1").await;
+    let dao = PgTaskSecretDao(pool.clone());
+    let first = save(&dao, "t1", "TOKEN", "task").await;
+
+    let value = value();
+    let mut insert = TaskSecretInsert {
+        id: "second",
+        task_id: "t1",
+        key: "TOKEN",
+        lifetime: "turn",
+        value: &value,
+        actor_id: "user-1",
+    };
+    assert!(dao.create(insert).await.unwrap().is_none());
+    assert_eq!(dao.list("t1").await.unwrap()[0].record.id, first);
+    assert_eq!(audit_results(&pool, "create").await.len(), 1);
+
+    insert.key = "OTHER";
+    assert!(dao.create(insert).await.unwrap().is_some());
+    assert_eq!(keys(&dao, "t1").await, ["OTHER", "TOKEN"]);
+    assert_eq!(audit_results(&pool, "create").await.len(), 2);
+}
+
+#[sqlx::test]
 async fn user_and_global_reads_never_see_a_task_secret(pool: PgPool) {
     task(&pool, "t1").await;
     let dao = PgTaskSecretDao(pool.clone());
@@ -281,4 +306,28 @@ async fn deleting_the_task_deletes_its_secrets(pool: PgPool) {
         .unwrap();
 
     assert!(keys(&dao, "t1").await.is_empty());
+}
+
+#[sqlx::test]
+async fn replaces_that_race_report_the_taken_key(pool: PgPool) {
+    task(&pool, "t1").await;
+    let value = value();
+    let input = |id| TaskSecretInsert {
+        id,
+        task_id: "t1",
+        key: "API_KEY",
+        lifetime: "turn",
+        value: &value,
+        actor_id: "user-1",
+    };
+    // What the slower replace meets: its delete saw no row, its insert does.
+    let mut conn = pool.acquire().await.unwrap();
+    insert(&mut conn, &input("first")).await.unwrap();
+    let error = insert(&mut conn, &input("second")).await.unwrap_err();
+    assert!(
+        error
+            .as_database_error()
+            .is_some_and(sqlx::error::DatabaseError::is_unique_violation),
+        "{error:?}"
+    );
 }
