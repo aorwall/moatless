@@ -165,7 +165,9 @@ Act on each line of its `== changes` section, `alias: ours -> latest`:
 1. **Move the alias only when it can run.** Its `minCli` must not carry
    `(>pin)` against the pin this run ends with, and `routable` must be `yes`.
 
-   When either fails, leave the alias and say which in the PR body. A model the
+   When either fails, leave the alias and say which in the PR body. A `?` means
+   no list named a Claude model: ask the gateway for the model with `curl` as
+   section 4 describes, and move the alias only when it answers. A model the
    proxy does not list fails every turn that picks it. `routable` reads a model
    list, so `yes` is only a hint: the moved id must still answer in section 4's
    Claude transport run.
@@ -332,7 +334,18 @@ claude catalog`, which is what section 0 searches for. Use no
 scope. The code-review loop's `ignored_title_patterns` skips `chore(deps`, and
 this PR needs a review before a human merges it.
 
-The body carries what a reviewer cannot get from the diff:
+Start the body with this line, filled in from this run's probe. A model that
+upstream adds after the probe is missing from the PR, and nothing rechecks it
+when a person merges before the next daily run:
+
+```
+Models probed <YYYY-MM-DD HH:MM> UTC. Before merging, run `scripts/claude-model-probe.sh` on this branch: if `== changes` names a model this PR does not list as held, let the next run update the PR first.
+```
+
+A run that carries on an open PR (section 0) rewrites the time even when
+nothing else changed.
+
+The rest of the body carries what a reviewer cannot get from the diff:
 
 - Each CLI's version range, old → new, or the published version it was held
   at and why.

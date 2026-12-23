@@ -43,6 +43,7 @@ function heldCluster({ put, store }) {
     allMembers: [uuid(1), uuid(2)],
     samples: [],
     status: 'proposed',
+    prs: ['https://git.example.com/config/a/pulls/1'],
     decision: held,
   })
   const decision = path.join(store, 'decision.json')
@@ -83,7 +84,11 @@ describe('feedback-triage create-fix-task.sh', () => {
     expect(result.stderr).toContain('rate-limited; retrying')
     expect(readFileSync(path.join(env.store, 'workspace'), 'utf8')).toBe('ws_moatless')
     expect(readFileSync(path.join(env.store, 'brief.md'), 'utf8')).toContain(`Member feedback ids: ${uuid(1)}, ${uuid(2)}`)
-    expect(env.get('triage:cluster:lost-state').data).toMatchObject({ status: 'in-progress', childTaskId: result.stdout.trim() })
+    expect(env.get('triage:cluster:lost-state').data).toMatchObject({
+      status: 'in-progress',
+      childTaskId: result.stdout.trim(),
+      prs: null,
+    })
   }, 20_000)
 
   it('refuses an owner name two repositories share, creating no task', () => {
