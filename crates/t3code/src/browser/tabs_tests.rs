@@ -104,7 +104,7 @@ async fn only_the_first_tab_of_a_browser_that_opens_is_revealed() {
         assert_eq!(event["snapshot"].get("reveal"), revealed.as_ref());
     }
 
-    // Whoever comes to the Task later finds the tabs without a player.
+    // A replica that starts watching an open browser reveals nothing.
     let mut later = replica(&sandbox);
     later.watches.lease(&leases, TASK).await;
     assert_eq!(later.next().await["snapshot"].get("reveal"), None);
