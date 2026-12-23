@@ -129,7 +129,7 @@ A Linear loop watches one team. `sourceMatcher` is the team id, and `teamId` is 
 
 Keep one trap in mind. A loop that should react to an `@mention` or an assignment must set `create_on_status_entry: false`. A bare mention moves no state, so with status entry on, nothing fires and Linear leaves the agent session hanging. When another loop already owns some tickets, give the mention loop `exclude_labels` for them, so a mention on such a ticket never starts a second task.
 
-A task bound to an issue closes when the issue reaches a terminal state. `terminal_states` defaults to `completed` and `canceled`.
+A task bound to an issue closes when the issue reaches a terminal state, unless the loop sets [`closeTaskOnClose: false`](#lifecycle-and-cost). `terminal_states` defaults to `completed` and `canceled`. When several loops watch one team, only the oldest loop's tasks close this way, by that loop's settings. The others stay open until they settle and age out.
 
 ### Pull requests
 
@@ -201,11 +201,14 @@ A task settles when it has been idle, and closes some days after that. These key
 | --- | --- |
 | `settleAfterHours` | Idle hours before a task settles. The loop default is 1 |
 | `closeAfterSettledDays` | Days from settling to auto-close. Omit it for the platform default. `inactiveTtlDays` is the old name |
+| `closeTaskOnClose` | Whether a task the loop opened closes when its GitHub PR closes or merges, or its Linear issue reaches a terminal state. Default `true` |
 | `stopWhenDone` | Stop the sandbox as soon as the agent run finishes, instead of holding the pod for the idle time |
 | `agentProperties.promptCacheTtl` | `5m` or `1h`. The hour pays off when a task idles between 5 and 60 minutes between turns |
 | `messageBufferSeconds` | How long a burst of events is held so it arrives as one turn. The default is 60 for `pull_request` and off elsewhere. `0` turns it off |
 
 The `feedback-triage` loop sets `closeAfterSettledDays: 7` because its approval page lives on the task. The `code-review` loop sets 1.
+
+Set `closeTaskOnClose: false` on a loop that has work to do after a merge, such as checking a rollout. By default the merge closes the task and removes its sandbox, so the agent never runs again. With `false`, the merge arrives as a `pr_merged` message and wakes the task, unless `eventFilter`, `ignored_events` or an `ignored_senders` entry for whoever merged drops it. A PR closed without a merge sends no message. The task then stays open until `settleAfterHours` and `closeAfterSettledDays` close it. On Forgejo the key has no effect: a loop's task stays open, and no message announces the merge.
 
 Each event delivered to a `by_subject` task resumes its whole agent session, and the whole session is billed again. On a long PR this adds up fast. Cut the cost by dropping events the agent never acts on. The `code-review` loop ignores CI results and body-less verdicts for this reason. Buffering helps too, because a burst of review comments becomes one turn.
 

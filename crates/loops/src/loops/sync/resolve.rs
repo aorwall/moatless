@@ -462,7 +462,7 @@ pub(super) fn managed_loop_input(
             event_filter: a.event_filter.clone(),
             adapter_config: a.adapter_config.clone(),
             allow_direct_send: parsed.frontmatter.allow_direct_send,
-            close_task_on_close: true,
+            close_task_on_close: parsed.frontmatter.close_task_on_close.unwrap_or(true),
             notify_on_success: false,
         }),
         ResolvedSource::Schedule(s) => ManagedLoopSource::Schedule(NewScheduleSource {
@@ -735,6 +735,7 @@ mod tests {
             start_state: Some("In Progress".to_string()),
             create_on_status_entry: None,
             allow_direct_send: false,
+            close_task_on_close: None,
             event_filter: None,
             adapter_config,
             active: None,

@@ -212,6 +212,40 @@ async fn sync_creates_then_reconciles_loops(pool: PgPool) {
 }
 
 #[sqlx::test]
+async fn a_loop_keeps_its_tasks_open_only_while_it_declares_so(pool: PgPool) {
+    let repo = make_repository_row("repo-keep-open", "user-1");
+    compose::seed_repository(&pool, &repo).await.unwrap();
+    common::seed_workspace_placing(&pool, "ws-1", &repo.id, "user-1");
+    let state = state_declaring(&pool, |c| common::declare_github(c, "conn_test", "test"));
+    let keeping = GITHUB_LOOP.replacen("---\n", "---\ncloseTaskOnClose: false\n", 1);
+
+    for (content, closes) in [
+        (GITHUB_LOOP, true),
+        (keeping.as_str(), false),
+        (GITHUB_LOOP, true),
+    ] {
+        state
+            .loop_sync
+            .sync_loops(
+                &repo,
+                &auth("user-1"),
+                vec![parse_loop(content, "java-review").unwrap()],
+            )
+            .await
+            .unwrap();
+        let stored: bool = sqlx::query_scalar(
+            "SELECT s.close_task_on_close FROM subscriptions s \
+             JOIN loops l ON l.id = s.loop_id WHERE l.source_repository_id = $1",
+        )
+        .bind(&repo.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+        assert_eq!(stored, closes, "{content}");
+    }
+}
+
+#[sqlx::test]
 async fn github_pr_loop_without_connection_is_skipped(pool: PgPool) {
     let repo = make_repository_row("repo-noconn", "user-1");
     compose::seed_repository(&pool, &repo).await.unwrap();

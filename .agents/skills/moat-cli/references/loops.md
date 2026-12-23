@@ -27,7 +27,8 @@ policy: reviewer         # optional — an accessPolicies policy name
 agentProperties:         # optional — harness settings every task runs with
   promptCacheTtl: 1h     # `5m` or `1h`; 1h pays when a task idles 5–60 min between turns
 # optional: sourceMatcher, teamId, eventFilter, adapterConfig, settleAfterHours, closeAfterSettledDays,
-#           allowDirectSend (subscription loops; default false)
+#           allowDirectSend (subscription loops; default false),
+#           closeTaskOnClose (default true; false keeps the task to act after a merge)
 ---
 
 Review this pull request. Post inline comments.

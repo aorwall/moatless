@@ -100,6 +100,10 @@ pub struct LoopFrontmatter {
     /// Default `false`.
     #[serde(default)]
     pub allow_direct_send: bool,
+    /// Whether a task this Loop opened closes when its pull request or issue
+    /// does (`subscriptions.close_task_on_close`). `None` is on.
+    #[serde(default)]
+    pub close_task_on_close: Option<bool>,
     /// Adapter-event filter JSON (default `[]`).
     #[serde(default)]
     pub event_filter: Option<serde_json::Value>,
