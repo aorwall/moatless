@@ -69,6 +69,9 @@ opentelemetry_sdk = { version = "0.33", default-features = false, features = ["t
 # `test-util` for paused time: the status poller sleeps on an interval, and a
 # test that waited it out in real seconds would be the slowest one here.
 tokio = { workspace = true, features = ["full", "test-util"] }
+# The fake Sandbox and the viewer `browser/`'s tests put on each end.
+tokio-tungstenite = "0.29"
+tonic-prost = "0.14"
 tower = { version = "0.5", features = ["util"] }
 tracing-subscriber = { workspace = true, features = ["env-filter"] }
 

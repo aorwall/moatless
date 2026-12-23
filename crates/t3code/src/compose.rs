@@ -1,3 +1,4 @@
+use crate::browser::tabs::BrowserWatches;
 use crate::change_watch::{ChangePoller, ChangeWatch};
 use crate::config::AgentModelDefaults;
 use crate::config::UiRpcConfig;
@@ -122,8 +123,11 @@ pub async fn mount(
     );
     // Built before the state literal because two of its fields hold it: a
     // Script with a port opens its own preview tab (`scripts::run`).
+    let changes = ChangeWatch::new();
+    let preview_tabs = Arc::new(crate::preview_tabs::PreviewTabs::new(preview_tab_ttl));
     let preview = PreviewState {
-        tabs: Arc::new(crate::preview_tabs::PreviewTabs::new(preview_tab_ttl)),
+        browsers: BrowserWatches::new(sandboxes.clone(), changes.clone(), preview_tabs.clone()),
+        tabs: preview_tabs,
         tasks: reads.tasks_arc(),
         relay: PreviewRelay::new(graph.pool.clone()),
     };
@@ -142,7 +146,6 @@ pub async fn mount(
     // Cloned before the state literal takes it: the worker applies the other
     // replicas' starts into the same hub the routes serve terminal reads from.
     let terminal_relay = TerminalRelayWorker::new(terminal.clone());
-    let changes = ChangeWatch::new();
     let change_poller = ChangePoller::new(changes.clone(), reads.conversations_arc());
     let startup_scripts = StartupScripts::new(
         scripts.clone(),

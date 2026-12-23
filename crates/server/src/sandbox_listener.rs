@@ -518,6 +518,7 @@ mod tests {
         (Method::PUT, "/api/v1/users/alice/password"),
         (Method::POST, "/api/auth/websocket-ticket"),
         (Method::GET, "/ws"),
+        (Method::GET, "/api/preview-stream/ws"),
     ];
 
     #[tokio::test]

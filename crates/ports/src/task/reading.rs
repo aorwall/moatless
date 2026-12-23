@@ -51,6 +51,15 @@ pub trait TaskReader: Send + Sync {
         ctx: &ScopeContext,
     ) -> Result<Option<TaskStatus>, StoreError>;
 
+    /// Whether the Task [`Self::describe`] would return is Sealed. One whose
+    /// Task access is not stored counts as Sealed: this gates what an open
+    /// Task may show.
+    async fn readable_sealed(
+        &self,
+        task_id: &str,
+        ctx: &ScopeContext,
+    ) -> Result<Option<bool>, StoreError>;
+
     /// [`Self::describe`], narrowed to a Task `ctx` may write: ownership
     /// widened by public visibility. `None` also for a Task `ctx` can read but
     /// not write, so the answer never says who owns it.

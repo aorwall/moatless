@@ -50,6 +50,10 @@ pub struct PreviewTab {
     pub can_go_forward: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub viewport: Option<Value>,
+    /// A tab of the agent's browser, streamed from the Sandbox rather than
+    /// framed. Only [`crate::browser::tabs`] writes or closes one.
+    #[serde(skip)]
+    pub streamed: bool,
     pub updated_at: String,
 }
 
@@ -145,8 +149,21 @@ impl PreviewTabs {
         task.revision
     }
 
-    /// Remove one tab, or every tab on the Task when `tab_id` is `None`.
-    pub fn remove(&self, task_id: &str, tab_id: Option<&str>) -> PreviewTabRemoval {
+    /// Remove one tab.
+    pub fn remove(&self, task_id: &str, tab_id: &str) -> PreviewTabRemoval {
+        self.remove_where(task_id, |tab| tab.tab_id == tab_id)
+    }
+
+    /// Remove every tab on the Task but those of the agent's browser.
+    pub fn remove_framed(&self, task_id: &str) -> PreviewTabRemoval {
+        self.remove_where(task_id, |tab| !tab.streamed)
+    }
+
+    fn remove_where(
+        &self,
+        task_id: &str,
+        removed: impl Fn(&PreviewTab) -> bool,
+    ) -> PreviewTabRemoval {
         let expires_at = self.deadline();
         let mut state = self.locked();
         // No entry means nothing to close, and creating one here would make a
@@ -157,13 +174,11 @@ impl PreviewTabs {
                 revision: 0,
             };
         };
-        let mut tab_ids: Vec<String> = match tab_id {
-            Some(tab_id) => task
-                .tabs
-                .remove(tab_id)
-                .map_or_default(|tab| vec![tab.tab_id]),
-            None => task.tabs.drain().map(|(tab_id, _)| tab_id).collect(),
-        };
+        let mut tab_ids: Vec<String> = task
+            .tabs
+            .extract_if(|_, tab| removed(tab))
+            .map(|(tab_id, _)| tab_id)
+            .collect();
         tab_ids.sort();
         task.revision += 1;
         task.expires_at = expires_at;
@@ -199,7 +214,8 @@ impl PreviewTabs {
             poisoned.into_inner()
         });
         let now = Instant::now();
-        state.retain(|_, task| task.expires_at > now);
+        // A streamed tab outlives the TTL: its watch ends it, and nothing refreshes it.
+        state.retain(|_, task| task.expires_at > now || task.tabs.values().any(|tab| tab.streamed));
         state
     }
 }

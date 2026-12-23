@@ -35,8 +35,9 @@ use moatless_types::auth::{AuthIdentity, AuthMethod};
 /// see only a task token. Such a session is refused until it expires.
 const SANDBOX_TOKEN_SESSION_PROVIDER: &str = "sandbox-token";
 
-/// The one route that accepts a ticket in its query string.
-const WEBSOCKET_PATH: &str = "/ws";
+/// The routes that accept a ticket in their query string: UI-RPC's socket, and
+/// the stream of an agent's browser (`moatless_t3code`'s `browser::stream_handlers`).
+const WEBSOCKET_PATHS: [&str; 2] = ["/ws", "/api/preview-stream/ws"];
 
 /// The query parameter a WebSocket ticket arrives in. Named by T3 Code's
 /// client, which is the only thing that sends one.
@@ -245,7 +246,7 @@ pub async fn auth_middleware(mut req: Request<Body>, next: Next) -> Response {
     // nothing else is accepted here, and a ticket is accepted nowhere else.
     // A bad ticket is refused rather than falling through to the cookie, so
     // a client isn't silently authenticated a different way than it chose.
-    if path == WEBSOCKET_PATH
+    if WEBSOCKET_PATHS.contains(&path.as_str())
         && let Some(ticket) = websocket_ticket(&req)
     {
         let Some(jwt_secret) = jwt::get_jwt_secret(&state.config) else {

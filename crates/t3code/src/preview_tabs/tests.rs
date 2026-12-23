@@ -21,6 +21,7 @@ fn tab(task_id: &str, tab_id: &str, url: &str) -> PreviewTab {
         can_go_back: false,
         can_go_forward: false,
         viewport: None,
+        streamed: false,
         updated_at: "2026-07-31T00:00:00Z".to_string(),
     }
 }
@@ -41,7 +42,7 @@ fn revisions_only_move_forward() {
     let first = store.put(&tab(TASK, "a", "https://a"));
     let second = store.put(&tab(TASK, "b", "https://b"));
     let third = store.put(&tab(TASK, "a", "https://c"));
-    let closed = store.remove(TASK, Some("a")).revision;
+    let closed = store.remove(TASK, "a").revision;
     assert!(first < second && second < third && third < closed);
 }
 
@@ -59,7 +60,7 @@ fn closing_without_a_tab_id_closes_every_tab() {
     store.put(&tab(TASK, "a", "https://a"));
     store.put(&tab(TASK, "b", "https://b"));
     store.put(&tab(OTHER, "c", "https://c"));
-    let removal = store.remove(TASK, None);
+    let removal = store.remove_framed(TASK);
     assert_eq!(removal.tab_ids, vec!["a".to_string(), "b".to_string()]);
     assert_eq!(store.list(TASK).tabs, Vec::new());
     // Closing one Task's tabs must not reach another's.
@@ -70,7 +71,7 @@ fn closing_without_a_tab_id_closes_every_tab() {
 fn closing_an_unknown_tab_removes_nothing() {
     let store = store();
     store.put(&tab(TASK, "a", "https://a"));
-    let removal = store.remove(TASK, Some("missing"));
+    let removal = store.remove(TASK, "missing");
     assert_eq!(removal.tab_ids, Vec::<String>::new());
     assert_eq!(store.list(TASK).tabs.len(), 1);
 }

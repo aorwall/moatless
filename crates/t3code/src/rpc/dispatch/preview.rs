@@ -71,12 +71,19 @@ pub(super) async fn preview_list(request: Request<PreviewInput>) -> Vec<Value> {
         payload,
         state,
         identity,
+        shared,
         ..
     } = request;
     preview_answer(
         &id,
         scope,
-        preview::list(&state.preview, &viewer_scope(&identity), &payload).await,
+        preview::list(
+            &state.preview,
+            &viewer_scope(&identity),
+            &shared.browser_leases,
+            &payload,
+        )
+        .await,
     )
 }
 

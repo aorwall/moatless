@@ -23,6 +23,7 @@ fn scripts_state(tasks: ports::MockWorkspaceScriptSource) -> ScriptsState {
             ))),
             tasks: Arc::new(MockTaskReader::new()),
             relay: preview_relay::PreviewRelay::disabled(),
+            browsers: unwatched_browsers(),
         },
     }
 }

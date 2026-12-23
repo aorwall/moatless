@@ -16,8 +16,9 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use uuid::Uuid;
 
+use crate::browser::tabs::{BrowserLeases, BrowserWatches};
 use crate::preview_relay::PreviewRelay;
-use crate::preview_tabs::{PreviewTab, PreviewTabs};
+use crate::preview_tabs::{PreviewTab, PreviewTabRemoval, PreviewTabs};
 use moatless_ports::task::TaskReader;
 use moatless_types::access_control::ScopeContext;
 
@@ -29,6 +30,8 @@ pub struct PreviewState {
     /// Carries an [`open_at`] to the replicas holding the other viewers'
     /// sockets. [`tabs`](Self::tabs) reaches this process and no further.
     pub relay: PreviewRelay,
+    /// Keeps the agent browser's tabs in [`tabs`](Self::tabs).
+    pub browsers: BrowserWatches,
 }
 
 /// Why a `preview.*` call could not be answered.
@@ -42,6 +45,10 @@ pub enum PreviewError {
     /// ordinary outcomes rather than as a server defect.
     #[error("unknown preview session")]
     UnknownTab { thread_id: String, tab_id: String },
+    /// The tab is the agent's browser, which a viewer may only watch. The
+    /// contract's own refusal, so the client words it.
+    #[error("the agent's browser can only be watched")]
+    ViewOnly { tab_id: String },
     #[error("the request did not carry the fields the contract requires")]
     Malformed(&'static str),
     #[error("the task could not be read")]
@@ -62,6 +69,11 @@ fn snapshot(tab: &PreviewTab) -> Value {
     // never resized sends no key rather than a null the schema would reject.
     if let Some(viewport) = &tab.viewport {
         value["viewport"] = viewport.clone();
+    }
+    // What makes the client stream the tab rather than frame its URL.
+    if tab.streamed {
+        value["runtime"] = json!("server");
+        value["headless"] = json!(true);
     }
     value
 }
@@ -134,19 +146,42 @@ fn commanded(url: &str) -> Value {
 /// caller answered; clients that missed the event converge on their next
 /// `preview.list`.
 fn commit(state: &PreviewState, tab: PreviewTab, event_type: &str) -> Value {
-    let revision = state.tabs.put(&tab);
+    publish_put(&state.tabs, tab, event_type)
+}
+
+/// [`commit`] into `tabs`, for the agent's browser.
+pub(crate) fn publish_put(tabs: &PreviewTabs, tab: PreviewTab, event_type: &str) -> Value {
+    let revision = tabs.put(&tab);
     let rendered = snapshot(&tab);
     let event = json!({
         "type": event_type,
         "threadId": tab.thread_id,
         "tabId": tab.tab_id,
         "createdAt": tab.updated_at,
-        "serverEpoch": state.tabs.epoch(),
+        "serverEpoch": tabs.epoch(),
         "revision": revision,
         "snapshot": rendered,
     });
-    state.tabs.publish(event);
+    tabs.publish(event);
     rendered
+}
+
+/// Tell this replica's subscribers which tabs `removal` closed.
+pub(crate) fn publish_closed(tabs: &PreviewTabs, task_id: &str, removal: PreviewTabRemoval) {
+    let created_at = Utc::now().to_rfc3339();
+    for tab_id in removal.tab_ids {
+        // One event per tab, all at the revision the close landed at. The
+        // client compares revisions and never counts them, so sharing one
+        // across a multi-tab close is not something it can trip over.
+        tabs.publish(json!({
+            "type": "closed",
+            "threadId": task_id,
+            "tabId": tab_id,
+            "createdAt": created_at,
+            "serverEpoch": tabs.epoch(),
+            "revision": removal.revision,
+        }));
+    }
 }
 
 pub async fn open(
@@ -173,6 +208,7 @@ pub async fn open(
             can_go_back: false,
             can_go_forward: false,
             viewport: None,
+            streamed: false,
             updated_at: Utc::now().to_rfc3339(),
         },
         "opened",
@@ -223,6 +259,7 @@ fn store_open(state: &PreviewState, task_id: &str, tab_id: &str, url: &str) -> V
             can_go_back: false,
             can_go_forward: false,
             viewport,
+            streamed: false,
             updated_at: Utc::now().to_rfc3339(),
         },
         "opened",
@@ -303,26 +340,19 @@ pub async fn close(
     let task_id = input.thread_id()?;
     let tab_id = input.tab_id.as_deref().filter(|id| !id.is_empty());
     authorize(state, viewer, task_id).await?;
-    let removal = state.tabs.remove(task_id, tab_id);
-    let created_at = Utc::now().to_rfc3339();
-    for tab_id in removal.tab_ids {
-        // One event per tab, all at the revision the close landed at. The
-        // client compares revisions and never counts them, so sharing one
-        // across a multi-tab close is not something it can trip over.
-        let event = json!({
-            "type": "closed",
-            "threadId": task_id,
-            "tabId": tab_id,
-            "createdAt": created_at,
-            "serverEpoch": state.tabs.epoch(),
-            "revision": removal.revision,
-        });
-        state.tabs.publish(event);
-    }
+    let removal = match tab_id {
+        Some(tab_id) => {
+            refuse_streamed(state, task_id, tab_id)?;
+            state.tabs.remove(task_id, tab_id)
+        }
+        None => state.tabs.remove_framed(task_id),
+    };
+    publish_closed(&state.tabs, task_id, removal);
     Ok(())
 }
 
-/// Every tab open on a Task, and the position the read was taken at.
+/// Every tab open on a Task, and the position the read was taken at. Also
+/// starts watching the agent's browser for as long as `leases` lives.
 ///
 /// `serverEpoch` and `revision` are load-bearing: the client rejects a listing
 /// older than one already applied and refetches wholesale when the epoch moves;
@@ -330,10 +360,13 @@ pub async fn close(
 pub async fn list(
     state: &PreviewState,
     viewer: &ScopeContext,
+    leases: &BrowserLeases,
     input: &PreviewInput,
 ) -> Result<Value, PreviewError> {
     let task_id = input.thread_id()?;
-    authorize(state, viewer, task_id).await?;
+    if watchable(state, viewer, task_id).await? {
+        state.browsers.lease(leases, task_id).await;
+    }
     let listing = state.tabs.list(task_id);
     Ok(json!({
         "sessions": listing.tabs.iter().map(snapshot).collect::<Vec<_>>(),
@@ -342,11 +375,35 @@ pub async fn list(
     }))
 }
 
+/// Whether `viewer` may watch the browser of `task_id`, a Task they can read:
+/// any reader may, except on a Sealed Task.
+pub(crate) async fn watchable(
+    state: &PreviewState,
+    viewer: &ScopeContext,
+    task_id: &str,
+) -> Result<bool, PreviewError> {
+    let sealed = state
+        .tasks
+        .readable_sealed(task_id, viewer)
+        .await
+        .map_err(|error| PreviewError::Database(crate::dao::store_read(error)))?;
+    sealed.map(|sealed| !sealed).ok_or(PreviewError::NotFound)
+}
+
+fn refuse_streamed(state: &PreviewState, task_id: &str, tab_id: &str) -> Result<(), PreviewError> {
+    match state.tabs.get(task_id, tab_id) {
+        Some(tab) if tab.streamed => Err(PreviewError::ViewOnly { tab_id: tab.tab_id }),
+        _ => Ok(()),
+    }
+}
+
+/// The tab to write to, which is never one of the agent's browser.
 fn require_tab(
     state: &PreviewState,
     task_id: &str,
     tab_id: &str,
 ) -> Result<PreviewTab, PreviewError> {
+    refuse_streamed(state, task_id, tab_id)?;
     state
         .tabs
         .get(task_id, tab_id)
@@ -366,6 +423,10 @@ pub fn typed_error(error: &PreviewError) -> Option<Value> {
         PreviewError::UnknownTab { thread_id, tab_id } => Some(json!({
             "_tag": "PreviewSessionLookupError",
             "threadId": thread_id,
+            "tabId": tab_id,
+        })),
+        PreviewError::ViewOnly { tab_id } => Some(json!({
+            "_tag": "PreviewControlRequiredError",
             "tabId": tab_id,
         })),
         _ => None,
@@ -393,6 +454,9 @@ mod tests {
         tasks
             .expect_may_access()
             .returning(move |task_id, _| Ok(readable == Some(task_id)));
+        tasks
+            .expect_readable_sealed()
+            .returning(move |task_id, _| Ok((readable == Some(task_id)).then_some(true)));
         Arc::new(tasks)
     }
 
@@ -403,6 +467,7 @@ mod tests {
             ))),
             tasks: tasks_readable(readable),
             relay: PreviewRelay::disabled(),
+            browsers: crate::tests::fixtures::unwatched_browsers(),
         }
     }
 
@@ -412,9 +477,14 @@ mod tests {
     #[tokio::test]
     async fn listing_a_task_with_no_tabs_still_carries_an_epoch_and_a_revision() {
         let state = state(Some("task"));
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"], json!([]));
         assert_eq!(listed["revision"], 0);
         assert!(
@@ -459,9 +529,14 @@ mod tests {
             .await
             .unwrap();
         let tab_id = opened["tabId"].as_str().unwrap().to_string();
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
 
         close(
@@ -471,9 +546,14 @@ mod tests {
         )
         .await
         .unwrap();
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"], json!([]));
     }
 
@@ -544,9 +624,14 @@ mod tests {
         )
         .await
         .unwrap();
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"][0]["navStatus"], nav_status);
         assert_eq!(listed["sessions"][0]["canGoBack"], true);
     }
@@ -563,9 +648,14 @@ mod tests {
         close(&state, &viewer(), &input(json!({ "threadId": "task" })))
             .await
             .unwrap();
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"], json!([]));
     }
 
@@ -606,9 +696,14 @@ mod tests {
                 .unwrap();
         }
 
-        let listed = list(&state, &viewer(), &input(json!({ "threadId": "task" })))
-            .await
-            .unwrap();
+        let listed = list(
+            &state,
+            &viewer(),
+            &BrowserLeases::default(),
+            &input(json!({ "threadId": "task" })),
+        )
+        .await
+        .unwrap();
         assert_eq!(listed["sessions"].as_array().unwrap().len(), 1);
         assert_eq!(listed["sessions"][0]["tabId"], "script-dev");
         assert_eq!(
@@ -684,7 +779,7 @@ mod tests {
             Err(PreviewError::NotFound)
         ));
         assert!(matches!(
-            list(&state, &viewer(), &payload).await,
+            list(&state, &viewer(), &BrowserLeases::default(), &payload).await,
             Err(PreviewError::NotFound)
         ));
         assert!(matches!(
@@ -703,5 +798,64 @@ mod tests {
             close(&state, &viewer(), &payload).await,
             Err(PreviewError::NotFound)
         ));
+    }
+
+    /// Watching is all a viewer may do, whoever they are: the refusal is the
+    /// backend's, not a button the client leaves out.
+    #[tokio::test]
+    async fn nobody_moves_or_closes_a_tab_of_the_agents_browser() {
+        let state = state(Some("task"));
+        let streamed = PreviewTab {
+            thread_id: "task".to_string(),
+            tab_id: "agent".to_string(),
+            nav_status: commanded("http://localhost:5173/"),
+            can_go_back: false,
+            can_go_forward: false,
+            viewport: None,
+            streamed: true,
+            updated_at: Utc::now().to_rfc3339(),
+        };
+        state.tabs.put(&streamed);
+        open(&state, &viewer(), &input(json!({ "threadId": "task" })))
+            .await
+            .unwrap();
+        let on_tab = |extra: Value| {
+            let mut payload = json!({ "threadId": "task", "tabId": "agent" });
+            payload
+                .as_object_mut()
+                .unwrap()
+                .extend(extra.as_object().unwrap().clone());
+            input(payload)
+        };
+
+        let admin = ScopeContext::new("admin".to_string(), true);
+        for viewer in [viewer(), admin] {
+            let refusals = [
+                navigate(
+                    &state,
+                    &viewer,
+                    &on_tab(json!({ "url": "https://x.example" })),
+                )
+                .await,
+                resize(&state, &viewer, &on_tab(json!({ "viewport": {} }))).await,
+                report_status(&state, &viewer, &on_tab(json!({ "navStatus": {} })))
+                    .await
+                    .map(|()| Value::Null),
+                close(&state, &viewer, &on_tab(json!({})))
+                    .await
+                    .map(|()| Value::Null),
+            ];
+            for refusal in refusals {
+                assert_eq!(
+                    typed_error(&refusal.unwrap_err()).unwrap()["_tag"],
+                    "PreviewControlRequiredError"
+                );
+            }
+        }
+        close(&state, &viewer(), &input(json!({ "threadId": "task" })))
+            .await
+            .unwrap();
+
+        assert_eq!(state.tabs.list("task").tabs, [streamed]);
     }
 }

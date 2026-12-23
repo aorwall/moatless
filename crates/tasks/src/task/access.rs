@@ -352,7 +352,7 @@ fn read_stored(stored: Option<serde_json::Value>) -> Stored {
 
 /// The access a `tasks.access` read gives, as [`TaskAccesses::of_task`]
 /// answers it.
-pub(super) fn read(
+pub(crate) fn read(
     stored: Result<Option<serde_json::Value>, sqlx::Error>,
 ) -> Result<Option<TaskAccess>, StoreError> {
     stored

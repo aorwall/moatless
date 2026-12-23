@@ -71,6 +71,9 @@ pub(crate) fn descriptor(config: &UiRpcConfig) -> Value {
             // client that cannot read the current value has nothing to label
             // the control with.
             "threadVisibility": true,
+            // No `serverBrowser`, though the agent's browser is streamed: a
+            // client that reads it opens people's own previews in that browser,
+            // which only the agent controls. A streamed tab says so itself.
             // Whether `thread.follow` and `thread.unfollow` are understood. A
             // listing here is the open work a viewer follows rather than every
             // thread there is, so a client that cannot follow has no way to put

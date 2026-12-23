@@ -1,15 +1,18 @@
 //! PostgreSQL tests for the stored Task access and its backfill.
 
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use moatless_access::{Profile, TaskAccess};
+use moatless_ports::task::TaskReader;
+use moatless_types::access_control::ScopeContext;
 use sqlx::PgPool;
 
 use super::{
     AccessCompileError, AccessCompiler, AccessSubject, Compiled, NewAccess, TaskAccesses,
     stored_form,
 };
+use crate::ports::TaskProjection;
 use crate::task::relations::TaskRelation;
 use crate::task::test_support::{seed_bare_task, seed_relation};
 use moatless_types::task::TaskRelationType;
@@ -763,4 +766,41 @@ async fn the_backfill_meets_the_stored_parent_else_an_edge(pool: PgPool) {
     );
     assert_eq!(parent("old-member").as_deref(), Some("founder"));
     assert_eq!(parent("founder"), None, "a founder is not its own parent");
+}
+
+/// The gate for watching a Task's browser. A Task whose access nobody has
+/// compiled counts as sealed.
+#[sqlx::test]
+async fn only_a_reader_learns_whether_a_task_is_sealed(pool: PgPool) {
+    for (task_id, access) in [
+        ("open", Some(TaskAccess::open())),
+        ("sealed", Some(sealed())),
+        ("uncompiled", None),
+    ] {
+        seed_bare_task(&pool, task_id, "open").await;
+        if let Some(access) = access {
+            super::super::stored_access_dao::store_access(
+                &pool,
+                task_id,
+                &new_access(access, None),
+            )
+            .await
+            .expect("access");
+        }
+    }
+    let tasks = TaskProjection::new(Arc::new(crate::task::dao::store_over(&pool)));
+    let owner = ScopeContext::user("user-1");
+
+    for (task_id, expected) in [
+        ("open", Some(false)),
+        ("sealed", Some(true)),
+        ("uncompiled", Some(true)),
+        ("missing", None),
+    ] {
+        let answer = tasks.readable_sealed(task_id, &owner).await;
+        assert_eq!(answer.expect("read"), expected, "{task_id}");
+    }
+    let stranger = ScopeContext::user("user-2");
+    let answer = tasks.readable_sealed("open", &stranger).await;
+    assert_eq!(answer.expect("read"), None);
 }

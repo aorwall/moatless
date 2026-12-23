@@ -189,7 +189,11 @@ Available `moat` commands:
 - `moat tasks cancel <id>` — Stop a task's run and its descendants', discarding the messages still waiting for them
 - `moat tasks logs $TASK_ID` — Stream the sandbox container's logs
 - `moat tasks diagnose $TASK_ID` — Diagnose sandbox issues (status + container diagnostics + recent errors)
-- `moat feedback --category <category> --comment \"<text>\"` — Record what cost you time that a fix would have prevented (see `# Feedback Inbox`)";
+- `moat feedback --category <category> --comment \"<text>\"` — Record what cost you time that a fix would have prevented (see `# Feedback Inbox`)
+
+People who can open this task can watch your default `playwright-cli` session
+live, including any page you sign in to. A named session (`-s=<name>`) is not
+shown.";
 
 /// Names `moat decide pick` where it pays off; sent only when a decision
 /// provider is configured.

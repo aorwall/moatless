@@ -1,6 +1,7 @@
 use crate::access;
 use crate::assets;
 use crate::attachments;
+use crate::browser;
 use crate::handlers::auth_session;
 use crate::handlers::environment_descriptor;
 use crate::handlers::pull_request_diff_http;
@@ -103,5 +104,9 @@ pub(crate) fn router(state: UiRpcState) -> Router {
         )
         .route(observability::TRACES_ROUTE, post(observability::receive))
         .route("/ws", get(websocket_upgrade))
+        .route(
+            browser::stream_handlers::ROUTE,
+            get(browser::stream_handlers::upgrade),
+        )
         .with_state(state)
 }

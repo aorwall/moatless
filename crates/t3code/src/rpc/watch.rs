@@ -357,6 +357,10 @@ impl ReadableTasks {
         }
     }
 
+    fn forget(&mut self, task_id: &str) {
+        self.answered.remove(task_id);
+    }
+
     /// `None` when the database could not say, which the caller must treat as
     /// "do not send" rather than as a refusal to cache.
     async fn allows(&mut self, task_id: &str) -> Option<bool> {
@@ -521,6 +525,11 @@ pub(crate) async fn watch_preview_events(
         let Some(task_id) = event.get("threadId").and_then(Value::as_str) else {
             continue;
         };
+        // What an agent browses is told only to those who may read the Task
+        // now, as its stream is; the client asked for the other tabs' URLs.
+        if event.pointer("/snapshot/runtime").is_some() {
+            readable.forget(task_id);
+        }
         if readable.allows(task_id).await != Some(true) {
             continue;
         }

@@ -1,4 +1,5 @@
 use crate::authentication::viewer_scope;
+use crate::browser::tabs::BrowserLeases;
 use crate::oauth::Scope;
 use crate::rpc::config::now_rfc3339;
 use crate::rpc::envelope::ClientFrame;
@@ -140,13 +141,14 @@ impl WorkspaceSnapshots {
 
 /// The session state a request may reach without holding the connection.
 ///
-/// Both halves are behind a lock so `server.refreshProviders` can be answered
+/// Every part is behind a lock so `server.refreshProviders` can be answered
 /// off the frame loop; a guard is held for a single read or write, never across
 /// an await, and poisoning is recovered rather than propagated.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct SharedSession {
     pub(crate) config_stream: ConfigStream,
     pub(crate) workspace_snapshots: WorkspaceSnapshots,
+    pub(crate) browser_leases: BrowserLeases,
 }
 
 pub(crate) struct ProtocolSession {

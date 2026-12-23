@@ -88,6 +88,18 @@ impl TaskReader for TaskProjection {
             .map_err(read_failed(task_id))
     }
 
+    async fn readable_sealed(
+        &self,
+        task_id: &str,
+        ctx: &ScopeContext,
+    ) -> Result<Option<bool>, StoreError> {
+        if !self.may_access(task_id, ctx).await? {
+            return Ok(None);
+        }
+        let access = crate::task::access::read(self.tasks.stored_access(task_id).await)?;
+        Ok(Some(access.is_none_or(|access| access.is_sealed())))
+    }
+
     async fn written(
         &self,
         task_id: &str,

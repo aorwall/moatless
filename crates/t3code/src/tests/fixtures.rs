@@ -1056,6 +1056,7 @@ fn state_from(
                 ))),
                 tasks: Arc::new(MockTaskReader::new()),
                 relay: preview_relay::PreviewRelay::disabled(),
+                browsers: unwatched_browsers(),
             },
         },
         settle_scripts: Arc::new(ports::NoSettleScripts),
@@ -1079,6 +1080,7 @@ fn state_from(
             ))),
             tasks: Arc::new(MockTaskReader::new()),
             relay: preview_relay::PreviewRelay::disabled(),
+            browsers: unwatched_browsers(),
         },
         agents: Arc::new(StubAgents),
         branches: Arc::new(UnreachableBranches),
@@ -1101,6 +1103,17 @@ fn state_from(
         ),
         usage_limit_sources: crate::usage_limit_sources::UsageLimitSources::disabled(),
     }
+}
+
+/// Watches of Sandboxes that cannot be reached.
+pub(crate) fn unwatched_browsers() -> crate::browser::tabs::BrowserWatches {
+    crate::browser::tabs::BrowserWatches::new(
+        Arc::new(UnreachableSandboxes),
+        crate::change_watch::ChangeWatch::new(),
+        Arc::new(preview_tabs::PreviewTabs::new(preview_tabs::PreviewTabTtl(
+            std::time::Duration::from_hours(1),
+        ))),
+    )
 }
 
 /// A session whose pushed frames go nowhere; these tests drive requests only. A

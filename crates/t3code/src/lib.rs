@@ -16,6 +16,7 @@ mod assets;
 mod attachments;
 pub mod auth;
 mod authentication;
+mod browser;
 pub mod change_watch;
 mod changed_file_kind;
 mod checkout;
